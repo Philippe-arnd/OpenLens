@@ -55,6 +55,10 @@ export interface Dimensions {
   plan?: string;
   /** The team's own account (staff, testers): left out of the board by default. */
   internal?: boolean;
+  /** When the account was created (RFC 3339 or a Date): its signup, so a
+   * user who signed up long before the wiring is not counted as new. Sent
+   * on `$identify` only, never stored on the device. */
+  created_at?: string | Date;
   /** Other properties flag rules can target (`seats`, `beta_tester`…): sent
    * to `/flags` to decide, never stored on events. At most 20. */
   properties?: Record<string, string | number | boolean>;
@@ -379,6 +383,13 @@ export function variant(key: string): string | null {
   return activeVariants[key] ?? null;
 }
 
+/** `created_at` as RFC 3339, or nothing when it is not a date. */
+function createdAt(v: string | Date | undefined): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  const t = v instanceof Date ? v : new Date(String(v));
+  return isNaN(t.getTime()) ? undefined : t.toISOString();
+}
+
 /** Identify the logged-in user and the dimensions OpenLens slices by.
  * `$identify` is sent when it links an anonymous visitor, when the id or a
  * trait changed since the last one of this browser, and at most once a day
@@ -387,9 +398,11 @@ export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
   refresh();
   const anon = state.uid ? undefined : state.anon;
+  const { created_at, ...traits } = dims;
   state.uid = String(id);
-  state.dims = { ...state.dims, ...dims };
-  const h = fnv(state.uid + JSON.stringify(state.dims));
+  state.dims = { ...state.dims, ...traits };
+  const created = createdAt(created_at);
+  const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? ""));
   const day = new Date().toISOString().slice(0, 10);
   const same = !anon && h === state.ih && day === state.iday;
   // Without consent nothing is sent: nothing to remember either.
@@ -399,7 +412,9 @@ export function identify(id: string, dims: Dimensions = {}): void {
   }
   save();
   if (same) return;
-  track("$identify", anon ? { $anon_distinct_id: anon } : {});
+  const props: Props = anon ? { $anon_distinct_id: anon } : {};
+  if (created) props.$created_at = created;
+  track("$identify", props);
   loadFlags();
 }
 
