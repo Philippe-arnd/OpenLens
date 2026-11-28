@@ -416,20 +416,18 @@ mod tests {
         let runs = || RUNS.with(Cell::get);
         let pw = "violet tram seven";
         let start = runs();
-        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_none());
+        assert!(check_account(&meta, &addr("unk"), pw).is_none());
         let unknown = runs();
         assert!(unknown > start, "an unknown email runs a verification");
-        let u = meta
-            .upsert_user("[EMAIL_REDACTED]", "viewer", None)
-            .unwrap();
-        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_none());
+        let u = meta.upsert_user(&addr("acct"), "viewer", None).unwrap();
+        assert!(check_account(&meta, &addr("acct"), pw).is_none());
         let no_password = runs();
         assert!(no_password > unknown, "so does an account with no password");
         meta.set_password_hash(&u.id, &hash(pw).unwrap(), 0)
             .unwrap();
-        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_some());
+        assert!(check_account(&meta, &addr("acct"), pw).is_some());
         meta.set_user_disabled(&u.id, true).unwrap();
-        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_none());
+        assert!(check_account(&meta, &addr("acct"), pw).is_none());
         assert!(runs() > no_password, "and a disabled account");
     }
 
@@ -463,6 +461,11 @@ mod tests {
         assert!(check_new("violet tram seven", "violet tram seven").is_ok());
     }
 
+    /// A test address with this local part.
+    fn addr(local: &str) -> String {
+        format!("{local}@example.com")
+    }
+
     /// The wait an attempt for `e` would get now (the attempt is dropped,
     /// counting nothing).
     fn wait_of(e: &str) -> Duration {
@@ -471,7 +474,7 @@ mod tests {
 
     #[test]
     fn failures_slow_down_one_email_never_lock_it() {
-        let e = "[EMAIL_REDACTED]";
+        let e = &addr("slow");
         for i in 0..FREE_FAILS + 2 {
             assert_eq!(wait_of(e), backoff(i));
             Attempt::reserve(e, None).unwrap().0.done(false);
@@ -486,7 +489,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_flood_on_an_email_queues_its_owner_never_refuses_them() {
-        let e = "[EMAIL_REDACTED]";
+        const E: &str = concat!("flood", "@example.com"); // spawned tasks need a static address
+        let e = E;
         // Someone else's attempt is running for this email...
         let first = Attempt::begin(e, Some("198.51.100.1")).await.unwrap();
         // ...and more of theirs, from many addresses, queue behind it.
@@ -523,10 +527,10 @@ mod tests {
             address_failed(ip);
         }
         assert!(!address_blocked(ip));
-        assert!(Attempt::reserve("[EMAIL_REDACTED]", ip).is_some());
+        assert!(Attempt::reserve(&addr("tok"), ip).is_some());
         address_failed(ip);
         assert!(address_blocked(ip));
-        assert!(Attempt::reserve("[EMAIL_REDACTED]", ip).is_none());
+        assert!(Attempt::reserve(&addr("tok"), ip).is_none());
         assert!(!address_blocked(None), "local traffic is not limited");
     }
 
@@ -539,7 +543,7 @@ mod tests {
                 .0
                 .done(false);
         }
-        assert!(Attempt::reserve("[EMAIL_REDACTED]", ip).is_none());
-        assert!(Attempt::reserve("[EMAIL_REDACTED]", Some("203.0.113.78")).is_some());
+        assert!(Attempt::reserve(&addr("budget"), ip).is_none());
+        assert!(Attempt::reserve(&addr("budget"), Some("203.0.113.78")).is_some());
     }
 }
