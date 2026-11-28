@@ -2588,6 +2588,7 @@ dependencies = [
 name = "openlens-mcp"
 version = "0.8.0"
 dependencies = [
+ "openlens-testkit",
  "serde_json",
 ]
 
