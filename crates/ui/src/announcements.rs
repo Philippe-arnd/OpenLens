@@ -184,11 +184,21 @@ pub struct NoticeForm {
     pub active: bool,
     /// Why the last post was refused.
     pub error: Option<String>,
+    /// `?confirm=delete`: the deletion's dialog is open (#681).
+    pub confirm: Option<Confirm>,
 }
+
+/// The word typed to confirm deleting an announcement (its title can run
+/// to 200 characters).
+pub const NOTICE_DELETE_WORD: &str = "delete";
+
+/// What deleting an announcement does.
+const GONE: &str = "It disappears from the Uptime page, the status page and its feed.";
 
 /// The page that writes an announcement, or edits one, posts its
 /// updates, closes and deletes it.
 pub fn notice_page(p: &ProjectInfo<'_>, f: &NoticeForm) -> Markup {
+    use crate::detail::{confirm_dialog, confirm_href, typed_form};
     let base = format!("/p/{}/uptime/announcements", p.id);
     let action =
         f.id.map_or_else(|| base.clone(), |id| format!("{base}/{id}"));
@@ -271,10 +281,14 @@ pub fn notice_page(p: &ProjectInfo<'_>, f: &NoticeForm) -> Markup {
                             button.btn type="submit" { "Mark resolved" }
                         }
                     }
-                    form.item method="post" action={ (base) "/" (id) "/delete" } {
-                        div { strong { "Delete it" } p.muted.small { "It disappears from the Uptime page, the status page and its feed." } }
-                        button.btn.danger-btn type="submit" { "Delete" }
+                    div.item {
+                        div { strong { "Delete it" } p.muted.small { (GONE) } }
+                        a.btn.danger-btn href=(confirm_href(&action, Confirm::Delete)) { "Delete…" }
                     }
+                }
+                @if f.confirm == Some(Confirm::Delete) {
+                    (confirm_dialog(&format!("Delete the announcement {}?", f.title), html! { (GONE) },
+                        typed_form(&format!("{action}/delete"), NOTICE_DELETE_WORD, "Delete forever", &action)))
                 }
             }
         },
