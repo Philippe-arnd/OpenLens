@@ -659,9 +659,11 @@
   @property --fade-l { syntax: "<length>"; inherits: false; initial-value: 0px; }
   @property --fade-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
   @keyframes tabs-fade { 0% { --fade-l: 0px; --fade-r: 28px; } 6% { --fade-l: 16px; } 94% { --fade-r: 28px; } 100% { --fade-l: 16px; --fade-r: 0px; } }
-  @supports (animation-timeline: scroll(x)) {
-    .subnav .section-tabs { animation: tabs-fade linear both; animation-timeline: scroll(self x);
-      mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: scroll(x)) {
+      .subnav .section-tabs { animation: tabs-fade linear both; animation-timeline: scroll(self x);
+        mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent); }
+    }
   }
   .subnav .section-tabs a { margin-bottom: 0; }
   .subnav + main { padding-top: 14px; }
