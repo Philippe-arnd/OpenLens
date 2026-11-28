@@ -44,6 +44,10 @@ export interface Dimensions {
     plan?: string;
     /** The team's own account (staff, testers): left out of the board by default. */
     internal?: boolean;
+    /** When the account was created (RFC 3339 or a Date): its signup, so a
+     * user who signed up long before the wiring is not counted as new. Sent
+     * on `$identify` only, never stored on the device. */
+    created_at?: string | Date;
     /** Other properties flag rules can target (`seats`, `beta_tester`…): sent
      * to `/flags` to decide, never stored on events. At most 20. */
     properties?: Record<string, string | number | boolean>;
