@@ -289,13 +289,21 @@ pub(crate) async fn page_create(
     }
 }
 
-/// `GET /p/{id}/uptime/announcements/{a}`: edit an announcement, write an
-/// update, close or delete it.
+#[derive(Deserialize, Default)]
+pub(crate) struct EditQuery {
+    /// `?confirm=delete` opens the deletion's dialog (#681).
+    #[serde(default)]
+    confirm: Option<String>,
+}
+
+/// `GET /p/{id}/uptime/announcements/{a}[?confirm=delete]`: edit an
+/// announcement, write an update, close or delete it.
 pub(crate) async fn page_edit(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, a)): Path<(String, i64)>,
+    Query(q): Query<EditQuery>,
 ) -> Response {
     let Some(p) = load(&state, &id).await else {
         return oops("No such project.");
@@ -329,6 +337,7 @@ pub(crate) async fn page_edit(
         updates: updates(&a, &tz),
         active: ann::active(&a, now) && a.fields.level != "resolved",
         error: None,
+        confirm: openlens_ui::Confirm::parse(q.confirm.as_deref()),
     };
     html_page(StatusCode::OK, openlens_ui::notice_page(&info(&p), &f))
 }
@@ -445,13 +454,34 @@ pub(crate) async fn page_close(
     }
 }
 
-/// `POST /p/{id}/uptime/announcements/{a}/delete`: `announcements.delete`.
+#[derive(Deserialize, Default)]
+pub(crate) struct DeleteFields {
+    #[serde(default)]
+    confirm: String,
+}
+
+/// `POST /p/{id}/uptime/announcements/{a}/delete`: `announcements.delete`,
+/// once `delete` is typed in the confirmation dialog (#681).
 pub(crate) async fn page_delete(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, a)): Path<(String, i64)>,
+    Form(f): Form<DeleteFields>,
 ) -> Response {
+    if !f
+        .confirm
+        .trim()
+        .eq_ignore_ascii_case(openlens_ui::NOTICE_DELETE_WORD)
+    {
+        return html_page(
+            StatusCode::BAD_REQUEST,
+            openlens_ui::message(
+                "Not deleted",
+                "Type delete in the confirmation to delete the announcement.",
+            ),
+        );
+    }
     let input = DeleteInput {
         project: id.clone(),
         id: a,
