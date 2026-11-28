@@ -59,14 +59,11 @@ pub(super) async fn login_password(
             tokio::time::sleep(a.wait).await;
             let meta = state.meta.clone();
             let (e2, pw) = (email.clone(), f.password.clone());
-            tokio::task::spawn_blocking(move || {
-                let u = meta.user_by_email(&e2).ok()??;
-                let (hash, _) = meta.password_of(&u.id).ok()??;
-                (!u.disabled && crate::password::verify(&hash, &pw)).then_some(u)
-            })
-            .await
-            .ok()
-            .flatten()
+            // One Argon2 run whatever the account (SEC-F).
+            tokio::task::spawn_blocking(move || crate::password::check_account(&meta, &e2, &pw))
+                .await
+                .ok()
+                .flatten()
         }
     };
     let Some(u) = user else {

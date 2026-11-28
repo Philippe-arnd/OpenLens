@@ -4,7 +4,9 @@
 //! - Hashes are Argon2id (RustCrypto `argon2`, default parameters: 19 MiB,
 //!   2 passes), a random 16-byte salt each, stored as a PHC string.
 //! - A wrong password, an unknown email, a disabled account or one with no
-//!   password all get the same answer after the same delay.
+//!   password all get the same answer after the same delay, and all run one
+//!   Argon2 verification ([`check_account`]: a fixed dummy hash stands in
+//!   for a missing one), so the time taken tells nothing about the account.
 //! - Failures slow the next attempt down instead of locking the account
 //!   (no one can lock someone else out): after [`FREE_FAILS`] failures for one
 //!   email within [`WINDOW`], each attempt waits [`backoff`] first, and only
@@ -15,8 +17,9 @@
 //!   issued before `password_at` is refused ([`crate::auth::viewer`]).
 //! - `OPENLENS_PASSWORD_LOGIN=off` turns it off (SSO-only installs).
 
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use argon2::password_hash::{PasswordHash, SaltString};
@@ -45,13 +48,56 @@ pub(crate) fn hash(password: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+thread_local! {
+    /// Argon2 verifications run on this thread (tests check that every
+    /// sign-in path runs one).
+    static RUNS: Cell<u64> = const { Cell::new(0) };
+}
+
 /// Does `password` match the stored hash (blocking)?
 pub(crate) fn verify(stored: &str, password: &str) -> bool {
     PasswordHash::new(stored).is_ok_and(|h| {
+        RUNS.with(|r| r.set(r.get().saturating_add(1)));
         Argon2::default()
             .verify_password(password.as_bytes(), &h)
             .is_ok()
     })
+}
+
+/// A hash of a random password, with the same parameters as real ones,
+/// made once: what a sign-in for a missing account or password is checked
+/// against, so it costs the same time as a real one.
+fn dummy_hash() -> Option<&'static str> {
+    static DUMMY: OnceLock<Option<String>> = OnceLock::new();
+    DUMMY
+        .get_or_init(|| hash(&format!("{:?}", rand::random::<[u8; 16]>())).ok())
+        .as_deref()
+}
+
+/// The active account with this email and password, if any (blocking).
+/// Whether the email is unknown, has no password or is disabled, one
+/// Argon2 verification runs, so the time taken does not tell.
+pub(crate) fn check_account(
+    meta: &openlens_meta::Meta,
+    email: &str,
+    password: &str,
+) -> Option<openlens_meta::User> {
+    let user = meta.user_by_email(email).ok().flatten();
+    let stored = user
+        .as_ref()
+        .and_then(|u| meta.password_of(&u.id).ok().flatten())
+        .map(|(h, _)| h);
+    let ok = match stored.as_deref() {
+        Some(h) => verify(h, password),
+        None => {
+            // Same cost, never a match.
+            if let Some(dummy) = dummy_hash() {
+                verify(dummy, password);
+            }
+            false
+        }
+    };
+    user.filter(|u| ok && !u.disabled)
 }
 
 /// A few of the most used passwords, refused whatever their length.
@@ -246,6 +292,29 @@ mod tests {
         assert!(!verify(&h, "correct horse batterz"));
         assert!(!verify("not a hash", "x"));
         assert_ne!(h, hash("correct horse battery").unwrap(), "salted");
+    }
+
+    #[test]
+    fn unknown_or_passwordless_accounts_cost_one_verification_too() {
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let runs = || RUNS.with(Cell::get);
+        let pw = "violet tram seven";
+        let start = runs();
+        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_none());
+        let unknown = runs();
+        assert!(unknown > start, "an unknown email runs a verification");
+        let u = meta
+            .upsert_user("[EMAIL_REDACTED]", "viewer", None)
+            .unwrap();
+        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_none());
+        let no_password = runs();
+        assert!(no_password > unknown, "so does an account with no password");
+        meta.set_password_hash(&u.id, &hash(pw).unwrap(), 0)
+            .unwrap();
+        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_some());
+        meta.set_user_disabled(&u.id, true).unwrap();
+        assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_none());
+        assert!(runs() > no_password, "and a disabled account");
     }
 
     #[test]
