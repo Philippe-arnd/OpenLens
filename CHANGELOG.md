@@ -6,6 +6,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Added
 
+- **Server errors from Python, Go, Ruby and PHP**: `capture_exception` (`CaptureException`, `captureException`) sends the same `$error` of kind *server* as Node, with the type, message, stack, the first frame of the app's own code as `$source`, the route template, method, `trace_id` and session; `request_context` (`RequestContext`, `requestContext`) reads `traceparent` and `x-openlens-session` from headers, a Rack env or `$_SERVER`. `capture_uncaught` (Python: main and other threads; Ruby: the exception that ends the process; PHP: an uncaught exception or fatal error at shutdown) and Go's `defer ol.CapturePanic()` report a crash, send it at once and let the process fail as before. Never raises; one object reported once, one message at most 5 times a minute.
+- **Every server SDK reads the release from the host** (#495): Python, Go, Ruby and PHP now default `release` to the commit the host exposes (`SOURCE_COMMIT`, `GITHUB_SHA`, `VERCEL_GIT_COMMIT_SHA`, `CF_PAGES_COMMIT_SHA`, `RENDER_GIT_COMMIT`, `HEROKU_SLUG_COMMIT`, shortened to 12 characters), as Node does; Go falls back to the binary's `vcs.revision`. An explicit `release` still wins.
+- **sdk/SERVER.md says what each SDK covers**: route stats and outgoing calls come over OTLP for the languages other than Node, runtime health is Node only.
 - **A persona-size benchmark profile** (#706): `cargo xtask bench-gen <dir> --profile persona` writes the app of the target persona as stored after the event budget: 120,000 known users (about 30,000 active a day), about 25 browser events per active user-day, distribution-only events on about 2,000 sampled user-days a day with `$sample`, plans and roles, anonymous landing visits, and one server's route and runtime stats every 10 minutes, about 68 M events over 90 days (the exact count is printed). `--events N` scales its users. `docs/benchmarks.md` describes it under "Persona size"; its results are not measured yet.
 
 ### Changed
@@ -32,6 +35,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **A referrer on one of the project's hosts is `internal`** (#710, D-112), not `referral`: any host the host rules cover, except `ignore`d ones. A visit from the landing page to the app keeps the landing's channel.
 - **Acquisition counts users, not visitors** (#708): never-linked anonymous visitors no longer count as users; each row has `visitors`, `signed_up` (users whose signup falls in the 90 days) and `signup_rate` (a lower bound), shown on the Acquisition page when the project has anonymous traffic. `reached`, `returned` and `churned` count users only. The table is now counted in SQL, so it is no longer cut at 10,000 people.
 - **The npm packages are `@openlens-obs/web` and `@openlens-obs/node`** (the `@openlens` scope was taken on npm). Both are published on release tags from v0.8.0 on, with the release's version; `npm.yml` failed before on every tag, since the package versions stayed at 0.1.0.
+
+### Fixed
+
+- **Ruby SDK on Ruby 3.0 and 3.1:** events are sent every 5 s again. `Queue#pop(timeout:)` raised `ThreadError` there and killed the background thread, so events left only at `shutdown` or once 50 were queued.
+- **PHP SDK:** an event with invalid UTF-8 (an exception message, a property) no longer makes the whole batch fail to encode; the bad bytes are replaced.
 
 ## [0.7.0] - 2026-11-27
 
