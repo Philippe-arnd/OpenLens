@@ -339,7 +339,7 @@ impl Tools for OpenLensTools {
             ToolSpec {
                 name: "flag_set",
                 effect: Effect::Destructive,
-                description: "Create or update a flag: put a risky change behind openlens.isEnabled(key), start with a small rollout or one role, then widen it once the board shows its cohort is fine.",
+                description: "Create or update a flag: put a risky change behind openlens.isEnabled(key), start with a small rollout or one role, then widen it once the board shows its cohort is fine. On an existing flag only the fields you pass change; the others (and its variants, users and holdout) are kept.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "key":{"description":"The flag's key, as the app checks it with openlens.isEnabled(key)","type":"string"},
                     "enabled":{"description":"Whether the flag is on (default: true)","type":"boolean"},
@@ -359,7 +359,7 @@ impl Tools for OpenLensTools {
             ToolSpec {
                 name: "survey_set",
                 effect: Effect::Destructive,
-                description: "Create or update a micro-survey: one question shown right after `trigger` (a success event like entry_saved) to `sample`% of users (optionally some roles), once each. kind: rating (1-5), yes_no, choice (2-6 choices) or text. Ask about the moment that just happened, in plain words.",
+                description: "Create or update a micro-survey: one question shown right after `trigger` (a success event like entry_saved) to `sample`% of users (optionally some roles), once each. kind: rating (1-5), yes_no, choice (2-6 choices) or text. Ask about the moment that just happened, in plain words. A new survey needs question, kind and trigger; on an existing one only the fields you pass change.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "key":{"description":"The survey's key","type":"string"},
                     "question":{"description":"The question, in plain words","type":"string"},
@@ -369,12 +369,12 @@ impl Tools for OpenLensTools {
                     "sample":{"description":"Share of users asked, 0 to 100 % (default: 10)","type":"integer","minimum":0,"maximum":100},
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
                     "enabled":{"description":"Whether the survey shows (default: true)","type":"boolean"}
-                })),"required":["key","question","kind","trigger"]}),
+                })),"required":["key"]}),
             },
             ToolSpec {
                 name: "login_link",
                 effect: Effect::Additive,
-                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|admin, optional projects): invites that person with that access (valid 7 days).",
+                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|admin, optional projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access.",
                 input_schema: json!({"type":"object","properties":{"email":{"description":"The person to invite (none: an owner link for the PM)","type":"string"},"role":{"description":"With email: their access (default: viewer)","type":"string","enum":["viewer","admin"]},"projects":{"description":"With email: the project ids they may see (default: every project)","type":"array","items":{"type":"string"}}}}),
             },
         ];
@@ -813,6 +813,32 @@ impl Tools for OpenLensTools {
             }
             "flag_set" => {
                 let key = s(args, "key").ok_or("key is required")?;
+                let rules = args
+                    .get("rules")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(openlens_flags::Rule::parse)
+                            .collect::<Result<Vec<_>, String>>()
+                    })
+                    .transpose()?;
+                // An existing flag: `flags.update` changes only what was
+                // passed and keeps variants, users and holdout (#665).
+                let mut change = serde_json::Map::new();
+                for k in ["enabled", "rollout", "roles", "accounts", "description"] {
+                    if let Some(v) = args.get(k) {
+                        change.insert(k.into(), v.clone());
+                    }
+                }
+                if let Some(r) = &rules {
+                    change.insert("rules".into(), json!(r));
+                }
+                let path = format!("/api/projects/{}/flags/{}", project(args), enc(&key));
+                let (st, v) = c.call("PATCH", &path, Some(Body::Json(Value::Object(change))))?;
+                if st != 404 || v.get("error").and_then(Value::as_str) != Some("no such flag") {
+                    return ok_or(st, v);
+                }
                 let body = json!({
                     "key": key,
                     "enabled": args.get("enabled").and_then(Value::as_bool).unwrap_or(true),
@@ -820,23 +846,9 @@ impl Tools for OpenLensTools {
                     "roles": args.get("roles").cloned().unwrap_or_else(|| json!([])),
                     "accounts": args.get("accounts").cloned().unwrap_or_else(|| json!([])),
                     "description": s(args, "description").unwrap_or_default(),
-                    "rules": args
-                        .get("rules")
-                        .and_then(Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(Value::as_str)
-                                .map(openlens_flags::Rule::parse)
-                                .collect::<Result<Vec<_>, String>>()
-                        })
-                        .transpose()?
-                        .unwrap_or_default(),
+                    "rules": rules.unwrap_or_default(),
                 });
-                let (st, v) = c.call(
-                    "PUT",
-                    &format!("/api/projects/{}/flags/{}", project(args), enc(&key)),
-                    Some(Body::Json(body)),
-                )?;
+                let (st, v) = c.call("PUT", &path, Some(Body::Json(body)))?;
                 ok_or(st, v)
             }
             "surveys" => {
@@ -849,30 +861,63 @@ impl Tools for OpenLensTools {
             }
             "survey_set" => {
                 let key = s(args, "key").ok_or("key is required")?;
-                let body = json!({
-                    "key": key,
-                    "question": s(args, "question").ok_or("question is required")?,
-                    "kind": s(args, "kind").ok_or("kind is required")?,
-                    "choices": args.get("choices").cloned().unwrap_or_else(|| json!([])),
-                    "trigger": s(args, "trigger").ok_or("trigger is required")?,
-                    "sample": args.get("sample").and_then(Value::as_u64).unwrap_or(10),
-                    "roles": args.get("roles").cloned().unwrap_or_else(|| json!([])),
-                    "enabled": args.get("enabled").and_then(Value::as_bool).unwrap_or(true),
-                });
+                let list = format!("/api/projects/{}/surveys", project(args));
+                let (st, v) = c.call("GET", &list, None)?;
+                let v = ok_or(st, v)?;
+                // An existing survey keeps every field not passed (#665).
+                let stored = v
+                    .get("surveys")
+                    .and_then(Value::as_array)
+                    .and_then(|a| {
+                        a.iter()
+                            .find(|x| x.get("key").and_then(Value::as_str) == Some(key.as_str()))
+                    })
+                    .cloned();
+                let mut body = if let Some(Value::Object(m)) = stored {
+                    m
+                } else {
+                    {
+                        let need =
+                            |k: &str| s(args, k).ok_or(format!("{k} is required for a new survey"));
+                        let mut m = serde_json::Map::new();
+                        m.insert("question".into(), json!(need("question")?));
+                        m.insert("kind".into(), json!(need("kind")?));
+                        m.insert("trigger".into(), json!(need("trigger")?));
+                        m.insert("choices".into(), json!([]));
+                        m.insert("sample".into(), json!(10));
+                        m.insert("roles".into(), json!([]));
+                        m.insert("enabled".into(), json!(true));
+                        m
+                    }
+                };
+                for k in [
+                    "question", "kind", "choices", "trigger", "sample", "roles", "enabled",
+                ] {
+                    if let Some(x) = args.get(k) {
+                        body.insert(k.into(), x.clone());
+                    }
+                }
+                body.insert("key".into(), json!(key));
                 let (st, v) = c.call(
                     "PUT",
-                    &format!("/api/projects/{}/surveys/{}", project(args), enc(&key)),
-                    Some(Body::Json(body)),
+                    &format!("{list}/{}", enc(&key)),
+                    Some(Body::Json(Value::Object(body))),
                 )?;
                 ok_or(st, v)
             }
             "login_link" => {
+                // Role and projects only when given: a new link for an
+                // existing user keeps their access.
                 let body = s(args, "email").map(|e| {
-                    Body::Json(json!({
-                        "email": e,
-                        "role": s(args, "role").unwrap_or_else(|| "viewer".into()),
-                        "projects": args.get("projects").cloned(),
-                    }))
+                    let mut b = serde_json::Map::new();
+                    b.insert("email".into(), json!(e));
+                    if let Some(r) = s(args, "role") {
+                        b.insert("role".into(), json!(r));
+                    }
+                    if let Some(p) = args.get("projects").filter(|p| !p.is_null()) {
+                        b.insert("projects".into(), p.clone());
+                    }
+                    Body::Json(Value::Object(b))
                 });
                 let (st, v) = c.call("POST", "/api/login-links", body)?;
                 ok_or(st, v)
@@ -888,93 +933,5 @@ impl Tools for OpenLensTools {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #667: a value an agent passes reaches the server as itself. `+`,
-    /// spaces, `&`, `#`, `?`, `/` and `%` used to be stripped or misread
-    /// (a release `1.4.0+build.7` became `1.4.0 build.7`).
-    #[test]
-    fn values_reach_the_url_unchanged() {
-        fn decode(e: &str) -> Vec<u8> {
-            let b = e.as_bytes();
-            let mut out = Vec::new();
-            let mut i = 0;
-            while i < b.len() {
-                if b[i] == b'%' {
-                    out.push(u8::from_str_radix(&e[i + 1..i + 3], 16).unwrap());
-                    i += 3;
-                } else {
-                    out.push(b[i]);
-                    i += 1;
-                }
-            }
-            out
-        }
-        for v in [
-            "1.4.0+build.7",
-            "v2 beta",
-            "a&b=c#d?e",
-            "p/flags/x?",
-            "é%2F",
-            "",
-        ] {
-            let e = enc(v);
-            assert!(
-                e.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.~%".contains(&b)),
-                "{e} has a character with a meaning in a URL"
-            );
-            assert_eq!(decode(&e), v.as_bytes(), "{v} round-trips");
-        }
-    }
-
-    #[test]
-    fn every_tool_call_handles_is_listed_for_agents() {
-        let dir = tempfile::tempdir().unwrap();
-        let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
-        let tools = OpenLensTools::new(client, dir.path(), dir.path()).unwrap();
-        let listed: Vec<&str> = tools.list().iter().map(|t| t.name).collect();
-        // Parse the dispatch arms of `call` from this file, so a new arm
-        // without a ToolSpec fails here.
-        let src = include_str!("mcp.rs");
-        let body = &src[src.find("fn call(&self").unwrap()..src.find("#[cfg(test)]").unwrap()];
-        let mut checked = 0;
-        for line in body.lines().map(str::trim) {
-            if !line.ends_with("=> {") && !line.contains("\" =>") {
-                continue;
-            }
-            let arm = line.split("=>").next().unwrap_or("");
-            for name in arm.split('|').map(|n| n.trim().trim_matches('"')) {
-                if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
-                    assert!(
-                        listed.contains(&name),
-                        "tool `{name}` is handled but not listed"
-                    );
-                    checked += 1;
-                }
-            }
-        }
-        assert!(checked >= 12, "parsed only {checked} dispatch names");
-    }
-
-    #[test]
-    fn files_outside_the_read_root_are_refused_even_when_they_exist() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("app");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("ok.yaml"), "x").unwrap();
-        std::fs::write(dir.path().join("secret.txt"), "x").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link.txt")).unwrap();
-        let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
-        let tools = OpenLensTools::new(client, &root, &root).unwrap();
-        assert!(tools.readable("ok.yaml").is_ok());
-        assert!(tools.readable("../secret.txt").is_err());
-        #[cfg(unix)]
-        assert!(
-            tools.readable("link.txt").is_err(),
-            "a symlink cannot point out of the root"
-        );
-    }
-}
+#[path = "mcp_tests.rs"]
+mod tests;
