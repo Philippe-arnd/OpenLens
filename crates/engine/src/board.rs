@@ -37,16 +37,39 @@ pub async fn filter_options(
         }
         .clause(30)?
     );
-    let releases_sql = format!(
-        "SELECT release, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-         count(DISTINCT distinct_id) AS users FROM {src} WHERE {} AND release IS NOT NULL \
-         GROUP BY release ORDER BY min(timestamp) DESC LIMIT 5",
-        Filters {
-            release: None,
-            ..f.clone()
-        }
-        .clause(90)?
-    );
+    // The latest releases over 90 days: closed days with `person_day`
+    // rows come from the rollup (#748), the rest from the events. With a
+    // role filter, the rollup's raw roles would need the map in force, so
+    // the events are read.
+    let any_release = Filters {
+        release: None,
+        ..f.clone()
+    };
+    let now = chrono::Utc::now();
+    let rolled = if any_release.role.is_none() {
+        crate::releases::rolled_days(q, project, now).await?
+    } else {
+        Vec::new()
+    };
+    let (skip, from_rollup) =
+        board_people::split_span(&rolled, now, Span::days(90), &any_release, "role");
+    let w = any_release.clause_at(90, now)?;
+    let releases_sql = match from_rollup {
+        None => format!(
+            "SELECT release, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
+             count(DISTINCT distinct_id) AS users FROM {src} WHERE {w} AND release IS NOT NULL \
+             GROUP BY release ORDER BY min(timestamp) DESC LIMIT 5"
+        ),
+        Some(r) => format!(
+            "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, \
+             count(DISTINCT distinct_id) AS users FROM \
+             (SELECT release, distinct_id, min(timestamp) AS first FROM {src} \
+              WHERE {w}{skip} AND release IS NOT NULL GROUP BY release, distinct_id \
+              UNION ALL SELECT release, person AS distinct_id, first_ts AS first FROM person_day \
+              WHERE {r} AND release IS NOT NULL) AS r \
+             GROUP BY release ORDER BY min(first) DESC LIMIT 5"
+        ),
+    };
     let (roles, releases, stored) = futures::join!(
         q.sql(project, &roles_sql),
         q.sql(project, &releases_sql),
@@ -108,7 +131,8 @@ pub async fn board_reusing(
     // and their typed columns (#449), success events a 30-day scan of the
     // declared success events.
     let src = source(map.map(|(m, _)| m));
-    let ident = identified(any_person(q, project).await?);
+    let anyone = any_person(q, project).await?;
+    let ident = identified(anyone);
     // The people blocks read `person_day` for the closed days rolled up
     // with the map in force, the events for the rest (#492, D-040).
     // The sessions block and the releases table do the same with
@@ -196,7 +220,17 @@ pub async fn board_reusing(
         rolled: rolled_people,
         now,
     };
-    let journey_rows = board_sessions::feature_rows(&src, &role, &rolled_features, now, f, 30)?;
+    // Only the people who reached a success: `firsts` is the journeys
+    // query's own table (#748).
+    let journey_rows = board_sessions::feature_rows_of(
+        &src,
+        &role,
+        &rolled_features,
+        now,
+        f,
+        30,
+        Some("SELECT distinct_id FROM firsts"),
+    )?;
     let success_reads = board_success::SuccessRows {
         src: &src,
         role: role.clone(),
@@ -296,6 +330,32 @@ pub async fn board_reusing(
          WHERE role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature"
     );
     let releases_sql = sessions.releases_sql(f)?;
+    // The lifecycle and the anonymous traffic of the window (#708, #709):
+    // the same reads as the `lifecycle` command, so both agree.
+    let life_reads = crate::lifecycle::Reads {
+        src: &src,
+        ident,
+        people: &people,
+        success_list: &success_list,
+        churn_days: map.map_or(14, |(m, _)| i64::from(m.churn_days())),
+        plan_paid: map.and_then(|(m, _)| m.plan_paying_sql()),
+    };
+    let life = crate::lifecycle::compute(
+        q,
+        project,
+        f,
+        span(30),
+        now,
+        &life_reads,
+        crate::lifecycle::By::None,
+    );
+    let anonymous_traffic = async {
+        if anyone {
+            crate::visitors::visitors(q, project, f, span(30), now, &src).await
+        } else {
+            Ok(None)
+        }
+    };
     // The environments and the stored row count do not depend on who did
     // what: they come from the segments, which are read once (#447), not
     // from a query.
@@ -354,6 +414,8 @@ pub async fn board_reusing(
         anonymous,
         known,
         compared,
+        life,
+        anonymous_traffic,
     ) = futures::join!(
         q.sql(project, &users_sql),
         board_kept::unless_kept(q, project, &sessions_sql, reuse),
@@ -368,11 +430,15 @@ pub async fn board_reusing(
         q.sql(project, &anonymous_sql),
         q.sql(project, &known_sql),
         compared,
+        life,
+        anonymous_traffic,
     );
 
     let mut b = Board {
         filters: Some(f.clone()),
         unavailable_days: unavailable,
+        lifecycle: Some(life?).filter(|l| l.note.is_none()),
+        visitors: anonymous_traffic?,
         ..Board::default()
     };
     if let Some(r) = users?.rows.first() {
@@ -560,6 +626,7 @@ pub async fn board_reusing(
         retention,
         churn_line,
         server,
+        (plan_moves, conversion),
     ) = futures::try_join!(
         insights::compute(q, project, &card_rows, f, ident, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
@@ -570,7 +637,21 @@ pub async fn board_reusing(
         tasks::retention(q, project, &p90, f, ident),
         crate::churn::line(q, project, map.map(|(m, _)| m), f, &src, ident),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
+        // Plans (#712, #713, D-113): nothing without `plans:` in the map.
+        crate::plans::read(
+            q,
+            project,
+            f,
+            map.map(|(m, _)| m),
+            &card_rows.people90,
+            ident
+        ),
     )?;
+    b.plans = plan_moves;
+    if !conversion.is_empty() {
+        cards.extend(conversion);
+        cards.sort_by(|a, b| b.score.total_cmp(&a.score));
+    }
     b.server = Some(server);
     b.churn = Some(churn_line);
     b.retention_trend = tasks::retention_trend(&retention);
