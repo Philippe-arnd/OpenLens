@@ -13,7 +13,8 @@
 //!   the checks for one email run one at a time, in turn: attempts queue,
 //!   none is refused because another is running, so flooding an email
 //!   cannot shut its owner out (SEC-F). One client address gets at most
-//!   [`MAX_IP_FAILS`] failures per window, whatever the emails.
+//!   [`MAX_IP_FAILS`] failures per window, whatever the emails; wrong admin
+//!   and API tokens count against the same budget ([`address_failed`]).
 //! - At most [`MAX_ARGON2`] hashes or checks run at once (19 MiB each).
 //! - The counters live in memory: a restart clears them (one pod).
 //! - Changing a password signs out that user's other sessions: a session
@@ -344,6 +345,32 @@ impl Attempt {
     }
 }
 
+/// Has this client address used up its failures (wrong passwords, codes,
+/// admin tokens and API bearer tokens alike, D-141)? `None` (direct local
+/// traffic) never has.
+pub(crate) fn address_blocked(ip: Option<&str>) -> bool {
+    let Some(ip) = ip else {
+        return false;
+    };
+    with(|m| {
+        let v = entry(m, format!("ip:{ip}"));
+        v.n.saturating_add(v.running) >= MAX_IP_FAILS
+    })
+    .unwrap_or(true)
+}
+
+/// Count one failure for this client address (a wrong admin or API token).
+pub(crate) fn address_failed(ip: Option<&str>) {
+    let Some(ip) = ip else {
+        return;
+    };
+    with(|m| {
+        let v = entry(m, format!("ip:{ip}"));
+        v.n = v.n.saturating_add(1);
+        v.at = Instant::now();
+    });
+}
+
 /// An attempt for this email and address is over.
 fn release(m: &mut HashMap<String, Fails>, email: &str, ip: Option<&str>) {
     if let Some(v) = m.get_mut(email) {
@@ -487,6 +514,20 @@ mod tests {
             f.await.unwrap();
         }
         assert!(owner.await.unwrap().is_some(), "the owner's attempt ran");
+    }
+
+    #[test]
+    fn wrong_tokens_use_up_the_same_address_budget() {
+        let ip = Some("203.0.113.90");
+        for _ in 0..MAX_IP_FAILS - 1 {
+            address_failed(ip);
+        }
+        assert!(!address_blocked(ip));
+        assert!(Attempt::reserve("[EMAIL_REDACTED]", ip).is_some());
+        address_failed(ip);
+        assert!(address_blocked(ip));
+        assert!(Attempt::reserve("[EMAIL_REDACTED]", ip).is_none());
+        assert!(!address_blocked(None), "local traffic is not limited");
     }
 
     #[test]

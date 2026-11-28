@@ -93,12 +93,18 @@ pub(super) struct LoginForm {
     token: String,
 }
 
+/// `POST /login`, the admin token. A wrong one counts against the client
+/// address's failure budget, the passwords' (D-141), and is audited; once
+/// the address used it up, the token is not even checked.
 pub(super) async fn login(
     State(state): State<AppState>,
+    peer: crate::capture::Peer,
     headers: HeaderMap,
     Form(f): Form<LoginForm>,
 ) -> Response {
-    if crate::admin_token_matches(&state, f.token.trim()) {
+    let ip = crate::capture::client_ip(&peer, &headers);
+    let blocked = crate::password::address_blocked(ip.as_deref());
+    if !blocked && crate::admin_token_matches(&state, f.token.trim()) {
         let c = auth::set_cookie(
             &auth::new_session(&state, auth::OWNER),
             &headers,
@@ -106,6 +112,10 @@ pub(super) async fn login(
         );
         let to = after_owner_login(&state).await;
         return with_cookie(Redirect::to(to).into_response(), &c);
+    }
+    if !blocked {
+        crate::password::address_failed(ip.as_deref());
+        crate::privacy::audit_as(&state, "anonymous", None, "auth.admin_token_failed", "");
     }
     // Slow down guessing.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
