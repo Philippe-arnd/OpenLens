@@ -121,6 +121,21 @@ pub(crate) fn effective(cgroup: Option<u64>, physical: Option<u64>) -> Option<u6
     }
 }
 
+/// This process's resident memory in MiB (`VmRSS`), for the query log;
+/// none when `/proc` cannot be read.
+pub(crate) fn resident_mib() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))?
+        .trim()
+        .strip_suffix("kB")?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(|kib| kib / 1024)
+}
+
 /// A byte count in MiB, for the startup log.
 pub(crate) fn mib(bytes: u64) -> u64 {
     bytes / MIB
