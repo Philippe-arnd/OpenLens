@@ -477,7 +477,7 @@ fn page(
                                 span.label { (p.name) small { "Switch project" } }
                             }
                             (goto::goto_form(p))
-                            nav.side-nav.side-wide aria-label="Project" {
+                            nav.side-nav aria-label="Project" {
                                 @for g in NAV.iter() {
                                     a href={ "/p/" (p.id) (g.tabs[0].0) } title=(g.label) aria-current=[(current == Some(g.label)).then_some("page")] {
                                         (icon(g.icon)) span.label { (g.label) }

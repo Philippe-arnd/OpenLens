@@ -695,7 +695,7 @@
     .side { width: 56px; padding: 10px 6px; }
     .side .switch { border: 0; padding: 6px; justify-content: center; background: none; }
     .side-nav a { justify-content: center; padding: 0; }
-    .side-nav.side-wide { display: none; }
+    .side-nav[aria-label="Project"] { display: none; }
     .nav-menu { display: block; }
     .nav-menu ~ .side-portfolio { display: none; }
     .me { justify-content: center; padding: 6px; }
