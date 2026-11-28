@@ -63,6 +63,8 @@ pub struct Profile {
     pub person: Option<Person>,
     /// (role, since), oldest first.
     pub roles: Vec<(String, String)>,
+    /// (raw plan, since), oldest first (#712, D-113).
+    pub plans: Vec<(String, String)>,
     /// Their session recordings.
     pub replays: Vec<openlens_replay::Summary>,
     /// Their latest events.
@@ -75,8 +77,10 @@ impl Serialize for Profile {
             "person": self.person.as_ref().map(|p| json!({
                 "distinct_id": p.distinct_id, "role": p.role, "account": p.account,
                 "plan": p.plan, "first_seen": p.first_seen, "last_seen": p.last_seen,
+                "signed_up": p.signed_up,
             })),
             "roles": self.roles,
+            "plans": self.plans,
             "replays": self.replays,
             "events": self.events,
         })
@@ -102,6 +106,7 @@ impl Command for GetPerson {
         let map = map(host, &p.id).await;
         let person = host.meta().person(&p.id, &who).ok().flatten();
         let roles = host.meta().role_history(&p.id, &who).unwrap_or_default();
+        let plans = host.meta().plan_history(&p.id, &who).unwrap_or_default();
         let replays = openlens_replay::list(host.data_dir(), &p.id, Some(&who)).unwrap_or_default();
         let events = crate::person_events(host.query(), &p.id, map.as_ref(), &who, 100)
             .await
@@ -114,6 +119,7 @@ impl Command for GetPerson {
         Ok(Profile {
             person,
             roles,
+            plans,
             replays,
             events,
         })
@@ -247,6 +253,48 @@ impl Command for GetAcquisition {
             .await
             .map_err(unavailable)?;
         Ok(Acquisition { by, last, rows })
+    }
+}
+
+/// The input of `explore.lifecycle`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LifecycleInput {
+    /// Project id.
+    pub project: String,
+    /// The board filters (and their window).
+    pub filters: Filters,
+    /// `channel`, `role`, `plan` or `release`; none: everyone.
+    #[serde(default)]
+    pub by: Option<String>,
+}
+
+/// `explore.lifecycle`: visitor → account created → activated → paid →
+/// retained, the stages with data only (#708, D-111).
+pub struct GetLifecycle;
+
+impl Command for GetLifecycle {
+    const NAME: &'static str = "explore.lifecycle";
+    const ACCESS: Access = Access::Read;
+    type Input = LifecycleInput;
+    type Output = crate::lifecycle::Lifecycle;
+
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: LifecycleInput,
+    ) -> Result<crate::lifecycle::Lifecycle, Error> {
+        let p = project(host, &input.project).await?;
+        let map = host.feature_map(&p.id).await;
+        let by = crate::lifecycle::By::parse(input.by.as_deref());
+        crate::lifecycle::lifecycle(
+            host.query(),
+            &p.id,
+            map.as_ref().map(|(m, v)| (m, *v)),
+            &input.filters,
+            by,
+        )
+        .await
+        .map_err(unavailable)
     }
 }
 
