@@ -46,6 +46,8 @@ pub mod forms;
 pub mod goals;
 pub mod inforce;
 mod insights;
+/// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
+pub mod lifecycle;
 /// Planned maintenance windows (#563, D-076).
 pub mod maintenance;
 mod mapdays;
@@ -54,6 +56,7 @@ pub mod mapsessions;
 pub mod mapshape;
 mod pages;
 mod people;
+pub mod plans;
 pub mod reads;
 pub mod relations;
 /// The features each release touched, from its changed files and the map's
@@ -79,6 +82,8 @@ pub mod verdict;
 /// The backend of a release verdict, ready to show (#623).
 pub mod verdict_backend;
 mod verdict_read;
+/// The board's Visitors block (#709, D-111).
+pub mod visitors;
 pub mod vital_parts;
 pub mod vitals;
 pub use acquisition::{AcquisitionRow, Touch, acquisition};
@@ -527,6 +532,11 @@ pub struct Board {
     pub environments: Vec<String>,
     /// Raw role values no rule of the feature map matches, with user counts.
     pub role_gaps: Vec<(String, i64)>,
+    /// Upgrades, downgrades and plan gaps (#712, D-113); none when the
+    /// feature map declares no plans, so an app without plans shows
+    /// nothing about them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plans: Option<plans::PlanMoves>,
     /// Version of the feature map in use, if any.
     pub map_version: Option<i64>,
     /// Ranked insight cards (at most 7).
@@ -542,6 +552,15 @@ pub struct Board {
     /// The release window of the period blocks and its comparison, when
     /// the board was asked for it (D-055); none: the fixed windows.
     pub window: Option<BoardWindow>,
+    /// The lifecycle of the window (#708, D-111), the same numbers as the
+    /// `lifecycle` command for these filters; none when the window has no
+    /// account created and no anonymous visitor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lifecycle: Option<lifecycle::Lifecycle>,
+    /// The anonymous traffic of the window (#709, D-111): entry pages and
+    /// channels with their signup rate; none without anonymous sessions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visitors: Option<visitors::Visitors>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):
     /// their events are gone (cold tier, retention) and their rollups were
     /// not made with the map in force, so they count nobody. Oldest first.
@@ -698,6 +717,11 @@ pub(crate) async fn any_person(q: &QueryEngine, project: &str) -> Result<bool> {
 /// with, so the board's sessions read from the events and from the rollup
 /// agree on bounces (D-041, D-047).
 pub(crate) use openlens_query::INTERACTION;
+
+/// The errors an event counts for, repeats included (#703, D-107), the
+/// occurrences one `$error` row stands for, and the weight of a sampled
+/// distribution-only event (#702, D-107).
+pub(crate) use openlens_query::{ERROR_COUNT, OCCURRENCES, SAMPLE_WEIGHT};
 
 /// The typed columns of a `$vital` (#449), written at ingestion.
 const VITAL_COLUMNS: &str = "vital_name, vital_value, vital_device, vital_el, vital_kind, \

@@ -26,13 +26,14 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
 1. **Project.** `openlens-cli init --name <app> --timezone <IANA zone>` (or `POST /api/projects`) creates the project and returns its capture key and snippet. `openlens-cli init` also makes the project's deploy hook URL and lists, under `keep_it_running`, the steps of [Keep it running](#keep-it-running) below: the hook URL is shown only there, so store it as a secret at once. Days and weeks of every KPI start in that zone: use the team's, from the app's config (a `TZ` or locale setting) or the commit history, `UTC` if unknown. `openlens-cli timezone <project> <zone>` changes it later. Put the key and the server URL in the app's existing config mechanism (env file, settings module). Never hard-code the key anywhere else.
 2. **SDK.** Pick one:
    - Server-rendered app: add `<script src="<url>/c.js" data-key="<key>" defer></script>` to the main layout.
-   - SPA: `npm install @openlens/web`, then call `openlens.init({ host, key })` at startup.
+   - SPA: `npm install @openlens-obs/web`, then call `openlens.init({ host, key })` at startup.
 
-   The environment is detected automatically from the host. A staging or preview host whose name does not say so is stored as `unknown`: declare it with `openlens-cli env rule <host> staging` (MCP `environments` with `host` and `env`), and `ignore` the developers' own hosts. Events stored before the rule keep their old environment: count what would move with `env relabel <host> --dry-run` (MCP `environments` with `relabel`, a dry run by default), then run it without `--dry-run` (MCP `dry_run: false`). If the app sends its own environment names, map them with `env alias <name> <environment>` (MCP `alias` and `to`). Only if the operator asks to refuse events from other sites, preview an allow-list with `env allow <host…>` (MCP `environments` with `allow`), show them the hosts it would drop, and save it with `--confirm` (MCP `confirm: true`). If staging has its own address, check it with `env monitor staging <url>` (MCP `monitor` and `url`; `level: notify` only if the operator wants its alerts sent). Pass `release` from the build (git SHA or version). For a framework, follow its recipe in [Framework recipes](#framework-recipes) below: init runs **in the browser only**, once.
-3. **Identify.** Where the logged-in user becomes known, call `openlens.identify(user.id, { role, account, plan })`. Find the real role field (for example `user.role`, `membership.kind`). If none exists, ask the operator; do not invent one. Mark the team's own accounts (staff, testers, the founders) with `internal: true`, for example from the email domain or an `is_staff` flag: the board leaves them out by default, so their clicks don't weigh on a small app.
+   The environment is detected automatically from the host. A staging or preview host whose name does not say so is stored as `unknown`: declare it with `openlens-cli env rule <host> staging` (MCP `environments` with `host` and `env`), and `ignore` the developers' own hosts. Events stored before the rule keep their old environment: count what would move with `env relabel <host> --dry-run` (MCP `environments` with `relabel`, a dry run by default), then run it without `--dry-run` (MCP `dry_run: false`). If the app sends its own environment names, map them with `env alias <name> <environment>` (MCP `alias` and `to`). Only if the operator asks to refuse events from other sites, preview an allow-list with `env allow <host…>` (MCP `environments` with `allow`), show them the hosts it would drop, and save it with `--confirm` (MCP `confirm: true`). If staging has its own address, check it with `env monitor staging <url>` (MCP `monitor` and `url`; `level: notify` only if the operator wants its alerts sent). A landing page on its own host (`www.example.com` next to `app.example.com`) gets a rule too, with the app's environment: the SDK then carries the anonymous visitor from one host to the other on a link click (`_ol=<id>` in that link only, removed from the address bar on arrival; never in cookieless mode or without consent), and a referrer from either host counts as `internal`, not `referral` (D-112). `GET /flags` lists those hosts as `sister_hosts`. Pass `release` from the build (git SHA or version). For a framework, follow its recipe in [Framework recipes](#framework-recipes) below: init runs **in the browser only**, once.
+3. **Identify.** Where the logged-in user becomes known, call `openlens.identify(user.id, { role, account, plan, created_at })`: right after account creation (sign-up), not only at login, so the visit that led to the sign-up belongs to the new account. Find the real role field (for example `user.role`, `membership.kind`). If none exists, ask the operator; do not invent one. Pass the account's creation date as `created_at` (for example `user.created_at`, RFC 3339 or a `Date`) when the app has one: it is the person's signup, so a customer who logs in for the first time after the wiring is not counted as a new account (an internal tool passes the date the colleague joined it). Mark the team's own accounts (staff, testers, the founders) with `internal: true`, for example from the email domain or an `is_staff` flag: the board leaves them out by default, so their clicks don't weigh on a small app.
 3b. **Privacy.** Session replay is on and masks every input and every text; add `data-openlens-unmask` to the app's chrome (navigation, menus, buttons) so replays stay readable. Also add `data-openlens-mask` to elements that *display* personal or secret data (emails, addresses, balances, tokens) and `data-openlens-block` to anything that must never be recorded (payment iframes, documents). If the operator wants no replay, use `replay: false`.
 4. **Feature map.** Create `openlens.features.yaml` (format: `docs/schema/features.example.yaml`):
    - `roles`: list every raw role value found in the code and map it to a canonical role.
+   - `plans` (only if the app sells plans and sends `plan` to `identify`; skip it for an internal tool): draft it from the code like `roles`. Find the plan field (for example `subscription.plan`, `org.tier`) and every raw value it takes, then list the canonical plans **from lowest to highest**, each with its raw values under `match`. Write `paid: false` on the free plan (or plans): `paid` defaults to true and nothing is guessed from a name. Upgrades, downgrades and the conversion drivers card appear only once this section exists (D-113).
    - `features`: list the main user-facing features from the routes and actions. Give each one its entry points and a **success event**: the moment the user got value, for example `entry_saved` or `invoice_sent`. Add `openlens.track("<success event>")` where that moment happens, if the app does not emit it already.
    - Add `data-feature="<key>"` to each feature's main controls.
    - Run `openlens-cli features lint --src .` (offline: validates the map and checks that each feature's `data-feature`, route and success event exist in the code), then `openlens-cli features push --project <id> -m "<why>"`. Commit the file: it is the source of truth. See [Cutting features well](#cutting-features-well) for how big a feature should be.
@@ -64,7 +65,7 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
    ```
 
    The action records `${{ github.sha }}` as the commit. Without CI, the MCP tool `record_release` (or `POST /api/projects/<id>/releases` with `{"release", "commit", "from", "environment", "first_commit_at"}`) records the same, without the source maps; `first_commit_at` is the author time (Unix seconds) of the oldest commit of the range, for the lead time.
-6. **Verify.** Load a page of the app and click through the main features, then run `openlens-cli verify --project <id>`. It must say `"ok": true`: events arrive, users are identified with a role, a release is tagged, and the map is pushed. It also lists each feature's events, so a feature at 0 has not fired yet.
+6. **Verify.** Load a page of the app and click through the main features, then run `openlens-cli verify --project <id>`. It must say `"ok": true`: events arrive, users are identified with a role, a release is tagged, and the map is pushed. It also lists each feature's events, so a feature at 0 has not fired yet. Its check `visitor linked to the person` sends a test anonymous page view, then an `$identify` linking that id (a test person marked internal, in `development`, so it counts in no production number), and waits up to 45 s for the page view to belong to the person; its `detail` also says when the project has a single production host (no landing page to link). It does not change `ok`.
 7. **Keep it current.** Add the block printed by `openlens-cli rules` to the app's own `AGENTS.md` (or `CLAUDE.md`). In short:
    > When you add, rename or remove a user-facing feature, update `openlens.features.yaml` (entry points, success event) in the same change and run `openlens-cli features lint`. Run `openlens-cli release` in the deploy step, read `release_report` after each deploy and act on a `regressed` verdict, and remove the flags `stale_flags` reports ready to remove.
 
@@ -72,6 +73,17 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
 8. **Flags (when shipping a change).** Put risky or experimental changes behind `openlens.isEnabled("<key>")`. Create the flag with `openlens-cli flags set <key> --rollout 10 [--roles admin]`, and widen it once the board shows its cohort is fine. Every event carries the user's active flags in `$flags`. To target by plan, country or any other property, add rules (all must match): `--rule 'plan in pro,team' --rule 'country not in FR'`. The browser SDK sends `plan` and `identify(id, { properties: { seats: 12 } })` to `/flags`; server SDKs take the same `plan` and `properties`; `country` comes from the address when the app does not send it. A user who did not send a property a rule tests does not get the flag.
 8b. **Ask (optional).** To learn *why*, add a micro-survey right after a success event: `survey_set { key, question, kind: rating|yes_no|choice|text, trigger: "<success event>", sample: 10 }`. Keep it to one short question about the moment that just happened. Results are on the Surveys page and in `surveys`.
 9. **Hand over.** `openlens-cli login-link` returns a one-time link. Send it to the PM, together with a short note on what was wired and anything you could not do. To invite other people with limited access, use `openlens-cli login-link --email <email> --role viewer|admin [--projects <id,id>]`. Viewers can look but not change anything; admins also manage flags and the team (`/users`).
+
+## Landing page and app
+
+A marketing site on one host (`www.example.com`) and the app on another (`app.example.com`) are one product: wire them as one project, so a visitor who reads the landing page and then signs up is one person, with the landing's channel.
+
+- **The same project key** on both: the same snippet (or `init({ host, key })`) on the landing page and in the app. Not two projects.
+- **Host rules listing both hosts**, with the same environment: `openlens-cli env rule www.example.com production` and `openlens-cli env rule app.example.com production` (MCP `environments` with `host` and `env`). The SDK then carries the anonymous id from one host to the other on a link click, and a referrer from either host counts as `internal` (D-112). A `*.example.com` rule classifies hosts but does not link them: name each host.
+- **`identify` right after account creation**, not only at login, with `created_at` (step 3). The visit that led to the sign-up is then given to the new account.
+- `openlens-cli verify` checks the link (`visitor linked to the person`) and says when the project has only one production host.
+
+An internal tool, or an app without a public landing page, has nothing to do here.
 
 ## Keep it running
 
@@ -123,7 +135,7 @@ Older servers refuse maps with these fields (the format is strict): upgrade the 
 ## Framework recipes
 
 Three rules hold in every framework:
-- **Init in the browser, once.** Importing `@openlens/web` on the server is harmless (`init` does nothing without `window`), but call `init` from client-only code.
+- **Init in the browser, once.** Importing `@openlens-obs/web` on the server is harmless (`init` does nothing without `window`), but call `init` from client-only code.
 - **Release at build time.** Inject the commit or version into a public build variable: for example `GITHUB_SHA`, `VERCEL_GIT_COMMIT_SHA`, `CF_PAGES_COMMIT_SHA`, Coolify's `SOURCE_COMMIT`, or `git rev-parse --short HEAD`. Use the same value for `openlens-cli sourcemaps --release`. Without one, the server still tells builds apart by their script and stylesheet names and calls each new one `YYYY-MM-DD.N`; the Node SDK reads the host's commit variable by itself.
 - **Identify on every load where the user is known, and reset on logout.** `reset()` while nobody is identified does nothing, so it is safe to call whenever there is no session.
 
@@ -133,7 +145,7 @@ Route changes are picked up on their own (History API and `#/` routes), so no ro
 
 ```ts
 // src/main.ts, before mounting the app
-import openlens from "@openlens/web";
+import openlens from "@openlens-obs/web";
 openlens.init({
   host: import.meta.env.VITE_OPENLENS_HOST,
   key: import.meta.env.VITE_OPENLENS_KEY,
@@ -149,7 +161,7 @@ Angular: do the same in `main.ts`, before `bootstrapApplication`, with the value
 // app/openlens.tsx
 "use client";
 import { useEffect } from "react";
-import openlens from "@openlens/web";
+import openlens from "@openlens-obs/web";
 
 export function OpenLens({ user }: { user?: { id: string; role: string } }) {
   useEffect(() => {
@@ -186,7 +198,7 @@ Pages Router: do the same in `pages/_app.tsx`. With the script tag, use `<Script
 
 ```ts
 // plugins/openlens.client.ts (the .client suffix keeps it out of the server)
-import openlens from "@openlens/web";
+import openlens from "@openlens-obs/web";
 export default defineNuxtPlugin(() => {
   const c = useRuntimeConfig().public;
   openlens.init({ host: c.openlensHost, key: c.openlensKey, release: c.release });
@@ -205,7 +217,7 @@ Identify where the session is known, for example in a `watch` on the user in `ap
 
 ```ts
 // src/hooks.client.ts: runs once, in the browser
-import openlens from "@openlens/web";
+import openlens from "@openlens-obs/web";
 import { PUBLIC_OPENLENS_HOST, PUBLIC_OPENLENS_KEY } from "$env/static/public";
 import { version } from "$app/environment"; // kit.version.name, e.g. the git SHA
 openlens.init({ host: PUBLIC_OPENLENS_HOST, key: PUBLIC_OPENLENS_KEY, release: version });
@@ -215,7 +227,7 @@ Set `kit.version.name` to the commit in `svelte.config.js` (`process.env.GITHUB_
 
 ```svelte
 <script>
-  import openlens from "@openlens/web";
+  import openlens from "@openlens-obs/web";
   export let data;
   $: if (data.user) openlens.identify(data.user.id, { role: data.user.role }); else openlens.reset();
 </script>
@@ -241,7 +253,7 @@ View transitions (`<ClientRouter />`) navigate with the History API, so page vie
 
 ```tsx
 // app/entry.client.tsx, before hydrateRoot
-import openlens from "@openlens/web";
+import openlens from "@openlens-obs/web";
 openlens.init({
   host: import.meta.env.VITE_OPENLENS_HOST,
   key: import.meta.env.VITE_OPENLENS_KEY,

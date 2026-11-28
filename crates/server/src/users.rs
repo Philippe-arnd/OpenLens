@@ -174,11 +174,19 @@ pub(crate) async fn load(state: &AppState, id: &str) -> Option<openlens_meta::Us
         .ok()?
 }
 
-/// `GET /users/{id}`.
+#[derive(Deserialize, Default)]
+pub(crate) struct EditQuery {
+    /// `?confirm=delete` opens the removal's dialog (#681).
+    #[serde(default)]
+    confirm: Option<String>,
+}
+
+/// `GET /users/{id}[?confirm=delete]`.
 pub(crate) async fn edit_page(
     _: crate::access::Admin,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<EditQuery>,
 ) -> Response {
     let Some(u) = load(&state, &id).await else {
         return html_page(
@@ -194,7 +202,8 @@ pub(crate) async fn edit_page(
         .into_iter()
         .map(|p| p.id)
         .collect();
-    html_page(StatusCode::OK, openlens_ui::user_edit(&u, s, &ids))
+    let confirm = openlens_ui::Confirm::parse(q.confirm.as_deref());
+    html_page(StatusCode::OK, openlens_ui::user_edit(&u, s, &ids, confirm))
 }
 
 #[derive(Deserialize)]

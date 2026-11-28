@@ -431,6 +431,7 @@ fn page(
     let current = project
         .and_then(|p| group_of(title, p.name))
         .map(|g| g.label);
+    let (body, dialog) = lift_dialog(body);
     html! {
         (DOCTYPE)
         html lang="en" data-theme=[prefs.theme] data-nav=[prefs.nav_collapsed.then_some("collapsed")] {
@@ -443,8 +444,10 @@ fn page(
                 link rel="icon" type="image/svg+xml" href="/assets/favicon.svg";
             }
             body {
+                // #680: the first Tab stop skips the sidebar (WCAG 2.4.1).
+                a.skip-link href="#main" { "Skip to content" }
                 (icons::sprite())
-                div.shell {
+                div.shell inert[dialog.is_some()] {
                     aside.side aria-label="OpenLens" {
                         a.brand href="/" title="OpenLens home" aria-label="OpenLens home" {
                             span.blob aria-hidden="true" {}
@@ -476,7 +479,7 @@ fn page(
                             }
                         }
                         @if !tabs.0.is_empty() { div.subnav { (tabs) } }
-                        main { (body) }
+                        main #main tabindex="-1" { (body) }
                         footer {
                             "OpenLens " (env!("CARGO_PKG_VERSION")) " · map → measure → focus → act → compare"
                             @if let Some(u) = update_available() {
@@ -485,8 +488,31 @@ fn page(
                         }
                     }
                 }
+                @if let Some(d) = dialog { (d) }
             }
         }
+    }
+}
+
+/// Splits the open confirmation dialog (see `detail::confirm_dialog`) out
+/// of a page's body, so that the shell renders it beside the page and the
+/// page itself `inert` (#681): no script, and Tab stays in the dialog.
+fn lift_dialog(body: Markup) -> (Markup, Option<Markup>) {
+    use crate::detail::{DIALOG_END, DIALOG_START};
+    let s = body.into_string();
+    let Some(start) = s.find(DIALOG_START) else {
+        return (PreEscaped(s), None);
+    };
+    let Some(len) = s.get(start..).and_then(|t| t.find(DIALOG_END)) else {
+        return (PreEscaped(s), None);
+    };
+    let end = start + len + DIALOG_END.len();
+    match (s.get(..start), s.get(start..end), s.get(end..)) {
+        (Some(before), Some(dialog), Some(after)) => (
+            PreEscaped(format!("{before}{after}")),
+            Some(PreEscaped(dialog.to_owned())),
+        ),
+        _ => (PreEscaped(s), None),
     }
 }
 
@@ -727,6 +753,53 @@ mod tests {
         assert!(!out.contains("popovertarget") && out.contains("/nav/collapsed"));
     }
 
+    /// The opening tag of every element in `html` that Tab reaches, in document order.
+    fn tab_stops(html: &str) -> Vec<&str> {
+        html.match_indices('<')
+            .filter_map(|(i, _)| html[i..].find('>').map(|j| &html[i..=i + j]))
+            .filter(|t| {
+                let name = t[1..]
+                    .split(|c: char| c.is_whitespace() || c == '>')
+                    .next()
+                    .unwrap_or("");
+                !t.contains("tabindex=\"-1\"")
+                    && !t.contains(" disabled")
+                    && !t.contains("type=\"hidden\"")
+                    && (t.contains("tabindex=")
+                        || (name == "a" && t.contains(" href="))
+                        || ["button", "input", "select", "textarea", "summary"].contains(&name))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_first_tab_stop_skips_to_the_main_content() {
+        let html = layout("Events", Some(&demo()), html! { p { "x" } }).into_string();
+        let body = &html[html.find("<body").unwrap()..];
+        let stops = tab_stops(body);
+        // The sidebar alone holds many stops; the skip link comes before all of them.
+        assert!(stops.len() > NAV.len(), "{stops:?}");
+        let first = stops[0];
+        assert!(first.contains("class=\"skip-link\""), "{first}");
+        let target = first
+            .split("href=\"#")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .unwrap();
+        // The target exists once, is the main landmark, and takes focus
+        // without becoming a Tab stop itself.
+        let id = format!("id=\"{target}\"");
+        assert_eq!(body.matches(&id).count(), 1);
+        let at = body.find(&id).unwrap();
+        let tag = &body[body[..at].rfind('<').unwrap()..at + body[at..].find('>').unwrap()];
+        assert!(
+            tag.starts_with("<main") && tag.contains("tabindex=\"-1\""),
+            "{tag}"
+        );
+        // It comes after the sidebar, so the skip saves those stops.
+        assert!(at > body.find("accesskey=").unwrap());
+    }
+
     #[test]
     fn pages_carry_no_inline_style_and_no_script() {
         let b = Board {
@@ -755,5 +828,33 @@ mod tests {
             assert!(!html.contains("style="), "inline style");
             assert!(!html.contains("<script"), "script");
         }
+    }
+
+    #[test]
+    fn an_open_confirmation_leaves_the_page_behind_it_inert() {
+        let plain = layout(
+            "Flags",
+            Some(&demo()),
+            html! { p { "<!--confirm-dialog-->" } },
+        )
+        .into_string();
+        assert!(!plain.contains(" inert"), "escaped text opens nothing");
+        let dialog = crate::detail::confirm_dialog(
+            "Delete it?",
+            html! { "Gone for good." },
+            html! { form method="post" action="/x" { button type="submit" { "Delete" } } },
+        );
+        let html = layout(
+            "Flags",
+            Some(&demo()),
+            html! { p { "Before" } (dialog) p { "After" } },
+        )
+        .into_string();
+        let shell = html.find("<div class=\"shell\" inert>").unwrap();
+        let open = html.find("<dialog").unwrap();
+        let shell_end = html.rfind("</footer>").unwrap();
+        assert!(open > shell_end, "the dialog is outside the inert shell");
+        assert!(html.find("Before").unwrap() > shell && html.find("After").unwrap() < shell_end);
+        assert_eq!(html.matches("<dialog").count(), 1);
     }
 }
