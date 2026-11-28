@@ -514,12 +514,19 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
 /// What [`Meta::create_share_link`] needs to make a share link.
 #[derive(Debug, Clone, Copy)]
 pub struct NewShareLink<'a> {
+    /// The project the link opens.
     pub project: &'a str,
+    /// `board` or `digest`.
     pub scope: &'a str,
+    /// The environment the link shows.
     pub environment: &'a str,
+    /// Pin the link to one release.
     pub release: Option<&'a str>,
+    /// Origins allowed to frame the page (`frame-ancestors`).
     pub embed: Option<&'a str>,
+    /// Unix time the link stops working; `None` never expires.
     pub expires_at: Option<i64>,
+    /// Who made it, for the audit log.
     pub created_by: &'a str,
 }
 
