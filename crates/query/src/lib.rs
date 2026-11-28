@@ -615,8 +615,22 @@ impl QueryEngine {
             Err(_) => Err(self.timed_out(limit)),
         }
         .map_err(friendly);
-        // `RUST_LOG=openlens_query=debug` shows what each query costs.
-        tracing::debug!(ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), sql = %sql.chars().take(160).collect::<String>(), "query");
+        // `RUST_LOG=openlens_query=debug` shows what each query costs: its
+        // time, the process's resident memory and the query pool's use as
+        // it ends (#748), so a run says which queries take memory.
+        let pool_mb = self
+            .runtime
+            .as_ref()
+            .map(|r| r.memory_pool.reserved() / (1024 * 1024));
+        tracing::debug!(
+            ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            // `sql` right after `ms`: the `scale` job reads them in that
+            // order (queries.txt).
+            sql = %sql.chars().take(160).collect::<String>(),
+            rss_mb = host::resident_mib(),
+            pool_mb,
+            "query"
+        );
         out
     }
 }
