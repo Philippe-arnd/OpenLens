@@ -4,6 +4,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
 ### Added
 
 - **Configuration reference** (#697): `docs/configuration.md` lists every optional `OPENLENS_*` variable with its default and decision; `cargo xtask env-docs` now checks that page.
@@ -626,7 +628,8 @@ These changes concern instances that ran pre-release builds:
 - Every input is treated as hostile: bounded sizes, a rejection list per event, no `unwrap`/`panic` in production code, and read-only SQL scoped to one project with time, memory and row caps.
 - HMAC session cookies (`HttpOnly`, `SameSite=Lax`), and origin checks on dashboard forms.
 
-[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.6.1...v0.7.0
 [0.6.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.4.0...v0.5.0
