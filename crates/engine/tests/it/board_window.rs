@@ -11,13 +11,14 @@ fn ev(n: usize, release: Option<&str>, user: usize, hours_ago: i64) -> Event {
 }
 
 fn ev_at(n: usize, release: Option<&str>, user: usize, ts: chrono::DateTime<Utc>) -> Event {
-    let hours_ago = (Utc::now() - ts).num_hours();
+    // One session per user and instant, named from the event's own time
+    // rather than from how long ago it was when the row was built (#693).
     Event {
         uuid: format!("w-{n}"),
         project: "p".into(),
         event: "$pageview".into(),
         distinct_id: format!("u{user}"),
-        session_id: Some(format!("s{user}-{hours_ago}")),
+        session_id: Some(format!("s{user}-{}", ts.timestamp())),
         timestamp: ts,
         received_at: ts,
         url: None,

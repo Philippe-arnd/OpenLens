@@ -189,3 +189,43 @@ async fn an_open_incident_is_offered_an_update_and_a_closed_one_a_resolution() {
     assert_eq!(l["announcements"][0]["level"], "outage");
     assert_eq!(l["offers"][0]["kind"], "mark_resolved");
 }
+
+#[tokio::test]
+async fn deleting_an_announcement_needs_its_confirmation() {
+    let h = harness();
+    let (s, a) = call(
+        &h,
+        "POST",
+        LIST,
+        "adm_test",
+        serde_json::json!({"title": "Maintenance tonight", "level": "information"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let id = a["id"].as_i64().unwrap();
+    let owner = login_cookie(&h).await;
+    let listed = |l: &serde_json::Value| {
+        l["announcements"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|x| x["id"] == id))
+    };
+    // The page's Delete opens the dialog; the page behind it is inert.
+    let page = format!("/p/default/uptime/announcements/{id}");
+    let edit = body_text(get(&h, &page, Some(&owner), false).await).await;
+    assert!(edit.contains("?confirm=delete") && !edit.contains("<dialog"));
+    let open = format!("{page}?confirm=delete");
+    let dialog = body_text(get(&h, &open, Some(&owner), false).await).await;
+    assert!(dialog.contains("<dialog") && dialog.contains("class=\"shell\" inert"));
+    // A post without the typed word, or with another word, deletes nothing.
+    let delete = format!("{page}/delete");
+    for body in ["", "confirm=", "confirm=yes"] {
+        let s = post_form(&h, &delete, &owner, body).await;
+        assert!(s.is_client_error(), "{body:?}: {s}");
+        let (_, l) = call(&h, "GET", LIST, "adm_test", serde_json::Value::Null).await;
+        assert!(listed(&l), "{body:?} deleted it");
+    }
+    let s = post_form(&h, &delete, &owner, "confirm=delete").await;
+    assert!(s.is_redirection(), "{s}");
+    let (_, l) = call(&h, "GET", LIST, "adm_test", serde_json::Value::Null).await;
+    assert!(!listed(&l), "the confirmed delete deletes it");
+}
