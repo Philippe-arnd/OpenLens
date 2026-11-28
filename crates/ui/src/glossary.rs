@@ -391,11 +391,18 @@ fn col_info(label: &str) -> Markup {
             c.get()
         })
     );
+    help(&id, label, html! { (def) })
+}
+
+/// The ⓘ button and the popover it opens, for a definition: native
+/// `popovertarget`, so a click or Enter opens it, Escape or a click
+/// elsewhere closes it, and the browser sets `aria-expanded` (#682). The
+/// popover is a sibling of the button, so a click inside it does not
+/// toggle it.
+fn help(id: &str, what: &str, body: Markup) -> Markup {
     html! {
-        span.kpi-info tabindex="0" aria-describedby=(id) aria-label={ "What is " (label) "?" } {
-            "ⓘ"
-            span.kpi-def role="tooltip" id=(id) { (def) }
-        }
+        button.kpi-info type="button" popovertarget=(id) aria-label={ "What is " (what) "?" } { "ⓘ" }
+        span.kpi-def popover="auto" id=(id) { (body) }
     }
 }
 
@@ -415,8 +422,7 @@ pub(crate) fn definition(label: &str) -> Option<&'static str> {
     KPI.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
 }
 
-/// The ⓘ that shows a definition on hover, focus or tap (a focusable
-/// element; `aria-describedby` reads it to screen readers).
+/// The ⓘ button that opens a definition on click, Enter or tap.
 pub(crate) fn info(label: &str) -> Markup {
     let Some(def) = definition(label) else {
         return html! {};
@@ -432,12 +438,7 @@ pub(crate) fn info(label: &str) -> Markup {
             })
             .collect::<String>()
     );
-    html! {
-        span.kpi-info tabindex="0" aria-describedby=(id) aria-label={ "What is " (label) "?" } {
-            "ⓘ"
-            span.kpi-def role="tooltip" id=(id) { (def) }
-        }
-    }
+    help(&id, label, html! { (def) })
 }
 
 /// The ⓘ of a Web Vital (#408): what the visitor feels and the
@@ -448,14 +449,11 @@ pub(crate) fn vital_info(name: &str) -> Markup {
     };
     let id = format!("def-vital-{}", name.to_ascii_lowercase());
     let show = |v| openlens_engine::vitals::show(name, v);
-    html! {
-        span.kpi-info tabindex="0" aria-describedby=(id) aria-label={ "What is " (name) "?" } {
-            "ⓘ"
-            span.kpi-def role="tooltip" id=(id) {
-                strong { (g.title) } ". " (g.feels) " Good: " (show(g.good)) " or less; poor: above " (show(g.poor)) "."
-            }
-        }
-    }
+    help(
+        &id,
+        name,
+        html! { strong { (g.title) } ". " (g.feels) " Good: " (show(g.good)) " or less; poor: above " (show(g.poor)) "." },
+    )
 }
 
 #[cfg(test)]
@@ -633,7 +631,7 @@ mod tests {
     fn column_tooltips_have_distinct_ids() {
         let a = super::th_num("Users").into_string();
         let b = super::th_num("Users").into_string();
-        assert!(a.contains("aria-describedby=\"col-") && a.contains("role=\"tooltip\""));
+        assert!(a.contains("popovertarget=\"col-") && a.contains("popover=\"auto\""));
         assert_ne!(a, b, "a repeated header gets its own id");
         assert!(
             super::th_def("Confidence")
@@ -653,10 +651,11 @@ mod tests {
     }
 
     #[test]
-    fn the_info_mark_is_focusable_and_described() {
+    fn the_info_mark_is_a_button_that_opens_its_definition() {
         let html = super::info("Stickiness").into_string();
-        assert!(html.contains("tabindex=\"0\""));
-        assert!(html.contains("aria-describedby=\"def-stickiness\""));
+        assert!(html.contains("<button class=\"kpi-info\" type=\"button\""));
+        assert!(html.contains("popovertarget=\"def-stickiness\""));
+        assert!(!html.contains("tabindex") && !html.contains("<span class=\"kpi-info\""));
         assert!(html.contains("id=\"def-stickiness\""));
         assert!(
             super::info("Revenue (EUR)")

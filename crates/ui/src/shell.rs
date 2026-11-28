@@ -2,7 +2,8 @@
 //! nine sections, the user menu), the sticky top bar with the breadcrumb
 //! and a place for the page's context, and the section tabs under it. No
 //! script: the user menu is a native `popover`, the
-//! sections have `accesskey` 1–9 (v2.1 order, #621).
+//! sections come in the v2.1 order (#621); no `accesskey`, which can collide with
+//! screen reader shortcuts (#685): the "Go to" form is the keyboard way.
 //!
 //! Moved out of `lib.rs` (the file-length check) when the shell changed.
 
@@ -444,7 +445,9 @@ fn page(
     let current = project
         .and_then(|p| group_of(title, p.name))
         .map(|g| g.label);
-    let (body, dialog) = lift_dialog(body);
+    let (body, dialog) = lift_dialog(PreEscaped(crate::table_names::name_tables(
+        body.into_string(),
+    )));
     html! {
         (DOCTYPE)
         html lang="en" data-theme=[prefs.theme] data-nav=[prefs.nav_collapsed.then_some("collapsed")] {
@@ -452,7 +455,9 @@ fn page(
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="color-scheme" content="light dark";
-                title { (title) " · OpenLens" }
+                // Tabs of several projects read apart (#682); an instance page that
+                // only keeps the last project's menu does not name it.
+                title { (title) @if let Some(p) = project.filter(|_| scope_of(title).is_none()) { " · " (p.name) } " · OpenLens" }
                 link rel="stylesheet" href=(crate::css_href());
                 link rel="icon" type="image/svg+xml" href="/assets/favicon.svg";
             }
@@ -472,10 +477,26 @@ fn page(
                                 span.label { (p.name) small { "Switch project" } }
                             }
                             (goto::goto_form(p))
-                            nav.side-nav aria-label="Project" {
-                                @for (i, g) in NAV.iter().enumerate() {
-                                    a href={ "/p/" (p.id) (g.tabs[0].0) } title=(g.label) accesskey=(i + 1) aria-current=[(current == Some(g.label)).then_some("page")] {
-                                        (icon(g.icon)) span.label { (g.label) } kbd aria-hidden="true" { (i + 1) }
+                            nav.side-nav.side-wide aria-label="Project" {
+                                @for g in NAV.iter() {
+                                    a href={ "/p/" (p.id) (g.tabs[0].0) } title=(g.label) aria-current=[(current == Some(g.label)).then_some("page")] {
+                                        (icon(g.icon)) span.label { (g.label) }
+                                    }
+                                }
+                            }
+                            // On a phone the rail has no room for names (#684): one
+                            // button opens the same destinations, each named. A
+                            // `details`, so it works without a script.
+                            details.nav-menu {
+                                summary aria-label="Menu" { (icon("menu")) }
+                                nav.nav-panel aria-label="Project menu" {
+                                    @for g in NAV.iter() {
+                                        a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
+                                            (icon(g.icon)) (g.label)
+                                        }
+                                    }
+                                    @if viewer_has_portfolio() {
+                                        a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
                                     }
                                 }
                             }
@@ -694,14 +715,40 @@ mod tests {
     }
 
     #[test]
-    fn every_section_has_its_access_key_and_the_current_one_is_marked() {
+    fn the_current_section_is_marked_and_no_access_key_is_set() {
         let html = layout("Events", Some(&demo()), html! {}).into_string();
-        assert_eq!(html.matches("accesskey=").count(), NAV.len());
-        for k in 1..=NAV.len() {
-            assert!(html.contains(&format!("accesskey=\"{k}\"")), "{k}");
+        assert!(
+            !html.contains("accesskey"),
+            "access keys can collide with screen readers"
+        );
+        assert!(html.contains("title=\"Behaviour\" aria-current=\"page\""));
+    }
+
+    /// The phone menu (#684) names every destination, and is a `details`:
+    /// no script needed.
+    #[test]
+    fn a_project_page_title_names_the_project_and_an_instance_page_does_not() {
+        let html = layout("Events", Some(&demo()), html! {}).into_string();
+        let title = &html[html.find("<title>").unwrap()..html.find("</title>").unwrap()];
+        assert!(
+            title.contains("Events · ") && title.ends_with(" · OpenLens"),
+            "{title}"
+        );
+        assert_eq!(title.matches(" · ").count(), 2, "{title}");
+        let html = layout("API tokens", Some(&demo()), html! {}).into_string();
+        let title = &html[html.find("<title>").unwrap()..html.find("</title>").unwrap()];
+        assert_eq!(title.matches(" · ").count(), 1, "{title}");
+    }
+
+    #[test]
+    fn the_phone_menu_names_every_section_without_a_script() {
+        let html = layout("Events", Some(&demo()), html! {}).into_string();
+        let menu = &html[html.find("<details class=\"nav-menu\"").unwrap()..];
+        let menu = &menu[..menu.find("</details>").unwrap()];
+        for g in NAV.iter() {
+            assert!(menu.contains(&format!("{}</a>", g.label)), "{}", g.label);
         }
-        let behaviour = NAV.iter().position(|g| g.label == "Behaviour").unwrap() + 1;
-        assert!(html.contains(&format!("accesskey=\"{behaviour}\" aria-current=\"page\"")));
+        assert!(!html.contains("<script"));
     }
 
     #[test]
@@ -737,12 +784,12 @@ mod tests {
                 "{title}: {tabs}"
             );
             let html = layout(title, Some(&p), html! {}).into_string();
-            let key = NAV.iter().position(|g| g.label == section).unwrap() + 1;
             assert!(
-                html.contains(&format!("accesskey=\"{key}\" aria-current=\"page\"")),
+                html.contains(&format!("title=\"{section}\" aria-current=\"page\"")),
                 "{title}"
             );
-            assert_eq!(html.matches("aria-current=\"page\"").count(), 3, "{title}");
+            // Sidebar, phone menu and tabs.
+            assert_eq!(html.matches("aria-current=\"page\"").count(), 4, "{title}");
         }
         let live = section_tabs("Live", &p).into_string();
         assert!(!live.contains("/timeline") && !live.contains("/releases"));
@@ -817,7 +864,7 @@ mod tests {
             "{tag}"
         );
         // It comes after the sidebar, so the skip saves those stops.
-        assert!(at > body.find("accesskey=").unwrap());
+        assert!(at > body.find("aria-label=\"Project\"").unwrap());
     }
 
     #[test]

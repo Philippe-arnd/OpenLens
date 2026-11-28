@@ -47,6 +47,7 @@ mod releases;
 mod routes_page;
 mod settings;
 mod shell;
+mod table_names;
 mod tables;
 pub(crate) use tables::family_label;
 mod slo;
