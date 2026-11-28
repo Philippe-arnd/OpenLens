@@ -52,11 +52,10 @@ pub(super) async fn login_password(
         return fail(&state);
     }
     let ip = crate::capture::client_ip(&peer, &headers);
-    let attempt = crate::password::Attempt::begin(&email, ip.as_deref());
+    let attempt = crate::password::Attempt::begin(&email, ip.as_deref()).await;
     let user = match &attempt {
         None => None,
-        Some(a) => {
-            tokio::time::sleep(a.wait).await;
+        Some(_) => {
             let meta = state.meta.clone();
             let (e2, pw) = (email.clone(), f.password.clone());
             // One Argon2 run whatever the account (SEC-F).

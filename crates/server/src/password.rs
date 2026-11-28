@@ -9,8 +9,10 @@
 //!   for a missing one), so the time taken tells nothing about the account.
 //! - Failures slow the next attempt down instead of locking the account
 //!   (no one can lock someone else out): after [`FREE_FAILS`] failures for one
-//!   email within [`WINDOW`], each attempt waits [`backoff`] first, and only
-//!   one attempt per email runs at a time. One client address gets at most
+//!   email within [`WINDOW`], each attempt waits [`backoff`] first, then
+//!   the checks for one email run one at a time, in turn: attempts queue,
+//!   none is refused because another is running, so flooding an email
+//!   cannot shut its owner out (SEC-F). One client address gets at most
 //!   [`MAX_IP_FAILS`] failures per window, whatever the emails.
 //! - The counters live in memory: a restart clears them (one pod).
 //! - Changing a password signs out that user's other sessions: a session
@@ -19,7 +21,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use argon2::password_hash::{PasswordHash, SaltString};
@@ -143,16 +145,32 @@ pub(crate) fn check_new(password: &str, again: &str) -> Result<(), (&'static str
     Ok(())
 }
 
-/// Failures per key (`e:<email>` or `ip:<address>`), and whether an
-/// attempt for it is running.
-#[derive(Clone, Copy)]
+/// Failures per key (`e:<email>` or `ip:<address>`), the attempts for it
+/// still running, and (for an email) the slot its checks take in turn.
 struct Fails {
     n: u32,
     at: Instant,
-    busy: bool,
+    running: u32,
+    slot: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Fails {
+    fn new() -> Self {
+        Fails {
+            n: 0,
+            at: Instant::now(),
+            running: 0,
+            slot: Arc::default(),
+        }
+    }
 }
 
 static FAILS: Mutex<Option<HashMap<String, Fails>>> = Mutex::new(None);
+
+/// The longest an attempt waits for its email's slot, after its backoff.
+/// A check holds the slot only while Argon2 runs (tens of milliseconds),
+/// so only a flood of hundreds of attempts at once reaches it.
+const SLOT_WAIT: Duration = Duration::from_secs(10);
 
 /// The wait before an attempt after `n` failures: none for the first
 /// [`FREE_FAILS`], then 1 s, 2 s, 4 s… up to 30 s.
@@ -167,15 +185,18 @@ fn with<T>(f: impl FnOnce(&mut HashMap<String, Fails>) -> T) -> Option<T> {
     let mut g = FAILS.lock().ok()?;
     let m = g.get_or_insert_with(HashMap::new);
     if m.len() > 10_000 {
-        m.retain(|_, v| v.busy || v.at.elapsed() < WINDOW);
+        m.retain(|_, v| v.running > 0 || v.at.elapsed() < WINDOW);
     }
     Some(f(m))
 }
 
-fn count(m: &HashMap<String, Fails>, key: &str) -> u32 {
-    m.get(key)
-        .filter(|v| v.at.elapsed() < WINDOW)
-        .map_or(0, |v| v.n)
+/// The entry for `key`, its failures forgotten once the window is over.
+fn entry(m: &mut HashMap<String, Fails>, key: String) -> &mut Fails {
+    let v = m.entry(key).or_insert_with(Fails::new);
+    if v.at.elapsed() >= WINDOW {
+        v.n = 0;
+    }
+    v
 }
 
 /// One sign-in attempt for an email, from a client address (`None`: direct
@@ -184,41 +205,56 @@ fn count(m: &HashMap<String, Fails>, key: &str) -> u32 {
 pub(crate) struct Attempt {
     email: String,
     ip: Option<String>,
-    /// How long to wait before checking the password.
-    pub(crate) wait: Duration,
+    /// How long it waits before checking the password.
+    wait: Duration,
+    /// The email's slot, once taken: one check per email at a time.
+    slot: Option<tokio::sync::OwnedMutexGuard<()>>,
     finished: bool,
 }
 
 impl Attempt {
-    /// Start an attempt; `None` when it is refused at once: this address
-    /// failed too often, or another attempt for this email is running.
-    pub(crate) fn begin(email: &str, ip: Option<&str>) -> Option<Attempt> {
-        let e = format!("e:{email}");
+    /// Start an attempt: wait out the email's backoff, then take its slot
+    /// in turn. `None` only when this address used up its failures (or,
+    /// past [`SLOT_WAIT`], under a flood): attempts by others for the same
+    /// email queue with this one, they never shut it out (SEC-F).
+    pub(crate) async fn begin(email: &str, ip: Option<&str>) -> Option<Attempt> {
+        let (mut a, slot) = Self::reserve(email, ip)?;
+        // The backoff runs before the slot is taken, so a slowed-down
+        // attempt does not hold up the others.
+        tokio::time::sleep(a.wait).await;
+        a.slot = Some(
+            tokio::time::timeout(SLOT_WAIT, slot.lock_owned())
+                .await
+                .ok()?,
+        );
+        Some(a)
+    }
+
+    /// Count the attempt as running (for the email and the address) and
+    /// work out its wait; `None` when the address is over its budget.
+    /// Running attempts count against the budget, so a burst cannot go
+    /// past it before the failures are known.
+    fn reserve(email: &str, ip: Option<&str>) -> Option<(Attempt, Arc<tokio::sync::Mutex<()>>)> {
         with(|m| {
-            if let Some(ip) = ip
-                && count(m, &format!("ip:{ip}")) >= MAX_IP_FAILS
-            {
-                return None;
+            if let Some(ip) = ip {
+                let v = entry(m, format!("ip:{ip}"));
+                if v.n.saturating_add(v.running) >= MAX_IP_FAILS {
+                    return None;
+                }
+                v.running += 1;
             }
-            let n = count(m, &e);
-            let v = m.entry(e).or_insert(Fails {
-                n: 0,
-                at: Instant::now(),
-                busy: false,
-            });
-            if v.busy {
-                return None;
-            }
-            if v.at.elapsed() >= WINDOW {
-                v.n = 0;
-            }
-            v.busy = true;
-            Some(Attempt {
-                email: email.to_owned(),
-                ip: ip.map(str::to_owned),
-                wait: backoff(n),
-                finished: false,
-            })
+            let v = entry(m, format!("e:{email}"));
+            v.running += 1;
+            Some((
+                Attempt {
+                    email: email.to_owned(),
+                    ip: ip.map(str::to_owned),
+                    wait: backoff(v.n),
+                    slot: None,
+                    finished: false,
+                },
+                v.slot.clone(),
+            ))
         })
         .flatten()
     }
@@ -238,22 +274,20 @@ impl Attempt {
         self.finished = true;
         let (email, ip) = (format!("e:{}", self.email), self.ip.take());
         with(|m| {
+            release(m, &email, ip.as_deref());
             if ok {
-                m.remove(&email);
+                if let Some(v) = m.get_mut(&email) {
+                    v.n = 0;
+                    if v.running == 0 {
+                        m.remove(&email);
+                    }
+                }
                 return;
             }
             let mut bump = |k: String| {
-                let v = m.entry(k).or_insert(Fails {
-                    n: 0,
-                    at: Instant::now(),
-                    busy: false,
-                });
-                if v.at.elapsed() >= WINDOW {
-                    v.n = 0;
-                }
-                v.n += 1;
+                let v = entry(m, k);
+                v.n = v.n.saturating_add(1);
                 v.at = Instant::now();
-                v.busy = false;
             };
             bump(email);
             if let Some(ip) = ip {
@@ -263,17 +297,25 @@ impl Attempt {
     }
 }
 
+/// An attempt for this email and address is over.
+fn release(m: &mut HashMap<String, Fails>, email: &str, ip: Option<&str>) {
+    if let Some(v) = m.get_mut(email) {
+        v.running = v.running.saturating_sub(1);
+    }
+    if let Some(ip) = ip
+        && let Some(v) = m.get_mut(&format!("ip:{ip}"))
+    {
+        v.running = v.running.saturating_sub(1);
+    }
+}
+
 impl Drop for Attempt {
     /// An attempt dropped without [`Attempt::done`] (an error on the way)
     /// frees its email.
     fn drop(&mut self) {
         if !self.finished {
             let e = format!("e:{}", self.email);
-            with(|m| {
-                if let Some(v) = m.get_mut(&e) {
-                    v.busy = false;
-                }
-            });
+            with(|m| release(m, &e, self.ip.as_deref()));
         }
     }
 }
@@ -331,32 +373,69 @@ mod tests {
         assert!(check_new("violet tram seven", "violet tram seven").is_ok());
     }
 
+    /// The wait an attempt for `e` would get now (the attempt is dropped,
+    /// counting nothing).
+    fn wait_of(e: &str) -> Duration {
+        Attempt::reserve(e, None).unwrap().0.wait
+    }
+
     #[test]
     fn failures_slow_down_one_email_never_lock_it() {
-        let e = "backoff-test@example.com";
+        let e = "[EMAIL_REDACTED]";
         for i in 0..FREE_FAILS + 2 {
-            let a = Attempt::begin(e, None).unwrap();
-            assert_eq!(a.wait, backoff(i));
-            assert!(Attempt::begin(e, None).is_none(), "one at a time");
-            a.done(false);
+            assert_eq!(wait_of(e), backoff(i));
+            Attempt::reserve(e, None).unwrap().0.done(false);
         }
         assert_eq!(backoff(FREE_FAILS), Duration::from_secs(1));
         assert_eq!(backoff(FREE_FAILS + 1), Duration::from_secs(2));
         assert_eq!(backoff(FREE_FAILS + 20), Duration::from_secs(30));
         // Still allowed (slowly), and a good sign-in forgets the failures.
-        Attempt::begin(e, None).unwrap().done(true);
-        assert_eq!(Attempt::begin(e, None).unwrap().wait, Duration::ZERO);
+        Attempt::reserve(e, None).unwrap().0.done(true);
+        assert_eq!(wait_of(e), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn a_flood_on_an_email_queues_its_owner_never_refuses_them() {
+        let e = "[EMAIL_REDACTED]";
+        // Someone else's attempt is running for this email...
+        let first = Attempt::begin(e, Some("198.51.100.1")).await.unwrap();
+        // ...and more of theirs, from many addresses, queue behind it.
+        let flood: Vec<_> = (2..12)
+            .map(|i| {
+                tokio::spawn(async move {
+                    if let Some(a) = Attempt::begin(e, Some(&format!("198.51.100.{i}"))).await {
+                        a.done(false);
+                    }
+                })
+            })
+            .collect();
+        // The owner's attempt waits its turn instead of being refused.
+        let owner = tokio::spawn(async move {
+            Attempt::begin(e, Some("192.0.2.1"))
+                .await
+                .map(|a| a.done(true))
+        });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!owner.is_finished(), "one check per email at a time");
+        first.done(false);
+        for f in flood {
+            f.await.unwrap();
+        }
+        assert!(owner.await.unwrap().is_some(), "the owner's attempt ran");
     }
 
     #[test]
     fn one_address_has_a_failure_budget_across_emails() {
         let ip = Some("203.0.113.77");
         for i in 0..MAX_IP_FAILS {
-            Attempt::begin(&format!("ip-test-{i}@example.com"), ip)
+            Attempt::reserve(&format!("ip-test-{i}@example.com"), ip)
                 .unwrap()
+                .0
                 .done(false);
         }
-        assert!(Attempt::begin("ip-test-last@example.com", ip).is_none());
-        assert!(Attempt::begin("ip-test-last@example.com", Some("203.0.113.78")).is_some());
+        assert!(Attempt::reserve("[EMAIL_REDACTED]", ip).is_none());
+        assert!(Attempt::reserve("[EMAIL_REDACTED]", Some("203.0.113.78")).is_some());
     }
 }
