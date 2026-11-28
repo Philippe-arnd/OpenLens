@@ -39,6 +39,7 @@ fn opens_card(tag: &str) -> bool {
 pub(crate) fn name_tables(html: String) -> String {
     let mut edits: Vec<(usize, String)> = Vec::new();
     let mut heading: Option<String> = None;
+    let mut in_card = false;
     let mut next_id = 0usize;
     let mut i = 0;
     while let Some(off) = html.get(i..).and_then(|r| r.find('<')) {
@@ -48,8 +49,9 @@ pub(crate) fn name_tables(html: String) -> String {
             break;
         };
         if opens_card(tag) {
+            in_card = true;
             heading = None;
-        } else if is(tag, "h2") && heading.is_none() {
+        } else if in_card && heading.is_none() && is(tag, "h2") {
             let id = if let Some(id) = attr(tag, "id") {
                 id.to_owned()
             } else {
