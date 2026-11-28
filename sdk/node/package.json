@@ -1,6 +1,6 @@
 {
   "name": "@openlens-obs/node",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "OpenLens server SDK for Node: capture server-side events, identify users, check flags. No dependencies.",
   "license": "AGPL-3.0-only",
   "type": "module",
