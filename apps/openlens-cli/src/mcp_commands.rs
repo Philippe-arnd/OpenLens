@@ -106,7 +106,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "propose_action",
-            effect: Effect::Additive,
+            effect: Effect::ReadOnly,
             description: "Propose to work on a next action (its id from next_actions), with an optional note on what you plan. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page, which files the ticket; until then it stays `proposed`. Proposing again, or an action already further, changes nothing. A dismissed action cannot be proposed until its dismissal ends.",
             input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500}})),"required":["id"]}),
         },
