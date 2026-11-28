@@ -51,6 +51,32 @@ impl OpenLensTools {
     }
 }
 
+/// Rows the `sql` tool returns when the agent gives no `limit`, and the
+/// most it may ask for: one call must not flood the agent's context (#687).
+const SQL_DEFAULT_ROWS: u64 = 200;
+const SQL_MAX_ROWS: u64 = 1000;
+
+/// The `sql` tool's result: at most the agent's `limit` rows (default
+/// [`SQL_DEFAULT_ROWS`], at most [`SQL_MAX_ROWS`]), saying when it cut.
+fn capped_rows(mut rows: Vec<Value>, args: &Value) -> Value {
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(SQL_DEFAULT_ROWS, |l| l.clamp(1, SQL_MAX_ROWS));
+    let total = rows.len();
+    rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    if rows.len() < total {
+        return json!({
+            "truncated": true,
+            "shown": rows.len(),
+            "total": total,
+            "hint": "add LIMIT or narrow the period / filters, or pass a larger `limit`",
+            "rows": rows,
+        });
+    }
+    json!({ "rows": rows })
+}
+
 fn s(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(Value::as_str).map(str::to_owned)
 }
@@ -327,8 +353,8 @@ impl Tools for OpenLensTools {
             ToolSpec {
                 name: "sql",
                 effect: Effect::ReadOnly,
-                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date. Prune with `date >= 'YYYY-MM-DD'`. Max 10k rows.",
-                input_schema: json!({"type":"object","properties":with(json!({"query":{"description":"One read-only SQL statement on the table `events`","type":"string"}})),"required":["query"]}),
+                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date. Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period.",
+                input_schema: json!({"type":"object","properties":with(json!({"query":{"description":"One read-only SQL statement on the table `events`","type":"string"},"limit":{"description":"Rows returned at most (default 200)","type":"integer","minimum":1,"maximum":SQL_MAX_ROWS}})),"required":["query"]}),
             },
             ToolSpec {
                 name: "flags",
@@ -801,7 +827,7 @@ impl Tools for OpenLensTools {
             }
             "sql" => {
                 let query = s(args, "query").ok_or("query is required")?;
-                Ok(json!({ "rows": c.sql(&project(args), &query)? }))
+                Ok(capped_rows(c.sql(&project(args), &query)?, args))
             }
             "flags" => {
                 let (st, v) = c.call(

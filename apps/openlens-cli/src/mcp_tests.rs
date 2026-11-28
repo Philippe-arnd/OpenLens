@@ -87,3 +87,29 @@ fn files_outside_the_read_root_are_refused_even_when_they_exist() {
         "a symlink cannot point out of the root"
     );
 }
+
+#[test]
+fn sql_returns_at_most_the_row_cap_and_says_it_cut() {
+    let rows = |n: usize| (0..n).map(|i| json!({ "n": i })).collect::<Vec<_>>();
+    let cut = capped_rows(rows(10_000), &json!({}));
+    assert_eq!(cut["truncated"], true);
+    let shown = cut["rows"].as_array().unwrap().len();
+    assert!(shown < 10_000);
+    assert_eq!(cut["shown"], shown);
+    assert_eq!(cut["total"], 10_000);
+    let asked = capped_rows(rows(10_000), &json!({ "limit": 1_000_000 }));
+    assert!(
+        asked["rows"].as_array().unwrap().len() < 10_000,
+        "the maximum holds"
+    );
+    assert!(
+        asked["rows"].as_array().unwrap().len() > shown,
+        "a larger limit gives more"
+    );
+    let small = capped_rows(rows(3), &json!({}));
+    assert_eq!(
+        small,
+        json!({ "rows": rows(3) }),
+        "a small result is unchanged"
+    );
+}
