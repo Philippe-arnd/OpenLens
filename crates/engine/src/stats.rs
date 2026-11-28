@@ -107,6 +107,12 @@ pub fn benjamini_hochberg(ps: &[f64], q: f64) -> Vec<bool> {
     ps.iter().map(|p| discovered(cut, *p)).collect()
 }
 
+/// [`two_proportions_from`] with `min` last: the conversion drivers card
+/// (#713) compares groups of users with their own minimum.
+pub fn two_proportions_min(p1: f64, n1: i64, p2: f64, n2: i64, min: i64) -> Option<f64> {
+    two_proportions_from(min, p1, n1, p2, n2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

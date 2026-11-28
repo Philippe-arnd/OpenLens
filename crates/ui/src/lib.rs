@@ -55,7 +55,7 @@ mod totp;
 mod vitals;
 mod world;
 pub use announcements::{
-    NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
+    NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };
 pub use audience::*;
 pub use board::*;

@@ -51,6 +51,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "init",
     "insights",
     "kpi_report",
+    "lifecycle",
     "live",
     "login_link",
     "map_health",

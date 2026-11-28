@@ -63,8 +63,24 @@ fn s(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
+/// A path segment or query value, percent-encoded (RFC 3986 unreserved
+/// characters kept). Every value an agent passes goes through it before
+/// it reaches a URL (#667).
+fn enc(v: &str) -> String {
+    v.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The project id as a path segment, percent-encoded.
 fn project(args: &Value) -> String {
-    s(args, "project").unwrap_or_else(|| "default".into())
+    enc(&s(args, "project").unwrap_or_else(|| "default".into()))
 }
 
 /// The `PATCH /api/projects/{id}` body of the `environments` tool's
@@ -194,12 +210,12 @@ impl OpenLensTools {
             },
             ToolSpec {
                 name: "goals",
-                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, on track, at risk, off track), guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), and suggested targets per KPI.",
+                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, on track, at risk, off track), guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "set_goal",
-                description: "Set a goal: a KPI key from `goals` suggestions (or success:<feature>), a target in KPI units (a share as 0-1), and a deadline (YYYY-MM-DD) or a number of releases. Optional guardrails: KPIs that must not get worse, with a limit (default 5% worse than now).",
+                description: "Set a goal: a KPI key from `goals` suggestions (or success:<feature>), a target in KPI units (a share as 0-1). Business KPIs, offered only when their data exists: revenue (last 30 days, one currency), paid_conversion (needs plans: with a free and a paid plan), signup_rate (needs anonymous traffic, not cookieless), weekly_retention (week-1 retention of weekly cohorts), feature_adoption:<feature key of the map>; a refused one says why. Also a deadline (YYYY-MM-DD) or a number of releases. Optional guardrails: KPIs that must not get worse, with a limit (default 5% worse than now).",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "kpi":{"type":"string"},
                     "target":{"type":"number"},
@@ -251,7 +267,7 @@ impl OpenLensTools {
             },
             ToolSpec {
                 name: "verify",
-                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature. Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, verdicts present), each with how to turn it on.",
+                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, verdicts present), each with how to turn it on.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -266,12 +282,12 @@ impl OpenLensTools {
             },
             ToolSpec {
                 name: "kpi_report",
-                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users, sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'.",
+                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users, sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"by":{"type":"string","enum":["role","account","plan","page","feature"]}}))}),
             },
             ToolSpec {
                 name: "user_timeline",
-                description: "One user's story: role, account, plan, role changes, recorded sessions (with dashboard links) and their latest 100 events (90 days). Use it to see what a churned or frustrated user did.",
+                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days). Use it to see what a churned or frustrated user did.",
                 input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"type":"string"}})),"required":["distinct_id"]}),
             },
             ToolSpec {
@@ -497,33 +513,12 @@ impl Tools for OpenLensTools {
             "releases" => {
                 let mut path = format!("/api/projects/{}/releases", project(args));
                 if let Some(e) = s(args, "env") {
-                    let enc: String = e
-                        .bytes()
-                        .map(|b| {
-                            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
-                                (b as char).to_string()
-                            } else {
-                                format!("%{b:02X}")
-                            }
-                        })
-                        .collect();
-                    path.push_str(&format!("?env={enc}"));
+                    path.push_str(&format!("?env={}", enc(&e)));
                 }
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "release_report" => {
-                let enc = |v: &str| -> String {
-                    v.bytes()
-                        .map(|b| {
-                            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
-                                (b as char).to_string()
-                            } else {
-                                format!("%{b:02X}")
-                            }
-                        })
-                        .collect()
-                };
                 let Some(release) = s(args, "release") else {
                     return Err("release is required".into());
                 };
@@ -541,17 +536,7 @@ impl Tools for OpenLensTools {
             "delivery" => {
                 let mut q = Vec::new();
                 if let Some(e) = s(args, "env") {
-                    let enc: String = e
-                        .bytes()
-                        .map(|b| {
-                            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
-                                (b as char).to_string()
-                            } else {
-                                format!("%{b:02X}")
-                            }
-                        })
-                        .collect();
-                    q.push(format!("env={enc}"));
+                    q.push(format!("env={}", enc(&e)));
                 }
                 if let Some(d) = args.get("days").and_then(Value::as_i64) {
                     q.push(format!("days={d}"));
@@ -686,7 +671,7 @@ impl Tools for OpenLensTools {
                 };
                 for k in keys {
                     if let Some(v) = s(args, k) {
-                        q.push(format!("{k}={}", v.replace(['&', '#', '?', ' '], "")));
+                        q.push(format!("{k}={}", enc(&v)));
                     }
                 }
                 let path = format!("/api/projects/{}/board?{}", project(args), q.join("&"));
@@ -713,7 +698,7 @@ impl Tools for OpenLensTools {
                         let breakdown = match s(args, "by") {
                             Some(by) => {
                                 let mut bq = q.clone();
-                                bq.push(format!("by={}", by.replace(['&', '#', '?', ' '], "")));
+                                bq.push(format!("by={}", enc(&by)));
                                 let path = format!(
                                     "/api/projects/{}/breakdown?{}",
                                     project(args),
@@ -724,7 +709,7 @@ impl Tools for OpenLensTools {
                             }
                             None => Value::Null,
                         };
-                        json!({
+                        let mut report = json!({
                             "role_rule": "role at event time",
                             "breakdown": breakdown,
                             "filters": v["filters"],
@@ -735,7 +720,13 @@ impl Tools for OpenLensTools {
                             "roles": top("roles", 8),
                             "releases": top("releases", 2),
                             "total_events": v["total_events"],
-                        })
+                        });
+                        // Plans (#712, D-113): only when the map declares them.
+                        if !v["plans"].is_null() {
+                            report["plans"] = v["plans"].clone();
+                            report["plan_rule"] = json!("plan at event time");
+                        }
+                        report
                     }
                     _ => v,
                 })
@@ -754,10 +745,7 @@ impl Tools for OpenLensTools {
                     Some("start") => {
                         let q: Vec<String> = ["env", "role", "release", "since", "from", "to"]
                             .iter()
-                            .filter_map(|k| {
-                                s(args, k)
-                                    .map(|v| format!("{k}={}", v.replace(['&', '#', '?', ' '], "")))
-                            })
+                            .filter_map(|k| s(args, k).map(|v| format!("{k}={}", enc(&v))))
                             .collect();
                         c.call("POST", &format!("{base}?{}", q.join("&")), None)?
                     }
@@ -775,14 +763,9 @@ impl Tools for OpenLensTools {
             }
             "vitals" => {
                 let mut q = Vec::new();
-                let keys: &[&str] = if name == "board" {
-                    &["env", "role", "release", "since", "from", "to"]
-                } else {
-                    &["env", "role", "release"]
-                };
-                for k in keys {
+                for k in ["env", "role", "release"] {
                     if let Some(v) = s(args, k) {
-                        q.push(format!("{k}={}", v.replace(['&', '#', '?', ' '], "")));
+                        q.push(format!("{k}={}", enc(&v)));
                     }
                 }
                 let path = format!("/api/projects/{}/vitals?{}", project(args), q.join("&"));
@@ -799,16 +782,7 @@ impl Tools for OpenLensTools {
             }
             "user_timeline" => {
                 let who = s(args, "distinct_id").ok_or("distinct_id is required")?;
-                let who: String = who
-                    .bytes()
-                    .map(|b| {
-                        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                            (b as char).to_string()
-                        } else {
-                            format!("%{b:02X}")
-                        }
-                    })
-                    .collect();
+                let who = enc(&who);
                 let (st, v) = c.call(
                     "GET",
                     &format!("/api/projects/{}/people/{who}", project(args)),
@@ -859,7 +833,7 @@ impl Tools for OpenLensTools {
                 });
                 let (st, v) = c.call(
                     "PUT",
-                    &format!("/api/projects/{}/flags/{key}", project(args)),
+                    &format!("/api/projects/{}/flags/{}", project(args), enc(&key)),
                     Some(Body::Json(body)),
                 )?;
                 ok_or(st, v)
@@ -886,7 +860,7 @@ impl Tools for OpenLensTools {
                 });
                 let (st, v) = c.call(
                     "PUT",
-                    &format!("/api/projects/{}/surveys/{key}", project(args)),
+                    &format!("/api/projects/{}/surveys/{}", project(args), enc(&key)),
                     Some(Body::Json(body)),
                 )?;
                 ok_or(st, v)
@@ -915,6 +889,44 @@ impl Tools for OpenLensTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #667: a value an agent passes reaches the server as itself. `+`,
+    /// spaces, `&`, `#`, `?`, `/` and `%` used to be stripped or misread
+    /// (a release `1.4.0+build.7` became `1.4.0 build.7`).
+    #[test]
+    fn values_reach_the_url_unchanged() {
+        fn decode(e: &str) -> Vec<u8> {
+            let b = e.as_bytes();
+            let mut out = Vec::new();
+            let mut i = 0;
+            while i < b.len() {
+                if b[i] == b'%' {
+                    out.push(u8::from_str_radix(&e[i + 1..i + 3], 16).unwrap());
+                    i += 3;
+                } else {
+                    out.push(b[i]);
+                    i += 1;
+                }
+            }
+            out
+        }
+        for v in [
+            "1.4.0+build.7",
+            "v2 beta",
+            "a&b=c#d?e",
+            "p/flags/x?",
+            "é%2F",
+            "",
+        ] {
+            let e = enc(v);
+            assert!(
+                e.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.~%".contains(&b)),
+                "{e} has a character with a meaning in a URL"
+            );
+            assert_eq!(decode(&e), v.as_bytes(), "{v} round-trips");
+        }
+    }
 
     #[test]
     fn every_tool_call_handles_is_listed_for_agents() {

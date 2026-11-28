@@ -197,7 +197,9 @@ pub fn survey_edit(
     p: &ProjectInfo<'_>,
     survey: Option<&openlens_flags::survey::Survey>,
     error: Option<&str>,
+    confirm: Option<Confirm>,
 ) -> Markup {
+    use crate::detail::{confirm_dialog, confirm_href, danger_item, danger_zone, typed_form};
     let new = survey.is_none_or(|s| s.key.is_empty());
     let s = survey.cloned().unwrap_or(openlens_flags::survey::Survey {
         key: String::new(),
@@ -248,13 +250,14 @@ pub fn survey_edit(
                 }))
             }
             @if !new {
-                section.card.wide.danger {
-                    h2.coral { (icon("alert")) "Delete the survey" }
-                    p { "Nobody is asked any more. The answers already given stay (they are events)." }
-                    form.inline method="post" action={ "/p/" (p.id) "/surveys/" (s.key) "/delete" } {
-                        label { "Type " code { (s.key) } " to confirm " input type="text" name="confirm" required autocomplete="off"; }
-                        button.danger type="submit" { "Delete" }
-                    }
+                @let page = format!("/p/{}/surveys-edit?key={}", p.id, url_enc(&s.key));
+                @let what = "Nobody is asked any more. The answers already given stay (they are events).";
+                (danger_zone("survey-danger", "Danger zone", danger_item("Delete the survey",
+                    html! { (what) },
+                    html! { a.btn.danger-btn href=(confirm_href(&page, Confirm::Delete)) { "Delete…" } })))
+                @if confirm == Some(Confirm::Delete) {
+                    (confirm_dialog(&format!("Delete the survey {}?", s.key), html! { (what) },
+                        typed_form(&format!("/p/{}/surveys/{}/delete", p.id, s.key), &s.key, "Delete", &page)))
                 }
             }
         },

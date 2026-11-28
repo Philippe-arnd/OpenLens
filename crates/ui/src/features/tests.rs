@@ -118,7 +118,7 @@ fn a_flag_with_a_higher_rollout_has_a_wider_bar() {
 
 #[test]
 fn the_survey_editor_posts_the_same_fields_with_one_answer_type_checked() {
-    let html = survey_edit(&p(), None, None).into_string();
+    let html = survey_edit(&p(), None, None, None).into_string();
     csp_clean(&html);
     assert_eq!(
         names(&html, "action=\"/p/d/surveys-edit\""),
