@@ -14,6 +14,7 @@
 //!   none is refused because another is running, so flooding an email
 //!   cannot shut its owner out (SEC-F). One client address gets at most
 //!   [`MAX_IP_FAILS`] failures per window, whatever the emails.
+//! - At most [`MAX_ARGON2`] hashes or checks run at once (19 MiB each).
 //! - The counters live in memory: a restart clears them (one pod).
 //! - Changing a password signs out that user's other sessions: a session
 //!   issued before `password_at` is refused ([`crate::auth::viewer`]).
@@ -21,7 +22,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use argon2::password_hash::{PasswordHash, SaltString};
@@ -41,9 +42,54 @@ pub(crate) fn enabled() -> bool {
     !std::env::var("OPENLENS_PASSWORD_LOGIN").is_ok_and(|v| v.trim() == "off")
 }
 
+/// Argon2 runs at once, whatever the callers: each takes 19 MiB, so a
+/// burst of sign-ins cannot take the server's memory (SEC-F). The others
+/// wait their turn on the blocking pool.
+pub(crate) const MAX_ARGON2: u32 = 4;
+
+static RUNNING: Mutex<u32> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+#[cfg(test)]
+static PEAK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn running() -> MutexGuard<'static, u32> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A place among the [`MAX_ARGON2`] running Argon2 computations, given
+/// back when dropped.
+struct Turn;
+
+impl Turn {
+    /// Wait for a place (blocking).
+    fn take() -> Turn {
+        let mut n = running();
+        while *n >= MAX_ARGON2 {
+            n = FREED
+                .wait(n)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        *n += 1;
+        #[cfg(test)]
+        PEAK.fetch_max(*n, std::sync::atomic::Ordering::Relaxed);
+        Turn
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut n = running();
+        *n = n.saturating_sub(1);
+        FREED.notify_one();
+    }
+}
+
 /// Hash a password (blocking: about 50 ms).
 pub(crate) fn hash(password: &str) -> Result<String, String> {
     let salt = SaltString::encode_b64(&rand::random::<[u8; 16]>()).map_err(|e| e.to_string())?;
+    let _turn = Turn::take();
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
         .map(|h| h.to_string())
@@ -60,6 +106,7 @@ thread_local! {
 pub(crate) fn verify(stored: &str, password: &str) -> bool {
     PasswordHash::new(stored).is_ok_and(|h| {
         RUNS.with(|r| r.set(r.get().saturating_add(1)));
+        let _turn = Turn::take();
         Argon2::default()
             .verify_password(password.as_bytes(), &h)
             .is_ok()
@@ -357,6 +404,22 @@ mod tests {
         meta.set_user_disabled(&u.id, true).unwrap();
         assert!(check_account(&meta, "[EMAIL_REDACTED]", pw).is_none());
         assert!(runs() > no_password, "and a disabled account");
+    }
+
+    #[test]
+    fn argon2_runs_a_few_at_a_time_whatever_the_callers() {
+        let h = hash("violet tram seven").unwrap();
+        let threads: Vec<_> = (0..4 * MAX_ARGON2)
+            .map(|_| {
+                let h = h.clone();
+                std::thread::spawn(move || verify(&h, "violet tram seven"))
+            })
+            .collect();
+        for t in threads {
+            assert!(t.join().unwrap(), "every check still answers");
+        }
+        let peak = PEAK.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(peak <= MAX_ARGON2, "{peak} ran at once");
     }
 
     #[test]
