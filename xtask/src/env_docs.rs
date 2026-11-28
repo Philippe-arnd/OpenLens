@@ -1,5 +1,5 @@
 //! `cargo xtask env-docs` (#318): every `OPENLENS_*` variable the server
-//! reads must be documented in `docs/deploy/README.md`.
+//! reads must be documented in `docs/configuration.md`.
 //!
 //! It scans the server side (`crates/` and `apps/openlens`, tests
 //! excluded) for full names in string literals. Prefixes such as
@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const DOC: &str = "docs/deploy/README.md";
+const DOC: &str = "docs/configuration.md";
 const ROOTS: &[&str] = &["crates", "apps/openlens"];
 
 /// The full `OPENLENS_*` names in string literals of `src`.

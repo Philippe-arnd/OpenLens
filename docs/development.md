@@ -30,7 +30,7 @@ cargo xtask bench http://127.0.0.1:PORT KEY   # ingestion load test, see docs/be
 
 ### Source checks in `cargo xtask ci`
 Besides fmt, clippy, tests, layers and cargo-deny, the gate runs checks that read the source; each one also runs alone:
-- `cargo xtask env-docs`: every `OPENLENS_*` variable the server reads is documented in `docs/deploy/README.md`.
+- `cargo xtask env-docs`: every `OPENLENS_*` variable the server reads is in `docs/configuration.md`.
 - `cargo xtask file-length`: no Rust file above 1,000 lines.
 - `cargo xtask sql-guard`: quotes in SQL are escaped by `openlens-sqlgen` only.
 - `cargo xtask server-sql` (D-058): no SQL in `crates/server/src`. A string literal that reads like a query, in any case (`select … from`, `insert into`, `update <name> set`, `delete from`, `with <name> as (`), fails it with its file and line; prose such as "Select a project from the list" does not. Comments and `#[cfg(test)]` code are not checked. Move the query into the engine (`crates/engine`, as a command when it is an action someone takes, else a plain function, often in `reads.rs`) and call it from the server. Files still being moved are listed in `ALLOWED` in `xtask/src/server_sql.rs`; an entry with no SQL left fails the check, so remove it in the same change.

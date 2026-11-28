@@ -180,6 +180,39 @@ test("the Express middleware records the route template and reads, never writes,
   assert.ok(!routes.some((r) => r.includes("123")));
 });
 
+test("RegExp routes get a readable template, other RegExps never their source, and `route` names only what has none (#662)", async () => {
+  const { s, got, host } = await collector();
+  const ol = new OpenLens({ host, key: "k", flushInterval: 60000 });
+  const named = [];
+  const mw = ol.express({
+    route: (req) => {
+      named.push(req.originalUrl);
+      return req.originalUrl.startsWith("/assets/") ? "/assets/*" : undefined;
+    },
+  });
+  const hit = (req) => {
+    const h = {};
+    mw({ method: "GET", headers: {}, ...req }, { statusCode: 200, on: (ev, f) => (h[ev] = f) }, () => {});
+    h.finish();
+  };
+  hit({ route: { path: /^\/api\/auth\/.*/ }, originalUrl: "/api/auth/get-session" });
+  hit({ route: { path: /^\/auth(\/.*)?$/ }, originalUrl: "/auth" });
+  hit({ route: { path: /^\/x\/.*/ }, baseUrl: "/v1", originalUrl: "/v1/x/9" });
+  hit({ route: { path: /.*/ }, originalUrl: "/boards/123" });
+  hit({ route: { path: /^\/users\/\d+$/ }, originalUrl: "/users/123" });
+  hit({ route: { path: "/entries/:id" }, originalUrl: "/entries/5" });
+  hit({ originalUrl: "/assets/app-9f3.js" });
+  hit({ originalUrl: "/users/123" });
+  await ol.shutdown();
+  s.close();
+  const routes = got.filter((e) => e.event === "$request_stats").map((e) => e.properties["http.route"]);
+  for (const r of ["/api/auth/*", "/auth/*", "/v1/x/*", "/*", "(regex)", "/entries/:id", "/assets/*", "(unmatched)"]) {
+    assert.ok(routes.includes(r), `${r} in ${routes}`);
+  }
+  assert.ok(!routes.some((r) => r.includes("\\d") || r.includes("123")), "no source, no id");
+  assert.deepEqual(named, ["/assets/app-9f3.js", "/users/123"], "called only when no template was found");
+});
+
 test("exemplars: the slowest request and the first 5xx of each key are kept, never a user id", async () => {
   const { s, got, host } = await collector();
   const ol = new OpenLens({ host, key: "k", flushInterval: 60000 });

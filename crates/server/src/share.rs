@@ -89,15 +89,15 @@ pub(crate) async fn create(
     let expires = (days > 0).then(|| chrono::Utc::now().timestamp() + days * 86400);
     let release = f.release.trim();
     let actor = crate::privacy::actor(&state, &headers);
-    match state.meta.create_share_link(
-        &id,
-        &f.scope,
-        "production",
-        (!release.is_empty()).then_some(release),
-        embed.as_deref(),
-        expires,
-        &actor,
-    ) {
+    match state.meta.create_share_link(&openlens_meta::NewShareLink {
+        project: &id,
+        scope: &f.scope,
+        environment: "production",
+        release: (!release.is_empty()).then_some(release),
+        embed: embed.as_deref(),
+        expires_at: expires,
+        created_by: &actor,
+    }) {
         Ok((link, token)) => {
             crate::privacy::audit(
                 &state,

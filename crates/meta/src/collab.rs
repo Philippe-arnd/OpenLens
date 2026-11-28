@@ -5,17 +5,16 @@ use super::*;
 impl Meta {
     /// Create a share link; returns `(link, token)`. At most 50 active
     /// links per project.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_share_link(
-        &self,
-        project: &str,
-        scope: &str,
-        environment: &str,
-        release: Option<&str>,
-        embed: Option<&str>,
-        expires_at: Option<i64>,
-        created_by: &str,
-    ) -> Result<(ShareLink, String)> {
+    pub fn create_share_link(&self, new: &NewShareLink<'_>) -> Result<(ShareLink, String)> {
+        let NewShareLink {
+            project,
+            scope,
+            environment,
+            release,
+            embed,
+            expires_at,
+            created_by,
+        } = *new;
         if scope != "board" && scope != "digest" {
             return Err(MetaError::Invalid("scope must be board or digest"));
         }

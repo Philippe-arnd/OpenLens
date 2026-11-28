@@ -132,44 +132,32 @@ fn uri_encode(s: &str, keep_slash: bool) -> String {
         .collect()
 }
 
-/// The `Authorization` header for a request (SigV4, service `s3`).
-/// `headers` must include `host`, `x-amz-date` and `x-amz-content-sha256`;
-/// names lowercase.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn authorization(
-    access_key: &str,
-    secret_key: &str,
-    region: &str,
-    method: &str,
-    path: &str,
-    headers: &[(&str, &str)],
-    payload_hash: &str,
-) -> String {
-    authorization_q(
+/// What a SigV4 `Authorization` header signs (service `s3`). `headers`
+/// must include `host`, `x-amz-date` and `x-amz-content-sha256`, names
+/// lowercase. `query` is the canonical query string (`a=1&b=2`, sorted,
+/// already encoded), empty for none.
+pub(crate) struct Signed<'a> {
+    pub access_key: &'a str,
+    pub secret_key: &'a str,
+    pub region: &'a str,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub query: &'a str,
+    pub headers: &'a [(&'a str, &'a str)],
+    pub payload_hash: &'a str,
+}
+
+pub(crate) fn authorization(r: &Signed<'_>) -> String {
+    let Signed {
         access_key,
         secret_key,
         region,
         method,
         path,
-        "",
+        query,
         headers,
         payload_hash,
-    )
-}
-
-/// [`authorization`] with a canonical query string (`a=1&b=2`, sorted,
-/// already encoded).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn authorization_q(
-    access_key: &str,
-    secret_key: &str,
-    region: &str,
-    method: &str,
-    path: &str,
-    query: &str,
-    headers: &[(&str, &str)],
-    payload_hash: &str,
-) -> String {
+    } = *r;
     let amz_date = headers
         .iter()
         .find(|h| h.0 == "x-amz-date")
@@ -244,20 +232,20 @@ fn prepare(
         .collect::<Vec<_>>()
         .join("&");
     let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-    let auth = authorization_q(
-        &cfg.access_key,
-        &cfg.secret_key,
-        &cfg.region,
+    let auth = authorization(&Signed {
+        access_key: &cfg.access_key,
+        secret_key: &cfg.secret_key,
+        region: &cfg.region,
         method,
-        &path,
-        &qs,
-        &[
+        path: &path,
+        query: &qs,
+        headers: &[
             ("host", &host),
             ("x-amz-content-sha256", hash),
             ("x-amz-date", &now),
         ],
-        hash,
-    );
+        payload_hash: hash,
+    });
     let url = format!(
         "{base}{}{}{qs}",
         uri_encode(&path, true),
@@ -743,21 +731,22 @@ mod tests {
             body_hash,
             "44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072"
         );
-        let auth = authorization(
-            "AKIAIOSFODNN7EXAMPLE",
-            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
-            "us-east-1",
-            "PUT",
-            "/test$file.text",
-            &[
+        let auth = authorization(&Signed {
+            access_key: "AKIAIOSFODNN7EXAMPLE",
+            secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            region: "us-east-1",
+            method: "PUT",
+            path: "/test$file.text",
+            query: "",
+            headers: &[
                 ("host", "examplebucket.s3.amazonaws.com"),
                 ("date", "Fri, 24 May 2013 00:00:00 GMT"),
                 ("x-amz-date", "20130524T000000Z"),
                 ("x-amz-storage-class", "REDUCED_REDUNDANCY"),
                 ("x-amz-content-sha256", &body_hash),
             ],
-            &body_hash,
-        );
+            payload_hash: &body_hash,
+        });
         assert_eq!(
             auth,
             "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, \

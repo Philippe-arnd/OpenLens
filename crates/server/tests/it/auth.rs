@@ -24,6 +24,17 @@ async fn dashboard_requires_a_session_and_pages_are_locked_down() {
     assert_eq!(page.status(), StatusCode::OK);
     let csp = page.headers()["content-security-policy"].to_str().unwrap();
     assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'none'"));
+    assert_eq!(page.headers()["cross-origin-opener-policy"], "same-origin");
+    assert_eq!(
+        page.headers()["cross-origin-resource-policy"],
+        "same-origin"
+    );
+    let policy = page.headers()["permissions-policy"].to_str().unwrap();
+    assert!(policy.contains("camera=()") && policy.contains("geolocation=()"));
+    // The SDK script stays loadable from another origin.
+    let sdk = get(&h, "/c.js", None, false).await;
+    assert!(sdk.headers().get("cross-origin-resource-policy").is_none());
+    assert_eq!(sdk.headers()["access-control-allow-origin"], "*");
     let body = axum::body::to_bytes(page.into_body(), 1 << 20)
         .await
         .unwrap();

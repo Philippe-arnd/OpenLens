@@ -1092,3 +1092,15 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** a PM sets goals on the outcome (revenue, conversions, retention, adoption), not only on engagement and technical KPIs (#714). Offering a KPI only when its data exists keeps an internal tool, which has no plans, no revenue and no anonymous traffic, from seeing goals it can never measure, with no setting (D-014). The plans are a better signal of who pays than a revenue event, which many SaaS never send from the browser.
 
 **Consequences:** the Goals evaluation runs up to three more bounded queries (revenue per day, adoption per week, adoption over 30 days) only when the map declares success events or features. "What moved it" lists releases only for KPIs with a per-release value, as for DAU and the vitals; for the new KPIs it shows the changes since the goal was set. Revenue goals are in one currency; changing the display currency later changes the unit of an existing goal. The lifecycle's paid stage changes for apps with paid plans: people on a paid plan without a revenue event now count, and people with a revenue event on a free plan no longer do.
+
+## D-120 (2026-11-28, agent for #662) Node SDK: RegExp routes get a template, and one optional `route` function names the rest
+
+**Decision:**
+- A route declared with a RegExp is counted as its literal prefix plus `/*` when its source is a literal prefix and a wildcard tail (`^\/api\/auth\/.*`, `^\/api\/auth(\/.*)?$`, `/.*/` as `/*`), with the router's `baseUrl` in front. Any other RegExp is `(regex)`, never its source (it can embed ids).
+- `express({ route: (req) => string | undefined })`, the one new option, is called only when no template was found (static files, a middleware that ended the request). Its answer is cut at 200 characters and used as the key; an exception or an empty answer leaves `(unmatched)`. The app is responsible for returning a template, not a URL with ids.
+- CORS preflights stay `OPTIONS (unmatched)`: the method already separates them and they are not key actions.
+
+**Why:** the first data from the Node SDK on Journal and Kanban put a large share of requests, including sign-in, under `(unmatched)`, which hides key routes from *Quality › Routes* and the verdict (#662). The automatic template needs no setting; the function is the only way for an app to name what no route covers, and an unset one changes nothing (rule 17).
+
+**Consequences:** `routeOf` stays in the SDK; the server and the stats events are unchanged (`http.route` carries the new values). Journal and Kanban show `/api/auth/*` after they bump the vendored SDK.
+

@@ -511,6 +511,18 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
     })
 }
 
+/// What [`Meta::create_share_link`] needs to make a share link.
+#[derive(Debug, Clone, Copy)]
+pub struct NewShareLink<'a> {
+    pub project: &'a str,
+    pub scope: &'a str,
+    pub environment: &'a str,
+    pub release: Option<&'a str>,
+    pub embed: Option<&'a str>,
+    pub expires_at: Option<i64>,
+    pub created_by: &'a str,
+}
+
 /// A read-only share link (#229). The token itself is never stored.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ShareLink {
