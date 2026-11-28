@@ -1,13 +1,15 @@
 //! OpenLens tools for the MCP server (`openlens-cli mcp`).
 //!
 //! Every tool goes through the same HTTP API as the CLI. Tools that read
-//! files only accept paths inside `--automation-read-root`.
+//! files only accept paths inside `--automation-read-root`. The server
+//! serves the tools of one profile (`--profile`, D-115).
 
 use std::path::{Path, PathBuf};
 
 use openlens_mcp::{Effect, ToolSpec, Tools};
 use serde_json::{Value, json};
 
+use crate::mcp_profile::Profile;
 use crate::mcp_schema::with;
 use crate::{Body, Client};
 
@@ -17,10 +19,16 @@ pub(crate) struct OpenLensTools {
     // Reserved for tools that write (exports); kept so the root is enforced
     // from day one.
     _write_root: PathBuf,
+    profile: Profile,
 }
 
 impl OpenLensTools {
-    pub(crate) fn new(client: Client, read: &Path, write: &Path) -> Result<Self, String> {
+    pub(crate) fn new(
+        client: Client,
+        read: &Path,
+        write: &Path,
+        profile: Profile,
+    ) -> Result<Self, String> {
         let canon = |p: &Path| {
             p.canonicalize()
                 .map_err(|e| format!("{}: {e}", p.display()))
@@ -36,6 +44,7 @@ impl OpenLensTools {
             client,
             read_root,
             _write_root: write_root,
+            profile,
         })
     }
 
@@ -159,8 +168,9 @@ fn ok_or(status: u16, v: Value) -> Result<Value, String> {
     }
 }
 
-impl Tools for OpenLensTools {
-    fn list(&self) -> Vec<ToolSpec> {
+impl OpenLensTools {
+    /// Every tool, whatever the profile.
+    fn every_tool() -> Vec<ToolSpec> {
         let proj = with(json!({}));
         let mut tools = vec![
             ToolSpec {
@@ -415,8 +425,27 @@ impl Tools for OpenLensTools {
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
+}
+
+impl Tools for OpenLensTools {
+    /// The tools of this server's profile.
+    fn list(&self) -> Vec<ToolSpec> {
+        let mut tools = Self::every_tool();
+        tools.retain(|t| self.profile.serves(t.name));
+        tools
+    }
+
+    fn unavailable(&self, name: &str) -> Option<String> {
+        self.profile.refusal(name)
+    }
 
     fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        if !self.profile.serves(name) {
+            return Err(self
+                .profile
+                .refusal(name)
+                .unwrap_or_else(|| format!("unknown tool {name}")));
+        }
         let c = &self.client;
         match name {
             "guide" => {

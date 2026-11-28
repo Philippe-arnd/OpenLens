@@ -43,7 +43,7 @@ fn values_reach_the_url_unchanged() {
 fn every_tool_call_handles_is_listed_for_agents() {
     let dir = tempfile::tempdir().unwrap();
     let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
-    let tools = OpenLensTools::new(client, dir.path(), dir.path()).unwrap();
+    let tools = OpenLensTools::new(client, dir.path(), dir.path(), Profile::All).unwrap();
     let listed: Vec<&str> = tools.list().iter().map(|t| t.name).collect();
     // Parse the dispatch arms of `call` from this file, so a new arm
     // without a ToolSpec fails here.
@@ -78,7 +78,7 @@ fn files_outside_the_read_root_are_refused_even_when_they_exist() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link.txt")).unwrap();
     let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
-    let tools = OpenLensTools::new(client, &root, &root).unwrap();
+    let tools = OpenLensTools::new(client, &root, &root, Profile::All).unwrap();
     assert!(tools.readable("ok.yaml").is_ok());
     assert!(tools.readable("../secret.txt").is_err());
     #[cfg(unix)]
