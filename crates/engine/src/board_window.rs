@@ -197,6 +197,18 @@ pub(crate) fn window(current: Option<(String, DateTime<Utc>)>, now: DateTime<Utc
 pub(crate) mod tests {
     use super::*;
 
+    /// A fixed clock (#693): a second before midnight UTC on the day Paris
+    /// leaves summer time, never the system's.
+    fn clock() -> DateTime<Utc> {
+        at("2026-10-25T23:59:59.400Z")
+    }
+
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s)
+            .map(|t| t.with_timezone(&Utc))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn rel(name: &str, env: &str, state: State, first_seen: &str) -> Release {
         Release {
             release: name.into(),
@@ -256,8 +268,7 @@ pub(crate) mod tests {
     #[test]
     fn the_window_holds_the_release_s_first_event_to_the_microsecond() {
         // The release's first event is on a whole second, `now` is not.
-        let start = Utc::now() - Duration::hours(70);
-        let start = start - Duration::nanoseconds(i64::from(start.timestamp_subsec_nanos()));
+        let start = at("2026-10-22T21:59:59Z");
         let now = start + Duration::hours(70) + Duration::milliseconds(400);
         let w = window(Some(("v2".into(), start)), now);
         assert!(now - Duration::seconds(w.current.start) <= start);
@@ -266,7 +277,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_window_runs_from_the_release_and_compares_the_same_length_before() {
-        let now = Utc::now();
+        let now = clock();
         let w = window(Some(("v2".into(), now - Duration::hours(80))), now);
         assert_eq!(w.current.end, 0);
         assert_eq!(w.current.start, 80 * 3600);
@@ -279,7 +290,7 @@ pub(crate) mod tests {
 
     #[test]
     fn without_a_release_it_is_14_days_against_the_14_before() {
-        let now = Utc::now();
+        let now = clock();
         let w = window(None, now);
         assert_eq!(w.current, Span::days(FALLBACK_DAYS));
         assert_eq!(
@@ -295,7 +306,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_old_release_is_cut_to_90_days() {
-        let now = Utc::now();
+        let now = clock();
         let w = window(Some(("v1".into(), now - Duration::days(200))), now);
         assert_eq!(w.current, Span::days(MAX_DAYS));
         assert_eq!(w.previous.start, 2 * MAX_DAYS * DAY);
