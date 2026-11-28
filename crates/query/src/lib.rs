@@ -36,7 +36,7 @@ mod retry;
 mod rollup;
 pub use openlens_storage::DaySize;
 pub use openlens_storage::rollup::last_closed;
-pub use rollup::{DayFeatures, INTERACTION};
+pub use rollup::{DayFeatures, ERROR_COUNT, INTERACTION, OCCURRENCES, SAMPLE_WEIGHT};
 mod typed;
 pub use aggregate::MIN_USERS;
 use serde::Serialize;
@@ -202,6 +202,13 @@ pub struct QueryEngine {
     /// of the engine: one per process in the server. Not a process-wide
     /// static, so engines in the same test binary do not take turns (#458).
     cold_turn: Arc<tokio::sync::Semaphore>,
+    /// Hot queries running at once, at most the query threads (#748): a
+    /// board starts some thirty, and beyond the threads more of them at
+    /// once only split the memory pool thinner and add their memory
+    /// outside it (Parquet decoding, results), which took the process over
+    /// 1 GiB at 4 M events. Shared by every copy of the engine, not by
+    /// engines (#458).
+    slots: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
     /// Values for the `$name` placeholders of this copy's queries (#310).
@@ -226,10 +233,17 @@ impl QueryEngine {
             identity_scans: Arc::default(),
             identity_gen: Arc::default(),
             cold_turn: Arc::new(tokio::sync::Semaphore::new(1)),
+            slots: Arc::new(tokio::sync::Semaphore::new(host::query_threads())),
             timeouts: Arc::default(),
             params: Arc::default(),
             cold: false,
         }
+    }
+
+    /// The data root this engine reads: what identifies its data in a
+    /// cache shared by several engines (tests run many in one process).
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
     }
 
     /// This engine, for free-form queries that may scan any range (Ask,
@@ -301,16 +315,15 @@ impl QueryEngine {
         ctx.register_table("persons", identity.persons)
             .map_err(|e| QueryError::Storage(e.to_string()))?;
         ctx.register_udf(internal::is_internal_udf(identity.internal));
-        let merge = match identity.aliases {
-            // Nobody to merge: no lookup per row.
-            None => false,
-            Some(aliases) => {
-                ctx.register_udf(person_of_udf(identity.lookup));
-                ctx.register_table("person_aliases", aliases)
-                    .map_err(|e| QueryError::Storage(e.to_string()))?;
-                true
-            }
-        };
+        // Registered even when empty, so a query naming it (the lifecycle's
+        // linked visits, #708) reads no rows instead of failing.
+        ctx.register_table("person_aliases", identity.aliases)
+            .map_err(|e| QueryError::Storage(e.to_string()))?;
+        // Nobody to merge: no lookup per row.
+        let merge = !identity.lookup.is_empty();
+        if merge {
+            ctx.register_udf(person_of_udf(identity.lookup));
+        }
         let view = ctx
             .sql(&events_view_sql(merge))
             .await
@@ -587,6 +600,14 @@ impl QueryEngine {
         } else {
             None
         };
+        // A hot query waits for a slot before its time limit starts. Each
+        // attempt takes its own, so one run again after the others (D-071)
+        // does not hold one while it waits.
+        let _slot = if self.cold {
+            None
+        } else {
+            self.slots.acquire().await.ok()
+        };
         let limit = self.limits.timeout;
         let started = Instant::now();
         let out = match tokio::time::timeout(limit, run).await {
@@ -594,8 +615,22 @@ impl QueryEngine {
             Err(_) => Err(self.timed_out(limit)),
         }
         .map_err(friendly);
-        // `RUST_LOG=openlens_query=debug` shows what each query costs.
-        tracing::debug!(ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), sql = %sql.chars().take(160).collect::<String>(), "query");
+        // `RUST_LOG=openlens_query=debug` shows what each query costs: its
+        // time, the process's resident memory and the query pool's use as
+        // it ends (#748), so a run says which queries take memory.
+        let pool_mb = self
+            .runtime
+            .as_ref()
+            .map(|r| r.memory_pool.reserved() / (1024 * 1024));
+        tracing::debug!(
+            ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            // `sql` right after `ms`: the `scale` job reads them in that
+            // order (queries.txt).
+            sql = %sql.chars().take(160).collect::<String>(),
+            rss_mb = host::resident_mib(),
+            pool_mb,
+            "query"
+        );
         out
     }
 }

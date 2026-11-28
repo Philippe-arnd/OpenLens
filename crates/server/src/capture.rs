@@ -145,7 +145,8 @@ pub(crate) type Peer = Option<axum::Extension<axum::extract::ConnectInfo<std::ne
 /// A proxy we take `X-Forwarded-For` from: the host itself or a private
 /// network (Docker, Compose, a cluster), never the internet.
 pub(crate) fn trusted_proxy(ip: std::net::IpAddr) -> bool {
-    match ip {
+    // An IPv4 peer on a dual-stack listener arrives as `::ffff:a.b.c.d`.
+    match ip.to_canonical() {
         std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
         std::net::IpAddr::V6(v) => {
             v.is_loopback() || v.is_unique_local() || v.is_unicast_link_local()
@@ -158,7 +159,9 @@ pub(crate) fn trusted_proxy(ip: std::net::IpAddr) -> bool {
 /// our proxy added; earlier ones come from the client). `None` for direct
 /// local traffic (server SDKs on the host, benchmarks, health checks).
 pub(crate) fn client_ip(peer: &Peer, headers: &HeaderMap) -> Option<String> {
-    let peer = peer.as_ref().map(|axum::Extension(c)| c.0.ip());
+    let peer = peer
+        .as_ref()
+        .map(|axum::Extension(c)| c.0.ip().to_canonical());
     if let Some(ip) = peer
         && !trusted_proxy(ip)
     {
@@ -285,6 +288,23 @@ pub(crate) fn is_bot(ua: &str) -> bool {
         .any(|k| ua.contains(k))
 }
 
+/// Health checks are not route stats (#726, D-110): drop the
+/// `$request_stats` of the fixed health routes and of the project's uptime
+/// health path, from `/capture` and `/v1/metrics` alike. The project's
+/// settings are read only for a batch that holds route stats.
+pub(crate) fn drop_health_checks(
+    state: &AppState,
+    project: &str,
+    events: &mut Vec<openlens_event::Event>,
+) {
+    use openlens_engine::routes::health;
+    if !health::has_route_stats(events) {
+        return;
+    }
+    let settings = openlens_engine::commands::alerts::Settings::load(&state.meta, project);
+    health::drop_health_checks(events, Some(&settings.health_path));
+}
+
 /// Write `events` and wait until they are durable (blocking). Written
 /// under the lock, waited for outside it, so one fsync serves every
 /// request that arrives meanwhile (#333). `/v1/metrics` writes here too.
@@ -366,6 +386,7 @@ pub(crate) async fn capture(
     // Host rules of the project (#410, D-034): an ignored host's events go,
     // an unclassified host is `unknown`, not production.
     crate::environments::apply(&state, &project.id, &mut normalized.events);
+    drop_health_checks(&state, &project.id, &mut normalized.events);
     // Crawlers and monitors posting directly (the SDK already skips them in
     // browsers): kept, but in their own environment, out of every number.
     let ua = headers
@@ -386,7 +407,8 @@ pub(crate) async fn capture(
             .unwrap_or(false)
     });
     crate::audience::init(&state.data_dir);
-    crate::audience::enrich(&mut normalized.events, &peer, &headers);
+    let env = crate::environments::current(&state, &project.id);
+    crate::audience::enrich(&mut normalized.events, &peer, &headers, &env.rules);
     let accepted = normalized.events.len();
     Metrics::add(&m.events_accepted, accepted as u64);
     Metrics::add(&m.events_rejected, normalized.rejected.len() as u64);
@@ -447,6 +469,28 @@ pub(crate) async fn capture(
 #[cfg(test)]
 mod tests {
     use super::is_bot;
+
+    /// IPv4 peers on a dual-stack listener (`::ffff:a.b.c.d`) are judged
+    /// as the IPv4 address they are: a mapped loopback proxy is trusted,
+    /// and a mapped public client is rate-limited under its own address.
+    #[test]
+    fn ipv4_mapped_peers_are_judged_as_ipv4() {
+        use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+        let mapped = |v4: Ipv4Addr| IpAddr::V6(v4.to_ipv6_mapped());
+        assert!(super::trusted_proxy(mapped(Ipv4Addr::LOCALHOST)));
+        assert!(super::trusted_proxy(mapped(Ipv4Addr::new(10, 0, 0, 2))));
+        assert!(!super::trusted_proxy(mapped(Ipv4Addr::new(203, 0, 113, 9))));
+        let peer = Some(axum::Extension(axum::extract::ConnectInfo(
+            SocketAddr::new(mapped(Ipv4Addr::new(203, 0, 113, 9)), 40_000),
+        )));
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("x-forwarded-for", "198.51.100.1".parse().unwrap());
+        assert_eq!(
+            super::client_ip(&peer, &h).as_deref(),
+            Some("203.0.113.9"),
+            "a public peer's own address, not the header it sent"
+        );
+    }
 
     #[test]
     fn writes_stop_when_the_volume_is_nearly_full() {
