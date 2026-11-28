@@ -16,7 +16,7 @@
 //!   server while it ingests, and check no acknowledged event is lost or
 //!   stored twice (#331).
 //! - `cargo xtask env-docs`: every `OPENLENS_*` variable the server reads is
-//!   in docs/deploy/README.md (#318; part of `ci`).
+//!   in docs/configuration.md (#318; part of `ci`).
 //! - `cargo xtask sql-guard`: quotes are escaped by openlens-sqlgen only
 //!   (#310; part of `ci`).
 //! - `cargo xtask file-length`: no Rust file above 1,000 lines (#307; part

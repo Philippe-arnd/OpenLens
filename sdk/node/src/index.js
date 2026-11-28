@@ -284,7 +284,9 @@ export class OpenLens {
    * `req.openlens` = { traceId, sessionId }: the trace id of the incoming
    * W3C `traceparent` (read, never written) and the session the browser
    * SDK sends in `x-openlens-session`. Mount it first; mount
-   * `expressErrors()` last.
+   * `expressErrors()` last. `opts.route(req)` may name a request that no
+   * route template covers (static files, a middleware that answered), as
+   * `"/assets/*"` or `"(static)"`; it is not called when a template exists.
    */
   express(opts = {}) {
     // Runtime health comes with the middleware (#610).
@@ -304,7 +306,7 @@ export class OpenLens {
         const ctx = req.openlens || {};
         this.recordRequest({
           method: req.method,
-          route: routeOf(req),
+          route: routeOf(req, opts.route),
           status: res.statusCode,
           ms,
           traceId: ctx.traceId,
@@ -686,12 +688,26 @@ export class OpenLens {
   }
 }
 
+// A readable template for a route declared with a RegExp (Express 5: the
+// usual way to mount better-auth, Auth.js or a SPA fallback): a literal
+// prefix and a wildcard tail (`^\/api\/auth\/.*`, `^\/api\/auth(\/.*)?$`,
+// or `/.*/` for a catch-all) becomes `/api/auth/*`, a catch-all `/*`. Any
+// other RegExp is `(regex)`: its source can embed ids, so it never becomes a key.
+function regexRoute(re) {
+  const src = String(re.source).replace(/^\^/, "").replace(/\$$/, "").replace(/\\\//g, "/");
+  const m = /^((?:\/[\w.~-]+)*)(?:\/\.\*|\(\/\.\*\)\?|\/\(\.\*\)|\/?\.\*|\/?\(\.\*\))$/.exec(src);
+  return m ? `${m[1]}/*` : "(regex)";
+}
+
 /** The route template of an Express request (`/api/entries/:id`), or
- * `(unmatched)`: never the raw URL, which would make one key per id. */
-function routeOf(req) {
+ * `(unmatched)`: never the raw URL, which would make one key per id. When
+ * no template is found at all (static files, a middleware that answered),
+ * `fallback(req)` may name it (`express({ route })`). */
+function routeOf(req, fallback) {
   const p = req.route && req.route.path;
-  if (typeof p !== "string") return "(unmatched)";
-  return `${req.baseUrl || ""}${p}` || "/";
+  if (typeof p === "string") return `${req.baseUrl || ""}${p}` || "/";
+  if (p instanceof RegExp) return `${req.baseUrl || ""}${regexRoute(p)}`;
+  return (typeof fallback === "function" && safeCall(fallback, req)) || "(unmatched)";
 }
 
 /** The trace id of a W3C `traceparent` (version 00 layout; `ff` and

@@ -30,6 +30,7 @@ mod releases;
 mod sampled;
 mod server_errors;
 mod slo;
+mod sql_quote;
 mod stats_windows;
 mod status_page;
 mod stored_totals;
