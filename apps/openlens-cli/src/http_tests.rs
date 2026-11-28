@@ -48,8 +48,7 @@ fn every_path_the_cli_calls_is_in_the_contract() {
 
 #[test]
 fn errors_are_read_from_their_code_not_their_text() {
-    let v =
-        serde_json::json!({"code": "not_found", "message": "unknown project", "error": "x"});
+    let v = serde_json::json!({"code": "not_found", "message": "unknown project", "error": "x"});
     assert_eq!(api_error(404, &v), "not found (HTTP 404): unknown project");
     let old = serde_json::json!({"error": "boom"});
     assert_eq!(api_error(400, &old), "HTTP 400: boom");
