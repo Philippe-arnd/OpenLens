@@ -1,6 +1,7 @@
 //! Accessible names for tables (#685). A table inside a card takes the
 //! name of the card's `h2`: `aria-labelledby` points to it, and an `h2`
-//! with no `id` gets one. Done once on the finished page, so every table
+//! with no `id` gets one (both added after the tag's other attributes).
+//! Done once on the finished page, so every table
 //! in every card is named without each page repeating the wiring.
 //!
 //! A table that already has a name (`aria-label`, `aria-labelledby`, a
@@ -54,7 +55,7 @@ pub(crate) fn name_tables(html: String) -> String {
             } else {
                 next_id += 1;
                 let id = format!("tn-{next_id}");
-                edits.push((at + "<h2".len(), format!(" id=\"{id}\"")));
+                edits.push((at + tag.len() - 1, format!(" id=\"{id}\"")));
                 id
             };
             heading = Some(id);
@@ -66,7 +67,7 @@ pub(crate) fn name_tables(html: String) -> String {
             let body = html.get(at..).unwrap_or("");
             let end = body.find("</table>").unwrap_or(body.len());
             if !body.get(..end).is_some_and(|t| t.contains("<caption")) {
-                edits.push((at + "<table".len(), format!(" aria-labelledby=\"{id}\"")));
+                edits.push((at + tag.len() - 1, format!(" aria-labelledby=\"{id}\"")));
             }
         }
     }
@@ -94,9 +95,9 @@ mod tests {
             r#"<section class="card wide"><h2 class="violet">Roles</h2><div class="scroll"><table class="plain"><tr></tr></table></div></section>"#
                 .to_owned(),
         );
-        assert!(out.contains(r#"<h2 id="tn-1" class="violet">"#), "{out}");
+        assert!(out.contains(r#"<h2 class="violet" id="tn-1">"#), "{out}");
         assert!(
-            out.contains(r#"<table aria-labelledby="tn-1" class="plain">"#),
+            out.contains(r#"<table class="plain" aria-labelledby="tn-1">"#),
             "{out}"
         );
     }
