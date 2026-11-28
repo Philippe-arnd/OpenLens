@@ -485,19 +485,17 @@ fn page(
                                 }
                             }
                             // On a phone the rail has no room for names (#684): one
-                            // button opens the same destinations, each named. A
-                            // `details`, so it works without a script.
-                            details.nav-menu {
-                                summary aria-label="Menu" { (icon("menu")) }
-                                nav.nav-panel aria-label="Project menu" {
-                                    @for g in NAV.iter() {
-                                        a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
-                                            (icon(g.icon)) (g.label)
-                                        }
+                            // button opens the same destinations, each named. A native
+                            // popover, like the account menu, so it needs no script.
+                            button.nav-menu type="button" popovertarget="nav-panel" aria-label="Menu" { (icon("menu")) }
+                            nav.nav-panel #nav-panel popover aria-label="Project menu" {
+                                @for g in NAV.iter() {
+                                    a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
+                                        (icon(g.icon)) (g.label)
                                     }
-                                    @if viewer_has_portfolio() {
-                                        a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
-                                    }
+                                }
+                                @if viewer_has_portfolio() {
+                                    a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
                                 }
                             }
                         }
@@ -724,8 +722,8 @@ mod tests {
         assert!(html.contains("title=\"Behaviour\" aria-current=\"page\""));
     }
 
-    /// The phone menu (#684) names every destination, and is a `details`:
-    /// no script needed.
+    /// The phone menu (#684) names every destination, and is a native
+    /// popover: no script needed.
     #[test]
     fn a_project_page_title_names_the_project_and_an_instance_page_does_not() {
         let html = layout("Events", Some(&demo()), html! {}).into_string();
@@ -743,8 +741,8 @@ mod tests {
     #[test]
     fn the_phone_menu_names_every_section_without_a_script() {
         let html = layout("Events", Some(&demo()), html! {}).into_string();
-        let menu = &html[html.find("<details class=\"nav-menu\"").unwrap()..];
-        let menu = &menu[..menu.find("</details>").unwrap()];
+        let menu = &html[html.find("<nav class=\"nav-panel\"").unwrap()..];
+        let menu = &menu[..menu.find("</nav>").unwrap()];
         for g in NAV.iter() {
             assert!(menu.contains(&format!("{}</a>", g.label)), "{}", g.label);
         }

@@ -682,12 +682,11 @@
   @media (max-width: 760px) { .now > * + * { border-left: 0; border-top: 1px solid var(--line-2); } }
 
   /* The phone menu (#684): hidden on a wide screen, where the sidebar names every section. */
-  .nav-menu { display: none; position: relative; }
-  .nav-menu summary { display: grid; place-items: center; width: 44px; height: 44px; margin-inline: auto; border-radius: var(--r-s); color: var(--ink-2); cursor: pointer; list-style: none; }
-  .nav-menu summary::-webkit-details-marker { display: none; }
-  .nav-menu summary:hover, .nav-menu[open] summary { background: var(--line-2); color: var(--ink); }
-  .nav-menu summary:focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
-  .nav-panel { position: fixed; z-index: 20; left: 62px; top: 10px; display: flex; flex-direction: column; gap: 2px; width: min(240px, calc(100vw - 72px)); padding: 6px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); box-shadow: 0 12px 32px -8px oklch(20% 0.03 285 / .22); }
+  .nav-menu { display: none; place-items: center; width: 44px; height: 44px; margin-inline: auto; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--ink-2); cursor: pointer; }
+  .nav-menu:hover { background: var(--line-2); color: var(--ink); }
+  .nav-menu:focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
+  .nav-panel[popover] { inset: 10px auto auto 62px; margin: 0; width: min(240px, calc(100vw - 72px)); padding: 6px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink); box-shadow: 0 12px 32px -8px oklch(20% 0.03 285 / .22); }
+  .nav-panel:popover-open { display: flex; flex-direction: column; gap: 2px; }
   .nav-panel a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border-radius: var(--r-s); color: var(--ink-2); font-size: var(--step-0); }
   .nav-panel a:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
   .nav-panel a[aria-current="page"] { color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); font-weight: 550; }
@@ -696,7 +695,7 @@
     .side .switch { border: 0; padding: 6px; justify-content: center; background: none; }
     .side-nav a { justify-content: center; padding: 0; }
     .side-nav[aria-label="Project"] { display: none; }
-    .nav-menu { display: block; }
+    .nav-menu { display: grid; }
     .nav-menu ~ .side-portfolio { display: none; }
     .me { justify-content: center; padding: 6px; }
     .me-menu[popover] .label { display: inline; }
@@ -1494,6 +1493,6 @@
 @media (forced-colors: active) {
   .side-nav a[aria-current="page"], .nav-panel a[aria-current="page"], .me-menu a[aria-current="page"] { border: 2px solid Highlight; font-weight: 700; }
   .subnav .section-tabs a[aria-current="page"], .section-tabs a[aria-current="page"] { border-bottom: 3px solid Highlight; text-decoration: underline; }
-  .kpi-info:focus-visible, .nav-menu summary:focus-visible { outline: 2px solid Highlight; }
+  .kpi-info:focus-visible, .nav-menu:focus-visible { outline: 2px solid Highlight; }
   .kpi-def[popover], .nav-panel { border: 1px solid CanvasText; }
 }
