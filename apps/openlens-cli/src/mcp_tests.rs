@@ -1,0 +1,115 @@
+//! Tests of the MCP tools in `mcp.rs`, kept apart for the file length limit (#307).
+use super::*;
+
+/// #667: a value an agent passes reaches the server as itself. `+`,
+/// spaces, `&`, `#`, `?`, `/` and `%` used to be stripped or misread
+/// (a release `1.4.0+build.7` became `1.4.0 build.7`).
+#[test]
+fn values_reach_the_url_unchanged() {
+    fn decode(e: &str) -> Vec<u8> {
+        let b = e.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' {
+                out.push(u8::from_str_radix(&e[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+        out
+    }
+    for v in [
+        "1.4.0+build.7",
+        "v2 beta",
+        "a&b=c#d?e",
+        "p/flags/x?",
+        "é%2F",
+        "",
+    ] {
+        let e = enc(v);
+        assert!(
+            e.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.~%".contains(&b)),
+            "{e} has a character with a meaning in a URL"
+        );
+        assert_eq!(decode(&e), v.as_bytes(), "{v} round-trips");
+    }
+}
+
+#[test]
+fn every_tool_call_handles_is_listed_for_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+    let tools = OpenLensTools::new(client, dir.path(), dir.path()).unwrap();
+    let listed: Vec<&str> = tools.list().iter().map(|t| t.name).collect();
+    // Parse the dispatch arms of `call` from this file, so a new arm
+    // without a ToolSpec fails here.
+    let src = include_str!("mcp.rs");
+    let body = &src[src.find("fn call(&self").unwrap()..src.find("#[cfg(test)]").unwrap()];
+    let mut checked = 0;
+    for line in body.lines().map(str::trim) {
+        if !line.ends_with("=> {") && !line.contains("\" =>") {
+            continue;
+        }
+        let arm = line.split("=>").next().unwrap_or("");
+        for name in arm.split('|').map(|n| n.trim().trim_matches('"')) {
+            if !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+                assert!(
+                    listed.contains(&name),
+                    "tool `{name}` is handled but not listed"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 12, "parsed only {checked} dispatch names");
+}
+
+#[test]
+fn files_outside_the_read_root_are_refused_even_when_they_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("ok.yaml"), "x").unwrap();
+    std::fs::write(dir.path().join("secret.txt"), "x").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link.txt")).unwrap();
+    let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+    let tools = OpenLensTools::new(client, &root, &root).unwrap();
+    assert!(tools.readable("ok.yaml").is_ok());
+    assert!(tools.readable("../secret.txt").is_err());
+    #[cfg(unix)]
+    assert!(
+        tools.readable("link.txt").is_err(),
+        "a symlink cannot point out of the root"
+    );
+}
+
+#[test]
+fn sql_returns_at_most_the_row_cap_and_says_it_cut() {
+    let rows = |n: usize| (0..n).map(|i| json!({ "n": i })).collect::<Vec<_>>();
+    let cut = capped_rows(rows(10_000), &json!({}));
+    assert_eq!(cut["truncated"], true);
+    let shown = cut["rows"].as_array().unwrap().len();
+    assert!(shown < 10_000);
+    assert_eq!(cut["shown"], shown);
+    assert_eq!(cut["total"], 10_000);
+    let asked = capped_rows(rows(10_000), &json!({ "limit": 1_000_000 }));
+    assert!(
+        asked["rows"].as_array().unwrap().len() < 10_000,
+        "the maximum holds"
+    );
+    assert!(
+        asked["rows"].as_array().unwrap().len() > shown,
+        "a larger limit gives more"
+    );
+    let small = capped_rows(rows(3), &json!({}));
+    assert_eq!(
+        small,
+        json!({ "rows": rows(3) }),
+        "a small result is unchanged"
+    );
+}

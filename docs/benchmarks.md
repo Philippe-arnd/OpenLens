@@ -39,6 +39,17 @@ Since D-072 the page's "cold" load is a cache hit (about 1 ms): what costs is co
 
 At 4 M the slowest queries are the success journeys (four 2-s queries a board) and the release adoption scan (a 90-day read of raw events): they are the next work.
 
+## Transfer sizes (#674, 2026-11-28)
+
+Pages, the API, the scripts and the assets are compressed (gzip or Brotli, whichever the browser prefers, at the library's default level); the ingestion routes (`/capture`, `/e`, `/flags`, `/r`, `/v1/metrics`) are not. Bytes on the wire, measured by the server's integration test through the real router:
+
+| Resource | Before | gzip | Brotli |
+| --- | --- | --- | --- |
+| `/c.js` (every customer page) | 19,876 | 8,120 | 8,224 |
+| `/assets/app.css` | 107,103 | 22,670 | 23,917 |
+| `/r.js` (replay recorder) | 200,916 | 64,956 | 47,107 |
+| `/assets/player.js` (replay player) | 291,808 | 92,845 | 73,117 |
+
 ## Board
 
 | Data | Board (API, one vCPU) |
