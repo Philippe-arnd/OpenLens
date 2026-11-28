@@ -45,15 +45,19 @@ mod llm_presets;
 mod maintenance;
 mod manage;
 pub mod metrics;
+mod next_actions;
 mod oidc;
 mod openapi;
 mod otlp;
 mod password;
 mod portfolio;
 mod privacy;
+mod purge;
+pub use purge::sweep_deleted_projects;
 mod releases;
 mod replay;
 mod reword;
+mod rollup_write;
 mod routes_api;
 mod s3;
 mod scopes;
@@ -162,8 +166,6 @@ pub fn router(state: AppState) -> Router {
         .route("/r.js", get(recorder))
         .route("/s.js", get(survey_widget))
         .route("/agents.md", get(agents_guide))
-        .merge(capture)
-        .merge(otlp::routes())
         .route("/api/projects/{project}/digest", get(digest::api))
         .route("/api/digest", get(digest::api_all))
         .route("/api/openapi.json", get(openapi::serve))
@@ -188,6 +190,12 @@ pub fn router(state: AppState) -> Router {
         .merge(portfolio::routes())
         .merge(feedback::routes())
         .merge(accounts::routes())
+        // Pages, the API, the scripts and the assets go out gzip or Brotli
+        // compressed when the client asks (#674). The ingestion routes are
+        // merged after this layer, so their responses stay as they were.
+        .layer(tower_http::compression::CompressionLayer::new())
+        .merge(capture)
+        .merge(otlp::routes())
         .layer(axum::middleware::from_fn(csrf::layer))
         .layer(axum::middleware::from_fn(trusted_headers_layer))
         // Unknown URLs get a page, or JSON under /api (#679).
@@ -564,6 +572,8 @@ fn compact(state: &AppState) -> Result<(), String> {
             Err(err) => tracing::warn!(project = %p.id, %err, "replay retention failed"),
         }
     }
+    // Files a late flush wrote for a project deleted meanwhile.
+    purge::sweep_deleted_projects(state);
     Ok(())
 }
 
@@ -610,19 +620,13 @@ async fn roll_up(state: &AppState, now: chrono::DateTime<chrono::Utc>) -> usize 
                 }
             };
             drop(quiet);
-            let Ok(_guard) = privacy::MAINTENANCE.lock() else {
-                return written;
-            };
-            match openlens_storage::rollup::write(&state.data_dir, &p.id, day, generation, &batches)
-            {
-                Ok(true) => {
-                    written += 1;
-                    state.boards.closed().days_changed(&p.id, [day]);
-                }
-                Ok(false) => {}
-                Err(err) => {
-                    tracing::warn!(project = %p.id, day = %label, %err, "rollup not written")
-                }
+            let write = rollup_write::day(state, &p.id, day, move |root, id| {
+                openlens_storage::rollup::write(root, id, day, generation, &batches)
+            });
+            match write.await {
+                Some(true) => written += 1,
+                Some(false) => {}
+                None => return written,
             }
         }
     }

@@ -15,10 +15,43 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 /// Largest accepted request line, in bytes.
 pub const MAX_LINE: usize = 4 * 1024 * 1024;
 
+/// What a tool does to the server's data, sent as the tool's
+/// `annotations` in `tools/list` (`readOnlyHint`, `destructiveHint`) so a
+/// client can ask before running one that changes or removes something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Only reads.
+    ReadOnly,
+    /// Adds something (a project, a goal, an update) without changing or
+    /// removing what exists.
+    Additive,
+    /// May overwrite, switch, end or delete what exists.
+    Destructive,
+}
+
+impl Effect {
+    /// The MCP tool annotations of this effect.
+    #[must_use]
+    pub fn annotations(self) -> Value {
+        json!({
+            "readOnlyHint": self == Self::ReadOnly,
+            "destructiveHint": self == Self::Destructive,
+        })
+    }
+}
+
+/// Largest tool result text, in bytes: one call must not flood the
+/// agent's context (#687). Fixed, not a setting (D-014).
+pub const MAX_RESULT_BYTES: usize = 50 * 1024;
+
+const TRUNCATED_HINT: &str = "add LIMIT or narrow the period / filters";
+
 /// A tool description for `tools/list`.
 pub struct ToolSpec {
     /// Tool name.
     pub name: &'static str,
+    /// Whether it reads, adds or may destroy (its `annotations`).
+    pub effect: Effect,
     /// What it does, for the agent.
     pub description: &'static str,
     /// JSON Schema of the arguments.
@@ -32,6 +65,12 @@ pub trait Tools {
     /// Run a tool. `Err` is reported to the agent as a tool error (not a
     /// protocol error), so it can read the message and fix its call.
     fn call(&self, name: &str, args: &Value) -> Result<Value, String>;
+    /// Why a tool that is not listed is refused, when the server knows it
+    /// (for example, it belongs to another profile). `None` reports an
+    /// unknown tool.
+    fn unavailable(&self, _name: &str) -> Option<String> {
+        None
+    }
 }
 
 fn response(id: &Value, result: Value) -> Value {
@@ -63,7 +102,8 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
         "tools/list" => response(
             &id,
             json!({ "tools": tools.list().iter().map(|t| json!({
-                "name": t.name, "description": t.description, "inputSchema": t.input_schema
+                "name": t.name, "description": t.description, "inputSchema": t.input_schema,
+                "annotations": t.effect.annotations(),
             })).collect::<Vec<_>>() }),
         ),
         "tools/call" => {
@@ -73,14 +113,17 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             if !tools.list().iter().any(|t| t.name == tool) {
-                return Some(error(&id, -32602, &format!("unknown tool `{tool}`")));
+                let message = tools
+                    .unavailable(tool)
+                    .unwrap_or_else(|| format!("unknown tool `{tool}`"));
+                return Some(error(&id, -32602, &message));
             }
             let args = params
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             let (text, is_error) = match tools.call(tool, &args) {
-                Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_default(), false),
+                Ok(v) => (bounded_text(v), false),
                 Err(e) => (e, true),
             };
             response(
@@ -90,6 +133,80 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
         }
         _ => error(&id, -32601, &format!("method `{method}` not found")),
     })
+}
+
+/// A tool result as compact JSON of at most [`MAX_RESULT_BYTES`]. A
+/// larger result keeps the leading items of its largest top-level array
+/// (or of the result itself, when it is an array, under `rows`) that fit,
+/// and says so with `truncated`, `shown`, `total` and a `hint`. Any other
+/// shape that is too large is replaced by a note. The text is always
+/// valid JSON.
+fn bounded_text(v: Value) -> String {
+    let text = serde_json::to_string(&v).unwrap_or_default();
+    if text.len() <= MAX_RESULT_BYTES {
+        return text;
+    }
+    let size = text.len();
+    let mut obj = match v {
+        Value::Array(items) => {
+            let mut obj = serde_json::Map::new();
+            obj.insert("rows".into(), Value::Array(items));
+            obj
+        }
+        Value::Object(obj) => obj,
+        _ => return too_large(size),
+    };
+    let Some(key) = obj
+        .iter()
+        .filter_map(|(k, v)| v.as_array().map(|a| (k, a.len())))
+        .max_by_key(|(_, n)| *n)
+        .map(|(k, _)| k.clone())
+    else {
+        return too_large(size);
+    };
+    let Some(Value::Array(mut items)) = obj.insert(key.clone(), json!([])) else {
+        return too_large(size);
+    };
+    // A tool that already cut its rows knows the larger total.
+    let total = obj
+        .get("total")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .max(u64::try_from(items.len()).unwrap_or(u64::MAX));
+    obj.insert("truncated".into(), Value::Bool(true));
+    obj.insert("shown".into(), json!(items.len()));
+    obj.insert("total".into(), json!(total));
+    obj.insert("hint".into(), json!(TRUNCATED_HINT));
+    // The frame already counts `shown` at its widest, so it only shrinks.
+    let mut used = serde_json::to_string(&obj).map_or(usize::MAX, |t| t.len());
+    let mut shown = 0;
+    for item in &items {
+        let len = serde_json::to_string(item).map_or(usize::MAX, |t| t.len());
+        let next = used.saturating_add(len).saturating_add(1);
+        if next > MAX_RESULT_BYTES {
+            break;
+        }
+        used = next;
+        shown += 1;
+    }
+    items.truncate(shown);
+    obj.insert("shown".into(), json!(shown));
+    obj.insert(key, Value::Array(items));
+    let text = serde_json::to_string(&obj).unwrap_or_default();
+    if text.len() <= MAX_RESULT_BYTES {
+        text
+    } else {
+        too_large(size)
+    }
+}
+
+fn too_large(bytes: usize) -> String {
+    json!({
+        "truncated": true,
+        "error": format!("result too large ({bytes} bytes, limit {MAX_RESULT_BYTES})"),
+        "hint": TRUNCATED_HINT,
+    })
+    .to_string()
 }
 
 /// Serve until stdin closes. One JSON-RPC message per line.
@@ -182,6 +299,7 @@ mod tests {
         fn list(&self) -> Vec<ToolSpec> {
             vec![ToolSpec {
                 name: "echo",
+                effect: Effect::ReadOnly,
                 description: "echo",
                 input_schema: json!({"type": "object"}),
             }]
@@ -222,6 +340,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(list["result"]["tools"][0]["name"], "echo");
+        assert_eq!(
+            list["result"]["tools"][0]["annotations"]["readOnlyHint"], true,
+            "clients read a tool's effect from its annotations"
+        );
         let ok = handle(&Echo, "t", "0", &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"a":1}}})).unwrap();
         assert_eq!(ok["result"]["isError"], false);
         let failed = handle(&Echo, "t", "0", &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{"fail":1}}})).unwrap();
@@ -245,6 +367,47 @@ mod tests {
         )
         .unwrap();
         assert_eq!(missing["error"]["code"], -32601);
+    }
+
+    fn call_text(args: Value) -> String {
+        let reply = handle(&Echo, "t", "0", &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":args}})).unwrap();
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_huge_result_is_cut_to_valid_json_that_says_so() {
+        let rows: Vec<Value> = (0..10_000)
+            .map(|i| json!({"event": "page_view", "path": format!("/p/{i}"), "n": i}))
+            .collect();
+        let args = json!({ "rows": rows });
+        assert!(args.to_string().len() > MAX_RESULT_BYTES);
+        let text = call_text(args);
+        assert!(text.len() <= MAX_RESULT_BYTES);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["truncated"], true);
+        let shown = v["rows"].as_array().unwrap().len();
+        assert!(shown > 0 && shown < 10_000);
+        assert_eq!(v["shown"], shown);
+        assert_eq!(v["total"], 10_000);
+        assert_eq!(v["rows"][0]["n"], 0, "the leading rows are kept");
+        assert!(v["hint"].as_str().unwrap().contains("LIMIT"));
+
+        // Too large without any array to cut: still valid JSON that says so.
+        let text = call_text(json!({ "blob": "x".repeat(MAX_RESULT_BYTES * 2) }));
+        assert!(text.len() <= MAX_RESULT_BYTES);
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["truncated"], true);
+    }
+
+    #[test]
+    fn a_small_result_is_unchanged_but_compact() {
+        let args = json!({ "rows": [{"a": 1}, {"b": [1, 2]}], "note": "x" });
+        let text = call_text(args.clone());
+        assert!(!text.contains('\n'), "compact, not pretty-printed");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), args);
     }
 
     /// Replies written by [`serve_io`] for `input`, one JSON value per line.
