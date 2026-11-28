@@ -24,6 +24,7 @@ pub(crate) enum Profile {
 /// (`release_report`, `releases`, `routes`, `runtime`, `delivery`,
 /// `record_release`, `deploy_hook`) are the method's Control step.
 pub(crate) const PRODUCT_TOOLS: &[&str] = &[
+    "accounts",
     "acquisition",
     "audience",
     "board",
@@ -41,6 +42,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "feature_map_lint",
     "feature_map_push",
     "feature_relations",
+    "feedback",
     "flag_set",
     "flag_update",
     "flags",
@@ -57,6 +59,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "map_health",
     "map_overview",
     "next_actions",
+    "portfolio",
     "projects",
     "propose_action",
     "record_release",
