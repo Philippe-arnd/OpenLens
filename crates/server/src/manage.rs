@@ -272,7 +272,12 @@ pub(crate) async fn survey_page(
     };
     html_page(
         StatusCode::OK,
-        openlens_ui::survey_edit(&info, current, None),
+        openlens_ui::survey_edit(
+            &info,
+            current,
+            None,
+            openlens_ui::Confirm::parse(q.confirm.as_deref()),
+        ),
     )
 }
 
@@ -334,13 +339,13 @@ pub(crate) async fn survey_save(
     if let Some(e) = err {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::survey_edit(&info, Some(&s), Some(&e)),
+            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None),
         );
     }
     if let Err(e) = crate::surveys::save(&state, &p.id, &s).await {
         return html_page(
             StatusCode::BAD_REQUEST,
-            openlens_ui::survey_edit(&info, Some(&s), Some(&e)),
+            openlens_ui::survey_edit(&info, Some(&s), Some(&e), None),
         );
     }
     if renamed {

@@ -431,6 +431,7 @@ fn page(
     let current = project
         .and_then(|p| group_of(title, p.name))
         .map(|g| g.label);
+    let (body, dialog) = lift_dialog(body);
     html! {
         (DOCTYPE)
         html lang="en" data-theme=[prefs.theme] data-nav=[prefs.nav_collapsed.then_some("collapsed")] {
@@ -444,7 +445,7 @@ fn page(
             }
             body {
                 (icons::sprite())
-                div.shell {
+                div.shell inert[dialog.is_some()] {
                     aside.side aria-label="OpenLens" {
                         a.brand href="/" title="OpenLens home" aria-label="OpenLens home" {
                             span.blob aria-hidden="true" {}
@@ -485,8 +486,31 @@ fn page(
                         }
                     }
                 }
+                @if let Some(d) = dialog { (d) }
             }
         }
+    }
+}
+
+/// Splits the open confirmation dialog (see `detail::confirm_dialog`) out
+/// of a page's body, so that the shell renders it beside the page and the
+/// page itself `inert` (#681): no script, and Tab stays in the dialog.
+fn lift_dialog(body: Markup) -> (Markup, Option<Markup>) {
+    use crate::detail::{DIALOG_END, DIALOG_START};
+    let s = body.into_string();
+    let Some(start) = s.find(DIALOG_START) else {
+        return (PreEscaped(s), None);
+    };
+    let Some(len) = s.get(start..).and_then(|t| t.find(DIALOG_END)) else {
+        return (PreEscaped(s), None);
+    };
+    let end = start + len + DIALOG_END.len();
+    match (s.get(..start), s.get(start..end), s.get(end..)) {
+        (Some(before), Some(dialog), Some(after)) => (
+            PreEscaped(format!("{before}{after}")),
+            Some(PreEscaped(dialog.to_owned())),
+        ),
+        _ => (PreEscaped(s), None),
     }
 }
 
@@ -755,5 +779,33 @@ mod tests {
             assert!(!html.contains("style="), "inline style");
             assert!(!html.contains("<script"), "script");
         }
+    }
+
+    #[test]
+    fn an_open_confirmation_leaves_the_page_behind_it_inert() {
+        let plain = layout(
+            "Flags",
+            Some(&demo()),
+            html! { p { "<!--confirm-dialog-->" } },
+        )
+        .into_string();
+        assert!(!plain.contains(" inert"), "escaped text opens nothing");
+        let dialog = crate::detail::confirm_dialog(
+            "Delete it?",
+            html! { "Gone for good." },
+            html! { form method="post" action="/x" { button type="submit" { "Delete" } } },
+        );
+        let html = layout(
+            "Flags",
+            Some(&demo()),
+            html! { p { "Before" } (dialog) p { "After" } },
+        )
+        .into_string();
+        let shell = html.find("<div class=\"shell\" inert>").unwrap();
+        let open = html.find("<dialog").unwrap();
+        let shell_end = html.rfind("</footer>").unwrap();
+        assert!(open > shell_end, "the dialog is outside the inert shell");
+        assert!(html.find("Before").unwrap() > shell && html.find("After").unwrap() < shell_end);
+        assert_eq!(html.matches("<dialog").count(), 1);
     }
 }
