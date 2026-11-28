@@ -7,11 +7,13 @@
  * No cookies. Input values are never captured.
  */
 
-import { buildFingerprint, detectEnvironment, detectRelease, pageAssets } from "./env";
+import { buildFingerprint, detectEnvironment, detectRelease, fnv, pageAssets } from "./env";
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
-import { type Decision, decide, validRate } from "./sampling";
+import { Repeats, errorKey } from "./repeats";
+import { type Decision, type Draw, decide, drawEvents, sample, validRate } from "./sampling";
 import { type Sender, type Store, UnloadBudget, clearParked, park, takeParked } from "./unload";
+import { mayAdopt, takeAnon, validSisters, withAnon } from "./link";
 
 declare global {
   interface Window {
@@ -53,6 +55,10 @@ export interface Dimensions {
   plan?: string;
   /** The team's own account (staff, testers): left out of the board by default. */
   internal?: boolean;
+  /** When the account was created (RFC 3339 or a Date): its signup, so a
+   * user who signed up long before the wiring is not counted as new. Sent
+   * on `$identify` only, never stored on the device. */
+  created_at?: string | Date;
   /** Other properties flag rules can target (`seats`, `beta_tester`…): sent
    * to `/flags` to decide, never stored on events. At most 20. */
   properties?: Record<string, string | number | boolean>;
@@ -67,6 +73,14 @@ interface State {
   /** Is this session recorded for replay (#327)? Drawn once per session,
    * shared by its tabs. */
   rs?: Decision;
+  /** Does this session send the distribution-only events (#702)? Drawn
+   * once per session, shared by its tabs. */
+  es?: Draw;
+  /** Hash of the user id and traits last identified, and the UTC day it
+   * was sent: `$identify` goes out again only when they change, or once a
+   * day. */
+  ih?: string;
+  iday?: string;
 }
 
 const VERSION = "0.1.0";
@@ -83,9 +97,16 @@ let activeFlags: string[] = [];
 let activeVariants: Record<string, string> = {};
 /** Share of sessions recorded from their start, from `/flags` (#327). */
 let replayRate: number | undefined;
+/** Share of sessions sending the distribution-only events, from `/flags`
+ * (#702, D-107). Unknown: every session. */
+let sampleRate: number | undefined;
+/** Errors and failed requests already sent in the session (#703). */
+const repeats = new Repeats();
 /** Fingerprint of the build this page runs (`$build`, #495), computed once
  * per page load in `init`. */
 let build: string | undefined;
+/** The project's other hosts in this environment, from `/flags` (#710). */
+let sisterHosts: string[] = [];
 
 /** A micro-survey the server says this user may be asked (see survey.ts). */
 export interface SurveyDef {
@@ -213,22 +234,39 @@ function base(): Props {
   return p;
 }
 
-/** Record an event. */
-export function track(event: string, props?: Props): void {
-  if (!cfg || consent === "denied") return;
-  const now = Date.now();
+/** Refresh the state from other tabs and extend the session. */
+function touch(): void {
   refresh();
-  touchSession(now);
+  touchSession(Date.now());
   save();
+}
+
+/** Queue an event of session `sid`. */
+function enqueue(event: string, sid: string, props: Props): void {
   queue.push({
     event,
     distinct_id: state.uid ?? state.anon,
-    session_id: state.sid,
+    session_id: sid,
     uuid: uuid(),
-    timestamp: new Date(now).toISOString(),
+    timestamp: new Date().toISOString(),
     properties: { ...base(), ...props },
   });
   if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
+}
+
+/** Record an event. */
+export function track(event: string, props?: Props): void {
+  if (!cfg || consent === "denied") return;
+  touch();
+  // The daily budget of distribution-only events (#702): drawn once per
+  // session, stored with it so every tab agrees.
+  const d = drawEvents(state.es, state.sid, sampleRate, Math.random);
+  if (d !== state.es) {
+    state.es = d;
+    save();
+  }
+  const sent = sample(event, props ?? {}, d);
+  if (sent) enqueue(event, state.sid, sent);
   if (queue.length >= 20) flush();
   // An error or a rage click: the recorder sends what it buffered and
   // records the rest of the session (#327).
@@ -304,10 +342,20 @@ function loadFlags(): void {
   }
   origFetch(`${cfg.host.replace(/\/$/, "")}/flags?${q}`)
     .then((r) => (r.ok ? r.json() : null))
-    .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown } | null) => {
+    .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown; sample_rate?: unknown } | null) => {
       if (Array.isArray(j?.surveys)) activeSurveys = j.surveys;
+      if (j) sisterHosts = validSisters((j as Record<string, unknown>).sister_hosts);
       // A server without sampling (no `replay_rate`) records every session.
       const rate = j ? (validRate(j.replay_rate) ?? 1) : undefined;
+      // And without a budget (no `sample_rate`) every session sends all.
+      if (j) {
+        sampleRate = validRate(j.sample_rate) ?? 1;
+        try {
+          store().setItem(`${storageKey()}_srate`, String(sampleRate));
+        } catch {
+          // memory only
+        }
+      }
       if (rate !== undefined) {
         replayRate = rate;
         try {
@@ -342,14 +390,38 @@ export function variant(key: string): string | null {
   return activeVariants[key] ?? null;
 }
 
-/** Identify the logged-in user and the dimensions OpenLens slices by. */
+/** `created_at` as RFC 3339, or nothing when it is not a date. */
+function createdAt(v: string | Date | undefined): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  const t = v instanceof Date ? v : new Date(String(v));
+  return isNaN(t.getTime()) ? undefined : t.toISOString();
+}
+
+/** Identify the logged-in user and the dimensions OpenLens slices by.
+ * `$identify` is sent when it links an anonymous visitor, when the id or a
+ * trait changed since the last one of this browser, and at most once a day
+ * otherwise (#702, D-107): apps call this on every page load. */
 export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
+  refresh();
   const anon = state.uid ? undefined : state.anon;
+  const { created_at, ...traits } = dims;
   state.uid = String(id);
-  state.dims = { ...state.dims, ...dims };
+  state.dims = { ...state.dims, ...traits };
+  const created = createdAt(created_at);
+  const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? ""));
+  const day = new Date().toISOString().slice(0, 10);
+  const same = !anon && h === state.ih && day === state.iday;
+  // Without consent nothing is sent: nothing to remember either.
+  if (!same && consent !== "denied") {
+    state.ih = h;
+    state.iday = day;
+  }
   save();
-  track("$identify", anon ? { $anon_distinct_id: anon } : {});
+  if (same) return;
+  const props: Props = anon ? { $anon_distinct_id: anon } : {};
+  if (created) props.$created_at = created;
+  track("$identify", props);
   loadFlags();
 }
 
@@ -367,6 +439,7 @@ export function setConsent(granted: boolean): void {
   consent = granted ? "granted" : "denied";
   if (!granted) {
     queue = [];
+    repeats.clear();
     // The recorder empties its buffer (#327).
     window.__openlensReplay?.wake?.();
     // Forget what was parked for the next visit (#433). Not through
@@ -387,7 +460,11 @@ export function setConsent(granted: boolean): void {
 
 /** Send queued events now. */
 export function flush(beacon = false): void {
-  if (!cfg || consent !== "granted" || queue.length === 0) return;
+  if (!cfg || consent !== "granted") return;
+  // The repeats counted since the last flush (#703), one event per
+  // fingerprint, in the session of the first.
+  for (const r of repeats.take()) enqueue(r.event, r.sid, r.props);
+  if (queue.length === 0) return;
   const batch = queue;
   const body = JSON.stringify({ sent_at: new Date().toISOString(), batch });
   queue = [];
@@ -630,14 +707,14 @@ function autocapture(): void {
   document.addEventListener("focusin", watch, true);
   document.addEventListener("pointerdown", watch, true);
 
-  // Errors: at most 5 of the same message per page.
-  const seen: Record<string, number> = {};
-  const report = (kind: string, message: string, stack?: string, source?: string) => {
-    const k = message.slice(0, 200);
-    seen[k] = (seen[k] ?? 0) + 1;
-    if (seen[k]! > 5) return;
-    track("$error", { $kind: kind, $message: message.slice(0, 500), $stack: stack?.slice(0, 4000), $source: source });
-  };
+  // Errors: one per session and fingerprint, then a count (#703).
+  const report = (kind: string, message: string, stack?: string, source?: string) =>
+    once("$error", errorKey(kind, message, stack), {
+      $kind: kind,
+      $message: message.slice(0, 500),
+      $stack: stack?.slice(0, 4000),
+      $source: source,
+    });
   addEventListener("error", (e) => {
     if (e instanceof ErrorEvent) report("error", e.message || "error", e.error?.stack, `${e.filename}:${e.lineno}:${e.colno}`);
   });
@@ -658,7 +735,10 @@ function autocapture(): void {
     } catch {
       // keep the raw value
     }
-    track("$request_failed", { $method: method.toUpperCase(), $path: path.slice(0, 300), $status: status, trace_id: trace });
+    const props = { $method: method.toUpperCase(), $path: path.slice(0, 300), $status: status };
+    // One per session, method, path and status, then a count (#703). The
+    // repeats carry no trace id: they are not one request.
+    once("$request_failed", `${props.$method} ${props.$path} ${status}`, props, { trace_id: trace });
   };
   if (origFetch) {
     const f = origFetch;
@@ -707,6 +787,15 @@ function autocapture(): void {
   } as typeof XMLHttpRequest.prototype.open;
 }
 
+/** Send `event` the first time its fingerprint `key` is seen in the
+ * session; afterwards only count it (#703). `props` go on the repeat event
+ * too, `own` only on the first. */
+function once(event: string, key: string, props: Props, own: Props = {}): void {
+  if (!cfg || consent === "denied") return;
+  touch();
+  if (repeats.first(event, key, state.sid, props)) track(event, { ...props, ...own });
+}
+
 /** Should this request carry the session header? Same origin, or one the
  * app listed in `traceOrigins`, and only with consent (#593). */
 function traced(rawUrl: string): boolean {
@@ -731,6 +820,45 @@ function linkHeaders(get: (k: string) => string | null, set: (k: string, v: stri
   return id && !/^0+$/.test(id) ? id : undefined;
 }
 
+/** A landing on another host of the project passed its anonymous id
+ * (`_ol`, #710, D-112): adopt it when this visitor has no history here,
+ * never in cookieless mode or without consent, then take the parameter
+ * out of the address bar (before the router hooks are installed). */
+function arrive(): void {
+  let got: ReturnType<typeof takeAnon>;
+  try {
+    got = takeAnon(location.href);
+  } catch {
+    return;
+  }
+  if (!got) return;
+  if (got.id && consent !== "denied" && !cfg?.cookieless && mayAdopt(state)) {
+    state.anon = got.id;
+    save();
+  }
+  try {
+    history.replaceState(history.state, "", got.clean);
+  } catch {
+    // a sandboxed frame: the parameter stays visible, nothing else changes
+  }
+}
+
+/** An anonymous visitor follows a link to a sister host (#710, D-112):
+ * the link carries the anonymous id for this one navigation and gets its
+ * own address back right after. Left click, Enter and middle click. */
+function linkOut(e: Event): void {
+  if (!cfg || cfg.cookieless || consent !== "granted" || sisterHosts.length === 0) return;
+  const a = e.composedPath().find((x): x is HTMLAnchorElement => x instanceof HTMLAnchorElement && x.hasAttribute("href"));
+  if (!a) return;
+  refresh();
+  if (state.uid) return;
+  const orig = a.getAttribute("href") ?? "";
+  const next = withAnon(a.href, location.href, state.anon, sisterHosts);
+  if (!next) return;
+  a.href = next;
+  setTimeout(() => a.setAttribute("href", orig), 0);
+}
+
 /** Start OpenLens. Safe to call once; later calls are ignored. */
 export function init(config: Config): void {
   if (cfg || typeof window === "undefined") return;
@@ -750,12 +878,18 @@ export function init(config: Config): void {
     activeFlags = JSON.parse(store().getItem(`${storageKey()}_flags`) || "[]") as string[];
     activeVariants = JSON.parse(store().getItem(`${storageKey()}_variants`) || "{}") as Record<string, string>;
     replayRate = validRate(Number(store().getItem(`${storageKey()}_rate`) ?? NaN));
+    sampleRate = validRate(Number(store().getItem(`${storageKey()}_srate`) ?? NaN));
   } catch {
     activeFlags = [];
     activeVariants = {};
   }
   if (isBot()) consent = "denied";
+  arrive();
   if (consent === "denied") return;
+  if (!config.cookieless) {
+    document.addEventListener("click", linkOut, true);
+    document.addEventListener("auxclick", linkOut, true);
+  }
   loadFlags();
   // A prerendered page (speculation rules) is not a visit until it is shown.
   const doc = document as Document & { prerendering?: boolean };
@@ -784,11 +918,7 @@ function startReplay(): void {
     allowed: () => consent === "granted",
     fetch: origFetch,
     unload: (url, body) => unloadBudget.send(unloadSender(), url, body),
-    touch: () => {
-      refresh();
-      touchSession(Date.now());
-      save();
-    },
+    touch,
     sampled: () => {
       refresh();
       const d = decide(state.rs, state.sid, replayRate, Math.random);

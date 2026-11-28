@@ -15,7 +15,8 @@ use super::*;
 pub enum Confirm {
     /// Forget a person (Person page).
     Forget,
-    /// Delete a flag (flag editor) or the project (Settings → Data).
+    /// Delete or remove the page's subject: a flag, a survey, an
+    /// announcement, a team member, or the project (Settings → Data).
     Delete,
     /// Sign out every other session (Settings → API tokens).
     SignOut,
@@ -117,11 +118,20 @@ pub(crate) fn danger_zone(id: &str, title: &str, items: Markup) -> Markup {
     }
 }
 
+/// Brackets the confirmation dialog in a page's body so that the shell
+/// can lift it out and render the rest of the page `inert` (#681). maud
+/// escapes `<` in any text, so only [`confirm_dialog`] writes them.
+pub(crate) const DIALOG_START: &str = "<!--confirm-dialog-->";
+/// The end of the bracket opened by [`DIALOG_START`].
+pub(crate) const DIALOG_END: &str = "<!--/confirm-dialog-->";
+
 /// The open confirmation dialog over the page. `form` is the existing
 /// confirmation form, with a Cancel link back to the page without
-/// `confirm`.
+/// `confirm`. The shell renders it after the page, whose content is then
+/// `inert`: Tab and screen readers stay in the dialog, with no script.
 pub(crate) fn confirm_dialog(title: &str, text: Markup, form: Markup) -> Markup {
     html! {
+        (PreEscaped(DIALOG_START))
         div.scrim {
             dialog.dialog open aria-labelledby="confirm-h" {
                 h2 #confirm-h { (title) }
@@ -129,6 +139,7 @@ pub(crate) fn confirm_dialog(title: &str, text: Markup, form: Markup) -> Markup 
                 (form)
             }
         }
+        (PreEscaped(DIALOG_END))
     }
 }
 

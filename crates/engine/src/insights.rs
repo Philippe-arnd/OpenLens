@@ -4,6 +4,12 @@
 //! carries the cohort sizes behind its numbers, a suggested next step, and
 //! a score used to rank the board. Cards below the minimum cohort sizes are
 //! not shown: no insight is better than a misleading one.
+//!
+//! A family that tests every feature, role or flag at once (stick drivers,
+//! role blind spots, flag regressions, flag wins) shows a card only when
+//! its p-value passes the family's Benjamini–Hochberg cutoff at a 5% false
+//! discovery rate ([`crate::stats::fdr_cutoff`], D-109), on top of its
+//! size and lift thresholds: the more candidates, the stricter the test.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -11,13 +17,16 @@ use serde_json::{Map, Value};
 use crate::{Filters, Result, int, text};
 use openlens_query::QueryEngine;
 
+mod flags;
+pub(crate) use self::flags::*;
+
 /// Smallest group size an insight may rest on.
 pub const MIN_GROUP: i64 = 8;
 
 /// One insight card.
 #[derive(Debug, Clone, Serialize)]
 pub struct Insight {
-    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages.
+    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713).
     pub kind: &'static str,
     /// Headline in plain language.
     pub title: String,
@@ -92,7 +101,7 @@ pub(crate) struct CardRows {
 /// [`cohort_base`] on the board's people rows (#452, D-059): `ev` has one
 /// row per person, feature and UTC day (with `events`, `first_ts` and
 /// `last_ts`), and a person's first and last seen are those of its rows.
-fn rolled_cohort_base(people: &str, ident: &str, churn: i64) -> String {
+pub(crate) fn rolled_cohort_base(people: &str, ident: &str, churn: i64) -> String {
     format!(
         "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {ident}), \
          users AS (SELECT ev.distinct_id, least(min(ev.first_ts), min(p.first_seen)) AS first_seen, max(ev.last_ts) AS last_seen \
@@ -191,8 +200,12 @@ pub(crate) async fn compute(
         needed: 2 * MIN_GROUP,
     };
 
-    // Stick drivers and the value moment.
+    // Stick drivers and the value moment. Every feature with both groups
+    // large enough is tested; the drivers are those of the features
+    // passing the family's false discovery cutoff (D-109).
     if n_all >= 2 * MIN_GROUP {
+        let mut tested: Vec<f64> = Vec::new();
+        let mut found: Vec<(f64, Vec<Insight>)> = Vec::new();
         let early = rows(early)?;
         let mut features: Vec<String> = early.iter().filter_map(|r| text(r, "feature")).collect();
         features.sort();
@@ -218,13 +231,19 @@ pub(crate) async fn compute(
                 kept_with as f64 / with as f64,
                 kept_without as f64 / without as f64,
             );
+            let Some(p) = crate::stats::two_proportions_from(MIN_GROUP, ra, with, rb, without)
+            else {
+                continue;
+            };
+            tested.push(p);
             if ra > rb + 0.1 {
+                let mut these = Vec::new();
                 let lift = if rb > 0.0 {
                     format!("{:.1}×", ra / rb)
                 } else {
                     "far".into()
                 };
-                cards.push(Insight {
+                these.push(Insight {
                     kind: "stick_driver",
                     title: format!("Users who use {feat} in their first week stay {lift} more"),
                     evidence: format!(
@@ -255,7 +274,7 @@ pub(crate) async fn compute(
                 if let Some((k, a, b, wk)) = best
                     && a - b > ra - rb
                 {
-                    cards.push(Insight {
+                    these.push(Insight {
                         kind: "value_moment",
                         title: format!("Value moment: {feat} {k}+ times in week 1"),
                         evidence: format!(
@@ -271,6 +290,13 @@ pub(crate) async fn compute(
                         figure: None,
                     });
                 }
+                found.push((p, these));
+            }
+        }
+        let cut = crate::stats::fdr_cutoff(&tested, crate::stats::FDR);
+        for (p, these) in found {
+            if crate::stats::discovered(cut, p) {
+                cards.extend(these);
             }
         }
     }
@@ -319,6 +345,10 @@ pub(crate) async fn compute(
     let mut feats: Vec<String> = roles.iter().filter_map(|r| text(r, "feature")).collect();
     feats.sort();
     feats.dedup();
+    // Every role and feature pair is tested; the blind spots are those
+    // passing the family's false discovery cutoff (D-109).
+    let mut tested: Vec<f64> = Vec::new();
+    let mut found: Vec<(f64, Insight)> = Vec::new();
     for feat in &feats {
         let used = |role: &str| {
             roles
@@ -343,8 +373,13 @@ pub(crate) async fn compute(
                 used(role) as f64 / *n as f64,
                 others_used as f64 / others as f64,
             );
+            let Some(p) = crate::stats::two_proportions_from(MIN_GROUP, mine, *n, theirs, others)
+            else {
+                continue;
+            };
+            tested.push(p);
             if theirs >= 0.3 && mine <= theirs * 0.2 {
-                cards.push(Insight {
+                found.push((p, Insight {
                     kind: "role_blind_spot",
                     title: format!("{role}s almost never use {feat}"),
                     evidence: format!("{} of {n} {role}s vs {} of other users", pct(mine), pct(theirs)),
@@ -352,10 +387,17 @@ pub(crate) async fn compute(
                     score: (theirs - mine) * (*n as f64).sqrt() * 1.2,
                     subject: format!("{role}:{feat}"),
                     figure: Some(mine),
-                });
+                }));
             }
         }
     }
+    let cut = crate::stats::fdr_cutoff(&tested, crate::stats::FDR);
+    cards.extend(
+        found
+            .into_iter()
+            .filter(|(p, _)| crate::stats::discovered(cut, *p))
+            .map(|(_, card)| card),
+    );
 
     // Release regression.
     let rel = rows(releases)?;
@@ -565,7 +607,6 @@ async fn journeys_now(
 ) -> Result<Vec<Journey>> {
     let q = &q.with_params(&f.params()?);
     let mut out = Vec::new();
-    let mut runs = Vec::new();
     // The paths depend on the success event alone, so features that share
     // one get a single set of rows, labelled with all of them (#555).
     let mut by_event: Vec<(String, String)> = Vec::new();
@@ -578,36 +619,54 @@ async fn journeys_now(
             None => by_event.push((feature.clone(), ev.clone())),
         }
     }
-    for (feature, ev) in by_event.into_iter().take(4) {
-        let ev_lit = openlens_sqlgen::quote(&ev);
-        let rows = firsts.rows_in(f, crate::Span::days(30), &ev_lit)?;
-        let sql = format!(
-            "WITH firsts AS (SELECT distinct_id, min(first_ts) AS t FROM {rows} GROUP BY distinct_id), \
-             before AS (SELECT sf.distinct_id, sf.first_ts AS timestamp, sf.feature AS place FROM {sf} \
-                        JOIN firsts f ON sf.distinct_id = f.distinct_id \
-                        WHERE sf.first_ts < f.t AND sf.first_ts >= f.t - INTERVAL '1 day'), \
-             dedup AS (SELECT distinct_id, timestamp, place, \
-                       lag(place) OVER (PARTITION BY distinct_id ORDER BY timestamp, place) AS prev FROM before), \
-             ranked AS (SELECT distinct_id, place, \
-                        row_number() OVER (PARTITION BY distinct_id ORDER BY timestamp DESC, place DESC) AS rn \
-                        FROM dedup WHERE prev IS NULL OR prev <> place) \
-             SELECT p3.place AS a, p2.place AS b, p1.place AS c, count(*) AS users, \
-                    (SELECT count(*) FROM firsts) AS reached \
-             FROM ranked p1 \
-             LEFT JOIN ranked p2 ON p1.distinct_id = p2.distinct_id AND p2.rn = 2 \
-             LEFT JOIN ranked p3 ON p1.distinct_id = p3.distinct_id AND p3.rn = 3 \
-             WHERE p1.rn = 1 GROUP BY p3.place, p2.place, p1.place ORDER BY users DESC, c, b, a LIMIT 3"
-        );
-        runs.push(async move { (feature, ev, q.sql(project, &sql).await) });
+    by_event.truncate(4);
+    if by_event.is_empty() {
+        return Ok(out);
     }
-    for (feature, ev, res) in futures::future::join_all(runs).await {
-        for r in res?.rows {
-            let users = int(&r, "users");
-            let reached = int(&r, "reached").max(1);
+    // One query for every success event (#748), partitioned by event,
+    // instead of one each: the feature rows are read once, and only for
+    // the people who reached a success (`sf` reads `firsts`).
+    let events = by_event
+        .iter()
+        .map(|(_, e)| openlens_sqlgen::quote(e))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rows = firsts.rows_in(f, crate::Span::days(30), &events)?;
+    let sql = format!(
+        "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} GROUP BY distinct_id, event), \
+         sf AS (SELECT session_id, distinct_id, feature, first_ts FROM {sf}), \
+         before AS (SELECT f.event AS ev, sf.distinct_id, sf.first_ts AS timestamp, sf.feature AS place FROM sf \
+                    JOIN firsts f ON sf.distinct_id = f.distinct_id \
+                    WHERE sf.first_ts < f.t AND sf.first_ts >= f.t - INTERVAL '1 day'), \
+         dedup AS (SELECT ev, distinct_id, timestamp, place, \
+                   lag(place) OVER (PARTITION BY ev, distinct_id ORDER BY timestamp, place) AS prev FROM before), \
+         ranked AS (SELECT ev, distinct_id, place, \
+                    row_number() OVER (PARTITION BY ev, distinct_id ORDER BY timestamp DESC, place DESC) AS rn \
+                    FROM dedup WHERE prev IS NULL OR prev <> place), \
+         paths AS (SELECT p1.ev AS ev, p3.place AS a, p2.place AS b, p1.place AS c, count(*) AS users \
+                   FROM ranked p1 \
+                   LEFT JOIN ranked p2 ON p1.ev = p2.ev AND p1.distinct_id = p2.distinct_id AND p2.rn = 2 \
+                   LEFT JOIN ranked p3 ON p1.ev = p3.ev AND p1.distinct_id = p3.distinct_id AND p3.rn = 3 \
+                   WHERE p1.rn = 1 GROUP BY p1.ev, p3.place, p2.place, p1.place), \
+         top AS (SELECT ev, a, b, c, users, \
+                 row_number() OVER (PARTITION BY ev ORDER BY users DESC, c, b, a) AS k FROM paths), \
+         reached AS (SELECT event AS ev, count(*) AS reached FROM firsts GROUP BY event) \
+         SELECT t.ev AS ev, t.a AS a, t.b AS b, t.c AS c, t.users AS users, r.reached AS reached \
+         FROM top t JOIN reached r ON t.ev = r.ev WHERE t.k <= 3 ORDER BY t.ev, t.k"
+    );
+    let res = q.sql(project, &sql).await?;
+    for (feature, ev) in &by_event {
+        for r in res
+            .rows
+            .iter()
+            .filter(|r| text(r, "ev").as_deref() == Some(ev.as_str()))
+        {
+            let users = int(r, "users");
+            let reached = int(r, "reached").max(1);
             if users < 3 {
                 continue;
             }
-            let path: Vec<String> = ["a", "b", "c"].iter().filter_map(|k| text(&r, k)).collect();
+            let path: Vec<String> = ["a", "b", "c"].iter().filter_map(|k| text(r, k)).collect();
             out.push(Journey {
                 success: ev.clone(),
                 feature: feature.clone(),
@@ -652,105 +711,34 @@ pub struct FlagCohort {
     pub p_tasks: Option<f64>,
 }
 
-fn valid_flag(k: &str) -> bool {
+pub(crate) fn valid_flag(k: &str) -> bool {
     !k.is_empty()
         && k.len() <= 64
         && k.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
-/// Compare the sessions of each flag seen lately (at most 5) with the rest.
-pub(crate) async fn flag_cohorts(
-    q: &QueryEngine,
-    project: &str,
-    src: &str,
-    f: &Filters,
-) -> Result<Vec<FlagCohort>> {
-    let q = &q.with_params(&f.params()?);
-    let w = f.clause(30)?;
-    let seen = q
-        .sql(
-            project,
-            &format!("SELECT DISTINCT flags FROM {src} WHERE {w} AND flags IS NOT NULL LIMIT 200"),
-        )
-        .await?;
-    let mut keys: Vec<String> = seen
-        .rows
-        .iter()
-        .filter_map(|r| text(r, "flags"))
-        .flat_map(|s| s.split(',').map(str::to_owned).collect::<Vec<_>>())
-        .filter(|k| valid_flag(k))
-        .collect();
-    keys.sort();
-    keys.dedup();
-    keys.truncate(5);
-    let runs = keys.iter().map(|key| {
-        // `key` is restricted to [a-z0-9_-], so it is safe inside the literal.
-        let sql = format!(
-            "SELECT has, count(DISTINCT uid) AS users, count(*) AS sessions, \
-             avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, avg(CAST(tasks AS DOUBLE)) AS tps, stddev(CAST(tasks AS DOUBLE)) AS tps_sd, \
-             avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS err \
-             FROM (SELECT session_id, min(distinct_id) AS uid, \
-                   max(CASE WHEN strpos(concat(',', coalesce(flags, ''), ','), ',{key},') > 0 THEN 1 ELSE 0 END) AS has, \
-                   count(*) AS n, date_part('epoch', max(timestamp)) - date_part('epoch', min(timestamp)) AS secs, \
-                   sum(CASE WHEN event = '$error' THEN 1 ELSE 0 END) AS errors, \
-                   sum(CASE WHEN feature IS NOT NULL THEN 1 ELSE 0 END) AS tasks \
-                   FROM {src} WHERE {w} AND session_id IS NOT NULL GROUP BY session_id) s GROUP BY has"
-        );
-        async move { (key.clone(), q.sql(project, &sql).await) }
-    });
-    let mut out = Vec::new();
-    for (key, res) in futures::future::join_all(runs).await {
-        let mut c = FlagCohort {
-            flag: key,
-            with: CohortStats::default(),
-            without: CohortStats::default(),
-            p_errors: None,
-            p_tasks: None,
-        };
-        for r in res?.rows {
-            let stats = CohortStats {
-                users: int(&r, "users"),
-                sessions: int(&r, "sessions"),
-                avg_secs: r.get("avg_secs").and_then(Value::as_f64).unwrap_or(0.0),
-                tasks_per_session: r.get("tps").and_then(Value::as_f64).unwrap_or(0.0),
-                error_rate: r.get("err").and_then(Value::as_f64).unwrap_or(0.0),
-                tasks_sd: r.get("tps_sd").and_then(Value::as_f64).unwrap_or(0.0),
-            };
-            if int(&r, "has") == 1 {
-                c.with = stats
-            } else {
-                c.without = stats
-            }
-        }
-        let (w, o) = (&c.with, &c.without);
-        c.p_errors =
-            crate::stats::two_proportions(w.error_rate, w.sessions, o.error_rate, o.sessions);
-        c.p_tasks = crate::stats::two_means(
-            w.tasks_per_session,
-            w.tasks_sd,
-            w.sessions,
-            o.tasks_per_session,
-            o.tasks_sd,
-            o.sessions,
-        );
-        out.push(c);
-    }
-    Ok(out)
-}
-
-/// Cards for flags whose cohort clearly differs from everyone else.
+/// Cards for flags whose cohort clearly differs from everyone else. The
+/// error p-values of the flags shown are one family and their task
+/// p-values another, each held to its false discovery cutoff (D-109).
 pub(crate) fn flag_cards(cohorts: &[FlagCohort]) -> Vec<Insight> {
     let mut cards = Vec::new();
-    for c in cohorts {
+    let judged: Vec<&FlagCohort> = cohorts
+        .iter()
+        .filter(|c| c.with.users >= MIN_GROUP && c.without.users >= MIN_GROUP)
+        .collect();
+    let cutoff = |pick: fn(&FlagCohort) -> Option<f64>| {
+        let ps: Vec<f64> = judged.iter().filter_map(|c| pick(c)).collect();
+        crate::stats::fdr_cutoff(&ps, crate::stats::FDR)
+    };
+    let (cut_errors, cut_tasks) = (cutoff(|c| c.p_errors), cutoff(|c| c.p_tasks));
+    let sig =
+        |cut: Option<f64>, p: Option<f64>| p.is_some_and(|p| crate::stats::discovered(cut, p));
+    for c in judged {
         let (w, o) = (&c.with, &c.without);
-        if w.users < MIN_GROUP || o.users < MIN_GROUP {
-            continue;
-        }
-        let sig = |p: Option<f64>| p.is_some_and(|p| p < crate::stats::ALPHA);
         if w.error_rate > o.error_rate * 1.5
             && w.error_rate - o.error_rate > 0.03
-            && sig(c.p_errors)
+            && sig(cut_errors, c.p_errors)
         {
             cards.push(Insight {
                 kind: "flag_regression",
@@ -778,7 +766,7 @@ pub(crate) fn flag_cards(cohorts: &[FlagCohort]) -> Vec<Insight> {
             });
         } else if o.tasks_per_session > 0.0
             && w.tasks_per_session > o.tasks_per_session * 1.2
-            && sig(c.p_tasks)
+            && sig(cut_tasks, c.p_tasks)
         {
             cards.push(Insight {
                 kind: "flag_win",

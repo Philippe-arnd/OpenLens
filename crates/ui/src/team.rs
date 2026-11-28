@@ -227,7 +227,7 @@ pub fn heatmap(
                         } @else {
                             section.card.wide {
                                 (click_svg(map, rage))
-                                p.muted.small { "Each dot is a 2% × 20 px area; darker means more " (if rage { "rage clicks" } else { "clicks" }) ". Red marks rage clicks. Clicks from every screen width are drawn together at the median width: the engine keeps one width per page, not per click, so there is no Mobile, Tablet or Desktop view." }
+                                p.muted.small { "Each dot is a 2% × 20 px area; darker means more " (if rage { "rage clicks" } else { "clicks" }) ". Red marks rage clicks. Clicks from every screen width are drawn together at the median width: the engine keeps one width per page, not per click, so there is no Mobile, Tablet or Desktop view. Above about 2,000 active users a day, positions come from a sample of sessions (every click is still counted in the lists): the map shows where people click, not how many times." }
                             }
                         }
                         div.grid {
@@ -523,8 +523,18 @@ pub fn users(
     )
 }
 
-/// Edit one user: profile, access, sign-in, invitation and removal (#216).
-pub fn user_edit(u: &openlens_meta::User, status: &str, projects: &[String]) -> Markup {
+/// What removing a member does.
+const GONE: &str = "Their account and sign-in links are deleted.";
+
+/// Edit one user: profile, access, sign-in, invitation and removal (#216);
+/// `confirm` opens the removal's dialog (#681).
+pub fn user_edit(
+    u: &openlens_meta::User,
+    status: &str,
+    projects: &[String],
+    confirm: Option<Confirm>,
+) -> Markup {
+    use crate::detail::{confirm_dialog, confirm_href, danger_item, danger_zone, typed_form};
     let base = format!("/users/{}", u.id);
     layout(
         "Team",
@@ -567,12 +577,12 @@ pub fn user_edit(u: &openlens_meta::User, status: &str, projects: &[String]) -> 
                 }
                 p.muted.small { "Disabling ends their sessions at once and keeps the account; enabling lets them sign in again. Resetting the password ends their sessions and gives you a one-time link (24 h) for them to set a new one; no password is ever shown." }
             }
-            section.card.wide.danger {
-                h2.coral { (icon("alert")) "Remove" }
-                form.inline method="post" action={ (base) "/delete" } {
-                    label { "Type " code { (u.email) } " to confirm " input type="text" name="confirm" required autocomplete="off"; }
-                    button.danger type="submit" { "Remove from the team" }
-                }
+            (danger_zone("user-danger", "Remove", danger_item("Remove from the team",
+                html! { (GONE) },
+                html! { a.btn.danger-btn href=(confirm_href(&base, Confirm::Delete)) { "Remove…" } })))
+            @if confirm == Some(Confirm::Delete) {
+                (confirm_dialog(&format!("Remove {} from the team?", u.email), html! { (GONE) },
+                    typed_form(&format!("{base}/delete"), &u.email, "Remove from the team", &base)))
             }
         },
     )

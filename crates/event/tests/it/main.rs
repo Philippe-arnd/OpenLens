@@ -363,3 +363,23 @@ fn feedback_text_is_cleaned_and_cut() {
     assert_eq!(rated["$rating"], 4);
     assert!(rated.get("$text").is_none());
 }
+
+/// #707 (D-111): a signup date is kept only when it can be one: not in
+/// the future, not a placeholder before 1990, not unreadable.
+#[test]
+fn a_signup_date_is_ignored_when_it_cannot_be_one() {
+    let now = Utc::now();
+    let year_ago = (now - Duration::days(365)).to_rfc3339();
+    let kept = openlens_event::signup_of(&json!({ "$created_at": year_ago }).to_string(), now);
+    assert!(kept.is_some_and(|t| t < now));
+    for bad in [
+        (now + Duration::days(2)).to_rfc3339(),
+        "1970-01-01T00:00:00Z".to_owned(),
+        "yesterday".to_owned(),
+        "9".repeat(100),
+    ] {
+        let props = json!({ "$created_at": bad }).to_string();
+        assert!(openlens_event::signup_of(&props, now).is_none(), "{bad}");
+    }
+    assert!(openlens_event::signup_of(r#"{"$created_at":12}"#, now).is_none());
+}
