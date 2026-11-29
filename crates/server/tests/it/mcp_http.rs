@@ -1,0 +1,227 @@
+//! MCP over Streamable HTTP (#780): `POST /mcp`, API tokens only, the
+//! REST API's rules for every tool call.
+
+use super::*;
+
+async fn rpc(
+    h: &Harness,
+    uri: &str,
+    token: &str,
+    origin: Option<&str>,
+    body: String,
+) -> (StatusCode, serde_json::Value) {
+    let mut req = Request::post(uri)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header("host", "localhost:8686");
+    if let Some(o) = origin {
+        req = req.header("origin", o);
+    }
+    let r = router(h.state.clone())
+        .oneshot(req.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = r.status();
+    let text = body_text(r).await;
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+    )
+}
+
+fn msg(id: u64, method: &str, params: serde_json::Value) -> String {
+    serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+}
+
+fn tool_names(v: &serde_json::Value) -> Vec<String> {
+    v["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_uses_the_tools_over_http_with_its_token() {
+    let h = harness();
+    let (t, read) = h
+        .state
+        .meta
+        .create_api_token("read", None, "agent")
+        .unwrap();
+    let init = msg(
+        1,
+        "initialize",
+        serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "claude-code", "version": "2.1"}}),
+    );
+    let (s, v) = rpc(&h, "/mcp", &read, Some("http://localhost:8686"), init).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(
+        v["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("onboarding")
+    );
+    let row = h
+        .state
+        .meta
+        .api_tokens()
+        .unwrap()
+        .into_iter()
+        .find(|x| x.id == t.id)
+        .unwrap();
+    assert_eq!(
+        row.last_client.as_deref(),
+        Some("claude-code/2.1 (mcp http)")
+    );
+
+    let (_, list) = rpc(
+        &h,
+        "/mcp",
+        &read,
+        None,
+        msg(2, "tools/list", serde_json::json!({})),
+    )
+    .await;
+    let names = tool_names(&list);
+    assert!(names.contains(&"projects".to_owned()) && names.contains(&"onboarding".to_owned()));
+    assert!(
+        !names.contains(&"alert_set".to_owned()),
+        "the product profile by default"
+    );
+
+    let call = |id, name: &str, args: serde_json::Value| {
+        msg(
+            id,
+            "tools/call",
+            serde_json::json!({"name": name, "arguments": args}),
+        )
+    };
+    let (_, v) = rpc(
+        &h,
+        "/mcp",
+        &read,
+        None,
+        call(3, "projects", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(v["result"]["isError"], false, "{v}");
+    assert!(
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("default")
+    );
+
+    // A write with a read token: the API's refusal, as a tool error.
+    let (_, v) = rpc(
+        &h,
+        "/mcp",
+        &read,
+        None,
+        call(
+            4,
+            "set_timezone",
+            serde_json::json!({"project": "default", "timezone": "Europe/Paris"}),
+        ),
+    )
+    .await;
+    assert_eq!(v["result"]["isError"], true, "{v}");
+    assert!(
+        v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("403"),
+        "{v}"
+    );
+
+    // No file access: a path is refused, the map's text is linted alone.
+    let (_, v) = rpc(
+        &h,
+        "/mcp",
+        &read,
+        None,
+        call(
+            5,
+            "feature_map_lint",
+            serde_json::json!({"file": "/etc/passwd"}),
+        ),
+    )
+    .await;
+    assert_eq!(v["result"]["isError"], true, "{v}");
+    let map = "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n";
+    let (_, v) = rpc(
+        &h,
+        "/mcp",
+        &read,
+        None,
+        call(6, "feature_map_lint", serde_json::json!({"content": map})),
+    )
+    .await;
+    let text = v["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("\"code_checked\": false") || text.contains("\"code_checked\":false"),
+        "{text}"
+    );
+
+    // The ops profile serves the ops tools.
+    let (_, ops) = rpc(
+        &h,
+        "/mcp?profile=ops",
+        &read,
+        None,
+        msg(7, "tools/list", serde_json::json!({})),
+    )
+    .await;
+    let names = tool_names(&ops);
+    assert!(names.contains(&"alert_set".to_owned()) && !names.contains(&"board".to_owned()));
+
+    // A notification gets no answer.
+    let note =
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string();
+    let (s, _) = rpc(&h, "/mcp", &read, None, note).await;
+    assert_eq!(s, StatusCode::ACCEPTED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_endpoint_refuses_what_it_must() {
+    let h = harness();
+    let (_, read) = h
+        .state
+        .meta
+        .create_api_token("read", None, "agent")
+        .unwrap();
+    let list = || msg(1, "tools/list", serde_json::json!({}));
+    // The admin token, an unknown token, no token: 401.
+    for token in ["adm_test", "olt_nope", ""] {
+        let (s, _) = rpc(&h, "/mcp", token, None, list()).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{token}");
+    }
+    // Another site's page.
+    let (s, _) = rpc(&h, "/mcp", &read, Some("https://evil.example"), list()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // Over 4 MB, not JSON, a batch.
+    let big = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"pad\":\"{}\"}}",
+        "x".repeat(5 * 1024 * 1024)
+    );
+    let (_, v) = rpc(&h, "/mcp", &read, None, big).await;
+    assert_eq!(v["error"]["code"], -32600, "{v}");
+    let (_, v) = rpc(&h, "/mcp", &read, None, "nope".into()).await;
+    assert_eq!(v["error"]["code"], -32700);
+    let (_, v) = rpc(&h, "/mcp", &read, None, format!("[{}]", list())).await;
+    assert_eq!(v["error"]["code"], -32600);
+    // No stream.
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/mcp")
+                .header("authorization", format!("Bearer {read}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::METHOD_NOT_ALLOWED);
+}

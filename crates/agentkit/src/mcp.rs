@@ -17,7 +17,8 @@ use crate::{Api, Body};
 pub struct OpenLensTools<A> {
     /// The API every tool calls.
     pub client: A,
-    read_root: PathBuf,
+    /// None over HTTP (`/mcp`): no file access at all (rule 15).
+    read_root: Option<PathBuf>,
     // Reserved for tools that write (exports): enforced from day one.
     _write_root: PathBuf,
     profile: Profile,
@@ -39,20 +40,20 @@ impl<A: Api> OpenLensTools<A> {
         }
         Ok(Self {
             client,
-            read_root,
+            read_root: Some(read_root),
             _write_root: write_root,
             profile,
         })
     }
 
-    /// Resolve `path` (relative to the read root) and refuse anything outside it.
-    fn readable(&self, path: &str) -> Result<PathBuf, String> {
-        let p = self.read_root.join(path);
-        let canon = p.canonicalize().map_err(|e| format!("{path}: {e}"))?;
-        if canon.starts_with(&self.read_root) {
-            Ok(canon)
-        } else {
-            Err(format!("{path} is outside the read root"))
+    /// The tools of `profile` with no file access (the HTTP endpoint).
+    pub fn without_files(client: A, profile: Profile) -> Self {
+        let (read_root, _write_root) = (None, PathBuf::new());
+        Self {
+            client,
+            read_root,
+            _write_root,
+            profile,
         }
     }
 }
@@ -197,14 +198,14 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "feature_map_lint",
                 effect: Effect::ReadOnly,
-                description: "Validate an openlens.features.yaml (path relative to the read root) and check it against the app code under `src` (default: the read root).",
-                input_schema: json!({"type":"object","properties":{"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"src":{"description":"Directory of the app code to check against, relative to the read root (default: the read root)","type":"string"}},"required":["file"]}),
+                description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`).",
+                input_schema: json!({"type":"object","properties":{"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"content":{"description":"The text of openlens.features.yaml, instead of file","type":"string"},"src":{"description":"Directory of the app code to check against, relative to the read root (default: the read root)","type":"string"}}}),
             },
             ToolSpec {
                 name: "feature_map_push",
                 effect: Effect::Destructive,
-                description: "Upload openlens.features.yaml (path relative to the read root) as the project's new feature map. Returns issues with fixes when invalid.",
-                input_schema: json!({"type":"object","properties":with(json!({"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"}})),"required":["file"]}),
+                description: "Upload openlens.features.yaml (`file`, relative to the read root, or its text as `content`; over `/mcp`, `content` only) as the project's new feature map. Returns issues with fixes when invalid.",
+                input_schema: json!({"type":"object","properties":with(json!({"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"content":{"description":"The text of openlens.features.yaml, instead of file","type":"string"}}))}),
             },
             ToolSpec {
                 name: "map_health",
@@ -476,18 +477,9 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "feature_map_lint" => {
-                let file = self.readable(&s(args, "file").ok_or("file is required")?)?;
-                let src = match s(args, "src") {
-                    Some(p) => self.readable(&p)?,
-                    None => self.read_root.clone(),
-                };
-                let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
-                Ok(crate::lint::lint(&text, &src))
-            }
+            "feature_map_lint" => crate::mcp_files::lint(self.read_root.as_deref(), args),
             "feature_map_push" => {
-                let file = self.readable(&s(args, "file").ok_or("file is required")?)?;
-                let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+                let text = crate::mcp_files::map_text(self.read_root.as_deref(), args)?;
                 let (st, v) = c.call(
                     "PUT",
                     &format!("/api/projects/{}/feature-map", project(args)),

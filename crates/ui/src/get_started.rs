@@ -123,11 +123,12 @@ pub struct AgentSetup<'a> {
     pub error: Option<&'a str>,
 }
 
-/// The MCP command for Claude Code, with this server and `token`.
+/// The MCP command for Claude Code, with this server and `token`: MCP
+/// over HTTP (#780), nothing to install.
 #[must_use]
 pub fn mcp_add_command(url: &str, token: &str) -> String {
     format!(
-        "claude mcp add openlens --env OPENLENS_SERVER={url} --env OPENLENS_TOKEN={token} -- openlens-cli mcp --automation-read-root . --automation-write-root .openlens"
+        "claude mcp add --transport http openlens {url}/mcp --header \"Authorization: Bearer {token}\""
     )
 }
 
@@ -143,7 +144,7 @@ pub fn agent_prompt(url: &str) -> String {
 pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
     let token = v.token.unwrap_or("<the agent token>");
     let json = format!(
-        "{{\"mcpServers\": {{\"openlens\": {{\"command\": \"openlens-cli\", \"args\": [\"mcp\", \"--automation-read-root\", \".\", \"--automation-write-root\", \".openlens\"], \"env\": {{\"OPENLENS_SERVER\": \"{}\", \"OPENLENS_TOKEN\": \"{token}\"}}}}}}}}",
+        "{{\"mcpServers\": {{\"openlens\": {{\"type\": \"http\", \"url\": \"{}/mcp\", \"headers\": {{\"Authorization\": \"Bearer {token}\"}}}}}}}}",
         v.url
     );
     layout(
@@ -171,18 +172,16 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
                 }
             }
             section.card.wide.agent-blocks aria-labelledby="agent-blocks-h" {
-                h2 #agent-blocks-h { "Then, on your machine" }
-                h3 { "1. Install the CLI" }
-                p.small { "Linux: " code { "openlens-cli" } " is in the release archive, next to the server binary (amd64 and arm64). macOS and others:" }
-                pre.snippet { code { "cargo install --git https://github.com/Philippe-arnd/openlens openlens-cli" } }
-                p.small.muted { "The agent talks to OpenLens through this CLI until MCP over HTTP lands." }
-                h3 { "2. Add the MCP server" }
-                p.small { "Claude Code, in the app's checkout:" }
+                h2 #agent-blocks-h { "Then, in your coding agent" }
+                h3 { "1. Add the MCP server" }
+                p.small { "Claude Code, in the app's checkout (nothing to install: OpenLens serves MCP over HTTP):" }
                 pre.snippet { code { (mcp_add_command(v.url, token)) } }
                 p.small { "Another client (" code { "mcp.json" } "):" }
                 pre.snippet { code { (json) } }
-                h3 { "3. Paste this prompt into the agent" }
+                h3 { "2. Paste this prompt into the agent" }
                 pre.snippet { code { (agent_prompt(v.url)) } }
+                h3 { "Later, in the app's CI" }
+                p.small { "Recording releases, uploading source maps and checking the map against the code use " code { "openlens-cli" } ": it is in the release archive (Linux, amd64 and arm64), or the GitHub Action does it for you." }
             }
             section.card.wide aria-label="Agent" {
                 p {
@@ -255,7 +254,7 @@ mod tests {
         .into_string();
         assert!(before.contains("action=\"/setup/agent\""));
         assert!(before.contains("&lt;the agent token&gt;"));
-        assert!(before.contains("--automation-write-root .openlens"));
+        assert!(before.contains("--transport http openlens https://ol.example.com/mcp"));
         assert!(before.contains("Connect this app to OpenLens at https://ol.example.com"));
         let after = setup_agent(&AgentSetup {
             url,
@@ -264,6 +263,6 @@ mod tests {
         })
         .into_string();
         assert!(!after.contains("action=\"/setup/agent\""));
-        assert!(after.contains("OPENLENS_TOKEN=olt_abc"));
+        assert!(after.contains("Bearer olt_abc"));
     }
 }

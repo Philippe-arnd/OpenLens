@@ -79,11 +79,11 @@ fn files_outside_the_read_root_are_refused_even_when_they_exist() {
     std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link.txt")).unwrap();
     let client = crate::Offline;
     let tools = OpenLensTools::new(client, &root, &root, Profile::All).unwrap();
-    assert!(tools.readable("ok.yaml").is_ok());
-    assert!(tools.readable("../secret.txt").is_err());
+    assert!(crate::mcp_files::readable(tools.read_root.as_deref(), "ok.yaml").is_ok());
+    assert!(crate::mcp_files::readable(tools.read_root.as_deref(), "../secret.txt").is_err());
     #[cfg(unix)]
     assert!(
-        tools.readable("link.txt").is_err(),
+        crate::mcp_files::readable(tools.read_root.as_deref(), "link.txt").is_err(),
         "a symlink cannot point out of the root"
     );
 }

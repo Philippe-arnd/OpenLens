@@ -62,6 +62,17 @@ fn scan(root: &Path) -> String {
     out
 }
 
+/// The lint of the map alone, when the code cannot be read (the HTTP MCP
+/// endpoint, #780): it says the code was not checked (rule 11).
+pub(crate) fn lint_map(map_text: &str) -> Value {
+    let parsed = openlens_featuremap::parse(map_text);
+    let issues: Vec<Value> = parsed.issues.iter().map(|i| json!(i)).collect();
+    let errors = issues.iter().filter(|i| i["level"] == "error").count();
+    json!({ "valid": parsed.map.is_some(), "errors": errors, "warnings": issues.len() - errors, "issues": issues,
+        "code_checked": false,
+        "note": "only the map was checked: this MCP server reads no file. Check it against the code with `openlens-cli features lint --src .` in the app's CI" })
+}
+
 /// Lint report as JSON.
 pub fn lint(map_text: &str, src: &Path) -> Value {
     let parsed = openlens_featuremap::parse(map_text);

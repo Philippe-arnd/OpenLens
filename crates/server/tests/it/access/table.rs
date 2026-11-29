@@ -180,6 +180,10 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/digest", Api),
     ("GET", "/api/portfolio", Api),
     ("GET", "/api/setup", Api),
+    // MCP over HTTP (#780): API tokens only.
+    ("POST", "/mcp", Api),
+    ("GET", "/mcp", Api),
+    ("DELETE", "/mcp", Api),
     ("GET", "/portfolio", Signed),
     ("GET", "/oidc/start", Public),
     ("GET", "/oidc/callback", Public),
