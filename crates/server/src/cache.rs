@@ -190,6 +190,9 @@ pub struct Caches {
     /// Project days that recorded all the new fingerprints they may (#495),
     /// keyed `project|day`.
     pub(crate) release_days_full: Bounded<String, ()>,
+    /// Projects known to have a release in their events (#834): what
+    /// spares ingestion a metadata read per batch.
+    pub(crate) release_seen: Bounded<String, ()>,
     /// Long boards computed in the background (#515), each private to
     /// whoever started it; finished ones kept an hour.
     pub(crate) board_jobs: crate::board_jobs::BoardJobs,
@@ -239,6 +242,7 @@ impl Default for Caches {
             identity_checked: Bounded::new(10_000, 10 * MIN),
             release_builds: Bounded::new(10_000, 60 * MIN),
             release_days_full: Bounded::new(10_000, 10 * MIN),
+            release_seen: Bounded::new(10_000, 60 * MIN),
             board_jobs: crate::board_jobs::BoardJobs::default(),
             otlp_series: Bounded::new(crate::otlp::SERIES_CAP, crate::otlp::SERIES_TTL),
             otlp_forgot: std::sync::atomic::AtomicU64::new(crate::otlp::now_ns()),
@@ -279,6 +283,7 @@ impl Caches {
             ("env_checks", n(self.env_checks.len())),
             ("replay_rates", n(self.replay_rates.len())),
             ("release_builds", n(self.release_builds.len())),
+            ("release_seen", n(self.release_seen.len())),
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),
         ]

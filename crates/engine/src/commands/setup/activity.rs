@@ -327,19 +327,28 @@ async fn facts<H: Host>(host: &H, s: &ProjectSetup) -> Vec<(i64, Kind, String)> 
             "First person identified".to_owned(),
         ));
     }
-    if let Some(d) = meta
+    // The first release: a recorded deploy, or one seen in the events
+    // (#834), whichever came first.
+    let deploy = meta
         .deploys(&s.id, 0)
         .ok()
         .and_then(|d| d.into_iter().next())
-    {
-        let text = match d.release.as_deref().filter(|r| !r.is_empty()) {
-            Some(r) => format!(
+        .map(|d| (d.at, d.release.unwrap_or_default()));
+    let seen = super::checklist::release_seen(meta, &s.id).filter(|(at, _)| *at > 0);
+    let first = match (deploy, seen) {
+        (Some(d), Some(e)) => Some(if e.0 < d.0 { e } else { d }),
+        (d, e) => d.or(e),
+    };
+    if let Some((at, release)) = first {
+        let text = if release.is_empty() {
+            "First release recorded".to_owned()
+        } else {
+            format!(
                 "First release recorded: {}",
-                r.chars().take(40).collect::<String>()
-            ),
-            None => "First release recorded".to_owned(),
+                release.chars().take(40).collect::<String>()
+            )
         };
-        out.push((d.at, Kind::Fact, text));
+        out.push((at, Kind::Fact, text));
     }
     if let Some(at) = first_source_map(host, &s.id) {
         out.push((at, Kind::Fact, "First source map uploaded".to_owned()));

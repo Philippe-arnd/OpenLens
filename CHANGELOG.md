@@ -34,6 +34,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **Get started's *App wired* ticks with releases the SDK sends** (#834): a release seen in events now counts, not only a recorded deploy, for *App wired*, the project checklist's release step and the *First release recorded* line of *Setup progress*. Ingestion notes it once per project, so `setup.status` still reads no events; an existing app ticks with its next event that carries a release.
 - **Environment rules survive the background seed** (#831): a rule saved while the first capture's seed ran could be overwritten.
 
 ## [0.9.0] - 2026-11-29

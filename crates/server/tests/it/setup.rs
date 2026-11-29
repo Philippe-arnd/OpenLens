@@ -497,3 +497,64 @@ async fn setup_progress_shows_what_the_agent_did_and_its_status_line() {
     let kept = h.state.meta.setup_notes(&id).unwrap();
     assert!(kept.iter().all(|(_, t)| !t.contains("identify()")));
 }
+
+/// A release the SDK sends in its events wires the app like a recorded
+/// deploy (#834); without either it stays unwired. (A deploy alone is
+/// covered by the tests above.)
+#[tokio::test]
+async fn a_release_seen_in_events_wires_the_app_without_a_deploy() {
+    let h = harness();
+    let meta = &h.state.meta;
+    let (_, read) = meta
+        .create_api_token("read", None, "reader", openlens_meta::OWNER)
+        .unwrap();
+    let release_done = |v: &serde_json::Value| -> bool {
+        v["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "default")
+            .unwrap()["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == "release")
+            .unwrap()["done"]
+            .as_bool()
+            .unwrap()
+    };
+
+    // Events with a role and a feature map, no release yet.
+    let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    meta.save_feature_map(
+        "default",
+        "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n",
+    )
+    .unwrap();
+    let v = api_setup(&h, &read).await;
+    assert!(!release_done(&v), "{v}");
+    assert_eq!(v["steps"][3]["done"], false, "{v}");
+
+    // An event carrying its release, and no deploy recorded.
+    let body = serde_json::json!({
+        "key": h.key,
+        "batch": [{"event": "$pageview", "distinct_id": "u1",
+                   "properties": {"$pathname": "/", "$release": "v2"}}]
+    })
+    .to_string()
+    .into_bytes();
+    let (status, _) = post(&h, "/capture", body, false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    assert!(meta.deploys("default", 0).unwrap().is_empty());
+    let v = api_setup(&h, &read).await;
+    assert!(release_done(&v), "{v}");
+    assert_eq!(v["steps"][3]["done"], true, "{v}");
+    let seen = meta
+        .project_setting("default", openlens_engine::commands::setup::RELEASE_SEEN)
+        .unwrap()
+        .unwrap();
+    assert!(seen.ends_with(" v2"), "{seen}");
+}

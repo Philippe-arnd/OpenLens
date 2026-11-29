@@ -79,6 +79,19 @@ impl ProjectSetup {
     }
 }
 
+/// The project setting that says a release was seen in the project's
+/// events (#834, the SDK's `release`, D-044): `{unix seconds} {release}`,
+/// written once by ingestion, so `setup.status` never scans events.
+pub const RELEASE_SEEN: &str = "release_seen";
+
+/// When a release was first seen in `project`'s events, and its name
+/// (the time is 0 when unreadable).
+pub(super) fn release_seen(meta: &openlens_meta::Meta, project: &str) -> Option<(i64, String)> {
+    let v = meta.project_setting(project, RELEASE_SEEN).ok().flatten()?;
+    let (at, name) = v.split_once(' ').unwrap_or((v.as_str(), ""));
+    Some((at.parse().unwrap_or(0), name.to_owned()))
+}
+
 /// What a project has of its setup, read from the stores.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Facts {
@@ -124,7 +137,9 @@ pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
             .filter(|u| !u.is_empty()),
         roles,
         map_version: meta.feature_map(project).ok().flatten().map(|(v, _)| v),
-        release: meta.deploys(project, 0).is_ok_and(|d| !d.is_empty()),
+        // A recorded deploy, or a release seen in the events (#834).
+        release: meta.deploys(project, 0).is_ok_and(|d| !d.is_empty())
+            || release_seen(meta, project).is_some(),
         alerts: (a.email && instance.smtp) || served,
         alerts_inherited: served && !own,
         alerts_failing: crate::commands::alert_channels::routing::failing(meta, project),
