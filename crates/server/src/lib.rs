@@ -5,6 +5,8 @@
 
 mod access;
 mod accounts;
+mod alert_channels;
+mod alert_send;
 mod alerts;
 mod allowlist;
 mod announcements;
@@ -190,6 +192,7 @@ pub fn router(state: AppState) -> Router {
         .merge(slo::routes())
         .merge(status_page::routes())
         .merge(check_ins::routes())
+        .merge(alert_channels::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
