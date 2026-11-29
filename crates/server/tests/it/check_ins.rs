@@ -149,13 +149,27 @@ async fn the_uptime_page_explains_check_ins_then_lists_the_jobs() {
     let s = post_form(&h, "/p/default/uptime/jobs/availability", &cookie, "on=on").await;
     assert!(s.is_redirection());
     assert_eq!(jobs(&h).await["in_availability"], true);
-    let s = post_form(
-        &h,
-        "/p/default/uptime/jobs/nightly-export/remove",
-        &cookie,
-        "",
+    // Removing is confirmed in its dialog (#681): a bare POST removes
+    // nothing.
+    let remove = "/p/default/uptime/jobs/nightly-export/remove";
+    assert_eq!(
+        post_form(&h, remove, &cookie, "").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(jobs(&h).await["jobs"].as_array().unwrap().len(), 1);
+    let page = body_text(
+        get(
+            &h,
+            "/p/default/uptime?confirm=remove&item=nightly-export",
+            Some(&cookie),
+            false,
+        )
+        .await,
     )
     .await;
+    assert!(page.contains("class=\"shell\" inert"), "{page}");
+    assert!(page.contains(&format!("action=\"{remove}\"")), "{page}");
+    let s = post_form(&h, remove, &cookie, "confirm=remove").await;
     assert!(s.is_redirection());
     assert!(jobs(&h).await["jobs"].as_array().unwrap().is_empty());
 }

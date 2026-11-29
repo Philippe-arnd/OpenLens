@@ -20,6 +20,12 @@ pub enum Confirm {
     Delete,
     /// Sign out every other session (Settings → API tokens).
     SignOut,
+    /// Remove one row: a goal, an objective, a scheduled job (#681).
+    Remove,
+    /// Revoke an API token, a share link or an invitation (#681).
+    Revoke,
+    /// Rotate a secret: the capture key or the deploy hook URL (#681).
+    Rotate,
 }
 
 impl Confirm {
@@ -29,6 +35,9 @@ impl Confirm {
             "forget" => Some(Self::Forget),
             "delete" => Some(Self::Delete),
             "sign-out" => Some(Self::SignOut),
+            "remove" => Some(Self::Remove),
+            "revoke" => Some(Self::Revoke),
+            "rotate" => Some(Self::Rotate),
             _ => None,
         }
     }
@@ -39,7 +48,47 @@ impl Confirm {
             Self::Forget => "forget",
             Self::Delete => "delete",
             Self::SignOut => "sign-out",
+            Self::Remove => "remove",
+            Self::Revoke => "revoke",
+            Self::Rotate => "rotate",
         }
+    }
+
+    /// Whether `typed` is this action's own name, the word typed to
+    /// confirm it when the thing has no short name of its own (#681). The
+    /// server checks it before acting.
+    pub fn typed(self, typed: &str) -> bool {
+        typed.trim().eq_ignore_ascii_case(self.as_str())
+    }
+}
+
+/// One row's destructive action asked to confirm, on a page that lists
+/// several things (#681): `?confirm=<action>&item=<id>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    /// The action.
+    pub action: Confirm,
+    /// The row it acts on (its id, as in its form's action).
+    pub item: String,
+}
+
+impl Pending {
+    /// The row action named by a `confirm` and an `item` query value, if
+    /// the action is one we know and the item is a plausible id.
+    pub fn parse(confirm: Option<&str>, item: Option<&str>) -> Option<Self> {
+        let item = item?.trim();
+        if item.is_empty() || item.len() > 200 {
+            return None;
+        }
+        Some(Self {
+            action: Confirm::parse(confirm)?,
+            item: item.to_owned(),
+        })
+    }
+
+    /// Whether `p` asks to confirm `action` on `item`.
+    pub(crate) fn asks(p: Option<&Self>, action: Confirm, item: &str) -> bool {
+        p.is_some_and(|p| p.action == action && p.item == item)
     }
 }
 
@@ -47,6 +96,50 @@ impl Confirm {
 pub(crate) fn confirm_href(page: &str, action: Confirm) -> String {
     let sep = if page.contains('?') { '&' } else { '?' };
     format!("{page}{sep}confirm={}", action.as_str())
+}
+
+/// Who reads a list page whose rows have destructive actions, and the row
+/// action they asked to confirm (#681).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RowActions<'a> {
+    /// The reader: their id, and whether they are an admin.
+    pub me: Option<(&'a str, bool)>,
+    /// `?confirm=<action>&item=<id>`.
+    pub pending: Option<&'a Pending>,
+}
+
+impl RowActions<'_> {
+    /// The reader is an admin.
+    pub(crate) fn admin(&self) -> bool {
+        self.me.is_some_and(|(_, admin)| admin)
+    }
+}
+
+/// `page` asking to confirm `action` on one of its rows, `item` (#681).
+pub(crate) fn confirm_item_href(page: &str, action: Confirm, item: &str) -> String {
+    format!(
+        "{}&item={}",
+        confirm_href(page, action),
+        crate::url_enc(item)
+    )
+}
+
+/// The dialog confirming `action` on a row that has no short name of its
+/// own: the action's name is typed (`delete`, `remove`, `revoke`), then
+/// the form posts to `post`, which checks it (#681).
+pub(crate) fn word_dialog(
+    title: &str,
+    text: Markup,
+    post: &str,
+    action: Confirm,
+    button: &str,
+    cancel: &str,
+) -> Markup {
+    confirm_dialog(
+        title,
+        text,
+        typed_form(post, action.as_str(), button, cancel),
+    )
 }
 
 /// The two letters of an entity's monogram.
@@ -347,6 +440,7 @@ mod tests {
             notice: None,
             error: None,
             confirm: None,
+            pending: None,
             admin_token_agent: None,
             members: vec![],
             me: None,
@@ -364,9 +458,90 @@ mod tests {
         assert!(open[last..].starts_with("class=\"card danger\""));
     }
 
+    /// A row's destructive action (#681): no form posts it from the list;
+    /// its link opens the dialog for that row only, whose form asks for the
+    /// action's name, and the page behind it is inert.
+    #[test]
+    fn a_row_action_posts_only_from_its_own_dialog() {
+        let row = |id: &str, label: &str| TokenRow {
+            id: id.into(),
+            label: label.into(),
+            scope: "read".into(),
+            projects: None,
+            created_at: "2026-11-01T10:00:00Z".into(),
+            last_used: None,
+            last_client: None,
+            owner: None,
+            unused: false,
+        };
+        let mut v = TokensView {
+            tokens: vec![row("tok_a", "ci"), row("tok_b", "deploy")],
+            projects: vec![],
+            created: None,
+            notice: None,
+            error: None,
+            confirm: None,
+            pending: None,
+            admin_token_agent: None,
+            members: vec![],
+            me: None,
+            owner_filter: None,
+            without_owner: 0,
+        };
+        let plain = tokens(&v).into_string();
+        assert!(!plain.contains("<dialog") && !plain.contains(" inert"));
+        for id in ["tok_a", "tok_b"] {
+            assert!(forms_to(&plain, &format!("/settings/tokens/{id}/revoke")).is_empty());
+            assert!(plain.contains(&format!(
+                "href=\"/settings/tokens?confirm=revoke&amp;item={id}\""
+            )));
+        }
+        v.pending = Pending::parse(Some("revoke"), Some("tok_b"));
+        let open = tokens(&v).into_string();
+        assert_eq!(open.matches("<dialog").count(), 1);
+        assert!(open.contains("<div class=\"shell\" inert>"));
+        let form = forms_to(&open, "/settings/tokens/tok_b/revoke");
+        assert_eq!(form.len(), 1);
+        assert_eq!(names(form[0]), vec!["confirm"]);
+        assert!(
+            form[0].contains("<b class=\"mono\">revoke</b>"),
+            "{}",
+            form[0]
+        );
+        assert!(forms_to(&open, "/settings/tokens/tok_a/revoke").is_empty());
+        // Another action on that row, a row not listed, or no row at all
+        // opens nothing.
+        for (action, item) in [
+            ("delete", Some("tok_b")),
+            ("revoke", Some("tok_c")),
+            ("revoke", None),
+        ] {
+            v.pending = Pending::parse(Some(action), item);
+            assert!(
+                !tokens(&v).into_string().contains("<dialog"),
+                "{action} {item:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_typed_word_is_the_action_name_only() {
+        assert!(Confirm::Revoke.typed(" Revoke "));
+        for typed in ["", "yes", "revoked", "delete", "rev oke"] {
+            assert!(!Confirm::Revoke.typed(typed), "{typed}");
+        }
+    }
+
     #[test]
     fn only_known_actions_parse() {
-        for a in [Confirm::Forget, Confirm::Delete, Confirm::SignOut] {
+        for a in [
+            Confirm::Forget,
+            Confirm::Delete,
+            Confirm::SignOut,
+            Confirm::Remove,
+            Confirm::Revoke,
+            Confirm::Rotate,
+        ] {
             assert_eq!(Confirm::parse(Some(a.as_str())), Some(a));
         }
         for raw in ["", "Forget", "forget ", "delete-all", "<b>"] {

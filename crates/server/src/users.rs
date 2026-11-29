@@ -4,6 +4,7 @@
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use openlens_engine::commands::{Command, tokens};
 use serde::Deserialize;
 
 use crate::AppState;
@@ -91,7 +92,14 @@ async fn render(
         Ok::<_, openlens_meta::MetaError>((rows, ids))
     })
     .await;
-    let Ok(Ok((rows, ids))) = res else {
+    // Every handler here took [`crate::access::Admin`]: list every token
+    // (#807), to show each member's count and latest use.
+    let caller = openlens_engine::commands::Caller {
+        admin: true,
+        ..Default::default()
+    };
+    let listed = tokens::List::run(state, &caller, tokens::ListInput::default()).await;
+    let (Ok(Ok((rows, ids))), Ok(listed)) = (res, listed) else {
         return html_page(
             StatusCode::INTERNAL_SERVER_ERROR,
             openlens_ui::message("Oops", "The metadata store is unavailable."),
@@ -99,10 +107,18 @@ async fn render(
     };
     let view: Vec<openlens_ui::UserRow<'_>> = rows
         .iter()
-        .map(|(u, s, e)| openlens_ui::UserRow {
-            user: u,
-            status: s,
-            expires: e.clone(),
+        .map(|(u, s, e)| {
+            let held = listed
+                .tokens
+                .iter()
+                .filter(|t| t.token.owner.as_deref() == Some(u.id.as_str()));
+            openlens_ui::UserRow {
+                user: u,
+                status: s,
+                expires: e.clone(),
+                tokens: held.clone().count(),
+                tokens_used: held.filter_map(|t| t.token.last_used.clone()).max(),
+            }
         })
         .collect();
     let status = if errors.is_empty() {
@@ -209,12 +225,13 @@ pub(crate) async fn load(state: &AppState, id: &str) -> Option<openlens_meta::Us
 
 #[derive(Deserialize, Default)]
 pub(crate) struct EditQuery {
-    /// `?confirm=delete` opens the removal's dialog (#681).
+    /// `?confirm=delete` opens the removal's dialog, `?confirm=revoke` the
+    /// invitation's (#681).
     #[serde(default)]
     confirm: Option<String>,
 }
 
-/// `GET /users/{id}[?confirm=delete]`.
+/// `GET /users/{id}[?confirm=delete|revoke]`.
 pub(crate) async fn edit_page(
     _: crate::access::Admin,
     State(state): State<AppState>,
@@ -373,6 +390,10 @@ pub(crate) async fn action(
         "revoke" | "disable" | "enable" | "delete" => {
             if action == "delete" && f.confirm.trim().to_lowercase() != u.email {
                 return oops("Type the user's email exactly to remove them.");
+            }
+            // Revoking the invitation is confirmed in its dialog (#681).
+            if action == "revoke" && !openlens_ui::Confirm::Revoke.typed(&f.confirm) {
+                return oops("Type revoke in the confirmation to revoke the invitation.");
             }
             let act = action.clone();
             let res = tokio::task::spawn_blocking(move || match act.as_str() {

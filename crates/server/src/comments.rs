@@ -64,12 +64,17 @@ pub(crate) async fn add(
     }
 }
 
-/// `POST /p/{p}/replays/{s}/comments/{id}/delete`: author or admin.
+/// `POST /p/{p}/replays/{s}/comments/{id}/delete`: author or admin, once
+/// `delete` is typed in its dialog (#681).
 pub(crate) async fn delete(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
     Path((project, session, id)): Path<(String, String, i64)>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Delete, "delete the comment") {
+        return no;
+    }
     let meta = state.meta.clone();
     let p = project.clone();
     let ok =

@@ -49,25 +49,32 @@ pub(crate) struct EnvQuery {
     env: Option<String>,
 }
 
-/// `GET /p/{id}/releases`.
+/// `GET /p/{id}/releases` (`?confirm=rotate`: the dialog rotating the
+/// deploy hook URL, #681).
 pub(crate) async fn page(
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<EnvQuery>,
+    Query(c): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
-    render(&state, &headers, &id, q.env, viewer.admin, None).await
+    let hook = openlens_ui::HookView {
+        admin: viewer.admin,
+        new_url: None,
+        confirm: c.action(),
+    };
+    render(&state, &headers, &id, q.env, &hook).await
 }
 
-/// The Releases page; `new_url` is a deploy hook URL just made, shown once.
+/// The Releases page, with its deploy hook part (a URL just made is shown
+/// once).
 async fn render(
     state: &AppState,
     headers: &HeaderMap,
     id: &str,
     env: Option<String>,
-    admin: bool,
-    new_url: Option<&str>,
+    hook: &openlens_ui::HookView<'_>,
 ) -> Response {
     let Some(p) = state.project(id).await else {
         return html_page(
@@ -96,10 +103,9 @@ async fn render(
                 name: &p.name,
                 key: &p.api_key,
             };
-            let hook = openlens_ui::HookView { admin, new_url };
             html_page(
                 StatusCode::OK,
-                openlens_ui::releases(&info, &r, delivery.as_ref(), &hook),
+                openlens_ui::releases(&info, &r, delivery.as_ref(), hook),
             )
         }
         Err(e) => html_page(
@@ -163,8 +169,8 @@ pub(crate) struct RotateForm {
 }
 
 /// `POST /p/{id}/releases/hook`: make the deploy hook URL, or rotate it
-/// (the box must be ticked: the old URL stops working at once). The page
-/// comes back with the new URL, shown once.
+/// (`rotate` must be typed in its dialog, #681: the old URL stops working
+/// at once). The page comes back with the new URL, shown once.
 pub(crate) async fn rotate_page(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
@@ -173,12 +179,12 @@ pub(crate) async fn rotate_page(
     Form(f): Form<RotateForm>,
 ) -> Response {
     let had = state.meta.deploy_hook_since(&id).ok().flatten().is_some();
-    if had && f.confirm != "yes" {
+    if had && !openlens_ui::Confirm::Rotate.typed(&f.confirm) {
         return html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message(
                 "Can't do that",
-                "Tick the box: the old URL stops working at once.",
+                "Type rotate in the confirmation: the old URL stops working at once.",
             ),
         );
     }
@@ -194,7 +200,12 @@ pub(crate) async fn rotate_page(
         Ok(s) => {
             crate::privacy::audit(&state, &headers, Some(&id), "deploys.rotate_hook", "");
             let url = crate::hooks::url(&headers, &s.secret);
-            render(&state, &headers, &id, None, true, Some(&url)).await
+            let hook = openlens_ui::HookView {
+                admin: true,
+                new_url: Some(&url),
+                confirm: None,
+            };
+            render(&state, &headers, &id, None, &hook).await
         }
         Err(Error::NotFound) => html_page(
             StatusCode::NOT_FOUND,

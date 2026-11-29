@@ -166,6 +166,7 @@ const PROFILE_TABS: Tabs = &[
     ("/me", "Profile", &["My profile"]),
     ("/me/sign-in", "Sign-in", &["Sign-in"]),
     ("/me/appearance", "Appearance", &["Appearance"]),
+    ("/me/tokens", "API tokens", &["Your API tokens"]),
 ];
 
 /// The scope a page outside projects belongs to: its name, where it
@@ -352,12 +353,59 @@ fn user_menu(title: &str, signed: bool) -> Markup {
                 a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
                 a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
                 (fold)
-                form method="post" action="/logout" {
+                form #logout method="post" action="/logout" {
                     button type="submit" { (icon("logout")) "Log out" }
                 }
             }
         } @else {
             nav.me-menu.inline aria-label="Menu" { (fold) }
+        }
+    }
+}
+
+/// The phone menu (#801, replacing the #684 rail button): on a phone the
+/// sidebar is gone, and the logo at the start of the top bar opens this
+/// drawer from the left. A native popover, so no script: Esc and a tap
+/// outside close it, the browser exposes the button's expanded state, and
+/// Tab goes from the button into the drawer. Hidden on wider screens,
+/// where the sidebar holds the same links. Outside a project there is no
+/// menu to open (as in the sidebar): the logo leads home. Its "Log out"
+/// submits the user menu's form, so the page keeps one way out.
+fn drawer(title: &str, project: Option<&ProjectInfo<'_>>, current: Option<&str>) -> Markup {
+    let scope = scope_of(title).map(|s| s.1);
+    let Some(p) = project else {
+        return html! {
+            a.logo-btn href="/" aria-label="OpenLens home" title="OpenLens home" { span.blob aria-hidden="true" {} }
+        };
+    };
+    html! {
+        button.logo-btn type="button" popovertarget="nav-drawer" aria-label="Menu" title="Menu" {
+            span.blob aria-hidden="true" {}
+        }
+        div.drawer.me-menu #nav-drawer popover role="dialog" aria-label="Menu" {
+            a.brand href="/" { span.blob aria-hidden="true" {} "OpenLens" }
+            a.switch href="/projects" {
+                (project_mark(p))
+                span.label { (p.name) small { "Switch project" } }
+            }
+            nav aria-label="Project menu" {
+                @for g in NAV.iter() {
+                    a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
+                        (icon(g.icon)) (g.label)
+                    }
+                }
+            }
+            @if viewer_has_portfolio() {
+                a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
+            }
+            nav.drawer-foot aria-label="Account" {
+                @if viewer_is_admin() {
+                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Instance settings" }
+                }
+                a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
+                a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
+                button type="submit" form="logout" { (icon("logout")) "Log out" }
+            }
         }
     }
 }
@@ -490,20 +538,6 @@ fn page(
                                     }
                                 }
                             }
-                            // On a phone the rail has no room for names (#684): one
-                            // button opens the same destinations, each named. A native
-                            // popover, like the account menu, so it needs no script.
-                            button.nav-menu type="button" popovertarget="nav-panel" aria-label="Menu" { (icon("menu")) }
-                            nav.nav-panel #nav-panel popover aria-label="Project menu" {
-                                @for g in NAV.iter() {
-                                    a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
-                                        (icon(g.icon)) (g.label)
-                                    }
-                                }
-                                @if viewer_has_portfolio() {
-                                    a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
-                                }
-                            }
                         }
                         @if viewer_has_portfolio() {
                             nav.side-nav.side-portfolio aria-label="All projects" {
@@ -515,12 +549,14 @@ fn page(
                         div.side-foot { (user_menu(title, project.is_some())) }
                     }
                     div.content {
-                        @if !trail.0.is_empty() || !context.0.is_empty() {
-                            header.topbar {
-                                div.bar {
-                                    (trail)
-                                    (context)
-                                }
+                        // On a phone (#801) the bar is the only chrome: the logo
+                        // opens the menu, so it shows even with nothing else in it.
+                        header.topbar.is-empty[trail.0.is_empty() && context.0.is_empty()] {
+                            div.bar {
+                                (drawer(title, project, current))
+                                span.short-title { (title) }
+                                (trail)
+                                (context)
                             }
                         }
                         @if !tabs.0.is_empty() { div.subnav { (tabs) } }
@@ -747,12 +783,41 @@ mod tests {
     #[test]
     fn the_phone_menu_names_every_section_without_a_script() {
         let html = layout("Events", Some(&demo()), html! {}).into_string();
-        let menu = &html[html.find("<nav class=\"nav-panel\"").unwrap()..];
-        let menu = &menu[..menu.find("</nav>").unwrap()];
+        // #801: the logo in the top bar opens the drawer, a native popover.
+        let bar = &html[html.find("<header class=\"topbar\"").unwrap()..];
+        assert!(
+            bar.find(r#"popovertarget="nav-drawer""#).unwrap() < bar.find("</header>").unwrap(),
+            "{bar}"
+        );
+        let menu = &html[html.find(r#"id="nav-drawer" popover"#).unwrap()..];
+        let menu = &menu[..menu.find("</header>").unwrap()];
         for g in NAV.iter() {
             assert!(menu.contains(&format!("{}</a>", g.label)), "{}", g.label);
         }
+        assert!(menu.contains(r#"aria-current="page""#), "{menu}");
+        assert!(menu.contains(r#"form="logout""#), "the account is in it");
+        assert!(
+            html.contains(r#"<form id="logout" method="post""#),
+            "{html}"
+        );
         assert!(!html.contains("<script"));
+    }
+
+    /// On a phone the top bar is the only chrome (#801): a page with no
+    /// breadcrumb and no filters still renders it, marked empty so that
+    /// wider screens keep hiding it. Outside a project, as in the sidebar,
+    /// there is no menu to open: the logo leads home.
+    #[test]
+    fn every_page_has_a_top_bar_with_the_logo_on_a_phone() {
+        let bare = layout("Welcome", None, html! {}).into_string();
+        assert!(bare.contains(r#"class="topbar is-empty""#), "{bare}");
+        assert!(bare.contains(r#"<a class="logo-btn" href="/""#), "{bare}");
+        assert!(!bare.contains("nav-drawer"), "{bare}");
+        assert!(bare.contains(r#"class="short-title">Welcome<"#), "{bare}");
+        let full = layout("Events", Some(&demo()), html! {}).into_string();
+        assert!(full.contains(r#"class="topbar""#), "{full}");
+        assert!(full.contains(r#"popovertarget="nav-drawer""#), "{full}");
+        assert!(!full.contains("is-empty"), "{full}");
     }
 
     #[test]
@@ -792,7 +857,7 @@ mod tests {
                 html.contains(&format!("title=\"{section}\" aria-current=\"page\"")),
                 "{title}"
             );
-            // Sidebar, phone menu and tabs.
+            // Sidebar, phone drawer (#801), breadcrumb and tabs.
             assert_eq!(html.matches("aria-current=\"page\"").count(), 4, "{title}");
         }
         let live = section_tabs("Live", &p).into_string();

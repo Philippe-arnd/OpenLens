@@ -44,15 +44,47 @@ fn not_found(what: &str) -> Response {
 
 /// `?confirm=<action>`: the destructive action whose dialog the page
 /// opens (#545). Only the known names count; anything else is ignored.
+/// With `&item=<id>`, the action is on one row of a list page (#681).
 #[derive(Deserialize, Default)]
 pub(crate) struct ConfirmQuery {
     #[serde(default)]
     confirm: Option<String>,
+    #[serde(default)]
+    item: Option<String>,
 }
 
 impl ConfirmQuery {
     pub(crate) fn action(&self) -> Option<openlens_ui::Confirm> {
         openlens_ui::Confirm::parse(self.confirm.as_deref())
+    }
+
+    /// The row action asked to confirm, if any.
+    pub(crate) fn pending(&self) -> Option<openlens_ui::Pending> {
+        openlens_ui::Pending::parse(self.confirm.as_deref(), self.item.as_deref())
+    }
+}
+
+/// The field of a destructive form whose dialog asks to type the
+/// action's own name (`delete`, `remove`, `revoke`, `rotate`, #681).
+#[derive(Deserialize, Default)]
+pub(crate) struct TypedConfirm {
+    #[serde(default)]
+    confirm: String,
+}
+
+impl TypedConfirm {
+    /// `None` when `action`'s name was typed; otherwise the refusal: a
+    /// destructive form acts only once confirmed in its dialog.
+    pub(crate) fn refused(&self, action: openlens_ui::Confirm, what: &str) -> Option<Response> {
+        (!action.typed(&self.confirm)).then(|| {
+            html_page(
+                StatusCode::BAD_REQUEST,
+                openlens_ui::message(
+                    "Not confirmed",
+                    &format!("Type {} in the confirmation to {what}.", action.as_str()),
+                ),
+            )
+        })
     }
 }
 

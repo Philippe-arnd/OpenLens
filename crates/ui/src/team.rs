@@ -430,6 +430,10 @@ pub struct UserRow<'a> {
     pub status: &'a str,
     /// When the pending invitation expires (UTC), if one is open.
     pub expires: Option<String>,
+    /// How many API tokens they hold (#807).
+    pub tokens: usize,
+    /// The most recent use of any of them (RFC 3339), if one was used.
+    pub tokens_used: Option<String>,
 }
 
 /// The tag tone of a team role.
@@ -517,11 +521,12 @@ pub fn users(
                 cols: &[
                     crate::tables::Col::Shown("User"), crate::tables::Col::Shown("Role"),
                     crate::tables::Col::Shown("Projects"), crate::tables::Col::Shown("Status"),
-                    crate::tables::Col::Shown("Last sign-in"), crate::tables::Col::Hidden("Actions"),
+                    crate::tables::Col::Shown("Last sign-in"), crate::tables::Col::Shown("API tokens"),
+                    crate::tables::Col::Hidden("Actions"),
                 ],
                 body: html! {
                     @if rows.is_empty() {
-                        tr { td.muted colspan="6" { @if q.is_empty() { "Nobody invited yet." } @else { "Nobody matches." } } }
+                        tr { td.muted colspan="7" { @if q.is_empty() { "Nobody invited yet." } @else { "Nobody matches." } } }
                     }
                     @for r in rows {
                         @let u = r.user;
@@ -534,6 +539,13 @@ pub fn users(
                                 @if let Some(e) = &r.expires { br; span.muted { "until " (e) } }
                             }
                             td.small.muted { (u.last_sign_in.as_deref().and_then(|t| t.get(..16)).map(|t| t.replace('T', " ")).unwrap_or_else(|| "never".into())) }
+                            td.small.muted {
+                                @if r.tokens == 0 { "none" } @else {
+                                    (r.tokens) @if r.tokens == 1 { " token" } @else { " tokens" }
+                                    br;
+                                    (r.tokens_used.as_deref().and_then(|t| t.get(..16)).map(|t| format!("last used {}", t.replace('T', " "))).unwrap_or_else(|| "never used".into()))
+                                }
+                            }
                             td { a.btn href={ "/users/" (u.id) } { "Edit" } }
                         }
                     }
@@ -589,7 +601,7 @@ pub fn user_edit(
                         form.inline method="post" action={ (base) "/reset-password" } { button.ghost type="submit" { "Reset the password" } }
                     }
                     @if status == "invited" {
-                        form.inline method="post" action={ (base) "/revoke" } { button.ghost type="submit" { "Revoke the invitation" } }
+                        a.btn.ghost href=(confirm_href(&base, Confirm::Revoke)) { "Revoke the invitation…" }
                     }
                     @if u.disabled {
                         form.inline method="post" action={ (base) "/enable" } { button type="submit" { "Enable sign-in" } }
@@ -605,6 +617,11 @@ pub fn user_edit(
             @if confirm == Some(Confirm::Delete) {
                 (confirm_dialog(&format!("Remove {} from the team?", u.email), html! { (GONE) },
                     typed_form(&format!("{base}/delete"), &u.email, "Remove from the team", &base)))
+            }
+            @if confirm == Some(Confirm::Revoke) && status == "invited" {
+                (crate::detail::word_dialog(&format!("Revoke the invitation of {}?", u.email),
+                    html! { "Their invitation link stops working. Resend the invitation to let them in later." },
+                    &format!("{base}/revoke"), Confirm::Revoke, "Revoke the invitation", &base))
             }
         },
     )

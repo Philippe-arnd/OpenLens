@@ -25,6 +25,8 @@ struct Shown<'a> {
     notice: Option<&'a str>,
     error: Option<&'a str>,
     confirm: Option<openlens_ui::Confirm>,
+    /// `?confirm=revoke&item=<id>`: that token's revoke dialog (#681).
+    pending: Option<openlens_ui::Pending>,
     owner: Option<String>,
 }
 
@@ -120,6 +122,7 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
         notice: shown.notice.map(str::to_owned),
         error,
         confirm: shown.confirm,
+        pending: shown.pending,
         admin_token_agent: crate::setup::status(state)
             .await
             .and_then(|s| s.admin_token_agent),
@@ -134,12 +137,15 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
 }
 
 /// The page's query: `?confirm=sign-out` opens the dialog of *Sign out
-/// everywhere* (whose POST is unchanged); `?owner=` filters the list by
-/// owner (a member's id, `owner`, or `none`).
+/// everywhere* (whose POST is unchanged), `?confirm=revoke&item=<id>` the
+/// one revoking that token (#681); `?owner=` filters the list by owner (a
+/// member's id, `owner`, or `none`).
 #[derive(Deserialize, Default)]
 pub(crate) struct PageQuery {
     #[serde(default)]
     confirm: Option<String>,
+    #[serde(default)]
+    item: Option<String>,
     #[serde(default)]
     owner: Option<String>,
 }
@@ -153,6 +159,7 @@ pub(crate) async fn page(
 ) -> Response {
     let shown = Shown {
         confirm: openlens_ui::Confirm::parse(q.confirm.as_deref()),
+        pending: openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref()),
         owner: q.owner.filter(|o| !o.trim().is_empty()),
         ..Shown::default()
     };
@@ -260,13 +267,18 @@ pub(crate) async fn assign(
     }
 }
 
-/// `POST /settings/tokens/{id}/revoke`.
+/// `POST /settings/tokens/{id}/revoke`, once `revoke` is typed in its
+/// dialog (#681).
 pub(crate) async fn revoke(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    axum::extract::Form(f): axum::extract::Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Revoke, "revoke the token") {
+        return no;
+    }
     let caller = crate::commands::caller(&state, &headers);
     match Revoke::run(&state, &caller, RevokeInput { id }).await {
         Ok(done) => {
