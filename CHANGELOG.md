@@ -13,6 +13,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **Projects**, **Portfolio** and **Get started** show the account menu again (instance settings, profile, appearance, log out), like the pages inside a project, and the sidebar has a **Projects** entry on every page to come back to the list (#843).
 - *Setup progress* no longer reloads every 5 s while a form on it waits for you (the app address, a host's environment, an approval): the reload wiped what you typed. A *refresh it* link shows what the agent did meanwhile (#842).
 
 ### Changed

@@ -16,6 +16,10 @@ const ICONS: &[(&str, &str)] = &[
         "copy",
         r#"<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>"#,
     ),
+    (
+        "grid",
+        r#"<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>"#,
+    ),
     ("menu", r#"<path d="M4.5 7h15M4.5 12h15M4.5 17h15"/>"#),
     (
         "globe",

@@ -156,6 +156,7 @@ pub fn router(state: AppState) -> Router {
     openlens_ui::set_nav_project_source(web::current_nav_project);
     openlens_ui::set_admin_source(web::current_admin);
     openlens_ui::set_portfolio_source(web::current_portfolio);
+    openlens_ui::set_signed_source(web::current_signed);
     openlens_ui::set_icon_source(icon::current_has_icon);
     let capture = Router::new()
         .route("/capture", post(capture::capture))

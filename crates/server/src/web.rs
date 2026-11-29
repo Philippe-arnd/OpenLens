@@ -21,7 +21,7 @@ mod my_tokens;
 mod password_toggle;
 mod replays;
 mod second_factor;
-pub(crate) use appearance::{current_admin, current_portfolio, display_layer};
+pub(crate) use appearance::{current_admin, current_portfolio, current_signed, display_layer};
 pub(crate) use board_view::render_board;
 use board_view::*;
 use heatmap::*;
