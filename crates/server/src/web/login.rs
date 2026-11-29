@@ -311,56 +311,61 @@ pub(super) async fn after_owner_login(state: &AppState) -> &'static str {
 }
 
 /// The welcome page is for the owner session only (admin token or owner
-/// link): a user already has an account.
-pub(super) fn owner_only(state: &AppState, headers: &HeaderMap) -> Option<Response> {
+/// link), and only during the first setup (#775): once anyone has an
+/// account it redirects to the board, so it can never promote a member.
+pub(super) async fn owner_only(state: &AppState, headers: &HeaderMap) -> Option<Response> {
     match auth::session_id(state, headers) {
-        Some(id) if id == auth::OWNER => None,
-        Some(_) => Some(Redirect::to("/").into_response()),
-        None => Some(to_login()),
+        Some(id) if id == auth::OWNER => {}
+        Some(_) => return Some(Redirect::to("/").into_response()),
+        None => return Some(to_login()),
+    }
+    let meta = state.meta.clone();
+    match tokio::task::spawn_blocking(move || meta.users()).await {
+        Ok(Ok(users)) if users.is_empty() => None,
+        _ => Some(Redirect::to("/").into_response()),
     }
 }
 
+fn welcome_view(status: StatusCode, error: Option<&str>) -> Response {
+    html(
+        status,
+        openlens_ui::welcome(crate::oidc::enabled(), crate::password::enabled(), error),
+    )
+}
+
 pub(super) async fn welcome_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some(r) = owner_only(&state, &headers) {
+    if let Some(r) = owner_only(&state, &headers).await {
         return r;
     }
-    html(
-        StatusCode::OK,
-        openlens_ui::welcome(crate::oidc::enabled(), None),
-    )
+    welcome_view(StatusCode::OK, None)
 }
 
 #[derive(Deserialize)]
 pub(super) struct WelcomeForm {
     email: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    again: String,
 }
 
-/// Create the owner's admin account and continue the session as that user.
+/// Create the owner's admin account (with its password while password
+/// sign-in is on) and continue the session as that user.
 pub(super) async fn welcome_create(
     State(state): State<AppState>,
     headers: HeaderMap,
     Form(f): Form<WelcomeForm>,
 ) -> Response {
-    if let Some(r) = owner_only(&state, &headers) {
+    if let Some(r) = owner_only(&state, &headers).await {
         return r;
     }
-    let meta = state.meta.clone();
-    match tokio::task::spawn_blocking(move || meta.upsert_user(&f.email, "admin", None)).await {
-        Ok(Ok(u)) => {
-            let c = auth::set_cookie(
-                &auth::new_session(&state, &u.id),
-                &headers,
-                auth::SESSION_SECS,
-            );
-            with_cookie(Redirect::to("/").into_response(), &c)
-        }
-        Ok(Err(e)) => html(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::welcome(crate::oidc::enabled(), Some(&e.to_string())),
-        ),
-        Err(_) => html(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            openlens_ui::message("Oops", "Try again."),
-        ),
+    let password = crate::password::enabled();
+    if password && let Err(m) = crate::password::check_new(&f.password, &f.again) {
+        return welcome_view(StatusCode::BAD_REQUEST, Some(m));
+    }
+    let pw = password.then_some(f.password.as_str());
+    match crate::users::create_owner_account(&state, &f.email, pw).await {
+        Ok(id) => crate::users::signed_in_as(&state, &headers, &id, "/"),
+        Err(m) => welcome_view(StatusCode::BAD_REQUEST, Some(&m)),
     }
 }
