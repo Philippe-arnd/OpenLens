@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { buildFingerprint, detectEnvironment } from "../src/env";
 
 test("a host no pattern matches is unknown, not production", () => {
-  for (const h of ["app.example.com", "kanban-test.philapps.com", "Shop.Example.COM"]) {
+  for (const h of ["app.example.com", "kanban-test.example.net", "Shop.Example.COM"]) {
     assert.equal(detectEnvironment(h), "unknown", h);
     assert.notEqual(detectEnvironment(h), "production", h);
   }

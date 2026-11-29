@@ -184,12 +184,12 @@ fn hostname_patterns_agree_with_the_browser_sdk() {
         ("prestaging.app.com", None),
         ("pr-x.app.com", None),
         ("pr-12abc.app.com", None),
-        ("kanban-test.philapps.com", None),
+        ("kanban-test.example.net", None),
         ("app.com", None),
     ] {
         assert_eq!(detected_environment(host), env, "{host}");
     }
-    assert_eq!(sdk_guess("kanban-test.philapps.com"), "production");
+    assert_eq!(sdk_guess("kanban-test.example.net"), "production");
 }
 
 #[test]

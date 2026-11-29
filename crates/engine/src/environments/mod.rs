@@ -577,13 +577,13 @@ mod tests {
     #[test]
     fn precedence_app_then_rule_then_pattern_then_unknown() {
         let r = rules(&[
-            ("kanban-test.philapps.com", "staging"),
+            ("kanban-test.example.net", "staging"),
             ("*.junk.dev", "ignore"),
         ]);
         let url = |h: &str| format!("https://{h}/board");
         // 1. The app set it: kept, whatever the rule says.
         assert_eq!(
-            resolve(&r, true, Some(&url("kanban-test.philapps.com")), "qa"),
+            resolve(&r, true, Some(&url("kanban-test.example.net")), "qa"),
             Resolution::Keep
         );
         // 2. Detected (the SDK's fallback): the rule decides.
@@ -591,7 +591,7 @@ mod tests {
             resolve(
                 &r,
                 true,
-                Some(&url("kanban-test.philapps.com")),
+                Some(&url("kanban-test.example.net")),
                 "production"
             ),
             Resolution::Set("staging".into())
