@@ -12,6 +12,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 - **Every delete, revoke and rotate in the web UI goes through the same confirmation dialog** (#681): removing a goal, an objective, a scheduled job or an alert channel, deleting a timeline note or a replay comment, revoking an API token, a share link or an invitation, and rotating the capture key or the deploy hook URL each open the dialog (the page behind it inert) and ask for the action's name typed (`delete`, `remove`, `revoke`, `rotate`). The server refuses these form posts without it, so nothing is lost to a stray click; the tick box that guarded the two rotations is gone. The REST API, the CLI and MCP are unchanged.
 
+### Fixed
+
+- **Get started's *App wired* ticks with releases the SDK sends** (#834): a release seen in events now counts, not only a recorded deploy, for *App wired*, the project checklist's release step and the *First release recorded* line of *Setup progress*. Ingestion notes it once per project, so `setup.status` still reads no events; an existing app ticks with its next event that carries a release.
+
 ## [0.9.0] - 2026-11-29
 
 ### Added

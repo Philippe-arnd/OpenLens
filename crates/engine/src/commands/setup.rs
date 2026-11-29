@@ -23,7 +23,7 @@ use super::{Access, Caller, Command, Error, Host};
 pub mod activity;
 mod checklist;
 pub use activity::{Activity, GetActivity, Note, project_activity};
-pub use checklist::{By, ProjectSetup, ProjectStep, with_map_score};
+pub use checklist::{By, ProjectSetup, ProjectStep, RELEASE_SEEN, with_map_score};
 
 /// The settings where the server keeps the admin token's last client and
 /// use, when a client named itself (#778).

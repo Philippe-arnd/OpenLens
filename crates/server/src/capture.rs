@@ -312,7 +312,10 @@ pub(crate) fn store(state: &AppState, events: &[openlens_event::Event]) -> Resul
             .map_err(|_| "writer lock poisoned".to_owned())?;
         (w.write(events).map_err(|e| e.to_string())?, w.durable())
     };
-    durable.wait(ticket).map_err(|e| e.to_string())
+    durable.wait(ticket).map_err(|e| e.to_string())?;
+    // A release in the events wires the app (#834): noted once per project.
+    releases::note_seen(state, events);
+    Ok(())
 }
 
 pub(crate) async fn capture(

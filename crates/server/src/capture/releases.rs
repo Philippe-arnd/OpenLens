@@ -119,6 +119,46 @@ fn resolve(
     Ok(name)
 }
 
+/// Record, once per project, that a release was seen in its stored
+/// `events` (#834): Get started's *App wired* and the checklist's
+/// *Releases recorded* read it, so they never scan events. The same
+/// events as the Releases page count: a release, not a bot, not
+/// `$server`. A cached project costs nothing; otherwise one metadata
+/// read, and one write the first time.
+pub(crate) fn note_seen(state: &AppState, events: &[Event]) {
+    use openlens_engine::commands::setup::RELEASE_SEEN;
+    for ev in events {
+        let Some(release) = ev.release.as_deref().filter(|r| !r.is_empty()) else {
+            continue;
+        };
+        if ev.environment == BOT_ENVIRONMENT
+            || ev.distinct_id == "$server"
+            || state.caches.release_seen.get(&ev.project).is_some()
+        {
+            continue;
+        }
+        let known = match state.meta.project_setting(&ev.project, RELEASE_SEEN) {
+            Ok(v) => v.is_some(),
+            Err(err) => {
+                tracing::warn!(project = %ev.project, %err, "releases: release seen not read");
+                continue;
+            }
+        };
+        if !known {
+            let name: String = release.chars().take(40).collect();
+            let value = format!("{} {name}", Utc::now().timestamp());
+            if let Err(err) = state
+                .meta
+                .set_project_setting(&ev.project, RELEASE_SEEN, &value)
+            {
+                tracing::warn!(project = %ev.project, %err, "releases: release seen not recorded");
+                continue;
+            }
+        }
+        state.caches.release_seen.insert(ev.project.clone(), ());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::build_of;
