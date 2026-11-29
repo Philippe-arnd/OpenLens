@@ -1,7 +1,8 @@
 //! Next actions (#715, D-114): one queue of findings that the PM and the
 //! agents share. The findings of the board (insight cards, the regressed
 //! latest release), the error groups, the goals at risk or off track and
-//! the map health errors are ranked, deduplicated and given a state:
+//! the map health errors and the routes slowing down over weeks (#771)
+//! are ranked, deduplicated and given a state:
 //!
 //! `new` → `proposed` → `approved` → `shipped` → `learned`, or `dismissed`.
 //!
@@ -31,6 +32,9 @@ use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::board_verdict::Lead;
 use crate::goals::Status;
 use crate::{Board, ErrorGroup, Filters, Insight};
+
+mod route;
+pub use route::from_drift;
 
 /// Actions a list gives at most.
 pub const MAX_LISTED: usize = 20;
@@ -97,7 +101,7 @@ impl State {
 /// A finding as it is now, ranked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
-    /// `insight`, `release`, `error`, `goal` or `map` (the kinds of
+    /// `insight`, `release`, `error`, `goal`, `map` or `route` (the kinds of
     /// `tickets.draft`).
     pub kind: String,
     /// The finding within its kind, as `tickets.draft` takes it.
@@ -233,6 +237,7 @@ pub fn id_of(project: &str, kind: &str, subject: &str) -> String {
 // | error   | log10(1 + users) / 3, at most 1             | 0.9        |
 // | insight | score / (score + 5)                         | 0.6        |
 // | map     | log10(1 + affected) / 8, at most 0.5        | 0.8        |
+// | route   | 0.9 for a key action, else 0.7 (#771)       | 0.7        |
 
 /// The regressed latest release of `env` (pure).
 #[must_use]
@@ -555,7 +560,7 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     let mut out = from_board(&p.id, &f.environment, &b);
     let mut unavailable = Vec::new();
     let src = crate::source(map.as_ref().map(|(m, _)| m));
-    let (errors, goals, health) = futures::join!(
+    let (errors, goals, health, drift) = futures::join!(
         crate::error_groups(host.query(), &p.id, &src, &f),
         Box::pin(super::goals::evaluate(host, p, &p.timezone)),
         async {
@@ -563,7 +568,14 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
                 Some((m, _)) => Some(crate::map_health(host.query(), &p.id, m, &f).await),
                 None => None,
             }
-        }
+        },
+        crate::routes::drift::find(
+            host.query(),
+            host.meta(),
+            &p.id,
+            &f.environment,
+            map.as_ref().map(|(m, _)| m),
+        )
     );
     match errors {
         Ok(mut g) => {
@@ -585,6 +597,10 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
         Some(Ok(h)) => out.extend(h.findings.iter().filter_map(|x| from_map(&p.id, x))),
         Some(Err(e)) => unavailable.push(format!("map health: {e}")),
         None => {}
+    }
+    match drift {
+        Ok(d) => out.extend(d.iter().map(|d| from_drift(&p.id, &f.environment, d))),
+        Err(e) => unavailable.push(format!("routes: {e}")),
     }
     Ok((out, unavailable))
 }

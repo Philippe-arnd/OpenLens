@@ -28,6 +28,8 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Verdict write-back | A production release's healthy or regressed verdict written to GitHub: a commit status, a note in the GitHub release, a comment on each pull request and an issue when regressed |
 | Delivery | On the Releases page: deploy frequency, lead time, change failure rate and time to restore per environment |
 | Map drift | Routes new in the latest release that no feature of the map claims |
+| Route slowing down | A next action (#771): a production route slower over weeks, compared week to week across releases, with what was ruled out |
+| Data stores | In `routes` (#772): per route and per kind (`postgresql`, `http`), calls per request, share of the time in calls and share waiting for a connection |
 | Counted with | On a feature's releases: the map version in force when the release came out |
 | Production right now | The status strip at the top of the board: the app, the latest release's verdict, open incidents and the setup left, each in a word |
 | Outcomes | On the board: one tile per question (Reach, Value, Retention, Quality, Speed, and Income when there is revenue), each with what it compares with |

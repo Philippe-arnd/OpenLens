@@ -326,6 +326,7 @@ mod tests {
             trace_id: Some("4bf92f3577b34da6a3ce929d0e0e4736".into()),
             session_id: Some(session.into()),
             replay,
+            stores: Vec::new(),
         };
         let html = page(vec![
             route("/recorded", 0, Some(ex("rec-session", true)), None),

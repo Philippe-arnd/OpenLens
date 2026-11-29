@@ -42,6 +42,8 @@ export declare const HEALTH_ROUTES: readonly string[];
 export declare const SESSION_HEADER: "x-openlens-session";
 /** Distinct external hosts kept per stats window by `captureOutgoing()`; the rest count as `_OTHER`. */
 export declare const MAX_CLIENT_HOSTS: number;
+/** Data-store kinds measured per route by `instrumentPg` and `captureOutgoing` (#772). */
+export declare const STORE_KINDS: readonly string[];
 export declare class OpenLens {
   constructor(opts: Options);
   capture(distinctId: string, event: string, properties?: Record<string, unknown>): void;
@@ -62,6 +64,10 @@ export declare class OpenLens {
    * method, host and status per stats window. The host only, never the path or query; calls to
    * the OpenLens host are not counted. Opt-in; `shutdown()` stops it. */
   captureOutgoing(): void;
+  /** Data-store time per route (#772): counts the queries of a `pg` Pool made during an
+   * `express()` request, their time and the wait for a free connection (kind `postgresql`).
+   * Only measures; calling it again on the same pool does nothing. */
+  instrumentPg(pool: unknown): void;
   /** Express middleware: route stats, runtime health and `req.openlens`. `user` reads the signed-in user's id for server errors, never for exemplars. */
   express(opts?: { user?: (req: any) => string | undefined | null }): (req: any, res: any, next: (err?: unknown) => void) => void;
   /** Express error handler: reports the error, then `next(err)`. */

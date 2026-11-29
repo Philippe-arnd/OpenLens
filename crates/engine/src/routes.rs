@@ -27,6 +27,12 @@
 //!   health probes are dropped at ingestion, so none of these reads sees
 //!   them.
 //!
+//! - **Slowing down over weeks** ([`drift`], #771, D-121): a route whose
+//!   last 7 days are slower than days 22 to 28 ago, across releases.
+//! - **Data stores** ([`StoreStat`], #772, D-122): per route and kind, the
+//!   calls, their time and the wait for a connection, when the app sends
+//!   them; read by the routes list and the slowing-down finding only.
+//!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
 
@@ -39,7 +45,11 @@ use serde::Serialize;
 use crate::verdict::{Check, Outcome};
 use crate::{EngineError, Result, int, stats, text};
 
+pub mod drift;
 pub mod health;
+mod stores;
+
+pub use stores::{STORE_KINDS, StoreStat, StoreUse};
 
 /// Upper bounds of the histogram buckets as the SDKs send them: one more
 /// bucket holds the rest.
@@ -91,6 +101,10 @@ pub struct RouteStat {
     /// The first request of the period answered 5xx with an exemplar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_5xx: Option<Exemplar>,
+    /// Data-store use per kind (#772), read by the routes list and the
+    /// slowing-down finding only; empty when the app does not measure it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stores: Vec<StoreStat>,
 }
 
 /// One real request behind a route's numbers (#607, D-089): what an
@@ -114,6 +128,9 @@ pub struct Exemplar {
     /// at `time`. Set by the command that returns the exemplar.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub replay: bool,
+    /// This request's data-store use per kind (#772).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stores: Vec<StoreUse>,
 }
 
 impl Exemplar {
@@ -181,6 +198,7 @@ pub fn exemplars_of(properties: &str, status: i64) -> Vec<Exemplar> {
                     .and_then(|a| a.get(k))
                     .and_then(serde_json::Value::as_str)
             };
+            let stores = stores::exemplar_uses(attrs);
             Some(Exemplar {
                 ms: (secs * 1_000_000.0).round() / 1000.0,
                 time,
@@ -194,6 +212,7 @@ pub fn exemplars_of(properties: &str, status: i64) -> Vec<Exemplar> {
                     .filter(|s| valid_session(s))
                     .map(str::to_owned),
                 replay: false,
+                stores,
             })
         })
         .collect()
@@ -339,6 +358,7 @@ impl RouteStat {
         for (a, b) in self.buckets.iter_mut().zip(&other.buckets) {
             *a = a.saturating_add(*b);
         }
+        stores::merge(&mut self.stores, &other.stores, self.requests, self.sum_ms);
     }
 }
 
@@ -390,6 +410,17 @@ fn secs_sql(k: &str) -> String {
 /// selected as `part`) where `w` holds, `limit` rows at most; each
 /// histogram bucket is its own column.
 pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
+    build_stats_sql(w, extra, limit, false)
+}
+
+/// [`stats_sql`] with the data-store sums of [`STORE_KINDS`] (#772):
+/// `<kind>_calls`, `<kind>_calls_max`, `<kind>_time_s`, `<kind>_wait_s`.
+/// Only the reads that show them pay for the extra columns.
+pub(crate) fn stats_sql_stores(w: &str, extra: Option<&str>, limit: usize) -> String {
+    build_stats_sql(w, extra, limit, true)
+}
+
+fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool) -> String {
     // One data point of `http.server.request.duration` (#601): OpenTelemetry
     // semantic-convention attributes, durations in seconds.
     let attr = attr_sql;
@@ -410,10 +441,15 @@ pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
     let (sel, group) = extra.map_or((String::new(), String::new()), |e| {
         (format!("{e} AS part, "), format!("{e}, "))
     });
+    let store_cols = if with_stores {
+        stores::sql_columns(int_of, secs_of)
+    } else {
+        String::new()
+    };
     format!(
         "SELECT {sel}{method} AS method, {route} AS route, sum({count}) AS requests, \
          sum(CASE WHEN {status} >= 500 THEN {count} ELSE 0 END) AS errors, \
-         CAST(sum({sum}) * 1000 AS BIGINT) AS sum_ms, CAST(max({max}) * 1000 AS BIGINT) AS max_ms, {buckets} \
+         CAST(sum({sum}) * 1000 AS BIGINT) AS sum_ms, CAST(max({max}) * 1000 AS BIGINT) AS max_ms, {buckets}{store_cols} \
          FROM raw_events WHERE event = '{event}' AND {w} \
          GROUP BY {group}{method}, {route} ORDER BY requests DESC LIMIT {limit}",
         sum = secs_of("sum"),
@@ -438,8 +474,10 @@ pub(crate) fn row_stat(
         key_of: None,
         slowest: None,
         first_5xx: None,
+        stores: Vec::new(),
     };
     s.key_of = keys.get(&s.name()).cloned();
+    s.stores = stores::read(r, s.requests, s.sum_ms);
     Some(s)
 }
 
@@ -466,7 +504,7 @@ pub async fn list(
     let keys = key_actions(map);
     let qp = q.with_params(&params);
     let (sums, picks) = (
-        stats_sql(&w, None, MAX_ROUTES),
+        stats_sql_stores(&w, None, MAX_ROUTES),
         exemplars_sql(&w, None, MAX_ROUTES * 2),
     );
     let (r, ex) = futures::join!(qp.sql(project, &sums), qp.sql(project, &picks));

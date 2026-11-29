@@ -95,7 +95,7 @@ impl DependencyStat {
 
 /// The SQL summing the stats per host (and per the `extra` expression,
 /// selected as `part`) where `w` holds, `limit` rows at most.
-fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
+pub(crate) fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
     // One data point of `http.client.request.duration`: OpenTelemetry
     // semantic-convention attributes, durations in seconds.
     let attr = |k: &str, pat: &str| format!("regexp_match(properties, '\"{k}\":{pat}')[1]");
@@ -134,7 +134,7 @@ fn stats_sql(w: &str, extra: Option<&str>, limit: usize) -> String {
     )
 }
 
-fn row_stat(r: &serde_json::Map<String, serde_json::Value>) -> Option<DependencyStat> {
+pub(crate) fn row_stat(r: &serde_json::Map<String, serde_json::Value>) -> Option<DependencyStat> {
     Some(DependencyStat {
         host: text(r, "host")?,
         calls: int(r, "calls"),
