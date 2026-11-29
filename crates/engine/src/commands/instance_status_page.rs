@@ -409,10 +409,10 @@ pub fn public(
             notice: p.notice,
         });
     }
-    announcements.sort_by(|a, b| (b.item.starts_at, b.item.id).cmp(&(a.item.starts_at, a.item.id)));
+    announcements.sort_by_key(|a| std::cmp::Reverse((a.item.starts_at, a.item.id)));
     announcements.truncate(MAX_ANNOUNCEMENTS);
     maintenance.sort_by_key(|m| (m.item.starts_at, m.item.ends_at));
-    incidents.sort_by(|a, b| b.item.started_at.cmp(&a.item.started_at));
+    incidents.sort_by_key(|i| std::cmp::Reverse(i.item.started_at));
     let (state, since) = overall(&sections);
     Ok(InstancePublic {
         name: title.to_owned(),
