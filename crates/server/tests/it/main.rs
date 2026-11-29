@@ -32,6 +32,7 @@ mod ingest;
 mod instance_status_page;
 mod manage;
 mod mcp_http;
+mod menus;
 mod my_tokens;
 mod otlp;
 mod pages;
