@@ -39,9 +39,10 @@ fn send(c: &dyn Api, method: &str, path: &str, body: Option<Value>) -> Result<Va
     }
 }
 
-/// The tools of this module.
+/// The tools of this module, then the API token tools (#807), which
+/// `mcp.rs` (at its 1000-line limit) reaches through this module.
 pub(crate) fn specs() -> Vec<ToolSpec> {
-    vec![
+    let mut tools = vec![
         ToolSpec {
             name: "status_page",
             effect: Effect::ReadOnly,
@@ -66,7 +67,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 }, "required": ["environment"]}}
             }}),
         },
-    ]
+    ];
+    tools.extend(crate::mcp_tokens::specs());
+    tools
 }
 
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
@@ -83,7 +86,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 .collect();
             send(c, "PUT", &base(args), Some(Value::Object(body)))
         }
-        _ => return None,
+        _ => return crate::mcp_tokens::call(c, name, args),
     })
 }
 

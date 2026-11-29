@@ -234,18 +234,31 @@ async fn update_project(
             return *r;
         }
         let (st, id) = (state.clone(), project.clone());
-        let changed =
-            tokio::task::spawn_blocking(move || crate::environments::change(&st, &id, &body.rules))
-                .await;
-        let rules = match changed {
+        let changed = tokio::task::spawn_blocking(move || {
+            crate::environments::change_and_relabel(&st, &id, &body.rules)
+        })
+        .await;
+        let (rules, relabelled) = match changed {
             Ok(Ok(r)) => r,
             Ok(Err((status, msg))) => return err(status, &msg),
             Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "update failed"),
         };
         crate::privacy::audit(&state, &headers, Some(&project), "environments.set", "api");
+        // A new rule re-labels its host's past events by default (#802).
+        let relabel = match &relabelled {
+            Some(Ok(r)) => {
+                crate::environments::audit_relabel(&state, &headers, &project, r);
+                json!(r)
+            }
+            Some(Err(msg)) => json!({ "error": msg }),
+            None => Value::Null,
+        };
         let Some(tz) = body.timezone else {
             let mut v = crate::environments::as_json(&rules);
             v["id"] = json!(project);
+            if !relabel.is_null() {
+                v["relabel"] = relabel;
+            }
             return Json(v).into_response();
         };
         return set_timezone(&state, project, &tz, Some(rules)).await;

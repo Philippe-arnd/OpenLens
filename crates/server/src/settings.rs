@@ -14,6 +14,9 @@ use openlens_engine::commands::{Caller, Command, Error};
 use crate::AppState;
 use crate::web::html_page;
 
+mod environments_form;
+pub(crate) use environments_form::environments;
+
 fn oops(msg: &str) -> Response {
     html_page(
         StatusCode::BAD_REQUEST,
@@ -136,159 +139,6 @@ pub(crate) async fn environments_page(
     .await
 }
 
-/// The form of `POST /p/{id}/settings/environments`: `action` is `rule`
-/// (the default: set a host's rule, or remove it when `remove` is sent),
-/// `remove`, `alias`, `unalias`, `hide`, `show`, `monitor`, `unmonitor`, or
-/// `relabel` (re-label a host's past events, after the dry run of the
-/// page's preview, #484), or `allow` (save the host allow-list, #485).
-#[derive(Debug, Deserialize)]
-pub(crate) struct EnvironmentForm {
-    #[serde(default)]
-    action: String,
-    #[serde(default)]
-    host: String,
-    #[serde(default)]
-    env: String,
-    #[serde(default)]
-    remove: Option<String>,
-    #[serde(default)]
-    from: String,
-    #[serde(default)]
-    to: String,
-    #[serde(default)]
-    url: String,
-    #[serde(default)]
-    level: String,
-    #[serde(default)]
-    days: String,
-    #[serde(default)]
-    hosts: String,
-}
-
-impl EnvironmentForm {
-    /// The change this form asks for, and what the audit log records.
-    fn change(&self) -> Option<(crate::environments::RuleChange, String)> {
-        use crate::environments::{MonitorChange, RuleChange};
-        let t = |s: &str| s.trim().to_owned();
-        let c = match (self.action.as_str(), self.remove.is_some()) {
-            ("" | "rule", true) | ("remove", _) => RuleChange {
-                remove_environment_rule: Some(t(&self.host)),
-                ..Default::default()
-            },
-            ("" | "rule", false) => RuleChange {
-                environment_rule: Some(openlens_engine::environments::Rule {
-                    host: t(&self.host),
-                    env: t(&self.env),
-                }),
-                ..Default::default()
-            },
-            ("alias", _) => RuleChange {
-                environment_alias: Some(openlens_engine::environments::Alias {
-                    from: t(&self.from),
-                    to: t(&self.to),
-                }),
-                ..Default::default()
-            },
-            ("unalias", _) => RuleChange {
-                remove_environment_alias: Some(t(&self.from)),
-                ..Default::default()
-            },
-            ("hide", _) => RuleChange {
-                hide_environment: Some(t(&self.env)),
-                ..Default::default()
-            },
-            ("show", _) => RuleChange {
-                show_environment: Some(t(&self.env)),
-                ..Default::default()
-            },
-            ("monitor", _) => RuleChange {
-                environment_monitor: Some(MonitorChange {
-                    env: t(&self.env),
-                    url: t(&self.url),
-                    level: t(&self.level),
-                }),
-                ..Default::default()
-            },
-            ("unmonitor", _) => RuleChange {
-                remove_environment_monitor: Some(t(&self.env)),
-                ..Default::default()
-            },
-            _ => return None,
-        };
-        let subject = [&self.host, &self.from, &self.env]
-            .into_iter()
-            .map(|s| s.trim())
-            .find(|s| !s.is_empty())
-            .unwrap_or_default();
-        let action = if self.action.is_empty() {
-            "rule"
-        } else {
-            &self.action
-        };
-        Some((c, format!("{action} {subject}").chars().take(200).collect()))
-    }
-}
-
-/// `POST /p/{id}/settings/environments` (#410): the engine commands of
-/// the environment settings (rules, aliases, hidden, monitors), as the
-/// API's `PATCH /api/projects/{id}` runs them.
-pub(crate) async fn environments(
-    _: crate::access::ProjectWrite,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Form(f): Form<EnvironmentForm>,
-) -> Response {
-    if load(&state, &id).await.is_none() {
-        return oops("No such project.");
-    }
-    if f.action == "relabel" {
-        let req = crate::environments::RelabelRequest {
-            host: f.host.clone(),
-            days: form_days(Some(&f.days)),
-            dry_run: false,
-        };
-        let (st, pid) = (state.clone(), id.clone());
-        let done =
-            tokio::task::spawn_blocking(move || crate::environments::relabel(&st, &pid, &req))
-                .await;
-        return match done {
-            Ok(Ok(r)) => {
-                crate::environments::audit_relabel(&state, &headers, &id, &r);
-                Redirect::to(&format!("/p/{id}/settings/environments?done=relabelled"))
-                    .into_response()
-            }
-            Ok(Err((_, msg))) => oops(&msg),
-            Err(_) => oops("The events could not be re-labelled."),
-        };
-    }
-    if f.action == "allow" {
-        let hosts = crate::allowlist::split_hosts(&f.hosts);
-        return match crate::allowlist::preview_and_save(&state, &id, &hosts, true).await {
-            Ok((p, _)) => {
-                crate::allowlist::audit(&state, &headers, &id, &p);
-                Redirect::to(&format!("/p/{id}/settings/environments?done=allow")).into_response()
-            }
-            Err((_, msg)) => oops(&msg),
-        };
-    }
-    let Some((change, detail)) = f.change() else {
-        return oops("Unknown action.");
-    };
-    let (st, pid) = (state.clone(), id.clone());
-    let done =
-        tokio::task::spawn_blocking(move || crate::environments::change(&st, &pid, &change)).await;
-    match done {
-        Ok(Ok(_)) => {
-            crate::privacy::audit(&state, &headers, Some(&id), "environments.update", &detail);
-            Redirect::to(&format!("/p/{id}/settings/environments?done=environments"))
-                .into_response()
-        }
-        Ok(Err((_, msg))) => oops(&msg),
-        Err(_) => oops("The rules could not be saved."),
-    }
-}
-
 async fn page_at(
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
@@ -352,7 +202,7 @@ async fn page_at(
             Some("Saved. Rules and aliases apply to events received from now on.")
         }
         Some("relabelled") => Some(
-            "Past events re-labelled. Boards follow at once; closed days are rolled up again within minutes.",
+            "Saved, and the past events re-classified. Boards follow at once; closed days are rolled up again within minutes.",
         ),
         Some("allow") => Some("Allowed hosts saved."),
         Some("status") => Some("Status page saved."),
@@ -606,6 +456,7 @@ pub(crate) async fn save(
             None => return oops("The app address must start with https:// (or http://)."),
         }
     };
+    let origin = app_url.clone();
     let st = state.clone();
     let res = tokio::task::spawn_blocking(move || {
         let m = &st.meta;
@@ -614,15 +465,31 @@ pub(crate) async fn save(
         }
         m.set_project_timezone(&id, &tz)?;
         let before = m.project_setting(&id, "app_url")?.unwrap_or_default();
-        if before != app_url {
+        let changed = before != app_url;
+        if changed {
             m.set_project_setting(&id, "app_url", &app_url)?;
             crate::icon::forget(&st, &id);
         }
-        Ok::<_, openlens_meta::MetaError>(Some(id))
+        Ok::<_, openlens_meta::MetaError>(Some((id, changed && !app_url.is_empty())))
     })
     .await;
     match res {
-        Ok(Ok(Some(id))) => {
+        Ok(Ok(Some((id, address_set)))) => {
+            // The app address's host is production (#799, point 7a): its
+            // rule and the re-labelling of its past events, in the
+            // background (the rewrite reads 30 days of files).
+            if address_set {
+                let (st, pid, h) = (state.clone(), id.clone(), headers.clone());
+                tokio::task::spawn_blocking(move || {
+                    match crate::environments::classify_app_host(&st, &pid, &origin) {
+                        Some(Ok(r)) => crate::environments::audit_relabel(&st, &h, &pid, &r),
+                        Some(Err(err)) => {
+                            tracing::warn!(project = %pid, %err, "environments: app address host not classified")
+                        }
+                        None => {}
+                    }
+                });
+            }
             crate::privacy::audit(
                 &state,
                 &headers,
