@@ -88,6 +88,9 @@ pub(crate) async fn page(
         Some("relabelled") => Some("Saved, and the events already received re-classified."),
         Some("environments") => Some("Saved."),
         Some("approved") => Some("Approved and done. The audit log keeps what changed."),
+        Some("handed") => {
+            Some("Sent to your agent. Each step ticks itself here as OpenLens sees it done.")
+        }
         Some("declined") => Some("Declined: nothing was changed."),
         _ => None,
     };

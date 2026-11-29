@@ -24,6 +24,15 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/setup", get(page))
         .route("/setup/agent", get(agent_page).post(agent_create))
+        .route(
+            "/setup/app",
+            get(crate::connect_app::page).post(crate::connect_app::create),
+        )
+        .route("/p/{project}/setup/prompt", get(crate::connect_app::prompt))
+        .route(
+            "/p/{project}/setup/handed",
+            post(crate::connect_app::handed),
+        )
         .route("/api/setup", get(api))
         .route("/api/projects/{project}/setup/activity", get(api_activity))
         .route("/api/projects/{project}/setup/note", post(api_note))

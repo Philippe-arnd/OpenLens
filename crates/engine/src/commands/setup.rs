@@ -387,7 +387,9 @@ pub fn status<H: Host>(
                 Some(w) if first_app => Some(w.name.clone()),
                 Some(w) => Some(format!("{}: waiting for its first event", w.name)),
             },
-            href: best.map_or_else(|| "/setup/agent".to_owned(), install),
+            // #841: before any project, the person names the app and its
+            // addresses first (*Connect an app*), then hands it over.
+            href: best.map_or_else(|| "/setup/app".to_owned(), install),
         },
         Step {
             key: "wired",
@@ -400,7 +402,9 @@ pub fn status<H: Host>(
                     format!("{}: still {}", w.name, w.missing())
                 }
             }),
-            href: best.map_or_else(|| "/setup/agent".to_owned(), install),
+            // #841: before any project, the person names the app and its
+            // addresses first (*Connect an app*), then hands it over.
+            href: best.map_or_else(|| "/setup/app".to_owned(), install),
         },
     ];
     let done = steps.iter().filter(|s| s.done).count();

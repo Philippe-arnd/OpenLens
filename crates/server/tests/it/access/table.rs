@@ -308,6 +308,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ),
     ("GET", "/p/{project}/setup", Read),
     ("POST", "/p/{project}/setup/app-url", Write),
+    ("GET", "/p/{project}/setup/prompt", Write),
+    ("POST", "/p/{project}/setup/handed", Write),
     (
         "POST",
         "/p/{project}/setup/approvals/{request}/approve",
@@ -402,6 +404,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/setup", Admin),
     ("GET", "/setup/agent", Admin),
     ("POST", "/setup/agent", Admin),
+    ("GET", "/setup/app", Admin),
+    ("POST", "/setup/app", Admin),
     ("POST", "/settings/tokens", Admin),
     ("POST", "/settings/tokens/{id}/revoke", Admin),
     ("POST", "/settings/tokens/{id}/owner", Admin),

@@ -271,7 +271,10 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
                     p { span.status.good { "Connected" } " " (v.state.unwrap_or_default()) }
                     p { "Your agent now creates the project and wires the app. Each step ticks itself on Get started as OpenLens sees it, and the agent asks you when it needs you." }
                     div.actions {
-                        a.btn.primary href=(v.watch.unwrap_or(SETUP_PROGRESS)) { "See the setup progress" }
+                        @match v.watch {
+                            Some(w) => { a.btn.primary href=(w) { "See the setup progress" } a.btn href="/setup/app" { "Connect another app" } }
+                            None => { a.btn.primary href="/setup/app" { "Connect an app" } a.btn href=(SETUP_PROGRESS) { "Back to Get started" } }
+                        }
                         a.btn href="/setup/agent?new=1" { "Connect another agent" }
                     }
                 }

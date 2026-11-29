@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Connect an app** (#841): step 3 of *Get started* asks the app's name and its addresses, each with its environment (production becomes the app address, the others host rules), creates the project, then gives the prompt for the coding agent that names it, and an *I sent it to my agent* button that leads to *Setup progress*, where the hand-over shows in the timeline.
+
 ### Changed
 
 - The prompt *Get started* gives the coding agent no longer assumes it was opened in the app's repository: it wires the app it sits in, or asks which app and where its code is (#841).

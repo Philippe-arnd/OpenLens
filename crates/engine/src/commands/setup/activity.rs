@@ -373,6 +373,15 @@ pub async fn project_activity<H: Host>(host: &H, s: &ProjectSetup, now: DateTime
         .iter()
         .map(|(at, t)| (*at, Kind::Agent, t.clone()))
         .collect();
+    // The person's "I sent it to my agent" (#841, step 3): who pressed it
+    // is not shown, only when.
+    raw.extend(
+        meta.project_audit(&s.id, since)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, _, _, action, _)| action == "setup.handed")
+            .map(|(at, ..)| (at, Kind::Fact, "Prompt sent to the coding agent".to_owned())),
+    );
     // The map's health score on its last push.
     if let Some(score) = s.map_score
         && let Some(e) = raw

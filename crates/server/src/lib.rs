@@ -30,6 +30,7 @@ pub mod closed_days;
 mod cold;
 mod commands;
 mod comments;
+mod connect_app;
 mod cookieless;
 mod csrf;
 mod delivery;

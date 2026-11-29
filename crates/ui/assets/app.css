@@ -850,6 +850,7 @@
   :is(.form-card, .form-body) fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 12px; }
   :is(.form-card, .form-body) legend { padding: 0; margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px 20px; align-items: start; }
+  .app-hosts { display: grid; gap: 8px; margin: 8px 0 12px; } .app-host { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
   .form-grid > .wide { grid-column: 1 / -1; }
   .form-grid .field { min-width: 0; }
   .form-grid fieldset.field legend { margin-bottom: 6px; font-weight: 500; color: var(--ink); }
