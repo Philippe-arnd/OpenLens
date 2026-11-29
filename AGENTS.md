@@ -26,7 +26,7 @@ These rules apply to every human and every coding agent working in this reposito
 12. **Rust only**, with one documented exception: the browser SDK in `sdk/js` (see `docs/decisions.md`, D-003). The UI is server-rendered HTML from Rust (maud) with no client-side JavaScript, except vendored, permissively licensed players where unavoidable (D-011).
 13. Dates and times go through `chrono`. Do not hand-roll UTC or calendar math.
 14. CI changes go in their own PR. A feature or fix PR does not touch `.github/workflows/`.
-15. The MCP entry point (`openlens-cli mcp`) refuses to start without `--automation-read-root` and `--automation-write-root`, and it refuses any file access outside them.
+15. The stdio MCP entry point (`openlens-cli mcp`) refuses to start without `--automation-read-root` and `--automation-write-root`, and it refuses any file access outside them. The HTTP MCP endpoint (`/mcp`, served by the server) has no file access at all: a tool that needs a file takes its content as an argument.
 16. Keep secrets and personal data out of code, logs, fixtures and requests. Report vulnerabilities through the private security advisory (see `SECURITY.md`).
 17. **No new configuration.** OpenLens is a methodology carried out by a tool, not a toolbox (D-014). Pick a sound fixed default. A new setting, env var or option needs a decision entry in `docs/decisions.md`.
 18. **Security and performance before features.** Every endpoint authenticates, bounds its input and its work, and fails closed. Prefer the simpler and faster design over the deeper one.
