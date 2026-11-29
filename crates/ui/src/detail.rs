@@ -98,6 +98,23 @@ pub(crate) fn confirm_href(page: &str, action: Confirm) -> String {
     format!("{page}{sep}confirm={}", action.as_str())
 }
 
+/// Who reads a list page whose rows have destructive actions, and the row
+/// action they asked to confirm (#681).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RowActions<'a> {
+    /// The reader: their id, and whether they are an admin.
+    pub me: Option<(&'a str, bool)>,
+    /// `?confirm=<action>&item=<id>`.
+    pub pending: Option<&'a Pending>,
+}
+
+impl RowActions<'_> {
+    /// The reader is an admin.
+    pub(crate) fn admin(&self) -> bool {
+        self.me.is_some_and(|(_, admin)| admin)
+    }
+}
+
 /// `page` asking to confirm `action` on one of its rows, `item` (#681).
 pub(crate) fn confirm_item_href(page: &str, action: Confirm, item: &str) -> String {
     format!(

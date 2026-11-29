@@ -638,16 +638,18 @@ pub fn player(
     at: Option<&str>,
     t: Option<u64>,
     comments: &[openlens_meta::ReplayComment],
-    me: Option<(&str, bool)>,
-    pending: Option<&Pending>,
+    viewer: RowActions<'_>,
 ) -> Markup {
     let base = format!("/p/{}/replays/{}", p.id, session);
-    let may_delete =
-        |c: &openlens_meta::ReplayComment| me.is_some_and(|(id, admin)| admin || id == c.user_id);
+    let may_delete = |c: &openlens_meta::ReplayComment| {
+        viewer
+            .me
+            .is_some_and(|(id, admin)| admin || id == c.user_id)
+    };
     // `?confirm=delete&item=<id>`: the dialog deleting that comment (#681).
-    let deleting = comments
-        .iter()
-        .find(|c| may_delete(*c) && Pending::asks(pending, Confirm::Delete, &c.id.to_string()));
+    let deleting = comments.iter().find(|c| {
+        may_delete(c) && Pending::asks(viewer.pending, Confirm::Delete, &c.id.to_string())
+    });
     let data: Vec<serde_json::Value> = comments
         .iter()
         .map(|c| serde_json::json!({ "id": c.id, "ms": c.at_ms, "body": c.body, "author": c.author }))

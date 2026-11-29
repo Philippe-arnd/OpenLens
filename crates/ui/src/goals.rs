@@ -223,14 +223,14 @@ pub fn goals(
     choices: &[GoalChoice],
     objectives: &[ObjectiveRow],
     unavailable: &[(String, String, String)],
-    admin: bool,
     deadline: &str,
-    pending: Option<&Pending>,
+    viewer: RowActions<'_>,
 ) -> Markup {
+    let admin = viewer.admin();
     let page = format!("/p/{}/goals", p.id);
     // `?confirm=remove&item=<id>`: the dialog removing that goal or
     // objective (#681); its POST checks the typed word.
-    let removing = |id: &str| admin && Pending::asks(pending, Confirm::Remove, id);
+    let removing = |id: &str| admin && Pending::asks(viewer.pending, Confirm::Remove, id);
     let open: Vec<&ObjectiveRow> = objectives
         .iter()
         .filter(|o| o.objective.archived.is_none())
@@ -449,11 +449,13 @@ pub fn timeline(
     pending: Option<&Pending>,
 ) -> Markup {
     let page = format!("/p/{}/timeline", p.id);
-    let deleting = marks.iter().find(|m| match (m.id, &m.author_id) {
-        (Some(id), Some(a)) => {
-            (admin || a == me) && Pending::asks(pending, Confirm::Delete, &id.to_string())
+    let deleting = marks.iter().find_map(|m| match (m.id, &m.author_id) {
+        (Some(id), Some(a))
+            if (admin || a == me) && Pending::asks(pending, Confirm::Delete, &id.to_string()) =>
+        {
+            Some((m, id))
         }
-        _ => false,
+        _ => None,
     });
     layout(
         "Timeline",
@@ -475,7 +477,7 @@ pub fn timeline(
                 div.form-foot { button.btn.primary type="submit" { "Add the note" } }
             }
             (crate::live_screens::timeline_table(p.id, marks, me, admin))
-            @if let Some((m, id)) = deleting.and_then(|m| Some((m, m.id?))) {
+            @if let Some((m, id)) = deleting {
                 (crate::detail::word_dialog("Delete this note?", html! { "“" (m.text) "” leaves the timeline and the active users chart." },
                     &format!("/p/{}/timeline/{id}/delete", p.id), Confirm::Delete, "Delete", &page))
             }

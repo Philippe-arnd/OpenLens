@@ -69,6 +69,7 @@ pub(crate) async fn page(
             let default_deadline = (chrono::Utc::now() + chrono::Duration::days(90))
                 .format("%Y-%m-%d")
                 .to_string();
+            let pending = q.pending();
             html_page(
                 StatusCode::OK,
                 openlens_ui::goals(
@@ -77,9 +78,11 @@ pub(crate) async fn page(
                     &ev.choices,
                     &ev.objectives,
                     &ev.unavailable,
-                    v.admin,
                     &default_deadline,
-                    q.pending().as_ref(),
+                    openlens_ui::RowActions {
+                        me: Some((v.id.as_str(), v.admin)),
+                        pending: pending.as_ref(),
+                    },
                 ),
             )
         }

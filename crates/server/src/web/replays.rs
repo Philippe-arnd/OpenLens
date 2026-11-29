@@ -163,6 +163,7 @@ pub(super) async fn player_page(
         .and_then(Result::ok)
         .unwrap_or_default();
     let me = viewer.as_ref().map(|v| (v.id.as_str(), v.admin));
+    let pending = c.pending();
     player_csp(html(
         StatusCode::OK,
         openlens_ui::player(
@@ -172,8 +173,10 @@ pub(super) async fn player_page(
             at.as_deref(),
             q.t,
             &comments,
-            me,
-            c.pending().as_ref(),
+            openlens_ui::RowActions {
+                me,
+                pending: pending.as_ref(),
+            },
         ),
     ))
 }
