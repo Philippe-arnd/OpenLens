@@ -373,12 +373,38 @@ pub(crate) fn tabs(aria_label: &str, items: &[(String, &str, bool)]) -> Markup {
     }
 }
 
-/// Every IANA time zone, as `<datalist id="tz-all">` (#403): the zone
-/// fields suggest them instead of taking free text blindly.
-pub(crate) fn zone_list() -> Markup {
+/// Every IANA time zone as a `select` grouped by region (#403, #799),
+/// `current` selected. `empty`: the label of a first "not set" option
+/// (value `""`), for an optional zone. A current value that is not a
+/// known zone stays first and selected, so saving the form as rendered
+/// never changes it silently. Each option reads as the place (`Paris`
+/// under *Europe*), so typing its first letters finds it.
+pub(crate) fn zone_select(name: &str, current: &str, empty: Option<&str>) -> Markup {
+    let zones = || chrono_tz::TZ_VARIANTS.iter().map(|z| z.name());
+    let region = |z: &'static str| z.split_once('/').map(|(r, _)| r);
+    let mut regions: Vec<&str> = zones().filter_map(region).collect();
+    regions.sort_unstable();
+    regions.dedup();
+    let known = zones().any(|z| z == current);
     html! {
-        datalist id="tz-all" {
-            @for z in chrono_tz::TZ_VARIANTS.iter() { option value=(z.name()) {} }
+        select name=(name) {
+            @if let Some(e) = empty { option value="" selected[current.is_empty()] { (e) } }
+            @if !current.is_empty() && !known { option value=(current) selected { (current) } }
+            option value="UTC" selected[current == "UTC"] { "UTC" }
+            @for r in &regions {
+                optgroup label=(r) {
+                    @for z in zones().filter(|z| region(z) == Some(*r)) {
+                        option value=(z) selected[z == current] {
+                            (z.split_once('/').map_or(z, |(_, place)| place).replace('_', " "))
+                        }
+                    }
+                }
+            }
+            optgroup label="Other" {
+                @for z in zones().filter(|z| !z.contains('/') && *z != "UTC") {
+                    option value=(z) selected[z == current] { (z) }
+                }
+            }
         }
     }
 }

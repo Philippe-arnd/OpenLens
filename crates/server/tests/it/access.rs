@@ -619,7 +619,7 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         assert!(!html.contains("href=\"/theme/dark\""), "{page}");
     }
     let settings = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    assert!(settings.contains("list=\"tz-all\"") && settings.contains("Europe/Paris"));
+    assert!(settings.contains("<optgroup label=\"Europe\">") && settings.contains("Europe/Paris"));
     assert!(
         !settings.contains("name=\"quiet_start\""),
         "alerts have their own tab"
@@ -718,7 +718,7 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
         "{form}"
     );
     assert!(
-        form.contains("name=\"timezone\" value=\"Pacific/Auckland\""),
+        form.contains("value=\"Pacific/Auckland\" selected"),
         "{form}"
     );
 
