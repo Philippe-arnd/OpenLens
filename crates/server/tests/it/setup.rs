@@ -87,7 +87,9 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
     assert!(again.contains("my agent · last call"), "{again}");
     assert!(again.contains("Your coding agent is connected"), "{again}");
     assert!(!again.contains("action=\"/setup/agent\""), "{again}");
-    assert!(again.contains("href=\"/setup\""));
+    // A project exists (`default`): the link follows its Setup progress
+    // (#805); without one it is `/setup` (the ui test covers it).
+    assert!(again.contains("href=\"/p/default/setup\""), "{again}");
 
     // A capture with the project's key ticks step 3 (the batch also
     // identifies a user with a role).
