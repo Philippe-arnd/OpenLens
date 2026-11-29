@@ -10,10 +10,17 @@
 //! 4. *App wired*: one project has persons with a role, a feature map and
 //!    a recorded release. The project's own setup card (#403) takes over
 //!    from there, so the two never list the same step.
+//!
+//! Each project's checklist (#799, [`checklist`]) is the single source of
+//! its steps, with who does each: the card, `verify`, `onboarding` and the
+//! *Setup progress* page read it.
 
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
+
+mod checklist;
+pub use checklist::{By, ProjectSetup, ProjectStep, with_map_score};
 
 /// The settings where the server keeps the admin token's last client and
 /// use, when a client named itself (#778).
@@ -21,9 +28,14 @@ pub const ADMIN_CLIENT: &str = "admin_token_last_client";
 /// See [`ADMIN_CLIENT`] (RFC 3339).
 pub const ADMIN_USED: &str = "admin_token_last_used";
 
-/// The input of `setup.status`: none, the setup is the instance's.
+/// The input of `setup.status`: the setup is the instance's; `project`
+/// adds that project's feature map health score to its checklist (#799).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct StatusInput {}
+pub struct StatusInput {
+    /// The project whose map score to measure.
+    #[serde(default)]
+    pub project: Option<String>,
+}
 
 /// One step of *Get started*.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -57,8 +69,14 @@ pub struct Status {
     /// one and when, for the warning.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub admin_token_agent: Option<String>,
-    /// The wiring of each project the caller may see (#779).
+    /// The checklist of each project the caller may see (#779, #799).
     pub projects: Vec<ProjectSetup>,
+    /// The *Setup progress* page of the project nearest to wired, where
+    /// the agent sends its user to follow along (#799).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watch_url: Option<String>,
+    /// An API token was used in the last 10 minutes: an agent is at work.
+    pub agent_active: bool,
     /// What to do next; none once one app is wired (#779).
     pub next: Option<Next>,
     /// What to propose to the user next, only what is not on yet, in a
@@ -74,27 +92,6 @@ pub struct How {
     pub tool: &'static str,
     /// The guide's step.
     pub section: &'static str,
-}
-
-/// One wiring step of a project.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ProjectStep {
-    /// `events`, `roles`, `map` or `release`.
-    pub key: &'static str,
-    /// It is done.
-    pub done: bool,
-    /// Where it is explained, while it is not done.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub how: Option<How>,
-}
-
-/// A project's wiring.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ProjectSetup {
-    /// Project id.
-    pub id: String,
-    /// Its steps.
-    pub steps: Vec<ProjectStep>,
 }
 
 /// The next step, in one sentence.
@@ -164,8 +161,14 @@ impl Command for Get {
     type Input = StatusInput;
     type Output = Status;
 
-    async fn run<H: Host>(host: &H, caller: &Caller, _: StatusInput) -> Result<Status, Error> {
-        status(host, caller, chrono::Utc::now())
+    async fn run<H: Host>(host: &H, caller: &Caller, i: StatusInput) -> Result<Status, Error> {
+        let mut s = status(host, caller, chrono::Utc::now())?;
+        if let Some(p) = i.project.as_deref()
+            && let Some(ps) = s.projects.iter_mut().find(|ps| ps.id == p)
+        {
+            with_map_score(host, ps).await;
+        }
+        Ok(s)
     }
 }
 
@@ -206,14 +209,11 @@ fn admin_token_agent<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> O
     Some(format!("{} · {}", client_name(&client), ago(&at, now)))
 }
 
-/// What one project has of the wiring (step 4).
+/// What one project has of the wiring (step 4) and of its setup.
 struct Wiring {
     id: String,
     name: String,
-    events: bool,
-    roles: bool,
-    map: bool,
-    release: bool,
+    f: checklist::Facts,
 }
 
 /// The wiring steps of a project, in order, with what each one asks.
@@ -254,52 +254,39 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
 
 impl Wiring {
     fn score(&self) -> usize {
-        usize::from(self.events)
-            + usize::from(self.roles)
-            + usize::from(self.map)
-            + usize::from(self.release)
+        ["events", "roles", "map", "release"]
+            .into_iter()
+            .filter(|k| self.done(k))
+            .count()
     }
 
     fn done(&self, key: &str) -> bool {
         match key {
-            "events" => self.events,
-            "roles" => self.roles,
-            "map" => self.map,
-            _ => self.release,
+            "events" => self.f.events,
+            "roles" => self.f.roles,
+            "map" => self.f.map_version.is_some(),
+            _ => self.f.release,
         }
     }
 
     fn setup(&self) -> ProjectSetup {
-        ProjectSetup {
-            id: self.id.clone(),
-            steps: PROJECT_STEPS
-                .iter()
-                .map(|&(key, how, _)| {
-                    let done = self.done(key);
-                    ProjectStep {
-                        key,
-                        done,
-                        how: (!done).then_some(how),
-                    }
-                })
-                .collect(),
-        }
+        checklist::checklist(&self.id, &self.name, &self.f)
     }
 
     fn wired(&self) -> bool {
-        self.roles && self.map && self.release
+        self.done("roles") && self.done("map") && self.done("release")
     }
 
     /// What is left, in words ("a feature map, a release").
     fn missing(&self) -> String {
         let mut left = Vec::new();
-        if !self.roles {
+        if !self.done("roles") {
             left.push("users with a role");
         }
-        if !self.map {
+        if !self.done("map") {
             left.push("a feature map");
         }
-        if !self.release {
+        if !self.done("release") {
             left.push("a recorded release");
         }
         left.join(", ")
@@ -335,6 +322,10 @@ pub fn status<H: Host>(
         .iter()
         .filter_map(|t| t.last_used.as_ref().map(|at| (at, t)))
         .max_by(|a, b| a.0.cmp(b.0));
+    let agent_active = used.is_some_and(|(at, _)| {
+        chrono::DateTime::parse_from_rfc3339(at)
+            .is_ok_and(|t| now - t.with_timezone(&chrono::Utc) < chrono::Duration::minutes(10))
+    });
     let agent_detail = match (&used, tokens.is_empty()) {
         (Some((at, t)), _) => Some(match &t.last_client {
             Some(c) => format!("{} · {}", client_name(c), ago(at, now)),
@@ -344,35 +335,21 @@ pub fn status<H: Host>(
         (None, true) => None,
     };
 
-    let events_dir = host.data_dir().join("events");
     let mut projects: Vec<Wiring> = meta
         .projects()
         .map_err(store)?
         .into_iter()
         .filter(|p| caller.may_see(&p.id))
-        .map(|p| {
-            let events = std::fs::read_dir(events_dir.join(format!("project={}", p.id)))
-                .is_ok_and(|mut d| d.next().is_some());
-            let roles = meta.role_counts(&p.id).is_ok_and(|r| {
-                r.iter()
-                    .any(|(role, n)| *n > 0 && role.as_deref().is_some_and(|s| !s.is_empty()))
-            });
-            let map = meta.feature_map(&p.id).ok().flatten().is_some();
-            let release = meta.deploys(&p.id, 0).is_ok_and(|d| !d.is_empty());
-            Wiring {
-                id: p.id,
-                name: p.name,
-                events,
-                roles,
-                map,
-                release,
-            }
+        .map(|p| Wiring {
+            f: checklist::facts(host, &p.id),
+            id: p.id,
+            name: p.name,
         })
         .collect();
     // The project nearest to wired; the first created on a tie.
     projects.sort_by_key(|w| std::cmp::Reverse(w.score()));
     let best = projects.first();
-    let first_app = projects.iter().any(|w| w.events);
+    let first_app = projects.iter().any(|w| w.f.events);
     let wired = projects.iter().any(Wiring::wired);
     let install = |w: &Wiring| format!("/p/{}/settings/install", w.id);
 
@@ -429,10 +406,25 @@ pub fn status<H: Host>(
         project: best.map(|w| w.id.clone()),
         admin_token_agent: admin_token_agent(host, now),
         projects: projects.iter().map(Wiring::setup).collect(),
+        watch_url: best.map(|w| format!("/p/{}/setup", w.id)),
+        agent_active,
         next,
         suggestions,
         steps,
     })
+}
+
+/// The checklist of one project (#799): the project's setup card and its
+/// *Setup progress* page. `None` when there is no such project.
+///
+/// # Errors
+/// [`Error::Storage`] when the metadata store cannot be read.
+pub fn project_setup<H: Host>(host: &H, project: &str) -> Result<Option<ProjectSetup>, Error> {
+    let p = host
+        .meta()
+        .project(project)
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    Ok(p.map(|p| checklist::checklist(&p.id, &p.name, &checklist::facts(host, &p.id))))
 }
 
 /// The first step not done: an instance step, then the nearest project's
@@ -481,19 +473,11 @@ fn next_step(steps: &[Step], best: Option<&Wiring>) -> Option<Next> {
 /// order.
 fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
     let meta = host.meta();
-    let facts = host.instance_facts();
-    let maps = std::fs::read_dir(
-        host.data_dir()
-            .join("sourcemaps")
-            .join(format!("project={}", w.id)),
-    )
-    .is_ok_and(|mut d| d.next().is_some());
+    let facts = w.f.instance;
+    let maps = w.f.source_maps;
     // Alerts are proposed once for the instance (#800): an instance
     // channel serves every project that inherits it.
-    let a = super::alerts::Settings::load(meta, &w.id);
-    let alerts = (a.email && facts.smtp)
-        || super::alert_channels::instance_has_channel(meta)
-        || !super::alert_channels::effective(meta, &w.id).is_empty();
+    let alerts = w.f.alerts || super::alert_channels::instance_has_channel(meta);
     let status_page = super::status_page::load(meta, &w.id).is_ok_and(|s| s.enabled);
     let flags = meta.flags(&w.id).is_ok_and(|f| !f.is_empty());
     let surveys = meta.surveys(&w.id).is_ok_and(|s| !s.is_empty());
@@ -506,7 +490,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
     };
     [
         (
-            w.release,
+            w.f.release,
             s(
                 "release_step",
                 "Each deploy gets a verdict (healthy or regressed) within a day.",
@@ -622,10 +606,13 @@ mod tests {
         Wiring {
             id: "a".into(),
             name: "Shop".into(),
-            events,
-            roles,
-            map,
-            release,
+            f: checklist::Facts {
+                events,
+                roles,
+                map_version: map.then_some(1),
+                release,
+                ..checklist::Facts::default()
+            },
         }
     }
 
@@ -666,9 +653,14 @@ mod tests {
             None
         );
         let s = wiring(true, false, true, false).setup();
-        assert_eq!(s.steps.len(), 4);
+        let how = |key: &str| {
+            s.steps
+                .iter()
+                .find(|st| st.key == key)
+                .and_then(|st| st.how)
+        };
         assert!(
-            s.steps[0].how.is_none() && s.steps[1].how.is_some_and(|h| h.section == "3. Identify")
+            how("events").is_none() && how("roles").is_some_and(|h| h.section == "3. Identify")
         );
     }
 
@@ -684,18 +676,11 @@ mod tests {
 
     #[test]
     fn a_wired_project_has_roles_a_map_and_a_release() {
-        let mut w = Wiring {
-            id: "a".into(),
-            name: "Shop".into(),
-            events: true,
-            roles: true,
-            map: false,
-            release: false,
-        };
+        let mut w = wiring(true, true, false, false);
         assert!(!w.wired());
         assert_eq!(w.missing(), "a feature map, a recorded release");
-        w.map = true;
-        w.release = true;
+        w.f.map_version = Some(1);
+        w.f.release = true;
         assert!(w.wired() && w.missing().is_empty());
         assert_eq!(w.score(), 4);
     }

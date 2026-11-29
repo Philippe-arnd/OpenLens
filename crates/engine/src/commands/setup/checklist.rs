@@ -1,0 +1,318 @@
+//! One checklist per project (#799, point 12): the single source of a
+//! project's setup steps. `setup.status` returns it for each project
+//! (what the MCP tool `onboarding` answers), `verify` reports it, the
+//! project's setup card and its *Setup progress* page render it. Each
+//! step says who does it: the coding agent, or the human.
+
+use serde::Serialize;
+
+use super::{How, InstanceFacts, PROJECT_STEPS};
+use crate::commands::Host;
+
+/// Who does a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+    /// The coding agent, from the app's code and deploy.
+    Agent,
+    /// The person, in the dashboard.
+    Human,
+}
+
+/// One step of a project's setup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectStep {
+    /// Stable key: `events`, `app_url`, `roles`, `map`, `release`,
+    /// `alerts` (required), `source_maps`, `s3`, `smtp`, `ai` (optional).
+    pub key: &'static str,
+    /// What it is, for a person.
+    pub label: &'static str,
+    /// Who does it.
+    pub by: By,
+    /// It counts towards "set up".
+    pub required: bool,
+    /// It is done.
+    pub done: bool,
+    /// Where it stands, in a few words ("Version 3 · health 82/100").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Where it is explained, while an agent step is not done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub how: Option<How>,
+}
+
+/// A project's setup: its checklist, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectSetup {
+    /// Project id.
+    pub id: String,
+    /// Project name.
+    pub name: String,
+    /// Its steps, the required ones first.
+    pub steps: Vec<ProjectStep>,
+    /// Required steps done.
+    pub done: usize,
+    /// Required steps in all.
+    pub total: usize,
+    /// The *Setup progress* page, where the person follows the agent
+    /// (`/p/{id}/setup`; `GET /api/setup` makes it absolute).
+    pub watch_url: String,
+    /// The feature map's health score (0–100), when it was asked for
+    /// (`setup.status` with `project`) and a map is pushed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_score: Option<u8>,
+}
+
+impl ProjectSetup {
+    /// Every required step is done.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        self.done == self.total
+    }
+
+    /// A required step the agent does is not done yet.
+    #[must_use]
+    pub fn waiting_on_agent(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|s| s.required && s.by == By::Agent && !s.done)
+    }
+}
+
+/// What a project has of its setup, read from the stores.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Facts {
+    pub(super) events: bool,
+    pub(super) app_url: Option<String>,
+    pub(super) roles: bool,
+    pub(super) map_version: Option<i64>,
+    pub(super) release: bool,
+    pub(super) alerts: bool,
+    pub(super) alerts_inherited: bool,
+    pub(super) source_maps: bool,
+    pub(super) instance: InstanceFacts,
+}
+
+/// Read a project's facts.
+pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
+    let meta = host.meta();
+    let instance = host.instance_facts();
+    let dir = |kind: &str| {
+        std::fs::read_dir(
+            host.data_dir()
+                .join(kind)
+                .join(format!("project={project}")),
+        )
+        .is_ok_and(|mut d| d.next().is_some())
+    };
+    let roles = meta.role_counts(project).is_ok_and(|r| {
+        r.iter()
+            .any(|(role, n)| *n > 0 && role.as_deref().is_some_and(|s| !s.is_empty()))
+    });
+    let a = crate::commands::alerts::Settings::load(meta, project);
+    let own = !meta.alert_channels(project).unwrap_or_default().is_empty();
+    let served = !crate::commands::alert_channels::effective(meta, project).is_empty();
+    Facts {
+        events: dir("events"),
+        app_url: meta
+            .project_setting(project, "app_url")
+            .ok()
+            .flatten()
+            .filter(|u| !u.is_empty()),
+        roles,
+        map_version: meta.feature_map(project).ok().flatten().map(|(v, _)| v),
+        release: meta.deploys(project, 0).is_ok_and(|d| !d.is_empty()),
+        alerts: (a.email && instance.smtp) || served,
+        alerts_inherited: served && !own,
+        source_maps: dir("sourcemaps"),
+        instance,
+    }
+}
+
+/// The how of an agent step, while it is not done.
+fn how(key: &str, done: bool) -> Option<How> {
+    if done {
+        return None;
+    }
+    if key == "source_maps" {
+        return Some(How {
+            tool: "record_release",
+            section: "5d. Record each release from the deploy step",
+        });
+    }
+    PROJECT_STEPS
+        .iter()
+        .find(|(k, _, _)| *k == key)
+        .map(|&(_, h, _)| h)
+}
+
+/// The checklist of project `id` from its facts.
+pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
+    let step = |key, label, by, required, done: bool, detail: Option<String>| ProjectStep {
+        key,
+        label,
+        by,
+        required,
+        done,
+        detail,
+        how: if by == By::Agent {
+            how(key, done)
+        } else {
+            None
+        },
+    };
+    let steps = vec![
+        step(
+            "events",
+            "First event received",
+            By::Agent,
+            true,
+            f.events,
+            None,
+        ),
+        step(
+            "app_url",
+            "App address (your production site)",
+            By::Human,
+            true,
+            f.app_url.is_some(),
+            f.app_url.clone(),
+        ),
+        step(
+            "roles",
+            "Users identified, with their role",
+            By::Agent,
+            true,
+            f.roles,
+            None,
+        ),
+        step(
+            "map",
+            "Feature map pushed",
+            By::Agent,
+            true,
+            f.map_version.is_some(),
+            f.map_version.map(|v| format!("Version {v}")),
+        ),
+        step(
+            "release",
+            "Releases recorded",
+            By::Agent,
+            true,
+            f.release,
+            None,
+        ),
+        step(
+            "alerts",
+            "An alert channel (email, webhook or ntfy)",
+            By::Human,
+            true,
+            f.alerts,
+            f.alerts_inherited
+                .then(|| "Inherited from the instance".to_owned()),
+        ),
+        step(
+            "source_maps",
+            "Source maps uploaded",
+            By::Agent,
+            false,
+            f.source_maps,
+            None,
+        ),
+        step(
+            "s3",
+            "S3 copy configured",
+            By::Human,
+            false,
+            f.instance.s3,
+            None,
+        ),
+        step(
+            "smtp",
+            "SMTP for emails",
+            By::Human,
+            false,
+            f.instance.smtp,
+            None,
+        ),
+        step(
+            "ai",
+            "AI key for Ask",
+            By::Human,
+            false,
+            f.instance.ai,
+            None,
+        ),
+    ];
+    let req = steps.iter().filter(|s| s.required);
+    let total = req.clone().count();
+    let done = req.filter(|s| s.done).count();
+    ProjectSetup {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        steps,
+        done,
+        total,
+        watch_url: format!("/p/{id}/setup"),
+        map_score: None,
+    }
+}
+
+/// Add the feature map's health score to `s`, when a map is pushed: the
+/// map step's detail then reads "Version 3 · health 82/100". Measured on
+/// the project's events, so asked for one project at a time.
+pub async fn with_map_score<H: Host>(host: &H, s: &mut ProjectSetup) {
+    if !s.steps.iter().any(|st| st.key == "map" && st.done) {
+        return;
+    }
+    let Some((m, _)) = host.feature_map(&s.id).await else {
+        return;
+    };
+    let Ok(h) = crate::map_health(host.query(), &s.id, &m, &crate::Filters::default()).await else {
+        return;
+    };
+    s.map_score = Some(h.score);
+    if let Some(st) = s.steps.iter_mut().find(|st| st.key == "map") {
+        st.detail = Some(match st.detail.take() {
+            Some(d) => format!("{d} · health {}/100", h.score),
+            None => format!("Health {}/100", h.score),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The map and identified users are required agent steps (#799).
+    #[test]
+    fn the_map_and_identified_users_are_required_agent_steps() {
+        let mut f = Facts {
+            events: true,
+            ..Facts::default()
+        };
+        let s = checklist("a", "Shop", &f);
+        let of = |s: &ProjectSetup, key: &str| s.steps.iter().find(|st| st.key == key).cloned();
+        for key in ["map", "roles"] {
+            let st = of(&s, key);
+            assert!(st.is_some_and(|st| st.required && st.by == By::Agent && st.how.is_some()));
+        }
+        assert!(s.waiting_on_agent() && !s.complete());
+        f.map_version = Some(3);
+        f.roles = true;
+        f.release = true;
+        let s = checklist("a", "Shop", &f);
+        assert!(!s.waiting_on_agent());
+        assert!(of(&s, "map").is_some_and(
+            |m| m.how.is_none() && m.detail.as_deref().is_some_and(|d| d.contains('3'))
+        ));
+        // What is left is the human's.
+        assert!(
+            s.steps
+                .iter()
+                .filter(|st| st.required && !st.done)
+                .all(|st| st.by == By::Human)
+        );
+        assert!(s.done < s.total);
+    }
+}

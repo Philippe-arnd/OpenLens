@@ -16,6 +16,8 @@ use crate::web::html_page;
 
 mod environments_form;
 pub(crate) use environments_form::environments;
+mod setup_page;
+pub(crate) use setup_page::{app_url as setup_app_url, page as setup_page};
 
 fn oops(msg: &str) -> Response {
     html_page(
@@ -297,13 +299,7 @@ async fn page_at(
                 allow_preview,
                 status_page,
                 confirm: openlens_ui::Confirm::parse(nq.confirm.as_deref()),
-                setup: setup_steps(
-                    &state,
-                    &p.id,
-                    counts.events > 0,
-                    counts.releases > 0,
-                    detected.is_some(),
-                ),
+                setup: setup_steps(&state, &p.id),
                 alerts: {
                     openlens_ui::AlertsView {
                         down: a.down,
@@ -326,106 +322,37 @@ async fn page_at(
     )
 }
 
-/// The setup steps of a project (#403). Required: events arrive, the app
-/// address is known (set, or seen in pageviews), one alert channel. The
-/// rest is shown as optional: releases, source maps, S3, SMTP, the AI key.
-pub(crate) fn setup_steps(
-    state: &AppState,
-    project: &str,
-    events: bool,
-    releases: bool,
-    detected_url: bool,
-) -> Vec<openlens_ui::SetupStep> {
-    let base = format!("/p/{project}/settings");
-    let set = |k: &str| {
-        state
-            .meta
-            .project_setting(project, k)
-            .ok()
-            .flatten()
-            .is_some_and(|v| !v.is_empty())
-    };
-    let a = alerts::Settings::load(&state.meta, project);
-    let smtp = crate::digest::login_mail().is_some();
-    let has_events = events
-        || std::fs::read_dir(
-            state
-                .data_dir
-                .join("events")
-                .join(format!("project={project}")),
-        )
-        .is_ok_and(|mut d| d.next().is_some());
-    let maps = std::fs::read_dir(
-        state
-            .data_dir
-            .join("sourcemaps")
-            .join(format!("project={project}")),
-    )
-    .is_ok_and(|mut d| d.next().is_some());
-    let step = |label, done, required, href: String| openlens_ui::SetupStep {
-        label,
-        done,
-        required,
-        href,
-        detail: None,
-    };
-    // An instance channel serves every project that inherits it (#800).
-    let (alerting, inherited) = crate::alert_channels::setup_state(&state.meta, project);
-    let mut alert_step = step(
-        "An alert channel (email, webhook or ntfy)",
-        (a.email && smtp) || alerting,
-        true,
-        format!("{base}/alerts"),
-    );
-    alert_step.detail = inherited.then(|| "Inherited from the instance".to_owned());
-    vec![
-        step(
-            "First event received",
-            has_events,
-            true,
-            format!("{base}/install"),
-        ),
-        step(
-            "App address known (for uptime)",
-            set("app_url") || detected_url,
-            true,
-            base.clone(),
-        ),
-        alert_step,
-        step(
-            "Releases detected",
-            releases,
-            false,
-            format!("{base}/install"),
-        ),
-        step(
-            "Source maps uploaded",
-            maps,
-            false,
-            "/settings/tokens".into(),
-        ),
-        step(
-            "S3 copy configured",
-            crate::s3::configured(&state.meta, &state.data_dir).is_some(),
-            false,
-            "/settings/storage".into(),
-        ),
-        step("SMTP for emails", smtp, false, "/settings/storage".into()),
-        step(
-            "AI key for Ask",
-            crate::llm::config(state).is_some(),
-            false,
-            "/settings/ai".into(),
-        ),
-    ]
+/// The setup steps of a project (#403): its checklist in `setup.status`
+/// (#799), the single source shared with `verify` and `onboarding`.
+pub(crate) fn setup_steps(state: &AppState, project: &str) -> Vec<openlens_ui::SetupStep> {
+    match openlens_engine::commands::setup::project_setup(state, project) {
+        Ok(Some(s)) => openlens_ui::project_setup_steps(&s),
+        _ => Vec::new(),
+    }
 }
 
 /// Required setup steps (done, total) (#403; the status strip, #614).
 pub(crate) fn setup_count(state: &AppState, project: &str) -> (usize, usize) {
-    let steps = setup_steps(state, project, false, false, false);
-    let req: Vec<_> = steps.iter().filter(|s| s.required).collect();
-    let done = req.iter().filter(|s| s.done).count();
-    (done, req.len())
+    match openlens_engine::commands::setup::project_setup(state, project) {
+        Ok(Some(s)) => (s.done, s.total),
+        _ => (0, 0),
+    }
+}
+
+/// The app address's host is production (#799, point 7a): its rule and
+/// the re-labelling of its past events, in the background (the rewrite
+/// reads 30 days of files).
+fn classify_app_host(state: &AppState, headers: &HeaderMap, id: &str, origin: String) {
+    let (st, pid, h) = (state.clone(), id.to_owned(), headers.clone());
+    tokio::task::spawn_blocking(move || {
+        match crate::environments::classify_app_host(&st, &pid, &origin) {
+            Some(Ok(r)) => crate::environments::audit_relabel(&st, &h, &pid, &r),
+            Some(Err(err)) => {
+                tracing::warn!(project = %pid, %err, "environments: app address host not classified")
+            }
+            None => {}
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -475,20 +402,8 @@ pub(crate) async fn save(
     .await;
     match res {
         Ok(Ok(Some((id, address_set)))) => {
-            // The app address's host is production (#799, point 7a): its
-            // rule and the re-labelling of its past events, in the
-            // background (the rewrite reads 30 days of files).
             if address_set {
-                let (st, pid, h) = (state.clone(), id.clone(), headers.clone());
-                tokio::task::spawn_blocking(move || {
-                    match crate::environments::classify_app_host(&st, &pid, &origin) {
-                        Some(Ok(r)) => crate::environments::audit_relabel(&st, &h, &pid, &r),
-                        Some(Err(err)) => {
-                            tracing::warn!(project = %pid, %err, "environments: app address host not classified")
-                        }
-                        None => {}
-                    }
-                });
+                classify_app_host(&state, &headers, &id, origin);
             }
             crate::privacy::audit(
                 &state,

@@ -48,6 +48,8 @@ mod release_verdict;
 mod releases;
 mod routes_page;
 mod settings;
+mod setup_progress;
+pub use setup_progress::{SetupProgress, by_words, project_setup_steps, setup_progress_page};
 mod shell;
 mod table_names;
 mod tables;

@@ -41,9 +41,21 @@ pub(crate) struct EnvironmentForm {
     /// received" (#802), ticked by default; a form sends it only ticked.
     #[serde(default)]
     relabel: Option<String>,
+    /// `setup`: posted from *Setup progress* (#799), which it returns to.
+    #[serde(default)]
+    back: String,
 }
 
 impl EnvironmentForm {
+    /// The page to return to, with what was done.
+    fn done_url(&self, id: &str, done: &str) -> String {
+        if self.back == "setup" {
+            format!("/p/{id}/setup?done={done}")
+        } else {
+            format!("/p/{id}/settings/environments?done={done}")
+        }
+    }
+
     /// The change this form asks for, and what the audit log records.
     fn change(&self) -> Option<(crate::environments::RuleChange, String)> {
         use crate::environments::{MonitorChange, RuleChange};
@@ -165,14 +177,12 @@ pub(crate) async fn environments(
             match relabelled {
                 Some(Ok(r)) if r.events > 0 => {
                     crate::environments::audit_relabel(&state, &headers, &id, &r);
-                    Redirect::to(&format!("/p/{id}/settings/environments?done=relabelled"))
-                        .into_response()
+                    Redirect::to(&f.done_url(&id, "relabelled")).into_response()
                 }
                 Some(Err(msg)) => oops(&format!(
                     "The rule is saved, but its past events could not be re-classified: {msg}"
                 )),
-                _ => Redirect::to(&format!("/p/{id}/settings/environments?done=environments"))
-                    .into_response(),
+                _ => Redirect::to(&f.done_url(&id, "environments")).into_response(),
             }
         }
         Ok(Err((_, msg))) => oops(&msg),

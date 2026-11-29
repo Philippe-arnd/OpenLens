@@ -330,3 +330,62 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
     let size = api_setup(&h, &read).await.to_string().len();
     assert!(size < 8_000, "{size} bytes");
 }
+
+/// *Setup progress* (#799): the project's one checklist with who does
+/// each step, the app address form while it is empty, a refresh while
+/// the agent's steps are left; the settings card and `onboarding` lead
+/// there.
+#[tokio::test]
+async fn setup_progress_shows_the_checklist_and_takes_the_app_address() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/setup", Some(&owner), false).await).await;
+    assert!(page.contains("Feature map pushed") && page.contains("Your coding agent"));
+    assert!(
+        page.contains("http-equiv=\"refresh\""),
+        "the agent's steps are left"
+    );
+    assert!(page.contains("action=\"/p/default/setup/app-url\""));
+    let status = post_form(
+        &h,
+        "/p/default/setup/app-url",
+        &owner,
+        "app_url=https%3A%2F%2Fshop.example.com%2Fhome",
+    )
+    .await;
+    assert!(status.is_redirection(), "{status}");
+    assert_eq!(
+        h.state
+            .meta
+            .project_setting("default", "app_url")
+            .unwrap()
+            .as_deref(),
+        Some("https://shop.example.com")
+    );
+    let page = body_text(get(&h, "/p/default/setup?still=1", Some(&owner), false).await).await;
+    assert!(!page.contains("/setup/app-url") && page.contains("https://shop.example.com"));
+    assert!(!page.contains("http-equiv"), "still=1 stops the refresh");
+
+    let settings = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
+    assert!(settings.contains("href=\"/p/default/setup\""));
+    assert!(settings.contains("/p/default/setup#step-source_maps"));
+
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("read", None, "reader")
+        .unwrap();
+    let v = api_setup(&h, &token).await;
+    let watch = v["watch_url"].as_str().unwrap_or_default();
+    assert!(
+        watch.starts_with("http") && watch.ends_with("/p/default/setup"),
+        "{v}"
+    );
+    let steps = v["projects"][0]["steps"].as_array().unwrap();
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["key"] == "map" && s["by"] == "agent" && s["required"] == true),
+        "{v}"
+    );
+}

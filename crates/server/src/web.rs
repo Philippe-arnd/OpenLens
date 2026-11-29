@@ -115,6 +115,11 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/settings/{tab}",
             get(crate::settings::tab_page),
         )
+        .route("/p/{project}/setup", get(crate::settings::setup_page))
+        .route(
+            "/p/{project}/setup/app-url",
+            post(crate::settings::setup_app_url),
+        )
         .route(
             "/p/{project}/settings/alerts/test",
             post(crate::settings::alerts_test),
