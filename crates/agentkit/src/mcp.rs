@@ -56,12 +56,6 @@ impl<A: Api> OpenLensTools<A> {
             profile,
         }
     }
-
-    /// Resolve `path` (relative to the read root) and refuse anything outside it.
-    #[cfg(test)]
-    fn readable(&self, path: &str) -> Result<PathBuf, String> {
-        crate::mcp_files::readable(self.read_root.as_deref(), path)
-    }
 }
 
 /// Rows the `sql` tool returns when the agent gives no `limit`, and the
