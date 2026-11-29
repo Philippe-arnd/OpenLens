@@ -959,7 +959,7 @@ mod tests {
             board,
             layout("Heatmap", Some(&demo()), html! { p { "x" } }).into_string(),
             crate::message("Not found", "Nothing here.").into_string(),
-            crate::login(true, true, true, true).into_string(),
+            crate::login(true, true, true, false).into_string(),
         ];
         for html in pages {
             assert!(!html.contains("style="), "inline style");

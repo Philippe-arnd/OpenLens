@@ -88,6 +88,7 @@ pub fn me(
                                 input #pw-email type="email" name="email" autocomplete="username" required maxlength="200"
                                     value=[e.value("pw-email", None)] aria-invalid=[e.invalid("pw-email")] aria-describedby=[e.described_by("pw-email")]; }
                             (new_password(e, "Password"))
+                            (crate::password_toggle::toggle("pw-new pw-again"))
                         }
                         (crate::project_settings::form_foot("Create my account", html! { "You then sign in with your email and this password." }))
                     }
@@ -102,10 +103,12 @@ pub fn me(
                                         aria-invalid=[e.invalid("pw-current")] aria-describedby=[e.described_by("pw-current")]; }
                             }
                             (new_password(e, "New password"))
+                            (crate::password_toggle::toggle(if pw.has_password { "pw-current pw-new pw-again" } else { "pw-new pw-again" }))
                         }
                         (crate::project_settings::form_foot("Save the password", html! { "Saving it signs out your other sessions." }))
                     }
                 }
+                (crate::password_toggle::script())
                 (crate::totp::totp_card(&pw.totp))
             }
             @if tab == MeTab::Appearance { (appearance(look)) }

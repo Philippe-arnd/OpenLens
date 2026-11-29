@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Show or hide a password while typing it** (#827): the password sign-in, the first-start Welcome page and *My profile → Sign-in* get a "Show password" button. It is the dashboard's one small script besides the replay player (D-132), loaded only on those pages, which alone allow same-origin scripts; without JavaScript the button stays hidden and the forms work as before.
+
 ### Changed
 
 - **Every delete, revoke and rotate in the web UI goes through the same confirmation dialog** (#681): removing a goal, an objective, a scheduled job or an alert channel, deleting a timeline note or a replay comment, revoking an API token, a share link or an invitation, and rotating the capture key or the deploy hook URL each open the dialog (the page behind it inert) and ask for the action's name typed (`delete`, `remove`, `revoke`, `rotate`). The server refuses these form posts without it, so nothing is lost to a stray click; the tick box that guarded the two rotations is gone. The REST API, the CLI and MCP are unchanged.
