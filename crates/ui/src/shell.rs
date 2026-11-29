@@ -166,6 +166,7 @@ const PROFILE_TABS: Tabs = &[
     ("/me", "Profile", &["My profile"]),
     ("/me/sign-in", "Sign-in", &["Sign-in"]),
     ("/me/appearance", "Appearance", &["Appearance"]),
+    ("/me/tokens", "API tokens", &["Your API tokens"]),
 ];
 
 /// The scope a page outside projects belongs to: its name, where it
