@@ -449,6 +449,9 @@
   .board-waiting .waiting-bar span { display: block; width: 30%; height: 100%; background: var(--ink-2, currentColor); }
   @media (prefers-reduced-motion: reduce) { .board-waiting .spinner, .board-waiting .waiting-bar span { animation: none; } }
 
+  /* Environment pickers (#799): the free field only with "Other…" picked. No script. */
+  .env-pick:has(select option[value=""]:not(:checked)) .env-other { display: none; }
+
   /* AI settings (#406): presets need only the key; Custom shows every field. No script. */
   .ai-form .custom-only, .ai-form .url-field, .ai-form .key-help > span { display: none; }
   .ai-form:has(select[name="preset"] option[value="custom"]:checked) .custom-only,
