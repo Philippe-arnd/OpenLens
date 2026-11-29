@@ -1,5 +1,6 @@
 //! Sending on alert channels (#800, D-128): one message on one webhook or
-//! ntfy topic, in the formats alerts always had, and the delivery to
+//! ntfy topic, in the channel's format (built by the engine:
+//! `alert_channels::formats`), and the delivery to
 //! every channel that serves a project, each attempt in the channel's log.
 //!
 //! A 5xx or no answer (a timeout, a refused connection) is tried again
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use openlens_engine::commands::alert_channels::{
-    self as ch, Attempt, MAX_EXCERPT, Message, NTFY, RETRY_AFTER,
+    self as ch, Attempt, MAX_EXCERPT, Message, RETRY_AFTER,
 };
 use openlens_engine::commands::alerts::Delivery;
 use openlens_meta::AlertChannel;
@@ -34,30 +35,25 @@ fn excerpt(body: &str) -> Option<String> {
 }
 
 /// One message on one channel, once (blocking: run it on
-/// `spawn_blocking`).
+/// `spawn_blocking`), in the channel's format: the engine builds the
+/// request, this only sends it.
 fn send_blocking(c: &AlertChannel, msg: &Message) -> Attempt {
-    let agent = crate::icon::public_agent("OpenLens alerts", 10, false);
-    let sent = if c.kind == NTFY {
-        let url = if c.target.starts_with("https://") {
-            c.target.clone()
-        } else {
-            format!("https://ntfy.sh/{}", c.target)
-        };
-        let prio = if msg.resolved { "default" } else { "high" };
-        agent
-            .post(&url)
-            .header("Title", &msg.title)
-            .header("Priority", prio)
-            .send(msg.body.as_bytes())
-    } else {
-        let text = format!("{}\n{}", msg.title, msg.body);
-        let state = if msg.resolved { "resolved" } else { "open" };
-        agent.post(&c.target).send_json(serde_json::json!({
-            "text": text, "content": text,
-            "project": msg.project, "rule": msg.rule, "state": state,
-        }))
+    let out = match ch::formats::build(c, msg, chrono::Utc::now()) {
+        Ok(o) => o,
+        Err(e) => {
+            return Attempt {
+                error: Some(e),
+                local: true,
+                ..Attempt::default()
+            };
+        }
     };
-    match sent {
+    let agent = crate::icon::public_agent("OpenLens alerts", 10, false);
+    let mut req = agent.post(&out.url);
+    for (name, value) in &out.headers {
+        req = req.header(name.as_str(), value.as_str());
+    }
+    match req.send(&out.body[..]) {
         Ok(mut r) => {
             let status = r.status().as_u16();
             let body = r
@@ -66,16 +62,19 @@ fn send_blocking(c: &AlertChannel, msg: &Message) -> Attempt {
                 .limit(MAX_ANSWER)
                 .read_to_vec()
                 .unwrap_or_default();
+            let answer = ch::scrub_channel(&String::from_utf8_lossy(&body), c);
             Attempt {
                 status: Some(status),
                 error: (status >= 300).then(|| format!("HTTP {status}")),
-                excerpt: excerpt(&String::from_utf8_lossy(&body)),
+                excerpt: excerpt(&answer),
+                local: false,
             }
         }
         Err(e) => Attempt {
             status: None,
-            error: Some(ch::scrub(&e.to_string(), &c.target)),
+            error: Some(ch::scrub_channel(&e.to_string(), c)),
             excerpt: None,
+            local: false,
         },
     }
 }

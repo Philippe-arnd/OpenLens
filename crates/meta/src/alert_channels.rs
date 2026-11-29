@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS alert_channels (
   kind TEXT NOT NULL,
   target TEXT NOT NULL,
   label TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  config TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS alert_channels_project ON alert_channels (project);
 CREATE TABLE IF NOT EXISTS alert_deliveries (
@@ -66,6 +67,9 @@ pub struct AlertChannel {
     pub label: String,
     /// Added (Unix seconds).
     pub created_at: i64,
+    /// Its format, headers and key (#800 PR 2), as the engine stores them
+    /// (JSON). Holds secrets: it never leaves the server.
+    pub config: String,
 }
 
 /// One delivery attempt on a channel.
@@ -87,7 +91,7 @@ pub struct AlertDelivery {
     pub excerpt: Option<String>,
 }
 
-const COLS: &str = "id, project, kind, target, label, created_at";
+const COLS: &str = "id, project, kind, target, label, created_at, config";
 
 fn channel_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AlertChannel> {
     Ok(AlertChannel {
@@ -97,6 +101,7 @@ fn channel_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AlertChannel> {
         target: r.get(3)?,
         label: r.get(4)?,
         created_at: r.get(5)?,
+        config: r.get(6)?,
     })
 }
 
@@ -104,6 +109,13 @@ fn channel_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AlertChannel> {
 /// in *replace* mode, and drop them from the settings (idempotent: a
 /// settings value without them is left alone).
 pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    // #800 PR 2: a channel's format, headers and key.
+    let has_config: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('alert_channels') WHERE name = 'config'")?
+        .exists([])?;
+    if !has_config {
+        c.execute_batch("ALTER TABLE alert_channels ADD COLUMN config TEXT NOT NULL DEFAULT '{}'")?;
+    }
     let rows: Vec<(String, Option<String>, Option<String>)> = c
         .prepare(
             "SELECT key, json_extract(value, '$.webhook'), json_extract(value, '$.ntfy') \
@@ -194,15 +206,17 @@ impl Meta {
     }
 
     /// Add a channel to a scope (already checked): refused once the scope
-    /// has [`MAX_CHANNELS`] (`Invalid`). Its id.
-    pub fn add_alert_channel(
-        &self,
-        project: &str,
-        kind: &str,
-        target: &str,
-        label: &str,
-        now: i64,
-    ) -> Result<i64> {
+    /// has [`MAX_CHANNELS`] (`Invalid`). Its id. `c.id` is ignored.
+    pub fn add_alert_channel(&self, ch: &AlertChannel) -> Result<i64> {
+        let AlertChannel {
+            project,
+            kind,
+            target,
+            label,
+            created_at: now,
+            config,
+            ..
+        } = ch;
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             let n: i64 = tx.query_row(
@@ -216,9 +230,9 @@ impl Meta {
                 ));
             }
             tx.execute(
-                "INSERT INTO alert_channels (project, kind, target, label, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![project, kind, target, label, now],
+                "INSERT INTO alert_channels (project, kind, target, label, created_at, config) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![project, kind, target, label, now, config],
             )?;
             let id = tx.last_insert_rowid();
             tx.commit()?;
@@ -226,25 +240,15 @@ impl Meta {
         })
     }
 
-    /// Change a channel's label, and its target when one is given (with
-    /// its kind). Whether it exists.
-    pub fn update_alert_channel(
-        &self,
-        id: i64,
-        label: &str,
-        target: Option<(&str, &str)>,
-    ) -> Result<bool> {
+    /// Change a channel's label, kind, target and config (the engine
+    /// merged them with the stored ones). Whether it exists.
+    pub fn update_alert_channel(&self, ch: &AlertChannel) -> Result<bool> {
         self.with(|c| {
-            let n = match target {
-                Some((kind, t)) => c.execute(
-                    "UPDATE alert_channels SET label = ?2, kind = ?3, target = ?4 WHERE id = ?1",
-                    params![id, label, kind, t],
-                )?,
-                None => c.execute(
-                    "UPDATE alert_channels SET label = ?2 WHERE id = ?1",
-                    params![id, label],
-                )?,
-            };
+            let n = c.execute(
+                "UPDATE alert_channels SET label = ?2, kind = ?3, target = ?4, config = ?5 \
+                 WHERE id = ?1",
+                params![ch.id, ch.label, ch.kind, ch.target, ch.config],
+            )?;
             Ok(n > 0)
         })
     }

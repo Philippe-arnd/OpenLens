@@ -91,6 +91,10 @@ const CHANNEL_OPS: &[&str] = &[
     "inherit",
 ];
 
+/// The fields of a channel that hold a secret (the engine's
+/// `alert_channels::SECRET_FIELDS`): never sent by an agent.
+const CHANNEL_SECRETS: &[&str] = &["headers", "key"];
+
 /// The tools of this module.
 pub(crate) fn specs() -> Vec<ToolSpec> {
     let proj = || crate::mcp_schema::with(json!({}));
@@ -178,7 +182,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "alerts",
             effect: Effect::ReadOnly,
-            description: "Uptime and alerting: the status, availability over a day and a week (planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, the alert settings (what raises an alert, quiet hours, the probe's path, email) and the alert channels: the project's own webhooks and ntfy topics and the instance's it inherits (`inherited`, `active`), each with its id, kind, masked target, label and delivery log. With instance true: only the instance's channels and every project's own.",
+            description: "Uptime and alerting: the status, availability over a day and a week (planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, the alert settings (what raises an alert, quiet hours, the probe's path, email) and the alert channels: the project's own webhooks and ntfy topics and the instance's it inherits (`inherited`, `active`), each with its id, kind, masked target, label, format (and whether it was detected), Telegram chat id, header names, whether a key is set (never its value) and delivery log. With instance true: only the instance's channels and every project's own.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "instance":{"description":"List the instance's alert channels and every project's own, instead of one project's alerting (default: false)","type":"boolean","default":false}
             }))}),
@@ -246,7 +250,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "alert_set",
             effect: Effect::Destructive,
-            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in the project's zone, or null), health_path, email. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Targets are stored and never shown again, only masked. With test true, then sends a test message on every channel and says which failed.",
+            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in the project's zone, or null), health_path, email. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Each channel sends in its format (Slack, Discord, Teams, Google Chat, Mattermost, Telegram, ntfy, generic signed JSON, PagerDuty, Opsgenie), detected from its address. Targets, keys and header values are stored and never shown again, only masked; an agent never sets a key or headers. With test true, then sends a test message on every channel and says which failed.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "down":{"description":"Alert when the app's address stops answering (checked every minute)","type":"boolean"},
                 "down_wait":{"description":"Minutes the app stays down before the alert goes out","type":"integer","minimum":0},
@@ -260,8 +264,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "health_path":{"description":"The path the uptime probe requests, such as /health","type":"string"},
                 "email":{"description":"Send alerts by email","type":"boolean"},
                 "instance":{"description":"Change the instance's alert channels instead of the project's (default: false)","type":"boolean","default":false},
-                "add_channel":{"description":"Add an alert channel: target (an https:// webhook URL, an ntfy topic or topic URL), kind (webhook or ntfy, detected when absent), label","type":"object","properties":{"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"label":{"type":"string"}},"required":["target"]},
-                "update_channel":{"description":"Change an alert channel: id (from `alerts`), label, target (and kind)","type":"object","properties":{"id":{"type":"integer"},"label":{"type":"string"},"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]}},"required":["id"]},
+                "add_channel":{"description":"Add an alert channel: target (an https:// webhook URL, an ntfy topic or topic URL), kind (webhook or ntfy, detected when absent), label, format (detected from the address when absent), chat_id (Telegram). Keys and headers are secrets a person sets in the dashboard: formats that need one (Telegram, PagerDuty, Opsgenie) are added by a person","type":"object","properties":{"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"label":{"type":"string"},"format":{"type":"string","enum":["slack","discord","teams","google_chat","mattermost","telegram","ntfy","generic","pagerduty","opsgenie"],"description":"The format; detected from the target when absent (in update_channel, \"\" goes back to detection)"},"chat_id":{"type":"string","description":"Telegram chat id"}},"required":["target"]},
+                "update_channel":{"description":"Change an alert channel: id (from `alerts`), label, target (and kind), format, chat_id. Its key and headers stay as a person set them","type":"object","properties":{"id":{"type":"integer"},"label":{"type":"string"},"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"format":{"type":"string","enum":["slack","discord","teams","google_chat","mattermost","telegram","ntfy","generic","pagerduty","opsgenie"],"description":"The format; detected from the target when absent (in update_channel, \"\" goes back to detection)"},"chat_id":{"type":"string","description":"Telegram chat id"}},"required":["id"]},
                 "remove_channel":{"description":"The id of an alert channel to remove, with its log","type":"integer"},
                 "test_channel":{"description":"The id of an alert channel to send one test message to","type":"integer"},
                 "inherit":{"description":"The project's alerts also go to the instance's channels (true, the default) or only to its own (false)","type":"boolean"},
@@ -402,6 +406,17 @@ fn channel_changes(c: &dyn Api, args: &Value, instance: bool) -> Result<Value, S
             })
             .transpose()
     };
+    // Header values and keys are secrets: only a person sets them (#800,
+    // D-128), in the dashboard or with the API, never an agent.
+    for op in ["add_channel", "update_channel"] {
+        if let Some(v) = given(op)
+            && let Some(f) = CHANNEL_SECRETS.iter().find(|f| v.get(**f).is_some())
+        {
+            return Err(format!(
+                "{op}.{f} is a secret: a person sets it in Settings → Alerts or the project's Alerts tab, not an agent. Add the channel without it and tell your user."
+            ));
+        }
+    }
     let mut out = serde_json::Map::new();
     if let Some(a) = given("add_channel") {
         out.insert("added".into(), send(c, "POST", &base, Some(a.clone()))?);
