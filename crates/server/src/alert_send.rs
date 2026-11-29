@@ -119,10 +119,11 @@ fn retry(state: &AppState, c: &AlertChannel, msg: &Message) -> bool {
 }
 
 /// The message on every channel that serves its project (its own and the
-/// inherited ones), each attempt recorded in the channel's log.
+/// inherited ones) and whose routing takes it (#800), each attempt
+/// recorded in the channel's log.
 pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<Delivery> {
     let mut out = Vec::new();
-    for c in ch::effective(&state.meta, &msg.project) {
+    for c in ch::routing::routed(&state.meta, msg) {
         let got = send(c.clone(), msg.clone()).await;
         ch::record(&state.meta, c.id, msg, 1, &got);
         let retrying = got.transient() && retry(state, &c, msg);

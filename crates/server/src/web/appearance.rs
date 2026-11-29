@@ -161,7 +161,7 @@ pub(crate) async fn appearance_page(
                 enabled: crate::password::enabled(),
                 owner,
                 has_password: false,
-                error: false,
+                errors: openlens_ui::FormErrors::new(),
                 totp: openlens_ui::TotpCard::Hidden,
             },
             &openlens_ui::MeLook {

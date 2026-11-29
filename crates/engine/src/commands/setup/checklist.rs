@@ -89,6 +89,9 @@ pub(super) struct Facts {
     pub(super) release: bool,
     pub(super) alerts: bool,
     pub(super) alerts_inherited: bool,
+    /// Alert channels serving the project that failed their last 5
+    /// messages (#800): their label or masked target.
+    pub(super) alerts_failing: Vec<String>,
     pub(super) source_maps: bool,
     pub(super) instance: InstanceFacts,
 }
@@ -124,6 +127,7 @@ pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
         release: meta.deploys(project, 0).is_ok_and(|d| !d.is_empty()),
         alerts: (a.email && instance.smtp) || served,
         alerts_inherited: served && !own,
+        alerts_failing: crate::commands::alert_channels::routing::failing(meta, project),
         source_maps: dir("sourcemaps"),
         instance,
     }
@@ -144,6 +148,23 @@ fn how(key: &str, done: bool) -> Option<How> {
         .iter()
         .find(|(k, _, _)| *k == key)
         .map(|&(_, h, _)| h)
+}
+
+/// The alert step's detail: inherited from the instance, and the channels
+/// that failed their last messages (#800), which the person should fix.
+fn alerts_detail(f: &Facts) -> Option<String> {
+    let mut parts = Vec::new();
+    if f.alerts_inherited {
+        parts.push("Inherited from the instance".to_owned());
+    }
+    if !f.alerts_failing.is_empty() {
+        parts.push(format!(
+            "Failing: {} ({} messages in a row not delivered; see its delivery log)",
+            f.alerts_failing.join(", "),
+            crate::commands::alert_channels::FLAG_AFTER
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// The checklist of project `id` from its facts.
@@ -208,8 +229,7 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             By::Human,
             true,
             f.alerts,
-            f.alerts_inherited
-                .then(|| "Inherited from the instance".to_owned()),
+            alerts_detail(f),
         ),
         step(
             "source_maps",

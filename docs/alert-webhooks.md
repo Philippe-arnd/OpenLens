@@ -19,7 +19,7 @@ An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for th
 
 Long texts are cut to each service's published limits.
 
-**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, `warning` otherwise (Opsgenie: P1, P5, P3). A channel's **test** opens a test incident (`openlens.<project>.test`, severity `info`): close it by hand.
+**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a regression the board found, a slower job, planned maintenance and an announcement, `warning` otherwise (Opsgenie: P1, P5, P3); a channel's routing reads the same scale. A channel's **test** opens a test incident (`openlens.<project>.test`, severity `info`): close it by hand.
 
 ## Headers
 

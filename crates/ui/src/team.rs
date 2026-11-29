@@ -453,13 +453,18 @@ fn member_tone(status: &str) -> &'static str {
 
 /// The team (#216, #551): the invite form card, then the people as a
 /// table with role and status tags, its search in the table's head.
+/// `e`: a failed invite's errors (#683), on the fields `invite-email`,
+/// `invite-name`, `invite-role` and `invite-projects`.
 pub fn users(
     rows: &[UserRow<'_>],
     projects: &[String],
     new_link: Option<(&str, &str)>,
     q: &str,
     notice: Option<&str>,
+    e: &FormErrors,
 ) -> Markup {
+    // A failed invite keeps the role picked (#683).
+    let admin_role = e.value("invite-role", None) == Some("admin");
     layout(
         "Team",
         None,
@@ -476,20 +481,28 @@ pub fn users(
                     pre.snippet { code { (link) } }
                 }
             }
+            (e.summary())
             form.card.wide.form-card method="post" action="/users" aria-labelledby="invite-h" {
                 div.section-head { h2 #invite-h { (icon("users")) "Invite someone" } }
                 div.form-grid {
-                    label.field { "Email" input type="email" name="email" required; }
-                    label.field { "Name" input type="text" name="name" maxlength="80"; }
-                    fieldset.field {
+                    label.field { "Email" (e.message("invite-email"))
+                        input #invite-email type="email" name="email" required value=[e.value("invite-email", None)]
+                            aria-invalid=[e.invalid("invite-email")] aria-describedby=[e.described_by("invite-email")]; }
+                    label.field { "Name" (e.message("invite-name"))
+                        input #invite-name type="text" name="name" maxlength="80" value=[e.value("invite-name", None)]
+                            aria-invalid=[e.invalid("invite-name")] aria-describedby=[e.described_by("invite-name")]; }
+                    fieldset.field aria-describedby=[e.described_by("invite-role")] {
                         legend { "Role" }
+                        (e.message("invite-role"))
                         div.seg {
-                            label { input type="radio" name="role" value="viewer" checked; "viewer" }
-                            label { input type="radio" name="role" value="admin"; "admin" }
+                            label { input #invite-role type="radio" name="role" value="viewer" checked[!admin_role] aria-invalid=[e.invalid("invite-role")]; "viewer" }
+                            label { input type="radio" name="role" value="admin" checked[admin_role]; "admin" }
                         }
                     }
                     label.field { "Projects"
-                        input type="text" name="projects" placeholder="all" list="project-ids";
+                        (e.message("invite-projects"))
+                        input #invite-projects type="text" name="projects" placeholder="all" list="project-ids" value=[e.value("invite-projects", None)]
+                            aria-invalid=[e.invalid("invite-projects")] aria-describedby=[e.described_by("invite-projects")];
                         small { "Comma-separated ids (" (projects.join(", ")) "), or empty for all." }
                     }
                 }

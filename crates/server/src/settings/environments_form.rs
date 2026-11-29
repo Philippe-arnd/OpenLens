@@ -2,12 +2,12 @@
 //! form of the *Environments* tab and its handler, moved out of
 //! `settings.rs` as is.
 
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use super::{form_days, load, oops};
+use super::{Notice, form_days, load, oops, page_at};
 use crate::AppState;
 
 /// The form of `POST /p/{id}/settings/environments`: `action` is `rule`
@@ -142,6 +142,7 @@ fn pick(chosen: &str, other: &str) -> String {
 /// API's `PATCH /api/projects/{id}` runs them.
 pub(crate) async fn environments(
     _: crate::access::ProjectWrite,
+    viewer: crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -180,6 +181,26 @@ pub(crate) async fn environments(
             Err((_, msg)) => oops(&msg),
         };
     }
+    // The host rule form (#683): its errors come back on the tab, on their
+    // fields, with what was typed. The engine's own checks say which field.
+    let rule_form = matches!(f.action.as_str(), "" | "rule") && f.remove.is_none();
+    // The environment as picked: the list's value, or *Other…*'s field.
+    let env = pick(&f.env, &f.env_other);
+    let typed = openlens_ui::FormErrors::new()
+        .keep("rule-host", &f.host)
+        .keep("rule-env", &env);
+    if rule_form {
+        let mut errors = typed.clone();
+        if let Err(m) = openlens_engine::environments::check_pattern(&f.host) {
+            errors = errors.with_field("rule-host", m);
+        }
+        if let Err(m) = openlens_engine::environments::check_target(&env) {
+            errors = errors.with_field("rule-env", m);
+        }
+        if !errors.is_empty() {
+            return environments_failed(viewer, state, headers, id, errors).await;
+        }
+    }
     let Some((change, detail)) = f.change() else {
         return oops("Unknown action.");
     };
@@ -202,7 +223,30 @@ pub(crate) async fn environments(
                 _ => Redirect::to(&f.done_url(&id, "environments")).into_response(),
             }
         }
+        Ok(Err((_, msg))) if rule_form => {
+            environments_failed(viewer, state, headers, id, typed.with_form(&msg)).await
+        }
         Ok(Err((_, msg))) => oops(&msg),
         Err(_) => oops("The rules could not be saved."),
     }
+}
+
+/// The *Environments* tab again after a failed form (#683).
+async fn environments_failed(
+    viewer: crate::access::Signed,
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    errors: openlens_ui::FormErrors,
+) -> Response {
+    page_at(
+        viewer,
+        State(state),
+        headers,
+        id,
+        Query(Notice::default()),
+        openlens_ui::SettingsTab::Environments,
+        errors,
+    )
+    .await
 }

@@ -34,12 +34,14 @@ pub(crate) fn auth_page(title: &str, body: Markup) -> Markup {
 }
 
 /// The admin-token form, the primary action or the way back in (#428).
-fn token_form(primary: bool, focus: bool) -> Markup {
+fn token_form(primary: bool, focus: bool, errors: &FormErrors) -> Markup {
     html! {
         form.auth-form method="post" action="/login" {
             label.field for="token" {
                 "Admin token"
-                input.mono #token name="token" type="password" autocomplete="off" spellcheck="false" required autofocus[focus];
+                (errors.message("token"))
+                input.mono #token name="token" type="password" autocomplete="off" spellcheck="false" required autofocus[focus]
+                    aria-invalid=[errors.invalid("token")] aria-describedby=[errors.described_by("token")];
             }
             button.btn.primary[primary] type="submit" { "Open my board" }
         }
@@ -49,17 +51,25 @@ fn token_form(primary: bool, focus: bool) -> Markup {
 /// Sign-in page (#591): the admin token first, and the agent's login link
 /// as the other way in.
 pub fn login(failed: bool, sso: bool, email: bool, password: bool) -> Markup {
+    // A failed try (#683): the summary takes the focus. With password
+    // sign-in on, it does not say which field (nor which form) was wrong.
+    let token_error = FormErrors::field("token", "That token didn't work. Try again?");
+    let token = if failed && !password {
+        token_error
+    } else {
+        FormErrors::new()
+    };
     auth_page(
         "Sign in",
         html! {
             h1 #auth-h { "Sign in" }
             @if password {
                 p { "Sign in with your email and password." }
-                @if failed { p.alert role="alert" { "That didn't work. Check and try again; after a few failed tries, wait 15 minutes." } }
+                @if failed { (FormErrors::form("That didn't work. Check and try again; after a few failed tries, wait 15 minutes.").summary()) }
                 form.auth-form method="post" action="/login/password" {
                     label.field for="pw-email" {
                         "Email"
-                        input #pw-email name="email" type="email" autocomplete="username" required autofocus;
+                        input #pw-email name="email" type="email" autocomplete="username" required autofocus[!failed];
                     }
                     label.field for="pw" {
                         "Password"
@@ -70,12 +80,12 @@ pub fn login(failed: bool, sso: bool, email: bool, password: bool) -> Markup {
                 // The way back in, always (#428): a lost password, a locked account.
                 details.token-login {
                     summary { "Use the admin token" }
-                    (token_form(false, false))
+                    (token_form(false, false, &FormErrors::new()))
                 }
             } @else {
                 p { "Paste the admin token, or open the login link your agent sent you." }
-                @if failed { p.alert role="alert" { "That token didn't work. Try again?" } }
-                (token_form(true, true))
+                (token.summary())
+                (token_form(true, !failed, &token))
                 div.or { "or" }
                 p.hint { "Ask your agent for a link: " code { "openlens-cli login-link --email you@…" } }
             }
@@ -117,27 +127,36 @@ pub fn login_continue(action: &str) -> Markup {
 /// admin account (named in the team list, and the one SSO signs in to).
 /// With password sign-in on, the account gets its password here, so the
 /// owner can come back without the token (#775).
-pub fn welcome(sso: bool, password: bool, error: Option<&str>) -> Markup {
+///
+/// `errors`: the failed submit's errors, keyed by the field ids `email`,
+/// `password` and `again` (#683).
+pub fn welcome(sso: bool, password: bool, errors: &FormErrors) -> Markup {
     auth_page(
         "Welcome",
         html! {
             h1 #auth-h { "Welcome to OpenLens" }
             p { "You are in with the admin token. Create your own admin account, so the team list knows who you are and you can invite others. Your coding agent's token is made with it: the next page gives you the one block to paste into the agent." }
-            @if let Some(e) = error { p.alert role="alert" { (e) } }
+            (errors.summary())
             form.auth-form method="post" action="/welcome" {
                 label.field for="email" {
                     "Your email"
-                    input #email name="email" type="email" autocomplete="username" required autofocus maxlength="200";
+                    (errors.message("email"))
+                    input #email name="email" type="email" autocomplete="username" required autofocus[errors.is_empty()] maxlength="200"
+                        value=[errors.value("email", None)] aria-invalid=[errors.invalid("email")] aria-describedby=[errors.described_by("email")];
                 }
                 @if password {
                     label.field for="password" {
                         "Password"
-                        input #password name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200";
+                        (errors.message("password"))
+                        input #password name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200"
+                            aria-invalid=[errors.invalid("password")] aria-describedby=[errors.described_by("password")];
                         small { "At least 12 characters; a few words work well." }
                     }
                     label.field for="again" {
                         "Again"
-                        input #again name="again" type="password" autocomplete="new-password" required minlength="12" maxlength="200";
+                        (errors.message("again"))
+                        input #again name="again" type="password" autocomplete="new-password" required minlength="12" maxlength="200"
+                            aria-invalid=[errors.invalid("again")] aria-describedby=[errors.described_by("again")];
                     }
                 }
                 button.btn.primary type="submit" { "Create my admin account" }
@@ -218,8 +237,8 @@ mod tests {
             &all,
             &token,
             &login_continue("/l/abc").into_string(),
-            &welcome(false, true, Some("nope")).into_string(),
-            &welcome(true, false, None).into_string(),
+            &welcome(false, true, &FormErrors::form("nope")).into_string(),
+            &welcome(true, false, &FormErrors::new()).into_string(),
             &crate::login_code("ch", true).into_string(),
         ] {
             plain_entry_page(html);
@@ -244,13 +263,38 @@ mod tests {
     /// sign-in is on, and asks for the email only on SSO installs (#775).
     #[test]
     fn welcome_asks_for_a_password_unless_password_sign_in_is_off() {
-        let with = welcome(false, true, None).into_string();
+        let with = welcome(false, true, &FormErrors::new()).into_string();
         assert!(tag_of(&with, "password").contains("type=\"password\""));
         assert!(tag_of(&with, "again").contains("autocomplete=\"new-password\""));
         assert!(with.contains("Skip for now"));
-        let sso = welcome(true, false, None).into_string();
+        let sso = welcome(true, false, &FormErrors::new()).into_string();
         assert!(!sso.contains("name=\"password\"") && !sso.contains("name=\"again\""));
         assert!(sso.contains("id=\"email\"") && sso.contains("company account"));
+    }
+
+    /// A failed welcome form (#683): the summary takes the focus and links
+    /// the field, the field points at its own message, the email typed
+    /// comes back, the password never does.
+    #[test]
+    fn a_failed_welcome_ties_the_error_to_its_field() {
+        let errors =
+            FormErrors::field("again", "The two passwords differ.").keep("email", "ada-at-example");
+        let html = welcome(false, true, &errors).into_string();
+        assert_eq!(html.matches("autofocus").count(), 1, "one focus target");
+        assert!(tag_of(&html, "error-summary-h").starts_with("<h2"));
+        let summary = &html[html.find("error-summary").unwrap()..];
+        assert!(summary.contains("href=\"#again\""));
+        let again = tag_of(&html, "again");
+        assert!(again.contains("aria-invalid=\"true\""));
+        assert!(again.contains("aria-describedby=\"again-error\""));
+        assert!(html.contains("id=\"again-error\""));
+        assert!(!tag_of(&html, "password").contains("aria-invalid"));
+        assert!(tag_of(&html, "email").contains("value=\"ada-at-example\""));
+        assert!(!tag_of(&html, "again").contains("value="));
+        // A first visit focuses the email field and shows no summary.
+        let fresh = welcome(false, true, &FormErrors::new()).into_string();
+        assert!(!fresh.contains("error-summary"));
+        assert!(tag_of(&fresh, "email").contains("autofocus"));
     }
 
     #[test]
@@ -260,7 +304,7 @@ mod tests {
             login(false, false, false, false).into_string(),
             login(true, true, true, true).into_string(),
             login_continue("/l/abc").into_string(),
-            welcome(false, true, None).into_string(),
+            welcome(false, true, &FormErrors::new()).into_string(),
             crate::login_code("ch", true).into_string(),
             shared,
         ] {

@@ -482,14 +482,28 @@ pub(crate) fn tabs(aria_label: &str, items: &[(String, &str, bool)]) -> Markup {
 /// never changes it silently. Each option reads as the place (`Paris`
 /// under *Europe*), so typing its first letters finds it.
 pub(crate) fn zone_select(name: &str, current: &str, empty: Option<&str>) -> Markup {
+    zone_field(name, "", current, empty, &crate::FormErrors::new())
+}
+
+/// [`zone_select`] with an element id, tied to its error after a failed
+/// form (#683): the message, `aria-invalid`, `aria-describedby`.
+pub(crate) fn zone_field(
+    name: &str,
+    id: &str,
+    current: &str,
+    empty: Option<&str>,
+    er: &crate::FormErrors,
+) -> Markup {
     let zones = || chrono_tz::TZ_VARIANTS.iter().map(|z| z.name());
     let region = |z: &'static str| z.split_once('/').map(|(r, _)| r);
     let mut regions: Vec<&str> = zones().filter_map(region).collect();
     regions.sort_unstable();
     regions.dedup();
     let known = zones().any(|z| z == current);
+    let id = (!id.is_empty()).then_some(id);
     html! {
-        select name=(name) {
+        @if let Some(id) = id { (er.message(id)) }
+        select id=[id] name=(name) aria-invalid=[id.and_then(|i| er.invalid(i))] aria-describedby=[id.and_then(|i| er.described_by(i))] {
             @if let Some(e) = empty { option value="" selected[current.is_empty()] { (e) } }
             @if !current.is_empty() && !known { option value=(current) selected { (current) } }
             option value="UTC" selected[current == "UTC"] { "UTC" }

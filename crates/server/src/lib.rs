@@ -6,6 +6,7 @@
 mod access;
 mod accounts;
 mod alert_channels;
+mod alert_routing;
 mod alert_send;
 mod alerts;
 mod allowlist;

@@ -31,10 +31,12 @@ use super::{Access, Caller, Command, Error, Host};
 pub mod config;
 pub mod formats;
 pub mod incidents;
+pub mod routing;
 
 pub use config::{
     Change, Config, FORMATS, Header, SECRET_FIELDS, Shown, detect_format, parse_headers,
 };
+pub use routing::{FLAG_AFTER, Pass, RULE_GROUPS, Routing, Severity};
 
 /// A webhook channel (the JSON body of Slack, Discord, Mattermost…).
 pub const WEBHOOK: &str = "webhook";
@@ -53,7 +55,7 @@ const MAX_LABEL: usize = 80;
 pub const MAX_EXCERPT: usize = 160;
 
 /// One message on one channel, as the host sends it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Message {
     /// The project it is about; empty for an instance test.
     pub project: String,
@@ -65,6 +67,9 @@ pub struct Message {
     pub rule: String,
     /// The incident ended.
     pub resolved: bool,
+    /// Which way it goes through quiet hours (#800 PR 3): which channels
+    /// take it ([`routing`]).
+    pub pass: Pass,
 }
 
 /// What one delivery attempt got back.
@@ -259,13 +264,18 @@ pub struct ChannelView {
     pub created_at: i64,
     /// The last attempts, newest first (at most 20).
     pub log: Vec<AlertDelivery>,
+    /// Messages it failed in a row, from its log; [`FLAG_AFTER`] or more
+    /// flags it on the setup card and the board.
+    pub failed_in_a_row: usize,
 }
 
 fn view(meta: &Meta, c: AlertChannel, inherited: bool, active: bool) -> ChannelView {
     let delivery = config::shown(&c.kind, &c.target, &Config::parse(&c.config));
+    let log = meta.alert_deliveries(c.id).unwrap_or_default();
     ChannelView {
         delivery,
-        log: meta.alert_deliveries(c.id).unwrap_or_default(),
+        failed_in_a_row: routing::failed_in_a_row(&log),
+        log,
         target: mask(&c.target),
         project: (!c.project.is_empty()).then_some(c.project),
         id: c.id,
@@ -335,7 +345,12 @@ impl Command for List {
                 meta.alert_channels("")
                     .unwrap_or_default()
                     .into_iter()
-                    .map(|c| view(meta, c, true, inherit)),
+                    .map(|c| {
+                        // An instance channel limited to other projects
+                        // does not serve this one.
+                        let serves = inherit && routing::of(&c).serves(&p);
+                        view(meta, c, true, serves)
+                    }),
             );
             return Ok(Listing {
                 inherit: Some(inherit),
@@ -385,6 +400,9 @@ pub struct AddInput {
     /// PagerDuty routing key, an Opsgenie API key.
     #[serde(default)]
     pub key: Option<String>,
+    /// Which messages it takes (#800 PR 3); absent: all, as before.
+    #[serde(default)]
+    pub routing: Option<Routing>,
 }
 
 /// The kind of a target: the one given, else the format's, else detected.
@@ -414,6 +432,7 @@ pub fn check_add(input: &AddInput) -> Result<(String, Config), Error> {
         chat_id: input.chat_id.clone(),
         headers: input.headers.clone(),
         key: input.key.clone(),
+        routing: None,
     };
     // A key the format does not take is refused (`validate_config`):
     // the person meant another format.
@@ -441,6 +460,12 @@ impl Command for Add {
         let (kind, cfg) = check_add(&input)?;
         let target = input.target.trim();
         let label = input.label.trim();
+        // The routing names projects, so it is checked against the store
+        // here rather than in `check_add`.
+        let mut cfg = cfg;
+        if let Some(r) = checked_routing(host, &scope, input.routing).await? {
+            cfg.routing = r;
+        }
         let meta = host.meta();
         let new = AlertChannel {
             id: 0,
@@ -462,6 +487,27 @@ impl Command for Add {
             .ok_or_else(|| Error::Storage("the channel was not stored".into()))?;
         Ok(view(meta, c, false, true))
     }
+}
+
+/// A routing given to an add or an update, checked for the channel's
+/// scope (`""`: the instance's), with each project read as its id.
+async fn checked_routing<H: Host>(
+    host: &H,
+    scope: &str,
+    routing: Option<Routing>,
+) -> Result<Option<Routing>, Error> {
+    let Some(r) = routing.map(Routing::normalized) else {
+        return Ok(None);
+    };
+    r.validate(scope.is_empty()).map_err(Error::Invalid)?;
+    let mut ids = Vec::with_capacity(r.projects.len());
+    for p in &r.projects {
+        match host.project(p).await {
+            Some(found) => ids.push(found.id),
+            None => return Err(Error::Invalid(format!("routing: no project {p}"))),
+        }
+    }
+    Ok(Some(Routing { projects: ids, ..r }.normalized()))
 }
 
 /// The channel `id` when the scope may change it: its own, or any for
@@ -504,6 +550,10 @@ pub struct UpdateInput {
     /// A new key; `""` removes it; absent keeps it.
     #[serde(default)]
     pub key: Option<String>,
+    /// A new routing, replacing the stored one (fields left out take
+    /// their default); absent keeps it.
+    #[serde(default)]
+    pub routing: Option<Routing>,
 }
 
 /// `alert_channels.update`: change a channel's label, or its target.
@@ -547,6 +597,7 @@ impl Command for Update {
             chat_id: input.chat_id,
             headers: input.headers,
             key: input.key,
+            routing: checked_routing(host, &scope, input.routing).await?,
         };
         let cfg = config::merge(&kind, &target, &Config::parse(&c.config), change);
         config::validate_config(&kind, &target, &cfg).map_err(Error::Invalid)?;
@@ -644,6 +695,7 @@ impl Command for Test {
             project: scope,
             rule: "test".into(),
             resolved: false,
+            pass: Pass::Now,
         };
         let got = host.send_channel(&c, &msg).await;
         record(meta, c.id, &msg, 1, &got);

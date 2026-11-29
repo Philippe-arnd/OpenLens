@@ -10,6 +10,7 @@
 use maud::{Markup, PreEscaped, html};
 
 mod alert_channels;
+mod alert_routing;
 mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
@@ -30,6 +31,8 @@ mod events;
 mod explore;
 mod feature_page;
 mod features;
+mod form_errors;
+pub use form_errors::FormErrors;
 mod get_started;
 mod glossary;
 mod goals;

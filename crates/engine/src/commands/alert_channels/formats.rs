@@ -191,6 +191,7 @@ pub(crate) mod tests {
             body: "https://journal.example: HTTP 502".into(),
             rule: "down".into(),
             resolved,
+            ..Message::default()
         }
     }
 

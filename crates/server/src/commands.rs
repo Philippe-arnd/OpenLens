@@ -61,13 +61,9 @@ impl Host for AppState {
 
     async fn send_alert(
         &self,
-        project: &str,
-        title: &str,
-        body: &str,
-        rule: &str,
-        resolved: bool,
+        msg: &openlens_engine::commands::alert_channels::Message,
     ) -> Vec<Delivery> {
-        crate::alerts::deliver(self, project, title, body, rule, resolved).await
+        crate::alerts::deliver(self, msg).await
     }
 
     async fn send_channel(

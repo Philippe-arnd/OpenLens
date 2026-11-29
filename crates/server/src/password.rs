@@ -73,22 +73,26 @@ const COMMON: &[&str] = &[
     "motdepasse12",
 ];
 
-/// Why a new password is refused, if it is.
-pub(crate) fn check_new(password: &str, again: &str) -> Result<(), &'static str> {
+/// Why a new password is refused, if it is, and the form field at fault:
+/// `password`, or `again` when the two differ (#683).
+pub(crate) fn check_new(password: &str, again: &str) -> Result<(), (&'static str, &'static str)> {
     if password != again {
-        return Err("The two passwords differ.");
+        return Err(("again", "The two passwords differ."));
     }
     if password.chars().count() < MIN_LEN {
-        return Err("Use at least 12 characters (a few words work well).");
+        return Err((
+            "password",
+            "Use at least 12 characters (a few words work well).",
+        ));
     }
     if password.len() > 200 {
-        return Err("Use at most 200 characters.");
+        return Err(("password", "Use at most 200 characters."));
     }
     let lower = password.to_lowercase();
     let mut chars = lower.chars();
     let one_char = chars.next().is_some_and(|first| chars.all(|c| c == first));
     if COMMON.contains(&lower.as_str()) || one_char {
-        return Err("That password is too common; pick another one.");
+        return Err(("password", "That password is too common; pick another one."));
     }
     Ok(())
 }
@@ -247,7 +251,12 @@ mod tests {
     #[test]
     fn weak_or_mistyped_passwords_are_refused() {
         assert!(check_new("short", "short").is_err());
-        assert!(check_new("long enough pass", "long enough pasz").is_err());
+        // A mismatch is the second field's error, the rest the first's (#683).
+        assert!(matches!(
+            check_new("long enough pass", "long enough pasz"),
+            Err(("again", _))
+        ));
+        assert!(matches!(check_new("short", "short"), Err(("password", _))));
         assert!(check_new("Password1234", "Password1234").is_err(), "common");
         assert!(check_new("aaaaaaaaaaaaaa", "aaaaaaaaaaaaaa").is_err());
         assert!(check_new("violet tram seven", "violet tram seven").is_ok());
