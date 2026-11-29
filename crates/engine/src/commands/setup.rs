@@ -488,8 +488,12 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             .join(format!("project={}", w.id)),
     )
     .is_ok_and(|mut d| d.next().is_some());
+    // Alerts are proposed once for the instance (#800): an instance
+    // channel serves every project that inherits it.
     let a = super::alerts::Settings::load(meta, &w.id);
-    let alerts = (a.email && facts.smtp) || !a.webhook.is_empty() || !a.ntfy.is_empty();
+    let alerts = (a.email && facts.smtp)
+        || super::alert_channels::instance_has_channel(meta)
+        || !super::alert_channels::effective(meta, &w.id).is_empty();
     let status_page = super::status_page::load(meta, &w.id).is_ok_and(|s| s.enabled);
     let flags = meta.flags(&w.id).is_ok_and(|f| !f.is_empty());
     let surveys = meta.surveys(&w.id).is_ok_and(|s| !s.is_empty());
@@ -545,7 +549,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             alerts,
             s(
                 "alerts",
-                "Know when the app is down or traffic stops.",
+                "Know when an app is down or traffic stops: one alert channel for the instance serves every project.",
                 Some("alert_set"),
                 Some("ops"),
                 true,

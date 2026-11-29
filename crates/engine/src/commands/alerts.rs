@@ -52,12 +52,10 @@ pub struct Settings {
     pub quiet: Option<(u8, u8)>,
     /// Path the probe asks for (default `/`).
     pub health_path: String,
-    /// Email the alerts (when SMTP is set).
+    /// Email the alerts (when SMTP is set). Webhooks and ntfy topics are
+    /// alert channels, N per project and per instance (#800,
+    /// [`super::alert_channels`]).
     pub email: bool,
-    /// Slack-, Discord- or generic JSON webhook URL.
-    pub webhook: String,
-    /// ntfy topic (`my-topic`, on ntfy.sh) or full topic URL.
-    pub ntfy: String,
 }
 
 impl Default for Settings {
@@ -74,8 +72,6 @@ impl Default for Settings {
             quiet: None,
             health_path: "/".into(),
             email: true,
-            webhook: String::new(),
-            ntfy: String::new(),
         }
     }
 }
@@ -107,18 +103,6 @@ impl Settings {
         }
         if self.quiet.is_some_and(|(a, b)| a > 23 || b > 23 || a == b) {
             return Err("quiet hours: two different hours, 0 to 23".into());
-        }
-        if !self.webhook.is_empty() && !self.webhook.starts_with("https://") {
-            return Err("the webhook URL starts with https://".into());
-        }
-        if !self.ntfy.is_empty()
-            && !self.ntfy.starts_with("https://")
-            && !self
-                .ntfy
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-        {
-            return Err("ntfy: a topic name, or an https:// topic URL".into());
         }
         Ok(())
     }
@@ -405,10 +389,19 @@ pub struct Delivery {
     pub channel: String,
     /// Why it was not delivered.
     pub error: Option<String>,
+    /// The alert channel's id and masked target (#800); none for email.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<(i64, String)>,
+    /// The HTTP status the target answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// It failed with a 5xx or a timeout and is tried again (#800).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retrying: bool,
 }
 
-/// `alerts.test`: one message on every channel the project set. Empty
-/// when it set none.
+/// `alerts.test`: one message on every channel that serves the project
+/// (email, its own and inherited alert channels). Empty when none does.
 pub struct Test;
 
 impl Command for Test {
