@@ -34,6 +34,7 @@ mod feature_page;
 mod features;
 mod form_errors;
 pub use form_errors::FormErrors;
+mod copy_button;
 mod get_started;
 mod glossary;
 mod goals;
@@ -47,6 +48,7 @@ mod manage;
 mod my_tokens;
 mod next_actions;
 mod password_toggle;
+pub use copy_button::{COPY_JS, copy_file, copy_src, copy_tag};
 pub use password_toggle::{
     PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
 };

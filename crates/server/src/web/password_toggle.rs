@@ -1,5 +1,6 @@
-//! The show/hide script of password fields (#827, D-132): its route and the
-//! policy of the pages that load it.
+//! The show/hide script of password fields (#827, D-132) and the Copy
+//! button of the blocks to paste into a coding agent (#841, D-135): their
+//! routes and the policy of the pages that load them.
 
 use super::*;
 
@@ -12,9 +13,10 @@ const NO_SCRIPT: &str = "default-src 'none'; style-src 'self'; img-src 'self' da
 const PASSWORD_PAGE: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /// The page's policy: `script-src 'self'` only when the page holds the
-/// toggle's exact `<script>` element, which escaped text cannot produce.
+/// toggle's or the Copy button's exact `<script>` element, which escaped
+/// text cannot produce.
 pub(super) fn csp(page: &str) -> &'static str {
-    if page.contains(openlens_ui::password_toggle_tag()) {
+    if page.contains(openlens_ui::password_toggle_tag()) || page.contains(openlens_ui::copy_tag()) {
         PASSWORD_PAGE
     } else {
         NO_SCRIPT
@@ -37,6 +39,25 @@ pub(super) async fn password_toggle_js(Path(file): Path<String>) -> Response {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         openlens_ui::PASSWORD_TOGGLE_JS,
+    )
+        .into_response()
+}
+
+/// The Copy button's script (D-135), like [`password_toggle_js`].
+pub(super) async fn copy_js(Path(file): Path<String>) -> Response {
+    if file != openlens_ui::copy_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        openlens_ui::COPY_JS,
     )
         .into_response()
 }
@@ -97,6 +118,24 @@ mod tests {
             Some(&b"public, max-age=31536000, immutable"[..])
         );
         let old = password_toggle_js(Path("0000000000000000.js".to_owned())).await;
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// D-135: the pages with a block to paste allow their Copy script;
+    /// the text of its tag does not.
+    #[tokio::test]
+    async fn a_page_with_a_block_to_paste_allows_its_copy_script() {
+        let agent = openlens_ui::setup_agent(&openlens_ui::AgentSetup {
+            url: "https://ol.example.com",
+            token: Some("olt_abc"),
+            ..openlens_ui::AgentSetup::default()
+        });
+        assert!(policy(agent).contains("script-src 'self';"));
+        let text = policy(openlens_ui::message("x", openlens_ui::copy_tag()));
+        assert!(!text.contains("script-src"), "{text}");
+        let ok = copy_js(Path(openlens_ui::copy_file().to_owned())).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let old = copy_js(Path("0000000000000000.js".to_owned())).await;
         assert_eq!(old.status(), StatusCode::NOT_FOUND);
     }
 }

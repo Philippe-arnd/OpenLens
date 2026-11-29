@@ -211,7 +211,8 @@ fn step(
                     @match e.1 {
                         Action::Prompt(text) => {
                             p.small { "Give your agent this prompt:" }
-                            pre.snippet { code { (text) } }
+                            pre.snippet id={ "prompt-" (st.key) } { code { (text) } }
+                            (crate::copy_button::button(&format!("prompt-{}", st.key)))
                         }
                         Action::AppUrl => { (app_url_form(&s.id, v.admin)) }
                         Action::Link { text, href, label } => {
@@ -264,6 +265,10 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
         .iter()
         .filter(|st| !st.done && st.by == By::Human)
         .count();
+    let prompts = s
+        .steps
+        .iter()
+        .any(|st| !st.done && matches!(explain(s, st.key).1, Action::Prompt(_)));
     layout(
         "Setup progress",
         Some(p),
@@ -310,6 +315,8 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                 }
             }
             div.actions { a.btn href={ "/p/" (url_enc(p.id)) "/settings" } { "Project settings" } }
+            // The Copy buttons of the prompts (D-135), once.
+            @if prompts { (crate::copy_button::script()) }
         },
     )
 }

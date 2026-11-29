@@ -223,11 +223,12 @@ pub fn agent_block(url: &str, token: &str) -> String {
     )
 }
 
-/// The block, selected whole by one click (`user-select: all`): copying
-/// needs JavaScript, so the page says how (rule 12).
-fn paste_block(url: &str, token: &str) -> Markup {
+/// The block, selected whole by one click (`user-select: all`); with the
+/// real token, a Copy button too (D-135), which the script reveals.
+fn paste_block(url: &str, token: &str, copy: bool) -> Markup {
     html! {
-        pre.snippet aria-label="The block to paste into your coding agent" { code { (agent_block(url, token)) } }
+        pre.snippet id=[copy.then_some("agent-block")] aria-label="The block to paste into your coding agent" { code { (agent_block(url, token)) } }
+        @if copy { (crate::copy_button::button("agent-block")) (crate::copy_button::script()) }
         p.small.muted { "Click the block to select all of it, then copy it (Ctrl+C, or ⌘C on a Mac) and paste it into your coding agent." }
     }
 }
@@ -271,7 +272,7 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
                 section.card.wide aria-labelledby="agent-paste-h" {
                     h2.mint id="agent-paste-h" { (icon("task")) "Paste this into your coding agent" }
                     p { "It holds the agent's token: copy it now, it is stored hashed and will not be shown again. The token may create projects and wire them (" code { "write" } "), not manage the team; revoke it in Settings → API tokens." }
-                    (paste_block(v.url, t))
+                    (paste_block(v.url, t, true))
                     div.actions { a.btn.primary href="/setup/agent" { "I pasted it: wait for the agent" } }
                     p.small.muted { "The next page checks every 5 seconds and changes on its own once the agent is connected." }
                 }
@@ -298,7 +299,7 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
                 section.card.wide aria-labelledby="agent-paste-h" {
                     h2 #agent-paste-h { "What you will paste" }
                     p.small { "One block for your coding agent: the MCP connection with its token, then the prompt. The token is filled in once it is made." }
-                    (paste_block(v.url, "<the agent token>"))
+                    (paste_block(v.url, "<the agent token>", false))
                 }
             }
             section.card.wide aria-labelledby="agent-ci-h" {

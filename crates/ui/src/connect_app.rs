@@ -119,7 +119,9 @@ pub fn app_prompt_page(v: &AppPrompt<'_>) -> Markup {
             section.card.wide aria-labelledby="app-prompt-h" {
                 h2 #app-prompt-h { "The prompt" }
                 p.small { "Paste it into the coding agent you connected (its OpenLens MCP server already holds its token)." }
-                pre.snippet aria-label="The prompt for your coding agent" { code { (v.prompt) } }
+                pre.snippet #app-prompt aria-label="The prompt for your coding agent" { code { (v.prompt) } }
+                (crate::copy_button::button("app-prompt"))
+                (crate::copy_button::script())
                 p.small.muted { "Click the prompt to select all of it, then copy it (Ctrl+C, or ⌘C on a Mac)." }
                 form.actions method="post" action={ "/p/" (id) "/setup/handed" } {
                     button.btn.primary type="submit" { (icon("task")) "I sent it to my agent" }

@@ -275,6 +275,7 @@ pub(crate) fn routes() -> Router<AppState> {
             "/assets/password-toggle/{file}",
             get(password_toggle::password_toggle_js),
         )
+        .route("/assets/copy/{file}", get(password_toggle::copy_js))
         .route("/assets/favicon.svg", get(favicon))
         .route("/favicon.ico", get(favicon))
         .route("/theme/{mode}", get(set_theme))
