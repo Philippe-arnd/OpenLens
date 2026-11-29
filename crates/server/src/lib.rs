@@ -13,6 +13,7 @@ mod allowlist;
 mod announcements;
 mod api;
 mod apierr;
+mod approvals;
 mod ask;
 mod audience;
 mod auth;
@@ -199,6 +200,7 @@ pub fn router(state: AppState) -> Router {
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
+        .merge(approvals::routes())
         .merge(mcp_http::routes())
         .merge(feedback::routes())
         .merge(accounts::routes())

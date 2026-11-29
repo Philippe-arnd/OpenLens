@@ -22,6 +22,7 @@ pub mod actions;
 pub mod alert_channels;
 pub mod alerts;
 pub mod announcements;
+pub mod approvals;
 pub mod ask;
 pub mod board;
 pub mod capacity;
@@ -228,6 +229,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<tokens::Create>(),
     spec::<tokens::Assign>(),
     spec::<tokens::Revoke>(),
+    // Approval requests: the agent prepares, a person approves (#804, D-130).
+    spec::<approvals::File>(),
+    spec::<approvals::List>(),
+    spec::<approvals::Decide>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

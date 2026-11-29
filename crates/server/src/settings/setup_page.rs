@@ -87,12 +87,25 @@ pub(crate) async fn page(
         ),
         Some("relabelled") => Some("Saved, and the events already received re-classified."),
         Some("environments") => Some("Saved."),
+        Some("approved") => Some("Approved and done. The audit log keeps what changed."),
+        Some("declined") => Some("Declined: nothing was changed."),
         _ => None,
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
+    };
+    // Approval requests (#804): only instance admins (admin of every
+    // project) see and decide them.
+    let approvals = if crate::setup::shown_to(&viewer) {
+        openlens_engine::commands::approvals::pending(
+            &state.meta,
+            &p.id,
+            chrono::Utc::now().timestamp(),
+        )
+    } else {
+        Vec::new()
     };
     let view = openlens_ui::SetupProgress {
         agent: agent.as_deref(),
@@ -101,6 +114,7 @@ pub(crate) async fn page(
         hosts: &hosts,
         notice,
         refresh: activity.refresh && q.still.is_none(),
+        approvals: &approvals,
         activity: Some(&activity),
     };
     html_page(

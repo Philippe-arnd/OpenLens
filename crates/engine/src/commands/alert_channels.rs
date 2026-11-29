@@ -417,6 +417,30 @@ fn kind_for(kind: Option<&str>, format: Option<&str>, target: &str) -> String {
     }
 }
 
+/// The kind and the configuration of the channel `input` adds, checked
+/// (`alert_channels.add`'s own checks, also run by an approval request
+/// before a person approves it, #804).
+///
+/// # Errors
+/// What is wrong, for the person.
+pub fn check_add(input: &AddInput) -> Result<(String, Config), Error> {
+    let target = input.target.trim();
+    let kind = kind_for(input.kind.as_deref(), input.format.as_deref(), target);
+    validate(&kind, target, input.label.trim()).map_err(Error::Invalid)?;
+    let change = Change {
+        format: input.format.clone(),
+        chat_id: input.chat_id.clone(),
+        headers: input.headers.clone(),
+        key: input.key.clone(),
+        routing: None,
+    };
+    // A key the format does not take is refused (`validate_config`):
+    // the person meant another format.
+    let cfg = config::merge(&kind, target, &Config::default(), change);
+    config::validate_config(&kind, target, &cfg).map_err(Error::Invalid)?;
+    Ok((kind, cfg))
+}
+
 /// `alert_channels.add`: add a channel to a project or to the instance
 /// (at most 10 each). Its masked view.
 pub struct Add;
@@ -433,21 +457,15 @@ impl Command for Add {
         input: AddInput,
     ) -> Result<ChannelView, Error> {
         let scope = scope(host, caller, input.project.as_deref()).await?;
+        let (kind, cfg) = check_add(&input)?;
         let target = input.target.trim();
-        let kind = kind_for(input.kind.as_deref(), input.format.as_deref(), target);
         let label = input.label.trim();
-        validate(&kind, target, label).map_err(Error::Invalid)?;
-        let change = Change {
-            format: input.format,
-            chat_id: input.chat_id,
-            headers: input.headers,
-            key: input.key,
-            routing: checked_routing(host, &scope, input.routing).await?,
-        };
-        // A key the format does not take is refused (`validate_config`):
-        // the person meant another format.
-        let cfg = config::merge(&kind, target, &Config::default(), change);
-        config::validate_config(&kind, target, &cfg).map_err(Error::Invalid)?;
+        // The routing names projects, so it is checked against the store
+        // here rather than in `check_add`.
+        let mut cfg = cfg;
+        if let Some(r) = checked_routing(host, &scope, input.routing).await? {
+            cfg.routing = r;
+        }
         let meta = host.meta();
         let new = AlertChannel {
             id: 0,

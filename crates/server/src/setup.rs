@@ -72,6 +72,9 @@ async fn api(
             for p in &mut s.projects {
                 p.watch_url = format!("{base}{}", p.watch_url);
             }
+            for w in &mut s.waiting_on_human {
+                w.approve_at = format!("{base}{}", w.approve_at);
+            }
             axum::Json(s).into_response()
         }
         Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),

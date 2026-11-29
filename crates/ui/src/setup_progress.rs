@@ -31,6 +31,9 @@ pub struct SetupProgress<'a> {
     pub notice: Option<&'a str>,
     /// Refresh the page every 5 s.
     pub refresh: bool,
+    /// The approval requests waiting (#804), for instance admins (admin
+    /// of every project), who decide them; empty for everyone else.
+    pub approvals: &'a [openlens_engine::commands::approvals::Request],
     /// What the agent did and where the setup stands now (#805).
     pub activity: Option<&'a Activity>,
 }
@@ -271,6 +274,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                 p.muted { "What your coding agent does for " (s.name) " and what waits for you. Each step ticks itself when OpenLens sees it done." }
             } }
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
+            @if !v.approvals.is_empty() { (crate::approvals_card(p.id, v.approvals)) }
             section.card.wide.setup aria-label="Setup progress" {
                 div.setup-head {
                     div.section-head {
@@ -358,7 +362,7 @@ mod tests {
             hosts: &hosts,
             refresh: true,
             notice: None,
-            activity: None,
+            ..SetupProgress::default()
         };
         let p = ProjectInfo {
             id: "shop",

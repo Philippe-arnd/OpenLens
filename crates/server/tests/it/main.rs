@@ -19,6 +19,7 @@ mod agents;
 mod alert_channels;
 mod allowlist;
 mod announcements;
+mod approvals;
 mod auth;
 mod board_cache;
 mod board_jobs;

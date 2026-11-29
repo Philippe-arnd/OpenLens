@@ -179,6 +179,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "Propose to work on a next action (`note`): its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
     ),
     (
+        "GET",
+        "/api/projects/{project}/approvals",
+        "admin",
+        "Approval requests waiting for an instance admin, oldest first (#804), and `approve_at`, the page where they are approved. Refused to a project-limited token.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/approvals",
+        "write",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+    ),
+    (
         "POST",
         "/api/projects/{project}/import",
         "write",
