@@ -2,7 +2,19 @@
 //! and ntfy topic, and the bounds of the channels and their log.
 
 use openlens_meta::alert_channels::{KEEP_DELIVERIES, MAX_CHANNELS};
-use openlens_meta::{AlertDelivery, Meta};
+use openlens_meta::{AlertChannel, AlertDelivery, Meta};
+
+fn channel(project: &str, kind: &str, target: &str) -> AlertChannel {
+    AlertChannel {
+        id: 0,
+        project: project.into(),
+        kind: kind.into(),
+        target: target.into(),
+        label: String::new(),
+        created_at: 1,
+        config: "{}".into(),
+    }
+}
 
 #[test]
 fn an_upgrade_moves_a_projects_webhook_and_topic_into_its_channels_in_replace_mode() {
@@ -49,15 +61,16 @@ fn channels_are_bounded_per_scope_and_their_log_keeps_the_latest_attempts() {
     let m = Meta::in_memory().unwrap();
     let p = m.create_project("Journal", None).unwrap();
     for i in 0..MAX_CHANNELS {
-        m.add_alert_channel("", "ntfy", &format!("topic-{i}"), "", 1)
+        m.add_alert_channel(&channel("", "ntfy", &format!("topic-{i}")))
             .unwrap();
     }
     assert!(
-        m.add_alert_channel("", "ntfy", "one-more", "", 1).is_err(),
+        m.add_alert_channel(&channel("", "ntfy", "one-more"))
+            .is_err(),
         "the instance is full"
     );
     let id = m
-        .add_alert_channel(&p.id, "webhook", "https://hooks.example/a", "ops", 1)
+        .add_alert_channel(&channel(&p.id, "webhook", "https://hooks.example/a"))
         .unwrap();
     for at in 0..(KEEP_DELIVERIES + 5) {
         let d = AlertDelivery {

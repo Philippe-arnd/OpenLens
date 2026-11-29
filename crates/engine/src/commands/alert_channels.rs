@@ -11,10 +11,13 @@
 //!   environments at their `notify` level (#410).
 //! - The target (a webhook URL, an ntfy topic) works as a password: it is
 //!   stored, and only its masked form ([`mask`]) is ever shown again.
-//! - Formats are the ones alerts always had: the JSON body Slack, Discord
-//!   and Mattermost read for a webhook, a plain message for ntfy. The
-//!   transport is the host's ([`Host::send_channel`]); it retries a 5xx or
-//!   a timeout ([`RETRY_AFTER`]), never a 4xx.
+//! - Each channel sends in its format (#800 PR 2): detected from the
+//!   target, or picked (Slack, Discord, Teams, Google Chat, Mattermost,
+//!   Telegram, ntfy, the generic signed JSON, PagerDuty, Opsgenie), with
+//!   optional headers and a key ([`config`]); the request is built by pure
+//!   functions ([`formats::build`]). The transport is the host's
+//!   ([`Host::send_channel`]); it retries a 5xx or a timeout
+//!   ([`RETRY_AFTER`]), never a 4xx.
 //!
 //! Without a project, the commands act on the instance's channels, which
 //! is an admin's: the adapters check it, and a caller limited to some
@@ -24,6 +27,14 @@ use openlens_meta::{AlertChannel, AlertDelivery, Meta};
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
+
+pub mod config;
+pub mod formats;
+pub mod incidents;
+
+pub use config::{
+    Change, Config, FORMATS, Header, SECRET_FIELDS, Shown, detect_format, parse_headers,
+};
 
 /// A webhook channel (the JSON body of Slack, Discord, Mattermost…).
 pub const WEBHOOK: &str = "webhook";
@@ -65,14 +76,18 @@ pub struct Attempt {
     pub error: Option<String>,
     /// The start of the answer's body.
     pub excerpt: Option<String>,
+    /// Nothing was sent: the request could not be built (never retried).
+    #[serde(skip)]
+    pub local: bool,
 }
 
 impl Attempt {
     /// Worth retrying: no answer (a timeout, a refused connection) or a
-    /// 5xx. A 4xx is the request's fault and is never retried.
+    /// 5xx. A 4xx is the request's fault and is never retried, nor a
+    /// request that could not be built.
     #[must_use]
     pub fn transient(&self) -> bool {
-        self.error.is_some() && self.status.is_none_or(|s| s >= 500)
+        !self.local && self.error.is_some() && self.status.is_none_or(|s| s >= 500)
     }
 }
 
@@ -169,6 +184,23 @@ pub fn scrub(text: &str, target: &str) -> String {
     out
 }
 
+/// An error text with every secret of the channel masked: its target,
+/// its key and its header values.
+#[must_use]
+pub fn scrub_channel(text: &str, c: &AlertChannel) -> String {
+    let mut out = scrub(text, &c.target);
+    let cfg = Config::parse(&c.config);
+    let secrets = cfg
+        .key
+        .iter()
+        .chain(cfg.headers.iter().map(|h| &h.value))
+        .filter(|s| s.len() >= 4);
+    for s in secrets {
+        out = out.replace(s.as_str(), "…");
+    }
+    out
+}
+
 /// The channels that serve a project now: its own, and the instance's
 /// unless it replaced them.
 #[must_use]
@@ -213,6 +245,10 @@ pub struct ChannelView {
     pub target: String,
     /// What it is for.
     pub label: String,
+    /// Its format, chat id, header names and whether a key is set; never
+    /// a header value or the key.
+    #[serde(flatten)]
+    pub delivery: Shown,
     /// In a project's list: an instance channel ("inherited from the
     /// instance").
     pub inherited: bool,
@@ -226,7 +262,9 @@ pub struct ChannelView {
 }
 
 fn view(meta: &Meta, c: AlertChannel, inherited: bool, active: bool) -> ChannelView {
+    let delivery = config::shown(&c.kind, &c.target, &Config::parse(&c.config));
     ChannelView {
+        delivery,
         log: meta.alert_deliveries(c.id).unwrap_or_default(),
         target: mask(&c.target),
         project: (!c.project.is_empty()).then_some(c.project),
@@ -326,12 +364,39 @@ pub struct AddInput {
     pub project: Option<String>,
     /// The webhook URL, or the ntfy topic or topic URL.
     pub target: String,
-    /// `webhook` or `ntfy`; detected from the target when absent.
+    /// `webhook` or `ntfy`; from the format, else detected from the
+    /// target, when absent.
     #[serde(default)]
     pub kind: Option<String>,
     /// What it is for (optional).
     #[serde(default)]
     pub label: String,
+    /// The format ([`FORMATS`]); detected from the target when absent.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// Telegram's chat id.
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    /// Extra headers (a secret: set by a person).
+    #[serde(default)]
+    pub headers: Option<Vec<Header>>,
+    /// The format's key (a secret: set by a person): the HMAC key of a
+    /// generic webhook, a Telegram bot token, an ntfy access token, a
+    /// PagerDuty routing key, an Opsgenie API key.
+    #[serde(default)]
+    pub key: Option<String>,
+}
+
+/// The kind of a target: the one given, else the format's, else detected.
+fn kind_for(kind: Option<&str>, format: Option<&str>, target: &str) -> String {
+    match (
+        kind.map(str::trim).filter(|k| !k.is_empty()),
+        format.map(str::trim).filter(|f| !f.is_empty()),
+    ) {
+        (Some(k), _) => k.to_owned(),
+        (None, Some(f)) => config::kind_of(f).to_owned(),
+        (None, None) => detect_kind(target).to_owned(),
+    }
 }
 
 /// `alert_channels.add`: add a channel to a project or to the instance
@@ -351,22 +416,33 @@ impl Command for Add {
     ) -> Result<ChannelView, Error> {
         let scope = scope(host, caller, input.project.as_deref()).await?;
         let target = input.target.trim();
-        let kind = input
-            .kind
-            .as_deref()
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .unwrap_or_else(|| detect_kind(target));
+        let kind = kind_for(input.kind.as_deref(), input.format.as_deref(), target);
         let label = input.label.trim();
-        validate(kind, target, label).map_err(Error::Invalid)?;
+        validate(&kind, target, label).map_err(Error::Invalid)?;
+        let change = Change {
+            format: input.format,
+            chat_id: input.chat_id,
+            headers: input.headers,
+            key: input.key,
+        };
+        // A key the format does not take is refused (`validate_config`):
+        // the person meant another format.
+        let cfg = config::merge(&kind, target, &Config::default(), change);
+        config::validate_config(&kind, target, &cfg).map_err(Error::Invalid)?;
         let meta = host.meta();
-        let now = chrono::Utc::now().timestamp();
-        let id = meta
-            .add_alert_channel(&scope, kind, target, label, now)
-            .map_err(|e| match e {
-                openlens_meta::MetaError::Invalid(m) => Error::Invalid(m.into()),
-                e => Error::Storage(e.to_string()),
-            })?;
+        let new = AlertChannel {
+            id: 0,
+            project: scope,
+            kind,
+            target: target.to_owned(),
+            label: label.to_owned(),
+            created_at: chrono::Utc::now().timestamp(),
+            config: cfg.to_json(),
+        };
+        let id = meta.add_alert_channel(&new).map_err(|e| match e {
+            openlens_meta::MetaError::Invalid(m) => Error::Invalid(m.into()),
+            e => Error::Storage(e.to_string()),
+        })?;
         let c = meta
             .alert_channel(id)
             .ok()
@@ -403,6 +479,19 @@ pub struct UpdateInput {
     /// The new target's kind; detected when absent.
     #[serde(default)]
     pub kind: Option<String>,
+    /// A new format; `""` goes back to detection.
+    #[serde(default)]
+    pub format: Option<String>,
+    /// A new Telegram chat id; `""` removes it.
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    /// New headers, replacing the stored ones (empty removes them);
+    /// absent keeps them.
+    #[serde(default)]
+    pub headers: Option<Vec<Header>>,
+    /// A new key; `""` removes it; absent keeps it.
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 /// `alert_channels.update`: change a channel's label, or its target.
@@ -432,15 +521,33 @@ impl Command for Update {
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty());
-        let kind = match (target, input.kind.as_deref().map(str::trim)) {
-            (_, Some(k)) if !k.is_empty() => k.to_owned(),
-            (Some(t), _) => detect_kind(t).to_owned(),
-            (None, _) => c.kind.clone(),
+        let format = input.format.as_deref().map(str::trim);
+        let kind = match (target, input.kind.as_deref().map(str::trim), format) {
+            (_, Some(k), _) if !k.is_empty() => k.to_owned(),
+            (_, _, Some(f)) if !f.is_empty() => config::kind_of(f).to_owned(),
+            (Some(t), _, _) => detect_kind(t).to_owned(),
+            (None, _, _) => c.kind.clone(),
         };
-        validate(&kind, target.unwrap_or(&c.target), &label).map_err(Error::Invalid)?;
-        meta.update_alert_channel(c.id, &label, target.map(|t| (kind.as_str(), t)))
+        let target = target.unwrap_or(&c.target).to_owned();
+        validate(&kind, &target, &label).map_err(Error::Invalid)?;
+        let change = Change {
+            format: input.format,
+            chat_id: input.chat_id,
+            headers: input.headers,
+            key: input.key,
+        };
+        let cfg = config::merge(&kind, &target, &Config::parse(&c.config), change);
+        config::validate_config(&kind, &target, &cfg).map_err(Error::Invalid)?;
+        let changed = AlertChannel {
+            label,
+            kind,
+            target,
+            config: cfg.to_json(),
+            ..c
+        };
+        meta.update_alert_channel(&changed)
             .map_err(|e| Error::Storage(e.to_string()))?;
-        let c = owned(meta, &scope, c.id)?;
+        let c = owned(meta, &scope, changed.id)?;
         Ok(view(meta, c, false, true))
     }
 }
@@ -610,10 +717,19 @@ mod tests {
             status,
             error: error.then(|| "failed".into()),
             excerpt: None,
+            local: false,
         };
         assert!(got(None, true).transient());
         assert!(got(Some(503), true).transient());
         assert!(!got(Some(404), true).transient());
         assert!(!got(Some(200), false).transient());
+        let unbuilt = Attempt {
+            local: true,
+            ..got(None, true)
+        };
+        assert!(
+            !unbuilt.transient(),
+            "a request that could not be built is not retried"
+        );
     }
 }

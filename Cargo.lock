@@ -2539,6 +2539,7 @@ dependencies = [
  "chrono-tz",
  "futures",
  "hex",
+ "hmac",
  "openlens-event",
  "openlens-featuremap",
  "openlens-flags",

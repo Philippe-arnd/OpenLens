@@ -16,6 +16,7 @@ openlens-event = { path = "../event" }
 openlens-meta = { path = "../meta" }
 openlens-flags = { path = "../flags" }
 openlens-replay = { path = "../replay" }
+hmac.workspace = true
 sha2.workspace = true
 hex.workspace = true
 serde.workspace = true

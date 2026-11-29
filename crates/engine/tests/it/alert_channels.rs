@@ -135,3 +135,53 @@ async fn a_test_is_recorded_in_the_channels_log() {
     assert_eq!(c.log[0].rule, "test");
     assert_eq!(c.log[0].project, p.id);
 }
+
+#[tokio::test]
+async fn a_key_and_header_values_are_stored_never_listed_and_kept_by_an_edit_without_them() {
+    let (h, p) = TestHost::new();
+    let input = AddInput {
+        project: Some(p.id.clone()),
+        target: "https://events.pagerduty.com/v2/enqueue".into(),
+        key: Some("routing-key-that-is-secret".into()),
+        headers: Some(vec![ch::Header {
+            name: "Authorization".into(),
+            value: "Bearer header-value-that-is-secret".into(),
+        }]),
+        ..AddInput::default()
+    };
+    let added = ch::Add::run(&h, &Caller::default(), input).await.unwrap();
+    assert_eq!(
+        added.delivery.format, "pagerduty",
+        "detected from the address"
+    );
+    assert!(added.delivery.key_set);
+    let shown = serde_json::to_string(&listed(&h, &p.id).await).unwrap();
+    assert!(
+        !shown.contains("that-is-secret"),
+        "no secret is listed: {shown}"
+    );
+    assert!(shown.contains("Authorization"), "the header's name is");
+
+    let relabel = ch::UpdateInput {
+        project: Some(p.id.clone()),
+        id: added.id,
+        label: Some("on call".into()),
+        ..ch::UpdateInput::default()
+    };
+    let kept = ch::Update::run(&h, &Caller::default(), relabel)
+        .await
+        .unwrap();
+    assert!(kept.delivery.key_set && kept.delivery.headers.len() == 1);
+
+    let without_key = AddInput {
+        project: Some(p.id.clone()),
+        target: "https://api.opsgenie.com".into(),
+        ..AddInput::default()
+    };
+    assert!(
+        ch::Add::run(&h, &Caller::default(), without_key)
+            .await
+            .is_err(),
+        "Opsgenie needs its key"
+    );
+}

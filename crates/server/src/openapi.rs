@@ -495,19 +495,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/alert-channels",
         "read",
-        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt).",
+        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label, `format` (and `detected`), `chat_id`, `headers` (names only), `key_set` and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt).",
     ),
     (
         "POST",
         "/api/alert-channels",
         "admin",
-        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`. At most 10. Answers the channel, masked.",
+        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key). At most 10. Answers the channel, masked: header values and the key are never shown again.",
     ),
     (
         "PATCH",
         "/api/alert-channels/{id}",
         "admin",
-        "Change any alert channel's `label`, or its `target` (and `kind`).",
+        "Change any alert channel's `label`, `target` (and `kind`), `format` (`\"\"`: detected), `chat_id`, `headers` (they replace the stored ones; `[]` removes them) or `key` (`\"\"` removes it); absent fields keep their value.",
     ),
     (
         "DELETE",
@@ -531,7 +531,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/alert-channels",
         "write",
-        "Add a channel of the project's own: `target`, `kind` (detected when absent), `label`. At most 10.",
+        "Add a channel of the project's own: `target`, `kind` (detected when absent), `label`, `format`, `chat_id`, `headers`, `key` (as for the instance's). At most 10.",
     ),
     (
         "PUT",
@@ -543,7 +543,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}/alert-channels/{id}",
         "write",
-        "Change one of the project's channels: `label`, or `target` (and `kind`).",
+        "Change one of the project's channels: `label`, `target` (and `kind`), `format`, `chat_id`, `headers`, `key` (as for the instance's).",
     ),
     (
         "DELETE",
