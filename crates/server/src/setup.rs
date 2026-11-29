@@ -7,7 +7,7 @@
 use axum::Router;
 use axum::extract::{Form, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use openlens_engine::commands::setup::{Get, Status, StatusInput};
 use openlens_engine::commands::{Caller, Command};
@@ -21,6 +21,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/setup", get(page))
         .route("/setup/agent", get(agent_page).post(agent_create))
+        .route("/api/setup", get(api))
 }
 
 /// Only an admin of every project sees *Get started*.
@@ -43,6 +44,19 @@ pub(crate) async fn pending_for(state: &AppState, viewer: Option<&Viewer>) -> Op
         return None;
     }
     status(state).await.filter(|s| !s.complete())
+}
+
+/// `GET /api/setup` (#779): any token; a token limited to some projects
+/// sees those.
+async fn api(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !crate::auth::has_bearer(&state, &headers) {
+        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
+    }
+    let caller = crate::commands::caller(&state, &headers);
+    match Get::run(&state, &caller, StatusInput::default()).await {
+        Ok(s) => axum::Json(s).into_response(),
+        Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
 }
 
 fn unavailable() -> Response {

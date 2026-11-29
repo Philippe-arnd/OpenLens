@@ -330,6 +330,7 @@ mod tests {
             notice: None,
             error: None,
             confirm: None,
+            admin_token_agent: None,
         };
         let plain = tokens(&v).into_string();
         assert!(!plain.contains("<dialog"));

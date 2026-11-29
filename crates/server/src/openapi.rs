@@ -571,6 +571,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/setup",
+        "read",
+        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's wiring (`projects`, for the projects the token may see), the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
+    ),
+    (
+        "GET",
         "/api/portfolio",
         "read",
         "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, goals off track, open incidents, then activity), with the board's Outcomes, the latest production release and verdict, goals at risk or off track, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",

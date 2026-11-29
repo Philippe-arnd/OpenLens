@@ -179,6 +179,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     // The portfolio and the digest across projects (#717).
     ("GET", "/api/digest", Api),
     ("GET", "/api/portfolio", Api),
+    ("GET", "/api/setup", Api),
     ("GET", "/portfolio", Signed),
     ("GET", "/oidc/start", Public),
     ("GET", "/oidc/callback", Public),

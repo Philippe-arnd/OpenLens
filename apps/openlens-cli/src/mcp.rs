@@ -14,7 +14,7 @@ use crate::mcp_schema::with;
 use crate::{Body, Client};
 
 pub(crate) struct OpenLensTools {
-    client: Client,
+    pub(crate) client: Client,
     read_root: PathBuf,
     // Reserved for tools that write (exports); kept so the root is enforced
     // from day one.
@@ -437,6 +437,10 @@ impl Tools for OpenLensTools {
 
     fn unavailable(&self, name: &str) -> Option<String> {
         self.profile.refusal(name)
+    }
+
+    fn initialized(&self, client: &openlens_mcp::ClientInfo) {
+        self.client.set_mcp_client(&client.name, &client.version);
     }
 
     fn call(&self, name: &str, args: &Value) -> Result<Value, String> {

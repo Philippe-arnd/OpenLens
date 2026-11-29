@@ -22,9 +22,28 @@ fn steps_of(s: &Status) -> Vec<SetupStep> {
         .collect()
 }
 
+/// The warning when an agent holds the admin token (#778): the one nudge
+/// away from the super-token. `who`: the client and when.
+pub fn admin_token_warning(who: &str) -> Markup {
+    html! {
+        p.alert role="alert" {
+            "An agent uses the admin token (" (who) "): create an agent token on "
+            a href="/setup/agent" { "Get started" }
+            ", and change the admin token if it was pasted into a chat or a file."
+        }
+    }
+}
+
 /// The card: "Get started · n of 4" with its steps, or one "Set up" line
 /// once every step is done (the project's own card takes over then).
 pub fn get_started_card(s: &Status) -> Markup {
+    html! {
+        @if let Some(who) = &s.admin_token_agent { (admin_token_warning(who)) }
+        (steps_card(s))
+    }
+}
+
+fn steps_card(s: &Status) -> Markup {
     if s.complete() {
         return html! {
             section.card.wide.setup aria-label="Get started" {
@@ -116,7 +135,7 @@ pub fn mcp_add_command(url: &str, token: &str) -> String {
 #[must_use]
 pub fn agent_prompt(url: &str) -> String {
     format!(
-        "Connect this app to OpenLens at {url}. Start with the MCP tool `guide` (or {url}/agents.md), and tell me what you could not do."
+        "Connect this app to OpenLens at {url}. Start with the MCP tool `onboarding`, then `guide` (or {url}/agents.md), and tell me what you could not do."
     )
 }
 
@@ -201,6 +220,10 @@ mod tests {
             done,
             total: 4,
             project: None,
+            admin_token_agent: None,
+            projects: Vec::new(),
+            next: None,
+            suggestions: Vec::new(),
         }
     }
 
@@ -212,6 +235,11 @@ mod tests {
         assert_eq!(half.matches("Set it up").count(), 2);
         let line = get_started_line(&status(2)).into_string();
         assert!(line.contains("href=\"/setup\"") && line.contains("2 of 4"));
+        let mut warned = status(2);
+        warned.admin_token_agent = Some("Claude Code 2.1 · 3 min ago".into());
+        let warned = get_started_card(&warned).into_string();
+        assert!(warned.contains("An agent uses the admin token (Claude Code 2.1"));
+        assert!(!half.contains("An agent uses the admin token"));
         let done = get_started_card(&status(4)).into_string();
         assert!(done.contains("Set up") && !done.contains("Set it up"));
         assert!(get_started_line(&status(4)).into_string().is_empty());

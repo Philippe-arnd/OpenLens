@@ -80,3 +80,26 @@ fn plain_http_only_stays_inside() {
         assert!(!plain_http_ok(no), "{no}");
     }
 }
+
+/// Every call names the CLI, and the MCP client once `initialize` said
+/// who it is (#778); a client name cannot break the header's format.
+#[test]
+fn calls_name_the_cli_and_the_mcp_client() {
+    let c = super::Client::new(Some("https://ol.example.com".into()), Some("t".into())).unwrap();
+    let me = concat!("openlens-cli/", env!("CARGO_PKG_VERSION"));
+    assert_eq!(c.client_header(), me);
+    let tools = crate::mcp::OpenLensTools::new(
+        c,
+        std::path::Path::new("."),
+        std::path::Path::new("."),
+        crate::mcp_profile::Profile::All,
+    )
+    .unwrap();
+    let req = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"clientInfo": {"name": "Claude Code (beta)\n", "version": "2.1"}}});
+    assert!(openlens_mcp::handle(&tools, "openlens", "0", &req).is_some());
+    assert_eq!(
+        tools.client.client_header(),
+        format!("Claude Code beta/2.1 ({me})")
+    );
+}

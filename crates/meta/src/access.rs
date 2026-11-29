@@ -29,6 +29,7 @@ impl Meta {
             label: label.chars().take(100).collect(),
             created_at: Utc::now().to_rfc3339(),
             last_used: None,
+            last_client: None,
         };
         self.with(|c| {
             c.execute(
@@ -47,30 +48,40 @@ impl Meta {
         Ok((t, plain))
     }
 
-    /// The API token with this value, if it exists (its use is recorded).
-    pub fn api_token(&self, plain: &str) -> Result<Option<ApiToken>> {
+    /// The API token with this value, if it exists. Its use is recorded
+    /// with the client that named itself (#778), at most once a minute per
+    /// token unless the client changes: not a write per MCP call.
+    pub fn api_token(&self, plain: &str, client: Option<&str>) -> Result<Option<ApiToken>> {
         if plain.len() > 100 || !plain.starts_with("olt_") {
             return Ok(None);
         }
         let hash = sha256_hex(plain);
         let found = self.with(|c| {
             c.query_row(
-                "SELECT id, scope, projects, label, created_at, last_used FROM api_tokens WHERE hash = ?1",
+                "SELECT id, scope, projects, label, created_at, last_used, last_client FROM api_tokens WHERE hash = ?1",
                 [&hash],
                 api_token_row,
             )
             .optional()
             .map_err(Into::into)
         })?;
-        if found.is_some() {
-            let now = Utc::now().to_rfc3339();
-            self.with(|c| {
-                c.execute(
-                    "UPDATE api_tokens SET last_used = ?2 WHERE hash = ?1",
-                    params![hash, now],
-                )?;
-                Ok(())
-            })?;
+        if let Some(t) = &found {
+            let now = Utc::now();
+            let recent = t
+                .last_used
+                .as_deref()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_some_and(|at| (now - at.with_timezone(&Utc)).num_seconds() < 60);
+            let same = client.is_none() || client == t.last_client.as_deref();
+            if !(recent && same) {
+                self.with(|c| {
+                    c.execute(
+                        "UPDATE api_tokens SET last_used = ?2, last_client = COALESCE(?3, last_client) WHERE hash = ?1",
+                        params![hash, now.to_rfc3339(), client],
+                    )?;
+                    Ok(())
+                })?;
+            }
         }
         Ok(found)
     }
@@ -79,7 +90,7 @@ impl Meta {
     pub fn api_tokens(&self) -> Result<Vec<ApiToken>> {
         self.read(|c| {
             let mut st = c.prepare(
-                "SELECT id, scope, projects, label, created_at, last_used FROM api_tokens ORDER BY created_at",
+                "SELECT id, scope, projects, label, created_at, last_used, last_client FROM api_tokens ORDER BY created_at",
             )?;
             let rows = st.query_map([], api_token_row)?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

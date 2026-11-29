@@ -201,10 +201,14 @@ pub(crate) fn render_board(
         }
         // Read from the metadata, no query (#777).
         if everywhere {
-            b.get_started = openlens_engine::commands::setup::status(state, chrono::Utc::now())
-                .ok()
-                .filter(|s| !s.complete())
-                .map(|s| (s.done, s.total));
+            b.get_started = openlens_engine::commands::setup::status(
+                state,
+                &openlens_engine::commands::Caller::default(),
+                chrono::Utc::now(),
+            )
+            .ok()
+            .filter(|s| !s.complete())
+            .map(|s| (s.done, s.total));
         }
         b.alerts = Some(openlens_engine::commands::alerts::status(
             &state.meta,

@@ -50,6 +50,10 @@ async fn render_with(
                 projects: t.projects,
                 created_at: t.created_at,
                 last_used: t.last_used,
+                last_client: t
+                    .last_client
+                    .as_deref()
+                    .map(openlens_engine::commands::setup::client_name),
             })
             .collect(),
         projects: projects.into_iter().map(|p| (p.id, p.name)).collect(),
@@ -57,6 +61,9 @@ async fn render_with(
         notice: notice.map(str::to_owned),
         error: error.map(str::to_owned),
         confirm,
+        admin_token_agent: crate::setup::status(state)
+            .await
+            .and_then(|s| s.admin_token_agent),
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::tokens(&view));
     // The page can carry a fresh token: never cache it.

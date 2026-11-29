@@ -129,6 +129,12 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":{}}),
         },
         ToolSpec {
+            name: "onboarding",
+            effect: Effect::ReadOnly,
+            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's wiring steps `events`, `roles`, `map`, `release`, with `how`: the tool and the step of `guide` for the ones not done), `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: propose it and wait for the user's answer, never turn it on alone; the others you may do while wiring. `profile: ops` means its tool is in `openlens-cli mcp --profile ops`.",
+            input_schema: json!({"type":"object","properties":{}}),
+        },
+        ToolSpec {
             name: "portfolio",
             effect: Effect::ReadOnly,
             description: "Every project the token may see on one page (#717), the ones that need attention first: a regressed latest production release, then goals off track, then open incidents, then activity (reach). Per project: `outcomes` (the board's Outcomes tiles: `reach` users, `value` tasks per session, `retention` churn rate, `quality` share of sessions with an error, `speed_ms` LCP p75), `latest_release` (release, verdict, first reason), `goals_at_risk`, `goals_off_track` and `worst_goal` (last hourly snapshot), `open_incidents`, `top_insight` (the board's top card title) and `board_url`. Read from each project's board as last computed, never computed for this call: a project whose board is not kept yet has `computing: true`, no numbers, and `last_compute_secs` (how long it took last time) when known; `board_age_secs` says how old the numbers are.",
@@ -475,6 +481,7 @@ pub(crate) fn call(c: &Client, name: &str, args: &Value) -> Option<Result<Value,
         "runtime" => get(c, &query(args, "/runtime", &["env"])),
         "capacity" => get(c, "/api/capacity"),
         "portfolio" => get(c, "/api/portfolio"),
+        "onboarding" => get(c, "/api/setup"),
         "delete_goal" => required(args, "goal").and_then(|g| {
             let path = at(args, &format!("/goals/{}", enc(&g)));
             send(c, "DELETE", &path, None)

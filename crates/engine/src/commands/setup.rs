@@ -15,6 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 
+/// The settings where the server keeps the admin token's last client and
+/// use, when a client named itself (#778).
+pub const ADMIN_CLIENT: &str = "admin_token_last_client";
+/// See [`ADMIN_CLIENT`] (RFC 3339).
+pub const ADMIN_USED: &str = "admin_token_last_used";
+
 /// The input of `setup.status`: none, the setup is the instance's.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatusInput {}
@@ -47,6 +53,95 @@ pub struct Status {
     /// The project the last two steps are about: the one nearest to wired.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// An agent used the admin token in the last 7 days (#778): which
+    /// one and when, for the warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin_token_agent: Option<String>,
+    /// The wiring of each project the caller may see (#779).
+    pub projects: Vec<ProjectSetup>,
+    /// What to do next; none once one app is wired (#779).
+    pub next: Option<Next>,
+    /// What to propose to the user next, only what is not on yet, in a
+    /// fixed order (#779).
+    pub suggestions: Vec<Suggestion>,
+}
+
+/// Where a step is explained: the tool that does or checks it, and the
+/// step of the wiring guide (`/agents.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct How {
+    /// The MCP tool.
+    pub tool: &'static str,
+    /// The guide's step.
+    pub section: &'static str,
+}
+
+/// One wiring step of a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectStep {
+    /// `events`, `roles`, `map` or `release`.
+    pub key: &'static str,
+    /// It is done.
+    pub done: bool,
+    /// Where it is explained, while it is not done.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub how: Option<How>,
+}
+
+/// A project's wiring.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectSetup {
+    /// Project id.
+    pub id: String,
+    /// Its steps.
+    pub steps: Vec<ProjectStep>,
+}
+
+/// The next step, in one sentence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Next {
+    /// The step's key (an instance or a project step).
+    pub key: &'static str,
+    /// The project it is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// What to do.
+    #[serde(rename = "do")]
+    pub what: &'static str,
+    /// The tool that does or checks it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<&'static str>,
+}
+
+/// A feature to propose to the user (#779).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Suggestion {
+    /// Stable key.
+    pub key: &'static str,
+    /// Why it is worth it, in one sentence.
+    pub why: &'static str,
+    /// The MCP tool that turns it on, when an agent can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<&'static str>,
+    /// The MCP profile that tool is in, when not the default one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<&'static str>,
+    /// It sends messages outside, makes something public or needs a
+    /// secret: propose it to the user and wait for the answer, never turn
+    /// it on alone.
+    pub needs_operator: bool,
+}
+
+/// What the host knows of its own configuration (#779): the parts of the
+/// setup that are environment variables or install-wide settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InstanceFacts {
+    /// Email can be sent (SMTP).
+    pub smtp: bool,
+    /// The S3 copy is configured.
+    pub s3: bool,
+    /// Ask has a model.
+    pub ai: bool,
 }
 
 impl Status {
@@ -62,13 +157,15 @@ pub struct Get;
 
 impl Command for Get {
     const NAME: &'static str = "setup.status";
-    // The whole instance: its accounts, tokens and projects.
-    const ACCESS: Access = Access::Admin;
+    // Anyone signed in or any token: the projects are the caller's
+    // (`Caller::projects`, #779); the dashboard shows the card to admins
+    // of every project only.
+    const ACCESS: Access = Access::Signed;
     type Input = StatusInput;
     type Output = Status;
 
-    async fn run<H: Host>(host: &H, _: &Caller, _: StatusInput) -> Result<Status, Error> {
-        status(host, chrono::Utc::now())
+    async fn run<H: Host>(host: &H, caller: &Caller, _: StatusInput) -> Result<Status, Error> {
+        status(host, caller, chrono::Utc::now())
     }
 }
 
@@ -86,6 +183,29 @@ fn ago(at: &str, now: chrono::DateTime<chrono::Utc>) -> String {
     }
 }
 
+/// A client as a person reads it: `Claude Code/2.1 (openlens-cli/0.9.0)`
+/// is "Claude Code 2.1".
+#[must_use]
+pub fn client_name(raw: &str) -> String {
+    let name = raw.split(" (").next().unwrap_or(raw).trim();
+    match name.rsplit_once('/') {
+        Some((n, v)) if !n.is_empty() => format!("{n} {v}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// The admin token's last agent within 7 days, in words.
+fn admin_token_agent<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    let meta = host.meta();
+    let at = meta.setting(ADMIN_USED).ok().flatten()?;
+    let when = chrono::DateTime::parse_from_rfc3339(&at).ok()?;
+    if (now - when.with_timezone(&chrono::Utc)).num_days() >= 7 {
+        return None;
+    }
+    let client = meta.setting(ADMIN_CLIENT).ok().flatten()?;
+    Some(format!("{} · {}", client_name(&client), ago(&at, now)))
+}
+
 /// What one project has of the wiring (step 4).
 struct Wiring {
     id: String,
@@ -96,12 +216,74 @@ struct Wiring {
     release: bool,
 }
 
+/// The wiring steps of a project, in order, with what each one asks.
+const PROJECT_STEPS: [(&str, How, &str); 4] = [
+    (
+        "events",
+        How {
+            tool: "verify",
+            section: "2. SDK",
+        },
+        "Add the SDK to the app and load a page: the first event shows the project is connected.",
+    ),
+    (
+        "roles",
+        How {
+            tool: "verify",
+            section: "3. Identify",
+        },
+        "Call openlens.identify(user.id, { role }) with the app's real role field.",
+    ),
+    (
+        "map",
+        How {
+            tool: "feature_map_push",
+            section: "4. Feature map",
+        },
+        "Write openlens.features.yaml (features, entry points, success events, roles), lint it and push it.",
+    ),
+    (
+        "release",
+        How {
+            tool: "record_release",
+            section: "5d. Record each release from the deploy step",
+        },
+        "Record each release from the deploy step (openlens-cli release, or the deploy hook).",
+    ),
+];
+
 impl Wiring {
     fn score(&self) -> usize {
         usize::from(self.events)
             + usize::from(self.roles)
             + usize::from(self.map)
             + usize::from(self.release)
+    }
+
+    fn done(&self, key: &str) -> bool {
+        match key {
+            "events" => self.events,
+            "roles" => self.roles,
+            "map" => self.map,
+            _ => self.release,
+        }
+    }
+
+    fn setup(&self) -> ProjectSetup {
+        ProjectSetup {
+            id: self.id.clone(),
+            steps: PROJECT_STEPS
+                .iter()
+                .map(|&(key, how, _)| {
+                    let done = self.done(key);
+                    ProjectStep {
+                        key,
+                        done,
+                        how: (!done).then_some(how),
+                    }
+                })
+                .collect(),
+        }
     }
 
     fn wired(&self) -> bool {
@@ -128,7 +310,11 @@ impl Wiring {
 ///
 /// # Errors
 /// [`Error::Storage`] when the metadata store cannot be read.
-pub fn status<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Result<Status, Error> {
+pub fn status<H: Host>(
+    host: &H,
+    caller: &Caller,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Status, Error> {
     let meta = host.meta();
     let store = |e: openlens_meta::MetaError| Error::Storage(e.to_string());
     let users = meta.users().map_err(store)?;
@@ -150,7 +336,10 @@ pub fn status<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Result<S
         .filter_map(|t| t.last_used.as_ref().map(|at| (at, t)))
         .max_by(|a, b| a.0.cmp(b.0));
     let agent_detail = match (&used, tokens.is_empty()) {
-        (Some((at, t)), _) => Some(format!("{} · last call {}", t.label, ago(at, now))),
+        (Some((at, t)), _) => Some(match &t.last_client {
+            Some(c) => format!("{} · {}", client_name(c), ago(at, now)),
+            None => format!("{} · last call {}", t.label, ago(at, now)),
+        }),
         (None, false) => Some("Waiting for the agent…".to_owned()),
         (None, true) => None,
     };
@@ -160,6 +349,7 @@ pub fn status<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Result<S
         .projects()
         .map_err(store)?
         .into_iter()
+        .filter(|p| caller.may_see(&p.id))
         .map(|p| {
             let events = std::fs::read_dir(events_dir.join(format!("project={}", p.id)))
                 .is_ok_and(|mut d| d.next().is_some());
@@ -231,12 +421,181 @@ pub fn status<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Result<S
         },
     ];
     let done = steps.iter().filter(|s| s.done).count();
+    let next = next_step(&steps, best);
+    let suggestions = best.map_or_else(Vec::new, |w| suggestions(host, w));
     Ok(Status {
         total: steps.len(),
         done,
         project: best.map(|w| w.id.clone()),
+        admin_token_agent: admin_token_agent(host, now),
+        projects: projects.iter().map(Wiring::setup).collect(),
+        next,
+        suggestions,
         steps,
     })
+}
+
+/// The first step not done: an instance step, then the nearest project's
+/// own steps; none once an app is wired.
+fn next_step(steps: &[Step], best: Option<&Wiring>) -> Option<Next> {
+    let todo = |key| steps.iter().any(|s| s.key == key && !s.done);
+    if todo("account") {
+        return Some(Next {
+            key: "account",
+            project: None,
+            what: "Ask your user to open OpenLens, sign in with the admin token and create their admin account on the Welcome page.",
+            tool: None,
+        });
+    }
+    if todo("agent") {
+        return Some(Next {
+            key: "agent",
+            project: None,
+            what: "Use an API token: your user makes one on Get started → Connect your coding agent.",
+            tool: None,
+        });
+    }
+    let Some(w) = best else {
+        return Some(Next {
+            key: "first_app",
+            project: None,
+            what: "Create the project for this app (init), then add the SDK.",
+            tool: Some("init"),
+        });
+    };
+    if w.wired() {
+        return None;
+    }
+    PROJECT_STEPS
+        .iter()
+        .find(|(key, _, _)| !w.done(key))
+        .map(|&(key, how, what)| Next {
+            key,
+            project: Some(w.id.clone()),
+            what,
+            tool: Some(how.tool),
+        })
+}
+
+/// What to propose next for project `w`, only what is not on, in this
+/// order.
+fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
+    let meta = host.meta();
+    let facts = host.instance_facts();
+    let maps = std::fs::read_dir(
+        host.data_dir()
+            .join("sourcemaps")
+            .join(format!("project={}", w.id)),
+    )
+    .is_ok_and(|mut d| d.next().is_some());
+    let a = super::alerts::Settings::load(meta, &w.id);
+    let alerts = (a.email && facts.smtp) || !a.webhook.is_empty() || !a.ntfy.is_empty();
+    let status_page = super::status_page::load(meta, &w.id).is_ok_and(|s| s.enabled);
+    let flags = meta.flags(&w.id).is_ok_and(|f| !f.is_empty());
+    let surveys = meta.surveys(&w.id).is_ok_and(|s| !s.is_empty());
+    let s = |key, why, tool, profile, needs_operator| Suggestion {
+        key,
+        why,
+        tool,
+        profile,
+        needs_operator,
+    };
+    [
+        (
+            w.release,
+            s(
+                "release_step",
+                "Each deploy gets a verdict (healthy or regressed) within a day.",
+                Some("deploy_hook"),
+                None,
+                false,
+            ),
+        ),
+        (
+            maps,
+            s(
+                "source_maps",
+                "Errors show the original file and line instead of minified code.",
+                Some("record_release"),
+                None,
+                false,
+            ),
+        ),
+        (
+            flags,
+            s(
+                "flags",
+                "Ship the next risky change to 10 % of users first.",
+                Some("flag_set"),
+                None,
+                false,
+            ),
+        ),
+        (
+            surveys,
+            s(
+                "survey",
+                "Ask one question right after the main success event, to learn why users stay.",
+                Some("survey_set"),
+                None,
+                false,
+            ),
+        ),
+        (
+            alerts,
+            s(
+                "alerts",
+                "Know when the app is down or traffic stops.",
+                Some("alert_set"),
+                Some("ops"),
+                true,
+            ),
+        ),
+        (
+            status_page,
+            s(
+                "status_page",
+                "A public page that shows users whether the app is up.",
+                Some("status_page_set"),
+                Some("ops"),
+                true,
+            ),
+        ),
+        (
+            facts.s3,
+            s(
+                "backups",
+                "A second copy of the data on S3-compatible storage.",
+                None,
+                None,
+                true,
+            ),
+        ),
+        (
+            facts.smtp,
+            s(
+                "email",
+                "The weekly digest by email, and sign-in links for the team.",
+                None,
+                None,
+                true,
+            ),
+        ),
+        (
+            facts.ai,
+            s(
+                "ask",
+                "Ask, the chat that answers product questions from the numbers.",
+                None,
+                None,
+                true,
+            ),
+        ),
+    ]
+    .into_iter()
+    .filter(|(on, _)| !on)
+    .map(|(_, s)| s)
+    .collect()
 }
 
 #[cfg(test)]
@@ -253,6 +612,70 @@ mod tests {
         assert_eq!(ago("2026-11-29T09:00:00Z", now), "3 h ago");
         assert_eq!(ago("2026-11-26T12:00:00Z", now), "3 days ago");
         assert_eq!(ago("soon", now), "soon");
+    }
+
+    fn wiring(events: bool, roles: bool, map: bool, release: bool) -> Wiring {
+        Wiring {
+            id: "a".into(),
+            name: "Shop".into(),
+            events,
+            roles,
+            map,
+            release,
+        }
+    }
+
+    fn steps(done: &[&'static str]) -> Vec<Step> {
+        ["account", "agent", "first_app", "wired"]
+            .into_iter()
+            .map(|key| Step {
+                key,
+                label: key,
+                done: done.contains(&key),
+                detail: None,
+                href: String::new(),
+            })
+            .collect()
+    }
+
+    /// The next step follows the card, then the project's own steps (#779).
+    #[test]
+    fn the_next_step_is_the_first_not_done() {
+        let next =
+            |done: &[&'static str], w: Option<&Wiring>| next_step(&steps(done), w).map(|n| n.key);
+        assert_eq!(next(&[], None), Some("account"));
+        assert_eq!(next(&["account"], None), Some("agent"));
+        assert_eq!(next(&["account", "agent"], None), Some("first_app"));
+        let w = wiring(true, false, true, false);
+        assert_eq!(
+            next(&["account", "agent", "first_app"], Some(&w)),
+            Some("roles")
+        );
+        let n = next_step(&steps(&["account", "agent", "first_app"]), Some(&w));
+        assert_eq!(
+            n.as_ref().map(|n| (n.project.as_deref(), n.tool)),
+            Some((Some("a"), Some("verify")))
+        );
+        let wired = wiring(true, true, true, true);
+        assert_eq!(
+            next(&["account", "agent", "first_app", "wired"], Some(&wired)),
+            None
+        );
+        let s = wiring(true, false, true, false).setup();
+        assert_eq!(s.steps.len(), 4);
+        assert!(
+            s.steps[0].how.is_none() && s.steps[1].how.is_some_and(|h| h.section == "3. Identify")
+        );
+    }
+
+    #[test]
+    fn clients_read_as_their_name_and_version() {
+        assert_eq!(
+            client_name("Claude Code/2.1 (openlens-cli/0.9.0)"),
+            "Claude Code 2.1"
+        );
+        assert_eq!(client_name("openlens-cli/0.9.0"), "openlens-cli 0.9.0");
+        assert_eq!(client_name("curl"), "curl");
     }
 
     #[test]

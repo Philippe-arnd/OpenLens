@@ -282,6 +282,9 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
+    /// Where this server's setup stands (#779): the Get started steps, each
+    /// project's wiring, the next step and what to propose to the user.
+    Onboarding,
     /// What to work on next (#715): findings ranked by impact ×
     /// confidence, each with its id and state (new, proposed, approved,
     /// shipped, learned).
