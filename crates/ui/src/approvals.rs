@@ -13,10 +13,10 @@ fn days_left(expires_at: i64, now: i64) -> i64 {
     ((expires_at - now).max(0) + 86_399) / 86_400
 }
 
-/// The requests of project `id`, oldest first. `decide`: the viewer may
-/// approve and decline (an admin of every project); others read them.
+/// The requests of project `id`, oldest first, for an instance admin (an
+/// admin of every project), the only person who sees and decides them.
 #[must_use]
-pub fn approvals_card(id: &str, list: &[Request], decide: bool) -> Markup {
+pub fn approvals_card(id: &str, list: &[Request]) -> Markup {
     let now = chrono::Utc::now().timestamp();
     let base = format!("/p/{}/setup/approvals", url_enc(id));
     html! {
@@ -32,17 +32,13 @@ pub fn approvals_card(id: &str, list: &[Request], decide: bool) -> Markup {
                     p.small.muted {
                         "Requested by " (r.requested_by) " · gone in " (days_left(r.expires_at, now)) " day(s) if nobody decides"
                     }
-                    @if decide {
-                        div.actions {
-                            form.inline method="post" action={ (base) "/" (url_enc(&r.id)) "/approve" } {
-                                button.btn.primary type="submit" { "Approve" }
-                            }
-                            form.inline method="post" action={ (base) "/" (url_enc(&r.id)) "/decline" } {
-                                button.btn type="submit" { "Decline" }
-                            }
+                    div.actions {
+                        form.inline method="post" action={ (base) "/" (url_enc(&r.id)) "/approve" } {
+                            button.btn.primary type="submit" { "Approve" }
                         }
-                    } @else {
-                        p.small { "An admin of every project approves or declines it." }
+                        form.inline method="post" action={ (base) "/" (url_enc(&r.id)) "/decline" } {
+                            button.btn type="submit" { "Decline" }
+                        }
                     }
                 }
             }
@@ -57,10 +53,10 @@ mod tests {
     fn request(why: &str) -> Request {
         Request {
             id: "ab12".into(),
-            command: "environments.rule".into(),
-            target: "shop.example.com".into(),
-            input: serde_json::json!({"host": "shop.example.com", "env": "production"}),
-            description: "Classify shop.example.com as production.".into(),
+            command: "status_page.set".into(),
+            target: String::new(),
+            input: serde_json::json!({"enabled": true}),
+            description: "Turn on the public status page.".into(),
             why: why.into(),
             requested_by: "api token \"agent\" (tok_1)".into(),
             requested_at: 0,
@@ -69,13 +65,11 @@ mod tests {
     }
 
     #[test]
-    fn the_reason_is_escaped_and_only_deciders_get_the_forms() {
+    fn the_reason_is_escaped_and_both_forms_are_there() {
         let r = request("<script>alert(1)</script>");
-        let html = approvals_card("shop", std::slice::from_ref(&r), true).into_string();
+        let html = approvals_card("shop", &[r]).into_string();
         assert!(!html.contains("<script>") && html.contains("&lt;script&gt;"));
         assert!(html.contains("action=\"/p/shop/setup/approvals/ab12/approve\""));
         assert!(html.contains("action=\"/p/shop/setup/approvals/ab12/decline\""));
-        let read = approvals_card("shop", &[r], false).into_string();
-        assert!(!read.contains("<form"));
     }
 }

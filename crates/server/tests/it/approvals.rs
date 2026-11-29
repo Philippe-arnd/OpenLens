@@ -1,30 +1,37 @@
-//! Approval requests (#804, D-130): an agent files a prepared command, a
-//! person approves it in one click on *Setup progress*.
+//! Approval requests (#804, D-130): an agent files a prepared command, an
+//! instance admin approves it in one click on *Setup progress*.
 
-use super::environments::{capture, page, seeded, stored};
 use super::team::api_as;
 use super::*;
 
 const LIST: &str = "/api/projects/default/approvals";
 
-async fn write_token(h: &Harness) -> String {
-    let (s, v) = api_as(
-        h,
-        "POST",
-        "/api/tokens",
-        "adm_test",
-        r#"{"scope":"write","label":"wiring agent"}"#,
-    )
-    .await;
+async fn token(h: &Harness, scope: &str, label: &str) -> String {
+    let body = serde_json::json!({"scope": scope, "label": label}).to_string();
+    let (s, v) = api_as(h, "POST", "/api/tokens", "adm_test", &body).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     v["token"].as_str().unwrap().to_owned()
 }
 
-fn rule(host: &str, env: &str) -> String {
+async fn write_token(h: &Harness) -> String {
+    token(h, "write", "wiring agent").await
+}
+
+/// A request to publish the project's status page at `/status/{slug}`.
+fn status_page(slug: &str) -> String {
     serde_json::json!({
-        "command": "environments.rule",
-        "input": { "host": host, "env": env },
-        "why": "<b>Its</b> events count as production",
+        "command": "status_page.set",
+        "input": { "slug": slug, "enabled": true },
+        "why": "<b>Your</b> users see when the app is down",
+    })
+    .to_string()
+}
+
+/// A request to add the ntfy topic `topic` as an alert channel.
+fn channel(topic: &str) -> String {
+    serde_json::json!({
+        "command": "alert_channels.add",
+        "input": { "target": topic, "kind": "ntfy" },
     })
     .to_string()
 }
@@ -35,67 +42,66 @@ async fn pending(h: &Harness) -> Vec<serde_json::Value> {
     v["requests"].as_array().cloned().unwrap_or_default()
 }
 
-#[tokio::test]
-async fn a_write_token_files_a_host_rule_and_an_admin_approves_it() {
-    let h = harness();
-    capture(&h, vec![]).await;
-    seeded(&h).await;
-    capture(&h, vec![page("kanban.example.com", 1, None)]).await;
-    openlens_server::flush_now(&h.state).unwrap();
-    assert_eq!(stored(&h).await["kanban.example.com"], ["unknown"]);
+fn page_on(h: &Harness) -> bool {
+    openlens_engine::commands::status_page::load(&h.state.meta, "default")
+        .unwrap()
+        .enabled
+}
 
+#[tokio::test]
+async fn a_write_token_files_a_status_page_and_an_instance_admin_approves_it() {
+    let h = harness();
     let token = write_token(&h).await;
-    let (s, v) = api_as(
-        &h,
-        "POST",
-        LIST,
-        &token,
-        &rule("kanban.example.com", "production"),
-    )
-    .await;
+    let (s, v) = api_as(&h, "POST", LIST, &token, &status_page("shop-status")).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let id = v["request"]["id"].as_str().unwrap().to_owned();
     let said = v["request"]["description"].as_str().unwrap().to_owned();
-    assert!(
-        said.contains("kanban.example.com") && said.contains("production"),
-        "{said}"
-    );
+    assert!(said.contains("/status/shop-status"), "{said}");
     assert!(
         v["approve_at"]
             .as_str()
             .unwrap()
             .ends_with("/p/default/setup")
     );
+    assert!(!page_on(&h), "nothing runs before a person approves");
 
-    // A viewer neither sees nor decides it; the token cannot decide it.
+    // A viewer and an admin of this project only neither see nor decide
+    // it; the token cannot decide it.
     let viewer = invite(
         &h,
-        serde_json::json!({"email": "[EMAIL_REDACTED]", "role": "viewer", "projects": ["default"]}),
+        serde_json::json!({"email": "viewer@example.com", "role": "viewer", "projects": ["default"]}),
     )
     .await;
-    let seen = body_text(get(&h, "/p/default/setup", Some(&viewer), false).await).await;
-    assert!(!seen.contains("kanban.example.com as production"));
+    let limited = invite(
+        &h,
+        serde_json::json!({"email": "a@example.com", "role": "admin", "projects": ["default"]}),
+    )
+    .await;
     let approve = format!("/p/default/setup/approvals/{id}/approve");
-    assert_eq!(
-        post_form(&h, &approve, &viewer, "").await,
-        StatusCode::FORBIDDEN
-    );
+    for who in [&viewer, &limited] {
+        let seen = body_text(get(&h, "/p/default/setup", Some(who), false).await).await;
+        assert!(!seen.contains(&said) && !seen.contains("Waiting for your approval"));
+        assert_eq!(
+            post_form(&h, &approve, who, "").await,
+            StatusCode::FORBIDDEN
+        );
+    }
     let (s, _) = api_as(&h, "POST", &approve, &token, "").await;
     assert!(!s.is_success());
     assert_eq!(pending(&h).await.len(), 1);
 
-    // The admin sees the sentence and the agent's reason, escaped.
+    // The instance admin sees the sentence and the agent's reason, escaped.
     let admin = login_cookie(&h).await;
     let page_html = body_text(get(&h, "/p/default/setup", Some(&admin), false).await).await;
     assert!(page_html.contains(&said));
-    assert!(page_html.contains("&lt;b&gt;Its&lt;/b&gt;") && !page_html.contains("<b>Its</b>"));
+    assert!(page_html.contains("&lt;b&gt;Your&lt;/b&gt;") && !page_html.contains("<b>Your</b>"));
     assert_eq!(
         post_form(&h, &approve, &admin, "").await,
         StatusCode::SEE_OTHER
     );
 
-    // The rule exists and the past events moved; the audit names both.
-    assert_eq!(stored(&h).await["kanban.example.com"], ["production"]);
+    // The page is on; the audit names both the person and the token.
+    assert!(page_on(&h));
     assert!(pending(&h).await.is_empty());
     let log = h.state.meta.audit_log(20).unwrap();
     let entry = log
@@ -123,9 +129,14 @@ async fn requests_off_the_list_invalid_or_with_a_secret_are_refused() {
     let token = write_token(&h).await;
     for body in [
         serde_json::json!({"command": "tokens.create", "input": {"scope": "admin"}}),
-        serde_json::json!({"command": "environments.rule", "input": {"host": "not a host", "env": "production"}}),
-        serde_json::json!({"command": "environments.rule", "input": {"host": "spam.example.com", "env": "ignore"}}),
+        // Off the list since the owner's decision on #804.
+        serde_json::json!({"command": "environments.rule", "input": {"host": "kanban.example.com", "env": "production"}}),
+        serde_json::json!({"command": "environments.allow", "input": {"hosts": ["kanban.example.com"]}}),
+        serde_json::json!({"command": "alerts.set", "input": {"settings": {}}}),
+        serde_json::json!({"command": "maintenance.schedule", "input": {"minutes": 30, "text": "Upgrade"}}),
         serde_json::json!({"command": "alert_channels.add", "input": {"target": "https://hooks.example.com/x", "key": "s3cret"}}),
+        serde_json::json!({"command": "alert_channels.add", "input": {"target": "https://hooks.example.com/x", "headers": [{"name": "Authorization", "value": "Bearer x"}]}}),
+        serde_json::json!({"command": "alert_channels.add", "input": {"target": "not a topic", "kind": "ntfy"}}),
         serde_json::json!({"command": "status_page.set", "input": {"enabled": true}}),
         serde_json::json!({"command": "announcements.send", "input": {"send": true}, "why": "x".repeat(301)}),
     ] {
@@ -133,26 +144,30 @@ async fn requests_off_the_list_invalid_or_with_a_secret_are_refused() {
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {v}");
     }
     assert!(pending(&h).await.is_empty());
-    // A read token may list them, not file them.
-    let (s, v) = api_as(
-        &h,
-        "POST",
-        "/api/tokens",
-        "adm_test",
-        r#"{"scope":"read","label":"reader"}"#,
-    )
-    .await;
+
+    // Listing is an instance admin's: a `write` or `read` token, or an
+    // `admin` token limited to some projects, is refused.
+    let read = token(&h, "read", "reader").await;
+    assert_eq!(
+        api_as(&h, "GET", LIST, &token, "").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api_as(&h, "GET", LIST, &read, "").await.0,
+        StatusCode::FORBIDDEN
+    );
+    let body =
+        serde_json::json!({"scope": "admin", "label": "one project", "projects": ["default"]})
+            .to_string();
+    let (s, v) = api_as(&h, "POST", "/api/tokens", "adm_test", &body).await;
     assert_eq!(s, StatusCode::OK, "{v}");
-    let read = v["token"].as_str().unwrap().to_owned();
-    assert_eq!(api_as(&h, "GET", LIST, &read, "").await.0, StatusCode::OK);
-    let (s, _) = api_as(
-        &h,
-        "POST",
-        LIST,
-        &read,
-        &rule("a.example.com", "production"),
-    )
-    .await;
+    let limited = v["token"].as_str().unwrap().to_owned();
+    assert_eq!(
+        api_as(&h, "GET", LIST, &limited, "").await.0,
+        StatusCode::FORBIDDEN
+    );
+    // A read token may not file one either.
+    let (s, _) = api_as(&h, "POST", LIST, &read, &channel("alerts-team")).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
 
@@ -161,34 +176,14 @@ async fn requests_are_bounded_replaced_and_expire() {
     let h = harness();
     let token = write_token(&h).await;
     for i in 0..20 {
-        let (s, v) = api_as(
-            &h,
-            "POST",
-            LIST,
-            &token,
-            &rule(&format!("h{i}.example.com"), "staging"),
-        )
-        .await;
+        let (s, v) = api_as(&h, "POST", LIST, &token, &channel(&format!("alerts-{i}"))).await;
         assert_eq!(s, StatusCode::OK, "{v}");
     }
-    // The 21st is refused; a newer one for the same host replaces the older.
-    let (s, _) = api_as(
-        &h,
-        "POST",
-        LIST,
-        &token,
-        &rule("h20.example.com", "staging"),
-    )
-    .await;
+    // The 21st is refused; a newer one for the same target replaces the
+    // older.
+    let (s, _) = api_as(&h, "POST", LIST, &token, &channel("alerts-20")).await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
-    let (s, v) = api_as(
-        &h,
-        "POST",
-        LIST,
-        &token,
-        &rule("h3.example.com", "production"),
-    )
-    .await;
+    let (s, v) = api_as(&h, "POST", LIST, &token, &channel("alerts-3")).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["replaced"], true);
     assert_eq!(pending(&h).await.len(), 20);

@@ -6,10 +6,11 @@
 //! environment. Every step not done says what it does, who does it and
 //! the exact action: for the agent's, the prompt to give it. No
 //! JavaScript: while the agent works, the page refreshes itself every 5 s
-//! (`<meta http-equiv="refresh">`) and stops once the agent's steps are
-//! done.
+//! (`<meta http-equiv="refresh">`) and stops once the app is wired or the
+//! agent stopped. Under the checklist, the *Now* line and what the agent
+//! did (#805, `setup_activity`).
 
-use openlens_engine::commands::setup::{By, ProjectSetup, ProjectStep};
+use openlens_engine::commands::setup::{Activity, By, ProjectSetup, ProjectStep};
 
 use crate::project_settings::progress_bar;
 use crate::*;
@@ -30,11 +31,11 @@ pub struct SetupProgress<'a> {
     pub notice: Option<&'a str>,
     /// Refresh the page every 5 s.
     pub refresh: bool,
-    /// The approval requests waiting (#804), for admins; empty for others.
+    /// The approval requests waiting (#804), for instance admins (admin
+    /// of every project), who decide them; empty for everyone else.
     pub approvals: &'a [openlens_engine::commands::approvals::Request],
-    /// The viewer may approve and decline them (an admin of every
-    /// project).
-    pub decide: bool,
+    /// What the agent did and where the setup stands now (#805).
+    pub activity: Option<&'a Activity>,
 }
 
 /// Who does a step, for a person.
@@ -273,7 +274,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                 p.muted { "What your coding agent does for " (s.name) " and what waits for you. Each step ticks itself when OpenLens sees it done." }
             } }
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
-            @if !v.approvals.is_empty() { (crate::approvals_card(p.id, v.approvals, v.decide)) }
+            @if !v.approvals.is_empty() { (crate::approvals_card(p.id, v.approvals)) }
             section.card.wide.setup aria-label="Setup progress" {
                 div.setup-head {
                     div.section-head {
@@ -296,6 +297,10 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                 div.steps {
                     @for (i, st) in req.iter().enumerate() { (step(s, i + 1, st, v, current == Some(i))) }
                 }
+            }
+            @if let Some(a) = v.activity {
+                (crate::setup_activity::now_card(p.id, a))
+                (crate::setup_activity::timeline_card(a))
             }
             @if !v.hosts.is_empty() { (hosts_card(p.id, v)) }
             section.card.wide.setup aria-labelledby="optional-h" {

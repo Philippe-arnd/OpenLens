@@ -89,8 +89,9 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "winback_flag",
 ];
 
-/// Tools every profile serves: the entry point (#779).
-pub(crate) const EVERY_PROFILE: &[&str] = &["onboarding"];
+/// Tools every profile serves: the entry point (#779) and the agent's
+/// status line on Setup progress (#805).
+pub(crate) const EVERY_PROFILE: &[&str] = &["onboarding", "onboarding_note"];
 
 /// The operations profile's tools. Their scope is frozen (fixes only)
 /// until the product batches land (D-115).

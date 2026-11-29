@@ -181,14 +181,14 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "GET",
         "/api/projects/{project}/approvals",
-        "read",
-        "Approval requests waiting for a person, oldest first (#804), and `approve_at`, the page where they are approved.",
+        "admin",
+        "Approval requests waiting for an instance admin, oldest first (#804), and `approve_at`, the page where they are approved. Refused to a project-limited token.",
     ),
     (
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command from a fixed list, checked now, run when a person approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -664,6 +664,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/setup",
         "read",
         "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_score`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/setup/activity",
+        "read",
+        "`setup.activity` (#805): what the coding agent did on the project, oldest first (`entries`: `at`, `when`, `kind` `agent` for a write of an API token worded by the server, `fact` for a first-time fact, `note` for the agent's own status line, and `text`), the `now` line (`state`: `working`, `waiting`, `quiet`, `idle` or `done`; the last `note` under 15 minutes old; `for_you`, what waits for the person; `agent_step`, the first agent step left), `active` and `refresh`.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/setup/note",
+        "write",
+        "`setup.note` (#805): the agent's status line on *Setup progress*, JSON `text`, plain text of 1 to 200 characters (one line; longer is refused). The last 20 per project are kept, for 7 days. Returns the line as kept and `watch_url`.",
     ),
     (
         "GET",

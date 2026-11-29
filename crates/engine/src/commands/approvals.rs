@@ -1,10 +1,11 @@
 //! Approval requests (#804, D-130): the agent prepares, a person approves
 //! in one click. An agent files a request holding one fully prepared
-//! engine command from a fixed allow-list ([`ALLOWED`]): a host rule with
-//! its re-labelling, the host allow-list, alert settings, an alert
-//! channel without secret, the status pages, sending announcements, a
-//! maintenance window. The input is checked by the target command's own
-//! checks when it is filed, and again when it is approved.
+//! engine command from a fixed allow-list ([`ALLOWED`]), only what makes
+//! something public or sends data outside: the status pages, an alert
+//! channel without its key or headers, sending announcements. The input
+//! is checked by the target command's own checks when it is filed, and
+//! again when it is approved. Only an instance admin (admin of every
+//! project) lists and decides requests.
 //!
 //! The person sees a sentence the server wrote from the command and its
 //! input, never the agent's text; the agent's `why` comes below it, as
@@ -27,7 +28,7 @@ use serde_json::Value;
 use super::{Access, Caller, Command, Error, Host};
 
 mod allowed;
-pub use allowed::{ALLOW, ALLOWED, EnvChange, RULE};
+pub use allowed::ALLOWED;
 
 /// Pending requests a project holds at most.
 pub const MAX_PENDING: usize = 20;
@@ -194,7 +195,7 @@ impl Command for File {
     type Input = RequestInput;
     type Output = Filed;
 
-    async fn run<H: Host>(host: &H, caller: &Caller, i: RequestInput) -> Result<Filed, Error> {
+    async fn run<H: Host>(host: &H, _: &Caller, i: RequestInput) -> Result<Filed, Error> {
         let p = host.project(&i.project).await.ok_or(Error::NotFound)?;
         let command = i.command.trim();
         if !ALLOWED.contains(&command) {
@@ -219,7 +220,7 @@ impl Command for File {
             )));
         }
         let why = check_why(&i.why)?;
-        let ready = allowed::prepare(host, caller, &p, command, &i.input).await?;
+        let ready = allowed::prepare(host, &p, command, &i.input)?;
         let now = chrono::Utc::now().timestamp();
         let by = match i.requested_by.trim() {
             "" => "an agent",
@@ -261,12 +262,14 @@ pub struct Listing {
     pub approve_at: String,
 }
 
-/// `approvals.list`: the project's pending requests, oldest first.
+/// `approvals.list`: the project's pending requests, oldest first. An
+/// instance admin's (an admin of every project, or the admin token):
+/// project-limited admins and viewers see no request.
 pub struct List;
 
 impl Command for List {
     const NAME: &'static str = "approvals.list";
-    const ACCESS: Access = Access::Read;
+    const ACCESS: Access = Access::Admin;
     type Input = ListInput;
     type Output = Listing;
 
@@ -298,10 +301,6 @@ pub struct DecideInput {
     pub id: String,
     /// Approve or decline.
     pub decision: Decision,
-    /// Who decides, as the audit log names them (set by the adapter):
-    /// recorded where the command keeps who acted.
-    #[serde(default)]
-    pub by: String,
 }
 
 /// What `approvals.decide` returns.
@@ -348,15 +347,14 @@ impl Command for Decide {
             });
         }
         // The state may have changed since it was filed.
-        if let Err(e) = allowed::prepare(host, caller, &p, &request.command, &request.input).await {
+        if let Err(e) = allowed::prepare(host, &p, &request.command, &request.input) {
             take(meta, &p.id, &request.id, now)?;
             return Err(Error::Invalid(format!(
                 "this request no longer applies ({e}), so it was removed. Your agent can file a new one"
             )));
         }
         take(meta, &p.id, &request.id, now)?;
-        let outcome =
-            allowed::run(host, caller, &p, &request.command, &request.input, &i.by).await?;
+        let outcome = allowed::run(host, caller, &request.command, &request.input).await?;
         Ok(Decided {
             request,
             decision: i.decision,

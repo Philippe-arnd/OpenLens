@@ -1,15 +1,14 @@
 //! Approval requests (#804, D-130): the REST routes an agent files and
-//! lists them with (D-020), the Approve and Decline forms of *Setup
-//! progress*, and the server's part of running an approved environment
-//! change (the rules' cache and the re-labelling of stored events). The
-//! allow-list, the checks, the bounds and the storage live in
-//! `openlens_engine::commands::approvals`.
+//! lists them with (D-020), and the Approve and Decline forms of *Setup
+//! progress*. The allow-list, the checks, the bounds and the storage live
+//! in `openlens_engine::commands::approvals`.
 //!
 //! Filing is a `write` token's (the scope's default for a POST); listing
-//! a `read` token's. Deciding is a person's: a dashboard form for an
-//! admin of every project, never an API route. Every filing, approval
-//! and decline is written to the audit log: a decision as the person,
-//! with the requesting token in the detail.
+//! an `admin` token's for every project (a project-limited token is
+//! refused). Deciding is a person's: a dashboard form for an instance
+//! admin (admin of every project), never an API route. Every filing,
+//! approval and decline is written to the audit log: a decision as the
+//! person, with the requesting token in the detail.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -17,10 +16,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openlens_engine::commands::approvals::{
-    self as cmd, DecideInput, Decision, EnvChange, ListInput, RequestInput,
+    self as cmd, DecideInput, Decision, ListInput, RequestInput,
 };
 use openlens_engine::commands::{Command, Error};
-use openlens_engine::environments as envs;
 use serde::Deserialize;
 
 use crate::AppState;
@@ -72,7 +70,8 @@ fn requester(state: &AppState, headers: &HeaderMap) -> String {
 }
 
 /// `GET /api/projects/{id}/approvals`: `approvals.list`, the pending
-/// requests, oldest first.
+/// requests, oldest first. An instance admin's only (the `admin` scope,
+/// for every project): a project-limited caller is refused.
 async fn api_list(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -82,6 +81,12 @@ async fn api_list(
         return r;
     }
     let caller = crate::commands::caller(&state, &headers);
+    if caller.projects.is_some() {
+        return crate::apierr::json(
+            StatusCode::FORBIDDEN,
+            "only an instance admin lists approval requests: use an admin token for every project",
+        );
+    }
     match cmd::List::run(&state, &caller, ListInput { project }).await {
         Ok(mut out) => {
             out.approve_at = format!("{}{}", crate::public_url(&headers), out.approve_at);
@@ -150,7 +155,6 @@ async fn decide(
         project: project.clone(),
         id,
         decision,
-        by: crate::privacy::actor(state, headers),
     };
     let (action, done, refused) = match decision {
         Decision::Approve => ("approval.approve", "approved", "Can't approve it"),
@@ -200,51 +204,4 @@ async fn decline(
     Path((project, request)): Path<(String, String)>,
 ) -> Response {
     decide(&state, &headers, project, request, Decision::Decline).await
-}
-
-/// Apply an approved environment change (the host's part of
-/// `approvals.decide`): a host rule and the re-labelling of its past
-/// events (#802), or the host allow-list (#485), as the *Environments*
-/// page applies them.
-pub(crate) async fn apply_environments(
-    state: &AppState,
-    project: &str,
-    change: &EnvChange,
-) -> Result<String, Error> {
-    match change {
-        EnvChange::Rule { host, env, relabel } => {
-            let c = crate::environments::RuleChange {
-                environment_rule: Some(envs::Rule {
-                    host: host.clone(),
-                    env: env.clone(),
-                }),
-                relabel: Some(*relabel),
-                ..Default::default()
-            };
-            let (st, pid) = (state.clone(), project.to_owned());
-            let done = tokio::task::spawn_blocking(move || {
-                crate::environments::change_and_relabel(&st, &pid, &c)
-            })
-            .await
-            .map_err(|_| Error::Storage("the rule could not be saved".into()))?;
-            match done {
-                Ok((_, Some(Ok(r)))) => Ok(format!(
-                    "{host} is now {env}; {} events of the last {} days were moved.",
-                    r.events, r.days
-                )),
-                Ok((_, Some(Err(e)))) => Ok(format!(
-                    "{host} is now {env}, but its past events could not be moved: {e}"
-                )),
-                Ok((_, None)) => Ok(format!("{host} is now {env}.")),
-                Err((_, msg)) => Err(Error::Invalid(msg)),
-            }
-        }
-        EnvChange::Allow { hosts } => {
-            match crate::allowlist::preview_and_save(state, project, hosts, true).await {
-                Ok((p, _)) if p.hosts.is_empty() => Ok("The host allow-list is off.".into()),
-                Ok((p, _)) => Ok(format!("Only {} may send events now.", p.hosts.join(", "))),
-                Err((_, msg)) => Err(Error::Invalid(msg)),
-            }
-        }
-    }
 }

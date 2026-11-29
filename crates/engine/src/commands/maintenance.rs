@@ -77,7 +77,7 @@ impl MaintenanceWindow {
 
 /// The zone times are read and shown in: the caller's, else the
 /// project's.
-pub(crate) fn zone(caller: &Caller, project_tz: &str) -> String {
+fn zone(caller: &Caller, project_tz: &str) -> String {
     caller
         .tz
         .clone()
@@ -246,46 +246,6 @@ pub struct ScheduleInput {
     pub by: String,
 }
 
-/// A window to schedule, checked.
-pub(crate) struct Checked {
-    /// Start (Unix seconds).
-    pub(crate) start: i64,
-    /// End (Unix seconds).
-    pub(crate) end: i64,
-    /// Its components.
-    pub(crate) components: Vec<String>,
-    /// What is done.
-    pub(crate) text: String,
-}
-
-/// The window `input` asks for, checked at `now` with times read in `tz`
-/// (`maintenance.schedule`'s own checks, also run by an approval request
-/// before a person approves it, #804).
-pub(crate) fn check_schedule(input: &ScheduleInput, tz: &str, now: i64) -> Result<Checked, Error> {
-    let start = match input.start.as_deref().filter(|s| !s.trim().is_empty()) {
-        Some(s) => parse_time(s, tz, now).map_err(Error::Invalid)?,
-        None => now,
-    };
-    if start < now - LATE {
-        return Err(Error::Invalid(
-            "the start is in the past (give now, or a later time)".into(),
-        ));
-    }
-    // A start a few minutes late reads as now.
-    let start = start.max(now);
-    if start > now + MAX_AHEAD_DAYS * 86400 {
-        return Err(Error::Invalid("a window starts within a year".into()));
-    }
-    let end = end_of(input.end.as_deref(), input.minutes, start, tz, now)?;
-    check_span(start, end)?;
-    Ok(Checked {
-        start,
-        end,
-        components: check_components(&input.components)?,
-        text: check_text(&input.text)?,
-    })
-}
-
 /// `maintenance.schedule`: declare a window ahead (or starting now).
 pub struct Schedule;
 
@@ -303,12 +263,24 @@ impl Command for Schedule {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let tz = zone(caller, &p.timezone);
         let now = chrono::Utc::now().timestamp();
-        let Checked {
-            start,
-            end,
-            components,
-            text,
-        } = check_schedule(&input, &tz, now)?;
+        let start = match input.start.as_deref().filter(|s| !s.trim().is_empty()) {
+            Some(s) => parse_time(s, &tz, now).map_err(Error::Invalid)?,
+            None => now,
+        };
+        if start < now - LATE {
+            return Err(Error::Invalid(
+                "the start is in the past (give now, or a later time)".into(),
+            ));
+        }
+        // A start a few minutes late reads as now.
+        let start = start.max(now);
+        if start > now + MAX_AHEAD_DAYS * 86400 {
+            return Err(Error::Invalid("a window starts within a year".into()));
+        }
+        let end = end_of(input.end.as_deref(), input.minutes, start, &tz, now)?;
+        check_span(start, end)?;
+        let components = check_components(&input.components)?;
+        let text = check_text(&input.text)?;
         let meta = host.meta();
         if meta.open_maintenance_count(&p.id, now).unwrap_or(0) >= MAX_OPEN {
             return Err(Error::Invalid(format!(

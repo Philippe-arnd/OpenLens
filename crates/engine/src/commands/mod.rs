@@ -221,6 +221,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<accounts::List>(),
     // Get started, the instance's first setup (#777).
     spec::<setup::Get>(),
+    // What the agent did on a project, and its status lines (#805).
+    spec::<setup::GetActivity>(),
+    spec::<setup::Note>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),
@@ -337,22 +340,6 @@ pub trait Host: Sync {
                 error: Some("this host sends no alert".into()),
                 ..alert_channels::Attempt::default()
             }
-        }
-    }
-    /// Apply an approved change to a project's environment rules (#804):
-    /// a host rule with the re-labelling of its past events, or the host
-    /// allow-list. What was done, in one sentence. A host that keeps no
-    /// rules refuses it.
-    fn apply_environments(
-        &self,
-        project: &str,
-        change: &approvals::EnvChange,
-    ) -> impl Future<Output = Result<String, Error>> + Send {
-        let _ = (project, change);
-        async {
-            Err(Error::Unavailable(
-                "this host keeps no environment rules".into(),
-            ))
         }
     }
     /// Where the project files its GitHub issues, when a repository and a

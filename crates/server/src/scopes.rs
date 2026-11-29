@@ -130,6 +130,13 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
     // is still refused it (`/api/projects` is not in `open_to_limited`).
     // The instance's alert channels serve every project (#800): an
     // `admin` changes them, a `read` token lists them masked.
+    // Approval requests are an instance admin's to read (#804, D-130);
+    // an agent files them with `write` and reads `onboarding`.
+    let approvals = matches!(*method, Method::GET | Method::HEAD)
+        && path
+            .strip_prefix("/api/projects/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, tail)| tail == "approvals");
     let instance_channels = (path == "/api/alert-channels"
         || path.starts_with("/api/alert-channels/"))
         && !matches!(*method, Method::GET | Method::HEAD);
@@ -138,6 +145,7 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         || (path == "/api/projects" && !matches!(*method, Method::GET | Method::POST))
         || (project_itself && *method != Method::GET)
         || relabel
+        || approvals
     {
         return Scope::Admin;
     }
@@ -314,6 +322,14 @@ mod tests {
         assert!(!open_to_limited(&Method::POST, "/api/projects"));
         assert_eq!(required(&Method::GET, "/api/users"), Scope::Admin);
         assert_eq!(required(&Method::POST, "/api/login-links"), Scope::Admin);
+        assert_eq!(
+            required(&Method::GET, "/api/projects/a/approvals"),
+            Scope::Admin
+        );
+        assert_eq!(
+            required(&Method::POST, "/api/projects/a/approvals"),
+            Scope::Write
+        );
         assert_eq!(required(&Method::GET, "/api/tokens"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/status-page"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/projects"), Scope::Read);
