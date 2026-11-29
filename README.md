@@ -76,13 +76,13 @@ On the first login, the product manager sees KPIs **by role and by release**, an
 
 ## 🤖 Zero human setup
 
-OpenLens is built for apps that agents write and maintain. Every server serves its own wiring guide at `/agents.md` ([docs/agents/wire.md](docs/agents/wire.md)):
+OpenLens is built for apps that agents write and maintain. Every server serves its own wiring guide at `/agents.md` ([docs/agents/wire.md](docs/agents/wire.md)). Open the server, create your account, follow **Get started**: it makes your coding agent's token and gives you the prompt. Then the agent:
 
 1. `openlens-cli init` creates the project.
 2. The agent adds the SDK and `identify(user.id, { role })`, using the app's real role field.
 3. It drafts `openlens.features.yaml`: features, entry points, success events and roles. `features lint` checks the map against the code.
 4. `openlens-cli import` backfills history, so day one already shows months of signal.
-5. `openlens-cli verify` goes green. `openlens-cli login-link` is then sent to the PM, whose first login creates their admin account.
+5. `openlens-cli verify` goes green, and *Get started* shows the app wired.
 
 From then on, agents keep the map current. Over **MCP** (`openlens-cli mcp`) they can ask:
 - `insights`, `kpi_report` (by role, account, plan, page or feature), `user_timeline`;

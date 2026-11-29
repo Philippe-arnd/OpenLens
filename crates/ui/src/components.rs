@@ -274,6 +274,8 @@ pub struct SetupStep {
     pub required: bool,
     /// Where it is fixed.
     pub href: String,
+    /// Where it stands, in a few words ("Connected · 3 min ago", #777).
+    pub detail: Option<String>,
 }
 
 /// Where a board card or tile leads (#409): the page, with the board's

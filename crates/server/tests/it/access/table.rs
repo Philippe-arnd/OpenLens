@@ -327,6 +327,10 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/p/{project}/actions/{action}/approve", Write),
     ("POST", "/p/{project}/actions/{action}/dismiss", Write),
     ("GET", "/settings/tokens", Admin),
+    // Get started (#777).
+    ("GET", "/setup", Admin),
+    ("GET", "/setup/agent", Admin),
+    ("POST", "/setup/agent", Admin),
     ("POST", "/settings/tokens", Admin),
     ("POST", "/settings/tokens/{id}/revoke", Admin),
     ("POST", "/settings/sessions/revoke", Admin),

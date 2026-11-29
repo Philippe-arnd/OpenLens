@@ -119,12 +119,14 @@ The digest is always visible in the dashboard (*This week vs last*), and agents 
 
 ## After the deploy: hand it to your agent
 
-```
-Connect <app> to OpenLens at https://<your-domain>.
-Guide: https://<your-domain>/agents.md — admin token: <token>.
-```
+Open the server and sign in with the admin token: OpenLens asks for your email and a password and creates your admin account. You then land on **Get started** (#777), four steps that tick themselves:
 
-The agent creates the project, wires the SDK with roles, writes the feature map and sends you a login link.
+1. *Your admin account*.
+2. *Connect your coding agent*: **Create the agent token** makes a `write` token for every project (never the admin token, #776) and shows the commands to install `openlens-cli`, add it as an MCP server, and the prompt to paste into the agent. The step ticks on the agent's first call.
+3. *First app connected*: the agent creates the project and adds the SDK; the step ticks on the first event.
+4. *App wired*: users identified with their role, a feature map pushed, a release recorded.
+
+The agent creates the project, wires the SDK with roles, writes the feature map and records releases. The admin token stays the operator's way back in.
 
 ## Already on OpenTelemetry
 

@@ -9,7 +9,7 @@ On Coolify, the template maps two values that Coolify generates itself: the publ
 1. In Coolify: **New Resource → Docker Compose (empty)**, then paste `deploy/coolify/openlens.yaml`.
 2. Click **Deploy**. Coolify assigns a domain and generates `SERVICE_PASSWORD_64_OPENLENSADMIN`, which is the admin token.
 3. Open the domain and log in with that token. Or let your agent call `POST /api/login-links` and send you the link.
-   The first time, OpenLens asks for your email and a password and creates your admin account, so you sign in without the token from then on and the team list knows who you are (you can skip it). Invite others from **Team**.
+   The first time, OpenLens asks for your email and a password and creates your admin account, so you sign in without the token from then on and the team list knows who you are (you can skip it). Then follow **Get started** to connect your coding agent with its own token. Invite others from **Team**.
 
 The template follows the minor channel of the current release (for example `:0.5`): a redeploy brings its fixes, never a behaviour change. Moving to the next minor is a choice: read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md), then change the tag (for example to `:0.6`) and redeploy. To take every release as it comes, use `:latest` instead. The template is updated to each new minor by the release train, so a new install starts on the newest one.
 

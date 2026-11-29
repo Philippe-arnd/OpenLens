@@ -1,0 +1,140 @@
+//! Get started (#777): four steps from the first login to a wired app,
+//! each ticked by what the server sees, and the agent's token page.
+
+use super::*;
+
+/// The number of steps done, as the card says it.
+async fn done_of(h: &Harness, cookie: &str) -> String {
+    let page = body_text(get(h, "/setup", Some(cookie), false).await).await;
+    let at = page.find(" of 4 done").expect("the card counts its steps");
+    page[at.saturating_sub(1)..at].to_owned()
+}
+
+#[tokio::test]
+async fn get_started_ticks_each_step_from_what_the_server_sees() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    assert_eq!(done_of(&h, &owner).await, "0");
+
+    // The agent's token: a write token for every project, shown once.
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::post("/setup/agent")
+                .header("cookie", &owner)
+                .header("origin", "http://localhost:8686")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("label=my+agent"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let page = body_text(r).await;
+    let token = page
+        .split("OPENLENS_TOKEN=")
+        .nth(1)
+        .and_then(|t| t.split_whitespace().next())
+        .unwrap()
+        .to_owned();
+    assert!(token.starts_with("olt_"), "{token}");
+    assert!(page.contains("Connect this app to OpenLens at"));
+    let tokens = h.state.meta.api_tokens().unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(
+        (
+            tokens[0].scope.as_str(),
+            tokens[0].projects.is_none(),
+            tokens[0].label.as_str()
+        ),
+        ("write", true, "my agent")
+    );
+    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    assert!(
+        !again.contains(&token),
+        "a reload never shows the token again"
+    );
+    assert!(again.contains("Waiting for the agent"));
+
+    // One call with it ticks step 2.
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/projects")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(done_of(&h, &owner).await, "1");
+    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    assert!(again.contains("my agent · last call"), "{again}");
+
+    // A capture with the project's key ticks step 3 (the batch also
+    // identifies a user with a role).
+    let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    assert_eq!(done_of(&h, &owner).await, "2");
+
+    // A feature map and a release wire it.
+    h.state
+        .meta
+        .save_feature_map(
+            "default",
+            "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n",
+        )
+        .unwrap();
+    h.state
+        .meta
+        .record_deploy(
+            "default",
+            &openlens_meta::deploys::Deploy {
+                environment: "production".into(),
+                release: Some("v1".into()),
+                commit: None,
+                status: "succeeded".into(),
+                at: 1_700_000_000,
+                source: "plain".into(),
+            },
+            1_700_000_000,
+        )
+        .unwrap();
+    assert_eq!(done_of(&h, &owner).await, "3");
+
+    // The board carries the compact line while the setup is not done.
+    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(
+        board.contains("get-started-line"),
+        "the board shows Get started"
+    );
+
+    // Viewers never see it.
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": "v@example.com", "role": "viewer"}),
+    )
+    .await;
+    for page in ["/setup", "/setup/agent"] {
+        assert_eq!(
+            get(&h, page, Some(&viewer), false).await.status(),
+            StatusCode::FORBIDDEN,
+            "{page}"
+        );
+    }
+    let board = body_text(get(&h, "/p/default", Some(&viewer), false).await).await;
+    assert!(!board.contains("get-started-line"));
+}
+
+/// Before the first project, `/` is the card for the owner.
+#[tokio::test]
+async fn the_home_page_is_get_started_before_the_first_project() {
+    let h = harness();
+    h.state.meta.delete_project("default").ok();
+    let owner = login_cookie(&h).await;
+    let home = get(&h, "/", Some(&owner), false).await;
+    assert_eq!(home.status(), StatusCode::OK);
+    let page = body_text(home).await;
+    assert!(page.contains("Get started") && page.contains("href=\"/setup/agent\""));
+}

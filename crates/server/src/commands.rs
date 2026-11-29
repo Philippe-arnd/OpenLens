@@ -109,6 +109,10 @@ impl Host for AppState {
         crate::fixed_public_url()
     }
 
+    fn password_login(&self) -> bool {
+        crate::password::enabled()
+    }
+
     async fn cached_board(
         &self,
         project: &Project,
