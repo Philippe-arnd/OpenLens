@@ -687,6 +687,27 @@ async fn errors_page(
         .filters
         .filters(&auth::tz_for(&state, &headers, &p.timezone));
     let origin = q.origin();
+    let shell = openlens_ui::waiting_shell(
+        "Errors",
+        &openlens_ui::ProjectInfo {
+            id: &p.id,
+            name: &p.name,
+            key: &p.api_key,
+        },
+        "Computing the errors…",
+        None,
+    );
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, errors_content(state, p, f, origin)).await
+}
+
+/// The Errors page of `p`, computed now.
+async fn errors_content(
+    state: AppState,
+    p: openlens_meta::Project,
+    f: openlens_engine::Filters,
+    origin: openlens_engine::Origin,
+) -> Response {
     let map = crate::load_map(&state, &p.id).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
     let info = openlens_ui::ProjectInfo {

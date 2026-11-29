@@ -72,6 +72,7 @@ mod slo;
 mod status_page;
 mod storage;
 mod stored_urls;
+mod streamed;
 mod surveys;
 mod tickets;
 mod timeline;
