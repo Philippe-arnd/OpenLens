@@ -769,6 +769,7 @@ fn status(state: &'static str, open: &[&str]) -> openlens_engine::commands::aler
             .map(|r| ((*r).to_owned(), 1_700_000_000, "cause".to_owned()))
             .collect(),
         maintenance: Vec::new(),
+        failing_channels: Vec::new(),
     }
 }
 
@@ -780,6 +781,23 @@ fn cells(html: &str) -> Vec<String> {
         .skip(1)
         .map(str::to_owned)
         .collect()
+}
+
+#[test]
+fn a_failing_alert_channel_is_flagged_but_never_on_a_share() {
+    let b = Board {
+        alerts: Some(openlens_engine::commands::alerts::Status {
+            failing_channels: vec!["#ops Slack".into()],
+            ..status("up", &[])
+        }),
+        ..full()
+    };
+    let html = page(&b);
+    let flagged = cells(&html)
+        .into_iter()
+        .find(|c| c.contains("Alerts failing"));
+    assert!(flagged.is_some_and(|c| !c.starts_with("good") && c.contains("#ops Slack")));
+    assert!(!shared_page(&b).contains("#ops Slack"));
 }
 
 #[test]

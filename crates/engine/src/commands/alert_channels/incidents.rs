@@ -42,17 +42,12 @@ pub fn incident_key(msg: &Message) -> String {
         .collect()
 }
 
-/// How bad: `critical` for the app down or a certificate expired, `info`
-/// for a test, else `warning`.
+/// How bad, on the routing's scale (`critical` for the app or a monitored
+/// environment down or a certificate expired, `info` for a test or a
+/// board finding, else `warning`), so a channel's minimum severity and
+/// the service's agree.
 fn severity(msg: &Message) -> &'static str {
-    // A monitored environment's rules read `env:<env>:<check>` (#410).
-    let rule =
-        crate::environments::split_incident_rule(&msg.rule).map_or(msg.rule.as_str(), |(_, c)| c);
-    match rule {
-        "down" | "cert_expired" => "critical",
-        "test" => "info",
-        _ => "warning",
-    }
+    super::routing::Severity::of(&msg.rule).as_str()
 }
 
 /// ntfy: the text as the body, the title and priority as headers, and
