@@ -8,21 +8,39 @@ use super::*;
 /// rest are one link away, on the Events page filtered on them.
 pub(crate) const LATEST: usize = 30;
 
+/// What a person's page shows (#673: grouped instead of a
+/// `too_many_arguments` allow).
+#[derive(Clone, Copy)]
+pub struct PersonPage<'a> {
+    /// Their distinct id.
+    pub who: &'a str,
+    /// Their profile, `None` for an anonymous visitor.
+    pub person: Option<&'a openlens_meta::Person>,
+    /// Roles over time: (role, since).
+    pub roles: &'a [(String, String)],
+    /// Their recordings.
+    pub replays: &'a [openlens_replay::Summary],
+    /// Their latest events, newest first.
+    pub events: &'a [EventRow],
+}
+
 /// A person's profile (#222): who they are, their role over time, their
 /// recordings, their latest events and errors. Admins get the privacy
 /// danger zone; `confirm` opens the dialog that forgets them (#545).
-#[allow(clippy::too_many_arguments)]
 pub fn person(
     p: &ProjectInfo<'_>,
-    who: &str,
-    person: Option<&openlens_meta::Person>,
-    roles: &[(String, String)],
-    replays: &[openlens_replay::Summary],
-    events: &[EventRow],
+    view: PersonPage<'_>,
     tz: &str,
     admin: bool,
     confirm: Option<Confirm>,
 ) -> Markup {
+    let PersonPage {
+        who,
+        person,
+        roles,
+        replays,
+        events,
+    } = view;
     use crate::detail::{
         confirm_dialog, confirm_href, danger_item, danger_zone, entity, typed_form,
     };

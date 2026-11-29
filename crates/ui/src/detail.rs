@@ -256,7 +256,20 @@ mod tests {
                 session_id: None,
             })
             .collect();
-        let html = person(&P, "ana", None, &[], &[], &rows, "UTC", true, None).into_string();
+        let html = person(
+            &P,
+            crate::PersonPage {
+                who: "ana",
+                person: None,
+                roles: &[],
+                replays: &[],
+                events: &rows,
+            },
+            "UTC",
+            true,
+            None,
+        )
+        .into_string();
         let listed = rows
             .iter()
             .filter(|r| html.contains(&format!(">{}<", r.event)))

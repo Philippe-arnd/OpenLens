@@ -87,11 +87,13 @@ pub(crate) async fn person(
         StatusCode::OK,
         openlens_ui::person(
             &info,
-            &who,
-            prof.person.as_ref(),
-            &prof.roles,
-            &prof.replays,
-            &prof.events,
+            openlens_ui::PersonPage {
+                who: &who,
+                person: prof.person.as_ref(),
+                roles: &prof.roles,
+                replays: &prof.replays,
+                events: &prof.events,
+            },
             &tz,
             auth::viewer(&state, &headers).is_some_and(|v| v.admin),
             q.action(),
