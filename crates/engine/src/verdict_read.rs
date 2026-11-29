@@ -287,6 +287,13 @@ pub async fn judge(
 /// needs: a new error group is then one not seen since the previous
 /// release started.
 ///
+/// The answer is kept for [`LATEST_FOR`] per data root, project,
+/// environment, map version, last closed day, the newest release and the
+/// one before it, the goals and the features the newest touched (#748):
+/// seven grouped queries over the release's days were paid again on every
+/// recompute of every board (after each flush), for a verdict that moves
+/// over hours. A new release, a new day or a new map is another key.
+///
 /// # Errors
 /// A failed query.
 pub async fn judge_latest(
@@ -296,9 +303,112 @@ pub async fn judge_latest(
     releases: &[Release],
     now: DateTime<Utc>,
 ) -> Result<Option<Report>> {
+    let key = latest_key(q, project, &scope, releases, now);
+    if let Some(kept) = key.as_deref().and_then(kept_latest) {
+        return Ok(kept);
+    }
+    let out = judge_latest_now(q, project, scope, releases, now).await?;
+    if let Some(key) = key {
+        keep_latest(key, &out);
+    }
+    Ok(out)
+}
+
+/// [`judge_latest`], computed: never the kept answer.
+async fn judge_latest_now(
+    q: &QueryEngine,
+    project: &str,
+    scope: Scope<'_>,
+    releases: &[Release],
+    now: DateTime<Utc>,
+) -> Result<Option<Report>> {
     Ok(judge_from(q, project, scope, releases, now, true)
         .await?
         .pop())
+}
+
+/// How long the board's verdict is reused: a fraction of the hours a
+/// verdict moves over, so a release going bad still shows within minutes
+/// (the Releases page always judges now).
+const LATEST_FOR: std::time::Duration = std::time::Duration::from_secs(600);
+/// Verdicts kept at most (one per project and environment in practice;
+/// the oldest goes first).
+const LATEST_KEPT: usize = 256;
+
+type LatestCache = std::sync::Mutex<HashMap<String, (std::time::Instant, Option<Report>)>>;
+
+fn latest_cache() -> &'static LatestCache {
+    static CACHE: std::sync::OnceLock<LatestCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(LatestCache::default)
+}
+
+/// What [`judge_latest`]'s answer depends on besides the data of the day:
+/// none when the environment has no release with traffic (nothing is read
+/// then).
+fn latest_key(
+    q: &QueryEngine,
+    project: &str,
+    scope: &Scope<'_>,
+    releases: &[Release],
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let ours = ordered(releases, scope.environment, scope.tz);
+    let newest = ours.last()?.1;
+    let previous = ours
+        .len()
+        .checked_sub(2)
+        .and_then(|i| ours.get(i))
+        .map(|(_, r)| (&r.release, &r.first_seen));
+    Some(format!(
+        "{}\u{0}{project}\u{0}{}\u{0}{:?}\u{0}{}\u{0}{:?}\u{0}{previous:?}\u{0}{:?}\u{0}{:?}",
+        q.root().display(),
+        scope.environment,
+        scope.map.map(|(_, v)| v),
+        openlens_query::last_closed(now),
+        (&newest.release, &newest.first_seen),
+        scope.goals,
+        scope.touched.get(&newest.release),
+    ))
+}
+
+/// The verdict kept for `key`, when recent enough. A poisoned lock reads
+/// as nothing kept: the verdict is judged again.
+fn kept_latest(key: &str) -> Option<Option<Report>> {
+    let cache = latest_cache().lock().ok()?;
+    let (at, r) = cache.get(key)?;
+    (at.elapsed() < LATEST_FOR).then(|| r.clone())
+}
+
+fn keep_latest(key: String, r: &Option<Report>) {
+    let Ok(mut cache) = latest_cache().lock() else {
+        return;
+    };
+    cache.retain(|_, (at, _)| at.elapsed() < LATEST_FOR);
+    if cache.len() >= LATEST_KEPT
+        && let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(k, _)| k.clone())
+    {
+        cache.remove(&oldest);
+    }
+    cache.insert(key, (std::time::Instant::now(), r.clone()));
+}
+
+/// The releases of `environment` with traffic in `releases`, oldest first
+/// (by first seen, read in `tz`, then by name).
+fn ordered<'a>(
+    releases: &'a [Release],
+    environment: &str,
+    tz: &str,
+) -> Vec<(DateTime<Utc>, &'a Release)> {
+    let mut ours: Vec<(DateTime<Utc>, &Release)> = releases
+        .iter()
+        .filter(|r| r.environment == environment && r.users > 0)
+        .filter_map(|r| Some((crate::board_window::parse_local(&r.first_seen, tz)?, r)))
+        .collect();
+    ours.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));
+    ours
 }
 
 async fn judge_from(
@@ -316,15 +426,10 @@ async fn judge_from(
         goals,
         touched,
     } = scope;
-    let mut ours: Vec<(DateTime<Utc>, &Release)> = releases
-        .iter()
-        .filter(|r| r.environment == environment && r.users > 0)
-        .filter_map(|r| Some((crate::board_window::parse_local(&r.first_seen, tz)?, r)))
-        .collect();
+    let ours = ordered(releases, environment, tz);
     if ours.is_empty() {
         return Ok(Vec::new());
     }
-    ours.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));
     // The newest and the one before it: the days since the older of the
     // two started, plus the day it started in.
     let (skip, days) = if latest_only {
@@ -375,3 +480,6 @@ async fn judge_from(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests;

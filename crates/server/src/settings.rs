@@ -210,7 +210,8 @@ async fn page_at(
         Some("test-none") => {
             Some("No channel is set: add an email (SMTP), a webhook or an ntfy topic.")
         }
-        _ => None,
+        Some(other) => crate::alert_channels::notice(other),
+        None => None,
     };
     let env_tab = tab == openlens_ui::SettingsTab::Environments;
     let (environments, allow) = if env_tab {
@@ -263,6 +264,11 @@ async fn page_at(
     let a = alerts::GetSettings::run(&state, &Caller::default(), project_input(&p.id))
         .await
         .unwrap_or_default();
+    let channels = if tab == openlens_ui::SettingsTab::Alerts {
+        crate::alert_channels::project_card(&state, &headers, &p.id, viewer.admin).await
+    } else {
+        None
+    };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -311,9 +317,8 @@ async fn page_at(
                         quiet: a.quiet,
                         health_path: a.health_path,
                         email: a.email,
-                        webhook: a.webhook,
-                        ntfy: a.ntfy,
                         smtp: crate::digest::login_mail().is_some(),
+                        channels,
                     }
                 },
             },
@@ -364,6 +369,15 @@ pub(crate) fn setup_steps(
         href,
         detail: None,
     };
+    // An instance channel serves every project that inherits it (#800).
+    let (alerting, inherited) = crate::alert_channels::setup_state(&state.meta, project);
+    let mut alert_step = step(
+        "An alert channel (email, webhook or ntfy)",
+        (a.email && smtp) || alerting,
+        true,
+        format!("{base}/alerts"),
+    );
+    alert_step.detail = inherited.then(|| "Inherited from the instance".to_owned());
     vec![
         step(
             "First event received",
@@ -377,12 +391,7 @@ pub(crate) fn setup_steps(
             true,
             base.clone(),
         ),
-        step(
-            "An alert channel (email, webhook or ntfy)",
-            (a.email && smtp) || !a.webhook.is_empty() || !a.ntfy.is_empty(),
-            true,
-            format!("{base}/alerts"),
-        ),
+        alert_step,
         step(
             "Releases detected",
             releases,
@@ -661,10 +670,6 @@ pub(crate) struct AlertsForm {
     health_path: String,
     #[serde(default)]
     email: Option<String>,
-    #[serde(default)]
-    webhook: String,
-    #[serde(default)]
-    ntfy: String,
 }
 
 /// `POST /p/{id}/settings/alerts` (#256).
@@ -698,8 +703,6 @@ pub(crate) async fn alerts(
             path.to_owned()
         },
         email: f.email.as_deref() == Some("on"),
-        webhook: f.webhook.trim().to_owned(),
-        ntfy: f.ntfy.trim().to_owned(),
     };
     let input = alerts::SetSettingsInput {
         project: id.clone(),

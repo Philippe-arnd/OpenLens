@@ -515,6 +515,13 @@ async fn compute(
         tracing::warn!(project, %reason, "latest release not judged");
     }
     board.latest_release = Some(latest);
+    // The week's feedback per feature for the insight cards (#718), read
+    // only when there are cards to carry it. Kept with the board, as the
+    // revenue is (#480): read on every page, it made a cached board page
+    // as slow as a query (#791).
+    if !board.insights.is_empty() {
+        board.feedback_week = crate::feedback::week(state, project, f).await;
+    }
     let entry = Entry {
         generation,
         at: Instant::now(),
