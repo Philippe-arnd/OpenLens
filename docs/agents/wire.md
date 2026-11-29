@@ -2,7 +2,7 @@
 
 You are the agent that maintains a web app. Your goal is that the product manager's **first login shows a populated Focus board**, with no manual setup on their side.
 
-**Start here.** Call the MCP tool `onboarding` (or `openlens-cli onboarding`, `GET /api/setup`). It says what is done on this server, the `next` step (with the tool and the step of this guide), and the `suggestions` to propose to your user once the app is wired. Follow `next` until it is null. Propose a suggestion with `needs_operator: true` (alerts, the status page, email, backups, the AI key) to your user and wait for their answer; never turn one on alone.
+**Start here.** Call the MCP tool `onboarding` (or `openlens-cli onboarding`, `GET /api/setup`). It says what is done on this server, the `next` step (with the tool and the step of this guide), and the `suggestions` to propose to your user once the app is wired. Send your user to its `watch_url`: the project's *Setup progress* page shows them each step as you do it, and what waits for them (the app address, an alert channel). Follow `next` until it is null. Propose a suggestion with `needs_operator: true` (alerts, the status page, email, backups, the AI key) to your user and wait for their answer; never turn one on alone.
 
 **No OpenLens server yet?** Deploy one first with the [self-hosting guide](../deploy/README.md): [Docker](../deploy/docker.md), [binary + systemd](../deploy/systemd.md), [Kubernetes](../deploy/kubernetes.md) (Helm or Kustomize) or [Coolify](../deploy/coolify.md). None needs any configuration.
 

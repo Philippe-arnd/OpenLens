@@ -505,3 +505,27 @@ fn stale_flags_judges_only_settled_flags_from_production_page_views() {
     assert_eq!(ready, ["old-editor", "new-nav"]);
     assert_eq!(v["in_rollout"], json!(["beta", "ramp"]));
 }
+
+/// `verify` reports the project's one checklist (#799) and the required
+/// steps that wait for the human, never the optional ones.
+#[test]
+fn verify_reports_the_checklist_and_the_human_steps_left() {
+    let mut fake = wired();
+    fake.routes.push((
+        "GET",
+        "/api/setup",
+        200,
+        json!({ "projects": [
+            { "id": "other", "steps": [] },
+            { "id": "app", "steps": [
+                { "key": "map", "by": "agent", "required": true, "done": true, "label": "Feature map pushed" },
+                { "key": "app_url", "by": "human", "required": true, "done": false, "label": "App address" },
+                { "key": "s3", "by": "human", "required": false, "done": false, "label": "S3 copy" },
+            ] },
+        ] }),
+    ));
+    let report = verify_report(&fake, "app").unwrap();
+    assert_eq!(report["setup"]["id"], "app");
+    assert_eq!(report["human_todo"], json!(["App address"]));
+    assert!(fake.sent("GET", "/api/setup?project=app").is_some());
+}

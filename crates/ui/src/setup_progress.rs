@@ -1,0 +1,380 @@
+//! *Setup progress* (#799, points 5, 6, 11, 13): one project's setup for a
+//! person who does not read code. The checklist of `setup.status` in
+//! order, each step ticked or with who does it: what the coding agent is
+//! doing, what waits for the person. On it, the app address when it is
+//! empty and the other hosts seen without a rule, each with its
+//! environment. Every step not done says what it does, who does it and
+//! the exact action: for the agent's, the prompt to give it. No
+//! JavaScript: while the agent works, the page refreshes itself every 5 s
+//! (`<meta http-equiv="refresh">`) and stops once the agent's steps are
+//! done.
+
+use openlens_engine::commands::setup::{By, ProjectSetup, ProjectStep};
+
+use crate::project_settings::progress_bar;
+use crate::*;
+
+/// What the page shows besides the checklist.
+#[derive(Debug, Default)]
+pub struct SetupProgress<'a> {
+    /// The coding agent's last call, in words ("Claude Code 2.1 · just
+    /// now"), when one called.
+    pub agent: Option<&'a str>,
+    /// An agent called in the last 10 minutes.
+    pub agent_active: bool,
+    /// The viewer may change the project (the forms).
+    pub admin: bool,
+    /// Hosts stored as `unknown` with no rule, with their events.
+    pub hosts: &'a [(String, i64)],
+    /// What was just saved.
+    pub notice: Option<&'a str>,
+    /// Refresh the page every 5 s.
+    pub refresh: bool,
+}
+
+/// Who does a step, for a person.
+#[must_use]
+pub fn by_words(by: By) -> &'static str {
+    match by {
+        By::Agent => "Your coding agent",
+        By::Human => "You",
+    }
+}
+
+/// Where a step of project `id`'s setup card leads: the alert channels
+/// for the alert step, else the step explained on *Setup progress*.
+fn step_href(id: &str, key: &str) -> String {
+    let id = url_enc(id);
+    match key {
+        "alerts" => format!("/p/{id}/settings/alerts"),
+        _ => format!("/p/{id}/setup#step-{key}"),
+    }
+}
+
+/// The project's setup card steps, from its checklist (#403, #799).
+#[must_use]
+pub fn project_setup_steps(s: &ProjectSetup) -> Vec<SetupStep> {
+    s.steps
+        .iter()
+        .map(|st| SetupStep {
+            label: st.label,
+            done: st.done,
+            required: st.required,
+            href: step_href(&s.id, st.key),
+            detail: st.detail.clone(),
+            by: Some(st.by),
+        })
+        .collect()
+}
+
+/// What a step does, and the action: a prompt for the agent's steps (the
+/// app and project named), a sentence and a link for the person's.
+fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
+    let (name, id) = (&s.name, &s.id);
+    let prompt = Action::Prompt;
+    let link =
+        |text: &'static str, href: String, label: &'static str| Action::Link { text, href, label };
+    match key {
+        "events" => (
+            "The SDK sends the app's page views and clicks. The first one shows the app is connected.",
+            prompt(format!(
+                "Add the OpenLens SDK to {name} (OpenLens project `{id}`): start with the MCP tool `onboarding`, follow step 2 of `guide`, deploy, then load a page and run `verify`."
+            )),
+        ),
+        "app_url" => (
+            "The address where your users open the app. Its host counts as production, and the events it already sent are re-classified.",
+            Action::AppUrl,
+        ),
+        "roles" => (
+            "Each signed-in user is identified with their role: numbers split by role, and a visitor's earlier visits join the person.",
+            prompt(format!(
+                "In {name} (OpenLens project `{id}`), call openlens.identify(user.id, {{ role }}) right after sign-in and account creation, with the app's real role field. Then run the MCP tool `verify`."
+            )),
+        ),
+        "map" => (
+            "The feature map names the app's features, their pages and their success events. Every number on the board is read through it.",
+            prompt(format!(
+                "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `feature_map_push`, then read `map_health` and fix what it finds."
+            )),
+        ),
+        "release" => (
+            "Each deploy is recorded with its version, so each release gets a verdict: healthy or regressed.",
+            prompt(format!(
+                "Record each release of {name} (OpenLens project `{id}`) from the deploy step: `openlens-cli release <version> --project {id}` or the deploy hook (MCP tool `deploy_hook`), with the same version the SDK sends."
+            )),
+        ),
+        "alerts" => (
+            "Where OpenLens tells you the app is down or its traffic stopped: an email, a webhook or an ntfy topic. A channel set for the instance serves every project.",
+            link(
+                "Add a channel for this project, or one for every project.",
+                format!("/p/{}/settings/alerts", url_enc(id)),
+                "Alert channels",
+            ),
+        ),
+        "source_maps" => (
+            "Errors show the original file and line instead of minified code.",
+            prompt(format!(
+                "In the deploy step of {name} (OpenLens project `{id}`), upload each build's source maps with its release: `openlens-cli release <version> --project {id} --sourcemaps <build dir>`, or the `openlens-release` GitHub Action."
+            )),
+        ),
+        "s3" => (
+            "A second copy of the data on S3-compatible storage, in case the server's disk is lost.",
+            link(
+                "Whoever runs the server sets the S3 variables and restarts it; Storage shows whether the copy is on.",
+                "/settings/storage".to_owned(),
+                "Storage",
+            ),
+        ),
+        "smtp" => (
+            "Emails: the weekly digest, alerts by email and sign-in links for the team.",
+            link(
+                "Whoever runs the server sets the SMTP variables and restarts it; Storage shows whether email is on.",
+                "/settings/storage".to_owned(),
+                "Storage",
+            ),
+        ),
+        _ => (
+            "Ask answers product questions from the numbers, with a model you choose.",
+            link(
+                "Add a model and its key.",
+                "/settings/ai".to_owned(),
+                "AI settings",
+            ),
+        ),
+    }
+}
+
+/// How a step is done.
+enum Action {
+    /// The prompt to give the agent.
+    Prompt(String),
+    /// The app address form.
+    AppUrl,
+    /// A sentence and the page where it is done.
+    Link {
+        text: &'static str,
+        href: String,
+        label: &'static str,
+    },
+}
+
+/// The app address form.
+fn app_url_form(id: &str, admin: bool) -> Markup {
+    if !admin {
+        return html! { p.small { "An admin of the project enters it." } };
+    }
+    html! {
+        form.form-body method="post" action={ "/p/" (url_enc(id)) "/setup/app-url" } {
+            div.form-grid {
+                label.field { "App address"
+                    input type="url" name="app_url" required maxlength="300" placeholder="https://app.example.com";
+                    small { "Where your users open the app, starting with https://." }
+                }
+            }
+            button.btn.primary type="submit" { "Save the address" }
+        }
+    }
+}
+
+/// One step: ticked or numbered, who does it, where it stands, and while
+/// not done what it does and the action.
+fn step(
+    s: &ProjectSetup,
+    n: usize,
+    st: &ProjectStep,
+    v: &SetupProgress<'_>,
+    current: bool,
+) -> Markup {
+    let state = match (st.done, st.by) {
+        (true, _) => "Done",
+        (false, By::Human) => "Waiting for you",
+        (false, By::Agent) if current && v.agent_active => "Your agent is on it",
+        (false, By::Agent) => "Waiting for your agent",
+    };
+    html! {
+        div class={ "step " (if st.done { "done" } else { "todo" }) } id={ "step-" (st.key) } {
+            span.state {
+                @if st.done { (icon("task")) span.sr-only { "Done:" } } @else { (n) }
+            }
+            div {
+                b { (st.label) }
+                p.small { (by_words(st.by)) @if let Some(d) = &st.detail { " · " (d) } }
+                @if !st.done {
+                    @let e = explain(s, st.key);
+                    p { (e.0) }
+                    @match e.1 {
+                        Action::Prompt(text) => {
+                            p.small { "Give your agent this prompt:" }
+                            pre.snippet { code { (text) } }
+                        }
+                        Action::AppUrl => { (app_url_form(&s.id, v.admin)) }
+                        Action::Link { text, href, label } => {
+                            p.small { (text) " " a href=(href) { (label) } }
+                        }
+                    }
+                }
+            }
+            @if st.done { span.status.good { "Done" } } @else { span.status { (state) } }
+        }
+    }
+}
+
+/// The hosts seen without a rule, each with its environment.
+fn hosts_card(id: &str, v: &SetupProgress<'_>) -> Markup {
+    let action = format!("/p/{}/settings/environments", url_enc(id));
+    html! {
+        section.card.wide aria-labelledby="hosts-h" {
+            h2 #hosts-h { (icon("route")) "Other addresses sending events" }
+            p.small { "These hosts send events but nothing says which environment they are, so they count in no production number. Say what each one is: its events already received are re-classified too." }
+            @for (host, events) in v.hosts {
+                @if v.admin {
+                    form.inline method="post" action=(action) {
+                        input type="hidden" name="action" value="rule";
+                        input type="hidden" name="back" value="setup";
+                        input type="hidden" name="relabel" value="1";
+                        input type="hidden" name="host" value=(host);
+                        span.mono { (host) } " "
+                        span.muted.small { (compact(*events)) " events" } " "
+                        select name="env" aria-label={ "Environment of " (host) } {
+                            @for n in ["production", "staging", "preview", "development", "ignore"] { option value=(n) { (n) } }
+                        }
+                        " "
+                        button.ghost type="submit" { "Save" }
+                    }
+                } @else {
+                    p.small { span.mono { (host) } " · " (compact(*events)) " events" }
+                }
+            }
+        }
+    }
+}
+
+/// `/p/{id}/setup`.
+pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgress<'_>) -> Markup {
+    let req: Vec<&ProjectStep> = s.steps.iter().filter(|st| st.required).collect();
+    let opt: Vec<&ProjectStep> = s.steps.iter().filter(|st| !st.required).collect();
+    let current = req.iter().position(|st| !st.done && st.by == By::Agent);
+    let human_left = req
+        .iter()
+        .filter(|st| !st.done && st.by == By::Human)
+        .count();
+    layout(
+        "Setup progress",
+        Some(p),
+        html! {
+            @if v.refresh { meta http-equiv="refresh" content="5"; }
+            div.heading { div {
+                h1 { "Setup progress" }
+                p.muted { "What your coding agent does for " (s.name) " and what waits for you. Each step ticks itself when OpenLens sees it done." }
+            } }
+            @if let Some(n) = v.notice { p.notice role="status" { (n) } }
+            section.card.wide.setup aria-label="Setup progress" {
+                div.setup-head {
+                    div.section-head {
+                        h2 { (if s.complete() { "Set up" } else { "Required steps" }) }
+                        span.muted.num { (s.done) " of " (s.total) " done" }
+                    }
+                    (progress_bar(s.done, s.total, &format!("{} of {} required steps done", s.done, s.total)))
+                    p.small {
+                        @match v.agent {
+                            Some(a) => { "Your agent: " (a) "." }
+                            None => { "No coding agent has called yet: " a href="/setup/agent" { "connect it" } "." }
+                        }
+                        @if human_left > 0 { " " (human_left) " step(s) wait for you." }
+                        @if v.refresh {
+                            " This page refreshes itself while your agent works ("
+                            a href={ "/p/" (url_enc(p.id)) "/setup?still=1" } { "stop refreshing" } ")."
+                        }
+                    }
+                }
+                div.steps {
+                    @for (i, st) in req.iter().enumerate() { (step(s, i + 1, st, v, current == Some(i))) }
+                }
+            }
+            @if !v.hosts.is_empty() { (hosts_card(p.id, v)) }
+            section.card.wide.setup aria-labelledby="optional-h" {
+                div.section-head { h2 #optional-h { "Optional" } }
+                div.steps {
+                    @for (i, st) in opt.iter().enumerate() { (step(s, req.len() + i + 1, st, v, false)) }
+                }
+            }
+            div.actions { a.btn href={ "/p/" (url_enc(p.id)) "/settings" } { "Project settings" } }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn st(key: &'static str, by: By, required: bool, done: bool) -> ProjectStep {
+        ProjectStep {
+            key,
+            label: key,
+            by,
+            required,
+            done,
+            detail: None,
+            how: None,
+        }
+    }
+
+    fn setup(app_url: bool) -> ProjectSetup {
+        let steps = vec![
+            st("events", By::Agent, true, true),
+            st("app_url", By::Human, true, app_url),
+            st("map", By::Agent, true, false),
+            st("source_maps", By::Agent, false, false),
+            st("s3", By::Human, false, false),
+        ];
+        ProjectSetup {
+            id: "shop".into(),
+            name: "Shop".into(),
+            done: 1 + usize::from(app_url),
+            total: 3,
+            steps,
+            watch_url: "/p/shop/setup".into(),
+            map_score: None,
+        }
+    }
+
+    /// Each step not done says who does it and the exact action: the
+    /// agent's a prompt naming the project, never an unrelated page.
+    #[test]
+    fn steps_say_who_does_them_and_the_action() {
+        let hosts = [("kanban.example.com".to_owned(), 22)];
+        let v = SetupProgress {
+            admin: true,
+            agent_active: true,
+            agent: Some("Claude Code 2.1 · just now"),
+            hosts: &hosts,
+            refresh: true,
+            notice: None,
+        };
+        let p = ProjectInfo {
+            id: "shop",
+            name: "Shop",
+            key: "pk",
+        };
+        let html = setup_progress_page(&p, &setup(false), &v).into_string();
+        assert!(html.contains("http-equiv=\"refresh\""));
+        assert!(html.contains("Your agent is on it") && html.contains("Waiting for you"));
+        assert!(html.contains("feature_map_push") && html.contains("project `shop`"));
+        assert!(html.contains("action=\"/p/shop/setup/app-url\""));
+        assert!(
+            html.contains("<select name=\"env\"") && html.contains("name=\"back\" value=\"setup\"")
+        );
+        assert!(html.contains("id=\"step-source_maps\"") && html.contains("--sourcemaps"));
+        let still = SetupProgress {
+            refresh: false,
+            ..v
+        };
+        let done = setup_progress_page(&p, &setup(true), &still).into_string();
+        assert!(!done.contains("http-equiv") && !done.contains("/setup/app-url"));
+        // The card's steps lead to their explanation, never to the tokens.
+        let card = project_setup_steps(&setup(false));
+        assert!(card.iter().all(|c| !c.href.contains("/settings/tokens")));
+        assert!(card.iter().any(|c| c.href == "/p/shop/setup#step-s3"));
+    }
+}

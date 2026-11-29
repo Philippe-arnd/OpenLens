@@ -18,6 +18,7 @@ fn steps_of(s: &Status) -> Vec<SetupStep> {
             required: true,
             href: st.href.clone(),
             detail: st.detail.clone(),
+            by: None,
         })
         .collect()
 }
@@ -64,6 +65,9 @@ fn steps_card(s: &Status) -> Markup {
                     span.muted.num { (s.done) " of " (s.total) " done" }
                 }
                 (progress_bar(s.done, s.total, &format!("{} of {} steps done", s.done, s.total)))
+                @if let Some(w) = &s.watch_url {
+                    p.small { "Follow what your agent does, step by step: " a href=(w) { "Setup progress" } "." }
+                }
             }
             div.steps {
                 @for (i, st) in steps.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
@@ -281,6 +285,8 @@ mod tests {
             project: None,
             admin_token_agent: None,
             projects: Vec::new(),
+            watch_url: None,
+            agent_active: false,
             next: None,
             suggestions: Vec::new(),
         }

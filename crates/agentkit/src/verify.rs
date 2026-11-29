@@ -97,10 +97,37 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
         && map_status == 200;
     // The release layers (#524): reported, not required for `ok`.
     let layers = crate::agent_kit::release_layers(c, project)?;
+    let (setup, human_todo) = checklist(c, project)?;
     Ok(json!({ "ok": ok, "checks": checks, "features": features,
         "release_layers": layers,
+        "setup": setup,
+        "human_todo": human_todo,
         "robots_last_day": bots,
         "note": "features with 0 events have not been exercised yet; click through them once to confirm they fire" }))
+}
+
+/// The project's one checklist (#799), as `setup.status` has it (with the
+/// map's health score), and the labels of the required steps that wait
+/// for the human: tell your user, with the checklist's `watch_url`.
+fn checklist<A: Api + ?Sized>(c: &A, project: &str) -> Result<(Value, Value), String> {
+    let (status, v) = c.call("GET", &format!("/api/setup?project={project}"), None)?;
+    let setup = (status == 200)
+        .then_some(&v)
+        .and_then(|v| v["projects"].as_array())
+        .and_then(|ps| ps.iter().find(|p| p["id"] == project))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let todo: Vec<Value> = setup["steps"]
+        .as_array()
+        .map(|steps| {
+            steps
+                .iter()
+                .filter(|s| s["by"] == "human" && s["required"] == true && s["done"] == false)
+                .map(|s| s["label"].clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((setup, Value::Array(todo)))
 }
 
 /// The name of the linkage check in the verify report (#711).

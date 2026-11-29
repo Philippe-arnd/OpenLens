@@ -48,14 +48,28 @@ pub(crate) async fn pending_for(state: &AppState, viewer: Option<&Viewer>) -> Op
 }
 
 /// `GET /api/setup` (#779): any token; a token limited to some projects
-/// sees those.
-async fn api(State(state): State<AppState>, headers: HeaderMap) -> Response {
+/// sees those. `?project=` adds that project's map score (#799); the
+/// *Setup progress* addresses are absolute.
+async fn api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(input): Query<StatusInput>,
+) -> Response {
     if !crate::auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
     let caller = crate::commands::caller(&state, &headers);
-    match Get::run(&state, &caller, StatusInput::default()).await {
-        Ok(s) => axum::Json(s).into_response(),
+    match Get::run(&state, &caller, input).await {
+        Ok(mut s) => {
+            let base = crate::public_url(&headers);
+            if let Some(u) = &mut s.watch_url {
+                *u = format!("{base}{u}");
+            }
+            for p in &mut s.projects {
+                p.watch_url = format!("{base}{}", p.watch_url);
+            }
+            axum::Json(s).into_response()
+        }
         Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
 }

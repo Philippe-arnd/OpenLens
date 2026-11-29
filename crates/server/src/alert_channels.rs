@@ -81,14 +81,6 @@ pub(crate) fn notice(done: &str) -> Option<&'static str> {
     }
 }
 
-/// The alert step of a project's setup (#403): whether a webhook or ntfy
-/// channel serves it, and whether only the instance's do.
-pub(crate) fn setup_state(meta: &openlens_meta::Meta, project: &str) -> (bool, bool) {
-    let own = !meta.alert_channels(project).unwrap_or_default().is_empty();
-    let served = !cmd::effective(meta, project).is_empty();
-    (served, served && !own)
-}
-
 /// The channels card of a project's *Alerts* tab.
 pub(crate) async fn project_card(
     state: &AppState,

@@ -175,8 +175,9 @@ pub(crate) fn form_foot(button: &str, line: Markup) -> Markup {
 
 /// The setup of a project (#403, #546) as numbered steps: the required
 /// ones with a progress bar, the optional ones folded below. A done step
-/// is ticked; a step to do keeps its one action.
-pub(crate) fn setup_progress(steps: &[SetupStep]) -> Markup {
+/// is ticked; a step to do keeps its one action. `watch`: the project's
+/// *Setup progress* page (#799).
+pub(crate) fn setup_progress(steps: &[SetupStep], watch: Option<&str>) -> Markup {
     let req: Vec<&SetupStep> = steps.iter().filter(|s| s.required).collect();
     let opt: Vec<&SetupStep> = steps.iter().filter(|s| !s.required).collect();
     let done = req.iter().filter(|s| s.done).count();
@@ -190,6 +191,9 @@ pub(crate) fn setup_progress(steps: &[SetupStep]) -> Markup {
                     span.muted.num { (done) " of " (req.len()) " required · " (opt_done) " of " (opt.len()) " optional" }
                 }
                 (progress_bar(done, req.len(), &format!("{done} of {} required steps done", req.len())))
+                @if let Some(w) = watch {
+                    p.small { "What your coding agent does and what waits for you: " a href=(w) { "Setup progress" } "." }
+                }
             }
             div.steps {
                 @for (i, st) in req.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
@@ -237,7 +241,12 @@ pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
             div {
                 b { (st.label) }
                 @if let Some(d) = &st.detail { p { (d) } }
-                @if !st.required { p { "Optional" } }
+                @match (st.by, st.required) {
+                    (Some(by), true) => { p { (crate::by_words(by)) } }
+                    (Some(by), false) => { p { "Optional · " (crate::by_words(by)) } }
+                    (None, false) => { p { "Optional" } }
+                    (None, true) => {}
+                }
             }
             @if st.done {
                 span.status.good { "Done" }
@@ -255,7 +264,7 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
         @match v.detected_url { Some(u) => { "detected from pageviews, " span.mono { (u) } "." }, None => "detected from pageviews once some arrive." }
     };
     html! {
-        @if !v.setup.is_empty() { (setup_progress(&v.setup)) }
+        @if !v.setup.is_empty() { (setup_progress(&v.setup, Some(&format!("/p/{}/setup", url_enc(p.id))))) }
         @if v.admin {
             form.card.wide.form-card #project method="post" action=(base) aria-labelledby="project-h" {
                 div.section-head { h2 #project-h { (icon("gear")) "Project" } }
@@ -526,6 +535,7 @@ pub(crate) mod tests {
             required,
             href: href.into(),
             detail: None,
+            by: None,
         };
         vec![
             s("First event received", done > 0, true, "/s/install"),
@@ -600,17 +610,17 @@ pub(crate) mod tests {
     fn the_setup_bar_grows_with_the_steps_done_and_stays_in_its_track() {
         let mut last = -1.0;
         for done in 0..=3 {
-            let html = setup_progress(&steps(done)).into_string();
+            let html = setup_progress(&steps(done), None).into_string();
             let (bar, track) = (rect_width(&html, "bar"), rect_width(&html, "track"));
             assert!(bar > last, "{done} done: {bar} after {last}");
             assert!((0.0..=track).contains(&bar), "{bar} in {track}");
             last = bar;
         }
-        let all = setup_progress(&steps(3)).into_string();
+        let all = setup_progress(&steps(3), None).into_string();
         assert!(rect_width(&all, "track") - rect_width(&all, "bar") < 1e-9);
         // Only optional steps: the bar is full, never past its track.
         let optional: Vec<SetupStep> = steps(0).into_iter().filter(|s| !s.required).collect();
-        let html = setup_progress(&optional).into_string();
+        let html = setup_progress(&optional, None).into_string();
         assert!(rect_width(&html, "bar") <= rect_width(&html, "track"));
     }
 
@@ -618,7 +628,7 @@ pub(crate) mod tests {
     fn done_steps_are_ticked_and_steps_to_do_keep_their_action() {
         for done in 0..=3 {
             let list = steps(done);
-            let html = setup_progress(&list).into_string();
+            let html = setup_progress(&list, None).into_string();
             for st in &list {
                 let block = step_block(&html, st.label);
                 let link = format!(r#"href="{}""#, st.href);

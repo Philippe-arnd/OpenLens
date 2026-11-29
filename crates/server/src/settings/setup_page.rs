@@ -1,0 +1,146 @@
+//! `/p/{id}/setup` (#799, points 5, 6, 13): the project's *Setup
+//! progress*, fed by `setup.status`'s checklist: what the coding agent
+//! did and does, what waits for the person, the app address when it is
+//! empty and the hosts seen without a rule (each posts the *Environments*
+//! rule form, with the re-labelling). It refreshes itself every 5 s while
+//! a required step of the agent's is not done.
+
+use axum::extract::{Form, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::Deserialize;
+
+use openlens_engine::commands::setup::{project_setup, with_map_score};
+
+use super::{classify_app_host, load, oops};
+use crate::AppState;
+use crate::web::html_page;
+
+/// Hosts without a rule the page lists at most.
+const MAX_HOSTS: usize = 20;
+
+#[derive(Deserialize, Default)]
+pub(crate) struct SetupQuery {
+    #[serde(default)]
+    done: Option<String>,
+    /// `still=1`: no refresh, to type in the form.
+    #[serde(default)]
+    still: Option<String>,
+}
+
+/// `GET /p/{id}/setup`.
+pub(crate) async fn page(
+    crate::access::Signed(viewer): crate::access::Signed,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<SetupQuery>,
+) -> Response {
+    let Some(p) = load(&state, &id).await else {
+        return html_page(
+            StatusCode::NOT_FOUND,
+            openlens_ui::message("Not found", "No such project."),
+        );
+    };
+    let Ok(Some(mut s)) = project_setup(&state, &p.id) else {
+        return html_page(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            openlens_ui::message("Unavailable", "The metadata store is unavailable."),
+        );
+    };
+    with_map_score(&state, &mut s).await;
+    let instance = crate::setup::status(&state).await;
+    let agent = instance
+        .as_ref()
+        .and_then(|i| i.steps.iter().find(|st| st.key == "agent" && st.done))
+        .and_then(|st| st.detail.clone());
+    let rules = crate::environments::current(&state, &p.id);
+    let hosts: Vec<(String, i64)> = match openlens_engine::environments::environments(
+        &state.query,
+        &p.id,
+        &rules.rules,
+    )
+    .await
+    {
+        Ok(e) => e
+            .unclassified
+            .iter()
+            .take(MAX_HOSTS)
+            .map(|h| {
+                let n = e
+                    .hosts
+                    .iter()
+                    .filter(|r| &r.host == h && r.environment == "unknown")
+                    .map(|r| r.events)
+                    .sum();
+                (h.clone(), n)
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let notice = match q.done.as_deref() {
+        Some("app_url") => Some(
+            "Saved. Its host counts as production; the events it already sent are re-classified within a minute.",
+        ),
+        Some("relabelled") => Some("Saved, and the events already received re-classified."),
+        Some("environments") => Some("Saved."),
+        _ => None,
+    };
+    let info = openlens_ui::ProjectInfo {
+        id: &p.id,
+        name: &p.name,
+        key: &p.api_key,
+    };
+    let view = openlens_ui::SetupProgress {
+        agent: agent.as_deref(),
+        agent_active: instance.as_ref().is_some_and(|i| i.agent_active),
+        admin: viewer.admin,
+        hosts: &hosts,
+        notice,
+        refresh: s.waiting_on_agent() && q.still.is_none(),
+    };
+    html_page(
+        StatusCode::OK,
+        openlens_ui::setup_progress_page(&info, &s, &view),
+    )
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AppUrlForm {
+    #[serde(default)]
+    app_url: String,
+}
+
+/// `POST /p/{id}/setup/app-url`: the app address, from *Setup progress*.
+/// Its host becomes production, with its past events (#799, point 7a).
+pub(crate) async fn app_url(
+    _: crate::access::ProjectWrite,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(f): Form<AppUrlForm>,
+) -> Response {
+    let Some(origin) = crate::icon::origin(f.app_url.trim()) else {
+        return oops("The app address must start with https:// (or http://).");
+    };
+    if load(&state, &id).await.is_none() {
+        return oops("No such project.");
+    }
+    let (st, pid, o) = (state.clone(), id.clone(), origin.clone());
+    let saved = tokio::task::spawn_blocking(move || {
+        let r = st.meta.set_project_setting(&pid, "app_url", &o);
+        if r.is_ok() {
+            crate::icon::forget(&st, &pid);
+        }
+        r.map(drop)
+    })
+    .await;
+    match saved {
+        Ok(Ok(())) => {
+            classify_app_host(&state, &headers, &id, origin);
+            crate::privacy::audit(&state, &headers, Some(&id), "project.update", "app address");
+            Redirect::to(&format!("/p/{id}/setup?done=app_url")).into_response()
+        }
+        Ok(Err(e)) => oops(&e.to_string()),
+        Err(_) => oops("Try again."),
+    }
+}
