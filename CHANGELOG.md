@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- *Setup progress* no longer reloads every 5 s while a form on it waits for you (the app address, a host's environment, an approval): the reload wiped what you typed. A *refresh it* link shows what the agent did meanwhile (#842).
+
 ### Changed
 
 - The query memory pool is 45 % of the memory limit (128 MiB to 768 MiB, 768 MiB with no limit) instead of the limit minus 256 MiB, so the rest of the process has room under a 1 GiB cap (#748, D-133).
