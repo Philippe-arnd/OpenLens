@@ -133,17 +133,20 @@ It is deterministic. Its size is derived from these numbers, not chosen: about *
 
 **Locally:** with the perf build (a debug build is far too slow at this size), `./target/perf/xtask bench-gen /tmp/olp --profile persona --map-out /tmp/olp-map.yaml`, then start the server on `/tmp/olp` as in "How to run" and time the board. The data dir takes several GB: delete it afterwards (`docs/development.md`).
 
-**In CI:** the `scale` job of `perf.yml` (run by hand) with `scale_profile` set to `persona` and `scale_events` to `68000000` (or a smaller count for a scaled-down persona), and the caps to measure in `scale_memory`. The `scale_profile` input comes with its own CI change (rule 14); until it is merged, run it locally.
+**In CI:** the `scale` job of `perf.yml` (run by hand) with `scale_profile` set to `persona` and `scale_events` to `68000000` (or a smaller count for a scaled-down persona), and the caps to measure in `scale_memory`. The `scale_profile` input is in `perf.yml` since #742.
 
 | Persona, 90 days, budget on, one node | Value |
 | --- | --- |
-| events (known users, active a day) | not measured yet |
-| generation and rollups | not measured yet |
-| ingestion (`xtask bench`, events/s on one vCPU) | not measured yet |
-| data on disk, total and per day | not measured yet |
-| cold board (3 runs), per memory cap | not measured yet |
-| server CPU for the board | not measured yet |
-| server peak memory | not measured yet |
+| events (known users, active a day) | 67,690,012 (120,000 known users, about 30,000 active a day; 120,000 visitors) |
+| generation and rollups | 775 s to write the 90 days, of which 170 s of rollups (perf build, 4 vCPU) |
+| ingestion (`xtask bench`, events/s) | 96,100 events/s, capture p99 6.0 ms, 16.0 ms while boards are read (the run's `ingestion and board` job, standard bench data) |
+| data on disk, total and per day | 4,152 MB, about 46 MB a day |
+| cold board (3 runs), 2 GiB cap | 39.9 / 47.4 / 46.2 s (warm 43–51 s); role-filtered board 92 s; 4 filtered boards at once 126 s |
+| cold board (3 runs), 4 GiB cap | 44.3 / 75.9 / 70.2 s (warm 46–116 s); role-filtered board 82 s; 4 filtered boards at once 164 s |
+| server CPU for the board | 156–183 s (2 GiB), 174–297 s (4 GiB) |
+| server peak memory | 1,833–1,902 MB (2 GiB), 1,574–1,859 MB (4 GiB) |
+
+Measured on 2026-11-29, `main` at `b8af3ae` (v0.9.0 code), [run 46270121945](https://github.com/Philippe-arnd/OpenLens/actions/runs/46270121945). Every board answered (HTTP 200) under both caps, and none ran out of memory. **The board is about ten times over its 4 s target (D-097) at this size, and memory is not what limits it:** with twice the memory the peak stays under 1.9 GB and the board is no faster. It is CPU-bound, at 3 to 4 vCPU for 40 s or more. A second request is not faster than the first, so the board's cache does not help here either (the same observation as the 4 M rows above). Both are #748's to fix. Under 1 GiB the persona size was not measured: 4 M events already exceed it (#748).
 
 ## How to run
 
