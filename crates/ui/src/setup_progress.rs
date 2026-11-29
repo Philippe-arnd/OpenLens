@@ -7,7 +7,8 @@
 //! the exact action: for the agent's, the prompt to give it. No
 //! JavaScript: while the agent works, the page refreshes itself every 5 s
 //! (`<meta http-equiv="refresh">`) and stops once the app is wired or the
-//! agent stopped. Under the checklist, the *Now* line and what the agent
+//! agent stopped, and while a form on it waits for the person (#842: a
+//! reload would wipe what they type). Under the checklist, the *Now* line and what the agent
 //! did (#805, `setup_activity`).
 
 use openlens_engine::commands::setup::{Activity, By, ProjectSetup, ProjectStep};
@@ -256,6 +257,14 @@ fn hosts_card(id: &str, v: &SetupProgress<'_>) -> Markup {
     }
 }
 
+/// Something on the page waits for the person to type or choose (#842):
+/// the app address form, a host's environment, an approval to decide. A
+/// reload every 5 s would wipe it, so the page then does not refresh.
+fn waits_for_input(s: &ProjectSetup, v: &SetupProgress<'_>) -> bool {
+    let app_url = s.steps.iter().any(|st| st.key == "app_url" && !st.done);
+    (v.admin && (app_url || !v.hosts.is_empty())) || !v.approvals.is_empty()
+}
+
 /// `/p/{id}/setup`.
 pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgress<'_>) -> Markup {
     let req: Vec<&ProjectStep> = s.steps.iter().filter(|st| st.required).collect();
@@ -269,11 +278,13 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
         .steps
         .iter()
         .any(|st| !st.done && matches!(explain(s, st.key).1, Action::Prompt(_)));
+    let held = v.refresh && waits_for_input(s, v);
+    let refresh = v.refresh && !held;
     layout(
         "Setup progress",
         Some(p),
         html! {
-            @if v.refresh { meta http-equiv="refresh" content="5"; }
+            @if refresh { meta http-equiv="refresh" content="5"; }
             div.heading { div {
                 h1 { (icon("route")) "Setup progress" }
                 p.muted { "What your coding agent does for " (s.name) " and what waits for you. Each step ticks itself when OpenLens sees it done." }
@@ -293,9 +304,13 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                             None => { "No coding agent has called yet: " a href="/setup/agent" { "connect it" } "." }
                         }
                         @if human_left > 0 { " " (human_left) " step(s) wait for you." }
-                        @if v.refresh {
+                        @if refresh {
                             " This page refreshes itself while your agent works ("
                             a href={ "/p/" (url_enc(p.id)) "/setup?still=1" } { "stop refreshing" } ")."
+                        }
+                        @if held {
+                            " This page waits while you fill in the form below: "
+                            a href={ "/p/" (url_enc(p.id)) "/setup" } { "refresh it" } " to see what your agent did."
                         }
                     }
                 }
@@ -377,7 +392,10 @@ mod tests {
             key: "pk",
         };
         let html = setup_progress_page(&p, &setup(false), &v).into_string();
-        assert!(html.contains("http-equiv=\"refresh\""));
+        // #842: the address form and the hosts wait for the person, so the
+        // page holds still instead of wiping what they type.
+        assert!(!html.contains("http-equiv=\"refresh\""));
+        assert!(html.contains("refresh it"));
         assert!(html.contains("Your agent is on it") && html.contains("Waiting for you"));
         assert!(html.contains("feature_map_push") && html.contains("project `shop`"));
         assert!(html.contains("action=\"/p/shop/setup/app-url\""));
@@ -385,6 +403,18 @@ mod tests {
             html.contains("<select name=\"env\"") && html.contains("name=\"back\" value=\"setup\"")
         );
         assert!(html.contains("id=\"step-source_maps\"") && html.contains("--sourcemaps"));
+        // Nothing to fill in: the page follows the agent again.
+        let watching = SetupProgress { hosts: &[], ..v };
+        let html2 = setup_progress_page(&p, &setup(true), &watching).into_string();
+        assert!(html2.contains("http-equiv=\"refresh\"") && !html2.contains("refresh it"));
+        // A viewer has no form to fill: the page refreshes for them.
+        let viewer = SetupProgress {
+            admin: false,
+            hosts: &[],
+            ..v
+        };
+        let html3 = setup_progress_page(&p, &setup(false), &viewer).into_string();
+        assert!(html3.contains("http-equiv=\"refresh\""));
         let still = SetupProgress {
             refresh: false,
             ..v

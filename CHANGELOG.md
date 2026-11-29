@@ -11,6 +11,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **App maintainer** (#844, D-134): a third team role between viewer and admin. On their projects an App maintainer wires the app (app address, host rules, feature map, deploy hook and releases, flags, surveys) and owns their own `write` token, which may also create a project for them (it joins their projects and the token's). Alerts, the status page, announcements, deleting a project and the team stay with admins.
 - **Connect an app** (#841): step 3 of *Get started* asks the app's name and its addresses, each with its environment (production becomes the app address, the others host rules), creates the project, then gives the prompt for the coding agent that names it, and an *I sent it to my agent* button that leads to *Setup progress*, where the hand-over shows in the timeline.
 
+### Fixed
+
+- *Setup progress* no longer reloads every 5 s while a form on it waits for you (the app address, a host's environment, an approval): the reload wiped what you typed. A *refresh it* link shows what the agent did meanwhile (#842).
+
 ### Changed
 
 - *Get started*, *Connect your coding agent* and *Setup progress* read more easily (#841): an icon per section, the next step highlighted, a step just done ticks in, and the two ways to wire your apps lift on hover. Nothing moves when your system asks for reduced motion. The stylesheet's budget goes from 23 to 24 kB gzipped.

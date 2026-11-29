@@ -452,8 +452,9 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
 
 /// *Setup progress* (#799): the project's one checklist with who does
 /// each step, the app address form while it is empty, a refresh while
-/// the agent's steps are left; the settings card and `onboarding` lead
-/// there.
+/// the agent's steps are left but never while the form waits for the
+/// person (#842: it wiped what they typed); the settings card and
+/// `onboarding` lead there.
 #[tokio::test]
 async fn setup_progress_shows_the_checklist_and_takes_the_app_address() {
     let h = harness();
@@ -461,8 +462,8 @@ async fn setup_progress_shows_the_checklist_and_takes_the_app_address() {
     let page = body_text(get(&h, "/p/default/setup", Some(&owner), false).await).await;
     assert!(page.contains("Feature map pushed") && page.contains("Your coding agent"));
     assert!(
-        page.contains("http-equiv=\"refresh\""),
-        "the agent's steps are left"
+        !page.contains("http-equiv=\"refresh\""),
+        "the app address form waits for the person (#842)"
     );
     assert!(page.contains("action=\"/p/default/setup/app-url\""));
     let status = post_form(
@@ -480,6 +481,11 @@ async fn setup_progress_shows_the_checklist_and_takes_the_app_address() {
             .unwrap()
             .as_deref(),
         Some("https://shop.example.com")
+    );
+    let page = body_text(get(&h, "/p/default/setup", Some(&owner), false).await).await;
+    assert!(
+        page.contains("http-equiv=\"refresh\""),
+        "the form is gone and the agent's steps are left"
     );
     let page = body_text(get(&h, "/p/default/setup?still=1", Some(&owner), false).await).await;
     assert!(!page.contains("/setup/app-url") && page.contains("https://shop.example.com"));
@@ -576,6 +582,15 @@ async fn setup_progress_shows_what_the_agent_did_and_its_status_line() {
     assert_eq!(a["now"]["state"], "working", "{a}");
     assert_eq!(a["refresh"], true);
 
+    // The address set, nothing on the page waits for typing (#842).
+    let saved = post_form(
+        &h,
+        &format!("/p/{id}/setup/app-url"),
+        &owner,
+        "app_url=https%3A%2F%2Fshop.example.com",
+    )
+    .await;
+    assert!(saved.is_redirection(), "{saved}");
     let page = body_text(get(&h, &format!("/p/{id}/setup"), Some(&owner), false).await).await;
     assert!(page.contains("What your agent did") && page.contains("Your agent is working"));
     assert!(page.contains("&lt;b&gt;identify()") && !page.contains("<b>identify()"));
