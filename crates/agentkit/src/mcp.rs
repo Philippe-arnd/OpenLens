@@ -165,7 +165,7 @@ fn ok_or(status: u16, v: Value) -> Result<Value, String> {
     }
 }
 
-impl OpenLensTools {
+impl<A: Api> OpenLensTools<A> {
     /// Every tool, whatever the profile.
     fn every_tool() -> Vec<ToolSpec> {
         let proj = with(json!({}));
