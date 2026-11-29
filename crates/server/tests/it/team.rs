@@ -869,3 +869,24 @@ async fn project_limited_tokens_and_admins_stay_in_their_projects() {
         );
     }
 }
+
+/// A failed invite comes back as the form (#683): the error on the email
+/// field and linked from the summary, what was typed kept, nobody added.
+#[tokio::test]
+async fn a_failed_invite_ties_the_error_to_the_email_field() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let (status, html) = post_form_body(
+        &h,
+        "/users",
+        &owner,
+        "email=not-an-address&name=Ada&role=admin&projects=",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(html.contains("href=\"#invite-email\""));
+    assert!(html.contains("aria-describedby=\"invite-email-error\""));
+    assert!(html.contains("value=\"not-an-address\"") && html.contains("value=\"Ada\""));
+    assert!(html.contains("value=\"admin\" checked"), "the role picked");
+    assert!(h.state.meta.users().unwrap().is_empty());
+}

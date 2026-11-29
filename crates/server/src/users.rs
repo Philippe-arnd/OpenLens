@@ -59,7 +59,7 @@ pub(crate) async fn page(
         Some("removed") => Some("Removed. Their sessions ended."),
         _ => None,
     };
-    render(&state, None, &q.q, notice).await
+    render(&state, None, &q.q, notice, &openlens_ui::FormErrors::new()).await
 }
 
 async fn render(
@@ -67,6 +67,7 @@ async fn render(
     link: Option<(String, String)>,
     q: &str,
     notice: Option<&str>,
+    errors: &openlens_ui::FormErrors,
 ) -> Response {
     let meta = state.meta.clone();
     let needle = q.trim().to_lowercase();
@@ -104,14 +105,20 @@ async fn render(
             expires: e.clone(),
         })
         .collect();
+    let status = if errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
     html_page(
-        StatusCode::OK,
+        status,
         openlens_ui::users(
             &view,
             &ids,
             link.as_ref().map(|(e, l)| (e.as_str(), l.as_str())),
             q,
             notice,
+            errors,
         ),
     )
 }
@@ -134,6 +141,12 @@ pub(crate) async fn invite(
     Form(f): Form<InviteForm>,
 ) -> Response {
     let projects = projects_list(&f.projects);
+    // A failed invite comes back with what was typed (#683).
+    let typed = openlens_ui::FormErrors::new()
+        .keep("invite-email", &f.email)
+        .keep("invite-name", &f.name)
+        .keep("invite-role", &f.role)
+        .keep("invite-projects", &f.projects);
     let meta = state.meta.clone();
     let res = tokio::task::spawn_blocking(move || {
         let u = meta.upsert_user(
@@ -158,10 +171,30 @@ pub(crate) async fn invite(
         Ok(Ok((email, t))) => {
             let link = format!("{}/l/{t}", crate::public_url(&headers));
             crate::privacy::audit(&state, &headers, None, "user.invite", &email);
-            render(&state, Some((email, link)), "", None).await
+            render(
+                &state,
+                Some((email, link)),
+                "",
+                None,
+                &openlens_ui::FormErrors::new(),
+            )
+            .await
         }
-        Ok(Err(e)) => oops(&e.to_string()),
-        Err(_) => oops("Try again."),
+        Ok(Err(e)) => {
+            let errors = typed.with_field(invite_field(&e), &e.to_string());
+            render(&state, None, "", None, &errors).await
+        }
+        Err(_) => render(&state, None, "", None, &typed.with_form("Try again.")).await,
+    }
+}
+
+/// The invite form's field a store error is about (`""`: the whole form).
+fn invite_field(e: &openlens_meta::MetaError) -> &'static str {
+    match e {
+        openlens_meta::MetaError::Invalid(m) if m.contains("email") => "invite-email",
+        openlens_meta::MetaError::Invalid(m) if m.starts_with("role") => "invite-role",
+        openlens_meta::MetaError::Invalid(m) if m.starts_with("name") => "invite-name",
+        _ => "",
     }
 }
 
@@ -286,7 +319,14 @@ pub(crate) async fn action(
             {
                 Ok(Ok(t)) => {
                     let link = format!("{}/l/{t}", crate::public_url(&headers));
-                    render(&state, Some((u.email, link)), "", None).await
+                    render(
+                        &state,
+                        Some((u.email, link)),
+                        "",
+                        None,
+                        &openlens_ui::FormErrors::new(),
+                    )
+                    .await
                 }
                 _ => oops("Try again."),
             }
@@ -318,7 +358,14 @@ pub(crate) async fn action(
                         u.email.clone()
                     };
                     crate::privacy::audit(&state, &headers, None, "user.password_reset", &what);
-                    render(&state, Some((u.email, link)), "", None).await
+                    render(
+                        &state,
+                        Some((u.email, link)),
+                        "",
+                        None,
+                        &openlens_ui::FormErrors::new(),
+                    )
+                    .await
                 }
                 _ => oops("Try again."),
             }
@@ -421,6 +468,8 @@ pub(crate) async fn sign_in_page(
     )
 }
 
+/// *My profile* with a form-level error, if any (the second factor's
+/// forms; their fields are not tied to the error yet).
 pub(crate) fn me_view(
     state: &AppState,
     v: &auth::Viewer,
@@ -429,28 +478,42 @@ pub(crate) fn me_view(
     error: Option<&str>,
     tab: openlens_ui::MeTab,
 ) -> Response {
+    let errors = error.map(openlens_ui::FormErrors::form).unwrap_or_default();
+    me_form_view(state, v, user, notice, errors, tab)
+}
+
+/// *My profile* after a failed form: the errors tied to their fields
+/// (#683), with the values typed.
+pub(crate) fn me_form_view(
+    state: &AppState,
+    v: &auth::Viewer,
+    user: Option<&openlens_meta::User>,
+    notice: Option<&str>,
+    errors: openlens_ui::FormErrors,
+    tab: openlens_ui::MeTab,
+) -> Response {
     let has_password = user.is_some_and(|u| state.meta.password_of(&u.id).ok().flatten().is_some());
     let totp = match user {
         Some(u) if has_password && crate::password::enabled() => crate::web::totp_card(state, u),
         _ => openlens_ui::TotpCard::Hidden,
     };
     html_page(
-        if error.is_some() {
-            StatusCode::BAD_REQUEST
-        } else {
+        if errors.is_empty() {
             StatusCode::OK
+        } else {
+            StatusCode::BAD_REQUEST
         },
         openlens_ui::me(
             tab,
             user.and_then(|u| u.name.as_deref()),
             user.map(|u| u.email.as_str()),
             v.tz.as_deref(),
-            notice.or(error),
+            notice,
             &openlens_ui::MePassword {
                 enabled: crate::password::enabled(),
                 owner: v.id == auth::OWNER,
                 has_password,
-                error: error.is_some(),
+                errors,
                 totp,
             },
             &openlens_ui::MeLook::default(),
@@ -484,21 +547,34 @@ pub(crate) async fn me_password(
     } else {
         load(&state, &v.id).await
     };
-    let err = |m: &str| {
-        me_view(
+    // The error tied to its field (`""`: the whole form), the email typed
+    // kept, never a password (#683).
+    let failed = |field: &str, m: &str| {
+        let errors = openlens_ui::FormErrors::new()
+            .with_field(field, m)
+            .keep("pw-email", &f.email);
+        me_form_view(
             &state,
             &v,
             user.as_ref(),
             None,
-            Some(m),
+            errors,
             openlens_ui::MeTab::SignIn,
         )
     };
+    let err = |m: &str| failed("", m);
     if !crate::password::enabled() {
         return err("Password sign-in is turned off (OPENLENS_PASSWORD_LOGIN=off).");
     }
-    if let Err(m) = crate::password::check_new(&f.password, &f.again) {
-        return err(m);
+    if let Err((field, m)) = crate::password::check_new(&f.password, &f.again) {
+        return failed(
+            if field == "again" {
+                "pw-again"
+            } else {
+                "pw-new"
+            },
+            m,
+        );
     }
     let meta = state.meta.clone();
     let owner = v.id == auth::OWNER;
@@ -526,7 +602,7 @@ pub(crate) async fn me_password(
     if owner {
         return match create_owner_account(&state, &email, Some(&pw)).await {
             Ok(target) => signed_in_as(&state, &headers, &target, "/me/sign-in?done=account"),
-            Err(m) => err(&m),
+            Err(m) => failed("pw-email", &m),
         };
     }
     let res = tokio::task::spawn_blocking(move || -> Result<String, (bool, String)> {
@@ -556,12 +632,13 @@ pub(crate) async fn me_password(
         }
         a.done(!wrong);
     }
-    match res.map_err(|(_, m)| m) {
+    match res {
         Ok(target) => {
             crate::privacy::audit_as(&state, &target, None, "auth.password_set", "");
             signed_in_as(&state, &headers, &target, "/me/sign-in?done=password")
         }
-        Err(m) => err(&m),
+        Err((true, m)) => failed("pw-current", &m),
+        Err((false, m)) => err(&m),
     }
 }
 
@@ -648,7 +725,26 @@ pub(crate) async fn me_save(
 ) -> Response {
     let tz = f.timezone.trim().to_owned();
     if !tz.is_empty() && crate::api::check_timezone(&tz).is_err() {
-        return oops("The time zone must be an IANA name like Europe/Paris.");
+        // The form again, the error on the field, what was typed kept (#683).
+        let user = if v.id == auth::OWNER {
+            None
+        } else {
+            load(&state, &v.id).await
+        };
+        let errors = openlens_ui::FormErrors::field(
+            "me-tz",
+            "The time zone must be an IANA name like Europe/Paris.",
+        )
+        .keep("me-tz", &f.timezone)
+        .keep("me-name", &f.name);
+        return me_form_view(
+            &state,
+            &v,
+            user.as_ref(),
+            None,
+            errors,
+            openlens_ui::MeTab::Profile,
+        );
     }
     let meta = state.meta.clone();
     let res = tokio::task::spawn_blocking(move || {

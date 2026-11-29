@@ -568,12 +568,17 @@ async fn first_owner_login_creates_the_admin_account() {
         welcome("email=Phil%40Example.com").await.status(),
         StatusCode::BAD_REQUEST
     );
-    assert_eq!(
+    let mismatch =
         welcome("email=Phil%40Example.com&password=violet+tram+seven&again=violet+tram+eight")
-            .await
-            .status(),
-        StatusCode::BAD_REQUEST
-    );
+            .await;
+    assert_eq!(mismatch.status(), StatusCode::BAD_REQUEST);
+    // The error is tied to the repeat field, and the summary links it (#683);
+    // the email typed comes back, the passwords do not.
+    let page = body_text(mismatch).await;
+    assert!(page.contains("error-summary") && page.contains("href=\"#again\""));
+    assert!(page.contains("aria-describedby=\"again-error\""));
+    assert!(page.contains("value=\"Phil"), "the email typed is kept");
+    assert!(!page.contains("violet tram"));
     assert!(h.state.meta.users().unwrap().is_empty());
     let created =
         welcome("email=Phil%40Example.com&password=violet+tram+seven&again=violet+tram+seven")

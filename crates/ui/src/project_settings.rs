@@ -92,6 +92,10 @@ pub struct SettingsView<'a> {
     /// The destructive action to confirm in a dialog (`?confirm=`, #545):
     /// the project's deletion, on the *Data* tab.
     pub confirm: Option<Confirm>,
+    /// The errors of the form just posted, with what was typed (#683):
+    /// *General* (`project-name`, `project-url`, `project-tz`) and the
+    /// host rule of *Environments* (`rule-host`, `rule-env`).
+    pub errors: crate::FormErrors,
 }
 
 /// A project's alert settings as the page shows them (#256).
@@ -142,6 +146,7 @@ pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
                 p.muted { "Everything agents do with " code { "openlens-cli" } " for this project, here too." }
             } }
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
+            (v.errors.summary())
             @match tab {
                 SettingsTab::General => (general(p, v, &base)),
                 SettingsTab::Install => (install(p, v, &base)),
@@ -149,7 +154,7 @@ pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
                 SettingsTab::Sharing => (sharing(v, &base)),
                 SettingsTab::Environments => {
                     @if let Some(e) = &v.environments {
-                        (crate::environments::tab(&base, v.admin, v.timezone, e, v.relabel.as_ref(), v.allow.as_ref(), v.allow_preview.as_ref()))
+                        (crate::environments::tab(&base, v, e))
                     } @else {
                         section.card { p.muted { "The environments could not be read just now." } }
                     }
@@ -247,6 +252,7 @@ pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
 
 /// *General*: the setup steps and the project's name, address and zone.
 fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
+    let er = &v.errors;
     let detected = html! {
         "The app address gives the project its icon (the app's favicon). Empty: "
         @match v.detected_url { Some(u) => { "detected from pageviews, " span.mono { (u) } "." }, None => "detected from pageviews once some arrive." }
@@ -257,13 +263,19 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             form.card.wide.form-card #project method="post" action=(base) aria-labelledby="project-h" {
                 div.section-head { h2 #project-h { (icon("gear")) "Project" } }
                 div.form-grid {
-                    label.field { "Name" input type="text" name="name" value=(p.name) required maxlength="80"; }
+                    label.field { "Name" (er.message("project-name"))
+                        input #project-name type="text" name="name" value=[er.value("project-name", Some(p.name))] required maxlength="80"
+                            aria-invalid=[er.invalid("project-name")] aria-describedby=[er.described_by("project-name")]; }
                     label.field { "App address"
-                        input type="url" name="app_url" value=[v.app_url] placeholder=(v.detected_url.unwrap_or("https://app.example.com")) maxlength="200";
+                        (er.message("project-url"))
+                        input #project-url type="url" name="app_url" value=[er.value("project-url", v.app_url)] placeholder=(v.detected_url.unwrap_or("https://app.example.com")) maxlength="200"
+                            aria-invalid=[er.invalid("project-url")] aria-describedby=[er.described_by("project-url")];
                         small { (detected) }
                     }
                     label.field { "Time zone"
-                        input type="text" name="timezone" value=(v.timezone) required maxlength="64" list="tz-all";
+                        (er.message("project-tz"))
+                        input #project-tz type="text" name="timezone" value=[er.value("project-tz", Some(v.timezone))] required maxlength="64" list="tz-all"
+                            aria-invalid=[er.invalid("project-tz")] aria-describedby=[er.described_by("project-tz")];
                         small { "Days and weeks of every KPI start here. An IANA name, like Europe/Paris." }
                     }
                 }
@@ -506,6 +518,45 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// A failed save (#683): the summary links each field at fault, the
+    /// field says so, and what was typed replaces the stored value.
+    #[test]
+    fn failed_settings_forms_tie_each_error_to_its_field() {
+        let mut v = view(SettingsTab::General);
+        v.errors = crate::FormErrors::field("project-tz", "bad zone")
+            .keep("project-tz", "Mars/Olympus")
+            .keep("project-name", "Shop 2");
+        let html = project_settings(&P, &v).into_string();
+        assert!(html.contains("href=\"#project-tz\""));
+        let tz = inputs(&html)
+            .into_iter()
+            .find(|t| t.contains("id=\"project-tz\""))
+            .unwrap();
+        assert!(tz.contains("aria-invalid=\"true\"") && tz.contains("value=\"Mars/Olympus\""));
+        assert!(tz.contains("aria-describedby=\"project-tz-error\""));
+        assert!(html.contains("id=\"project-tz-error\""));
+        let name = inputs(&html)
+            .into_iter()
+            .find(|t| t.contains("id=\"project-name\""))
+            .unwrap();
+        assert!(name.contains("value=\"Shop 2\"") && !name.contains("aria-invalid"));
+        // The host rule of Environments, both fields at once.
+        let mut v = view(SettingsTab::Environments);
+        v.errors =
+            crate::FormErrors::field("rule-host", "bad host").with_field("rule-env", "bad env");
+        let html = project_settings(&P, &v).into_string();
+        for id in ["rule-host", "rule-env"] {
+            assert!(html.contains(&format!("href=\"#{id}\"")), "{id}");
+            assert!(
+                html.contains(&format!("aria-describedby=\"{id}-error\"")),
+                "{id}"
+            );
+        }
+        // No error, no summary.
+        let fresh = project_settings(&P, &view(SettingsTab::General)).into_string();
+        assert!(!fresh.contains("error-summary") && !fresh.contains("aria-invalid"));
+    }
+
     /// Three required steps, `done` of them done, and two optional ones.
     fn steps(done: usize) -> Vec<SetupStep> {
         let s = |label, done, required, href: &str| SetupStep {
@@ -574,6 +625,7 @@ pub(crate) mod tests {
             allow_preview: None,
             status_page: None,
             confirm: None,
+            errors: crate::FormErrors::new(),
         }
     }
 

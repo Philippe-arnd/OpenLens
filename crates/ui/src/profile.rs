@@ -12,8 +12,10 @@ pub struct MePassword {
     pub owner: bool,
     /// This account has a password.
     pub has_password: bool,
-    /// The notice is an error.
-    pub error: bool,
+    /// The errors of the form just posted on *My profile*, any tab (#683):
+    /// field ids `me-name`, `me-tz`, `pw-email`, `pw-current`, `pw-new`,
+    /// `pw-again`; the second factor's errors are form errors.
+    pub errors: crate::FormErrors,
     /// The second factor (#440).
     pub totp: crate::TotpCard,
 }
@@ -62,6 +64,7 @@ pub fn me(
     pw: &MePassword,
     look: &MeLook<'_>,
 ) -> Markup {
+    let e = &pw.errors;
     layout(
         tab.title(),
         None,
@@ -70,9 +73,8 @@ pub fn me(
                 h1 { "My profile" }
                 p.muted { @if let Some(e) = email { (e) } @else { "Owner (admin token)" } }
             } }
-            @if let Some(n) = notice {
-                @if pw.error { p.alert role="alert" { (n) } } @else { p.notice role="status" { (n) } }
-            }
+            @if let Some(n) = notice { p.notice role="status" { (n) } }
+            (pw.errors.summary())
             @if tab == MeTab::SignIn && !pw.enabled {
                 section.card { p.muted { "Password sign-in is turned off on this server: you sign in with a link or your identity provider." } }
             }
@@ -82,9 +84,10 @@ pub fn me(
                         div.section-head { h2 #password-h { (icon("shield")) "Create your admin account" } }
                         p.small { "You signed in with the admin token. Create an account with your email and a password to sign in without it. The token keeps working as the way back in (a lost password, a locked account)." }
                         div.form-grid {
-                            label.field.wide { "Email" input type="email" name="email" autocomplete="username" required maxlength="200"; }
-                            label.field { "Password" input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="200"; small { "At least 12 characters; a few words work well." } }
-                            label.field { "Again" input type="password" name="again" autocomplete="new-password" required minlength="12" maxlength="200"; }
+                            label.field.wide { "Email" (e.message("pw-email"))
+                                input #pw-email type="email" name="email" autocomplete="username" required maxlength="200"
+                                    value=[e.value("pw-email", None)] aria-invalid=[e.invalid("pw-email")] aria-describedby=[e.described_by("pw-email")]; }
+                            (new_password(e, "Password"))
                         }
                         (crate::project_settings::form_foot("Create my account", html! { "You then sign in with your email and this password." }))
                     }
@@ -94,10 +97,11 @@ pub fn me(
                         input type="email" name="email" value=[email] autocomplete="username" hidden;
                         div.form-grid {
                             @if pw.has_password {
-                                label.field.wide { "Current password" input type="password" name="current" autocomplete="current-password" required maxlength="200"; }
+                                label.field.wide { "Current password" (e.message("pw-current"))
+                                    input #pw-current type="password" name="current" autocomplete="current-password" required maxlength="200"
+                                        aria-invalid=[e.invalid("pw-current")] aria-describedby=[e.described_by("pw-current")]; }
                             }
-                            label.field { "New password" input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="200"; small { "At least 12 characters; a few words work well." } }
-                            label.field { "Again" input type="password" name="again" autocomplete="new-password" required minlength="12" maxlength="200"; }
+                            (new_password(e, "New password"))
                         }
                         (crate::project_settings::form_foot("Save the password", html! { "Saving it signs out your other sessions." }))
                     }
@@ -110,10 +114,14 @@ pub fn me(
                     div.section-head { h2 #me-h { (icon("users")) "Profile" } }
                     div.form-grid {
                         @if email.is_some() {
-                            label.field { "Name" input type="text" name="name" value=[name] maxlength="80"; }
+                            label.field { "Name" (e.message("me-name"))
+                                input #me-name type="text" name="name" value=[e.value("me-name", name)] maxlength="80"
+                                    aria-invalid=[e.invalid("me-name")] aria-describedby=[e.described_by("me-name")]; }
                         }
                         label.field { "Time zone"
-                            input type="text" name="timezone" value=[tz] placeholder="the project's" maxlength="64" list="tz-all";
+                            (e.message("me-tz"))
+                            input #me-tz type="text" name="timezone" value=[e.value("me-tz", tz)] placeholder="the project's" maxlength="64" list="tz-all"
+                                aria-invalid=[e.invalid("me-tz")] aria-describedby=[e.described_by("me-tz")];
                             small { "Every time and every day on the boards follows this zone (an IANA name like Europe/Paris). Empty: each project's own zone." }
                         }
                     }
@@ -123,6 +131,20 @@ pub fn me(
             }
         },
     )
+}
+
+/// The new password and its repeat, with their errors (#683). A password
+/// is never shown again after a failure.
+fn new_password(e: &crate::FormErrors, label: &str) -> Markup {
+    html! {
+        label.field { (label) (e.message("pw-new"))
+            input #pw-new type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="200"
+                aria-invalid=[e.invalid("pw-new")] aria-describedby=[e.described_by("pw-new")];
+            small { "At least 12 characters; a few words work well." } }
+        label.field { "Again" (e.message("pw-again"))
+            input #pw-again type="password" name="again" autocomplete="new-password" required minlength="12" maxlength="200"
+                aria-invalid=[e.invalid("pw-again")] aria-describedby=[e.described_by("pw-again")]; }
+    }
 }
 
 /// The theme choice of a look: `light`, `dark`, or `auto` (the system),

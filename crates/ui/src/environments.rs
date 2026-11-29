@@ -37,16 +37,14 @@ fn env_names(id: &str, e: &Environments, ignore: bool) -> Markup {
     }
 }
 
-/// The tab's content. `tz`: the project's time zone, for the times shown.
-pub(crate) fn tab(
-    base: &str,
-    admin: bool,
-    tz: &str,
-    e: &Environments,
-    relabel: Option<&Result<Relabelled, String>>,
-    allow: Option<&AllowReport>,
-    allow_preview: Option<&Result<AllowPreview, String>>,
-) -> Markup {
+/// The tab's content, from the settings page's view: the project's time
+/// zone (for the times shown), the dry runs, the allow-list and the
+/// errors of a host rule just posted (#683).
+pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    let (admin, tz, er) = (v.admin, v.timezone, &v.errors);
+    let relabel = v.relabel.as_ref();
+    let allow = v.allow.as_ref();
+    let allow_preview = v.allow_preview.as_ref();
     let mut seen: Vec<&str> = Vec::new();
     for h in &e.hosts {
         if !seen.contains(&h.environment.as_str()) {
@@ -70,8 +68,14 @@ pub(crate) fn tab(
                 form.form-body method="post" action={ (base) "/environments" } {
                     input type="hidden" name="action" value="rule";
                     div.form-grid {
-                        label.field { "Host" input type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"; small { "A hostname, or *.example.com for its sub-domains." } }
-                        label.field { "Environment" input type="text" name="env" required maxlength="64" list="env-names" placeholder="production"; small { code { "ignore" } " drops its events." } }
+                        label.field { "Host" (er.message("rule-host"))
+                            input #rule-host type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"
+                                value=[er.value("rule-host", None)] aria-invalid=[er.invalid("rule-host")] aria-describedby=[er.described_by("rule-host")];
+                            small { "A hostname, or *.example.com for its sub-domains." } }
+                        label.field { "Environment" (er.message("rule-env"))
+                            input #rule-env type="text" name="env" required maxlength="64" list="env-names" placeholder="production"
+                                value=[er.value("rule-env", None)] aria-invalid=[er.invalid("rule-env")] aria-describedby=[er.described_by("rule-env")];
+                            small { code { "ignore" } " drops its events." } }
                     }
                     datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
                     (form_foot("Save the rule", html! { "It applies to events received from now on." }))
