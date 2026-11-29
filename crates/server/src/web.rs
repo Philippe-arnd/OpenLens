@@ -477,12 +477,7 @@ async fn events(
     );
     match (b, rows) {
         (Ok(mut b), Ok(rows)) => {
-            b.environments = crate::environments::visible(
-                &state,
-                &p.id,
-                std::mem::take(&mut b.environments),
-                &f.environment,
-            );
+            crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             // The next page keeps every filter: a cursor when newest first,
             // an offset for the other sorts.
             let next = (rows.len() == eq.limit).then(|| {
@@ -717,12 +712,7 @@ async fn errors_page(
     );
     match (b, groups) {
         (Ok(mut b), Ok(g)) => {
-            b.environments = crate::environments::visible(
-                &state,
-                &p.id,
-                std::mem::take(&mut b.environments),
-                &f.environment,
-            );
+            crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             let g = with_replays(&state, &p.id, g).await;
             let original = crate::resolve_frames(&state, &p.id, &g).await;
             html(
@@ -778,12 +768,7 @@ async fn pages_page(
     let vitals = vitals.unwrap_or_default();
     match (b, list) {
         (Ok(mut b), Ok(l)) => {
-            b.environments = crate::environments::visible(
-                &state,
-                &p.id,
-                std::mem::take(&mut b.environments),
-                &f.environment,
-            );
+            crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             html(
                 StatusCode::OK,
                 openlens_ui::pages(&info, &b, &l, &vitals, &f),

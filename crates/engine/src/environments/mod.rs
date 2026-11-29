@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 mod allow;
 mod list;
+mod offer;
 mod relabel;
 
 pub use allow::{
@@ -40,6 +41,7 @@ pub use allow::{
     set_allowed_hosts,
 };
 pub use list::{Environments, HostRow, environments, seed_rules};
+pub use offer::{APP_HOST_ENVIRONMENT, Offered, app_host_rule, offered, unknown_hosts};
 pub use relabel::{
     MAX_RELABEL_DAYS, RELABEL_DAYS, RelabelMove, Relabelled, check_relabel, covers, relabel_target,
 };

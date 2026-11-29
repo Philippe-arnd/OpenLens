@@ -163,6 +163,10 @@ pub(crate) struct EnvironmentForm {
     days: String,
     #[serde(default)]
     hosts: String,
+    /// With a rule: the checkbox "also re-classify the events already
+    /// received" (#802), ticked by default; a form sends it only ticked.
+    #[serde(default)]
+    relabel: Option<String>,
 }
 
 impl EnvironmentForm {
@@ -180,6 +184,7 @@ impl EnvironmentForm {
                     host: t(&self.host),
                     env: t(&self.env),
                 }),
+                relabel: Some(self.relabel.is_some()),
                 ..Default::default()
             },
             ("alias", _) => RuleChange {
@@ -276,13 +281,25 @@ pub(crate) async fn environments(
         return oops("Unknown action.");
     };
     let (st, pid) = (state.clone(), id.clone());
-    let done =
-        tokio::task::spawn_blocking(move || crate::environments::change(&st, &pid, &change)).await;
+    let done = tokio::task::spawn_blocking(move || {
+        crate::environments::change_and_relabel(&st, &pid, &change)
+    })
+    .await;
     match done {
-        Ok(Ok(_)) => {
+        Ok(Ok((_, relabelled))) => {
             crate::privacy::audit(&state, &headers, Some(&id), "environments.update", &detail);
-            Redirect::to(&format!("/p/{id}/settings/environments?done=environments"))
-                .into_response()
+            match relabelled {
+                Some(Ok(r)) if r.events > 0 => {
+                    crate::environments::audit_relabel(&state, &headers, &id, &r);
+                    Redirect::to(&format!("/p/{id}/settings/environments?done=relabelled"))
+                        .into_response()
+                }
+                Some(Err(msg)) => oops(&format!(
+                    "The rule is saved, but its past events could not be re-classified: {msg}"
+                )),
+                _ => Redirect::to(&format!("/p/{id}/settings/environments?done=environments"))
+                    .into_response(),
+            }
         }
         Ok(Err((_, msg))) => oops(&msg),
         Err(_) => oops("The rules could not be saved."),
@@ -352,7 +369,7 @@ async fn page_at(
             Some("Saved. Rules and aliases apply to events received from now on.")
         }
         Some("relabelled") => Some(
-            "Past events re-labelled. Boards follow at once; closed days are rolled up again within minutes.",
+            "Saved, and the past events re-classified. Boards follow at once; closed days are rolled up again within minutes.",
         ),
         Some("allow") => Some("Allowed hosts saved."),
         Some("status") => Some("Status page saved."),
@@ -597,6 +614,7 @@ pub(crate) async fn save(
             None => return oops("The app address must start with https:// (or http://)."),
         }
     };
+    let origin = app_url.clone();
     let st = state.clone();
     let res = tokio::task::spawn_blocking(move || {
         let m = &st.meta;
@@ -605,15 +623,31 @@ pub(crate) async fn save(
         }
         m.set_project_timezone(&id, &tz)?;
         let before = m.project_setting(&id, "app_url")?.unwrap_or_default();
-        if before != app_url {
+        let changed = before != app_url;
+        if changed {
             m.set_project_setting(&id, "app_url", &app_url)?;
             crate::icon::forget(&st, &id);
         }
-        Ok::<_, openlens_meta::MetaError>(Some(id))
+        Ok::<_, openlens_meta::MetaError>(Some((id, changed && !app_url.is_empty())))
     })
     .await;
     match res {
-        Ok(Ok(Some(id))) => {
+        Ok(Ok(Some((id, address_set)))) => {
+            // The app address's host is production (#799, point 7a): its
+            // rule and the re-labelling of its past events, in the
+            // background (the rewrite reads 30 days of files).
+            if address_set {
+                let (st, pid, h) = (state.clone(), id.clone(), headers.clone());
+                tokio::task::spawn_blocking(move || {
+                    match crate::environments::classify_app_host(&st, &pid, &origin) {
+                        Some(Ok(r)) => crate::environments::audit_relabel(&st, &h, &pid, &r),
+                        Some(Err(err)) => {
+                            tracing::warn!(project = %pid, %err, "environments: app address host not classified")
+                        }
+                        None => {}
+                    }
+                });
+            }
             crate::privacy::audit(
                 &state,
                 &headers,

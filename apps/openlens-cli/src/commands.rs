@@ -34,12 +34,17 @@ pub(super) enum EnvCmd {
     },
     /// Say which environment a host is: `app.example.com production`,
     /// `*.preview.example.com preview`, or `ignore` to drop its events.
-    /// Applies to the next events, with no change to the app.
+    /// Applies to the next events, with no change to the app, and moves
+    /// the host's events of the last 30 days to it (`--no-relabel` only
+    /// saves the rule).
     Rule {
         /// Exact host or `*.suffix`.
         host: String,
         /// Environment name, or `ignore`.
         env: String,
+        /// Save the rule without re-labelling the host's past events.
+        #[arg(long)]
+        no_relabel: bool,
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
