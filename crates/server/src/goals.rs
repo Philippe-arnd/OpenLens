@@ -4,7 +4,7 @@
 //! and JSON.
 
 use axum::Json;
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::goals::{self as cmd, NewGoal, NewGuardrail};
@@ -40,12 +40,14 @@ pub(crate) fn snapshot(state: &AppState, project: &str) -> (Vec<String>, Vec<(St
     cmd::snapshot(&state.meta, project)
 }
 
-/// `GET /p/{id}/goals`.
+/// `GET /p/{id}/goals` (`?confirm=remove&item=<id>`: the dialog that
+/// removes that goal or objective, #681).
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(q): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
     let Some(p) = state.project(&id).await else {
         return html_page(
@@ -67,6 +69,7 @@ pub(crate) async fn page(
             let default_deadline = (chrono::Utc::now() + chrono::Duration::days(90))
                 .format("%Y-%m-%d")
                 .to_string();
+            let pending = q.pending();
             html_page(
                 StatusCode::OK,
                 openlens_ui::goals(
@@ -75,8 +78,11 @@ pub(crate) async fn page(
                     &ev.choices,
                     &ev.objectives,
                     &ev.unavailable,
-                    v.admin,
                     &default_deadline,
+                    openlens_ui::RowActions {
+                        me: Some((v.id.as_str(), v.admin)),
+                        pending: pending.as_ref(),
+                    },
                 ),
             )
         }
@@ -209,13 +215,18 @@ pub(crate) async fn create_objective(
     }
 }
 
-/// `POST /p/{id}/objectives/{oid}/delete` (admins): `goals.delete_objective`.
+/// `POST /p/{id}/objectives/{oid}/delete` (admins): `goals.delete_objective`,
+/// once `remove` is typed in its dialog (#681).
 pub(crate) async fn delete_objective(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, oid)): Path<(String, String)>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Remove, "remove the objective") {
+        return no;
+    }
     let input = cmd::DeleteObjectiveInput {
         project: id.clone(),
         objective: oid.clone(),
@@ -225,13 +236,18 @@ pub(crate) async fn delete_objective(
     Redirect::to(&format!("/p/{id}/goals")).into_response()
 }
 
-/// `POST /p/{id}/goals/{gid}/delete` (admins): `goals.delete`.
+/// `POST /p/{id}/goals/{gid}/delete` (admins): `goals.delete`, once
+/// `remove` is typed in its dialog (#681).
 pub(crate) async fn delete(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, gid)): Path<(String, String)>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Remove, "remove the goal") {
+        return no;
+    }
     let input = cmd::DeleteGoalInput {
         project: id.clone(),
         goal: gid.clone(),
