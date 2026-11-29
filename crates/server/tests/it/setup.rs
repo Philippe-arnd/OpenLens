@@ -31,12 +31,12 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()["cache-control"], "no-store");
     let page = body_text(r).await;
-    let token = page
-        .split("OPENLENS_TOKEN=")
+    let token: String = page
+        .split("Bearer olt_")
         .nth(1)
-        .and_then(|t| t.split_whitespace().next())
-        .unwrap()
-        .to_owned();
+        .map(|t| t.chars().take_while(char::is_ascii_alphanumeric).collect())
+        .map(|t: String| format!("olt_{t}"))
+        .unwrap();
     assert!(token.starts_with("olt_"), "{token}");
     assert!(page.contains("Connect this app to OpenLens at"));
     let tokens = h.state.meta.api_tokens().unwrap();

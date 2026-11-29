@@ -1131,3 +1131,20 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** when a route slows down (D-121), the question left is whether the time goes to a data store and in which form: many queries per request, slow queries, or waiting for a connection. They call for opposite fixes, so they are measured apart. `pg` and `pg-pool` publish no diagnostics channel, so an explicit wrapper next to the pool's creation is the smallest safe hook.
 
 **Consequences:** a few numbers per kind more on at most 72,000 points a day; the SDK's overhead is under a microsecond per query. An app that does not call `instrumentPg` or `captureOutgoing` shows no `stores`, never zeros. Calls per request are averaged over every request of the route, including those made before the app instrumented its pool.
+
+## D-123 (2026-11-29, agent for #780, owner-confirmed) MCP over Streamable HTTP at `/mcp`: JSON answers, API tokens only, no file access
+
+**Decision:**
+- The server serves the MCP tools itself at **`POST /mcp`**: one JSON-RPC message in, one JSON answer out (`application/json`), as the 2025-06-18 Streamable HTTP transport allows. No event stream and no session: `GET` and `DELETE` answer 405, a notification answers 202, and a batch (an array) is refused with `-32600`.
+- The tools are the ones `openlens-cli mcp` serves (`crates/agentkit`, moved out of the CLI as is). Each tool calls **this server's own router in-process**, with the caller's `Authorization`: scopes, project limits, audit, rate limits and error codes are the REST API's, with no second copy of any rule (rule 10).
+- **Auth:** `olt_` API tokens only, checked before anything else. The admin token is refused (owner-confirmed on #780), so an agent always holds a revocable credential. No cookie is read, and the route is outside the form CSRF check because it checks its own `Origin`.
+- **`Origin`**, when sent, must be this server's (the protocol's guard against DNS rebinding); otherwise 403.
+- **No file access** (AGENTS.md rule 15): `feature_map_lint` and `feature_map_push` take the map's text as `content`. Over HTTP the lint checks the map only and says so (`code_checked: false`, rule 11), pointing to `openlens-cli features lint --src .` in the app's CI.
+- **Bounds:** a message of at most 4 MB (`MAX_LINE`, as over stdio; over it `-32600`), and the same result cap and truncation hint as stdio.
+- **Profile:** the product tools by default, `/mcp?profile=ops|all` as `--profile` (D-115).
+- `initialize`'s `clientInfo` is recorded on the token (#778) as `<name>/<version> (mcp http)`.
+- No macOS build of `openlens-cli` (owner-confirmed): with `/mcp` the CLI is only needed in CI (`release`, `sourcemaps`, `features lint --src`).
+
+**Why:** connecting a coding agent on a laptop meant installing a Linux-only binary or compiling it with a Rust toolchain. A URL and a token are all an MCP client needs.
+
+**Consequences:** no new setting. A reverse proxy must pass `/mcp` with its `Authorization` header and bodies up to 4 MB. *Get started → Connect your coding agent* shows the one-line `claude mcp add --transport http` setup; the stdio CLI stays documented for CI.

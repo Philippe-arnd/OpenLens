@@ -27,6 +27,7 @@ mod goto;
 mod hooks;
 mod ingest;
 mod manage;
+mod mcp_http;
 mod otlp;
 mod pages;
 mod portfolio;

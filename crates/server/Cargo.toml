@@ -21,6 +21,8 @@ openlens-flags = { path = "../flags" }
 openlens-replay = { path = "../replay" }
 openlens-errors = { path = "../errors" }
 openlens-ui = { path = "../ui" }
+openlens-agentkit = { path = "../agentkit" }
+openlens-mcp = { path = "../mcp" }
 maud.workspace = true
 hmac.workspace = true
 sha2.workspace = true

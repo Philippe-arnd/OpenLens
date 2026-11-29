@@ -122,7 +122,7 @@ The digest is always visible in the dashboard (*This week vs last*), and agents 
 Open the server and sign in with the admin token: OpenLens asks for your email and a password and creates your admin account. You then land on **Get started** (#777), four steps that tick themselves:
 
 1. *Your admin account*.
-2. *Connect your coding agent*: **Create the agent token** makes a `write` token for every project (never the admin token, #776) and shows the commands to install `openlens-cli`, add it as an MCP server, and the prompt to paste into the agent. The step ticks on the agent's first call.
+2. *Connect your coding agent*: **Create the agent token** makes a `write` token for every project (never the admin token, #776) and shows the one-line MCP setup (`claude mcp add --transport http openlens https://<your-domain>/mcp …`, #780: nothing to install) and the prompt to paste into the agent. The step ticks on the agent's first call. Your reverse proxy must pass `/mcp` with its `Authorization` header and bodies up to 4 MB.
 3. *First app connected*: the agent creates the project and adds the SDK; the step ticks on the first event.
 4. *App wired*: users identified with their role, a feature map pushed, a release recorded.
 
