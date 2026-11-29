@@ -49,7 +49,7 @@
     -webkit-font-smoothing: antialiased;
   }
   /* Keep focused elements clear of the sticky top bar (WCAG 2.4.11, #680):
-     one 52px row plus its border, a phone included (#801: one line there). */
+     one 52px row plus its border, on a phone too (#801). */
   html { scroll-padding-top: 64px; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
@@ -104,7 +104,7 @@
      a cookie set by /nav/{collapsed|expanded} (no script); phones always get
      the icon rail. */
   .side { position: sticky; top: 0; flex: none; box-sizing: border-box; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; overflow-x: hidden; z-index: 2; }
-  .side .switch { display: flex; align-items: center; border: 1px solid var(--line); color: var(--ink); font-weight: 500; margin-bottom: 6px; }
+  :is(.side, .drawer) .switch { display: flex; align-items: center; border: 1px solid var(--line); color: var(--ink); font-weight: 500; margin-bottom: 6px; }
   .side .switch:hover { text-decoration: none; }
   img.picon { flex: none; width: 24px; height: 24px; border-radius: 7px; object-fit: contain; }
   .side-nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
@@ -239,8 +239,6 @@
      their card, the navigation scrolls sideways, and controls are big enough
      to tap. */
   @media (max-width: 640px) {
-    .side { align-items: center; }
-    .side .label, .side .collapse, .side .expand { display: none; }
     .filters { gap: 8px; }
     .filters label { flex: 1 1 140px; }
     .filters select { width: 100%; }
@@ -510,7 +508,6 @@
 @layer components {
   .side form.goto input { width: 100%; box-sizing: border-box; }
   html[data-nav="collapsed"] .side form.goto { display: none; }
-  @media (max-width: 640px) { .side form.goto { display: none; } }
   ul.goto-results { margin: 8px 0 16px; padding-left: 20px; line-height: 1.8; }
 
   /* Uptime: 90 daily bars (#559), CSS only; a tooltip from the title. */
@@ -608,9 +605,9 @@
   /* Sidebar: brand, project switcher, Go to…, the sections, the user menu. */
   .side { height: 100dvh; width: 232px; gap: 12px; padding: 16px 12px 12px; font-size: var(--step-0); }
   .side .brand { padding: 2px 6px; }
-  .side .switch { gap: 10px; padding: 8px 10px; margin: 0; border-radius: var(--r); background: var(--raised); font-size: var(--step-0); }
+  :is(.side, .drawer) .switch { gap: 10px; padding: 8px 10px; margin: 0; border-radius: var(--r); background: var(--raised); font-size: var(--step-0); }
   .side .switch:hover { border-color: color-mix(in oklab, var(--accent) 40%, var(--line)); }
-  .side .switch .label small, .me .label small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+  :is(.switch, .me) .label small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
   .monogram { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none;
     font-size: 12.5px; font-weight: 600; line-height: 1; color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
   .side form.goto { margin: 0; }
@@ -682,66 +679,24 @@
   .now .state-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--tone, var(--muted)); }
   @media (max-width: 760px) { .now > * + * { border-left: 0; border-top: 1px solid var(--line-2); } }
 
-  /* Phones (#801): the top bar is all the chrome, one line. The logo opens
-     the menu as a drawer from the left; "Filters" opens the filters as a
-     sheet from the bottom. Both native popovers: no script. Wider screens
-     hide these and keep the sidebar and the chips. */
-  .logo-btn, .short-title, .env-badge, .filters-btn, .topbar.is-empty { display: none; }
-  .logo-btn { place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-s); background: none; cursor: pointer; }
-  .logo-btn:hover { background: var(--line-2); transform: none; }
+  /* Phones (#801): one line; the logo opens a drawer, Filters a sheet. */
+  .logo-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; }
   .logo-btn .blob { width: 26px; height: 26px; }
-  .short-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--step-0); }
-  .env-badge { flex: none; margin-right: auto; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px;
-    border-radius: var(--r-pill); background: color-mix(in oklab, var(--accent) var(--tint), transparent); color: var(--accent); font-family: var(--mono); font-size: 12px; }
-  .filters-btn { flex: none; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
-    background: var(--surface); color: var(--ink); font-size: 13px; white-space: nowrap; }
-  .filters-btn:hover { transform: none; border-color: color-mix(in oklab, var(--ink) 22%, var(--line)); }
-  .filters-btn .icon { width: 14px; height: 14px; color: var(--muted); }
-  .drawer[popover], .sheet[popover] { margin: 0; padding: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
-    box-shadow: 0 12px 32px -8px oklch(20% 0.03 285 / .22); overscroll-behavior: contain; }
-  .drawer[popover] { inset: 0 auto 0 0; width: min(300px, 86vw); height: 100dvh; max-height: none; border-width: 0 1px 0 0; border-radius: 0 var(--r) var(--r) 0; }
-  .drawer:popover-open { display: flex; flex-direction: column; gap: 2px; }
-  .drawer .brand { min-height: 44px; padding: 0 10px; margin-bottom: 4px; }
-  .drawer .brand .blob { width: 22px; height: 22px; }
-  .drawer .switch { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 6px; border-radius: var(--r); background: var(--raised); color: var(--ink); font-weight: 500; }
-  .drawer .switch small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
-  .drawer nav { display: flex; flex-direction: column; gap: 2px; }
-  .drawer a:not(.brand, .switch), .drawer button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 10px; border: 0;
-    border-radius: var(--r-s); background: none; color: var(--ink-2); font: inherit; font-size: var(--step-0); font-weight: 450; text-align: left; }
-  .drawer a:hover, .drawer button:hover { background: var(--line-2); color: var(--ink); text-decoration: none; transform: none; }
-  .drawer a[aria-current="page"] { color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); font-weight: 550; }
-  .drawer-foot { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line-2); }
-  .drawer form { margin: 0; }
-  .sheet[popover] { inset: auto 0 0 0; width: 100%; max-width: none; max-height: 85dvh; overflow-y: auto; border-width: 1px 0 0; border-radius: var(--r) var(--r) 0 0; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); }
-  .sheet form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
-  .sheet h3 { margin: 0; }
-  .sheet fieldset.sheet-period { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
-  .sheet fieldset.sheet-period > legend { padding: 0; margin-bottom: 6px; font-size: 12.5px; color: var(--muted); }
-  .sheet fieldset.sheet-period h3 { font-size: 12.5px; font-weight: 550; color: var(--muted); }
-  .sheet p { margin: 0; }
-  .sheet .seg { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; margin: 0; padding: 3px; border: 0; border-radius: 10px; background: var(--line-2); }
-  .sheet .seg label { position: relative; display: grid; place-items: center; min-height: 40px; padding: 0 6px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; text-align: center; }
-  .sheet .seg label:has(input:checked) { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow); }
-  .sheet .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .sheet .seg input { position: absolute; opacity: 0; pointer-events: none; }
-  .sheet .range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .sheet .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
-  .sheet .field select, .sheet .field input { width: 100%; min-height: 44px; font-size: 16px; }
-  .sheet .pop-foot { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; padding-top: 8px; background: var(--surface); }
-  .sheet .pop-foot button { min-height: 44px; padding: 0 18px; }
-  .sheet .pop-foot button[type="submit"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  :is(.drawer, .sheet)::backdrop { background: oklch(20% 0.03 285 / .35); }
+  .short-title, .env-badge { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .env-badge { flex: none; margin-right: auto; padding: 2px 8px; border-radius: var(--r-pill); background: var(--line-2); font: 12px var(--mono); }
+  .filters-btn { flex: none; min-height: 36px; white-space: nowrap; }
+  .drawer[popover] { inset: 0 auto 0 0; margin: 0; width: min(300px, 86vw); height: 100dvh; }
+  .drawer-foot { margin-top: auto; border-top: 1px solid var(--line-2); }
+  .sheet[popover] { inset: auto 0 0; margin: 0; padding: 12px; width: 100%; max-height: 85dvh; border: 1px solid var(--line); background: var(--surface); }
+  .sheet .field :is(select, input) { font-size: 16px; }
+  .sheet .pop-foot { justify-content: flex-end; }
+  :is(.drawer, .sheet)::backdrop { background: #0005; }
+  @media (min-width: 641px) { .topbar .bar > :is(.logo-btn, .short-title, .env-badge, .filters-btn), .topbar.is-empty { display: none; } }
   @media (max-width: 640px) {
     .side { display: none; }
-    .topbar.is-empty { display: block; }
     .topbar .bar { flex-wrap: nowrap; gap: 8px; min-height: 52px; padding-block: 4px; }
     .topbar .crumbs, .topbar .context { display: none; }
-    .logo-btn { display: grid; margin-left: -6px; }
-    .short-title { display: block; }
-    .env-badge { display: inline-block; }
-    .filters-btn { display: inline-flex; }
-    .short-title:not(:has(~ .env-badge)) { margin-right: auto; }
-    .topbar .signal { flex: none; flex-wrap: nowrap; white-space: nowrap; margin-left: auto; }
+    .topbar .signal { flex: none; white-space: nowrap; }
     .topbar .bar, .subnav .section-tabs { width: calc(100% - 20px); }
   }
 
@@ -773,33 +728,33 @@
 /* Context bar (#542) */
 @layer components {
   .context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 22px; }
-  .context .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; box-sizing: border-box; padding: 0 10px 0 12px;
+  :is(.context .chip, .filters-btn) { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; box-sizing: border-box; padding: 0 10px 0 12px;
     border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--ink);
     font: inherit; font-size: 13px; font-weight: 450; text-decoration: none; cursor: pointer; box-shadow: var(--shadow); transition: none; }
-  .context .chip:hover { transform: none; border-color: color-mix(in oklab, var(--ink) 22%, var(--line)); }
+  :is(.context .chip, .filters-btn):hover { transform: none; border-color: color-mix(in oklab, var(--ink) 22%, var(--line)); }
   .context .chip span { color: var(--muted); }
-  .context .chip .icon { width: 14px; height: 14px; color: var(--muted); }
+  :is(.context .chip, .filters-btn) .icon { width: 14px; height: 14px; color: var(--muted); }
   .context .chip .chev { font-size: 12.5px; }
   .context .chip:has(+ .pop:popover-open) { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent); }
   .context .chip.is-off { box-shadow: none; background: transparent; border-style: dashed; color: var(--muted); }
   .context .pop { width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px; border: 1px solid var(--line); border-radius: var(--r);
     background: var(--surface); color: var(--ink); box-shadow: var(--shadow), 0 12px 32px -12px color-mix(in oklab, var(--ink) 30%, transparent); }
-  .context .pop form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
-  .context .pop h3 { margin: 0; font-size: 12.5px; font-weight: 550; color: var(--muted); letter-spacing: 0; }
-  .context .pop p { margin: 0; }
-  .context .seg { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; margin: 0; padding: 3px; border: 0;
+  :is(.context .pop, .sheet) form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+  :is(.context .pop, .sheet) h3 { margin: 0; font-size: 12.5px; font-weight: 550; color: var(--muted); letter-spacing: 0; }
+  :is(.context .pop, .sheet) p { margin: 0; }
+  :is(.context, .sheet) .seg { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; margin: 0; padding: 3px; border: 0;
     border-radius: 10px; background: var(--line-2); }
-  .context .seg label { position: relative; display: grid; place-items: center; min-height: 32px; padding: 0 6px; border-radius: 8px;
+  :is(.context, .sheet) .seg label { position: relative; display: grid; place-items: center; min-height: 32px; padding: 0 6px; border-radius: 8px;
     font-size: 12.5px; color: var(--ink-2); cursor: pointer; text-align: center; }
-  .context .seg label:has(input:checked) { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow); }
-  .context .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .context .seg input { position: absolute; opacity: 0; pointer-events: none; }
-  .context .range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .context .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
-  .context .field input, .context .field select { height: auto; min-height: 34px; width: 100%; font-size: 13px; }
-  .context .pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
-  .context .pop-foot button { padding: 6px 14px; font-size: 13px; background: var(--accent); color: var(--on-accent); }
-  .context .pop-foot button:hover { transform: none; }
+  :is(.context, .sheet) .seg label:has(input:checked) { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow); }
+  :is(.context, .sheet) .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  :is(.context, .sheet) .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  :is(.context, .sheet) .range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  :is(.context, .sheet) .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  :is(.context, .sheet) .field :is(input, select) { height: auto; min-height: 34px; width: 100%; font-size: 13px; }
+  :is(.context, .sheet) .pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+  :is(.context, .sheet) .pop-foot button { padding: 6px 14px; font-size: 13px; background: var(--accent); color: var(--on-accent); }
+  :is(.context, .sheet) .pop-foot button:hover { transform: none; }
   /* Each chip anchors its own popover (ids: the CSP forbids style=). */
   #ctx-period-btn { anchor-name: --ctx-period; }
   #ctx-env-btn { anchor-name: --ctx-env; }
@@ -1243,13 +1198,6 @@
     }
     .context .chip + .pop, .kpi-pop { transform-origin: top left; }
     .me-menu[popover] { transform-origin: bottom left; }
-    /* The phone drawer slides from the left, the filters sheet from the bottom (#801). */
-    .drawer[popover]:not(:popover-open) { scale: 1; translate: -100% 0; }
-    .sheet[popover]:not(:popover-open) { scale: 1; translate: 0 100%; }
-    @starting-style {
-      .drawer[popover]:popover-open { scale: 1; translate: -100% 0; }
-      .sheet[popover]:popover-open { scale: 1; translate: 0 100%; }
-    }
 
     /* Disclosures open smoothly (browsers without ::details-content just snap) */
     :is(.disclose, .steps details)::details-content {
@@ -1545,8 +1493,8 @@
 
 /* Forced colours (#685): mark the current item by a border, not a tint. */
 @media (forced-colors: active) {
-  .side-nav a[aria-current="page"], .drawer a[aria-current="page"], .me-menu a[aria-current="page"] { border: 2px solid Highlight; font-weight: 700; }
+  .side-nav a[aria-current="page"], .me-menu a[aria-current="page"] { border: 2px solid Highlight; font-weight: 700; }
   .section-tabs a[aria-current="page"] { border-bottom: 3px solid Highlight; text-decoration: underline; }
-  .kpi-info:focus-visible, .logo-btn:focus-visible, .filters-btn:focus-visible { outline: 2px solid Highlight; }
-  .kpi-def[popover], .drawer[popover], .sheet[popover] { border: 1px solid CanvasText; }
+  .kpi-info:focus-visible { outline: 2px solid Highlight; }
+  .kpi-def[popover] { border: 1px solid CanvasText; }
 }

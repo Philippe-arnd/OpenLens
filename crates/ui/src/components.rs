@@ -323,10 +323,8 @@ fn filter_sheet(
             form method="get" action=(to) aria-label="Filters" {
                 h3 #ctx-sheet-title { "Filters" }
                 @if with_period {
-                    fieldset.sheet-period {
-                        legend { "Period" }
-                        (period_fields(b, f, false))
-                    }
+                    h3 { "Period" }
+                    (period_fields(b, f, false))
                 }
                 label.field { "Environment"
                     select name="env" {

@@ -369,12 +369,12 @@ fn drawer(title: &str, project: Option<&ProjectInfo<'_>>, current: Option<&str>)
         button.logo-btn type="button" popovertarget="nav-drawer" aria-label="Menu" title="Menu" {
             span.blob aria-hidden="true" {}
         }
-        div.drawer #nav-drawer popover role="dialog" aria-label="Menu" {
+        div.drawer.me-menu #nav-drawer popover role="dialog" aria-label="Menu" {
             a.brand href="/" { span.blob aria-hidden="true" {} "OpenLens" }
             @if let Some(p) = project {
                 a.switch href="/projects" {
                     (project_mark(p))
-                    span { (p.name) small { "Switch project" } }
+                    span.label { (p.name) small { "Switch project" } }
                 }
                 nav aria-label="Project menu" {
                     @for g in NAV.iter() {
