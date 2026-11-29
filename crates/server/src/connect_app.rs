@@ -225,7 +225,7 @@ fn hosts_of(state: &AppState, id: &str) -> Vec<(String, String)> {
 
 /// `GET /p/{project}/setup/prompt`: the prompt for the project.
 pub(crate) async fn prompt(
-    _: crate::access::ProjectWrite,
+    _: crate::access::ProjectWire,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(project): Path<String>,
@@ -255,7 +255,7 @@ pub(crate) async fn prompt(
 /// `POST /p/{project}/setup/handed`: "I sent it to my agent", shown on
 /// the project's *Setup progress* timeline.
 pub(crate) async fn handed(
-    _: crate::access::ProjectWrite,
+    _: crate::access::ProjectWire,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(project): Path<String>,

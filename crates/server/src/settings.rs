@@ -247,7 +247,7 @@ async fn page_at(
         (None, None)
     };
     let allow_preview = match nq.allow.as_deref() {
-        Some(hosts) if viewer.admin && env_tab => {
+        Some(hosts) if viewer.can_wire() && env_tab => {
             crate::allowlist::tab_preview(&state, &p.id, Some(hosts)).await
         }
         _ => None,
@@ -255,7 +255,7 @@ async fn page_at(
     // The dry run of a re-labelling (#484), for admins: the page shows the
     // moves, then a confirm button posts the rewrite.
     let relabel = match nq.relabel.as_deref() {
-        Some(host) if viewer.admin && tab == openlens_ui::SettingsTab::Environments => {
+        Some(host) if viewer.can_wire() && tab == openlens_ui::SettingsTab::Environments => {
             let req = crate::environments::RelabelRequest {
                 host: host.to_owned(),
                 days: form_days(nq.days.as_deref()),

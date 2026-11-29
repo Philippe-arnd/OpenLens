@@ -47,7 +47,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "token_create",
             effect: Effect::Additive,
-            description: "Create an API token for a team member, within their rights: its projects must be among the member's (a token for every project needs a member who sees every project) and only an admin may own an `admin` token; a viewer may own a `write` token on their projects. The value is returned once and never shown again: hand it to its owner through a private channel, never in a ticket or a log. Needs the admin token.",
+            description: "Create an API token for a team member, within their rights: its projects must be among the member's (a token for every project needs a member who sees every project) and only an admin may own an `admin` token, and only an admin or an App maintainer a `write` token (a viewer, `read` only). The value is returned once and never shown again: hand it to its owner through a private channel, never in a ticket or a log. Needs the admin token.",
             input_schema: json!({"type":"object","properties":{
                 "scope": {"description": "read (enough for an MCP client), write (also changes projects: wiring, map, releases, flags) or admin", "type": "string", "enum": ["read", "write", "admin"]},
                 "projects": {"description": "The projects it may reach (none: every project)", "type": "array", "items": {"type": "string"}, "maxItems": 100},

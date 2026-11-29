@@ -351,11 +351,18 @@ async fn create_project(
     };
     let meta = state.meta.clone();
     let host = crate::public_url(&headers);
+    // A project-limited token got here only as an App maintainer's (#844,
+    // `scopes`): the new project joins its owner's and its own projects.
+    let grant =
+        crate::scopes::limited_to(&state, &headers).and(crate::scopes::token_id(&state, &headers));
     match tokio::task::spawn_blocking(move || {
         let mut p = meta.create_project(body.name.trim(), None)?;
         if let Some(tz) = tz {
             meta.set_project_timezone(&p.id, &tz)?;
             p.timezone = tz;
+        }
+        if let Some(t) = grant {
+            meta.grant_new_project(&t, &p.id)?;
         }
         Ok::<_, openlens_meta::MetaError>(p)
     })

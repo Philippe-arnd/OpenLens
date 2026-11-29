@@ -60,7 +60,7 @@ pub(crate) async fn page(
     Query(c): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
     let hook = openlens_ui::HookView {
-        admin: viewer.admin,
+        admin: viewer.can_wire(),
         new_url: None,
         confirm: c.action(),
     };
@@ -172,7 +172,7 @@ pub(crate) struct RotateForm {
 /// (`rotate` must be typed in its dialog, #681: the old URL stops working
 /// at once). The page comes back with the new URL, shown once.
 pub(crate) async fn rotate_page(
-    _: crate::access::ProjectWrite,
+    _: crate::access::ProjectWire,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,

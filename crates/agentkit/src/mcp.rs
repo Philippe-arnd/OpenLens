@@ -358,8 +358,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "login_link",
                 effect: Effect::Additive,
-                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|admin, optional projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access.",
-                input_schema: json!({"type":"object","properties":{"email":{"description":"The person to invite (none: an owner link for the PM)","type":"string"},"role":{"description":"With email: their access (default: viewer)","type":"string","enum":["viewer","admin"]},"projects":{"description":"With email: the project ids they may see (default: every project)","type":"array","items":{"type":"string"}}}}),
+                description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|maintainer|admin, optional projects; an App maintainer needs projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access.",
+                input_schema: json!({"type":"object","properties":{"email":{"description":"The person to invite (none: an owner link for the PM)","type":"string"},"role":{"description":"With email: their access (default: viewer)","type":"string","enum":["viewer","maintainer","admin"]},"projects":{"description":"With email: the project ids they may see (default: every project)","type":"array","items":{"type":"string"}}}}),
             },
         ];
         // Tools over the commands only a page ran before (#525).

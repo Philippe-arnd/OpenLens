@@ -209,6 +209,7 @@ fn invite_field(e: &openlens_meta::MetaError) -> &'static str {
     match e {
         openlens_meta::MetaError::Invalid(m) if m.contains("email") => "invite-email",
         openlens_meta::MetaError::Invalid(m) if m.starts_with("role") => "invite-role",
+        openlens_meta::MetaError::Invalid(m) if m.contains("maintainer") => "invite-projects",
         openlens_meta::MetaError::Invalid(m) if m.starts_with("name") => "invite-name",
         _ => "",
     }

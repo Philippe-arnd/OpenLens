@@ -322,7 +322,7 @@ CREATE INDEX IF NOT EXISTS deploys_project ON deploys (project, at);
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
-  role TEXT NOT NULL CHECK (role IN ('admin', 'viewer')),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'maintainer', 'viewer')),
   projects TEXT,
   created_at TEXT NOT NULL,
   name TEXT,
@@ -465,7 +465,43 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
              CREATE INDEX IF NOT EXISTS api_tokens_owner ON api_tokens (owner);",
         )?;
     }
-    Ok(())
+    allow_maintainer_role(c)
+}
+
+/// The role check of stores made before App maintainers (#844, D-134).
+const OLD_ROLE_CHECK: &str = "CHECK (role IN ('admin', 'viewer'))";
+
+/// #844: the first schema allowed only `admin` and `viewer` in a `CHECK`,
+/// which SQLite cannot alter. The table is rebuilt once from its own
+/// stored definition (so the columns added since stay as they are), with
+/// `maintainer` allowed, in one savepoint.
+fn allow_maintainer_role(c: &Connection) -> rusqlite::Result<()> {
+    let sql: Option<String> = c
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(sql) = sql.filter(|s| s.contains(OLD_ROLE_CHECK)) else {
+        return Ok(());
+    };
+    let Some(open) = sql.find('(') else {
+        return Ok(());
+    };
+    let columns = sql[open..].replacen(
+        OLD_ROLE_CHECK,
+        "CHECK (role IN ('admin', 'maintainer', 'viewer'))",
+        1,
+    );
+    c.execute_batch(&format!(
+        "SAVEPOINT roles_844; \
+         CREATE TABLE users_844 {columns}; \
+         INSERT INTO users_844 SELECT * FROM users; \
+         DROP TABLE users; \
+         ALTER TABLE users_844 RENAME TO users; \
+         RELEASE roles_844;"
+    ))
 }
 
 /// One stored version of a feature map.
@@ -493,7 +529,7 @@ pub struct User {
     pub id: String,
     /// Email, lowercased.
     pub email: String,
-    /// `admin` or `viewer`.
+    /// `admin`, `maintainer` (App maintainer, #844) or `viewer`.
     pub role: String,
     /// Projects this user may see, or `None` for all.
     pub projects: Option<Vec<String>>,
