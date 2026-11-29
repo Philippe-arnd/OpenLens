@@ -1292,3 +1292,15 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Consequences:** `users.role` accepts `maintainer`: the first schema's `CHECK` allowed only `admin` and `viewer`, so one migration rebuilds `users` from its stored definition with the new role allowed (columns and rows kept). The Team page, login links (CLI, API, MCP) and the agent guide name the role. No new setting.
 
+## D-135 (2026-11-29, agent for #841, owner-accepted exception) A copy button next to the blocks to paste: a third first-party script
+
+**Decision:** next to the password toggle (D-132) and the replay player (D-011), one more narrow first-party script, `crates/ui/assets/copy.js`, of a few lines: a **Copy** button next to a block the person pastes into their coding agent. Scope, and only that:
+- **Which blocks:** the MCP connection and prompt on `/setup/agent`, the prompt of *Connect an app* (`/p/{id}/setup/prompt`), and the prompts of the agent's steps on *Setup progress*. Not tokens or keys elsewhere in the settings.
+- **How it is served:** from the same origin at `/assets/copy/<hash>.js` (the start of its SHA-256, cached a year and immutable, like the stylesheet and the password toggle). No dependency, no inline code, no `eval`.
+- **Policy:** a page gets `script-src 'self'` only when it holds that script's exact `<script>` element, as for D-132; every other page keeps the no-script policy. Inline scripts stay refused everywhere.
+- **Progressive enhancement:** the button is rendered `hidden` and the script reveals it; without JavaScript the block stays selectable whole by one click (`user-select: all`), as today. The button names its block in `aria-controls`, writes that block's text with `navigator.clipboard.writeText`, and says *Copied* for two seconds (in a `role="status"` region), or *Select and copy it* when the browser refuses.
+
+**Why:** copying a long block with the keyboard after a click-to-select is the step people miss on the first run (owner feedback, #841). The Clipboard API has no CSS or HTML equivalent. The owner accepted this exception on 2026-11-29 (#841, decision 1).
+
+**Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 and D-132 in this PR. Any other script, or this one on another page, needs a new decision.
+
