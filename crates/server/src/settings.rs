@@ -419,7 +419,10 @@ async fn page_at(
         .await
         .unwrap_or_default();
     let channels = if tab == openlens_ui::SettingsTab::Alerts {
-        crate::alert_channels::project_card(&state, &headers, &p.id, viewer.admin).await
+        // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
+        let pending = openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref());
+        crate::alert_channels::project_card(&state, &headers, &p.id, viewer.admin, pending.as_ref())
+            .await
     } else {
         None
     };

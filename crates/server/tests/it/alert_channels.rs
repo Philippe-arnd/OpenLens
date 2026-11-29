@@ -123,3 +123,50 @@ async fn an_instance_channel_serves_every_project_and_its_target_is_never_shown(
         "{audit}"
     );
 }
+
+/// Removing a channel from the page is confirmed in its dialog (#681): a
+/// bare post removes nothing; the dialog posts the typed word.
+#[tokio::test]
+async fn removing_a_channel_needs_its_confirmation() {
+    let h = harness();
+    let body = serde_json::json!({ "target": "my-app-alerts", "kind": "ntfy" }).to_string();
+    let (s, added) = call(
+        &h,
+        "POST",
+        "/api/projects/default/alert-channels",
+        "adm_test",
+        &body,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{added}");
+    let id = added["id"].as_i64().unwrap();
+    let owner = login_cookie(&h).await;
+    let remove = format!("/p/default/settings/alerts/channels/{id}/delete");
+    let count = |h: &Harness| h.state.meta.alert_channels("default").unwrap().len();
+    for body in ["", "confirm=delete"] {
+        assert_eq!(
+            post_form(&h, &remove, &owner, body).await,
+            StatusCode::BAD_REQUEST,
+            "{body}"
+        );
+    }
+    assert_eq!(count(&h), 1);
+    let page = body_text(
+        get(
+            &h,
+            &format!("/p/default/settings/alerts?confirm=remove&item={id}"),
+            Some(&owner),
+            false,
+        )
+        .await,
+    )
+    .await;
+    assert!(page.contains("class=\"shell\" inert"), "{page}");
+    assert!(page.contains(&format!("action=\"{remove}\"")), "{page}");
+    assert!(
+        post_form(&h, &remove, &owner, "confirm=remove")
+            .await
+            .is_redirection()
+    );
+    assert_eq!(count(&h), 0);
+}
