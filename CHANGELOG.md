@@ -11,7 +11,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
-- Only admins and App maintainers may own a `write` API token (#844): a viewer's tokens read only. A `write` token made for a viewer before this release reads only until an admin makes its owner an App maintainer.
+- Only admins and App maintainers may own a `write` API token (#844): a viewer's tokens read only. A `write` token made for a viewer before this release reads only until an admin makes its owner an App maintainer. *Settings → API tokens* marks those tokens (*reads only: owner is a viewer*), and the server logs how many there are when it starts.
 - The prompt *Get started* gives the coding agent no longer assumes it was opened in the app's repository: it wires the app it sits in, or asks which app and where its code is (#841).
 - The query memory pool is 45 % of the memory limit (128 MiB to 768 MiB, 768 MiB with no limit) instead of the limit minus 256 MiB, so the rest of the process has room under a 1 GiB cap (#748, D-133).
 

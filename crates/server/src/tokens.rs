@@ -111,6 +111,7 @@ async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) ->
                     .map(openlens_engine::commands::setup::client_name),
                 owner: t.owner_name,
                 unused: t.unused,
+                reads_only: t.reads_only,
             })
             .collect(),
         members,

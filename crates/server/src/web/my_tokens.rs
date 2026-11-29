@@ -55,6 +55,7 @@ async fn render(
                 .map(openlens_engine::commands::setup::client_name),
             owner: t.owner_name,
             unused: t.unused,
+            reads_only: t.reads_only,
         })
         .collect();
     let mut r = html_page(

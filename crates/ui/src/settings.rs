@@ -445,6 +445,8 @@ pub struct TokenRow {
     pub owner: Option<String>,
     /// Not used for 90 days: worth revoking (a mark, never an expiry).
     pub unused: bool,
+    /// A `write` token whose owner is a viewer: it reads only (#844).
+    pub reads_only: bool,
 }
 
 /// Everything Settings → API tokens shows (#342).
@@ -578,6 +580,7 @@ pub fn tokens(v: &TokensView) -> Markup {
                                 span class={ "tag tone-" (match t.scope.as_str() { "admin" => "bad", "write" => "warn", _ => "info" }) } { (t.scope) }
                                 " · "
                                 @match &t.projects { Some(p) => (p.join(", ")), None => span.muted { "all projects" } }
+                                @if t.reads_only { br; span.tag.tone-warn title="Its owner is a viewer: make them an App maintainer (Team) for it to write again, or revoke it." { "reads only: owner is a viewer" } }
                             }
                             td.when.muted { (when(&t.created_at)) }
                             td.when.muted {

@@ -92,6 +92,14 @@ async fn a_token_follows_its_owner() {
         api_as(&h, "PUT", shop, &token, FLAG).await.0,
         StatusCode::FORBIDDEN
     );
+    // The list marks it, for Settings → API tokens.
+    let (_, v) = api_as(&h, "GET", "/api/tokens", "adm_test", "").await;
+    let listed = v["tokens"].as_array().unwrap();
+    assert!(
+        listed
+            .iter()
+            .any(|t| t["owner"] == ann.id.as_str() && t["reads_only"] == true)
+    );
     assert_eq!(
         api_as(&h, "GET", "/api/projects", &token, "").await.0,
         StatusCode::OK

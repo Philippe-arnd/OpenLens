@@ -56,6 +56,21 @@ impl Meta {
         Ok((t, plain))
     }
 
+    /// How many `write` tokens belong to a viewer (#844, D-134): made
+    /// before App maintainers existed, they read only now. The server
+    /// says so once at start.
+    pub fn viewer_write_tokens(&self) -> Result<usize> {
+        self.read(|c| {
+            let n: i64 = c.query_row(
+                "SELECT COUNT(*) FROM api_tokens t JOIN users u ON u.id = t.owner \
+                 WHERE t.scope = 'write' AND u.role = 'viewer'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(usize::try_from(n).unwrap_or(0))
+        })
+    }
+
     /// A project the token `token_id` just created (#844): an App
     /// maintainer's token may create one, which then joins the owner's
     /// projects and the token's, so the same agent goes on wiring it.
