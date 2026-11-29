@@ -180,7 +180,19 @@ impl Command for Create {
                 Error::Invalid("a token needs an owner: name a team member".into())
             })?,
         };
-        let projects = input.projects.filter(|p| !p.is_empty());
+        // Empty means every project, except for an App maintainer with no
+        // project yet (#841, D-134): their token then names none, and may
+        // only create one.
+        let maintainer = meta
+            .user(&owner)
+            .ok()
+            .flatten()
+            .is_some_and(|u| u.role == "maintainer");
+        let projects = if maintainer {
+            input.projects
+        } else {
+            input.projects.filter(|p| !p.is_empty())
+        };
         let (info, token) = meta
             .create_api_token(
                 &input.scope,
