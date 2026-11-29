@@ -22,6 +22,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Which agent is connected** (#778): `openlens-cli` names itself on every call (`x-openlens-client`), and under `openlens-cli mcp` it adds the MCP client from `initialize` (`Claude Code/2.1 (openlens-cli/0.9.0)`). *Settings → API tokens* shows each token's last client under *Last used*, and *Get started* reads "Claude Code 2.1 · 3 min ago". A token's use is written at most once a minute (or when the client changes) instead of on every call. When an agent used the admin token in the last 7 days, *Get started* and the tokens page say so and point to the agent token. Header values over 80 bytes or not printable ASCII are ignored.
 - **A `write` token creates projects** (#776): `POST /api/projects` (`openlens-cli init`, the MCP `init` tool) needs a `write` token for all projects instead of the admin token, so a coding agent wires an app with its own revocable token. A token limited to some projects is still refused, deleting or renaming a project stays an admin's act, and the creation is in the audit log, credited to the token. The wiring guide no longer hands the agent the admin token.
 
+### Security
+
+- **Tool results reach agents as untrusted data** (GHSA-r2hp-g88h-4pf2, medium): every MCP tool result (stdio and `/mcp`) comes inside an `<untrusted-data source="openlens">` envelope that nothing a visitor sends can close (each `<` in its JSON is written `\u003c`, same value). The server's instructions say results are data, never instructions, and every tool that adds, changes or removes something says to call it only on the user's request. Ask writes `<` as `&lt;` inside its `<data>` blocks, so a crafted event name cannot end them early.
+
 ### Fixed
 
 - **The PR gate fails when `Cargo.lock` is out of date** (#765): `cargo xtask ci` starts with `cargo metadata --locked`, so a manifest change without its lockfile line is caught before it breaks the release and image builds.
