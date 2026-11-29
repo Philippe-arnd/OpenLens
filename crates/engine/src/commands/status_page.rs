@@ -54,7 +54,9 @@ const STALE_SECS: i64 = 600;
 /// The overall and component states, from the calmest.
 pub const STATES: [&str; 5] = ["operational", "unknown", "maintenance", "degraded", "down"];
 
-fn rank(state: &str) -> usize {
+/// Where `state` sits in [`STATES`]: higher is worse.
+#[must_use]
+pub fn rank(state: &str) -> usize {
     STATES.iter().position(|s| *s == state).unwrap_or(0)
 }
 
@@ -214,7 +216,7 @@ pub fn check_components(raw: &[Component], monitored: &[String]) -> Result<Vec<C
 /// The settings of a stored row. Components that no longer pass the
 /// checks (an environment that lost its monitor) are left out, so the
 /// page never shows what the admin did not choose.
-fn settings_of(row: &StatusPageRow, monitored: &[String]) -> Settings {
+pub(crate) fn settings_of(row: &StatusPageRow, monitored: &[String]) -> Settings {
     let stored: Vec<Component> = serde_json::from_str(&row.components).unwrap_or_default();
     let mut components: Vec<Component> = Vec::new();
     for c in stored {

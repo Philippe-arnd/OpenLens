@@ -93,6 +93,8 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         "/api/users",
         "/api/tokens",
         "/api/capacity",
+        // The instance status page's settings (#803).
+        "/api/status-page",
     ]
     .iter()
     .any(|p| path == *p || path.starts_with(&format!("{p}/")));
@@ -283,6 +285,7 @@ mod tests {
         assert_eq!(required(&Method::GET, "/api/users"), Scope::Admin);
         assert_eq!(required(&Method::POST, "/api/login-links"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/tokens"), Scope::Admin);
+        assert_eq!(required(&Method::GET, "/api/status-page"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/projects"), Scope::Read);
         assert_eq!(
             required(&Method::POST, "/api/projects/a/board/jobs"),

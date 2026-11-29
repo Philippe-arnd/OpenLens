@@ -106,6 +106,10 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("status_page.get", "status_page"),
     ("status_page.set", "status_page_set"),
     ("status_page.public", "status_page"),
+    // The instance status page (#803).
+    ("instance_status_page.get", "instance_status_page"),
+    ("instance_status_page.set", "instance_status_page_set"),
+    ("instance_status_page.public", "instance_status_page"),
     // Job check-ins (#609).
     ("jobs.list", "jobs"),
     ("jobs.check_in", "check_in"),
