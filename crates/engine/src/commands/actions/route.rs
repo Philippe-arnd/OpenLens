@@ -160,7 +160,12 @@ mod tests {
         let plain = from_drift("p", "production", &drift(None, Vec::new()));
         let key = from_drift("p", "production", &drift(Some("checkout"), Vec::new()));
         assert!(key.rank() > plain.rank());
-        assert!(plain.evidence.iter().any(|e| e.contains("not measured")));
+        let unmeasured = |f: &Finding| {
+            f.evidence
+                .iter()
+                .any(|e| e.starts_with("Data stores: not measured"))
+        };
+        assert!(unmeasured(&plain));
         let pg = StoreStat {
             kind: "postgresql".into(),
             calls: 300,
@@ -169,6 +174,6 @@ mod tests {
         };
         let measured = from_drift("p", "production", &drift(None, vec![pg]));
         assert!(measured.evidence.iter().any(|e| e.contains("postgresql")));
-        assert!(!measured.evidence.iter().any(|e| e.contains("not measured")));
+        assert!(!unmeasured(&measured));
     }
 }
