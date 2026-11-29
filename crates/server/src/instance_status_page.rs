@@ -76,19 +76,26 @@ async fn load(state: &AppState) -> Result<Arc<InstancePublic>, StatusCode> {
     }
 }
 
-/// The bucket, then the page; `Err` is the answer.
+/// The bucket, then the page; `Err` is the status to answer with (see
+/// [`refused`]).
 async fn gate(
     state: &AppState,
     peer: &Peer,
     headers: &HeaderMap,
-) -> Result<Arc<InstancePublic>, Response> {
+) -> Result<Arc<InstancePublic>, StatusCode> {
     if limited(state, peer, headers) {
-        return Err(too_many());
+        return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    match load(state).await {
-        Ok(v) => Ok(v),
-        Err(StatusCode::NOT_FOUND) => Err(absent()),
-        Err(s) => Err(s.into_response()),
+    load(state).await
+}
+
+/// The answer for a status [`gate`] refused with: 429 with its
+/// `Retry-After`, 404 with no body, or the status alone.
+fn refused(s: StatusCode) -> Response {
+    match s {
+        StatusCode::TOO_MANY_REQUESTS => too_many(),
+        StatusCode::NOT_FOUND => absent(),
+        s => s.into_response(),
     }
 }
 
@@ -96,7 +103,7 @@ async fn gate(
 async fn page(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> Response {
     let v = match gate(&state, &peer, &headers).await {
         Ok(v) => v,
-        Err(r) => return r,
+        Err(s) => return refused(s),
     };
     let mut r = (
         StatusCode::OK,
@@ -119,7 +126,7 @@ async fn page(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> 
 async fn json(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> Response {
     let v = match gate(&state, &peer, &headers).await {
         Ok(v) => v,
-        Err(r) => return r,
+        Err(s) => return refused(s),
     };
     let mut r = Json(&*v).into_response();
     public_headers(&mut r, "public, max-age=30");
@@ -147,7 +154,7 @@ async fn badge(
 ) -> Response {
     let v = match gate(&state, &peer, &headers).await {
         Ok(v) => v,
-        Err(r) => return r,
+        Err(s) => return refused(s),
     };
     if q.window.as_deref().is_some_and(|w| w != "state") {
         return StatusCode::BAD_REQUEST.into_response();
@@ -182,7 +189,7 @@ pub(crate) fn atom(v: &InstancePublic, page_url: &str) -> String {
 async fn feed(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> Response {
     let v = match gate(&state, &peer, &headers).await {
         Ok(v) => v,
-        Err(r) => return r,
+        Err(s) => return refused(s),
     };
     let url = format!("{}{}", crate::public_url(&headers), cmd::PATH);
     let mut r = atom(&v, &url).into_response();
