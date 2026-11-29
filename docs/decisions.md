@@ -1290,5 +1290,5 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Why:** the most common person after the PM is the one who owns an app's code: they must wire it and keep it current without managing the team or alerts that reach people (owner, 2026-11-29, #844).
 
-**Consequences:** `users.role` accepts `maintainer` (no migration: the column is text). The Team page, login links (CLI, API, MCP) and the agent guide name the role. No new setting.
+**Consequences:** `users.role` accepts `maintainer`: the first schema's `CHECK` allowed only `admin` and `viewer`, so one migration rebuilds `users` from its stored definition with the new role allowed (columns and rows kept). The Team page, login links (CLI, API, MCP) and the agent guide name the role. No new setting.
 

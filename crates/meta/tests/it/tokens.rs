@@ -88,3 +88,38 @@ fn the_owners_state_wins_at_every_use() {
             .all(|t| t.owner.as_deref() != Some(u.id.as_str()))
     );
 }
+
+/// #844 (D-134): a store made before App maintainers refused the role in
+/// a `CHECK`; opening it rebuilds `users` once, keeping every member.
+#[test]
+fn a_store_made_before_app_maintainers_takes_them_and_keeps_its_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(
+        "CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          role TEXT NOT NULL CHECK (role IN ('admin', 'viewer')),
+          projects TEXT,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO users VALUES ('ann', 'ann@example.org', 'viewer', 'a', '2026-01-01T00:00:00Z');",
+    )
+    .unwrap();
+    drop(old);
+    let m = Meta::open(&path).unwrap();
+    let ann = m.user("ann").unwrap().unwrap();
+    assert_eq!(
+        (ann.email.as_str(), ann.role.as_str()),
+        ("ann@example.org", "viewer")
+    );
+    let mia = m
+        .upsert_user("mia@example.org", "maintainer", Some(&ids(&["a"])))
+        .unwrap();
+    assert_eq!(mia.role, "maintainer");
+    // Reopening runs nothing more and keeps both.
+    drop(m);
+    let m = Meta::open(&path).unwrap();
+    assert!(m.user("ann").unwrap().is_some() && m.user(&mia.id).unwrap().is_some());
+}
