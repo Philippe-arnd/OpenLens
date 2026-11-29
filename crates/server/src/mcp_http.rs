@@ -14,7 +14,7 @@
 
 use axum::Router;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use openlens_agentkit::{Api, Body, OpenLensTools, Profile};
@@ -191,7 +191,11 @@ impl Api for InProcess {
             .map_err(|e| e.to_string())?;
         let app = self.app.clone();
         self.rt.block_on(async move {
-            let resp = app.oneshot(req).await.map_err(|e| e.to_string())?;
+            // The router never fails: its errors are responses.
+            let resp = match app.oneshot(req).await {
+                Ok(r) => r,
+                Err(never) => match never {},
+            };
             let status = resp.status().as_u16();
             let bytes = axum::body::to_bytes(resp.into_body(), MAX_ANSWER)
                 .await
