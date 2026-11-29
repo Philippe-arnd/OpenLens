@@ -6,10 +6,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Added
 
+- **App maintainer** (#844, D-134): a third team role between viewer and admin. On their projects an App maintainer wires the app (app address, host rules, feature map, deploy hook and releases, flags, surveys) and owns their own `write` token, which may also create a project for them (it joins their projects and the token's). Alerts, the status page, announcements, deleting a project and the team stay with admins.
 - **Connect an app** (#841): step 3 of *Get started* asks the app's name and its addresses, each with its environment (production becomes the app address, the others host rules), creates the project, then gives the prompt for the coding agent that names it, and an *I sent it to my agent* button that leads to *Setup progress*, where the hand-over shows in the timeline.
 
 ### Changed
 
+- Only admins and App maintainers may own a `write` API token (#844): a viewer's tokens read only. A `write` token made for a viewer before this release reads only until an admin makes its owner an App maintainer.
 - The prompt *Get started* gives the coding agent no longer assumes it was opened in the app's repository: it wires the app it sits in, or asks which app and where its code is (#841).
 - The query memory pool is 45 % of the memory limit (128 MiB to 768 MiB, 768 MiB with no limit) instead of the limit minus 256 MiB, so the rest of the process has room under a 1 GiB cap (#748, D-133).
 

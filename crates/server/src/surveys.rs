@@ -159,7 +159,7 @@ struct SurveyForm {
 
 async fn page_update(
     _: crate::access::Session,
-    _: crate::access::ProjectWrite,
+    _: crate::access::ProjectWire,
     State(state): State<AppState>,
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<SurveyForm>,

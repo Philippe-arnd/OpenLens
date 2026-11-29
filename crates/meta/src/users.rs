@@ -2,9 +2,25 @@
 
 use super::*;
 
+/// The roles a team member may have (#844): an App maintainer always
+/// names at least one project (one who sees every project is an admin).
+fn check_role(role: &str, projects: Option<&[String]>) -> Result<()> {
+    match role {
+        "admin" | "viewer" => Ok(()),
+        "maintainer" if projects.is_some_and(|p| p.iter().any(|s| !s.trim().is_empty())) => Ok(()),
+        "maintainer" => Err(MetaError::Invalid(
+            "an app maintainer needs at least one project",
+        )),
+        _ => Err(MetaError::Invalid(
+            "role must be admin, maintainer or viewer",
+        )),
+    }
+}
+
 impl Meta {
-    /// Invite or update a user. `role` is `admin` or `viewer`; `projects`
-    /// limits what they see (`None`: all).
+    /// Invite or update a user. `role` is `admin`, `maintainer` (an App
+    /// maintainer, #844: always limited to projects) or `viewer`;
+    /// `projects` limits what they see (`None`: all).
     pub fn upsert_user(
         &self,
         email: &str,
@@ -15,9 +31,7 @@ impl Meta {
         if email.len() > 200 || !email.contains('@') || email.chars().any(char::is_whitespace) {
             return Err(MetaError::Invalid("invalid email"));
         }
-        if role != "admin" && role != "viewer" {
-            return Err(MetaError::Invalid("role must be admin or viewer"));
-        }
+        check_role(role, projects)?;
         let projects = projects.map(|p| {
             p.iter()
                 .map(|s| s.trim())
@@ -170,9 +184,7 @@ impl Meta {
         if email.len() > 200 || !email.contains('@') || email.chars().any(char::is_whitespace) {
             return Err(MetaError::Invalid("invalid email"));
         }
-        if role != "admin" && role != "viewer" {
-            return Err(MetaError::Invalid("role must be admin or viewer"));
-        }
+        check_role(role, projects)?;
         let name = name.map(str::trim).filter(|n| !n.is_empty());
         if name.is_some_and(|n| n.chars().count() > 80) {
             return Err(MetaError::Invalid("name must be at most 80 characters"));

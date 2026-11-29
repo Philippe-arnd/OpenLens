@@ -141,7 +141,7 @@ fn pick(chosen: &str, other: &str) -> String {
 /// the environment settings (rules, aliases, hidden, monitors), as the
 /// API's `PATCH /api/projects/{id}` runs them.
 pub(crate) async fn environments(
-    _: crate::access::ProjectWrite,
+    _: crate::access::ProjectWire,
     viewer: crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,

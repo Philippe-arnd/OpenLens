@@ -43,6 +43,9 @@ pub(crate) const OWNER: &str = openlens_meta::OWNER;
 pub(crate) struct Viewer {
     /// Can change things (flags, users).
     pub admin: bool,
+    /// An App maintainer (#844): wires their projects (app address, host
+    /// rules, feature map, releases, flags, surveys), nothing else.
+    pub maintainer: bool,
     /// Projects they may see (`None`: all).
     pub projects: Option<Vec<String>>,
     /// `OWNER` or the user's id.
@@ -52,6 +55,12 @@ pub(crate) struct Viewer {
 }
 
 impl Viewer {
+    /// May this viewer wire their projects (#844): an admin or an App
+    /// maintainer.
+    pub(crate) fn can_wire(&self) -> bool {
+        self.admin || self.maintainer
+    }
+
     /// May this viewer see `project`?
     pub(crate) fn can_see(&self, project: &str) -> bool {
         self.projects
@@ -113,6 +122,7 @@ pub(crate) fn viewer(state: &AppState, headers: &HeaderMap) -> Option<Viewer> {
     if id == OWNER {
         return Some(Viewer {
             admin: true,
+            maintainer: false,
             projects: None,
             tz: state.meta.setting("owner_timezone").ok().flatten(),
             id,
@@ -133,6 +143,7 @@ pub(crate) fn viewer(state: &AppState, headers: &HeaderMap) -> Option<Viewer> {
     }
     Some(Viewer {
         admin: u.role == "admin",
+        maintainer: u.role == "maintainer",
         projects: u.projects,
         id,
         tz: u.timezone,

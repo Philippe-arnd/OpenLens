@@ -181,7 +181,7 @@ pub(super) enum UsersCmd {
         name: Option<String>,
         #[arg(long)]
         email: Option<String>,
-        /// viewer or admin.
+        /// viewer, maintainer (App maintainer, with --projects) or admin.
         #[arg(long)]
         role: Option<String>,
         /// Comma-separated project ids, or `all`.

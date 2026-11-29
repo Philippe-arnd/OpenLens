@@ -438,7 +438,20 @@ pub struct UserRow<'a> {
 
 /// The tag tone of a team role.
 fn role_tone(role: &str) -> &'static str {
-    if role == "admin" { "accent" } else { "info" }
+    match role {
+        "admin" => "accent",
+        "maintainer" => "good",
+        _ => "info",
+    }
+}
+
+/// A team role in words (#844).
+fn role_name(role: &str) -> &str {
+    if role == "maintainer" {
+        "App maintainer"
+    } else {
+        role
+    }
 }
 
 /// The tag tone of a team member's status.
@@ -464,14 +477,14 @@ pub fn users(
     e: &FormErrors,
 ) -> Markup {
     // A failed invite keeps the role picked (#683).
-    let admin_role = e.value("invite-role", None) == Some("admin");
+    let picked = e.value("invite-role", None).unwrap_or("viewer");
     layout(
         "Team",
         None,
         html! {
             div.heading { div {
                 h1 { "Team" }
-                p.muted { "Admins change things (flags, settings, team); viewers look. The owner (admin token) always has access, so the last admin can't be removed or demoted." }
+                p.muted { "Admins change everything (settings, alerts, team); App maintainers wire their projects (app address, host rules, feature map, releases, flags, surveys) with their own token; viewers look. The owner (admin token) always has access, so the last admin can't be removed or demoted." }
             } }
             @if let Some(n) = notice { p.notice role="status" { (n) } }
             @if let Some((email, link)) = new_link {
@@ -495,15 +508,16 @@ pub fn users(
                         legend { "Role" }
                         (e.message("invite-role"))
                         div.seg {
-                            label { input #invite-role type="radio" name="role" value="viewer" checked[!admin_role] aria-invalid=[e.invalid("invite-role")]; "viewer" }
-                            label { input type="radio" name="role" value="admin" checked[admin_role]; "admin" }
+                            label { input #invite-role type="radio" name="role" value="viewer" checked[picked == "viewer"] aria-invalid=[e.invalid("invite-role")]; "viewer" }
+                            label { input type="radio" name="role" value="maintainer" checked[picked == "maintainer"]; "App maintainer" }
+                            label { input type="radio" name="role" value="admin" checked[picked == "admin"]; "admin" }
                         }
                     }
                     label.field { "Projects"
                         (e.message("invite-projects"))
                         input #invite-projects type="text" name="projects" placeholder="all" list="project-ids" value=[e.value("invite-projects", None)]
                             aria-invalid=[e.invalid("invite-projects")] aria-describedby=[e.described_by("invite-projects")];
-                        small { "Comma-separated ids (" (projects.join(", ")) "), or empty for all." }
+                        small { "Comma-separated ids (" (projects.join(", ")) "), or empty for all. An App maintainer needs at least one." }
                     }
                 }
                 datalist #project-ids { @for p in projects { option value=(p) {} } }
@@ -532,7 +546,7 @@ pub fn users(
                         @let u = r.user;
                         tr {
                             td { @if let Some(n) = &u.name { strong { (n) } br; } span.small { (u.email) } }
-                            td { span class={ "tag tone-" (role_tone(&u.role)) } { (u.role) } }
+                            td { span class={ "tag tone-" (role_tone(&u.role)) } { (role_name(&u.role)) } }
                             td.small { @match &u.projects { Some(p) => (p.join(", ")), None => span.muted { "all" } } }
                             td.small {
                                 span class={ "tag tone-" (member_tone(r.status)) } { (r.status) }
@@ -585,6 +599,7 @@ pub fn user_edit(
                     label { "Email " input type="email" name="email" value=(u.email) required maxlength="200"; }
                     label { "Role " select name="role" {
                         option value="viewer" selected[u.role == "viewer"] { "viewer" }
+                        option value="maintainer" selected[u.role == "maintainer"] { "App maintainer" }
                         option value="admin" selected[u.role == "admin"] { "admin" }
                     } }
                     label { "Projects " input type="text" name="projects" value=(u.projects.as_ref().map(|p| p.join(",")).unwrap_or_default()) placeholder="all" list="project-ids"; }

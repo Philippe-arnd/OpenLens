@@ -3,6 +3,9 @@
 //!
 //! - [`ProjectWrite`]: an admin who may see the `{project}` of the route, or
 //!   the bearer token. Every handler that changes a project takes it.
+//! - [`ProjectWire`]: an admin or an App maintainer (#844) who may see
+//!   the `{project}` of the route, or the bearer token: the wiring (app
+//!   address, host rules, feature map, deploy hook, flags, surveys).
 //! - [`Admin`]: an admin (Team pages).
 //! - [`Signed`]: anyone signed in, as their [`Viewer`] (for a handler
 //!   that reads who it is); a page sends the others to the login.
@@ -34,11 +37,45 @@ fn who(parts: &Parts, state: &AppState) -> Option<Viewer> {
     auth::viewer(state, &parts.headers).or_else(|| {
         auth::has_bearer(state, &parts.headers).then(|| Viewer {
             admin: true,
+            maintainer: false,
             projects: None,
             id: auth::OWNER.to_owned(),
             tz: None,
         })
     })
+}
+
+/// An admin or an App maintainer who may see the route's `{project}` (or
+/// the bearer token): the wiring routes (#844).
+pub(crate) struct ProjectWire;
+
+impl FromRequestParts<AppState> for ProjectWire {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        let Some(v) = who(parts, state) else {
+            return Err(crate::web::to_login());
+        };
+        let Path(params) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let project = params.get("project").map_or("", String::as_str);
+        if !v.can_see(project) {
+            return Err(page(
+                StatusCode::FORBIDDEN,
+                "Not for you",
+                "You do not have access to this project.",
+            ));
+        }
+        if !v.can_wire() {
+            return Err(page(
+                StatusCode::FORBIDDEN,
+                "Read-only",
+                "Your role can look but not change things. Ask an admin to make you an App maintainer.",
+            ));
+        }
+        Ok(Self)
+    }
 }
 
 /// An admin who may see the route's `{project}` (or the bearer token).

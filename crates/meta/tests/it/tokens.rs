@@ -26,7 +26,14 @@ fn a_token_stays_within_its_owners_rights_when_made_and_assigned() {
         m.create_api_token("admin", Some(&ids(&["a"])), "x", &viewer.id)
             .is_err()
     );
-    // A viewer may hold a write token on their project.
+    // A viewer may hold a read token only (#844, D-134)...
+    assert!(
+        m.create_api_token("write", Some(&ids(&["a"])), "wiring", &viewer.id)
+            .is_err()
+    );
+    // ...an App maintainer a write token on their project.
+    m.upsert_user("ann@example.org", "maintainer", Some(&ids(&["a"])))
+        .unwrap();
     let (t, _) = m
         .create_api_token("write", Some(&ids(&["a"])), "wiring", &viewer.id)
         .unwrap();

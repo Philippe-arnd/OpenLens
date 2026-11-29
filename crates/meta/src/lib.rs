@@ -493,7 +493,7 @@ pub struct User {
     pub id: String,
     /// Email, lowercased.
     pub email: String,
-    /// `admin` or `viewer`.
+    /// `admin`, `maintainer` (App maintainer, #844) or `viewer`.
     pub role: String,
     /// Projects this user may see, or `None` for all.
     pub projects: Option<Vec<String>>,
