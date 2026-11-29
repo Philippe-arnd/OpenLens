@@ -651,9 +651,11 @@ mod tests {
             next(&["account", "agent", "first_app"], Some(&w)),
             Some("roles")
         );
-        let n = next_step(&steps(&["account", "agent", "first_app"]), Some(&w))
-            .unwrap_or_else(|| unreachable!());
-        assert_eq!((n.project.as_deref(), n.tool), (Some("a"), Some("verify")));
+        let n = next_step(&steps(&["account", "agent", "first_app"]), Some(&w));
+        assert_eq!(
+            n.as_ref().map(|n| (n.project.as_deref(), n.tool)),
+            Some((Some("a"), Some("verify")))
+        );
         let wired = wiring(true, true, true, true);
         assert_eq!(
             next(&["account", "agent", "first_app", "wired"], Some(&wired)),
