@@ -38,6 +38,11 @@ fn a_token_stays_within_its_owners_rights_when_made_and_assigned() {
         .create_api_token("write", Some(&ids(&["a"])), "wiring", &viewer.id)
         .unwrap();
     assert_eq!(t.owner.as_deref(), Some(viewer.id.as_str()));
+    // Made a viewer again, their write token is counted (the start log).
+    assert_eq!(m.viewer_write_tokens().unwrap(), 0);
+    m.upsert_user("ann@example.org", "viewer", Some(&ids(&["a"])))
+        .unwrap();
+    assert_eq!(m.viewer_write_tokens().unwrap(), 1);
     // Assigning follows the same bounds.
     let (all, _) = m.create_api_token("write", None, "ci", OWNER).unwrap();
     assert!(m.assign_api_token(&all.id, &viewer.id).is_err());

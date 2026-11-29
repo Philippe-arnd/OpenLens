@@ -473,6 +473,7 @@ mod tests {
             last_client: None,
             owner: None,
             unused: false,
+            reads_only: false,
         };
         let mut v = TokensView {
             tokens: vec![row("tok_a", "ci"), row("tok_b", "deploy")],
