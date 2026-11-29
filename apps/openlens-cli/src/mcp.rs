@@ -427,6 +427,14 @@ impl OpenLensTools {
     }
 }
 
+#[cfg(test)]
+impl OpenLensTools {
+    /// The header its calls send (#778).
+    pub(crate) fn client_header(&self) -> String {
+        self.client.client_header()
+    }
+}
+
 impl Tools for OpenLensTools {
     /// The tools of this server's profile.
     fn list(&self) -> Vec<ToolSpec> {
@@ -437,6 +445,10 @@ impl Tools for OpenLensTools {
 
     fn unavailable(&self, name: &str) -> Option<String> {
         self.profile.refusal(name)
+    }
+
+    fn initialized(&self, client: &openlens_mcp::ClientInfo) {
+        self.client.set_mcp_client(&client.name, &client.version);
     }
 
     fn call(&self, name: &str, args: &Value) -> Result<Value, String> {

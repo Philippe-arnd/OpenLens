@@ -15,6 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 
+/// The settings where the server keeps the admin token's last client and
+/// use, when a client named itself (#778).
+pub const ADMIN_CLIENT: &str = "admin_token_last_client";
+/// See [`ADMIN_CLIENT`] (RFC 3339).
+pub const ADMIN_USED: &str = "admin_token_last_used";
+
 /// The input of `setup.status`: none, the setup is the instance's.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatusInput {}
@@ -47,6 +53,10 @@ pub struct Status {
     /// The project the last two steps are about: the one nearest to wired.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// An agent used the admin token in the last 7 days (#778): which
+    /// one and when, for the warning.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin_token_agent: Option<String>,
 }
 
 impl Status {
@@ -84,6 +94,29 @@ fn ago(at: &str, now: chrono::DateTime<chrono::Utc>) -> String {
         3600..86_400 => format!("{} h ago", secs / 3600),
         _ => format!("{} days ago", secs / 86_400),
     }
+}
+
+/// A client as a person reads it: `Claude Code/2.1 (openlens-cli/0.9.0)`
+/// is "Claude Code 2.1".
+#[must_use]
+pub fn client_name(raw: &str) -> String {
+    let name = raw.split(" (").next().unwrap_or(raw).trim();
+    match name.rsplit_once('/') {
+        Some((n, v)) if !n.is_empty() => format!("{n} {v}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// The admin token's last agent within 7 days, in words.
+fn admin_token_agent<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    let meta = host.meta();
+    let at = meta.setting(ADMIN_USED).ok().flatten()?;
+    let when = chrono::DateTime::parse_from_rfc3339(&at).ok()?;
+    if (now - when.with_timezone(&chrono::Utc)).num_days() >= 7 {
+        return None;
+    }
+    let client = meta.setting(ADMIN_CLIENT).ok().flatten()?;
+    Some(format!("{} · {}", client_name(&client), ago(&at, now)))
 }
 
 /// What one project has of the wiring (step 4).
@@ -150,7 +183,10 @@ pub fn status<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Result<S
         .filter_map(|t| t.last_used.as_ref().map(|at| (at, t)))
         .max_by(|a, b| a.0.cmp(b.0));
     let agent_detail = match (&used, tokens.is_empty()) {
-        (Some((at, t)), _) => Some(format!("{} · last call {}", t.label, ago(at, now))),
+        (Some((at, t)), _) => Some(match &t.last_client {
+            Some(c) => format!("{} · {}", client_name(c), ago(at, now)),
+            None => format!("{} · last call {}", t.label, ago(at, now)),
+        }),
         (None, false) => Some("Waiting for the agent…".to_owned()),
         (None, true) => None,
     };
@@ -235,6 +271,7 @@ pub fn status<H: Host>(host: &H, now: chrono::DateTime<chrono::Utc>) -> Result<S
         total: steps.len(),
         done,
         project: best.map(|w| w.id.clone()),
+        admin_token_agent: admin_token_agent(host, now),
         steps,
     })
 }
@@ -253,6 +290,16 @@ mod tests {
         assert_eq!(ago("2026-11-29T09:00:00Z", now), "3 h ago");
         assert_eq!(ago("2026-11-26T12:00:00Z", now), "3 days ago");
         assert_eq!(ago("soon", now), "soon");
+    }
+
+    #[test]
+    fn clients_read_as_their_name_and_version() {
+        assert_eq!(
+            client_name("Claude Code/2.1 (openlens-cli/0.9.0)"),
+            "Claude Code 2.1"
+        );
+        assert_eq!(client_name("openlens-cli/0.9.0"), "openlens-cli 0.9.0");
+        assert_eq!(client_name("curl"), "curl");
     }
 
     #[test]

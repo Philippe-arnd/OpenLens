@@ -138,3 +138,92 @@ async fn the_home_page_is_get_started_before_the_first_project() {
     let page = body_text(home).await;
     assert!(page.contains("Get started") && page.contains("href=\"/setup/agent\""));
 }
+
+async fn call_with(h: &Harness, token: &str, client: Option<&str>) -> StatusCode {
+    let mut req = Request::get("/api/projects").header("authorization", format!("Bearer {token}"));
+    if let Some(c) = client {
+        req = req.header("x-openlens-client", c);
+    }
+    router(h.state.clone())
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Which agent is connected (#778): the client a token was last used by,
+/// written at most once a minute, and the admin token's own trace.
+#[tokio::test]
+async fn tokens_remember_the_client_that_used_them() {
+    let h = harness();
+    let (t, plain) = h
+        .state
+        .meta
+        .create_api_token("write", None, "agent")
+        .unwrap();
+    let row = || {
+        h.state
+            .meta
+            .api_tokens()
+            .unwrap()
+            .into_iter()
+            .find(|x| x.id == t.id)
+            .unwrap()
+    };
+    let client = "Claude Code/2.1 (openlens-cli/0.9.0)";
+    assert_eq!(call_with(&h, &plain, Some(client)).await, StatusCode::OK);
+    let first = row();
+    assert_eq!(first.last_client.as_deref(), Some(client));
+    // The same client within the minute: no new write.
+    assert_eq!(call_with(&h, &plain, Some(client)).await, StatusCode::OK);
+    assert_eq!(row().last_used, first.last_used);
+    // Too long or not ASCII: ignored, the last client stays.
+    let long = "x".repeat(300);
+    assert_eq!(call_with(&h, &plain, Some(&long)).await, StatusCode::OK);
+    assert_eq!(row().last_client.as_deref(), Some(client));
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/projects")
+                .header("authorization", format!("Bearer {plain}"))
+                .header(
+                    "x-openlens-client",
+                    axum::http::HeaderValue::from_bytes("Clàude".as_bytes()).unwrap(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(row().last_client.as_deref(), Some(client));
+    // Another client is written at once.
+    assert_eq!(
+        call_with(&h, &plain, Some("Cursor/1.0")).await,
+        StatusCode::OK
+    );
+    assert_eq!(row().last_client.as_deref(), Some("Cursor/1.0"));
+
+    // The admin token used by an agent: kept, and the card warns.
+    assert_eq!(
+        call_with(&h, "adm_test", Some(client)).await,
+        StatusCode::OK
+    );
+    let meta = &h.state.meta;
+    assert_eq!(
+        meta.setting("admin_token_last_client").unwrap().as_deref(),
+        Some(client)
+    );
+    assert!(meta.setting("admin_token_last_used").unwrap().is_some());
+    let owner = login_cookie(&h).await;
+    let card = body_text(get(&h, "/setup", Some(&owner), false).await).await;
+    assert!(
+        card.contains("An agent uses the admin token (Claude Code 2.1"),
+        "{card}"
+    );
+    assert!(
+        card.contains("Cursor 1.0"),
+        "step 2 names the client: {card}"
+    );
+    let tokens = body_text(get(&h, "/settings/tokens", Some(&owner), false).await).await;
+    assert!(tokens.contains("An agent uses the admin token") && tokens.contains("Cursor 1.0"));
+}

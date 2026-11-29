@@ -12,6 +12,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- **Which agent is connected** (#778): `openlens-cli` names itself on every call (`x-openlens-client`), and under `openlens-cli mcp` it adds the MCP client from `initialize` (`Claude Code/2.1 (openlens-cli/0.9.0)`). *Settings → API tokens* shows each token's last client under *Last used*, and *Get started* reads "Claude Code 2.1 · 3 min ago". A token's use is written at most once a minute (or when the client changes) instead of on every call. When an agent used the admin token in the last 7 days, *Get started* and the tokens page say so and point to the agent token. Header values over 80 bytes or not printable ASCII are ignored.
 - **A `write` token creates projects** (#776): `POST /api/projects` (`openlens-cli init`, the MCP `init` tool) needs a `write` token for all projects instead of the admin token, so a coding agent wires an app with its own revocable token. A token limited to some projects is still refused, deleting or renaming a project stays an admin's act, and the creation is in the audit log, credited to the token. The wiring guide no longer hands the agent the admin token.
 
 ### Fixed

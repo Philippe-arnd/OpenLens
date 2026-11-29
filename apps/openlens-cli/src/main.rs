@@ -104,6 +104,8 @@ pub(crate) struct Client {
     agent: ureq::Agent,
     /// Zone added as `tz=` to project reads (`--tz`).
     tz: Option<String>,
+    /// The MCP client this CLI serves, once it said who it is (#778).
+    mcp_client: std::sync::Mutex<Option<String>>,
 }
 
 impl Client {
@@ -128,7 +130,44 @@ impl Client {
             token,
             agent,
             tz: None,
+            mcp_client: std::sync::Mutex::new(None),
         })
+    }
+
+    /// Under `openlens-cli mcp`, the MCP client that connected (`Claude
+    /// Code/2.1`), sent with every call so OpenLens shows which agent is
+    /// connected (#778).
+    pub(crate) fn set_mcp_client(&self, name: &str, version: &str) {
+        let clean = |s: &str| -> String {
+            s.chars()
+                .filter(|c| c.is_ascii() && !c.is_ascii_control() && *c != '(' && *c != ')')
+                .take(30)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        };
+        let (name, version) = (clean(name), clean(version));
+        if name.is_empty() {
+            return;
+        }
+        let who = if version.is_empty() {
+            name
+        } else {
+            format!("{name}/{version}")
+        };
+        if let Ok(mut c) = self.mcp_client.lock() {
+            *c = Some(who);
+        }
+    }
+
+    /// The `x-openlens-client` header: this CLI, and the MCP client it
+    /// serves when there is one.
+    pub(crate) fn client_header(&self) -> String {
+        let me = concat!("openlens-cli/", env!("CARGO_PKG_VERSION"));
+        match self.mcp_client.lock().ok().and_then(|c| c.clone()) {
+            Some(c) => format!("{c} ({me})"),
+            None => me.to_owned(),
+        }
     }
 
     pub(crate) fn call(
@@ -147,42 +186,55 @@ impl Client {
             url.push_str(&tz.replace('+', "%2B"));
         }
         let auth = format!("Bearer {}", self.token);
+        let who = self.client_header();
         let resp = match (method, body) {
-            ("GET", _) => self.agent.get(&url).header("authorization", &auth).call(),
+            ("GET", _) => self
+                .agent
+                .get(&url)
+                .header("authorization", &auth)
+                .header("x-openlens-client", &who)
+                .call(),
             ("DELETE", _) => self
                 .agent
                 .delete(&url)
                 .header("authorization", &auth)
+                .header("x-openlens-client", &who)
                 .call(),
             ("PATCH", Some(Body::Json(v))) => self
                 .agent
                 .patch(&url)
                 .header("authorization", &auth)
+                .header("x-openlens-client", &who)
                 .send_json(&v),
             ("PUT", Some(Body::Json(v))) => self
                 .agent
                 .put(&url)
                 .header("authorization", &auth)
+                .header("x-openlens-client", &who)
                 .send_json(&v),
             (_, Some(Body::Json(v))) => self
                 .agent
                 .post(&url)
                 .header("authorization", &auth)
+                .header("x-openlens-client", &who)
                 .send_json(&v),
             ("PUT", Some(Body::Text(t))) => self
                 .agent
                 .put(&url)
                 .header("authorization", &auth)
+                .header("x-openlens-client", &who)
                 .send(t.as_bytes()),
             (_, Some(Body::Raw(t))) => self
                 .agent
                 .post(&url)
                 .header("authorization", &auth)
+                .header("x-openlens-client", &who)
                 .send(t.as_bytes()),
             _ => self
                 .agent
                 .post(&url)
                 .header("authorization", &auth)
+                .header("x-openlens-client", &who)
                 .send_empty(),
         }
         .map_err(|e| format!("cannot reach {url}: {e}"))?;

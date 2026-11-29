@@ -439,6 +439,8 @@ pub struct TokenRow {
     pub created_at: String,
     /// RFC 3339.
     pub last_used: Option<String>,
+    /// The client that last used it, as a person reads it (#778).
+    pub last_client: Option<String>,
 }
 
 /// Everything Settings → API tokens shows (#342).
@@ -455,6 +457,9 @@ pub struct TokensView {
     pub error: Option<String>,
     /// `?confirm=sign-out` opens the dialog of *Sign out everywhere* (#545).
     pub confirm: Option<Confirm>,
+    /// An agent used the admin token in the last 7 days: which and when
+    /// (#778).
+    pub admin_token_agent: Option<String>,
 }
 
 /// Settings → API tokens and sessions (#342).
@@ -470,6 +475,7 @@ pub fn tokens(v: &TokensView) -> Markup {
             } }
             @if let Some(n) = &v.notice { p.notice role="status" { (n) } }
             @if let Some(e) = &v.error { p.alert role="alert" { (e) } }
+            @if let Some(who) = &v.admin_token_agent { (crate::admin_token_warning(who)) }
             @if let Some(t) = &v.created {
                 section.card.wide {
                     h2.mint { (icon("task")) "Your new token" }
@@ -516,7 +522,10 @@ pub fn tokens(v: &TokensView) -> Markup {
                             td { span class={ "tag tone-" (match t.scope.as_str() { "admin" => "bad", "write" => "warn", _ => "info" }) } { (t.scope) } }
                             td.small { @match &t.projects { Some(p) => (p.join(", ")), None => span.muted { "all" } } }
                             td.when.muted { (when(&t.created_at)) }
-                            td.when.muted { (t.last_used.as_deref().map(when).unwrap_or_else(|| "never".into())) }
+                            td.when.muted {
+                                (t.last_used.as_deref().map(when).unwrap_or_else(|| "never".into()))
+                                @if let Some(c) = &t.last_client { br; span.small { (c) } }
+                            }
                             td { form method="post" action={ "/settings/tokens/" (t.id) "/revoke" } { button.ghost type="submit" { "Revoke" } } }
                         }
                     }

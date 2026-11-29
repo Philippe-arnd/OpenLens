@@ -441,6 +441,14 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
             c.execute_batch(ddl)?;
         }
     }
+    // #778: the client that last used an API token (`Claude Code/2.1
+    // (openlens-cli/0.9.0)`), from its `x-openlens-client` header.
+    let has_client: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('api_tokens') WHERE name = 'last_client'")?
+        .exists([])?;
+    if !has_client {
+        c.execute_batch("ALTER TABLE api_tokens ADD COLUMN last_client TEXT")?;
+    }
     Ok(())
 }
 
@@ -625,6 +633,8 @@ pub struct ApiToken {
     pub created_at: String,
     /// RFC 3339, when it was last used.
     pub last_used: Option<String>,
+    /// The client that last used it, as it named itself (#778).
+    pub last_client: Option<String>,
 }
 
 fn api_token_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ApiToken> {
@@ -636,6 +646,7 @@ fn api_token_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ApiToken> {
         label: r.get(3)?,
         created_at: r.get(4)?,
         last_used: r.get(5)?,
+        last_client: r.get(6)?,
     })
 }
 
