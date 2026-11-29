@@ -49,9 +49,8 @@
     -webkit-font-smoothing: antialiased;
   }
   /* Keep focused elements clear of the sticky top bar (WCAG 2.4.11, #680):
-     one 52px row plus its border; on a phone the context wraps to a second row. */
+     one 52px row plus its border, a phone included (#801: one line there). */
   html { scroll-padding-top: 64px; }
-  @media (max-width: 640px) { html { scroll-padding-top: 104px; } }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
   a { color: var(--violet); text-decoration: none; }
@@ -683,24 +682,66 @@
   .now .state-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--tone, var(--muted)); }
   @media (max-width: 760px) { .now > * + * { border-left: 0; border-top: 1px solid var(--line-2); } }
 
-  /* Phone menu (#684). */
-  .nav-menu { display: none; place-items: center; width: 44px; height: 44px; margin-inline: auto; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--ink-2); cursor: pointer; }
-  .nav-menu:hover { background: var(--line-2); color: var(--ink); }
-  .nav-menu:focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
-  .nav-panel[popover] { inset: 10px auto auto 62px; margin: 0; width: min(240px, calc(100vw - 72px)); padding: 6px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); color: var(--ink); box-shadow: 0 12px 32px -8px oklch(20% 0.03 285 / .22); }
-  .nav-panel:popover-open { display: flex; flex-direction: column; gap: 2px; }
-  .nav-panel a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 10px; border-radius: var(--r-s); color: var(--ink-2); font-size: var(--step-0); }
-  .nav-panel a:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
-  .nav-panel a[aria-current="page"] { color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); font-weight: 550; }
+  /* Phones (#801): the top bar is all the chrome, one line. The logo opens
+     the menu as a drawer from the left; "Filters" opens the filters as a
+     sheet from the bottom. Both native popovers: no script. Wider screens
+     hide these and keep the sidebar and the chips. */
+  .logo-btn, .short-title, .env-badge, .filters-btn, .topbar.is-empty { display: none; }
+  .logo-btn { place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--r-s); background: none; cursor: pointer; }
+  .logo-btn:hover { background: var(--line-2); transform: none; }
+  .logo-btn .blob { width: 26px; height: 26px; }
+  .short-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--step-0); }
+  .env-badge { flex: none; margin-right: auto; max-width: 30vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px;
+    border-radius: var(--r-pill); background: color-mix(in oklab, var(--accent) var(--tint), transparent); color: var(--accent); font-family: var(--mono); font-size: 12px; }
+  .filters-btn { flex: none; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
+    background: var(--surface); color: var(--ink); font-size: 13px; white-space: nowrap; }
+  .filters-btn:hover { transform: none; border-color: color-mix(in oklab, var(--ink) 22%, var(--line)); }
+  .filters-btn .icon { width: 14px; height: 14px; color: var(--muted); }
+  .drawer[popover], .sheet[popover] { margin: 0; padding: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    box-shadow: 0 12px 32px -8px oklch(20% 0.03 285 / .22); overscroll-behavior: contain; }
+  .drawer[popover] { inset: 0 auto 0 0; width: min(300px, 86vw); height: 100dvh; max-height: none; border-width: 0 1px 0 0; border-radius: 0 var(--r) var(--r) 0; }
+  .drawer:popover-open { display: flex; flex-direction: column; gap: 2px; }
+  .drawer .brand { min-height: 44px; padding: 0 10px; margin-bottom: 4px; }
+  .drawer .brand .blob { width: 22px; height: 22px; }
+  .drawer .switch { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-bottom: 6px; border-radius: var(--r); background: var(--raised); color: var(--ink); font-weight: 500; }
+  .drawer .switch small { display: block; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+  .drawer nav { display: flex; flex-direction: column; gap: 2px; }
+  .drawer a:not(.brand, .switch), .drawer button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 10px; border: 0;
+    border-radius: var(--r-s); background: none; color: var(--ink-2); font: inherit; font-size: var(--step-0); font-weight: 450; text-align: left; }
+  .drawer a:hover, .drawer button:hover { background: var(--line-2); color: var(--ink); text-decoration: none; transform: none; }
+  .drawer a[aria-current="page"] { color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); font-weight: 550; }
+  .drawer-foot { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line-2); }
+  .drawer form { margin: 0; }
+  .sheet[popover] { inset: auto 0 0 0; width: 100%; max-width: none; max-height: 85dvh; overflow-y: auto; border-width: 1px 0 0; border-radius: var(--r) var(--r) 0 0; padding: 16px 16px max(16px, env(safe-area-inset-bottom)); }
+  .sheet form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
+  .sheet h3 { margin: 0; }
+  .sheet fieldset.sheet-period { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+  .sheet fieldset.sheet-period > legend { padding: 0; margin-bottom: 6px; font-size: 12.5px; color: var(--muted); }
+  .sheet fieldset.sheet-period h3 { font-size: 12.5px; font-weight: 550; color: var(--muted); }
+  .sheet p { margin: 0; }
+  .sheet .seg { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; margin: 0; padding: 3px; border: 0; border-radius: 10px; background: var(--line-2); }
+  .sheet .seg label { position: relative; display: grid; place-items: center; min-height: 40px; padding: 0 6px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; text-align: center; }
+  .sheet .seg label:has(input:checked) { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow); }
+  .sheet .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .sheet .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .sheet .range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .sheet .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  .sheet .field select, .sheet .field input { width: 100%; min-height: 44px; font-size: 16px; }
+  .sheet .pop-foot { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; padding-top: 8px; background: var(--surface); }
+  .sheet .pop-foot button { min-height: 44px; padding: 0 18px; }
+  .sheet .pop-foot button[type="submit"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  :is(.drawer, .sheet)::backdrop { background: oklch(20% 0.03 285 / .35); }
   @media (max-width: 640px) {
-    .side { width: 56px; padding: 10px 6px; }
-    .side .switch { border: 0; padding: 6px; justify-content: center; background: none; }
-    .side-nav a { justify-content: center; padding: 0; }
-    .side-nav[aria-label="Project"] { display: none; }
-    .nav-menu { display: grid; }
-    .nav-menu ~ .side-portfolio { display: none; }
-    .me { justify-content: center; padding: 6px; }
-    .me-menu[popover] .label { display: inline; }
+    .side { display: none; }
+    .topbar.is-empty { display: block; }
+    .topbar .bar { flex-wrap: nowrap; gap: 8px; min-height: 52px; padding-block: 4px; }
+    .topbar .crumbs, .topbar .context { display: none; }
+    .logo-btn { display: grid; margin-left: -6px; }
+    .short-title { display: block; }
+    .env-badge { display: inline-block; }
+    .filters-btn { display: inline-flex; }
+    .short-title:not(:has(~ .env-badge)) { margin-right: auto; }
+    .topbar .signal { flex: none; flex-wrap: nowrap; white-space: nowrap; margin-left: auto; }
     .topbar .bar, .subnav .section-tabs { width: calc(100% - 20px); }
   }
 
@@ -1202,6 +1243,13 @@
     }
     .context .chip + .pop, .kpi-pop { transform-origin: top left; }
     .me-menu[popover] { transform-origin: bottom left; }
+    /* The phone drawer slides from the left, the filters sheet from the bottom (#801). */
+    .drawer[popover]:not(:popover-open) { scale: 1; translate: -100% 0; }
+    .sheet[popover]:not(:popover-open) { scale: 1; translate: 0 100%; }
+    @starting-style {
+      .drawer[popover]:popover-open { scale: 1; translate: -100% 0; }
+      .sheet[popover]:popover-open { scale: 1; translate: 0 100%; }
+    }
 
     /* Disclosures open smoothly (browsers without ::details-content just snap) */
     :is(.disclose, .steps details)::details-content {
@@ -1497,8 +1545,8 @@
 
 /* Forced colours (#685): mark the current item by a border, not a tint. */
 @media (forced-colors: active) {
-  .side-nav a[aria-current="page"], .nav-panel a[aria-current="page"], .me-menu a[aria-current="page"] { border: 2px solid Highlight; font-weight: 700; }
+  .side-nav a[aria-current="page"], .drawer a[aria-current="page"], .me-menu a[aria-current="page"] { border: 2px solid Highlight; font-weight: 700; }
   .section-tabs a[aria-current="page"] { border-bottom: 3px solid Highlight; text-decoration: underline; }
-  .kpi-info:focus-visible, .nav-menu:focus-visible { outline: 2px solid Highlight; }
-  .kpi-def[popover], .nav-panel { border: 1px solid CanvasText; }
+  .kpi-info:focus-visible, .logo-btn:focus-visible, .filters-btn:focus-visible { outline: 2px solid Highlight; }
+  .kpi-def[popover], .drawer[popover], .sheet[popover] { border: 1px solid CanvasText; }
 }
