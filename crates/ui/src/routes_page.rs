@@ -3,7 +3,7 @@
 //! ten-day p95 line. Without route stats, how to get them.
 
 use openlens_engine::commands::routes::{Route, Routes};
-use openlens_engine::routes::Exemplar;
+use openlens_engine::routes::{Exemplar, StoreStat};
 
 use super::*;
 use crate::tables::Col;
@@ -66,6 +66,39 @@ pub(crate) fn moved(
     }
 }
 
+/// A data-store kind as people read it (#772).
+fn store_label(kind: &str) -> &str {
+    match kind {
+        "postgresql" => "Postgres",
+        "http" => "Outgoing HTTP",
+        k => k,
+    }
+}
+
+/// What one call of a kind is called.
+fn calls_word(kind: &str) -> &'static str {
+    if kind == "http" { "calls" } else { "queries" }
+}
+
+/// A route's data-store use (#772): per kind, its share of the route's
+/// time, its calls per request (and the most in one request), and its
+/// share waiting for a free connection when there was any.
+fn stores(list: &[StoreStat]) -> Markup {
+    html! {
+        @for (i, st) in list.iter().enumerate() {
+            @if i > 0 { br; }
+            span.tag title={ (st.kind) } { (store_label(&st.kind)) } " " (pct(st.time_share)) " of the time"
+            br;
+            span.muted.small {
+                (format!("{:.1}", st.calls_per_request)) " " (calls_word(&st.kind)) " per request, up to " (st.calls_max)
+                @if st.wait_ms > 0.0 {
+                    " · " (pct(st.wait_share)) " waiting for a connection"
+                }
+            }
+        }
+    }
+}
+
 /// One real request behind a route's numbers (#607, #629): its duration
 /// and time, then its session's replay at that time when it was recorded,
 /// else its trace id as text to copy, else its session, not linked.
@@ -84,10 +117,25 @@ pub(crate) fn exemplar(pid: &str, e: &Exemplar, tz: &str) -> Markup {
             (Some(s), None) => { br; span.small.mono title="Session not recorded" { (s.get(..8).unwrap_or(s)) } }
             (None, None) => {}
         }
+        // Its own data-store use (#772).
+        @for u in &e.stores {
+            br;
+            span.muted.small {
+                (store_label(&u.kind)) ": " (u.calls) " " (calls_word(&u.kind)) ", " (ms(u.time_ms))
+                @if u.wait_ms > 0.0 { ", " (ms(u.wait_ms)) " waiting" }
+            }
+        }
     }
 }
 
-fn row(pid: &str, tz: &str, x: &Route, previous: Option<&str>, days: &[String]) -> Markup {
+fn row(
+    pid: &str,
+    tz: &str,
+    x: &Route,
+    previous: Option<&str>,
+    days: &[String],
+    with_stores: bool,
+) -> Markup {
     let s = &x.stat;
     let c = x.change.as_ref();
     let errors = c.filter(|c| c.errors_moved);
@@ -102,7 +150,9 @@ fn row(pid: &str, tz: &str, x: &Route, previous: Option<&str>, days: &[String]) 
             }
             td.num { (compact(s.requests)) }
             @if s.requests == 0 {
-                td.num.muted { "—" } td.num.muted { "—" } td.num.muted { "—" } td.muted { "—" } td { span.muted { "—" } }
+                td.num.muted { "—" } td.num.muted { "—" } td.num.muted { "—" } td.muted { "—" }
+                @if with_stores { td.muted { "—" } }
+                td { span.muted { "—" } }
             } @else {
                 td.num { (moved(
                     pct(x.error_rate),
@@ -124,6 +174,13 @@ fn row(pid: &str, tz: &str, x: &Route, previous: Option<&str>, days: &[String]) 
                 @match &s.slowest {
                     Some(e) => td { (exemplar(pid, e, tz)) },
                     None => td.muted title="No request of this route carried an exemplar in the period" { "—" },
+                }
+                @if with_stores {
+                    @if s.stores.is_empty() {
+                        td.muted title="Not measured for this route" { "—" }
+                    } @else {
+                        td { (stores(&s.stores)) }
+                    }
                 }
                 td { (trend(&x.trend_p95_ms, days)) }
             }
@@ -160,6 +217,20 @@ fn empty(pid: &str) -> Markup {
 /// Quality › Routes (#622).
 pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> Markup {
     let previous = r.previous_release.as_deref();
+    // The data-store column (#772) only when some route has it.
+    let with_stores = r.routes.iter().any(|x| !x.stat.stores.is_empty());
+    let mut cols = vec![
+        Col::Shown("Route"),
+        Col::Num("Requests"),
+        Col::Num("5xx"),
+        Col::Num("p50"),
+        Col::Num("p95"),
+        Col::Shown("Slowest"),
+    ];
+    if with_stores {
+        cols.push(Col::Shown("Data stores"));
+    }
+    cols.push(Col::Shown("p95, 10 days"));
     layout_in(
         "Routes",
         Some(p),
@@ -192,16 +263,22 @@ pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> M
                 (crate::tables::TableCard {
                     label: "Routes",
                     head: html! {},
-                    cols: &[
-                        Col::Shown("Route"), Col::Num("Requests"), Col::Num("5xx"), Col::Num("p50"),
-                        Col::Num("p95"), Col::Shown("Slowest"), Col::Shown("p95, 10 days"),
-                    ],
-                    body: html! { @for x in &r.routes { (row(p.id, &f.tz, x, previous, &r.trend_days)) } },
-                    foot: html! { div.pager {
-                        span { (r.routes.len()) " routes · key actions first, then the largest change"
-                            @if let Some(prev) = previous { " since " (prev) } }
-                        a.btn.sm href={ "/p/" (p.id) "/features" } { "Declare key actions" }
-                    } },
+                    cols: &cols,
+                    body: html! { @for x in &r.routes { (row(p.id, &f.tz, x, previous, &r.trend_days, with_stores)) } },
+                    foot: html! {
+                        div.pager {
+                            span { (r.routes.len()) " routes · key actions first, then the largest change"
+                                @if let Some(prev) = previous { " since " (prev) } }
+                            a.btn.sm href={ "/p/" (p.id) "/features" } { "Declare key actions" }
+                        }
+                        @if !with_stores {
+                            p.muted.small {
+                                "Data-store time per route is not measured. With the Node SDK, call "
+                                code { "ol.instrumentPg(pool)" } " for each Postgres pool, and "
+                                code { "ol.captureOutgoing()" } " for outgoing HTTP calls."
+                            }
+                        }
+                    },
                 }
                 .render())
             }
@@ -303,6 +380,35 @@ mod tests {
             &routes(list),
         )
         .into_string()
+    }
+
+    /// #772: the data-store column shows each kind's share of the time and
+    /// its calls per request; a page where no route measures it has no
+    /// column but says how to get it.
+    #[test]
+    fn data_stores_show_their_share_only_where_measured() {
+        let mut db = route("/api/tasks", 0, None, None);
+        db.stat.stores = vec![StoreStat {
+            kind: "postgresql".into(),
+            calls: 120,
+            calls_max: 9,
+            calls_per_request: 3.0,
+            time_share: 0.6,
+            wait_share: 0.1,
+            wait_ms: 400.0,
+            ..StoreStat::default()
+        }];
+        let html = page(vec![db, route("/api/other", 0, None, None)]);
+        assert!(html.contains("Data stores"));
+        let tasks = row_of(&html, "/api/tasks");
+        assert!(
+            tasks.contains("Postgres") && tasks.contains("waiting for a connection"),
+            "{tasks}"
+        );
+        assert!(!row_of(&html, "/api/other").contains("Postgres"));
+        assert!(!html.contains("is not measured"));
+        let bare = page(vec![route("/api/other", 0, None, None)]);
+        assert!(!bare.contains("Data stores") && bare.contains("instrumentPg"));
     }
 
     /// The `<tr>` of the route `path`.
