@@ -28,15 +28,32 @@ pub(crate) const PROJECTS: &str = "x-openlens-scope-projects";
 /// [`MARK`], so the audit log can name the token that acted (#668).
 pub(crate) const TOKEN: &str = "x-openlens-scope-token";
 
-/// The id of the scoped token [`layer`] checked for this request; `None`
-/// for any other request (the admin token, a session, no valid marker).
-pub(crate) fn token_id(state: &AppState, headers: &axum::http::HeaderMap) -> Option<String> {
+/// The internal header carrying a checked token's owner (a user id or
+/// `owner`), set only next to [`MARK`] and only for a token that has one
+/// (#807).
+pub(crate) const OWNER: &str = "x-openlens-scope-owner";
+
+/// The value of the internal header `name`, when [`layer`] set it for
+/// this request (it carries the valid marker); `None` otherwise.
+fn marked(state: &AppState, headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
     let marked = headers
         .get(MARK)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| crate::token_matches(v, &mark(state)));
-    let id = headers.get(TOKEN)?.to_str().ok()?;
-    marked.then(|| id.to_owned())
+    let value = headers.get(name)?.to_str().ok()?;
+    marked.then(|| value.to_owned())
+}
+
+/// The id of the scoped token [`layer`] checked for this request; `None`
+/// for any other request (the admin token, a session, no valid marker).
+pub(crate) fn token_id(state: &AppState, headers: &axum::http::HeaderMap) -> Option<String> {
+    marked(state, headers, TOKEN)
+}
+
+/// The owner of the scoped token [`layer`] checked for this request
+/// (#807); `None` for any other request, or a token without owner.
+pub(crate) fn token_owner(state: &AppState, headers: &axum::http::HeaderMap) -> Option<String> {
+    marked(state, headers, OWNER)
 }
 
 /// Calls with no project in their path that a token limited to some
@@ -93,6 +110,8 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         "/api/users",
         "/api/tokens",
         "/api/capacity",
+        // The instance status page's settings (#803).
+        "/api/status-page",
     ]
     .iter()
     .any(|p| path == *p || path.starts_with(&format!("{p}/")));
@@ -194,6 +213,7 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
     req.headers_mut().remove(MARK);
     req.headers_mut().remove(PROJECTS);
     req.headers_mut().remove(TOKEN);
+    req.headers_mut().remove(OWNER);
     let path = req.uri().path().to_owned();
     if !path.starts_with("/api/") && path != "/metrics" {
         return next.run(req).await;
@@ -246,12 +266,24 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
             }
             _ => {}
         }
-        if let Ok(v) = HeaderValue::from_str(&list.join(",")) {
-            req.headers_mut().insert(PROJECTS, v);
-        }
+        // Fail closed: without this header the handlers would read the
+        // token as one for every project.
+        let Ok(v) = HeaderValue::from_str(&list.join(",")) else {
+            return denied("this token's projects cannot be read");
+        };
+        req.headers_mut().insert(PROJECTS, v);
     }
     if let Ok(v) = HeaderValue::from_str(&token.id) {
         req.headers_mut().insert(TOKEN, v);
+    }
+    // Its owner (#807), for the commands about the caller's own things and
+    // the audit log.
+    if let Some(v) = token
+        .owner
+        .as_deref()
+        .and_then(|o| HeaderValue::from_str(o).ok())
+    {
+        req.headers_mut().insert(OWNER, v);
     }
     if let Ok(v) = HeaderValue::from_str(&mark(&state)) {
         req.headers_mut().insert(MARK, v);
@@ -283,6 +315,7 @@ mod tests {
         assert_eq!(required(&Method::GET, "/api/users"), Scope::Admin);
         assert_eq!(required(&Method::POST, "/api/login-links"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/tokens"), Scope::Admin);
+        assert_eq!(required(&Method::GET, "/api/status-page"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/projects"), Scope::Read);
         assert_eq!(
             required(&Method::POST, "/api/projects/a/board/jobs"),

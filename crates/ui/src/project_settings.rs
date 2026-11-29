@@ -272,13 +272,10 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                         small { (detected) }
                     }
                     label.field { "Time zone"
-                        (er.message("project-tz"))
-                        input #project-tz type="text" name="timezone" value=[er.value("project-tz", Some(v.timezone))] required maxlength="64" list="tz-all"
-                            aria-invalid=[er.invalid("project-tz")] aria-describedby=[er.described_by("project-tz")];
-                        small { "Days and weeks of every KPI start here. An IANA name, like Europe/Paris." }
+                        (zone_field("timezone", "project-tz", er.value("project-tz", Some(v.timezone)).unwrap_or_default(), None, er))
+                        small { "Days and weeks of every KPI start here." }
                     }
                 }
-                (zone_list())
                 (form_foot("Save", html! { "Changes apply to every board of this project." }))
             }
         } @else {
@@ -526,13 +523,15 @@ pub(crate) mod tests {
             .keep("project-name", "Shop 2");
         let html = project_settings(&P, &v).into_string();
         assert!(html.contains("href=\"#project-tz\""));
-        let tz = inputs(&html)
-            .into_iter()
-            .find(|t| t.contains("id=\"project-tz\""))
-            .unwrap();
-        assert!(tz.contains("aria-invalid=\"true\"") && tz.contains("value=\"Mars/Olympus\""));
+        // The zone picker: the select points at its message, and the zone
+        // typed (unknown to the list) stays picked.
+        let at = html.find("id=\"project-tz\"").unwrap();
+        let tz = &html[html[..at].rfind('<').unwrap()..];
+        let tz = &tz[..tz.find('>').unwrap()];
+        assert!(tz.starts_with("<select") && tz.contains("aria-invalid=\"true\""));
         assert!(tz.contains("aria-describedby=\"project-tz-error\""));
         assert!(html.contains("id=\"project-tz-error\""));
+        assert!(html.contains("value=\"Mars/Olympus\" selected"));
         let name = inputs(&html)
             .into_iter()
             .find(|t| t.contains("id=\"project-name\""))

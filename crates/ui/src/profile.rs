@@ -119,13 +119,10 @@ pub fn me(
                                     aria-invalid=[e.invalid("me-name")] aria-describedby=[e.described_by("me-name")]; }
                         }
                         label.field { "Time zone"
-                            (e.message("me-tz"))
-                            input #me-tz type="text" name="timezone" value=[e.value("me-tz", tz)] placeholder="the project's" maxlength="64" list="tz-all"
-                                aria-invalid=[e.invalid("me-tz")] aria-describedby=[e.described_by("me-tz")];
-                            small { "Every time and every day on the boards follows this zone (an IANA name like Europe/Paris). Empty: each project's own zone." }
+                            (zone_field("timezone", "me-tz", e.value("me-tz", tz).unwrap_or_default(), Some("Each project's own zone"), e))
+                            small { "Every time and every day on the boards follows this zone, else each project's own." }
                         }
                     }
-                    (zone_list())
                     (crate::project_settings::form_foot("Save", html! { "Only you see the pages this way." }))
                 }
             }

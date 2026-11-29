@@ -21,22 +21,64 @@ fn action_form(base: &str, action: &str, fields: &[(&str, &str)], label: &str) -
     }
 }
 
-/// The names suggested for an environment field.
-fn env_names(id: &str, e: &Environments, ignore: bool) -> Markup {
-    let mut names: Vec<&str> = vec!["production", "staging", "development", "preview", "test"];
-    for h in &e.hosts {
+/// The usual environments, first in every environment picker (#799).
+const USUAL: [&str; 4] = ["production", "staging", "preview", "development"];
+
+/// What an environment picker offers.
+struct EnvPick<'a> {
+    /// The `select`'s name; the free field is `<name>_other`.
+    name: &'a str,
+    /// Its id, for the label.
+    id: &'a str,
+    label: &'a str,
+    /// Offers `ignore` (rules and aliases).
+    ignore: bool,
+    /// Offers `production` (not for a check: production uses the app address).
+    production: bool,
+}
+
+/// An environment picker (#799): the usual names, the custom ones this
+/// project already uses, `ignore` when it applies, and *Other…* (value
+/// `""`), which shows a free field. No script: CSS shows the field only
+/// while *Other…* is picked (a browser without `:has` always shows it),
+/// and the server reads it only then.
+///
+/// After a failed form (#683) the field carries its error, and the value
+/// typed comes back: picked in the list, or in *Other…*'s field.
+fn env_select(p: &EnvPick<'_>, e: &Environments, er: &crate::FormErrors, hint: Markup) -> Markup {
+    let mut names: Vec<&str> = USUAL
+        .into_iter()
+        .filter(|n| p.production || *n != "production")
+        .collect();
+    let used = e
+        .hosts
+        .iter()
+        .map(|h| h.environment.as_str())
+        .chain(e.rules.iter().map(|r| r.env.as_str()))
+        .chain(e.aliases.iter().map(|a| a.to.as_str()))
+        .chain(e.monitors.iter().map(|m| m.env.as_str()))
+        .chain(e.hidden.iter().map(String::as_str));
+    for n in used {
         // `unknown` and `bot` are set by OpenLens, never by a rule.
-        if !names.contains(&h.environment.as_str())
-            && h.environment != "unknown"
-            && h.environment != "bot"
-        {
-            names.push(&h.environment);
+        if !names.contains(&n) && !["unknown", "bot", "ignore", "production", ""].contains(&n) {
+            names.push(n);
         }
     }
+    if p.ignore {
+        names.push("ignore");
+    }
+    let kept = er.value(p.id, None).filter(|v| !v.is_empty());
+    let other = kept.filter(|v| !names.contains(v));
     html! {
-        datalist id=(id) {
-            @for n in names { option value=(n) {} }
-            @if ignore { option value="ignore" {} }
+        div.field.env-pick {
+            label for=(p.id) { (p.label) }
+            (er.message(p.id))
+            select id=(p.id) name=(p.name) aria-invalid=[er.invalid(p.id)] aria-describedby=[er.described_by(p.id)] {
+                @for n in &names { option value=(n) selected[kept == Some(*n)] { (n) } }
+                option value="" selected[other.is_some()] { "Other…" }
+            }
+            input.env-other type="text" name={ (p.name) "_other" } value=[other] maxlength="64" placeholder="Other name, like qa" aria-label={ (p.label) ", other name" };
+            small { (hint) }
         }
     }
 }
@@ -67,7 +109,6 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
             @if !e.unclassified.is_empty() {
                 (unclassified(base, admin, e))
             }
-            (env_names("env-names", e, true))
             @if admin {
                 form.form-body method="post" action={ (base) "/environments" } {
                     input type="hidden" name="action" value="rule";
@@ -76,10 +117,7 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
                             input #rule-host type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"
                                 value=[er.value("rule-host", None)] aria-invalid=[er.invalid("rule-host")] aria-describedby=[er.described_by("rule-host")];
                             small { "A hostname, or *.example.com for its sub-domains." } }
-                        label.field { "Environment" (er.message("rule-env"))
-                            input #rule-env type="text" name="env" required maxlength="64" list="env-names" placeholder="production"
-                                value=[er.value("rule-env", None)] aria-invalid=[er.invalid("rule-env")] aria-describedby=[er.described_by("rule-env")];
-                            small { code { "ignore" } " drops its events." } }
+                        (env_select(&EnvPick { name: "env", id: "rule-env", label: "Environment", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
                     }
                     datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
                     label.check { input type="checkbox" name="relabel" value="1" checked; " Also re-classify the host's events already received (last " (RELABEL_DAYS) " days; per host in " em { "Hosts seen" } " below)" }
@@ -124,7 +162,7 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
                     input type="hidden" name="action" value="alias";
                     div.form-grid {
                         label.field { "Sent as" input type="text" name="from" required maxlength="64" placeholder="live-eu"; small { "The name the app sends." } }
-                        label.field { "Store as" input type="text" name="to" required maxlength="64" list="env-names" placeholder="production"; small { code { "ignore" } " drops its events." } }
+                        (env_select(&EnvPick { name: "to", id: "alias-to", label: "Store as", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
                     }
                     (form_foot("Save the alias", html! { "It applies to events received from now on." }))
                 }
@@ -164,7 +202,7 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
                 form.form-body method="post" action={ (base) "/environments" } {
                     input type="hidden" name="action" value="monitor";
                     div.form-grid {
-                        label.field { "Environment" input type="text" name="env" required maxlength="64" list="env-names" placeholder="staging"; small { "Not production: it uses the app address." } }
+                        (env_select(&EnvPick { name: "env", id: "monitor-env", label: "Environment", ignore: false, production: false }, e, er, html! { "Not production: it uses the app address." }))
                         label.field { "Address" input type="url" name="url" required maxlength="200" placeholder="https://staging.example.com"; small { "Checked every minute, with the same health path." } }
                         fieldset.field {
                             legend { "Alerts" }

@@ -20,10 +20,14 @@ pub struct ProjectSummary {
 
 /// All projects, busiest first.
 /// `setup`: *Get started* while it is not done, for admins (#777).
+/// `new_zone`: the time zone preselected for a new project, the admin's
+/// own zone from My profile, else `UTC` (#799: a page without script
+/// cannot read the browser's).
 pub fn projects(
     list: &[ProjectSummary],
     admin: bool,
     setup: Option<&openlens_engine::commands::setup::Status>,
+    new_zone: &str,
 ) -> Markup {
     layout(
         "Projects",
@@ -39,11 +43,10 @@ pub fn projects(
                     summary { (icon("plus")) "New project" }
                     form.invite method="post" action="/projects" {
                         label { "Name " input type="text" name="name" required maxlength="80" placeholder="My app"; }
-                        label { "Time zone " input type="text" name="timezone" placeholder="Europe/Paris" maxlength="64" list="tz-all"; }
-                        (zone_list())
+                        label { "Time zone " (zone_select("timezone", new_zone, None)) }
                         button type="submit" { "Create" }
                     }
-                    p.muted.small { "Agents do the same with " code { "openlens-cli init --name <app>" } ". Empty time zone: UTC." }
+                    p.muted.small { "Agents do the same with " code { "openlens-cli init --name <app>" } ". The time zone starts at yours (My profile), else UTC." }
                 }
             }
             ul.project-list {

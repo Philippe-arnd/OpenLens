@@ -1,7 +1,8 @@
 //! MCP tools for the public status page (#561): read and change its
 //! settings (`status_page.get`, `status_page.set`), and read the page as
-//! anyone sees it (`status_page.public`). Each tool calls the route of its
-//! command (D-020). [`call`] answers the names it knows.
+//! anyone sees it (`status_page.public`); and the same for the instance
+//! status page (#803, `instance_status_page.*`). Each tool calls the route
+//! of its command (D-020). [`call`] answers the names it knows.
 
 use openlens_mcp::{Effect, ToolSpec};
 use serde_json::{Map, Value, json};
@@ -66,6 +67,27 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 }, "required": ["environment"]}}
             }}),
         },
+        ToolSpec {
+            name: "instance_status_page",
+            effect: Effect::ReadOnly,
+            description: "The instance status page (one public page for the whole instance at `/status`). Without `public`: its settings (admin token: enabled, title, projects [{project, name}] in order, path `/status`, the candidates that may be listed — projects whose own status page is on — and the selected projects hidden because their own page is off). With `public: true`: the page as anyone reads it (`/status.json`): overall state (the worst section's), one section per project with its components, and the announcements, maintenance and incidents of all sections, each labelled with its section's public name.",
+            input_schema: json!({"type":"object","properties":{
+                "public": {"type": "boolean", "description": "Read the public page instead of the settings"}
+            }}),
+        },
+        ToolSpec {
+            name: "instance_status_page_set",
+            effect: Effect::Destructive,
+            description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; the list replaces the current one). Off by default.",
+            input_schema: json!({"type":"object","properties":{
+                "enabled": {"description": "Publish the page at /status", "type": "boolean"},
+                "title": {"description": "The page's title", "type": "string", "maxLength": 60},
+                "projects": {"description": "The projects shown, in order, [{project, name}]", "type": "array", "maxItems": 20, "items": {"type": "object", "properties": {
+                    "project": {"type": "string"},
+                    "name": {"type": "string", "maxLength": 60}
+                }, "required": ["project"]}}
+            }}),
+        },
     ]
 }
 
@@ -82,6 +104,20 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))
                 .collect();
             send(c, "PUT", &base(args), Some(Value::Object(body)))
+        }
+        "instance_status_page" => {
+            if args.get("public").and_then(Value::as_bool) == Some(true) {
+                send(c, "GET", "/status.json", None)
+            } else {
+                send(c, "GET", "/api/status-page", None)
+            }
+        }
+        "instance_status_page_set" => {
+            let body: Map<String, Value> = ["enabled", "title", "projects"]
+                .iter()
+                .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))
+                .collect();
+            send(c, "PUT", "/api/status-page", Some(Value::Object(body)))
         }
         _ => return None,
     })

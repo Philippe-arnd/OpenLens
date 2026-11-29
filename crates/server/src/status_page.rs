@@ -22,8 +22,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use openlens_engine::commands::status_page::{
-    self as cmd, Component, GetPublic, ProjectInput, Public, PublicInput, SetInput, View,
-    valid_slug,
+    self as cmd, Component, GetPublic, ProjectInput, Public, PublicAnnouncement, PublicInput,
+    SetInput, View, valid_slug,
 };
 use openlens_engine::commands::{Caller, Command, Error};
 use serde::Deserialize;
@@ -62,7 +62,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
 }
 
-fn limited(state: &AppState, peer: &Peer, headers: &HeaderMap) -> bool {
+pub(crate) fn limited(state: &AppState, peer: &Peer, headers: &HeaderMap) -> bool {
     let Some(ip) = client_ip(peer, headers) else {
         return false;
     };
@@ -73,7 +73,7 @@ fn limited(state: &AppState, peer: &Peer, headers: &HeaderMap) -> bool {
         .is_ok_and(|mut b| b.take(&ip, 1.0, IP_RATE, IP_BURST))
 }
 
-fn too_many() -> Response {
+pub(crate) fn too_many() -> Response {
     (
         StatusCode::TOO_MANY_REQUESTS,
         [(header::RETRY_AFTER, HeaderValue::from_static("30"))],
@@ -82,7 +82,7 @@ fn too_many() -> Response {
 }
 
 /// A 404 with no body: an unknown and a disabled page look the same.
-fn absent() -> Response {
+pub(crate) fn absent() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
@@ -113,7 +113,7 @@ async fn load(state: &AppState, slug: &str) -> Result<Arc<Public>, StatusCode> {
 }
 
 /// The headers every public answer carries.
-fn public_headers(r: &mut Response, cache: &'static str) {
+pub(crate) fn public_headers(r: &mut Response, cache: &'static str) {
     let h = r.headers_mut();
     h.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -196,24 +196,32 @@ fn xml(s: &str) -> String {
     out
 }
 
-/// The badge's two texts and colour for `window` (`state`, or one of
-/// the availability windows); `None` for another window.
-pub(crate) fn badge_parts(v: &Public, window: &str) -> Option<(String, String, &'static str)> {
-    let colour = |state: &str| match state {
+fn colour(state: &str) -> &'static str {
+    match state {
         "operational" => "#2b7a3d",
         "degraded" | "maintenance" => "#9a6700",
         "down" => "#b3263e",
         _ => "#66667a",
+    }
+}
+
+/// The state badge's two texts and colour.
+pub(crate) fn state_badge(state: &str) -> (String, String, &'static str) {
+    let value = match state {
+        "operational" => "operational",
+        "degraded" => "degraded",
+        "down" => "down",
+        "maintenance" => "maintenance",
+        _ => "unknown",
     };
+    ("status".into(), value.into(), colour(state))
+}
+
+/// The badge's two texts and colour for `window` (`state`, or one of
+/// the availability windows); `None` for another window.
+pub(crate) fn badge_parts(v: &Public, window: &str) -> Option<(String, String, &'static str)> {
     if window == "state" {
-        let value = match v.state {
-            "operational" => "operational",
-            "degraded" => "degraded",
-            "down" => "down",
-            "maintenance" => "maintenance",
-            _ => "unknown",
-        };
-        return Some(("status".into(), value.into(), colour(v.state)));
+        return Some(state_badge(v.state));
     }
     if !cmd::WINDOWS.contains(&window) {
         return None;
@@ -230,7 +238,7 @@ pub(crate) fn badge_parts(v: &Public, window: &str) -> Option<(String, String, &
 }
 
 /// A flat two-part badge.
-fn badge_svg(label: &str, value: &str, colour: &str) -> String {
+pub(crate) fn badge_svg(label: &str, value: &str, colour: &str) -> String {
     let w = |s: &str| 12 + 7 * s.chars().count();
     let (lw, vw) = (w(label), w(value));
     let (label, value) = (xml(label), xml(value));
@@ -291,23 +299,39 @@ fn rfc3339(t: i64) -> String {
 
 /// The Atom feed of the page's announcements, newest first.
 pub(crate) fn atom(v: &Public, page_url: &str) -> String {
-    let updated = v
-        .announcements
+    let items: Vec<(Option<&str>, &PublicAnnouncement)> =
+        v.announcements.iter().map(|a| (None, a)).collect();
+    atom_of(&v.name, &items, v.generated_at, page_url)
+}
+
+/// An Atom feed titled `name` of `items`, each with the label of its
+/// section on an instance page (#803), as given (newest first).
+pub(crate) fn atom_of(
+    name: &str,
+    items: &[(Option<&str>, &PublicAnnouncement)],
+    generated_at: i64,
+    page_url: &str,
+) -> String {
+    let updated = items
         .iter()
-        .map(|a| a.updated_at)
+        .map(|(_, a)| a.updated_at)
         .max()
-        .unwrap_or(v.generated_at);
+        .unwrap_or(generated_at);
     let mut out = String::new();
     let _ = write!(
         out,
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\
 <title>{name} status</title><id>{url}</id><link rel=\"alternate\" type=\"text/html\" href=\"{url}\"/>\
 <link rel=\"self\" href=\"{url}/feed.atom\"/><updated>{up}</updated><author><name>{name}</name></author>",
-        name = xml(&v.name),
+        name = xml(name),
         url = xml(page_url),
         up = rfc3339(updated),
     );
-    for a in &v.announcements {
+    for (label, a) in items {
+        let title = match label {
+            Some(l) => format!("{l}: {}", a.title),
+            None => a.title.clone(),
+        };
         let mut text = a.body.clone();
         for u in &a.updates {
             let _ = write!(text, "\n\n{} ({}): {}", u.state, rfc3339(u.at), u.body);
@@ -317,7 +341,7 @@ pub(crate) fn atom(v: &Public, page_url: &str) -> String {
             "<entry><title>{title} ({level})</title><id>{url}#a{id}</id><link href=\"{url}#a{id}\"/>\
 <published>{start}</published><updated>{up}</updated><category term=\"{level}\"/>\
 <content type=\"text\">{text}</content></entry>",
-            title = xml(&a.title),
+            title = xml(&title),
             level = xml(&a.level),
             url = xml(page_url),
             id = a.id,
@@ -398,6 +422,7 @@ fn detail(v: &View) -> String {
 /// Saved: the old pages go at once.
 fn saved(state: &AppState, headers: &HeaderMap, project: &str, v: &View) {
     state.caches.status_pages.clear();
+    state.caches.instance_status.clear();
     crate::privacy::audit(state, headers, Some(project), "status_page.set", &detail(v));
 }
 

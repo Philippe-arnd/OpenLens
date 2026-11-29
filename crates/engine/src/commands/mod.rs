@@ -34,6 +34,7 @@ pub mod flags;
 pub mod goals;
 pub mod goto;
 pub mod in_flight;
+pub mod instance_status_page;
 pub mod jobs;
 pub mod maintenance;
 pub mod portfolio;
@@ -44,6 +45,7 @@ pub mod runtime;
 pub mod setup;
 pub mod status_page;
 pub mod tickets;
+pub mod tokens;
 pub mod uptime;
 
 /// Who may run a command, in the terms of the server's access policy
@@ -199,6 +201,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<status_page::Get>(),
     spec::<status_page::Set>(),
     spec::<status_page::GetPublic>(),
+    // The instance status page (#803).
+    spec::<instance_status_page::Get>(),
+    spec::<instance_status_page::Set>(),
+    spec::<instance_status_page::GetPublic>(),
     // Job check-ins (#609).
     spec::<jobs::CheckIn>(),
     spec::<jobs::List>(),
@@ -214,6 +220,11 @@ pub const REGISTRY: &[Spec] = &[
     spec::<accounts::List>(),
     // Get started, the instance's first setup (#777).
     spec::<setup::Get>(),
+    // API tokens belong to a team member (#807, D-127).
+    spec::<tokens::List>(),
+    spec::<tokens::Create>(),
+    spec::<tokens::Assign>(),
+    spec::<tokens::Revoke>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).
@@ -237,6 +248,14 @@ pub struct Caller {
     /// of every project, the admin token). Read by commands about no one
     /// project ([`Access::Signed`], #717).
     pub projects: Option<Vec<String>>,
+    /// Who calls: `owner` (the admin token, the instance owner's session),
+    /// a user id (a session, or a scoped token's owner); `None` when no
+    /// one is known. Read by commands about the caller's own things, such
+    /// as their API tokens (#807).
+    pub user: Option<String>,
+    /// The caller is an admin of every project, or holds the admin token
+    /// (or a token the adapter checked as `admin`). Off by default.
+    pub admin: bool,
 }
 
 impl Caller {

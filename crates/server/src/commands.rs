@@ -143,11 +143,26 @@ impl Host for AppState {
 /// (admins, #718), and the projects they may see (a
 /// signed-in viewer's, else a project-limited API token's; `None` for
 /// the admin token and admins of every project).
+///
+/// Who calls (#807): the viewer, the owner for the admin token, or a
+/// scoped token's owner; `admin` for an admin of every project and the
+/// admin token (an adapter that checked an `admin` token sets it).
 pub(crate) fn caller(state: &AppState, headers: &axum::http::HeaderMap) -> Caller {
     let viewer = crate::auth::viewer(state, headers);
     let projects = match &viewer {
         Some(v) => v.projects.clone(),
         None => crate::scopes::limited_to(state, headers),
+    };
+    let admin_token = viewer.is_none()
+        && headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .is_some_and(|t| crate::admin_token_matches(state, t.trim()));
+    let (user, admin) = match &viewer {
+        Some(v) => (Some(v.id.clone()), v.admin && v.projects.is_none()),
+        None if admin_token => (Some(crate::auth::OWNER.to_owned()), true),
+        None => (crate::scopes::token_owner(state, headers), false),
     };
     Caller {
         detail: viewer.as_ref().is_some_and(|v| v.admin),
@@ -155,5 +170,7 @@ pub(crate) fn caller(state: &AppState, headers: &axum::http::HeaderMap) -> Calle
             .and_then(|v| v.tz)
             .filter(|t| t.parse::<chrono_tz::Tz>().is_ok()),
         projects,
+        user,
+        admin,
     }
 }

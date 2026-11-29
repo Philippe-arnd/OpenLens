@@ -167,12 +167,16 @@ fn the_instance_forms_post_the_same_fields() {
         error: None,
         confirm: None,
         admin_token_agent: None,
+        members: vec![],
+        me: None,
+        owner_filter: None,
+        without_owner: 0,
     })
     .into_string();
     csp_clean(&tokens);
     assert_eq!(
         names(&tokens, "action=\"/settings/tokens\""),
-        set(&["label", "scope", "project"])
+        set(&["label", "owner", "scope", "project"])
     );
     let storage = storage(&storage_view("/srv/openlens/data")).into_string();
     assert_eq!(

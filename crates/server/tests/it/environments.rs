@@ -220,6 +220,37 @@ async fn the_settings_tab_sets_and_removes_a_rule_like_the_api() {
         "the hosts seen are listed: {html}"
     );
 
+    // The picker (#799): a `select`, and *Other…* (`env=`) sends the free
+    // field, which a picked name wins over.
+    assert!(
+        html.contains(r#"<select id="rule-env" name="env">"#),
+        "{html}"
+    );
+    let body = "host=qa.example.com&env=&env_other=qa";
+    assert_eq!(
+        post_form(&h, uri, &owner, body).await,
+        StatusCode::SEE_OTHER
+    );
+    let body = "host=pre.example.com&env=preview&env_other=qa";
+    assert_eq!(
+        post_form(&h, uri, &owner, body).await,
+        StatusCode::SEE_OTHER
+    );
+    let (_, v) = api(&h, "GET", "/api/projects/default/environments", None).await;
+    let rules = v["rules"].as_array().unwrap();
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["host"] == "qa.example.com" && r["env"] == "qa"),
+        "{v}"
+    );
+    assert!(
+        rules
+            .iter()
+            .any(|r| r["host"] == "pre.example.com" && r["env"] == "preview"),
+        "{v}"
+    );
+
     // A bad host is refused with a message, and the rules do not change.
     let (status, _) = post_form_body(&h, uri, &owner, "host=bad+host&env=staging").await;
     assert_ne!(status, StatusCode::SEE_OTHER);

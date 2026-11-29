@@ -14,7 +14,7 @@ use openlens_engine::commands::status_page::{
 use super::*;
 
 /// A time as the page shows it: `27 Nov 2026, 14:02 UTC`.
-fn at(t: i64) -> String {
+pub(crate) fn at(t: i64) -> String {
     chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| {
         d.format("%-d %b %Y, %H:%M UTC").to_string()
     })
@@ -33,7 +33,7 @@ fn same_day(a: i64, b: i64) -> bool {
 }
 
 /// From `a` to `b` in words: `27 Nov 2026, 14:02 UTC to 14:20`.
-fn span(a: i64, b: Option<i64>) -> String {
+pub(crate) fn span(a: i64, b: Option<i64>) -> String {
     match b {
         Some(b) if same_day(a, b) => format!("{} to {}", at(a), clock(b)),
         Some(b) => format!("{} to {}", at(a), at(b)),
@@ -65,7 +65,7 @@ fn chip_words(state: &str) -> &'static str {
 }
 
 /// The v2 tag tone of a state or an announcement level.
-fn tone(state: &str) -> &'static str {
+pub(crate) fn tone(state: &str) -> &'static str {
     match state {
         "operational" | "resolved" => "tone-good",
         "degraded" | "maintenance" => "tone-warn",
@@ -85,7 +85,7 @@ fn day_title(d: &PublicDay) -> String {
     }
 }
 
-fn component(c: &PublicComponent) -> Markup {
+pub(crate) fn component(c: &PublicComponent) -> Markup {
     let figure = |w: &str| {
         c.availability
             .iter()
@@ -115,14 +115,16 @@ fn component(c: &PublicComponent) -> Markup {
     }
 }
 
-fn announcement(a: &PublicAnnouncement) -> Markup {
+/// An announcement; `label` is its section's public name on the
+/// instance page (#803).
+pub(crate) fn announcement(a: &PublicAnnouncement, label: Option<&str>) -> Markup {
     html! {
         li id={ "a" (a.id) } {
             div.status-line {
                 strong { (a.title) }
                 span class={ "tag " (tone(&a.level)) } { (a.level) }
             }
-            p.muted.small { (a.components.join(", ")) " · " (span(a.starts_at, a.ends_at)) }
+            p.muted.small { @if let Some(l) = label { strong { (l) } " · " } (a.components.join(", ")) " · " (span(a.starts_at, a.ends_at)) }
             @if !a.body.is_empty() { p.comment-body { (crate::announcements::linked(&a.body)) } }
             @if !a.updates.is_empty() {
                 ol.status-updates { @for u in &a.updates {
@@ -134,7 +136,7 @@ fn announcement(a: &PublicAnnouncement) -> Markup {
 }
 
 /// A calm drawing for the empty state: a frame with a check mark.
-fn art() -> Markup {
+pub(crate) fn art() -> Markup {
     html! {
         svg.art viewBox="0 0 96 72" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" {
             rect x="10" y="8" width="76" height="56" rx="10" {}
@@ -203,7 +205,7 @@ pub fn status_page(v: &Public, slug: &str) -> Markup {
                     @if !current.is_empty() {
                         section.card.status-list {
                             h2 { "Now" }
-                            ul { @for a in &current { (announcement(a)) } }
+                            ul { @for a in &current { (announcement(a, None)) } }
                         }
                     }
                     @for c in &v.components { (component(c)) }
@@ -211,7 +213,7 @@ pub fn status_page(v: &Public, slug: &str) -> Markup {
                     @if !past.is_empty() {
                         section.card.status-list {
                             h2 { "Past announcements" }
-                            ul { @for a in &past { (announcement(a)) } }
+                            ul { @for a in &past { (announcement(a, None)) } }
                         }
                     }
                     @if v.incidents.is_empty() {

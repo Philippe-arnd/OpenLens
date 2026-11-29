@@ -29,6 +29,12 @@ pub(crate) struct EnvironmentForm {
     from: String,
     #[serde(default)]
     to: String,
+    /// The free fields of the environment pickers (#799): read only when
+    /// the picker sends `""` (*Other…*).
+    #[serde(default)]
+    env_other: String,
+    #[serde(default)]
+    to_other: String,
     #[serde(default)]
     url: String,
     #[serde(default)]
@@ -48,6 +54,8 @@ impl EnvironmentForm {
     fn change(&self) -> Option<(crate::environments::RuleChange, String)> {
         use crate::environments::{MonitorChange, RuleChange};
         let t = |s: &str| s.trim().to_owned();
+        let env = pick(&self.env, &self.env_other);
+        let to = pick(&self.to, &self.to_other);
         let c = match (self.action.as_str(), self.remove.is_some()) {
             ("" | "rule", true) | ("remove", _) => RuleChange {
                 remove_environment_rule: Some(t(&self.host)),
@@ -56,7 +64,7 @@ impl EnvironmentForm {
             ("" | "rule", false) => RuleChange {
                 environment_rule: Some(openlens_engine::environments::Rule {
                     host: t(&self.host),
-                    env: t(&self.env),
+                    env: env.clone(),
                 }),
                 relabel: Some(self.relabel.is_some()),
                 ..Default::default()
@@ -64,7 +72,7 @@ impl EnvironmentForm {
             ("alias", _) => RuleChange {
                 environment_alias: Some(openlens_engine::environments::Alias {
                     from: t(&self.from),
-                    to: t(&self.to),
+                    to,
                 }),
                 ..Default::default()
             },
@@ -82,7 +90,7 @@ impl EnvironmentForm {
             },
             ("monitor", _) => RuleChange {
                 environment_monitor: Some(MonitorChange {
-                    env: t(&self.env),
+                    env: env.clone(),
                     url: t(&self.url),
                     level: t(&self.level),
                 }),
@@ -94,9 +102,9 @@ impl EnvironmentForm {
             },
             _ => return None,
         };
-        let subject = [&self.host, &self.from, &self.env]
+        let subject = [self.host.as_str(), self.from.as_str(), env.as_str()]
             .into_iter()
-            .map(|s| s.trim())
+            .map(str::trim)
             .find(|s| !s.is_empty())
             .unwrap_or_default();
         let action = if self.action.is_empty() {
@@ -105,6 +113,15 @@ impl EnvironmentForm {
             &self.action
         };
         Some((c, format!("{action} {subject}").chars().take(200).collect()))
+    }
+}
+
+/// An environment picker's value (#799): the chosen name, or the free
+/// field when *Other…* (`""`) is chosen.
+fn pick(chosen: &str, other: &str) -> String {
+    match chosen.trim() {
+        "" => other.trim().to_owned(),
+        c => c.to_owned(),
     }
 }
 
@@ -155,15 +172,17 @@ pub(crate) async fn environments(
     // The host rule form (#683): its errors come back on the tab, on their
     // fields, with what was typed. The engine's own checks say which field.
     let rule_form = matches!(f.action.as_str(), "" | "rule") && f.remove.is_none();
+    // The environment as picked: the list's value, or *Other…*'s field.
+    let env = pick(&f.env, &f.env_other);
     let typed = openlens_ui::FormErrors::new()
         .keep("rule-host", &f.host)
-        .keep("rule-env", &f.env);
+        .keep("rule-env", &env);
     if rule_form {
         let mut errors = typed.clone();
         if let Err(m) = openlens_engine::environments::check_pattern(&f.host) {
             errors = errors.with_field("rule-host", m);
         }
-        if let Err(m) = openlens_engine::environments::check_target(&f.env) {
+        if let Err(m) = openlens_engine::environments::check_target(&env) {
             errors = errors.with_field("rule-env", m);
         }
         if !errors.is_empty() {
