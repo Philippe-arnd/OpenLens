@@ -18,8 +18,10 @@ const MIB: u64 = 1024 * 1024;
 /// other 55 % is for the rest of the process: HTTP, ingestion buffers,
 /// caches, Parquet reads outside the pool, the allocator's own overhead.
 const SHARE_PERCENT: u64 = 45;
-/// Smallest pool, even on a tiny host: below it no board can run.
-const FLOOR: u64 = 256 * MIB;
+/// Smallest pool, even on a tiny host: below it no board can run. It
+/// applies only under about 284 MiB, so the share holds down to the
+/// smallest instance (D-133).
+const FLOOR: u64 = 128 * MIB;
 /// Largest pool, whatever the host (D-097), and the pool when no limit is
 /// known: with the rest of the process, measured at 1.2-1.4 GB under a
 /// 2 GiB cap at 4 M events (D-133), it keeps OpenLens between 1 and 2 GiB.
@@ -150,7 +152,7 @@ pub(crate) fn mib(bytes: u64) -> u64 {
 impl Limits {
     /// The defaults, with the memory pool sized to this host (#444, D-033):
     /// 45 % of the container's memory limit (cgroup v2 or v1, else
-    /// physical memory), from 256 MiB to 768 MiB (D-097, D-133). Logs what
+    /// physical memory), from 128 MiB to 768 MiB (D-097, D-133). Logs what
     /// it chose: one INFO line with the pool and the limit seen.
     pub fn from_host() -> Self {
         let limit = memory_limit();
@@ -223,10 +225,16 @@ mod tests {
         // and 2 GiB (D-133).
         assert_eq!(pool_for(None), CEILING);
         assert!(pool_for(Some(768 * MIB)) < pool_for(Some(gib)));
-        // A tiny container still gets a usable pool, and never one larger
-        // than the container itself when it is above the floor.
+        // The share holds down to small instances (D-133): 512 MiB gives
+        // about 230 MiB, leaving the rest of the process more than half.
+        assert_eq!(pool_for(Some(512 * MIB)), 512 * MIB / 100 * 45);
+        assert!(pool_for(Some(512 * MIB)) > 225 * MIB);
+        assert!(pool_for(Some(512 * MIB)) < 235 * MIB);
+        // A tiny container still gets a usable pool: the floor.
+        assert_eq!(FLOOR, 128 * MIB);
+        assert_eq!(pool_for(Some(256 * MIB)), FLOOR);
         assert_eq!(pool_for(Some(128 * MIB)), FLOOR);
-        assert!(pool_for(Some(512 * MIB)) < 512 * MIB);
+        assert_eq!(pool_for(Some(1)), FLOOR);
     }
 
     #[test]
