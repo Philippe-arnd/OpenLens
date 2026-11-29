@@ -78,7 +78,7 @@ fn steps_card(s: &Status) -> Markup {
         section.card.wide.setup aria-label="Get started" {
             div.setup-head {
                 div.section-head {
-                    h2 { "Get started" }
+                    h2 { (icon("spark")) "Get started" }
                     span.muted.num { (s.done) " of " (s.total) " done" }
                 }
                 (progress_bar(s.done, s.total, &format!("{} of {} steps done", s.done, s.total)))
@@ -264,7 +264,7 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
         None,
         html! {
             div.heading { div {
-                h1 { (title) }
+                h1 { (icon("code")) (title) }
                 p.muted { "Your coding agent wires each app: it creates the project, adds the SDK with roles, writes the feature map and records releases. It needs its own token, never the admin token." }
             } }
             @if let Some(e) = v.error { p.alert role="alert" { (e) } }
@@ -297,13 +297,13 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
             } @else {
                 (agent_token_form(v.maintainer))
                 section.card.wide aria-labelledby="agent-paste-h" {
-                    h2 #agent-paste-h { "What you will paste" }
+                    h2 #agent-paste-h { (icon("copy")) "What you will paste" }
                     p.small { "One block for your coding agent: the MCP connection with its token, then the prompt. The token is filled in once it is made." }
                     (paste_block(v.url, "<the agent token>", false))
                 }
             }
             section.card.wide aria-labelledby="agent-ci-h" {
-                h2 #agent-ci-h { "Later, in the app's CI" }
+                h2 #agent-ci-h { (icon("release")) "Later, in the app's CI" }
                 p.small { "Recording releases, uploading source maps and checking the map against the code use " code { "openlens-cli" } ": it is in the release archive (Linux, amd64 and arm64), or the GitHub Action does it for you." }
             }
         },

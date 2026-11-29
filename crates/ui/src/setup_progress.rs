@@ -275,7 +275,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
         html! {
             @if v.refresh { meta http-equiv="refresh" content="5"; }
             div.heading { div {
-                h1 { "Setup progress" }
+                h1 { (icon("route")) "Setup progress" }
                 p.muted { "What your coding agent does for " (s.name) " and what waits for you. Each step ticks itself when OpenLens sees it done." }
             } }
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
@@ -283,7 +283,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
             section.card.wide.setup aria-label="Setup progress" {
                 div.setup-head {
                     div.section-head {
-                        h2 { (if s.complete() { "Set up" } else { "Required steps" }) }
+                        h2 { (icon("task")) (if s.complete() { "Set up" } else { "Required steps" }) }
                         span.muted.num { (s.done) " of " (s.total) " done" }
                     }
                     (progress_bar(s.done, s.total, &format!("{} of {} required steps done", s.done, s.total)))
@@ -309,7 +309,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
             }
             @if !v.hosts.is_empty() { (hosts_card(p.id, v)) }
             section.card.wide.setup aria-labelledby="optional-h" {
-                div.section-head { h2 #optional-h { "Optional" } }
+                div.section-head { h2 #optional-h { (icon("layers")) "Optional" } }
                 div.steps {
                     @for (i, st) in opt.iter().enumerate() { (step(s, req.len() + i + 1, st, v, false)) }
                 }

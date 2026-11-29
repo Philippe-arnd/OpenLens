@@ -500,9 +500,11 @@ mod motion_tests;
 #[cfg(test)]
 mod css_budget_tests {
     /// The gzip budget of `app.css` (docs/design/ui-v2/README.md §3.1),
-    /// revised in #579 to the pruned size rounded up to the next kB: the
-    /// hashed, immutable URL makes it a once-per-release download.
-    const BUDGET_GZ: usize = 23 * 1024;
+    /// revised in #579 to the pruned size rounded up to the next kB, then
+    /// to 24 kB with the owner's OK (#841) for the onboarding's icons and
+    /// motion: the hashed, immutable URL makes it a once-per-release
+    /// download.
+    const BUDGET_GZ: usize = 24 * 1024;
 
     fn gzip_best(s: &str) -> usize {
         use std::io::Write;
