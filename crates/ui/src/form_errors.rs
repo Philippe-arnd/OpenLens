@@ -131,7 +131,7 @@ impl FormErrors {
         let n = self.errors.len();
         html! {
             @if n > 0 {
-                div.error-summary role="group" tabindex="-1" autofocus aria-labelledby="error-summary-h" {
+                div.alert.error-summary role="group" tabindex="-1" autofocus aria-labelledby="error-summary-h" {
                     h2 #error-summary-h {
                         @if n == 1 { "Not done: one thing to fix" } @else { "Not done: " (n) " things to fix" }
                     }
