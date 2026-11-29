@@ -23,10 +23,7 @@ impl Meta {
         if !matches!(scope, "read" | "write" | "admin") {
             return Err(MetaError::Invalid("scope must be read, write or admin"));
         }
-        let projects = match projects {
-            Some(p) => Some(token_projects(p)?),
-            None => None,
-        };
+        let projects = projects.map(token_projects).transpose()?;
         let plain = format!("olt_{}", token(40));
         let t = ApiToken {
             id: format!("tok_{}", token(12)),
@@ -301,9 +298,8 @@ fn bounded(
     projects: Option<String>,
     disabled: Option<i64>,
 ) -> Option<ApiToken> {
-    match t.owner.as_deref() {
-        None | Some(OWNER) => return Some(t),
-        Some(_) => {}
+    if matches!(t.owner.as_deref(), None | Some(OWNER)) {
+        return Some(t);
     }
     if !user || disabled != Some(0) {
         return None;

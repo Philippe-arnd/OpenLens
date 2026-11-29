@@ -949,21 +949,14 @@ async fn the_api_contract_matches_the_routes_and_v1_serves_them() {
 #[tokio::test]
 async fn an_unlimited_write_token_creates_a_project() {
     let h = harness();
-    let meta = &h.state.meta;
+    let (meta, o) = (&h.state.meta, openlens_meta::OWNER);
     let (_, write) = meta
-        .create_api_token("write", None, "coding agent", openlens_meta::OWNER)
+        .create_api_token("write", None, "coding agent", o)
         .unwrap();
     let (_, limited) = meta
-        .create_api_token(
-            "write",
-            Some(&["default".to_owned()]),
-            "one app",
-            openlens_meta::OWNER,
-        )
+        .create_api_token("write", Some(&["default".to_owned()]), "one app", o)
         .unwrap();
-    let (_, read) = meta
-        .create_api_token("read", None, "reader", openlens_meta::OWNER)
-        .unwrap();
+    let (_, read) = meta.create_api_token("read", None, "reader", o).unwrap();
     let create = |token: String, name: &'static str| {
         let state = h.state.clone();
         async move {

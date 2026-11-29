@@ -780,7 +780,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             let (status, v) = match action {
                 TokensCmd::List { owner } => {
                     let path = match owner {
-                        Some(o) => format!("/api/tokens?owner={}", query_value(&o)),
+                        Some(o) => format!("/api/tokens?owner={}", query_value(o)),
                         None => "/api/tokens".to_owned(),
                     };
                     c.call("GET", &path, None)?
@@ -799,12 +799,12 @@ fn run(cli: Cli) -> Result<bool, String> {
                 )?,
                 TokensCmd::Assign { id, owner } => c.call(
                     "PUT",
-                    &format!("/api/tokens/{}/owner", query_value(&id)),
+                    &format!("/api/tokens/{}/owner", query_value(id)),
                     Some(Body::Json(json!({ "owner": owner }))),
                 )?,
                 TokensCmd::Revoke { id } => c.call(
                     "DELETE",
-                    &format!("/api/tokens/{}", query_value(&id)),
+                    &format!("/api/tokens/{}", query_value(id)),
                     None,
                 )?,
             };
