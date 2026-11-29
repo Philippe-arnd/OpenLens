@@ -88,6 +88,9 @@ pub(crate) async fn page(
         Some("relabelled") => Some("Saved, and the events already received re-classified."),
         Some("environments") => Some("Saved."),
         Some("approved") => Some("Approved and done. The audit log keeps what changed."),
+        Some("handed") => {
+            Some("Sent to your agent. Each step ticks itself here as OpenLens sees it done.")
+        }
         Some("declined") => Some("Declined: nothing was changed."),
         _ => None,
     };
@@ -110,7 +113,7 @@ pub(crate) async fn page(
     let view = openlens_ui::SetupProgress {
         agent: agent.as_deref(),
         agent_active: activity.active || instance.as_ref().is_some_and(|i| i.agent_active),
-        admin: viewer.admin,
+        admin: viewer.can_wire(),
         hosts: &hosts,
         notice,
         refresh: activity.refresh && q.still.is_none(),
@@ -132,7 +135,7 @@ pub(crate) struct AppUrlForm {
 /// `POST /p/{id}/setup/app-url`: the app address, from *Setup progress*.
 /// Its host becomes production, with its past events (#799, point 7a).
 pub(crate) async fn app_url(
-    _: crate::access::ProjectWrite,
+    _: crate::access::ProjectWire,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,

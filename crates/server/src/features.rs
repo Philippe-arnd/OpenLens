@@ -94,7 +94,7 @@ pub(crate) async fn page(
             history: &history,
             health: health.as_ref(),
             roles: roles.as_ref(),
-            admin: v.admin,
+            admin: v.can_wire(),
             draft: None,
             notice: notice.as_deref(),
         }),
@@ -114,7 +114,7 @@ pub(crate) struct EditForm {
 
 /// `POST /p/{id}/features`: check (lint and diff) or save an edit (admins).
 pub(crate) async fn edit(
-    _: crate::access::ProjectWrite,
+    _: crate::access::ProjectWire,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,

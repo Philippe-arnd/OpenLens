@@ -54,6 +54,9 @@ pub struct TokenInfo {
     /// Not used for [`UNUSED_DAYS`] days (or never, and made that long
     /// ago): worth revoking.
     pub unused: bool,
+    /// A `write` token whose owner is a viewer: it reads only until they
+    /// are made an App maintainer (#844, D-134).
+    pub reads_only: bool,
 }
 
 /// What `tokens.list` returns.
@@ -118,8 +121,13 @@ impl Command for List {
                         |u| u.name.clone().unwrap_or_else(|| u.email.clone()),
                     )
                 });
+                let reads_only = t.scope == "write"
+                    && t.owner
+                        .as_deref()
+                        .is_some_and(|o| users.iter().any(|u| u.id == o && u.role == "viewer"));
                 TokenInfo {
                     unused: unused(&t, now),
+                    reads_only,
                     owner_name,
                     token: t,
                 }
@@ -180,7 +188,19 @@ impl Command for Create {
                 Error::Invalid("a token needs an owner: name a team member".into())
             })?,
         };
-        let projects = input.projects.filter(|p| !p.is_empty());
+        // Empty means every project, except for an App maintainer with no
+        // project yet (#841, D-134): their token then names none, and may
+        // only create one.
+        let maintainer = meta
+            .user(&owner)
+            .ok()
+            .flatten()
+            .is_some_and(|u| u.role == "maintainer");
+        let projects = if maintainer {
+            input.projects
+        } else {
+            input.projects.filter(|p| !p.is_empty())
+        };
         let (info, token) = meta
             .create_api_token(
                 &input.scope,

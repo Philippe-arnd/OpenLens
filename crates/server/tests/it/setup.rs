@@ -42,7 +42,7 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         .map(|t: String| format!("olt_{t}"))
         .unwrap();
     assert!(token.starts_with("olt_"), "{token}");
-    assert!(page.contains("Connect this app to OpenLens at"));
+    assert!(page.contains("Wire an app to OpenLens at"));
     let tokens = h.state.meta.api_tokens().unwrap();
     assert_eq!(tokens.len(), 1);
     assert_eq!(
@@ -157,6 +157,98 @@ async fn the_home_page_is_get_started_before_the_first_project() {
     assert_eq!(home.status(), StatusCode::OK);
     let page = body_text(home).await;
     assert!(page.contains("Get started") && page.contains("href=\"/setup/agent\""));
+    // #841: before any project, the app step opens *Connect an app*.
+    assert!(page.contains("href=\"/setup/app\""));
+}
+
+/// *Connect an app* (#841, step 3): the person names the app and its
+/// addresses; the project is created with its app address and host
+/// rules, the prompt names it, and "I sent it" shows on *Setup progress*.
+#[tokio::test]
+async fn connect_an_app_creates_the_project_with_its_addresses_then_hands_over() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let form = body_text(get(&h, "/setup/app", Some(&owner), false).await).await;
+    assert!(form.contains("action=\"/setup/app\"") && form.contains("name=\"url1\""));
+    // "Add an address" shows one more row and keeps what was typed.
+    let (status, more) = post_form_body(
+        &h,
+        "/setup/app",
+        &owner,
+        "name=Shop&rows=2&url0=https%3A%2F%2Fshop.example.com&env0=production&more=1",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(more.contains("name=\"url2\"") && more.contains("value=\"https://shop.example.com\""));
+    assert!(
+        h.state
+            .meta
+            .projects()
+            .unwrap()
+            .iter()
+            .all(|p| p.name != "Shop")
+    );
+    // No production address: refused, nothing created.
+    let (status, _) = post_form_body(
+        &h,
+        "/setup/app",
+        &owner,
+        "name=Shop&rows=2&url0=https%3A%2F%2Fstaging.shop.example.com&env0=staging",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let status = post_form(
+        &h,
+        "/setup/app",
+        &owner,
+        "name=Shop&rows=2&timezone=Europe%2FParis&url0=https%3A%2F%2Fshop.example.com%2Fhome&env0=production&url1=https%3A%2F%2Fstaging.shop.example.com&env1=staging",
+    )
+    .await;
+    assert!(status.is_redirection(), "{status}");
+    let p = h
+        .state
+        .meta
+        .projects()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "Shop")
+        .unwrap();
+    assert_eq!(
+        h.state
+            .meta
+            .project_setting(&p.id, "app_url")
+            .unwrap()
+            .as_deref(),
+        Some("https://shop.example.com")
+    );
+    let prompt = body_text(
+        get(
+            &h,
+            &format!("/p/{}/setup/prompt", p.id),
+            Some(&owner),
+            false,
+        )
+        .await,
+    )
+    .await;
+    assert!(prompt.contains(&format!("project `{}`", p.id)) && prompt.contains("no `init`"));
+    assert!(
+        prompt.contains("staging.shop.example.com (staging)"),
+        "{prompt}"
+    );
+    let status = post_form(&h, &format!("/p/{}/setup/handed", p.id), &owner, "").await;
+    assert!(status.is_redirection(), "{status}");
+    let page = body_text(
+        get(
+            &h,
+            &format!("/p/{}/setup?still=1", p.id),
+            Some(&owner),
+            false,
+        )
+        .await,
+    )
+    .await;
+    assert!(page.contains("Prompt sent to the coding agent"), "{page}");
 }
 
 async fn call_with(h: &Harness, token: &str, client: Option<&str>) -> StatusCode {

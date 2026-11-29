@@ -165,11 +165,10 @@ pub(crate) async fn invite(
         .keep("invite-projects", &f.projects);
     let meta = state.meta.clone();
     let res = tokio::task::spawn_blocking(move || {
-        let u = meta.upsert_user(
-            &f.email,
-            &f.role,
-            (!projects.is_empty()).then_some(&projects[..]),
-        )?;
+        // An App maintainer always has a list, empty until they create
+        // their app's project (#841); for the others empty means all.
+        let listed = (!projects.is_empty() || f.role == "maintainer").then_some(&projects[..]);
+        let u = meta.upsert_user(&f.email, &f.role, listed)?;
         if !f.name.trim().is_empty() {
             meta.update_user(
                 &u.id,
@@ -209,6 +208,7 @@ fn invite_field(e: &openlens_meta::MetaError) -> &'static str {
     match e {
         openlens_meta::MetaError::Invalid(m) if m.contains("email") => "invite-email",
         openlens_meta::MetaError::Invalid(m) if m.starts_with("role") => "invite-role",
+        openlens_meta::MetaError::Invalid(m) if m.contains("maintainer") => "invite-projects",
         openlens_meta::MetaError::Invalid(m) if m.starts_with("name") => "invite-name",
         _ => "",
     }
@@ -283,7 +283,7 @@ pub(crate) async fn update(
             Some(&f.name),
             &f.email,
             &f.role,
-            (!projects.is_empty()).then_some(&projects[..]),
+            (!projects.is_empty() || f.role == "maintainer").then_some(&projects[..]),
         )
     })
     .await;

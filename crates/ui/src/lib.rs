@@ -20,6 +20,7 @@ mod board_job;
 mod capacity;
 mod check_ins;
 mod components;
+mod connect_app;
 mod cost;
 mod delivery;
 mod dependencies_table;
@@ -33,6 +34,7 @@ mod feature_page;
 mod features;
 mod form_errors;
 pub use form_errors::FormErrors;
+mod copy_button;
 mod get_started;
 mod glossary;
 mod goals;
@@ -40,11 +42,13 @@ mod goto;
 mod icons;
 mod live;
 mod live_screens;
+mod maintainers;
 mod maintenance;
 mod manage;
 mod my_tokens;
 mod next_actions;
 mod password_toggle;
+pub use copy_button::{COPY_JS, copy_file, copy_src, copy_tag};
 pub use password_toggle::{
     PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
 };
@@ -86,6 +90,7 @@ pub use board::*;
 pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
 pub use components::*;
+pub use connect_app::*;
 pub use cost::board_confirm;
 pub use detail::{Confirm, Pending, RowActions};
 pub use entry::{login, login_continue, message, message_html, welcome};
@@ -99,6 +104,7 @@ pub use goals::*;
 pub use goto::{GotoPlace, goto_results, goto_sections};
 pub use icons::icon;
 pub use live::live;
+pub use maintainers::{MaintainerStart, invite_maintainers_page, maintainer_start_page};
 pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
@@ -495,9 +501,11 @@ mod motion_tests;
 #[cfg(test)]
 mod css_budget_tests {
     /// The gzip budget of `app.css` (docs/design/ui-v2/README.md §3.1),
-    /// revised in #579 to the pruned size rounded up to the next kB: the
-    /// hashed, immutable URL makes it a once-per-release download.
-    const BUDGET_GZ: usize = 23 * 1024;
+    /// revised in #579 to the pruned size rounded up to the next kB, then
+    /// to 24 kB with the owner's OK (#841) for the onboarding's icons and
+    /// motion: the hashed, immutable URL makes it a once-per-release
+    /// download.
+    const BUDGET_GZ: usize = 24 * 1024;
 
     fn gzip_best(s: &str) -> usize {
         use std::io::Write;

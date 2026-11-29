@@ -30,6 +30,7 @@ mod goto;
 mod hooks;
 mod ingest;
 mod instance_status_page;
+mod maintainers;
 mod manage;
 mod mcp_http;
 mod menus;

@@ -217,6 +217,13 @@ fn build_state() -> Result<openlens_server::AppState, String> {
         upgrade::Outcome::Fresh | upgrade::Outcome::Same => {}
     }
     let meta = openlens_meta::Meta::open(&data_dir.join("meta.db")).map_err(|e| e.to_string())?;
+    // #844 (D-134): write tokens a viewer owns read only now; say so once.
+    if let Ok(n @ 1..) = meta.viewer_write_tokens() {
+        tracing::info!(
+            tokens = n,
+            "write tokens owned by viewers now read only: make their owners App maintainers (Settings → Team) or revoke them"
+        );
+    }
 
     // Projects are created by agents (`openlens-cli init --name <app>`). A
     // deploy that wants a capture key ready at once (CI, a demo, a template)

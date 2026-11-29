@@ -97,6 +97,7 @@ mod tests {
             last_client: Some("Claude Code".into()),
             owner: None,
             unused: false,
+            reads_only: false,
         }
     }
 

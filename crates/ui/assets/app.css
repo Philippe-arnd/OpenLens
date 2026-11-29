@@ -822,6 +822,10 @@
   .steps .state .icon { width: 14px; height: 14px; vertical-align: 0; }
   .steps .step.done .state { border: 0; background: color-mix(in oklab, var(--good) 14%, transparent); color: var(--good); }
   .steps .step.todo .state { border: 1.5px solid var(--accent); color: var(--accent); }
+  .steps .step.next { background: color-mix(in oklab, var(--accent) 5%, transparent); }
+  .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
+  .choice { display: grid; gap: 4px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r); color: inherit; }
+  .choice:hover { text-decoration: none; border-color: var(--accent); } .choice-icon .icon { width: 22px; height: 22px; color: var(--accent); }
   .steps .step b { font-weight: 550; }
   .steps .step p { margin: 2px 0 0; color: var(--muted); font-size: var(--step--1); }
   .steps .step.done b { color: var(--muted); font-weight: 500; text-decoration: line-through; text-decoration-color: var(--line); }
@@ -850,6 +854,8 @@
   :is(.form-card, .form-body) fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 12px; }
   :is(.form-card, .form-body) legend { padding: 0; margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px 20px; align-items: start; }
+  .copy-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .app-hosts { display: grid; gap: 8px; margin: 8px 0 12px; } .app-host { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
   .form-grid > .wide { grid-column: 1 / -1; }
   .form-grid .field { min-width: 0; }
   .form-grid fieldset.field legend { margin-bottom: 6px; font-weight: 500; color: var(--ink); }
@@ -1105,6 +1111,13 @@
 
     /* The logo morphs slowly; the board's wait indicators move on their own */
     .blob { animation: morph 8s ease-in-out infinite; }
+    /* Setup (#841): a step just done ticks in, the next one breathes, a choice lifts. */
+    .steps .step.done .state { animation: tick 360ms var(--ease-spring) both; }
+    .steps .step.next .state { animation: breathe 2.4s ease-in-out infinite; }
+    .choice { transition: translate 150ms var(--ease-out), border-color 120ms, box-shadow 160ms; }
+    .choice:hover { translate: 0 -2px; box-shadow: 0 6px 18px -10px var(--accent); }
+    @keyframes tick { from { scale: .3; opacity: 0; } }
+    @keyframes breathe { 50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent) 18%, transparent); } }
     @keyframes morph { 50% { border-radius: 58% 42% 37% 63% / 61% 52% 48% 39%; transform: rotate(20deg); } }
     .board-waiting .spinner { animation: ol-spin 0.8s linear infinite; }
     .board-waiting .waiting-bar span { animation: ol-slide 1.4s ease-in-out infinite; }

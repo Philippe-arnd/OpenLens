@@ -23,7 +23,12 @@ impl Meta {
         if !matches!(scope, "read" | "write" | "admin") {
             return Err(MetaError::Invalid("scope must be read, write or admin"));
         }
-        let projects = projects.map(token_projects).transpose()?;
+        // An empty list: an App maintainer who has no project yet (#841);
+        // their token may only create one (checked in `within`).
+        let projects = match projects {
+            Some([]) => Some(Vec::new()),
+            p => p.map(token_projects).transpose()?,
+        };
         let plain = format!("olt_{}", token(40));
         let t = ApiToken {
             id: format!("tok_{}", token(12)),
@@ -54,6 +59,95 @@ impl Meta {
             Ok(())
         })?;
         Ok((t, plain))
+    }
+
+    /// Add `project` to the projects `user` sees (#841): a project an App
+    /// maintainer created on *Connect an app*. Nothing for a user who sees
+    /// every project.
+    pub fn grant_project_to_user(&self, user: &str, project: &str) -> Result<()> {
+        self.with(|c| {
+            let own: Option<String> = c
+                .query_row("SELECT projects FROM users WHERE id = ?1", [user], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
+            if let Some(l) = own {
+                let mut v = split_projects(&l);
+                if !v.iter().any(|x| x == project) {
+                    v.push(project.to_owned());
+                }
+                c.execute(
+                    "UPDATE users SET projects = ?2 WHERE id = ?1",
+                    params![user, v.join(",")],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// How many `write` tokens belong to a viewer (#844, D-134): made
+    /// before App maintainers existed, they read only now. The server
+    /// says so once at start.
+    pub fn viewer_write_tokens(&self) -> Result<usize> {
+        self.read(|c| {
+            let n: i64 = c.query_row(
+                "SELECT COUNT(*) FROM api_tokens t JOIN users u ON u.id = t.owner \
+                 WHERE t.scope = 'write' AND u.role = 'viewer'",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok(usize::try_from(n).unwrap_or(0))
+        })
+    }
+
+    /// A project the token `token_id` just created (#844): an App
+    /// maintainer's token may create one, which then joins the owner's
+    /// projects and the token's, so the same agent goes on wiring it.
+    /// Lists that already hold every project (`None`) are left as they are.
+    pub fn grant_new_project(&self, token_id: &str, project: &str) -> Result<()> {
+        let add = |list: Option<String>| {
+            list.map(|l| {
+                let mut v = split_projects(&l);
+                if !v.iter().any(|x| x == project) {
+                    v.push(project.to_owned());
+                }
+                v.join(",")
+            })
+        };
+        self.with(|c| {
+            let row: Option<(Option<String>, Option<String>)> = c
+                .query_row(
+                    "SELECT owner, projects FROM api_tokens WHERE id = ?1",
+                    [token_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let Some((owner, listed)) = row else {
+                return Ok(());
+            };
+            if let Some(o) = owner.as_deref().filter(|o| *o != OWNER) {
+                let own: Option<String> = c
+                    .query_row("SELECT projects FROM users WHERE id = ?1", [o], |r| {
+                        r.get(0)
+                    })
+                    .optional()?
+                    .flatten();
+                if let Some(p) = add(own) {
+                    c.execute(
+                        "UPDATE users SET projects = ?2 WHERE id = ?1",
+                        params![o, p],
+                    )?;
+                }
+            }
+            if let Some(p) = add(listed) {
+                c.execute(
+                    "UPDATE api_tokens SET projects = ?2 WHERE id = ?1",
+                    params![token_id, p],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Give the token `id` to `owner` (#807): a token made before owners
@@ -200,6 +294,8 @@ impl Meta {
 /// What a token's owner may hold (#807, D-127).
 struct Rights {
     admin: bool,
+    /// A viewer may hold a `read` token only (#844).
+    viewer: bool,
     /// The projects the owner sees; `None`: every project.
     projects: Option<Vec<String>>,
     disabled: bool,
@@ -211,6 +307,7 @@ fn owner_rights(c: &Connection, owner: &str) -> Result<Option<Rights>> {
     if owner == OWNER {
         return Ok(Some(Rights {
             admin: true,
+            viewer: false,
             projects: None,
             disabled: false,
         }));
@@ -219,8 +316,10 @@ fn owner_rights(c: &Connection, owner: &str) -> Result<Option<Rights>> {
         "SELECT role, projects, disabled FROM users WHERE id = ?1",
         [owner],
         |r| {
+            let role = r.get::<_, String>(0)?;
             Ok(Rights {
-                admin: r.get::<_, String>(0)? == "admin",
+                admin: role == "admin",
+                viewer: role == "viewer",
                 projects: r.get::<_, Option<String>>(1)?.map(|p| split_projects(&p)),
                 disabled: r.get::<_, i64>(2)? != 0,
             })
@@ -263,9 +362,9 @@ fn token_projects(p: &[String]) -> Result<Vec<String>> {
 /// May a token of `scope` on `projects` (`None`: every project) belong to
 /// an owner with `rights`? The token's projects must be among the owner's
 /// (a token for every project needs an owner who sees every project), and
-/// only an admin holds an `admin` token. A viewer may hold a `write` token
-/// on their projects: an admin makes them a maintainer of that project's
-/// wiring without making them an admin (#807, D-127).
+/// only an admin holds an `admin` token. Only an admin or an App
+/// maintainer holds a `write` token; a viewer, `read` at most (#844,
+/// replacing #807's write token for viewers).
 fn within(scope: &str, projects: Option<&[String]>, rights: &Rights) -> Result<()> {
     if rights.disabled {
         return Err(MetaError::Invalid(
@@ -274,6 +373,16 @@ fn within(scope: &str, projects: Option<&[String]>, rights: &Rights) -> Result<(
     }
     if scope == "admin" && !rights.admin {
         return Err(MetaError::Invalid("only an admin may own an admin token"));
+    }
+    if projects.is_some_and(<[String]>::is_empty) && (rights.admin || rights.viewer) {
+        return Err(MetaError::Invalid(
+            "name at least one project, or none for every project",
+        ));
+    }
+    if scope == "write" && rights.viewer {
+        return Err(MetaError::Invalid(
+            "only an admin or an app maintainer may own a write token: make the viewer an app maintainer first",
+        ));
     }
     match (&rights.projects, projects) {
         (None, _) => Ok(()),
@@ -306,6 +415,12 @@ fn bounded(
     }
     if t.scope == "admin" && role != Some("admin") {
         t.scope = "write".to_owned();
+    }
+    // A viewer's token reads only (#844): a write token made for a viewer
+    // before App maintainers existed stops writing until an admin makes
+    // its owner an App maintainer.
+    if t.scope == "write" && role == Some("viewer") {
+        t.scope = "read".to_owned();
     }
     if let Some(own) = projects.as_deref().map(split_projects) {
         t.projects = Some(match t.projects.take() {

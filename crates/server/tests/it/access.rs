@@ -134,17 +134,26 @@ async fn no_route_serves_someone_it_should_not() {
         serde_json::json!({"email": "out@example.com", "role": "viewer", "projects": ["elsewhere"]}),
     )
     .await;
+    let maintainer = invite(
+        &h,
+        serde_json::json!({"email": "mia@example.com", "role": "maintainer", "projects": ["default"]}),
+    )
+    .await;
     let mut leaks = Vec::new();
     for (method, path, access) in ROUTES {
         let mut deny = Vec::new();
         if !matches!(access, Public) {
             deny.push(("anonymous", None));
         }
-        if matches!(access, Read | Write | Shared) {
+        if matches!(access, Read | Write | Wire | Shared) {
             deny.push(("viewer of another project", Some(outsider.as_str())));
         }
-        if matches!(access, Admin | Write) {
+        if matches!(access, Admin | Write | Wire) {
             deny.push(("viewer", Some(viewer.as_str())));
+        }
+        // An App maintainer wires, nothing more (#844).
+        if matches!(access, Admin | Write) {
+            deny.push(("app maintainer", Some(maintainer.as_str())));
         }
         for (who, cookie) in deny {
             if let Err(got) = refused_as(&h, method, path, cookie).await {

@@ -127,7 +127,8 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .is_some_and(|(_, tail)| tail == "environments" || tail == "environments/allow");
     // Creating a project is a `write` (#776): a coding agent wires an app
     // with the agent token, never the admin token. A project-limited token
-    // is still refused it (`/api/projects` is not in `open_to_limited`).
+    // is still refused it (`/api/projects` is not in `open_to_limited`),
+    // unless it is an App maintainer's (#844).
     // The instance's alert channels serve every project (#800): an
     // `admin` changes them, a `read` token lists them masked.
     // Approval requests are an instance admin's to read (#804, D-130);
@@ -262,12 +263,23 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
     if has < needs {
         return denied(&format!("this token is {:?}; this needs {:?}", has, needs));
     }
+    // An App maintainer's token may create a project (#844): it then
+    // joins the maintainer's projects and the token's (`create_project`).
+    let maintainer_init = *req.method() == Method::POST && path == "/api/projects" && {
+        let (m, o) = (state.meta.clone(), token.owner.clone());
+        tokio::task::spawn_blocking(move || {
+            o.and_then(|o| m.user(&o).ok().flatten())
+                .is_some_and(|u| u.role == "maintainer" && !u.disabled)
+        })
+        .await
+        .unwrap_or(false)
+    };
     if let Some(list) = &token.projects {
         match project_of(&path) {
             Some(p) if !list.iter().any(|x| x == p) => {
                 return denied("this token is not for this project");
             }
-            None if !open_to_limited(req.method(), &path) => {
+            None if !open_to_limited(req.method(), &path) && !maintainer_init => {
                 return denied(
                     "this token is limited to some projects; this needs a token for all of them",
                 );

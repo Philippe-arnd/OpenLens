@@ -4,6 +4,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **Copy buttons** (#841, D-135) next to the block to paste into your coding agent (`/setup/agent`), the prompt of *Connect an app* and the agent's prompts on *Setup progress*. A small first-party script, loaded only on those pages; without JavaScript, clicking the block still selects all of it.
+- **Who wires your apps?** (#841): *Get started* offers two ways, one after the other if you like: *Wire an app* (connect your own coding agent) and *Give app maintainers access to OpenLens* (invite App maintainers, with or without projects yet). A maintainer's first sign-in opens their own *Get started*: their coding agent with their own token (shown to them only, revocable by an admin), then, optional, *Connect an app*.
+- **App maintainer** (#844, D-134): a third team role between viewer and admin. On their projects an App maintainer wires the app (app address, host rules, feature map, deploy hook and releases, flags, surveys) and owns their own `write` token, which may also create a project for them (it joins their projects and the token's). Alerts, the status page, announcements, deleting a project and the team stay with admins.
+- **Connect an app** (#841): step 3 of *Get started* asks the app's name and its addresses, each with its environment (production becomes the app address, the others host rules), creates the project, then gives the prompt for the coding agent that names it, and an *I sent it to my agent* button that leads to *Setup progress*, where the hand-over shows in the timeline.
+
 ### Fixed
 
 - **Projects**, **Portfolio** and **Get started** show the account menu again (instance settings, profile, appearance, log out), like the pages inside a project, and the sidebar has a **Projects** entry on every page to come back to the list (#843).
@@ -11,6 +18,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- *Get started*, *Connect your coding agent* and *Setup progress* read more easily (#841): an icon per section, the next step highlighted, a step just done ticks in, and the two ways to wire your apps lift on hover. Nothing moves when your system asks for reduced motion. The stylesheet's budget goes from 23 to 24 kB gzipped.
+- Only admins and App maintainers may own a `write` API token (#844): a viewer's tokens read only. A `write` token made for a viewer before this release reads only until an admin makes its owner an App maintainer. *Settings → API tokens* marks those tokens (*reads only: owner is a viewer*), and the server logs how many there are when it starts.
+- The prompt *Get started* gives the coding agent no longer assumes it was opened in the app's repository: it wires the app it sits in, or asks which app and where its code is (#841).
 - The query memory pool is 45 % of the memory limit (128 MiB to 768 MiB, 768 MiB with no limit) instead of the limit minus 256 MiB, so the rest of the process has room under a 1 GiB cap (#748, D-133).
 
 ## [0.10.0] - 2026-11-29

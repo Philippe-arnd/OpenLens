@@ -212,7 +212,8 @@ fn step(
                     @match e.1 {
                         Action::Prompt(text) => {
                             p.small { "Give your agent this prompt:" }
-                            pre.snippet { code { (text) } }
+                            pre.snippet id={ "prompt-" (st.key) } { code { (text) } }
+                            (crate::copy_button::button(&format!("prompt-{}", st.key)))
                         }
                         Action::AppUrl => { (app_url_form(&s.id, v.admin)) }
                         Action::Link { text, href, label } => {
@@ -273,6 +274,10 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
         .iter()
         .filter(|st| !st.done && st.by == By::Human)
         .count();
+    let prompts = s
+        .steps
+        .iter()
+        .any(|st| !st.done && matches!(explain(s, st.key).1, Action::Prompt(_)));
     let held = v.refresh && waits_for_input(s, v);
     let refresh = v.refresh && !held;
     layout(
@@ -281,7 +286,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
         html! {
             @if refresh { meta http-equiv="refresh" content="5"; }
             div.heading { div {
-                h1 { "Setup progress" }
+                h1 { (icon("route")) "Setup progress" }
                 p.muted { "What your coding agent does for " (s.name) " and what waits for you. Each step ticks itself when OpenLens sees it done." }
             } }
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
@@ -289,7 +294,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
             section.card.wide.setup aria-label="Setup progress" {
                 div.setup-head {
                     div.section-head {
-                        h2 { (if s.complete() { "Set up" } else { "Required steps" }) }
+                        h2 { (icon("task")) (if s.complete() { "Set up" } else { "Required steps" }) }
                         span.muted.num { (s.done) " of " (s.total) " done" }
                     }
                     (progress_bar(s.done, s.total, &format!("{} of {} required steps done", s.done, s.total)))
@@ -319,12 +324,14 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
             }
             @if !v.hosts.is_empty() { (hosts_card(p.id, v)) }
             section.card.wide.setup aria-labelledby="optional-h" {
-                div.section-head { h2 #optional-h { "Optional" } }
+                div.section-head { h2 #optional-h { (icon("layers")) "Optional" } }
                 div.steps {
                     @for (i, st) in opt.iter().enumerate() { (step(s, req.len() + i + 1, st, v, false)) }
                 }
             }
             div.actions { a.btn href={ "/p/" (url_enc(p.id)) "/settings" } { "Project settings" } }
+            // The Copy buttons of the prompts (D-135), once.
+            @if prompts { (crate::copy_button::script()) }
         },
     )
 }

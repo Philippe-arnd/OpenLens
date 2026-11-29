@@ -239,7 +239,7 @@ pub(crate) fn progress_bar(done: usize, total: usize, label: &str) -> Markup {
 /// it stands when known, and either "Done" or its action.
 pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
     html! {
-        div class={ "step " (if st.done { "done" } else { "todo" }) } {
+        div class={ "step " (if st.done { "done" } else { "todo" }) (if next && !st.done { " next" } else { "" }) } {
             span.state {
                 @if st.done { (icon("task")) span.sr-only { "Done:" } } @else { (n) }
             }
@@ -688,10 +688,15 @@ pub(crate) mod tests {
                     assert!(block.contains(r#"class="step done""#), "{block}");
                     assert!(!block.contains(&link), "{block}");
                 } else {
-                    assert!(block.contains(r#"class="step todo""#), "{block}");
+                    // The next step also carries `next` (#841).
+                    assert!(block.contains(r#"class="step todo"#), "{block}");
                     assert!(block.contains(&link), "{block}");
                 }
             }
+            assert_eq!(
+                html.matches("step todo next").count(),
+                usize::from(done < 3)
+            );
             // One primary action at most: the next required step.
             let primary = html.matches("btn primary").count();
             assert_eq!(primary, usize::from(done < 3), "{done} done");
