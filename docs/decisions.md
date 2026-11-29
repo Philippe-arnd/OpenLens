@@ -1148,3 +1148,11 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** connecting a coding agent on a laptop meant installing a Linux-only binary or compiling it with a Rust toolchain. A URL and a token are all an MCP client needs.
 
 **Consequences:** no new setting. A reverse proxy must pass `/mcp` with its `Authorization` header and bodies up to 4 MB. *Get started → Connect your coding agent* shows the one-line `claude mcp add --transport http` setup; the stdio CLI stays documented for CI.
+
+## D-124 (2026-11-29, agent for #672) Share links expire after 30 days by default; "never" is an explicit choice
+
+**Decision:** a share link created without an expiry expires **30 days** after it is made. *Never* stays available, but only as an explicit choice: `days=0` in Project settings → Share links, listed as *never*. The limit stays 1 to 366 days. Share links are made only from that form; no CLI, MCP or API path creates one, so there is no other default to align.
+
+**Why:** a public board link outlives the reason it was shared. A month covers a review or a sprint, and the form says how to keep a link for longer.
+
+**Consequences:** no change in behaviour: the form and the server have defaulted to 30 days since #229. This entry records the default, and `share_links_expire_after_30_days_unless_never_is_chosen` pins it.

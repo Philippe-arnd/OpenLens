@@ -105,6 +105,25 @@ async fn a_forgotten_person_is_gone_everywhere_and_stays_gone() {
     assert!(api.contains("user.invite"));
 }
 
+/// A share link expires after 30 days unless the form asks otherwise;
+/// `days=0` is an explicit "never", listed as such (#672, D-124).
+#[tokio::test]
+async fn share_links_expire_after_30_days_unless_never_is_chosen() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    for form in ["scope=board", "scope=digest&days=0"] {
+        let (s, _) = post_form_body(&h, "/p/default/settings/share", &owner, form).await;
+        assert_eq!(s, StatusCode::OK, "{form}");
+    }
+    let links = h.state.meta.share_links("default").unwrap();
+    let by = |scope: &str| links.iter().find(|l| l.scope == scope).unwrap();
+    let left = by("board").expires_at.unwrap() - chrono::Utc::now().timestamp();
+    assert!((29 * 86400..=30 * 86400).contains(&left), "{left}");
+    assert_eq!(by("digest").expires_at, None, "days=0 is never");
+    let page = body_text(get(&h, "/p/default/settings/sharing", Some(&owner), false).await).await;
+    assert!(page.contains(">never<"), "the list says never");
+}
+
 #[tokio::test]
 async fn share_links_open_without_login_and_stop_when_revoked() {
     let h = harness();
