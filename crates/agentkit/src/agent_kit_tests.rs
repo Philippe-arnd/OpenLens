@@ -310,8 +310,18 @@ fn mcp_init_returns_the_deploy_hook_like_the_cli() {
     let url = "https://lens.example.com/hooks/deploy/dh_abc";
     let fake = Fake::new(
         vec![
-            ("POST", "/api/projects/app/deploy-hook", 200, json!({ "url": url })),
-            ("POST", "/api/projects", 201, json!({ "id": "app", "key": "k" })),
+            (
+                "POST",
+                "/api/projects/app/deploy-hook",
+                200,
+                json!({ "url": url }),
+            ),
+            (
+                "POST",
+                "/api/projects",
+                201,
+                json!({ "id": "app", "key": "k" }),
+            ),
         ],
         |_| Vec::new(),
     );
@@ -319,7 +329,12 @@ fn mcp_init_returns_the_deploy_hook_like_the_cli() {
     let v = tools.call("init", &json!({ "name": "App" })).unwrap();
     assert_eq!(v["key"], "k", "the created project is still returned");
     assert_eq!(v["keep_it_running"][0]["url"], url);
-    assert!(tools.client.sent("POST", "/api/projects/app/deploy-hook").is_some());
+    assert!(
+        tools
+            .client
+            .sent("POST", "/api/projects/app/deploy-hook")
+            .is_some()
+    );
 }
 
 #[test]
