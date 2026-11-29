@@ -4,6 +4,7 @@
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
+use openlens_engine::commands::{Command, tokens};
 use serde::Deserialize;
 
 use crate::AppState;
@@ -90,7 +91,14 @@ async fn render(
         Ok::<_, openlens_meta::MetaError>((rows, ids))
     })
     .await;
-    let Ok(Ok((rows, ids))) = res else {
+    // Every handler here took [`crate::access::Admin`]: list every token
+    // (#807), to show each member's count and latest use.
+    let caller = openlens_engine::commands::Caller {
+        admin: true,
+        ..Default::default()
+    };
+    let listed = tokens::List::run(state, &caller, tokens::ListInput::default()).await;
+    let (Ok(Ok((rows, ids))), Ok(listed)) = (res, listed) else {
         return html_page(
             StatusCode::INTERNAL_SERVER_ERROR,
             openlens_ui::message("Oops", "The metadata store is unavailable."),
@@ -98,10 +106,18 @@ async fn render(
     };
     let view: Vec<openlens_ui::UserRow<'_>> = rows
         .iter()
-        .map(|(u, s, e)| openlens_ui::UserRow {
-            user: u,
-            status: s,
-            expires: e.clone(),
+        .map(|(u, s, e)| {
+            let held = listed
+                .tokens
+                .iter()
+                .filter(|t| t.token.owner.as_deref() == Some(u.id.as_str()));
+            openlens_ui::UserRow {
+                user: u,
+                status: s,
+                expires: e.clone(),
+                tokens: held.clone().count(),
+                tokens_used: held.filter_map(|t| t.token.last_used.clone()).max(),
+            }
         })
         .collect();
     html_page(

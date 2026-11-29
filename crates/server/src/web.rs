@@ -17,6 +17,7 @@ mod board_view;
 mod goto;
 mod heatmap;
 mod login;
+mod my_tokens;
 mod replays;
 mod second_factor;
 pub(crate) use appearance::{current_admin, current_portfolio, display_layer};
@@ -55,6 +56,8 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::users::me_page).post(crate::users::me_save),
         )
         .route("/me/sign-in", get(crate::users::sign_in_page))
+        .route("/me/tokens", get(my_tokens::page))
+        .route("/me/tokens/{id}/revoke", post(my_tokens::revoke))
         .route(
             "/me/appearance",
             get(appearance::appearance_page).post(appearance::appearance_save),

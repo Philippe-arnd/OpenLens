@@ -477,6 +477,7 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         ("/me", "My profile"),
         ("/me/sign-in", "My profile"),
         ("/me/appearance", "My profile"),
+        ("/me/tokens", "My profile"),
     ] {
         let html = body_text(get(&h, page, Some(&owner), false).await).await;
         // The only project's menu (#403), the scope's tabs and the trail.
