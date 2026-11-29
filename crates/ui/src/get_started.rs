@@ -131,6 +131,9 @@ pub struct AgentSetup<'a> {
     pub new: bool,
     /// Why the token could not be made.
     pub error: Option<&'a str>,
+    /// The *Setup progress* page of the project nearest to wired
+    /// (`/p/{id}/setup`), once a project exists.
+    pub watch: Option<&'a str>,
 }
 
 impl AgentSetup<'_> {
@@ -142,8 +145,9 @@ impl AgentSetup<'_> {
     }
 }
 
-/// Where the human follows the setup once the agent is connected: the
-/// Get started card (a per-project progress screen is #805).
+/// Where the human follows the setup once the agent is connected and
+/// before it created a project: the Get started card. Once a project
+/// exists, its *Setup progress* page (#805).
 pub const SETUP_PROGRESS: &str = "/setup";
 
 /// The MCP command for Claude Code, with this server and `token`: MCP
@@ -232,7 +236,7 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
                     p { span.status.good { "Connected" } " " (v.state.unwrap_or_default()) }
                     p { "Your agent now creates the project and wires the app. Each step ticks itself on Get started as OpenLens sees it, and the agent asks you when it needs you." }
                     div.actions {
-                        a.btn.primary href=(SETUP_PROGRESS) { "See the setup progress" }
+                        a.btn.primary href=(v.watch.unwrap_or(SETUP_PROGRESS)) { "See the setup progress" }
                         a.btn href="/setup/agent?new=1" { "Connect another agent" }
                     }
                 }
@@ -375,5 +379,12 @@ mod tests {
         assert!(page.contains(&format!("href=\"{SETUP_PROGRESS}\"")));
         assert!(!page.contains("action=\"/setup/agent\""));
         assert!(!page.contains("Connect your coding agent"));
+        // Once the agent made a project, the link follows that project.
+        let with_project = AgentSetup {
+            watch: Some("/p/shop/setup"),
+            ..connected
+        };
+        let page = setup_agent(&with_project).into_string();
+        assert!(page.contains("href=\"/p/shop/setup\""));
     }
 }

@@ -507,19 +507,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/alert-channels",
         "read",
-        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label, `format` (and `detected`), `chat_id`, `headers` (names only), `key_set` and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt).",
+        "The instance's alert channels (#800) and every project's own: `channels` with id, project (none for the instance's), kind (`webhook` or `ntfy`), target (masked: host and end of the path, never the whole secret), label, `format` (and `detected`), `chat_id`, `headers` (names only), `key_set`, `routing` (see the add), `failed_in_a_row` (messages not delivered in a row; 5 or more flags the channel on the setup card and the board) and `log` (the last 20 attempts: at, project, rule, attempt, status, error, excerpt).",
     ),
     (
         "POST",
         "/api/alert-channels",
         "admin",
-        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key). At most 10. Answers the channel, masked: header values and the key are never shown again.",
+        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key), `routing` (which alerts it takes, every field optional: `rules` among `down`, `cert`, `traffic`, `failing`, `regressions`, `budget`, `jobs`, `status`, empty for every rule; `environments`, empty for production and every monitored one; `projects`, ids, instance channels only, empty for every project; `min_severity` `info` (default), `warning` or `critical`; `resolutions` (default true); `quiet_hours`, false to get non-urgent alerts during quiet hours at once (default true)). At most 10. Answers the channel, masked: header values and the key are never shown again.",
     ),
     (
         "PATCH",
         "/api/alert-channels/{id}",
         "admin",
-        "Change any alert channel's `label`, `target` (and `kind`), `format` (`\"\"`: detected), `chat_id`, `headers` (they replace the stored ones; `[]` removes them) or `key` (`\"\"` removes it); absent fields keep their value.",
+        "Change any alert channel's `label`, `target` (and `kind`), `format` (`\"\"`: detected), `chat_id`, `headers` (they replace the stored ones; `[]` removes them), `key` (`\"\"` removes it) or `routing` (replaces the stored one; its absent fields take their default); absent fields keep their value.",
     ),
     (
         "DELETE",
@@ -537,13 +537,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/alert-channels",
         "read",
-        "A project's alert channels: its own, then the instance's with `inherited` and `active` (false when the project replaced them); `inherit` says whether it uses the instance's.",
+        "A project's alert channels: its own, then the instance's with `inherited` and `active` (false when the project replaced them, or the channel's routing serves other projects); `inherit` says whether it uses the instance's.",
     ),
     (
         "POST",
         "/api/projects/{project}/alert-channels",
         "write",
-        "Add a channel of the project's own: `target`, `kind` (detected when absent), `label`, `format`, `chat_id`, `headers`, `key` (as for the instance's). At most 10.",
+        "Add a channel of the project's own: `target`, `kind` (detected when absent), `label`, `format`, `chat_id`, `headers`, `key`, `routing` (as for the instance's, without `projects`). At most 10.",
     ),
     (
         "PUT",
@@ -555,7 +555,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}/alert-channels/{id}",
         "write",
-        "Change one of the project's channels: `label`, `target` (and `kind`), `format`, `chat_id`, `headers`, `key` (as for the instance's).",
+        "Change one of the project's channels: `label`, `target` (and `kind`), `format`, `chat_id`, `headers`, `key`, `routing` (as for the instance's).",
     ),
     (
         "DELETE",
@@ -652,6 +652,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/setup",
         "read",
         "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_score`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/setup/activity",
+        "read",
+        "`setup.activity` (#805): what the coding agent did on the project, oldest first (`entries`: `at`, `when`, `kind` `agent` for a write of an API token worded by the server, `fact` for a first-time fact, `note` for the agent's own status line, and `text`), the `now` line (`state`: `working`, `waiting`, `quiet`, `idle` or `done`; the last `note` under 15 minutes old; `for_you`, what waits for the person; `agent_step`, the first agent step left), `active` and `refresh`.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/setup/note",
+        "write",
+        "`setup.note` (#805): the agent's status line on *Setup progress*, JSON `text`, plain text of 1 to 200 characters (one line; longer is refused). The last 20 per project are kept, for 7 days. Returns the line as kept and `watch_url`.",
     ),
     (
         "GET",

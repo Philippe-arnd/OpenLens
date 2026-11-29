@@ -94,6 +94,8 @@ pub mod release_reads;
 pub mod release_writes;
 /// Automatic release names per build fingerprint (#495).
 pub mod releases;
+/// The coding agent's status lines on *Setup progress* (#805, D-131).
+pub mod setup_notes;
 /// The public status page's settings (#561, D-079).
 pub mod status_page;
 mod totp;
@@ -722,6 +724,7 @@ impl Meta {
         conn.execute_batch(release_features::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
+        conn.execute_batch(setup_notes::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         let readers = (0..READERS)
             .map(|_| {
@@ -767,6 +770,7 @@ impl Meta {
         conn.execute_batch(release_features::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
+        conn.execute_batch(setup_notes::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),

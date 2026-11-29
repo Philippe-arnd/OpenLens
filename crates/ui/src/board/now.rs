@@ -182,6 +182,19 @@ fn incidents(pid: &str, s: &openlens_engine::commands::alerts::Status) -> Cell {
             kinds.push(k);
         }
     }
+    // An alert channel that failed its last messages (#800): alerts may
+    // reach no one, so the cell says it and leads to the Alerts tab.
+    // Never on a shared board: labels and hosts are the team's.
+    let failing: &[String] = if shared() { &[] } else { &s.failing_channels };
+    if n == 0 && !failing.is_empty() {
+        return Cell {
+            tone: "warn",
+            key: "Incidents".into(),
+            word: "Alerts failing".to_owned(),
+            detail: format!("No open incident; not delivered to {}", failing.join(", ")),
+            href: format!("/p/{pid}/settings/alerts#channels"),
+        };
+    }
     let (tone, word, detail) = if n == 0 {
         ("good", "None".to_owned(), "No open incident".to_owned())
     } else {
@@ -194,6 +207,9 @@ fn incidents(pid: &str, s: &openlens_engine::commands::alerts::Status) -> Cell {
             .join(" · ");
         if let Some(c) = detail.get_mut(..1) {
             c.make_ascii_uppercase();
+        }
+        if !failing.is_empty() {
+            detail.push_str(" · alert channel failing");
         }
         (
             if outage { "bad" } else { "warn" },

@@ -98,6 +98,18 @@ const CHANNEL_SECRETS: &[&str] = &["headers", "key"];
 /// The tools of this module.
 pub(crate) fn specs() -> Vec<ToolSpec> {
     let proj = || crate::mcp_schema::with(json!({}));
+    // A channel's routing (#800 PR 3): every field optional, each with the
+    // default that takes everything, as before routing.
+    let routing = || {
+        json!({"description":"Which alerts the channel takes; fields left out take their default (in update_channel, the routing given replaces the stored one)","type":"object","properties":{
+            "rules":{"description":"Rule groups it takes; empty: every rule","type":"array","items":{"type":"string","enum":["down","cert","traffic","failing","regressions","budget","jobs","status"]}},
+            "environments":{"description":"Environments it takes (production, or a monitored one at its notify level); empty: production and every monitored one","type":"array","items":{"type":"string"}},
+            "projects":{"description":"Instance channels only: the project ids it serves; empty: every project that inherits the instance's channels","type":"array","items":{"type":"string"}},
+            "min_severity":{"description":"The lowest severity it takes: info (everything, the default), warning (skips regressions, slower jobs, maintenance and announcements), critical (down and an expired certificate)","type":"string","enum":["info","warning","critical"]},
+            "resolutions":{"description":"Also the message saying an incident ended (default true)","type":"boolean"},
+            "quiet_hours":{"description":"Quiet hours hold its non-urgent alerts as they hold email (default true); false: they reach it at once. Down is never held","type":"boolean"}
+        }})
+    };
     let with = crate::mcp_schema::with;
     let filters =
         || json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}});
@@ -142,8 +154,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "onboarding",
             effect: Effect::ReadOnly,
-            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's one checklist, #799: `steps` in order, each with `by` (`agent` or `human`), `required`, `done`, a `detail` and, for an agent step not done, `how`: the tool and the step of `guide`; `done`/`total` count the required ones), `watch_url` (the page where your user follows the setup: send them there once you start), `agent_active`, `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: propose it and wait for the user's answer, never turn it on alone; the others you may do while wiring. `profile: ops` means its tool is in `openlens-cli mcp --profile ops`.",
-            input_schema: json!({"type":"object","properties":{}}),
+            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's one checklist, #799: `steps` in order, each with `by` (`agent` or `human`), `required`, `done`, a `detail` and, for an agent step not done, `how`: the tool and the step of `guide`; `done`/`total` count the required ones), `watch_url` (the page where your user follows the setup: send them there once you start), `agent_active`, `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: propose it and wait for the user's answer, never turn it on alone; the others you may do while wiring. `profile: ops` means its tool is in `openlens-cli mcp --profile ops`. With `project` (#805): that project's `map_score`, and `activity`, what your user sees on the watch page: the dated timeline of what you did (your writes, worded by the server, the first-time facts and your status lines) and the `now` line (`working`, `waiting` with `for_you`, what waits for your user, `quiet`, `idle` or `done`).",
+            input_schema: json!({"type":"object","properties":with(json!({}))}),
+        },
+        ToolSpec {
+            name: "onboarding_note",
+            effect: Effect::Additive,
+            description: "Tell your user what you are doing, in one line of plain text (at most 200 characters), shown on the project's Setup progress page (`watch_url`) as your words: post one at each step of the wiring (\"adding identify() to src/auth.ts\"). It shows under Now while under 15 minutes old. The last 20 per project are kept, for 7 days. No personal data, no secret.",
+            input_schema: json!({"type":"object","properties":with(json!({"text":{"description":"What you are doing, one line, at most 200 characters","type":"string","maxLength":200}})),"required":["project","text"]}),
         },
         ToolSpec {
             name: "portfolio",
@@ -250,7 +268,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "alert_set",
             effect: Effect::Destructive,
-            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in the project's zone, or null), health_path, email. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Each channel sends in its format (Slack, Discord, Teams, Google Chat, Mattermost, Telegram, ntfy, generic signed JSON, PagerDuty, Opsgenie), detected from its address. Targets, keys and header values are stored and never shown again, only masked; an agent never sets a key or headers. With test true, then sends a test message on every channel and says which failed.",
+            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in the project's zone, or null), health_path, email. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Each channel sends in its format (Slack, Discord, Teams, Google Chat, Mattermost, Telegram, ntfy, generic signed JSON, PagerDuty, Opsgenie), detected from its address. Targets, keys and header values are stored and never shown again, only masked; an agent never sets a key or headers. Each channel may be routed (routing in add_channel or update_channel): rules, environments, projects (instance channels), min_severity, resolutions, quiet_hours; by default it takes every alert, as before. A channel that failed its last 5 messages is flagged on the setup card and the board. With test true, then sends a test message on every channel and says which failed.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "down":{"description":"Alert when the app's address stops answering (checked every minute)","type":"boolean"},
                 "down_wait":{"description":"Minutes the app stays down before the alert goes out","type":"integer","minimum":0},
@@ -264,8 +282,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "health_path":{"description":"The path the uptime probe requests, such as /health","type":"string"},
                 "email":{"description":"Send alerts by email","type":"boolean"},
                 "instance":{"description":"Change the instance's alert channels instead of the project's (default: false)","type":"boolean","default":false},
-                "add_channel":{"description":"Add an alert channel: target (an https:// webhook URL, an ntfy topic or topic URL), kind (webhook or ntfy, detected when absent), label, format (detected from the address when absent), chat_id (Telegram). Keys and headers are secrets a person sets in the dashboard: formats that need one (Telegram, PagerDuty, Opsgenie) are added by a person","type":"object","properties":{"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"label":{"type":"string"},"format":{"type":"string","enum":["slack","discord","teams","google_chat","mattermost","telegram","ntfy","generic","pagerduty","opsgenie"],"description":"The format; detected from the target when absent (in update_channel, \"\" goes back to detection)"},"chat_id":{"type":"string","description":"Telegram chat id"}},"required":["target"]},
-                "update_channel":{"description":"Change an alert channel: id (from `alerts`), label, target (and kind), format, chat_id. Its key and headers stay as a person set them","type":"object","properties":{"id":{"type":"integer"},"label":{"type":"string"},"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"format":{"type":"string","enum":["slack","discord","teams","google_chat","mattermost","telegram","ntfy","generic","pagerduty","opsgenie"],"description":"The format; detected from the target when absent (in update_channel, \"\" goes back to detection)"},"chat_id":{"type":"string","description":"Telegram chat id"}},"required":["id"]},
+                "add_channel":{"description":"Add an alert channel: target (an https:// webhook URL, an ntfy topic or topic URL), kind (webhook or ntfy, detected when absent), label, format (detected from the address when absent), chat_id (Telegram). Keys and headers are secrets a person sets in the dashboard: formats that need one (Telegram, PagerDuty, Opsgenie) are added by a person","type":"object","properties":{"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"label":{"type":"string"},"format":{"type":"string","enum":["slack","discord","teams","google_chat","mattermost","telegram","ntfy","generic","pagerduty","opsgenie"],"description":"The format; detected from the target when absent (in update_channel, \"\" goes back to detection)"},"chat_id":{"type":"string","description":"Telegram chat id"},"routing":routing()},"required":["target"]},
+                "update_channel":{"description":"Change an alert channel: id (from `alerts`), label, target (and kind), format, chat_id. Its key and headers stay as a person set them","type":"object","properties":{"id":{"type":"integer"},"label":{"type":"string"},"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"format":{"type":"string","enum":["slack","discord","teams","google_chat","mattermost","telegram","ntfy","generic","pagerduty","opsgenie"],"description":"The format; detected from the target when absent (in update_channel, \"\" goes back to detection)"},"chat_id":{"type":"string","description":"Telegram chat id"},"routing":routing()},"required":["id"]},
                 "remove_channel":{"description":"The id of an alert channel to remove, with its log","type":"integer"},
                 "test_channel":{"description":"The id of an alert channel to send one test message to","type":"integer"},
                 "inherit":{"description":"The project's alerts also go to the instance's channels (true, the default) or only to its own (false)","type":"boolean"},
@@ -573,6 +591,20 @@ fn routes(c: &dyn Api, args: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
+/// `onboarding`: `setup.status`; with `project`, its map score and its
+/// `setup.activity` (#805).
+fn onboarding(c: &dyn Api, args: &Value) -> Result<Value, String> {
+    let Some(p) = s(args, "project") else {
+        return get(c, "/api/setup");
+    };
+    let mut out = get(c, &format!("/api/setup?project={}", enc(&p)))?;
+    let activity = get(c, &at(args, "/setup/activity"))?;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("activity".into(), activity);
+    }
+    Ok(out)
+}
+
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
 pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
@@ -585,7 +617,11 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "runtime" => get(c, &query(args, "/runtime", &["env"])),
         "capacity" => get(c, "/api/capacity"),
         "portfolio" => get(c, "/api/portfolio"),
-        "onboarding" => get(c, "/api/setup"),
+        "onboarding" => onboarding(c, args),
+        "onboarding_note" => required(args, "text").and_then(|text| {
+            let body = json!({ "text": text });
+            send(c, "POST", &at(args, "/setup/note"), Some(body))
+        }),
         "delete_goal" => required(args, "goal").and_then(|g| {
             let path = at(args, &format!("/goals/{}", enc(&g)));
             send(c, "DELETE", &path, None)

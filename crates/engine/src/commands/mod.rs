@@ -220,6 +220,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<accounts::List>(),
     // Get started, the instance's first setup (#777).
     spec::<setup::Get>(),
+    // What the agent did on a project, and its status lines (#805).
+    spec::<setup::GetActivity>(),
+    spec::<setup::Note>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),
@@ -309,16 +312,13 @@ pub trait Host: Sync {
     /// The alert level of one of the project's environments (`notify` or
     /// `log`, #410), from the rules the host keeps.
     fn alert_level(&self, project: &str, env: &str) -> String;
-    /// Send one alert message on every channel that serves the project
-    /// (email, and its own and inherited alert channels, #800), now: what
-    /// was tried and how it went.
+    /// Send one alert message on every channel that serves its project
+    /// and whose routing takes it (#800), and by email unless it is a
+    /// message raised during quiet hours (`msg.pass`): what was tried and
+    /// how it went.
     fn send_alert(
         &self,
-        project: &str,
-        title: &str,
-        body: &str,
-        rule: &str,
-        resolved: bool,
+        msg: &alert_channels::Message,
     ) -> impl Future<Output = Vec<alerts::Delivery>> + Send;
     /// Send one message on one alert channel, once (#800): what the
     /// target answered. The format is the channel kind's (the JSON body

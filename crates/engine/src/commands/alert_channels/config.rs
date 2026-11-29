@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::routing::Routing;
 use super::{NTFY, WEBHOOK};
 
 /// Slack incoming webhook: a header and a section block.
@@ -90,6 +91,9 @@ pub struct Config {
     /// The format's credential (see the module).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Which messages the channel takes (#800 PR 3); not a secret.
+    #[serde(default, skip_serializing_if = "Routing::is_default")]
+    pub routing: Routing,
 }
 
 impl Config {
@@ -121,6 +125,8 @@ pub struct Shown {
     pub headers: Vec<String>,
     /// A key is stored (never shown).
     pub key_set: bool,
+    /// Which messages it takes.
+    pub routing: Routing,
 }
 
 /// What is shown of a channel's config.
@@ -132,6 +138,7 @@ pub fn shown(kind: &str, target: &str, cfg: &Config) -> Shown {
         chat_id: cfg.chat_id.clone(),
         headers: cfg.headers.iter().map(|h| h.name.clone()).collect(),
         key_set: cfg.key.is_some(),
+        routing: cfg.routing.clone(),
     }
 }
 
@@ -309,6 +316,8 @@ pub struct Change {
     pub headers: Option<Vec<Header>>,
     /// A new key; `""` removes it.
     pub key: Option<String>,
+    /// A new routing, replacing the stored one; absent keeps it.
+    pub routing: Option<Routing>,
 }
 
 /// The stored config with a change applied. When the format changes, a
@@ -327,6 +336,7 @@ pub fn merge(kind: &str, target: &str, old: &Config, ch: Change) -> Config {
         chat_id: opt(ch.chat_id, &old.chat_id),
         headers: ch.headers.unwrap_or_else(|| old.headers.clone()),
         key: opt(ch.key, &old.key),
+        routing: ch.routing.unwrap_or_else(|| old.routing.clone()),
     };
     let format = format_of(kind, target, &cfg).to_owned();
     if !key_given && !takes_key(&format) {

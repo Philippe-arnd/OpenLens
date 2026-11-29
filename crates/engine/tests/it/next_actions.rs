@@ -79,11 +79,7 @@ impl Host for Shop {
     }
     async fn send_alert(
         &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: bool,
+        _: &openlens_engine::commands::alert_channels::Message,
     ) -> Vec<alerts::Delivery> {
         Vec::new()
     }

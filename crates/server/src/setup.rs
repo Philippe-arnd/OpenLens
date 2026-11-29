@@ -3,14 +3,16 @@
 //! projects and the Focus board, and `/setup/agent`, which makes the
 //! coding agent's `write` token (#776) and shows the one block to paste
 //! into the agent (#799). Admins of every project only: the steps are the
-//! instance's.
+//! instance's. For agents, the REST routes of `setup.activity` and
+//! `setup.note` (#805).
 
 use axum::Router;
-use axum::extract::{Form, Query, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use openlens_engine::commands::setup::{Get, Status, StatusInput};
+use axum::routing::{get, post};
+use openlens_engine::commands::setup::activity::{ActivityInput, NoteInput};
+use openlens_engine::commands::setup::{Get, GetActivity, Note, Status, StatusInput};
 use openlens_engine::commands::{Caller, Command};
 use serde::Deserialize;
 
@@ -23,6 +25,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/setup", get(page))
         .route("/setup/agent", get(agent_page).post(agent_create))
         .route("/api/setup", get(api))
+        .route("/api/projects/{project}/setup/activity", get(api_activity))
+        .route("/api/projects/{project}/setup/note", post(api_note))
 }
 
 /// Only an admin of every project sees *Get started*.
@@ -74,6 +78,74 @@ async fn api(
     }
 }
 
+fn failed(e: openlens_engine::commands::Error) -> Response {
+    use openlens_engine::commands::Error;
+    let (status, m) = match e {
+        Error::NotFound => (StatusCode::NOT_FOUND, "unknown project".to_owned()),
+        Error::Invalid(m) => (StatusCode::UNPROCESSABLE_ENTITY, m),
+        Error::Unavailable(m) => (StatusCode::BAD_REQUEST, m),
+        Error::Storage(m) => (StatusCode::INTERNAL_SERVER_ERROR, m),
+    };
+    crate::apierr::json(status, m)
+}
+
+/// `GET /api/projects/{id}/setup/activity` (#805): `setup.activity`, what
+/// the agent did on the project and where its setup stands now.
+async fn api_activity(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(r) = crate::api::guard(&state, &headers) {
+        return r;
+    }
+    let p = match crate::api::known_project(&state, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    let input = ActivityInput { project: p.id };
+    match GetActivity::run(&state, &caller, input).await {
+        Ok(a) => axum::Json(a).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct NoteBody {
+    #[serde(default)]
+    text: String,
+}
+
+/// `POST /api/projects/{id}/setup/note` (#805): `setup.note`, the agent's
+/// status line on *Setup progress*.
+async fn api_note(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    axum::Json(b): axum::Json<NoteBody>,
+) -> Response {
+    if let Some(r) = crate::api::guard(&state, &headers) {
+        return r;
+    }
+    let p = match crate::api::known_project(&state, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    let input = NoteInput {
+        project: p.id,
+        text: b.text,
+    };
+    match Note::run(&state, &caller, input).await {
+        Ok(mut n) => {
+            n.watch_url = format!("{}{}", crate::public_url(&headers), n.watch_url);
+            axum::Json(n).into_response()
+        }
+        Err(e) => failed(e),
+    }
+}
+
 fn unavailable() -> Response {
     html_page(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -119,6 +191,7 @@ pub(crate) async fn render(state: &AppState, headers: &HeaderMap, v: &AgentView<
         waiting: agent.is_some_and(|a| !a.done && a.detail.is_some()),
         new: v.new,
         error: v.error,
+        watch: s.watch_url.as_deref(),
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::setup_agent(&view));
     // The page can carry a fresh token: never cache it.

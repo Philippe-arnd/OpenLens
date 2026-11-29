@@ -39,6 +39,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("portfolio.get", "portfolio"),
     // Get started, for agents (#779).
     ("setup.status", "onboarding"),
+    // What the agent did on a project, and its status lines (#805).
+    ("setup.activity", "onboarding"),
+    ("setup.note", "onboarding_note"),
     ("tickets.list", "tickets"),
     ("tickets.draft", "create_ticket"),
     ("tickets.file", "create_ticket"),

@@ -70,16 +70,12 @@ impl Host for TestHost {
     }
     async fn send_alert(
         &self,
-        _: &str,
-        title: &str,
-        body: &str,
-        _: &str,
-        _: bool,
+        msg: &openlens_engine::commands::alert_channels::Message,
     ) -> Vec<alerts::Delivery> {
         self.sent
             .lock()
             .unwrap()
-            .push((title.to_owned(), body.to_owned()));
+            .push((msg.title.clone(), msg.body.clone()));
         Vec::new()
     }
     fn github(&self, _: &str) -> Option<tickets::GitHub> {
