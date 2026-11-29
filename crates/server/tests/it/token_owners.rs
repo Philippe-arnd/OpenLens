@@ -10,6 +10,7 @@ const FLAG: &str = r#"{"key":"beta","enabled":false,"rollout":0}"#;
 async fn a_token_follows_its_owner() {
     let h = harness();
     let meta = &h.state.meta;
+    meta.create_project("Shop", None).unwrap();
     let ann = meta
         .upsert_user(
             "ann@example.org",
