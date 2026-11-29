@@ -744,6 +744,19 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
         &body_text(get(&h, "/api/projects/default/churn", None, true).await).await,
     )
     .unwrap();
+    if api["cancelled"] != 1 {
+        let q = &h.state.query;
+        let raw = q.sql("default", "SELECT distinct_id, event, environment, CAST(timestamp AS VARCHAR) AS t, CAST(date AS VARCHAR) AS d FROM raw_events ORDER BY timestamp").await.map(|r| r.rows);
+        let ev = q.sql("default", "SELECT distinct_id, event, environment, CAST(timestamp AS VARCHAR) AS t FROM events ORDER BY timestamp").await.map(|r| r.rows);
+        let persons = q
+            .sql("default", "SELECT * FROM persons")
+            .await
+            .map(|r| r.rows);
+        panic!(
+            "DIAG761 now={} api={api}\nRAW={raw:?}\nEVENTS={ev:?}\nPERSONS={persons:?}",
+            chrono::Utc::now()
+        );
+    }
     assert_eq!(api["cancelled"], 1, "{api}");
     assert_eq!(api["at_risk"][0]["distinct_id"], "=evil,\"x\"", "{api}");
     let owner = login_cookie(&h).await;
