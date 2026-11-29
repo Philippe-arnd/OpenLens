@@ -20,6 +20,7 @@ mod alert_channels;
 mod allowlist;
 mod announcements;
 mod auth;
+mod board_cache;
 mod board_jobs;
 mod check_ins;
 mod environments;

@@ -176,12 +176,13 @@ pub(crate) async fn load(state: &AppState, id: &str) -> Option<openlens_meta::Us
 
 #[derive(Deserialize, Default)]
 pub(crate) struct EditQuery {
-    /// `?confirm=delete` opens the removal's dialog (#681).
+    /// `?confirm=delete` opens the removal's dialog, `?confirm=revoke` the
+    /// invitation's (#681).
     #[serde(default)]
     confirm: Option<String>,
 }
 
-/// `GET /users/{id}[?confirm=delete]`.
+/// `GET /users/{id}[?confirm=delete|revoke]`.
 pub(crate) async fn edit_page(
     _: crate::access::Admin,
     State(state): State<AppState>,
@@ -326,6 +327,10 @@ pub(crate) async fn action(
         "revoke" | "disable" | "enable" | "delete" => {
             if action == "delete" && f.confirm.trim().to_lowercase() != u.email {
                 return oops("Type the user's email exactly to remove them.");
+            }
+            // Revoking the invitation is confirmed in its dialog (#681).
+            if action == "revoke" && !openlens_ui::Confirm::Revoke.typed(&f.confirm) {
+                return oops("Type revoke in the confirmation to revoke the invitation.");
             }
             let act = action.clone();
             let res = tokio::task::spawn_blocking(move || match act.as_str() {

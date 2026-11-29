@@ -576,7 +576,7 @@ pub fn user_edit(
                         form.inline method="post" action={ (base) "/reset-password" } { button.ghost type="submit" { "Reset the password" } }
                     }
                     @if status == "invited" {
-                        form.inline method="post" action={ (base) "/revoke" } { button.ghost type="submit" { "Revoke the invitation" } }
+                        a.btn.ghost href=(confirm_href(&base, Confirm::Revoke)) { "Revoke the invitation…" }
                     }
                     @if u.disabled {
                         form.inline method="post" action={ (base) "/enable" } { button type="submit" { "Enable sign-in" } }
@@ -592,6 +592,11 @@ pub fn user_edit(
             @if confirm == Some(Confirm::Delete) {
                 (confirm_dialog(&format!("Remove {} from the team?", u.email), html! { (GONE) },
                     typed_form(&format!("{base}/delete"), &u.email, "Remove from the team", &base)))
+            }
+            @if confirm == Some(Confirm::Revoke) && status == "invited" {
+                (crate::detail::word_dialog(&format!("Revoke the invitation of {}?", u.email),
+                    html! { "Their invitation link stops working. Resend the invitation to let them in later." },
+                    &format!("{base}/revoke"), Confirm::Revoke, "Revoke the invitation", &base))
             }
         },
     )

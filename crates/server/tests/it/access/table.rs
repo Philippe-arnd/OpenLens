@@ -299,6 +299,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
         "/p/{project}/settings/alerts/channels/{cid}/delete",
         Write,
     ),
+    ("GET", "/p/{project}/setup", Read),
+    ("POST", "/p/{project}/setup/app-url", Write),
     ("GET", "/p/{project}/uptime", Read),
     ("POST", "/p/{project}/uptime/maintenance", Write),
     ("POST", "/p/{project}/uptime/target", Write),

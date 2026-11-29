@@ -380,13 +380,18 @@ async fn page_availability(
     }
 }
 
-/// `POST /p/{id}/uptime/jobs/{slug}/remove`.
+/// `POST /p/{id}/uptime/jobs/{slug}/remove`, once `remove` is typed in
+/// its dialog (#681).
 async fn page_remove(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, slug)): Path<(String, String)>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Remove, "remove the job") {
+        return no;
+    }
     let input = RemoveInput {
         project: id.clone(),
         slug: slug.clone(),
@@ -414,6 +419,7 @@ pub(crate) async fn section(
     headers: &HeaderMap,
     p: &openlens_meta::Project,
     tz: &str,
+    pending: Option<openlens_ui::Pending>,
 ) -> openlens_ui::CheckInsView {
     let input = ProjectInput {
         project: p.id.clone(),
@@ -446,6 +452,7 @@ pub(crate) async fn section(
         max,
         admin: crate::auth::viewer(state, headers).is_some_and(|v| v.admin),
         base: crate::public_url(headers),
+        pending,
     }
 }
 

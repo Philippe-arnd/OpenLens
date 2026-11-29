@@ -126,13 +126,18 @@ pub(crate) async fn create(
     }
 }
 
-/// `POST /p/{id}/settings/share/{lid}/revoke` (admins).
+/// `POST /p/{id}/settings/share/{lid}/revoke` (admins), once `revoke` is
+/// typed in its dialog (#681).
 pub(crate) async fn revoke(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, lid)): Path<(String, String)>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Revoke, "revoke the link") {
+        return no;
+    }
     // Say so when nothing was revoked: a leaked link must never look
     // revoked while it still serves the board.
     match state.meta.revoke_share_link(&id, &lid) {

@@ -175,9 +175,7 @@ pub(crate) fn timeline_table(pid: &str, marks: &[Mark], me: &str, admin: bool) -
                 td.muted { (m.by.as_deref().unwrap_or("—")) }
                 td { @if let (Some(id), Some(a)) = (m.id, &m.author_id) {
                     @if admin || a == me {
-                        form.inline method="post" action={ "/p/" (pid) "/timeline/" (id) "/delete" } {
-                            button.ghost type="submit" aria-label="Delete this note" { "Delete" }
-                        }
+                        a.btn.ghost href=(crate::detail::confirm_item_href(&format!("/p/{pid}/timeline"), Confirm::Delete, &id.to_string())) aria-label="Delete this note" { "Delete…" }
                     }
                 } }
             }

@@ -76,7 +76,7 @@ pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
 pub use components::*;
 pub use cost::board_confirm;
-pub use detail::Confirm;
+pub use detail::{Confirm, Pending, RowActions};
 pub use entry::{login, login_continue, message, message_html, welcome};
 pub use events::events;
 pub use explore::*;

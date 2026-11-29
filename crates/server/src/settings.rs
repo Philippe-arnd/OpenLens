@@ -53,9 +53,13 @@ pub(crate) struct Notice {
     /// *Environments*: the allow-list a preview counts (#485).
     #[serde(default)]
     allow: Option<String>,
-    /// *Data*: `?confirm=delete` opens the deletion's dialog (#545).
+    /// *Data*: `?confirm=delete` opens the deletion's dialog (#545);
+    /// *Install*: `?confirm=rotate`, the capture key's (#681).
     #[serde(default)]
     confirm: Option<String>,
+    /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681).
+    #[serde(default)]
+    item: Option<String>,
 }
 
 /// The days of a re-labelling form: empty is the default, anything not a
@@ -267,7 +271,10 @@ async fn page_at(
         .await
         .unwrap_or_default();
     let channels = if tab == openlens_ui::SettingsTab::Alerts {
-        crate::alert_channels::project_card(&state, &headers, &p.id, viewer.admin).await
+        // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
+        let pending = openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref());
+        crate::alert_channels::project_card(&state, &headers, &p.id, viewer.admin, pending.as_ref())
+            .await
     } else {
         None
     };
@@ -299,6 +306,7 @@ async fn page_at(
                 allow_preview,
                 status_page,
                 confirm: openlens_ui::Confirm::parse(nq.confirm.as_deref()),
+                pending: openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref()),
                 setup: setup_steps(&state, &p.id),
                 alerts: {
                     openlens_ui::AlertsView {
@@ -429,7 +437,8 @@ pub(crate) struct ConfirmForm {
     confirm: String,
 }
 
-/// `POST /p/{id}/settings/rotate-key`.
+/// `POST /p/{id}/settings/rotate-key`, once `rotate` is typed in its
+/// dialog (#681).
 pub(crate) async fn rotate(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
@@ -437,8 +446,8 @@ pub(crate) async fn rotate(
     Path(id): Path<String>,
     Form(f): Form<ConfirmForm>,
 ) -> Response {
-    if f.confirm != "yes" {
-        return oops("Tick the box: the old key stops working at once.");
+    if !openlens_ui::Confirm::Rotate.typed(&f.confirm) {
+        return oops("Type rotate in the confirmation: the old key stops working at once.");
     }
     let meta = state.meta.clone();
     let pid = id.clone();
@@ -675,13 +684,15 @@ pub(crate) struct UptimeQuery {
 }
 
 /// `GET /p/{id}/uptime` (#256): with the last 90 days and every incident,
-/// page by page (#559).
+/// page by page (#559). `?confirm=remove&item=<slug>`: the dialog that
+/// removes that job (#681).
 pub(crate) async fn uptime(
     _: crate::access::Session,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<UptimeQuery>,
+    Query(c): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
     let Some(p) = load(&state, &id).await else {
         return html_page(
@@ -764,7 +775,7 @@ pub(crate) async fn uptime(
         days: days.days,
         notices: crate::announcements::section(&state, &p, &tz).await,
         availability: crate::slo::section(&state, &headers, &p).await,
-        jobs: crate::check_ins::section(&state, &headers, &p, &tz).await,
+        jobs: crate::check_ins::section(&state, &headers, &p, &tz, c.pending()).await,
     };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,

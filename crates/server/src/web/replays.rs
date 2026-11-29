@@ -111,6 +111,7 @@ pub(super) async fn player_page(
     headers: HeaderMap,
     Path((id, session)): Path<(String, String)>,
     Query(q): Query<ReplayQuery>,
+    Query(c): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
     let Some(p) = project(&state, id).await else {
         return html(
@@ -162,6 +163,7 @@ pub(super) async fn player_page(
         .and_then(Result::ok)
         .unwrap_or_default();
     let me = viewer.as_ref().map(|v| (v.id.as_str(), v.admin));
+    let pending = c.pending();
     player_csp(html(
         StatusCode::OK,
         openlens_ui::player(
@@ -171,7 +173,10 @@ pub(super) async fn player_page(
             at.as_deref(),
             q.t,
             &comments,
-            me,
+            openlens_ui::RowActions {
+                me,
+                pending: pending.as_ref(),
+            },
         ),
     ))
 }
