@@ -19,6 +19,7 @@ use crate::{Board, Filters};
 
 pub mod accounts;
 pub mod actions;
+pub mod alert_channels;
 pub mod alerts;
 pub mod announcements;
 pub mod ask;
@@ -115,6 +116,13 @@ pub const REGISTRY: &[Spec] = &[
     spec::<alerts::GetSettings>(),
     spec::<alerts::SetSettings>(),
     spec::<alerts::Test>(),
+    // Alert channels: N per instance and per project (#800, D-128).
+    spec::<alert_channels::List>(),
+    spec::<alert_channels::Add>(),
+    spec::<alert_channels::Update>(),
+    spec::<alert_channels::Remove>(),
+    spec::<alert_channels::Test>(),
+    spec::<alert_channels::SetInherit>(),
     spec::<releases::List>(),
     spec::<releases::ReleaseReport>(),
     // A release's notes from the git host (#574).
@@ -296,8 +304,9 @@ pub trait Host: Sync {
     /// The alert level of one of the project's environments (`notify` or
     /// `log`, #410), from the rules the host keeps.
     fn alert_level(&self, project: &str, env: &str) -> String;
-    /// Send one alert message on every channel the project set (email,
-    /// webhook, ntfy), now: what was tried and how it went.
+    /// Send one alert message on every channel that serves the project
+    /// (email, and its own and inherited alert channels, #800), now: what
+    /// was tried and how it went.
     fn send_alert(
         &self,
         project: &str,
@@ -306,6 +315,23 @@ pub trait Host: Sync {
         rule: &str,
         resolved: bool,
     ) -> impl Future<Output = Vec<alerts::Delivery>> + Send;
+    /// Send one message on one alert channel, once (#800): what the
+    /// target answered. The format is the channel kind's (the JSON body
+    /// of a webhook, an ntfy message). A host without transports sends
+    /// nothing and says so.
+    fn send_channel(
+        &self,
+        channel: &openlens_meta::AlertChannel,
+        msg: &alert_channels::Message,
+    ) -> impl Future<Output = alert_channels::Attempt> + Send {
+        let _ = (channel, msg);
+        async {
+            alert_channels::Attempt {
+                error: Some("this host sends no alert".into()),
+                ..alert_channels::Attempt::default()
+            }
+        }
+    }
     /// Where the project files its GitHub issues, when a repository and a
     /// token are set.
     fn github(&self, project: &str) -> Option<tickets::GitHub>;

@@ -1179,3 +1179,19 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** a token named only by its label could not answer "whose is this, and is it still used?", and disabling or removing a member left the tokens they were given working.
 
 **Consequences:** no new setting. One column (`api_tokens.owner`, indexed) added by `meta::migrate`. The per-member view (*Settings → Team*: tokens and last use per member) and *My profile* (a member's own tokens, which they can revoke) are a second change on #807; the commands they need are in place.
+
+## D-128 (2026-11-29, agent for #800 PR 1, owner-confirmed decisions on the issue) Alert channels: N per instance and per project, inherited, retried and logged
+
+**Decision:**
+- A webhook or an ntfy topic is an **alert channel**: at most 10 for the instance and 10 per project. The single `webhook` and `ntfy` of a project's alert settings are gone; *what* raises an alert, quiet hours, the probe's path and email stay in each project's settings.
+- **Inheritance:** an instance channel serves every project that inherits, which is the default for new projects. A project's own channels add to the instance's, or replace them (per project: `alert_channels.inherit`; replacing with none of its own means no webhook or ntfy). The instance channel applies wherever a project channel does: production, and monitored environments at their `notify` level (#410).
+- **Upgrade:** when the store opens, a project's stored webhook and topic become its own channels in *replace* mode, so nothing it delivered to changes. Its Alerts tab shows the instance's channels and switches to *add to the instance's* in one click.
+- **Secrets:** a target is stored and never shown again: pages, the API, MCP, the audit log and error texts carry only a masked form (host and the last 4 characters of the path, the last 2 of a topic). The instance's channels are changed by an admin of every project (the `admin` token scope over the API); a project's by its admins (`write`).
+- **Reliability:** a failure with a 5xx or no answer is tried again after 1 then 4 minutes (three attempts over about five minutes), never after a 4xx. At most 100 channels wait for a retry at once; a restart drops the waiting retries. Each channel keeps its last 20 attempts (date, project, rule, attempt, status, error, the first 160 characters of the answer).
+- **Test:** one test per channel, sent once, answers the status and the start of the answer, and lands in the channel's log.
+- **Setup:** the project setup's alert step is done when an instance channel serves the project (*Inherited from the instance*), and `onboarding` stops suggesting alerts once the instance has a channel.
+- Formats are unchanged: the JSON body Slack, Discord and Mattermost read for a webhook, a plain message for ntfy. Native formats, headers and signatures are #800's second PR; routing per rule, environment and severity its third.
+
+**Why:** the same Slack channel had to be typed into every project, nothing showed which webhooks were set or whether the last send worked, and one failure lost the message.
+
+**Consequences:** two settings in the rule 17 sense, both with a default that needs no choice: the instance's channel list (empty), and a project's *add to / replace* the instance's (add). `PUT /api/projects/{id}/alerts` and `alert_set` refuse `webhook` and `ntfy` and point to the channels. New routes: `/api/alert-channels…`, `/api/projects/{id}/alert-channels…`, Settings → Alerts (`/settings/alerts`); MCP: `alerts` lists the channels (`instance: true` for the instance's), `alert_set` changes them, so the operations profile keeps its tools (D-115).

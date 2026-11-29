@@ -45,8 +45,8 @@ On the first login, the product manager sees KPIs **by role and by release**, an
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/board-dark.png?v=211fad2d6a">
-  <img alt="The OpenLens Focus board: ranked insight cards, KPIs, feature pulse, roles × features, retention cohorts and release comparison" src="docs/img/board-light.png?v=c22806dc69">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/board-dark.png?v=b1aa887b4d">
+  <img alt="The OpenLens Focus board: ranked insight cards, KPIs, feature pulse, roles × features, retention cohorts and release comparison" src="docs/img/board-light.png?v=a021746821">
 </picture>
 
 ## 🎯 What the board answers

@@ -1,0 +1,125 @@
+//! Alert channels (#800, D-128): an instance channel set once serves the
+//! projects, counts as their setup's alert step and ends the onboarding
+//! suggestion; only an admin token changes it; targets come back masked.
+
+use super::*;
+
+async fn call(
+    h: &Harness,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: &str,
+) -> (StatusCode, serde_json::Value) {
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let s = r.status();
+    let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+    (s, serde_json::from_slice(&b).unwrap_or_default())
+}
+
+fn suggested(setup: &serde_json::Value, key: &str) -> bool {
+    setup["suggestions"]
+        .as_array()
+        .is_some_and(|s| s.iter().any(|x| x["key"] == key))
+}
+
+#[tokio::test]
+async fn an_instance_channel_serves_every_project_and_its_target_is_never_shown() {
+    let h = harness();
+    let secret = "https://127.0.0.1/services/very-secret-path";
+    let (_, v) = call(
+        &h,
+        "POST",
+        "/api/tokens",
+        "adm_test",
+        r#"{"scope":"write"}"#,
+    )
+    .await;
+    let write = v["token"].as_str().unwrap().to_owned();
+    let body = serde_json::json!({ "target": secret, "label": "ops" }).to_string();
+    let (s, _) = call(&h, "POST", "/api/alert-channels", &write, &body).await;
+    assert_eq!(
+        s,
+        StatusCode::FORBIDDEN,
+        "an instance channel needs the admin scope"
+    );
+
+    let (_, before) = call(&h, "GET", "/api/setup", "adm_test", "").await;
+    let (s, added) = call(&h, "POST", "/api/alert-channels", "adm_test", &body).await;
+    assert_eq!(s, StatusCode::CREATED, "{added}");
+    assert!(!added.to_string().contains("very-secret"), "{added}");
+    let id = added["id"].as_i64().unwrap();
+
+    let (s, listed) = call(
+        &h,
+        "GET",
+        "/api/projects/default/alert-channels",
+        &write,
+        "",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let ch = listed["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    assert!(ch["inherited"] == true && ch["active"] == true, "{listed}");
+
+    // One test, once: no answer from a private address, recorded.
+    let uri = format!("/api/projects/default/alert-channels/{id}/test");
+    let (s, tested) = call(&h, "POST", &uri, &write, "").await;
+    assert_eq!(s, StatusCode::OK, "{tested}");
+    assert!(
+        tested["error"].is_string() && !tested.to_string().contains("very-secret"),
+        "{tested}"
+    );
+    let (_, listed) = call(&h, "GET", "/api/alert-channels", "adm_test", "").await;
+    assert!(!listed.to_string().contains("very-secret"), "{listed}");
+    assert_eq!(listed["channels"][0]["log"][0]["rule"], "test");
+
+    // The onboarding stops proposing alerts; the setup step is done.
+    let (_, after) = call(&h, "GET", "/api/setup", "adm_test", "").await;
+    assert!(suggested(&before, "alerts") && !suggested(&after, "alerts"));
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
+    assert!(page.contains("Inherited from the instance") && !page.contains("very-secret"));
+
+    // Replaced: the project's alerts no longer go to it.
+    let (s, _) = call(
+        &h,
+        "PUT",
+        "/api/projects/default/alert-channels/inherit",
+        &write,
+        r#"{"inherit":false}"#,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, listed) = call(
+        &h,
+        "GET",
+        "/api/projects/default/alert-channels",
+        &write,
+        "",
+    )
+    .await;
+    assert_eq!(listed["inherit"], false);
+    assert_eq!(listed["channels"][0]["active"], false);
+    let audit = body_text(get(&h, "/api/audit", None, true).await).await;
+    assert!(
+        audit.contains("alert_channels.add") && !audit.contains("very-secret"),
+        "{audit}"
+    );
+}

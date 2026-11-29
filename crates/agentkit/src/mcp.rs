@@ -186,7 +186,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "init",
                 effect: Effect::Additive,
-                description: "Create a project; returns the capture key and the snippet to add to the app. Pass the team's IANA time zone (e.g. Europe/Paris): days and weeks of every KPI are counted in it.",
+                description: "Create a project; returns the capture key, the snippet to add to the app and, under keep_it_running, the deploy hook URL (shown only here: store it as a secret at once) and the steps that measure every release. Pass the team's IANA time zone (e.g. Europe/Paris): days and weeks of every KPI are counted in it.",
                 input_schema: json!({"type":"object","properties":{"name":{"description":"The project's name, shown in the dashboard","type":"string"},"timezone":{"description":"IANA time zone where the team's days and weeks start, e.g. Europe/Paris (default: UTC)","type":"string"}},"required":["name"]}),
             },
             ToolSpec {
@@ -466,7 +466,12 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 if let Some(tz) = s(args, "timezone") {
                     body["timezone"] = json!(tz);
                 }
-                let (st, v) = c.call("POST", "/api/projects", Some(Body::Json(body)))?;
+                let (st, mut v) = c.call("POST", "/api/projects", Some(Body::Json(body)))?;
+                // As `openlens-cli init` (#799): the deploy hook URL, shown
+                // only here, and the steps that keep the project running.
+                if st == 201 {
+                    v["keep_it_running"] = crate::keep_it_running(c, &v);
+                }
                 ok_or(st, v)
             }
             "set_timezone" => {

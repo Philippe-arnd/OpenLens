@@ -65,6 +65,9 @@ pub struct Person {
 }
 
 mod access;
+/// Alert channels and their delivery log (#800, D-128).
+pub mod alert_channels;
+pub use alert_channels::{AlertChannel, AlertDelivery};
 /// Status announcements and their updates (#562).
 pub mod announcements;
 mod collab;
@@ -718,6 +721,8 @@ impl Meta {
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
+        conn.execute_batch(alert_channels::SCHEMA)?;
+        alert_channels::migrate(&conn)?;
         let readers = (0..READERS)
             .map(|_| {
                 let r = Connection::open_with_flags(
@@ -761,6 +766,8 @@ impl Meta {
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
+        conn.execute_batch(alert_channels::SCHEMA)?;
+        alert_channels::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             readers: Vec::new(),
