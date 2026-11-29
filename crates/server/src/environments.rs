@@ -69,15 +69,6 @@ pub(crate) fn sister_hosts(state: &AppState, project: &str, headers: &HeaderMap)
     }
 }
 
-/// Held across each read-modify-write of the rules ([`load`] then
-/// [`save`]): the upgrade seed runs in the background, and without it a
-/// change stored between the seed's read and its write was lost.
-pub(crate) fn write_lock() -> std::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    LOCK.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// Store `rules` for `project`; ingestion uses them from the next batch.
 pub(crate) fn save(state: &AppState, project: &str, rules: &Rules) -> Result<(), String> {
     let r = state
@@ -129,8 +120,7 @@ pub(crate) fn spawn_seed(state: &AppState, project: &str) {
                 let (s, k) = (st.clone(), key.clone());
                 let stored = tokio::task::spawn_blocking(move || -> Result<usize, String> {
                     // Rules set while the seed ran are kept: merge into the
-                    // stored value, not over it, under the write lock.
-                    let _held = write_lock();
+                    // stored value, not over it.
                     let mut now = load(&s, &k).rules;
                     let mut added = 0;
                     for r in &seeded.rules {
@@ -281,7 +271,6 @@ pub(crate) fn change(
     c: &RuleChange,
 ) -> Result<Rules, (StatusCode, String)> {
     let bad_request = |e: &str| (StatusCode::BAD_REQUEST, e.to_owned());
-    let _held = write_lock();
     let mut rules = load(state, project).rules;
     if let Some(all) = &c.environment_rules {
         if all.len() > env::MAX_RULES {
