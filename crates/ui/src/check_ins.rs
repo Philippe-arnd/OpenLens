@@ -42,6 +42,8 @@ pub struct CheckInsView {
     pub admin: bool,
     /// This server's address, for the `curl` line.
     pub base: String,
+    /// `?confirm=remove&item=<slug>`: the dialog removing that job (#681).
+    pub pending: Option<Pending>,
 }
 
 fn state_tag(state: &str) -> Markup {
@@ -58,6 +60,7 @@ fn state_tag(state: &str) -> Markup {
 /// The Jobs card.
 pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
     let base = format!("/p/{}/uptime/jobs", p.id);
+    let page = format!("/p/{}/uptime", p.id);
     let curl = format!(
         "curl -fsS -X POST {}/check-in/{}/nightly-export",
         v.base, p.key
@@ -95,9 +98,7 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
                             }
                             td.small { @if let Some(u) = r.usual { (u) " ms" } @else { "—" } }
                             td { @if v.admin {
-                                form method="post" action={ (base) "/" (r.slug) "/remove" } {
-                                    button.btn.sm.ghost type="submit" { "Remove" }
-                                }
+                                a.btn.sm.ghost href={ (crate::detail::confirm_item_href(&page, Confirm::Remove, &r.slug)) "#jobs" } { "Remove…" }
                             } }
                         }
                     } }
@@ -116,6 +117,13 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
                     }
                     button.btn.sm type="submit" { "Save" }
                 }
+            }
+        }
+        @if v.admin {
+            @for r in v.rows.iter().filter(|r| Pending::asks(v.pending.as_ref(), Confirm::Remove, &r.slug)) {
+                (crate::detail::word_dialog(&format!("Remove the job {}?", r.slug),
+                    html! { "Its history goes. If it checks in again, it starts learning its schedule from scratch." },
+                    &format!("{base}/{}/remove", crate::url_enc(&r.slug)), Confirm::Remove, "Remove", &page))
             }
         }
     }

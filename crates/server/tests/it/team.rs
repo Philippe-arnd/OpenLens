@@ -583,12 +583,36 @@ async fn project_settings_do_what_the_cli_does() {
         StatusCode::BAD_REQUEST
     );
 
+    // Rotating is confirmed in its dialog (#681): the old tick box's
+    // `yes` no longer does.
+    for body in ["", "confirm=yes"] {
+        assert_eq!(
+            post_form(&h, "/p/default/settings/rotate-key", &owner, body).await,
+            StatusCode::BAD_REQUEST,
+            "{body}"
+        );
+    }
+    assert!(h.state.meta.project_by_key(&key).unwrap().is_some());
+    let page = body_text(
+        get(
+            &h,
+            "/p/default/settings/install?confirm=rotate",
+            Some(&owner),
+            false,
+        )
+        .await,
+    )
+    .await;
+    assert!(page.contains("class=\"shell\" inert"), "{page}");
+    assert!(page.contains("action=\"/p/default/settings/rotate-key\""));
     assert_eq!(
-        post_form(&h, "/p/default/settings/rotate-key", &owner, "").await,
-        StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        post_form(&h, "/p/default/settings/rotate-key", &owner, "confirm=yes").await,
+        post_form(
+            &h,
+            "/p/default/settings/rotate-key",
+            &owner,
+            "confirm=rotate"
+        )
+        .await,
         StatusCode::SEE_OTHER
     );
     assert!(h.state.meta.project_by_key(&key).unwrap().is_none());
@@ -623,7 +647,13 @@ async fn project_settings_do_what_the_cli_does() {
     )
     .await;
     assert_eq!(
-        post_form(&h, "/p/default/settings/rotate-key", &viewer, "confirm=yes").await,
+        post_form(
+            &h,
+            "/p/default/settings/rotate-key",
+            &viewer,
+            "confirm=rotate"
+        )
+        .await,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
@@ -778,16 +808,29 @@ async fn viewers_comment_on_replays_and_delete_only_their_own() {
         (1, 12_400, "ana@example.com")
     );
     let path = format!("/p/default/replays/s1/comments/{}/delete", c[0].id);
-    assert_eq!(post_form(&h, &path, &bo, "").await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        post_form(&h, &path, &bo, "confirm=delete").await,
+        StatusCode::FORBIDDEN
+    );
     // Viewers still can't change anything else under the project.
     assert_eq!(
-        post_form(&h, "/p/default/settings/rotate-key", &ana, "confirm=yes").await,
+        post_form(&h, "/p/default/settings/rotate-key", &ana, "confirm=rotate").await,
         StatusCode::FORBIDDEN
     );
     let api = get(&h, "/api/projects/default/replays/s1/comments", None, true).await;
     assert_eq!(api.status(), StatusCode::OK);
+    // Deleting is confirmed in its dialog (#681): a bare POST deletes
+    // nothing.
     assert_eq!(
         post_form(&h, &path, &owner, "").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.state.meta.replay_comments("default", "s1").unwrap().len(),
+        1
+    );
+    assert_eq!(
+        post_form(&h, &path, &owner, "confirm=delete").await,
         StatusCode::SEE_OTHER
     );
     assert!(

@@ -457,6 +457,9 @@ pub struct TokensView {
     pub error: Option<String>,
     /// `?confirm=sign-out` opens the dialog of *Sign out everywhere* (#545).
     pub confirm: Option<Confirm>,
+    /// `?confirm=revoke&item=<id>` opens the dialog revoking that token
+    /// (#681).
+    pub pending: Option<Pending>,
     /// An agent used the admin token in the last 7 days: which and when
     /// (#778).
     pub admin_token_agent: Option<String>,
@@ -526,7 +529,7 @@ pub fn tokens(v: &TokensView) -> Markup {
                                 (t.last_used.as_deref().map(when).unwrap_or_else(|| "never".into()))
                                 @if let Some(c) = &t.last_client { br; span.small { (c) } }
                             }
-                            td { form method="post" action={ "/settings/tokens/" (t.id) "/revoke" } { button.ghost type="submit" { "Revoke" } } }
+                            td { a.btn.ghost href=(crate::detail::confirm_item_href("/settings/tokens", Confirm::Revoke, &t.id)) { "Revoke…" } }
                         }
                     }
                 },
@@ -546,6 +549,12 @@ pub fn tokens(v: &TokensView) -> Markup {
                         }
                     }
                 }))
+            }
+            // `?confirm=revoke&item=<id>`: the dialog revoking that token (#681).
+            @for t in v.tokens.iter().filter(|t| Pending::asks(v.pending.as_ref(), Confirm::Revoke, &t.id)) {
+                (crate::detail::word_dialog(&format!("Revoke the token {}?", t.label),
+                    html! { "Whatever uses it is refused from then on. There is no undo: create a new token instead." },
+                    &format!("/settings/tokens/{}/revoke", crate::url_enc(&t.id)), Confirm::Revoke, "Revoke", "/settings/tokens"))
             }
         },
     )

@@ -18,6 +18,8 @@ pub struct HookView<'a> {
     pub admin: bool,
     /// A URL just made: shown once.
     pub new_url: Option<&'a str>,
+    /// `?confirm=rotate`: the dialog rotating the URL (#681).
+    pub confirm: Option<Confirm>,
 }
 
 /// A duration in seconds, short: `3 d 4 h`, `5 h 10 min`, `12 min`.
@@ -70,6 +72,9 @@ const PLAIN: &str =
 
 /// The deploy hook: its URL once made, or how to make or rotate it.
 fn hook_card(p: &ProjectInfo<'_>, r: &Releases, h: &HookView<'_>) -> Markup {
+    let made = r.deploy_hook.is_some() || h.new_url.is_some();
+    let page = format!("/p/{}/releases", p.id);
+    let post = format!("{page}/hook");
     html! {
         section.card.wide {
             h2 { "Deploy hook" }
@@ -87,15 +92,21 @@ fn hook_card(p: &ProjectInfo<'_>, r: &Releases, h: &HookView<'_>) -> Markup {
                 p.small.muted { "No deploy hook yet." }
             }
             @if h.admin {
-                form.inline method="post" action={ "/p/" (p.id) "/releases/hook" } {
-                    @if r.deploy_hook.is_some() || h.new_url.is_some() {
-                        label.check { input type="checkbox" name="confirm" value="yes" required; " The old URL stops working at once" }
-                        button.ghost type="submit" { "Rotate the URL" }
-                    } @else {
+                @if made {
+                    // Rotating is confirmed in the same dialog as every
+                    // destructive action (#681).
+                    a.btn.ghost href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the URL…" }
+                } @else {
+                    form.inline method="post" action=(post) {
                         button.ghost type="submit" { "Make the URL" }
                     }
                 }
             }
+        }
+        @if h.admin && made && h.confirm == Some(Confirm::Rotate) {
+            (crate::detail::word_dialog("Rotate the deploy hook URL?",
+                html! { "The old URL stops working at once: every platform that posts to it must get the new one." },
+                &post, Confirm::Rotate, "Rotate the URL", &page))
         }
     }
 }
@@ -280,6 +291,7 @@ mod tests {
         let hook = HookView {
             admin: true,
             new_url: None,
+            confirm: None,
         };
         let html = releases(&p, &r, None, &hook).into_string();
         assert!(
@@ -345,6 +357,7 @@ mod tests {
         let hook = HookView {
             admin: false,
             new_url: None,
+            confirm: None,
         };
         let html = releases(&p, &r, None, &hook).into_string();
         let row = |name: &str| {
@@ -435,6 +448,7 @@ mod tests {
             let hook = HookView {
                 admin: false,
                 new_url: None,
+                confirm: None,
             };
             releases(&p, &r, None, &hook).into_string()
         };

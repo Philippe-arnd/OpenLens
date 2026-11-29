@@ -111,6 +111,7 @@ pub(super) async fn player_page(
     headers: HeaderMap,
     Path((id, session)): Path<(String, String)>,
     Query(q): Query<ReplayQuery>,
+    Query(c): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
     let Some(p) = project(&state, id).await else {
         return html(
@@ -172,6 +173,7 @@ pub(super) async fn player_page(
             q.t,
             &comments,
             me,
+            c.pending().as_ref(),
         ),
     ))
 }

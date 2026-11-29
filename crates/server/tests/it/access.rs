@@ -524,7 +524,27 @@ async fn api_tokens_are_made_in_settings_and_shown_once() {
     let list = body_text(get(&h, "/settings/tokens", Some(&owner), false).await).await;
     assert!(list.contains("ci") && !list.contains(&plain));
     let id = h.state.meta.api_tokens().unwrap()[0].id.clone();
-    post_form(&h, &format!("/settings/tokens/{id}/revoke"), &owner, "").await;
+    // Revoking is confirmed in its dialog (#681): a bare POST revokes
+    // nothing.
+    let revoke = format!("/settings/tokens/{id}/revoke");
+    assert_eq!(
+        post_form(&h, &revoke, &owner, "").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(h.state.meta.api_tokens().unwrap().len(), 1);
+    let page = body_text(
+        get(
+            &h,
+            &format!("/settings/tokens?confirm=revoke&item={id}"),
+            Some(&owner),
+            false,
+        )
+        .await,
+    )
+    .await;
+    assert!(page.contains("class=\"shell\" inert"), "{page}");
+    assert!(page.contains(&format!("action=\"{revoke}\"")), "{page}");
+    post_form(&h, &revoke, &owner, "confirm=revoke").await;
     assert!(h.state.meta.api_tokens().unwrap().is_empty());
 }
 

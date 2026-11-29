@@ -18,16 +18,17 @@ async fn render(
     notice: Option<&str>,
     error: Option<&str>,
 ) -> Response {
-    render_with(state, created, notice, error, None).await
+    render_with(state, created, notice, error, None, None).await
 }
 
-/// [`render`], with the dialog of a destructive action open (#545).
+/// [`render`], with the dialog of a destructive action open (#545, #681).
 async fn render_with(
     state: &AppState,
     created: Option<String>,
     notice: Option<&str>,
     error: Option<&str>,
     confirm: Option<openlens_ui::Confirm>,
+    pending: Option<openlens_ui::Pending>,
 ) -> Response {
     let meta = state.meta.clone();
     let loaded = tokio::task::spawn_blocking(move || {
@@ -61,6 +62,7 @@ async fn render_with(
         notice: notice.map(str::to_owned),
         error: error.map(str::to_owned),
         confirm,
+        pending,
         admin_token_agent: crate::setup::status(state)
             .await
             .and_then(|s| s.admin_token_agent),
@@ -75,13 +77,14 @@ async fn render_with(
 }
 
 /// `GET /settings/tokens` (`?confirm=sign-out`: the dialog of *Sign out
-/// everywhere*, whose POST is unchanged).
+/// everywhere*, whose POST is unchanged; `?confirm=revoke&item=<id>`: the
+/// dialog revoking that token, #681).
 pub(crate) async fn page(
     _: crate::access::Admin,
     State(state): State<AppState>,
     Query(q): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
-    render_with(&state, None, None, None, q.action()).await
+    render_with(&state, None, None, None, q.action(), q.pending()).await
 }
 
 /// `POST /settings/tokens`: create one; its value is shown once.
@@ -134,13 +137,18 @@ pub(crate) async fn create(
     }
 }
 
-/// `POST /settings/tokens/{id}/revoke`.
+/// `POST /settings/tokens/{id}/revoke`, once `revoke` is typed in its
+/// dialog (#681).
 pub(crate) async fn revoke(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    axum::extract::Form(f): axum::extract::Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Revoke, "revoke the token") {
+        return no;
+    }
     let meta = state.meta.clone();
     let key = id.clone();
     match tokio::task::spawn_blocking(move || meta.revoke_api_token(&key)).await {

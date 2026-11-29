@@ -155,7 +155,7 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
                 div.actions {
                     @if !r.good { a.btn href={ "/p/" (pid) "/tickets/new?kind=goal&subject=" (g.id) } { "Create ticket" } }
                     @if admin {
-                        form.inline method="post" action={ "/p/" (pid) "/goals/" (g.id) "/delete" } { button.btn.ghost type="submit" { "Remove" } }
+                        a.btn.ghost href=(crate::detail::confirm_item_href(&format!("/p/{pid}/goals"), Confirm::Remove, &g.id)) { "Remove…" }
                     }
                 }
             }
@@ -225,7 +225,12 @@ pub fn goals(
     unavailable: &[(String, String, String)],
     admin: bool,
     deadline: &str,
+    pending: Option<&Pending>,
 ) -> Markup {
+    let page = format!("/p/{}/goals", p.id);
+    // `?confirm=remove&item=<id>`: the dialog removing that goal or
+    // objective (#681); its POST checks the typed word.
+    let removing = |id: &str| admin && Pending::asks(pending, Confirm::Remove, id);
     let open: Vec<&ObjectiveRow> = objectives
         .iter()
         .filter(|o| o.objective.archived.is_none())
@@ -256,7 +261,7 @@ pub fn goals(
                                 ul.plain-list.small { @for (label, now, target, share, st) in &o.results {
                                     li { (label) ": " strong { (now.map_or_else(|| "—".into(), |c| kpi_fmt(c, *share))) } " → " (kpi_fmt(*target, *share)) " · " (st) }
                                 } }
-                                @if admin { form.inline method="post" action={ "/p/" (p.id) "/objectives/" (o.objective.id) "/delete" } { button.btn.ghost type="submit" { "Remove" } } }
+                                @if admin { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Remove, &o.objective.id)) { "Remove…" } }
                             }
                         }
                         p.muted.small { "An objective takes the status of its weakest key result, and is archived with the final values when its period ends." }
@@ -320,6 +325,16 @@ pub fn goals(
                         } }
                     }
                 }
+            }
+            @for r in rows.iter().filter(|r| removing(r.goal.id.as_str())) {
+                (crate::detail::word_dialog(&format!("Remove the goal {}?", r.label),
+                    html! { "It is no longer tracked. The KPI itself stays." },
+                    &format!("/p/{}/goals/{}/delete", p.id, crate::url_enc(&r.goal.id)), Confirm::Remove, "Remove", &page))
+            }
+            @for o in objectives.iter().filter(|o| removing(o.objective.id.as_str())) {
+                (crate::detail::word_dialog(&format!("Remove the objective {}?", o.objective.title),
+                    html! { "It is no longer tracked. Its goals stay." },
+                    &format!("/p/{}/objectives/{}/delete", p.id, crate::url_enc(&o.objective.id)), Confirm::Remove, "Remove", &page))
             }
         },
     )
@@ -422,7 +437,24 @@ pub fn forms(
 }
 
 /// The timeline of changes (#267).
-pub fn timeline(p: &ProjectInfo<'_>, marks: &[Mark], me: &str, admin: bool, today: &str) -> Markup {
+///
+/// `pending` (`?confirm=delete&item=<note id>`): the dialog deleting that
+/// note, shown to whoever may delete it (#681).
+pub fn timeline(
+    p: &ProjectInfo<'_>,
+    marks: &[Mark],
+    me: &str,
+    admin: bool,
+    today: &str,
+    pending: Option<&Pending>,
+) -> Markup {
+    let page = format!("/p/{}/timeline", p.id);
+    let deleting = marks.iter().find(|m| match (m.id, &m.author_id) {
+        (Some(id), Some(a)) => {
+            (admin || a == me) && Pending::asks(pending, Confirm::Delete, &id.to_string())
+        }
+        _ => false,
+    });
     layout(
         "Timeline",
         Some(p),
@@ -443,6 +475,10 @@ pub fn timeline(p: &ProjectInfo<'_>, marks: &[Mark], me: &str, admin: bool, toda
                 div.form-foot { button.btn.primary type="submit" { "Add the note" } }
             }
             (crate::live_screens::timeline_table(p.id, marks, me, admin))
+            @if let Some((m, id)) = deleting.and_then(|m| Some((m, m.id?))) {
+                (crate::detail::word_dialog("Delete this note?", html! { "“" (m.text) "” leaves the timeline and the active users chart." },
+                    &format!("/p/{}/timeline/{id}/delete", p.id), Confirm::Delete, "Delete", &page))
+            }
         },
     )
 }

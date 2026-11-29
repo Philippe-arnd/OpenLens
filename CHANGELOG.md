@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- **Every delete, revoke and rotate in the web UI goes through the same confirmation dialog** (#681): removing a goal, an objective or a scheduled job, deleting a timeline note or a replay comment, revoking an API token, a share link or an invitation, and rotating the capture key or the deploy hook URL each open the dialog (the page behind it inert) and ask for the action's name typed (`delete`, `remove`, `revoke`, `rotate`). The server refuses these form posts without it, so nothing is lost to a stray click; the tick box that guarded the two rotations is gone. The REST API, the CLI and MCP are unchanged.
+
 ## [0.9.0] - 2026-11-29
 
 ### Added

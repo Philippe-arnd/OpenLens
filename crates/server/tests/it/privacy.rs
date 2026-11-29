@@ -184,14 +184,31 @@ async fn share_links_open_without_login_and_stop_when_revoked() {
         StatusCode::FORBIDDEN
     );
     let id = h.state.meta.share_links("default").unwrap()[0].id.clone();
+    // Revoking is confirmed in its dialog (#681): a bare POST revokes
+    // nothing.
+    let revoke = format!("/p/default/settings/share/{id}/revoke");
     assert_eq!(
-        post_form(
+        post_form(&h, &revoke, &owner, "").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get(&h, &format!("/s/{token}"), None, false).await.status(),
+        StatusCode::OK
+    );
+    let html = body_text(
+        get(
             &h,
-            &format!("/p/default/settings/share/{id}/revoke"),
-            &owner,
-            ""
+            &format!("/p/default/settings/sharing?confirm=revoke&item={id}"),
+            Some(&owner),
+            false,
         )
         .await,
+    )
+    .await;
+    assert!(html.contains("class=\"shell\" inert"), "{html}");
+    assert!(html.contains(&format!("action=\"{revoke}\"")), "{html}");
+    assert_eq!(
+        post_form(&h, &revoke, &owner, "confirm=revoke").await,
         StatusCode::SEE_OTHER
     );
     assert_eq!(
@@ -311,19 +328,30 @@ async fn the_timeline_gathers_changes_and_notes() {
             &h,
             &format!("/p/default/timeline/{api_note}/delete"),
             &viewer,
-            ""
+            "confirm=delete"
         )
         .await,
         StatusCode::FORBIDDEN
     );
+    // Deleting is confirmed in its dialog (#681): a bare POST deletes
+    // nothing, and the dialog is only offered on the viewer's own note.
+    let own_delete = format!("/p/default/timeline/{own}/delete");
     assert_eq!(
-        post_form(
-            &h,
-            &format!("/p/default/timeline/{own}/delete"),
-            &viewer,
-            ""
-        )
-        .await,
+        post_form(&h, &own_delete, &viewer, "").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        h.state.meta.notes("default", "2000-01-01").unwrap().len(),
+        notes.len()
+    );
+    let page = |id: i64| format!("/p/default/timeline?confirm=delete&item={id}");
+    let html = body_text(get(&h, &page(own), Some(&viewer), false).await).await;
+    assert!(html.contains("class=\"shell\" inert"), "{html}");
+    assert!(html.contains(&format!("action=\"{own_delete}\"")), "{html}");
+    let html = body_text(get(&h, &page(api_note), Some(&viewer), false).await).await;
+    assert!(!html.contains("<dialog"), "not theirs to delete");
+    assert_eq!(
+        post_form(&h, &own_delete, &viewer, "confirm=delete").await,
         StatusCode::SEE_OTHER
     );
 }
@@ -458,7 +486,13 @@ async fn the_audit_log_names_the_scoped_token_that_acted() {
 async fn revoking_an_unknown_share_link_is_not_reported_as_done() {
     let h = harness();
     let owner = login_cookie(&h).await;
-    let status = post_form(&h, "/p/default/settings/share/sl_nope/revoke", &owner, "").await;
+    let status = post_form(
+        &h,
+        "/p/default/settings/share/sl_nope/revoke",
+        &owner,
+        "confirm=revoke",
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 

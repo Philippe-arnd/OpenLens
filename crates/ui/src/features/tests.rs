@@ -158,6 +158,7 @@ fn the_instance_forms_post_the_same_fields() {
         notice: None,
         error: None,
         confirm: None,
+        pending: None,
         admin_token_agent: None,
     })
     .into_string();

@@ -639,8 +639,15 @@ pub fn player(
     t: Option<u64>,
     comments: &[openlens_meta::ReplayComment],
     me: Option<(&str, bool)>,
+    pending: Option<&Pending>,
 ) -> Markup {
     let base = format!("/p/{}/replays/{}", p.id, session);
+    let may_delete =
+        |c: &openlens_meta::ReplayComment| me.is_some_and(|(id, admin)| admin || id == c.user_id);
+    // `?confirm=delete&item=<id>`: the dialog deleting that comment (#681).
+    let deleting = comments
+        .iter()
+        .find(|c| may_delete(*c) && Pending::asks(pending, Confirm::Delete, &c.id.to_string()));
     let data: Vec<serde_json::Value> = comments
         .iter()
         .map(|c| serde_json::json!({ "id": c.id, "ms": c.at_ms, "body": c.body, "author": c.author }))
@@ -676,10 +683,9 @@ pub fn player(
                                 " "
                                 span.comment-body { (c.body) }
                                 span.muted.small { " — " (c.author) " · " (c.created_at.get(..10).unwrap_or(&c.created_at)) }
-                                @if me.is_some_and(|(id, admin)| admin || id == c.user_id) {
-                                    form.inline method="post" action={ (base) "/comments/" (c.id) "/delete" } {
-                                        button.ghost type="submit" aria-label="Delete this comment" { "Delete" }
-                                    }
+                                @if may_delete(c) {
+                                    " "
+                                    a.btn.ghost href=(crate::detail::confirm_item_href(&base, Confirm::Delete, &c.id.to_string())) aria-label="Delete this comment" { "Delete…" }
                                 }
                             }
                         }
@@ -693,6 +699,10 @@ pub fn player(
                 }
             }
             script src="/assets/player.js" defer {}
+            @if let Some(c) = deleting {
+                (crate::detail::word_dialog("Delete this comment?", html! { "“" (c.body) "” leaves the recording." },
+                    &format!("{base}/comments/{}/delete", c.id), Confirm::Delete, "Delete", &base))
+            }
         },
     )
 }

@@ -789,8 +789,35 @@ async fn goals_are_suggested_set_tracked_and_removed() {
         "{g}"
     );
     let id = g["goal"]["id"].as_str().unwrap().to_owned();
+    // Removing it is confirmed in its dialog (#681): a bare POST, or the
+    // wrong word, removes nothing.
+    let delete = format!("/p/default/goals/{id}/delete");
+    for body in ["", "confirm=delete"] {
+        assert_eq!(
+            post_form(&h, &delete, &owner, body).await,
+            StatusCode::BAD_REQUEST,
+            "{body}"
+        );
+    }
+    let api: serde_json::Value = serde_json::from_str(
+        &body_text(get(&h, "/api/projects/default/goals", None, true).await).await,
+    )
+    .unwrap();
+    assert_eq!(api["goals"].as_array().unwrap().len(), 1);
+    let page = body_text(
+        get(
+            &h,
+            &format!("/p/default/goals?confirm=remove&item={id}"),
+            Some(&owner),
+            false,
+        )
+        .await,
+    )
+    .await;
+    assert!(page.contains("class=\"shell\" inert"), "{page}");
+    assert!(page.contains(&format!("action=\"{delete}\"")), "{page}");
     assert_eq!(
-        post_form(&h, &format!("/p/default/goals/{id}/delete"), &owner, "").await,
+        post_form(&h, &delete, &owner, "confirm=remove").await,
         StatusCode::SEE_OTHER
     );
     let api: serde_json::Value = serde_json::from_str(
