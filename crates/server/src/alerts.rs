@@ -1,7 +1,7 @@
 //! Is the app down? (#256) The transports and the schedule of alerts:
 //! the probe of the app address every minute, the certificate check, and
-//! sending one message by email, webhook (Slack- and Discord-compatible)
-//! or ntfy. The logic (settings, incidents, quiet hours, the checks behind
+//! sending one message by email and on the alert channels (webhooks,
+//! Slack- and Discord-compatible, and ntfy topics: `alert_send`, #800). The logic (settings, incidents, quiet hours, the checks behind
 //! *traffic stopped*, *failing requests* and regressions) is the engine's
 //! `alerts` commands and pass (#499).
 //!
@@ -10,6 +10,7 @@
 //! `env:<env>:down|cert|cert_expired`, announced only at the `notify`
 //! level; at `log` they are recorded on Uptime and never sent.
 
+use openlens_engine::commands::alert_channels::Message;
 use openlens_engine::commands::alerts::{self as cmd, Settings};
 use openlens_engine::commands::uptime;
 
@@ -34,8 +35,8 @@ fn probe(url: &str) -> (bool, Option<u16>, Option<i64>, Option<String>) {
     }
 }
 
-/// Send one message on every channel the project set (and email to the
-/// alert list when SMTP is set). Returns what was tried and how it went.
+/// Send one message on every channel that serves the project (and email
+/// to the alert list when SMTP is set). Returns what was tried and how it went.
 /// The engine's alerts send through it (`Host::send_alert`).
 pub(crate) async fn deliver(
     state: &AppState,
@@ -72,58 +73,32 @@ pub(crate) async fn deliver(
             out.push(("email".to_owned(), r));
         }
     }
-    let text = format!("{title}\n{body}");
-    if !s.webhook.is_empty() {
-        let (url, payload) = (
-            s.webhook.clone(),
-            serde_json::json!({
-                "text": text, "content": text,
-                "project": project, "rule": rule, "state": if resolved { "resolved" } else { "open" },
-            }),
-        );
-        let r = tokio::task::spawn_blocking(move || {
-            crate::icon::public_agent("OpenLens alerts", 10, true)
-                .post(&url)
-                .send_json(&payload)
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()));
-        out.push(("webhook".to_owned(), r));
-    }
-    if !s.ntfy.is_empty() {
-        let url = if s.ntfy.starts_with("https://") {
-            s.ntfy.clone()
-        } else {
-            format!("https://ntfy.sh/{}", s.ntfy)
-        };
-        let (t, b) = (title.to_owned(), body.to_owned());
-        let prio = if resolved { "default" } else { "high" };
-        let r = tokio::task::spawn_blocking(move || {
-            crate::icon::public_agent("OpenLens alerts", 10, true)
-                .post(&url)
-                .header("Title", &t)
-                .header("Priority", prio)
-                .send(b.as_bytes())
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()));
-        out.push(("ntfy".to_owned(), r));
-    }
     for (ch, r) in &out {
         if let Err(e) = r {
             tracing::warn!(project, channel = %ch, %e, "alert not delivered");
         }
     }
-    out.into_iter()
+    let mut sent: Vec<cmd::Delivery> = out
+        .into_iter()
         .map(|(channel, r)| cmd::Delivery {
             channel,
             error: r.err(),
+            target: None,
+            status: None,
+            retrying: false,
         })
-        .collect()
+        .collect();
+    // Webhooks and ntfy topics: the project's channels and the instance's
+    // it inherits (#800).
+    let msg = Message {
+        project: project.to_owned(),
+        title: title.to_owned(),
+        body: body.to_owned(),
+        rule: rule.to_owned(),
+        resolved,
+    };
+    sent.extend(crate::alert_send::deliver(state, &msg).await);
+    sent
 }
 
 /// Every minute (background loop): probe each project with an address,

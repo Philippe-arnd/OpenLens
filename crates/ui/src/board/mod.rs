@@ -34,24 +34,7 @@ pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile};
 /// follows the panel in the same `<main>`, and the panel hides itself then
 /// (`.board-waiting:not(:last-child)` in `app.css`; no script).
 pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>) -> Markup {
-    let wait = match wait {
-        Some(s) => format!("This takes about {s} s."),
-        None => "This takes a few seconds.".to_owned(),
-    };
-    layout(
-        "Focus board",
-        Some(p),
-        html! {
-            div.board-waiting role="status" aria-live="polite" {
-                span.spinner aria-hidden="true" {}
-                div {
-                    strong { "Computing the board…" }
-                    span.muted { (wait) }
-                    span.waiting-bar aria-hidden="true" { span {} }
-                }
-            }
-        },
-    )
+    crate::waiting::waiting_shell("Focus board", p, "Computing the board…", wait)
 }
 
 /// The Focus board (#543, #588): the page head, the status strip
