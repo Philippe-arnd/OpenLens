@@ -216,7 +216,7 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
 
 #[cfg(test)]
 mod tests {
-    use super::{Scope, required};
+    use super::{Scope, open_to_limited, required};
     use axum::http::Method;
 
     #[test]
