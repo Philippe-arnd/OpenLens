@@ -76,6 +76,7 @@ pub(crate) fn save(state: &AppState, project: &str, rules: &Rules) -> Result<(),
         .set_project_setting(project, RULES, &rules.to_json())
         .map_err(|e| e.to_string());
     state.caches.env_rules.remove(&project.to_owned());
+    state.caches.env_unknown.remove(&project.to_owned());
     r
 }
 
@@ -237,6 +238,11 @@ pub(crate) struct RuleChange {
     pub(crate) environment_monitor: Option<MonitorChange>,
     /// Remove the monitor of this environment.
     pub(crate) remove_environment_monitor: Option<String>,
+    /// With `environment_rule`: re-label the host's past events (last 30
+    /// days) to the new rule. On when left out (#802, D-126); `false`
+    /// only saves the rule.
+    #[serde(default)]
+    pub(crate) relabel: Option<bool>,
 }
 
 impl RuleChange {
@@ -313,6 +319,60 @@ pub(crate) fn change(
     Ok(rules)
 }
 
+/// The rules after a change, and the re-labelling it ran, if any (its
+/// error as text).
+pub(crate) type Changed = (Rules, Option<Result<env::Relabelled, String>>);
+
+/// [`change`], then the re-labelling of the new rule's host (#802,
+/// D-126): a rule set with `environment_rule` moves that host's past
+/// events (exact or `*.suffix`, the last [`env::RELABEL_DAYS`] days) to
+/// the environment the rules now give, unless `relabel` is `false` or the
+/// rule is `ignore` (re-labelling never deletes). The rule is stored even
+/// when the re-labelling fails: its error comes back as the second value.
+pub(crate) fn change_and_relabel(
+    state: &AppState,
+    project: &str,
+    c: &RuleChange,
+) -> Result<Changed, (StatusCode, String)> {
+    let rules = change(state, project, c)?;
+    let relabelled = c
+        .environment_rule
+        .as_ref()
+        .filter(|r| c.relabel != Some(false) && !r.env.trim().eq_ignore_ascii_case(env::IGNORE))
+        .map(|r| {
+            let req = RelabelRequest {
+                host: r.host.clone(),
+                days: None,
+                dry_run: false,
+            };
+            relabel(state, project, &req).map_err(|(_, msg)| msg)
+        });
+    Ok((rules, relabelled))
+}
+
+/// The app address's host gets a `production` rule, and its past events
+/// are re-labelled (#799, point 7a; #802): run when the address is set or
+/// changed. Nothing when a rule or a hostname pattern already classifies
+/// the host. Blocking. Returns the re-labelling when a rule was added.
+pub(crate) fn classify_app_host(
+    state: &AppState,
+    project: &str,
+    app_url: &str,
+) -> Option<Result<env::Relabelled, String>> {
+    let host = env::app_host_rule(&load(state, project).rules, app_url)?;
+    let c = RuleChange {
+        environment_rule: Some(env::Rule {
+            host,
+            env: env::APP_HOST_ENVIRONMENT.to_owned(),
+        }),
+        ..Default::default()
+    };
+    match change_and_relabel(state, project, &c) {
+        Ok((_, relabelled)) => relabelled,
+        Err((_, msg)) => Some(Err(msg)),
+    }
+}
+
 /// The environment settings as the API answers a change.
 pub(crate) fn as_json(r: &Rules) -> serde_json::Value {
     json!({
@@ -370,6 +430,7 @@ pub(crate) fn relabel(
     };
     let done = env::Relabelled::new(pattern, days, req.dry_run, moves);
     if !req.dry_run && done.events > 0 {
+        state.caches.env_unknown.remove(&project.to_owned());
         state.boards.bump(project);
         state
             .boards
@@ -442,13 +503,52 @@ pub(crate) fn audit_relabel(
     );
 }
 
-/// The environments a selector lists for `project` (hidden ones left out,
-/// except the one opened), engine command `visible`.
-pub(crate) fn visible(
+/// The environments `b`'s selector offers for `project` (#802, engine
+/// command `offered_environments`): hidden ones left out (except the one
+/// opened), and `unknown` only while a host's events are still stored
+/// under it, with the count of hosts left to classify.
+pub(crate) async fn offer(
     state: &AppState,
     project: &str,
-    seen: Vec<String>,
+    b: &mut openlens_engine::Board,
     selected: &str,
-) -> Vec<String> {
-    env::visible(&current(state, project).rules, seen, selected)
+) {
+    let seen = std::mem::take(&mut b.environments);
+    let unknown = if seen
+        .iter()
+        .any(|e| e == openlens_event::UNKNOWN_ENVIRONMENT)
+    {
+        unknown_hosts(state, project).await
+    } else {
+        None
+    };
+    let o = env::offered(
+        &current(state, project).rules,
+        seen,
+        selected,
+        unknown.as_ref().map(|h| h.as_slice()),
+    );
+    b.environments = o.environments;
+    b.unclassified_hosts = o.unclassified;
+}
+
+/// The hosts stored as `unknown` in `project`, from the cache (a minute)
+/// or the events. `None` when they cannot be read: `unknown` then stays
+/// offered as seen.
+async fn unknown_hosts(state: &AppState, project: &str) -> Option<Arc<Vec<String>>> {
+    let key = project.to_owned();
+    if let Some(h) = state.caches.env_unknown.get(&key) {
+        return Some(h);
+    }
+    match env::unknown_hosts(&state.query, project).await {
+        Ok(h) => {
+            let h = Arc::new(h);
+            state.caches.env_unknown.insert(key, h.clone());
+            Some(h)
+        }
+        Err(err) => {
+            tracing::warn!(project = %project, %err, "environments: unknown hosts not read");
+            None
+        }
+    }
 }

@@ -121,12 +121,7 @@ pub(crate) async fn page(
     };
     match (b, routes) {
         (Ok(mut b), Ok(r)) => {
-            b.environments = crate::environments::visible(
-                &state,
-                &p.id,
-                std::mem::take(&mut b.environments),
-                &f.environment,
-            );
+            crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             html_page(StatusCode::OK, openlens_ui::routes_page(&info, &b, &f, &r))
         }
         (Err(e), _) => html_page(
