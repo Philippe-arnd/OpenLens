@@ -6,15 +6,36 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Added
 
+- **Instance status page** (#803, D-129): one public page for the whole instance at `/status` (with `/status.json`, `/status/badge.svg` and `/status/feed.atom`). An instance admin picks up to 20 projects among those whose own page is on; each shows as a section, the overall state is the worst one, and announcements and maintenance are merged and labelled by project.
+- **Alert channels** (#800, D-128): webhooks and ntfy topics become a list of channels, up to 10 for the instance and 10 per project. A new project inherits the instance's channels; a project's own channels add to them or replace them. Each channel has a Test button that shows the answer, a log of its last 20 deliveries, and retries on a 5xx or no answer. Targets are masked everywhere.
+- **Native alert formats** (#800, D-128): each channel sends in its own format, detected from its address and overridable: Slack, Discord, Microsoft Teams, Google Chat, Mattermost/Rocket.Chat, Telegram, ntfy (including self-hosted with a token), PagerDuty Events v2 and Opsgenie (open, then resolve on the same key), and a generic versioned JSON body ([docs/alert-webhooks.md](docs/alert-webhooks.md)) signed with HMAC-SHA256 when a key is set. Up to 5 extra headers per channel. Keys and header values are never shown again.
+- **Alert routing per channel** (#800): rule groups, environments, projects, minimum severity, resolutions and quiet hours, folded under *Advanced*. The defaults send what a channel got before. A channel whose last 5 deliveries failed is flagged on the setup card, the board and the channel list.
+- **Setup progress** (#799, #805, D-131): `/p/{id}/setup` lists a project's steps in order, says who does each (your agent or you), takes the app address and classifies the other hosts with one select each, and shows *What your agent did* (a dated timeline from its actions) and a *Now* line. The agent can post a one-line status (`onboarding_note`, kept 7 days). The page refreshes itself while the agent works. `onboarding` returns `watch_url`, the link to this page.
+- **One checklist per project** (#799): `setup.status` is the single list behind the project setup card, `verify` and `onboarding`, each step marked as done by the agent or by you. *Feature map pushed* (with its version and health score) and *Users identified* are required steps.
+- **Approval requests** (#804, D-130): for what makes something public or sends data outside (a status page, an alert channel without secrets, sending announcements), the agent files a prepared request (`approval_request`) and an instance admin approves or declines it in one click on Setup progress. Nothing else can be requested, and only instance admins see the requests.
+- **API tokens belong to a team member** (#807, D-127): every token has an owner, and its scope and projects are bounded by the owner's. Disabling the owner refuses their tokens, deleting the owner revokes them, and narrowing their projects narrows their tokens. *Settings → API tokens* shows the owner, the last use and tokens unused for 90 days; *Team* shows each member's tokens; *My profile → API tokens* lists your own and lets you revoke them.
+- **One block to paste** (#799): creating the admin account on Welcome also makes the coding agent's token and opens `/setup/agent`, which shows one block (MCP connection and prompt) to select and paste. The page switches to *Connected* by itself once the agent calls.
+- **Phone layout** (#801): on a phone the header is one sticky line, the menu opens from the logo and the filters (environment included) are in a sheet.
+- **Errors tied to their fields** (#683): failed forms (Welcome, sign-in, profile, invite, project settings, host rules) show an error summary that takes the focus and a message on each field, and keep what was typed.
+- **Real dropdowns** (#799): time zones (grouped by region) and environments (with *Other…* for a custom name) are selects instead of free text.
+- **Slow pages show a waiting panel** (#686): Feature flow, Retention, Audience and Errors stream a panel when they take more than half a second, as the board does.
 - **Show or hide a password while typing it** (#827): the password sign-in, the first-start Welcome page and *My profile → Sign-in* get a "Show password" button. It is the dashboard's one small script besides the replay player (D-132), loaded only on those pages, which alone allow same-origin scripts; without JavaScript the button stays hidden and the forms work as before.
 
 ### Changed
 
+- **A new host rule re-labels its host's past events** (#802, D-126): the last 30 days by default, from the settings form, the API, the CLI (`--no-relabel` to skip) and MCP (`no_relabel`). Saving the app address makes its host `production` automatically. `unknown` leaves the environment selector once no host is left to classify.
+- **Breaking: alert webhooks and ntfy topics moved to alert channels** (#800): on upgrade, a project's existing webhook and ntfy topic become its own channels, so deliveries do not change. `PUT /api/projects/{id}/alerts` and the MCP `alert_set` no longer take `webhook` or `ntfy`; use the channel calls. A stored Slack or Discord webhook now receives Slack blocks or a Discord embed instead of the shared body, and PagerDuty/Opsgenie get board regressions, slower jobs, maintenance and announcements as `info`.
+- **Breaking: creating an API token needs an owner** (#807): the API and CLI default to the admin who creates it. Existing tokens show *No owner* and keep working until assigned.
+- **Welcome answers with the agent setup page** (#799): `POST /welcome` now returns the `/setup/agent` page (200) instead of redirecting to `/`.
+- **The project setup steps changed** (#799): *Releases recorded* is required, and *App address* counts only once the address is set.
+- **MCP `init` returns the deploy hook** (#799) like `openlens-cli init` does (`keep_it_running`).
+- **Board cost** (#748, #791): the release verdict is kept 10 minutes and the week's feedback is read with the board instead of on every page view.
 - **Every delete, revoke and rotate in the web UI goes through the same confirmation dialog** (#681): removing a goal, an objective, a scheduled job or an alert channel, deleting a timeline note or a replay comment, revoking an API token, a share link or an invitation, and rotating the capture key or the deploy hook URL each open the dialog (the page behind it inert) and ask for the action's name typed (`delete`, `remove`, `revoke`, `rotate`). The server refuses these form posts without it, so nothing is lost to a stray click; the tick box that guarded the two rotations is gone. The REST API, the CLI and MCP are unchanged.
 
 ### Fixed
 
 - **Get started's *App wired* ticks with releases the SDK sends** (#834): a release seen in events now counts, not only a recorded deploy, for *App wired*, the project checklist's release step and the *First release recorded* line of *Setup progress*. Ingestion notes it once per project, so `setup.status` still reads no events; an existing app ticks with its next event that carries a release.
+- **Environment rules survive the background seed** (#831): a rule saved while the first capture's seed ran could be overwritten.
 
 ## [0.9.0] - 2026-11-29
 
