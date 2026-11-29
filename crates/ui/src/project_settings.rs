@@ -595,7 +595,7 @@ pub(crate) mod tests {
         &html[start..end]
     }
 
-    fn view(tab: SettingsTab) -> SettingsView<'static> {
+    pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
         SettingsView {
             tab,
             timezone: "Europe/Paris",
