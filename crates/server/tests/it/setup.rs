@@ -42,7 +42,7 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         .map(|t: String| format!("olt_{t}"))
         .unwrap();
     assert!(token.starts_with("olt_"), "{token}");
-    assert!(page.contains("Connect this app to OpenLens at"));
+    assert!(page.contains("Wire an app to OpenLens at"));
     let tokens = h.state.meta.api_tokens().unwrap();
     assert_eq!(tokens.len(), 1);
     assert_eq!(

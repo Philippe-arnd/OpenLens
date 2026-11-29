@@ -6,6 +6,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- The prompt *Get started* gives the coding agent no longer assumes it was opened in the app's repository: it wires the app it sits in, or asks which app and where its code is (#841).
 - The query memory pool is 45 % of the memory limit (128 MiB to 768 MiB, 768 MiB with no limit) instead of the limit minus 256 MiB, so the rest of the process has room under a 1 GiB cap (#748, D-133).
 
 ## [0.10.0] - 2026-11-29

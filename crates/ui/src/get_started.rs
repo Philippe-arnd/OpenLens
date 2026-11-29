@@ -177,11 +177,28 @@ pub fn mcp_add_command(url: &str, token: &str) -> String {
     )
 }
 
-/// The prompt to paste into the agent.
+/// The prompt to paste into the agent (#841): it does not assume the
+/// agent was opened in the app's repository.
 #[must_use]
 pub fn agent_prompt(url: &str) -> String {
     format!(
-        "Connect this app to OpenLens at {url}: the app in the current repository; if this workspace holds several apps, ask me which one first. Start with the MCP tool `onboarding`, then `guide` (or {url}/agents.md), and tell me what you could not do."
+        "Wire an app to OpenLens at {url}. If you are in the app's repository, wire that app; if the workspace holds several apps, or none, ask me which app and where its code is first. Start with the MCP tool `onboarding`, then `guide` (or {url}/agents.md), and tell me what you could not do."
+    )
+}
+
+/// The prompt for a project the person already created (#841, step 3):
+/// it names the project, so the agent wires it instead of making another
+/// one, and the addresses the person gave with their environment.
+#[must_use]
+pub fn project_prompt(url: &str, id: &str, name: &str, hosts: &[(String, String)]) -> String {
+    let served = if hosts.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = hosts.iter().map(|(u, e)| format!("{u} ({e})")).collect();
+        format!(", served at {}", list.join(", "))
+    };
+    format!(
+        "Wire the app {name}{served} to OpenLens at {url}: its project `{id}` already exists, so do not create another one (no `init`); its address and host rules are set. Find the app's code (ask me where it is if you are not in its repository). Start with the MCP tool `onboarding` with project `{id}`, then `guide` (or {url}/agents.md), and tell me what you could not do."
     )
 }
 
@@ -190,7 +207,7 @@ pub fn agent_prompt(url: &str) -> String {
 #[must_use]
 pub fn agent_block(url: &str, token: &str) -> String {
     format!(
-        "Add the OpenLens MCP server, then wire this app.\n\n\
+        "Add the OpenLens MCP server, then wire an app.\n\n\
          1. Add the MCP server (MCP over HTTP, nothing to install). In Claude Code, run:\n\
          {cmd}\n\
          In another client, add an HTTP MCP server named openlens at {url}/mcp with the header \"Authorization: Bearer {token}\".\n\
@@ -359,8 +376,32 @@ mod tests {
         let block = block.split("</pre>").next().unwrap();
         assert!(block.contains("--transport http openlens https://ol.example.com/mcp"));
         assert!(block.contains("Bearer olt_abc"));
-        assert!(block.contains("Connect this app to OpenLens at https://ol.example.com"));
-        assert!(block.contains("ask me which one first"));
+        assert!(block.contains("Wire an app to OpenLens at https://ol.example.com"));
+        // #841: no assumption that the agent sits in the app's repository.
+        assert!(block.contains("or none, ask me which app and where its code is"));
+        assert!(!block.contains("current repository"));
+    }
+
+    /// A project made on step 3 (#841) is named, with its addresses, so
+    /// the agent does not create a second one.
+    #[test]
+    fn the_project_prompt_names_the_project_and_its_addresses() {
+        let hosts = [
+            (
+                "https://shop.example.com".to_owned(),
+                "production".to_owned(),
+            ),
+            (
+                "https://staging.shop.example.com".to_owned(),
+                "staging".to_owned(),
+            ),
+        ];
+        let p = project_prompt("https://ol.example.com", "shop", "Shop", &hosts);
+        assert!(p.contains("project `shop`") && p.contains("no `init`"));
+        assert!(p.contains("https://staging.shop.example.com (staging)"));
+        assert!(
+            !project_prompt("https://ol.example.com", "shop", "Shop", &[]).contains("served at")
+        );
     }
 
     #[test]

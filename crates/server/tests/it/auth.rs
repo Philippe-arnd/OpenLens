@@ -597,7 +597,7 @@ async fn first_owner_login_creates_the_admin_account() {
     // #799: the agent's token is made with the account, belongs to it, and
     // is shown once in the block to paste.
     let page = body_text(created).await;
-    assert!(page.contains("Bearer olt_") && page.contains("Connect this app to OpenLens at"));
+    assert!(page.contains("Bearer olt_") && page.contains("Wire an app to OpenLens at"));
     let tokens = h.state.meta.api_tokens().unwrap();
     assert_eq!(tokens.len(), 1);
     assert_eq!(
