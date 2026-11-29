@@ -145,6 +145,13 @@ pub struct Caches {
     /// a page's settings change).
     pub(crate) status_pages:
         Bounded<String, std::sync::Arc<openlens_engine::commands::status_page::Public>>,
+    /// The instance status page as computed (#803): one entry, 30
+    /// seconds, cleared when its settings or any project's page settings
+    /// change.
+    pub(crate) instance_status: Bounded<
+        (),
+        std::sync::Arc<openlens_engine::commands::instance_status_page::InstancePublic>,
+    >,
     /// When "disk almost full" was last logged.
     pub(crate) disk_logged: Mutex<Option<Instant>>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
@@ -167,6 +174,10 @@ pub struct Caches {
     pub(crate) env_allow: Bounded<String, openlens_engine::environments::AllowState>,
     /// Projects whose environment upgrade seed is running now.
     pub(crate) env_seeding: Bounded<String, ()>,
+    /// Hosts stored as `unknown` per project over 30 days (#802), for
+    /// the environment selector (a minute; cleared on a rule change or a
+    /// re-labelling).
+    pub(crate) env_unknown: Bounded<String, std::sync::Arc<Vec<String>>>,
     /// The last two probes of each monitored environment (#410), keyed
     /// `project|env`.
     pub(crate) env_checks: Bounded<String, Vec<bool>>,
@@ -211,6 +222,7 @@ impl Default for Caches {
             status_buckets: Mutex::default(),
             check_in_buckets: Mutex::default(),
             status_pages: Bounded::new(crate::status_page::CACHED, crate::status_page::TTL),
+            instance_status: Bounded::new(1, crate::status_page::TTL),
             disk_logged: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
             icons_in_flight: Bounded::new(10_000, 5 * MIN),
@@ -221,6 +233,7 @@ impl Default for Caches {
             env_rules: Bounded::new(10_000, MIN),
             env_allow: Bounded::new(10_000, 8 * 24 * 60 * MIN),
             env_seeding: Bounded::new(10_000, 10 * MIN),
+            env_unknown: Bounded::new(10_000, MIN),
             env_checks: Bounded::new(10_000, 10 * MIN),
             replay_rates: Bounded::new(10_000, 25 * 60 * MIN),
             identity_checked: Bounded::new(10_000, 10 * MIN),
@@ -253,6 +266,7 @@ impl Caches {
             ("status_buckets", n(buckets(&self.status_buckets))),
             ("check_in_buckets", n(buckets(&self.check_in_buckets))),
             ("status_pages", n(self.status_pages.len())),
+            ("instance_status", n(self.instance_status.len())),
             ("cookieless", n(self.cookieless.len())),
             ("icons_in_flight", n(self.icons_in_flight.len())),
             ("oidc", n(self.oidc.len())),
@@ -261,6 +275,7 @@ impl Caches {
             ("login_emails", n(self.login_emails.len())),
             ("env_rules", n(self.env_rules.len())),
             ("env_allow", n(self.env_allow.len())),
+            ("env_unknown", n(self.env_unknown.len())),
             ("env_checks", n(self.env_checks.len())),
             ("replay_rates", n(self.replay_rates.len())),
             ("release_builds", n(self.release_builds.len())),

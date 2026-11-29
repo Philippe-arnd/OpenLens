@@ -443,9 +443,10 @@ async fn relabelling_moves_only_the_hosts_events_in_the_window() {
             at("shop.example.com", "c", 4, 2),
         ],
     );
+    // Only the rule: the re-labelling below is the one under test.
     patch(
         &h,
-        serde_json::json!({ "environment_rule": { "host": "kanban-test.example.com", "env": "staging" } }),
+        serde_json::json!({ "environment_rule": { "host": "kanban-test.example.com", "env": "staging" }, "relabel": false }),
     )
     .await;
     let before = stored_by_url(&h).await;
@@ -493,7 +494,7 @@ async fn the_settings_tab_previews_then_relabels() {
     stored_before_upgrade(&h, vec![page("kanban-test.example.com", 1, None)]);
     patch(
         &h,
-        serde_json::json!({ "environment_rule": { "host": "kanban-test.example.com", "env": "qa" } }),
+        serde_json::json!({ "environment_rule": { "host": "kanban-test.example.com", "env": "qa" }, "relabel": false }),
     )
     .await;
     let owner = login_cookie(&h).await;
@@ -524,6 +525,112 @@ async fn the_settings_tab_previews_then_relabels() {
     assert_eq!(
         stored_by_url(&h).await["https://kanban-test.example.com/board"],
         "qa"
+    );
+}
+
+/// The environments the board's selector offers.
+async fn offered(h: &Harness) -> Vec<String> {
+    let (status, v) = api(h, "GET", "/api/projects/default/board", None).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    v["environments"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// #802, D-126: a new rule re-labels its host's past events by default,
+/// and `unknown` then leaves the selector; `relabel: false` keeps them.
+#[tokio::test]
+async fn a_new_rule_relabels_its_host_and_unknown_leaves_the_selector() {
+    let h = harness();
+    capture(&h, vec![]).await;
+    seeded(&h).await;
+    capture(
+        &h,
+        vec![
+            page("journal.example.com", 1, None),
+            page("kanban.example.com", 2, None),
+        ],
+    )
+    .await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let s = stored(&h).await;
+    assert_eq!(s["journal.example.com"], ["unknown"], "{s:?}");
+    assert!(offered(&h).await.contains(&"unknown".to_owned()));
+
+    // Only the rule: the host's events stay unknown, and so does the
+    // selector.
+    let (status, v) = api(
+        &h,
+        "PATCH",
+        "/api/projects/default",
+        Some(serde_json::json!({ "environment_rule": { "host": "kanban.example.com", "env": "production" }, "relabel": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert!(v.get("relabel").is_none(), "{v}");
+    assert_eq!(stored(&h).await["kanban.example.com"], ["unknown"]);
+
+    // The default: the rule moves its host's past events.
+    for host in ["journal.example.com", "kanban.example.com"] {
+        let (status, v) = api(
+            &h,
+            "PATCH",
+            "/api/projects/default",
+            Some(serde_json::json!({ "environment_rule": { "host": host, "env": "production" } })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert!(v["relabel"]["events"].as_u64().unwrap_or(0) > 0, "{v}");
+    }
+    let s = stored(&h).await;
+    assert_eq!(s["journal.example.com"], ["production"], "{s:?}");
+    assert_eq!(s["kanban.example.com"], ["production"], "{s:?}");
+    assert!(
+        !offered(&h).await.contains(&"unknown".to_owned()),
+        "no host is left in unknown"
+    );
+}
+
+/// #799 point 7a: setting the app address classifies its host as
+/// production and re-labels its past events.
+#[tokio::test]
+async fn the_app_address_host_becomes_production() {
+    let h = harness();
+    capture(&h, vec![]).await;
+    seeded(&h).await;
+    capture(&h, vec![page("journal.example.com", 1, None)]).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    assert_eq!(stored(&h).await["journal.example.com"], ["unknown"]);
+    let owner = login_cookie(&h).await;
+    let status = post_form(
+        &h,
+        "/p/default/settings",
+        &owner,
+        "name=Journal&app_url=https%3A%2F%2Fjournal.example.com%2Fapp&timezone=UTC",
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    // The rule and the re-labelling run in the background.
+    for _ in 0..100 {
+        if stored(&h).await["journal.example.com"] == ["production"] {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(stored(&h).await["journal.example.com"], ["production"]);
+    let (_, v) = api(&h, "GET", "/api/projects/default/environments", None).await;
+    assert!(
+        v["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["host"] == "journal.example.com" && r["env"] == "production"),
+        "{v}"
     );
 }
 

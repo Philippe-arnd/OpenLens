@@ -152,6 +152,11 @@ const INSTANCE_TABS: Tabs = &[
     ("/settings/tokens", "API tokens", &["API tokens"]),
     ("/settings/ai", "AI", &["AI"]),
     ("/settings/alerts", "Alerts", &["Alert channels"]),
+    (
+        "/settings/status-page",
+        "Status page",
+        &["Instance status page"],
+    ),
     ("/settings/storage", "Storage", &["Storage and backups"]),
     ("/settings/about", "About", &["About"]),
 ];

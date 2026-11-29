@@ -404,12 +404,7 @@ pub(crate) async fn with_revenue(
 ) -> openlens_engine::Result<(Board, RevenueResult)> {
     let e = cached(state, project, f, map).await?;
     let mut b = (*e.board).clone();
-    b.environments = crate::environments::visible(
-        state,
-        project,
-        std::mem::take(&mut b.environments),
-        &f.environment,
-    );
+    crate::environments::offer(state, project, &mut b, &f.environment).await;
     Ok((b, (*e.revenue).clone()))
 }
 

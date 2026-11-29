@@ -26,7 +26,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}",
         "admin",
-        "Rename a project, set its time zone or its environment settings (host rules, aliases, hidden environments, checks per environment).",
+        "Rename a project, set its time zone or its environment settings (host rules, aliases, hidden environments, checks per environment). A new `environment_rule` also re-labels its host's events of the last 30 days (returned as `relabel`) unless `relabel` is false.",
     ),
     (
         "GET",
@@ -472,6 +472,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/status-page",
         "write",
         "Change the public status page: only the fields given change. `enabled` (needs a slug), `slug` (3 to 40 of a-z, 0-9 and -, unique across projects), `components` (`[{environment, name, response_time}]`; production is always first).",
+    ),
+    (
+        "GET",
+        "/api/status-page",
+        "admin",
+        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name}]` in the page's order; an empty `name` is the project's name), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name` and `slug`) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg` and `/status/feed.atom`), public, without a token.",
+    ),
+    (
+        "PUT",
+        "/api/status-page",
+        "admin",
+        "Change the instance status page: only the fields given change. `enabled`, `title` (one line, 60 characters at most; empty: Status), `projects` (`[{project, name}]`, at most 20, each with its own status page on; the list replaces the current one).",
     ),
     (
         "GET",
