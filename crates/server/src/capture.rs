@@ -142,16 +142,12 @@ const KEY_BURST: f64 = 200_000.0;
 /// production; tests that call the router directly have none).
 pub(crate) type Peer = Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>;
 
-/// A proxy we take `X-Forwarded-For` from: the host itself or a private
-/// network (Docker, Compose, a cluster), never the internet.
+/// A proxy we take `X-Forwarded-For` from: loopback, and the networks
+/// `OPENLENS_TRUSTED_PROXIES` lists or, without it, the ones this host is
+/// attached to (SEC-A, D-125). Not every private address: on a LAN or
+/// behind a userland proxy, ordinary clients have one too.
 pub(crate) fn trusted_proxy(ip: std::net::IpAddr) -> bool {
-    // An IPv4 peer on a dual-stack listener arrives as `::ffff:a.b.c.d`.
-    match ip.to_canonical() {
-        std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
-        std::net::IpAddr::V6(v) => {
-            v.is_loopback() || v.is_unique_local() || v.is_unicast_link_local()
-        }
-    }
+    crate::proxies::trusted(ip)
 }
 
 /// Who to rate-limit: the connection's address, or, behind a trusted
@@ -478,7 +474,6 @@ mod tests {
         use std::net::{IpAddr, Ipv4Addr, SocketAddr};
         let mapped = |v4: Ipv4Addr| IpAddr::V6(v4.to_ipv6_mapped());
         assert!(super::trusted_proxy(mapped(Ipv4Addr::LOCALHOST)));
-        assert!(super::trusted_proxy(mapped(Ipv4Addr::new(10, 0, 0, 2))));
         assert!(!super::trusted_proxy(mapped(Ipv4Addr::new(203, 0, 113, 9))));
         let peer = Some(axum::Extension(axum::extract::ConnectInfo(
             SocketAddr::new(mapped(Ipv4Addr::new(203, 0, 113, 9)), 40_000),

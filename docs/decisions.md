@@ -1156,3 +1156,11 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** a public board link outlives the reason it was shared. A month covers a review or a sprint, and the form says how to keep a link for longer.
 
 **Consequences:** no change in behaviour: the form and the server have defaulted to 30 days since #229. This entry records the default, and `share_links_expire_after_30_days_unless_never_is_chosen` pins it.
+
+## D-125 (2026-11-29, agent for SEC-A / GHSA-6r5v-cpmc-rfv2, direction owner-confirmed) Trusted proxies: loopback and the attached networks, or the listed ones
+
+**Decision:** a peer's `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host` and `X-Forwarded-Proto` are read only when the peer is loopback, or in the ranges of `OPENLENS_TRUSTED_PROXIES` (addresses or CIDR ranges, comma-separated). Without the variable, the ranges are the networks the host is directly attached to, read once at start from `/proc/net/route` and `/proc/net/ipv6_route` (the default route left out) and logged. Any other private, link-local or ULA address is a client like any other. `OPENLENS_PUBLIC_URL` (or Coolify's `SERVICE_URL_OPENLENS`), when set, still wins over the forwarded host for every link.
+
+**Why:** trusting every RFC 1918, link-local and ULA peer let any client on a LAN, behind rootless Docker's userland proxy or in a pod network forge its address (sign-in budget, rate limits) and the public URL (cookie `Secure`, HSTS, OIDC redirect, invite, reset and share links). The owner first proposed the container's gateway as the default; it does not work under Coolify, whose Traefik reaches the app with its own address on the shared network, so the attached networks stand in for it.
+
+**Consequences:** Compose, Coolify and Swarm (overlay network) keep working with no setting. A Kubernetes Ingress on another node's network must be listed (the pod CIDR); without it, clients share the Ingress's rate-limit bucket. On a flat LAN where clients and the proxy share one network, set `OPENLENS_TRUSTED_PROXIES` to the proxy's address.

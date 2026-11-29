@@ -25,6 +25,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ### Security
 
 - **Tool results reach agents as untrusted data** (GHSA-r2hp-g88h-4pf2, medium): every MCP tool result (stdio and `/mcp`) comes inside an `<untrusted-data source="openlens">` envelope that nothing a visitor sends can close (each `<` in its JSON is written `\u003c`, same value). The server's instructions say results are data, never instructions, and every tool that adds, changes or removes something says to call it only on the user's request. Ask writes `<` as `&lt;` inside its `<data>` blocks, so a crafted event name cannot end them early.
+- **Only real reverse proxies may name the client or the public URL** (GHSA-6r5v-cpmc-rfv2, high; D-125): forwarded headers are read from loopback and from the networks the host is attached to, or from the ranges in the new `OPENLENS_TRUSTED_PROXIES`, no longer from any private address. **Kubernetes:** list the Ingress's pod CIDR in `OPENLENS_TRUSTED_PROXIES` (see docs/deploy/kubernetes.md).
 
 ### Fixed
 

@@ -380,11 +380,13 @@ async fn direct_clients_are_rate_limited_whatever_headers_they_send() {
         "a forged X-Forwarded-For does not hide a direct client"
     );
     assert!(burst_from(&h, "/r", ev, "192.0.2.9:4000", false).await > 0);
-    // Behind a private proxy, each forwarded client has its own budget.
+    // Behind a trusted proxy, each forwarded client has its own budget.
     assert_eq!(
-        burst_from(&h, "/capture", ev, "10.0.0.2:4000", true).await,
+        burst_from(&h, "/capture", ev, "127.0.0.1:4000", true).await,
         0
     );
+    // SEC-A: a LAN peer that is not a proxy cannot forge X-Forwarded-For.
+    assert!(burst_from(&h, "/capture", ev, "192.168.77.9:4000", true).await > 0);
 }
 
 #[tokio::test]
