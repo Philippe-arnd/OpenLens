@@ -578,7 +578,7 @@ async fn first_owner_login_creates_the_admin_account() {
     let created =
         welcome("email=Phil%40Example.com&password=violet+tram+seven&again=violet+tram+seven")
             .await;
-    assert_eq!(created.headers()["location"], "/");
+    assert_eq!(created.status(), StatusCode::OK);
     let user = created.headers()["set-cookie"]
         .to_str()
         .unwrap()
@@ -589,6 +589,21 @@ async fn first_owner_login_creates_the_admin_account() {
     assert_ne!(user, owner, "the session now belongs to the new account");
     let users = h.state.meta.users().unwrap();
     assert_eq!(users.len(), 1);
+    // #799: the agent's token is made with the account, belongs to it, and
+    // is shown once in the block to paste.
+    let page = body_text(created).await;
+    assert!(page.contains("Bearer olt_") && page.contains("Connect this app to OpenLens at"));
+    let tokens = h.state.meta.api_tokens().unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(
+        (
+            tokens[0].scope.as_str(),
+            tokens[0].projects.is_none(),
+            tokens[0].label.as_str(),
+            tokens[0].owner.as_deref()
+        ),
+        ("write", true, "coding agent", Some(users[0].id.as_str()))
+    );
     assert_eq!(
         (users[0].email.as_str(), users[0].role.as_str()),
         ("phil@example.com", "admin")

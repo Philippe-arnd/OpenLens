@@ -30,6 +30,10 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()["cache-control"], "no-store");
+    assert!(
+        r.headers().get("refresh").is_none(),
+        "a refresh would lose the token"
+    );
     let page = body_text(r).await;
     let token: String = page
         .split("Bearer olt_")
@@ -49,7 +53,11 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         ),
         ("write", true, "my agent")
     );
-    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    // While the token waits for its first call, the page refreshes itself
+    // (#799); never while it shows the token.
+    let waiting = get(&h, "/setup/agent", Some(&owner), false).await;
+    assert_eq!(waiting.headers()["refresh"], "5");
+    let again = body_text(waiting).await;
     assert!(
         !again.contains(&token),
         "a reload never shows the token again"
@@ -68,8 +76,18 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(done_of(&h, &owner).await, "1");
-    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    // #799 point 3: the page reads the same `setup.status` as `onboarding`
+    // and turns into the connected screen, without the token form, and
+    // stops refreshing.
+    let onboarding = api_setup(&h, &token).await;
+    assert_eq!(onboarding["steps"][1]["done"], true, "{onboarding}");
+    let connected = get(&h, "/setup/agent", Some(&owner), false).await;
+    assert!(connected.headers().get("refresh").is_none());
+    let again = body_text(connected).await;
     assert!(again.contains("my agent · last call"), "{again}");
+    assert!(again.contains("Your coding agent is connected"), "{again}");
+    assert!(!again.contains("action=\"/setup/agent\""), "{again}");
+    assert!(again.contains("href=\"/setup\""));
 
     // A capture with the project's key ticks step 3 (the batch also
     // identifies a user with a role).

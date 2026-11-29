@@ -113,15 +113,34 @@ pub fn get_started_page(s: &Status) -> Markup {
 pub struct AgentSetup<'a> {
     /// This server's public address (`https://analytics.example.com`).
     pub url: &'a str,
-    /// The token just made: shown once, on the answer to the POST.
+    /// The token just made: shown once, on the answer to the POST (or to
+    /// `/welcome`, which makes it with the account).
     pub token: Option<&'a str>,
-    /// Where step 2 stands ("Waiting for the agent…").
+    /// Where step 2 stands ("Claude Code 2.1 · just now").
     pub state: Option<&'a str>,
-    /// Step 2 is done.
+    /// Step 2 is done: the same `setup.status` as the MCP `onboarding`.
     pub connected: bool,
+    /// A token exists and none has been used yet: the page waits for the
+    /// agent.
+    pub waiting: bool,
+    /// The form for another token was asked for.
+    pub new: bool,
     /// Why the token could not be made.
     pub error: Option<&'a str>,
 }
+
+impl AgentSetup<'_> {
+    /// The page refreshes itself (#799): it waits for the agent's first
+    /// call and holds no token, form or error that a reload would wipe.
+    #[must_use]
+    pub fn refreshes(&self) -> bool {
+        self.waiting && !self.connected && self.token.is_none() && !self.new && self.error.is_none()
+    }
+}
+
+/// Where the human follows the setup once the agent is connected: the
+/// Get started card (a per-project progress screen is #805).
+pub const SETUP_PROGRESS: &str = "/setup";
 
 /// The MCP command for Claude Code, with this server and `token`: MCP
 /// over HTTP (#780), nothing to install.
@@ -140,55 +159,96 @@ pub fn agent_prompt(url: &str) -> String {
     )
 }
 
-/// `/setup/agent`: make the agent's token, then three blocks to copy.
+/// The one block to paste into the coding agent (#799): the MCP
+/// connection over HTTP with `token`, then the prompt.
+#[must_use]
+pub fn agent_block(url: &str, token: &str) -> String {
+    format!(
+        "Add the OpenLens MCP server, then wire this app.\n\n\
+         1. Add the MCP server (MCP over HTTP, nothing to install). In Claude Code, run:\n\
+         {cmd}\n\
+         In another client, add an HTTP MCP server named openlens at {url}/mcp with the header \"Authorization: Bearer {token}\".\n\
+         If its tools do not show up yet, ask me to reload the MCP servers (in Claude Code: /mcp), then go on.\n\n\
+         2. {prompt}",
+        cmd = mcp_add_command(url, token),
+        prompt = agent_prompt(url),
+    )
+}
+
+/// The block, selected whole by one click (`user-select: all`): copying
+/// needs JavaScript, so the page says how (rule 12).
+fn paste_block(url: &str, token: &str) -> Markup {
+    html! {
+        pre.snippet aria-label="The block to paste into your coding agent" { code { (agent_block(url, token)) } }
+        p.small.muted { "Click the block to select all of it, then copy it (Ctrl+C, or ⌘C on a Mac) and paste it into your coding agent." }
+    }
+}
+
+fn agent_token_form() -> Markup {
+    html! {
+        form.card.wide.form-card method="post" action="/setup/agent" aria-labelledby="agent-token-h" {
+            div.section-head { h2 #agent-token-h { (icon("code")) "Create the agent token" } }
+            div.form-grid {
+                label.field { "Label" input type="text" name="label" value="coding agent" maxlength="100" required; small { "Shown in Settings → API tokens, never the token itself." } }
+            }
+            (crate::project_settings::form_foot("Create the agent token", html! { "A " code { "write" } " token for every project, shown once in the block to paste." }))
+        }
+    }
+}
+
+/// `/setup/agent`: the agent's token in one block to paste, then the wait
+/// for its first call (the page refreshes itself), then the connected
+/// screen.
 pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
-    let token = v.token.unwrap_or("<the agent token>");
-    let json = format!(
-        "{{\"mcpServers\": {{\"openlens\": {{\"type\": \"http\", \"url\": \"{}/mcp\", \"headers\": {{\"Authorization\": \"Bearer {token}\"}}}}}}}}",
-        v.url
-    );
+    let connected = v.connected && v.token.is_none() && !v.new;
+    let title = if connected {
+        "Your coding agent is connected"
+    } else {
+        "Connect your coding agent"
+    };
     layout(
-        "Connect your coding agent",
+        title,
         None,
         html! {
             div.heading { div {
-                h1 { "Connect your coding agent" }
+                h1 { (title) }
                 p.muted { "Your coding agent wires each app: it creates the project, adds the SDK with roles, writes the feature map and records releases. It needs its own token, never the admin token." }
             } }
             @if let Some(e) = v.error { p.alert role="alert" { (e) } }
             @if let Some(t) = v.token {
-                section.card.wide {
-                    h2.mint { (icon("task")) "The agent's token" }
-                    p { "Copy it now: it is stored hashed and will not be shown again. It may create projects and wire them (" code { "write" } "), not manage the team; revoke it in Settings → API tokens." }
-                    pre.snippet { code { (t) } }
+                section.card.wide aria-labelledby="agent-paste-h" {
+                    h2.mint id="agent-paste-h" { (icon("task")) "Paste this into your coding agent" }
+                    p { "It holds the agent's token: copy it now, it is stored hashed and will not be shown again. The token may create projects and wire them (" code { "write" } "), not manage the team; revoke it in Settings → API tokens." }
+                    (paste_block(v.url, t))
+                    div.actions { a.btn.primary href="/setup/agent" { "I pasted it: wait for the agent" } }
+                    p.small.muted { "The next page checks every 5 seconds and changes on its own once the agent is connected." }
+                }
+            } @else if connected {
+                section.card.wide aria-label="Agent" {
+                    p { span.status.good { "Connected" } " " (v.state.unwrap_or_default()) }
+                    p { "Your agent now creates the project and wires the app. Each step ticks itself on Get started as OpenLens sees it, and the agent asks you when it needs you." }
+                    div.actions {
+                        a.btn.primary href=(SETUP_PROGRESS) { "See the setup progress" }
+                        a.btn href="/setup/agent?new=1" { "Connect another agent" }
+                    }
+                }
+            } @else if v.waiting && !v.new {
+                section.card.wide aria-label="Agent" {
+                    p { span.status { "Waiting" } " Waiting for the agent's first call. This page checks every 5 seconds and changes on its own once the agent is connected." }
+                    p.small { "The agent connects with its first MCP call, once you pasted the block. The token was shown once: lost it? " a href="/setup/agent?new=1" { "Create another token" } "." }
+                    div.actions { a.btn href="/setup" { "Back to Get started" } }
                 }
             } @else {
-                form.card.wide.form-card method="post" action="/setup/agent" aria-labelledby="agent-token-h" {
-                    div.section-head { h2 #agent-token-h { (icon("code")) "Create the agent token" } }
-                    div.form-grid {
-                        label.field { "Label" input type="text" name="label" value="coding agent" maxlength="100" required; small { "Shown in Settings → API tokens, never the token itself." } }
-                    }
-                    (crate::project_settings::form_foot("Create the agent token", html! { "A " code { "write" } " token for every project, shown once." }))
+                (agent_token_form())
+                section.card.wide aria-labelledby="agent-paste-h" {
+                    h2 #agent-paste-h { "What you will paste" }
+                    p.small { "One block for your coding agent: the MCP connection with its token, then the prompt. The token is filled in once it is made." }
+                    (paste_block(v.url, "<the agent token>"))
                 }
             }
-            section.card.wide.agent-blocks aria-labelledby="agent-blocks-h" {
-                h2 #agent-blocks-h { "Then, in your coding agent" }
-                h3 { "1. Add the MCP server" }
-                p.small { "Claude Code, in the app's checkout (nothing to install: OpenLens serves MCP over HTTP):" }
-                pre.snippet { code { (mcp_add_command(v.url, token)) } }
-                p.small { "Another client (" code { "mcp.json" } "):" }
-                pre.snippet { code { (json) } }
-                h3 { "2. Paste this prompt into the agent" }
-                pre.snippet { code { (agent_prompt(v.url)) } }
-                h3 { "Later, in the app's CI" }
+            section.card.wide aria-labelledby="agent-ci-h" {
+                h2 #agent-ci-h { "Later, in the app's CI" }
                 p.small { "Recording releases, uploading source maps and checking the map against the code use " code { "openlens-cli" } ": it is in the release archive (Linux, amd64 and arm64), or the GitHub Action does it for you." }
-            }
-            section.card.wide aria-label="Agent" {
-                p {
-                    @if v.connected { span.status.good { "Connected" } " " } @else { span.status { "Not yet" } " " }
-                    (v.state.unwrap_or("Waiting for the agent's first call. Reload this page to check."))
-                }
-                div.actions { a.btn href="/setup" { "Back to Get started" } }
             }
         },
     )
@@ -245,26 +305,69 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_page_shows_the_token_once_and_the_blocks_always() {
+    fn the_agent_page_gives_one_block_with_the_token_once() {
         let url = "https://ol.example.com";
-        let before = setup_agent(&AgentSetup {
+        let before = AgentSetup {
             url,
             ..AgentSetup::default()
-        })
-        .into_string();
-        assert!(before.contains("action=\"/setup/agent\""));
-        assert!(before.contains("&lt;the agent token&gt;"));
-        assert!(before.contains("--transport http openlens https://ol.example.com/mcp"));
-        assert!(before.contains("Connect this app to OpenLens at https://ol.example.com"));
-        // #799: from a workspace of several apps, the agent asks first.
-        assert!(before.contains("ask me which one first"));
-        let after = setup_agent(&AgentSetup {
+        };
+        let page = setup_agent(&before).into_string();
+        assert!(page.contains("action=\"/setup/agent\""));
+        assert!(page.contains("&lt;the agent token&gt;"));
+        assert!(!before.refreshes(), "nothing to wait for before a token");
+        let made = AgentSetup {
             url,
             token: Some("olt_abc"),
             ..AgentSetup::default()
-        })
-        .into_string();
-        assert!(!after.contains("action=\"/setup/agent\""));
-        assert!(after.contains("Bearer olt_abc"));
+        };
+        let page = setup_agent(&made).into_string();
+        assert!(!page.contains("action=\"/setup/agent\""));
+        assert!(!made.refreshes(), "a reload would lose the token");
+        // #799: one block holds the MCP connection with the token and the
+        // prompt.
+        assert_eq!(page.matches("<pre").count(), 1);
+        let block = page.split("<pre").nth(1).unwrap();
+        let block = block.split("</pre>").next().unwrap();
+        assert!(block.contains("--transport http openlens https://ol.example.com/mcp"));
+        assert!(block.contains("Bearer olt_abc"));
+        assert!(block.contains("Connect this app to OpenLens at https://ol.example.com"));
+        assert!(block.contains("ask me which one first"));
+    }
+
+    #[test]
+    fn the_agent_page_waits_then_shows_the_connected_agent() {
+        let url = "https://ol.example.com";
+        let waiting = AgentSetup {
+            url,
+            waiting: true,
+            ..AgentSetup::default()
+        };
+        assert!(waiting.refreshes());
+        let page = setup_agent(&waiting).into_string();
+        assert!(page.contains("checks every 5 seconds"));
+        assert!(!page.contains("action=\"/setup/agent\""));
+        let another = AgentSetup {
+            new: true,
+            ..waiting
+        };
+        assert!(!another.refreshes(), "a reload would wipe the form");
+        assert!(
+            setup_agent(&another)
+                .into_string()
+                .contains("action=\"/setup/agent\"")
+        );
+        let connected = AgentSetup {
+            url,
+            connected: true,
+            state: Some("Claude Code 2.1 · just now"),
+            ..AgentSetup::default()
+        };
+        assert!(!connected.refreshes());
+        let page = setup_agent(&connected).into_string();
+        assert!(page.contains("Your coding agent is connected"));
+        assert!(page.contains("Claude Code 2.1 · just now"));
+        assert!(page.contains(&format!("href=\"{SETUP_PROGRESS}\"")));
+        assert!(!page.contains("action=\"/setup/agent\""));
+        assert!(!page.contains("Connect your coding agent"));
     }
 }

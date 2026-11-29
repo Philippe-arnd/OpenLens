@@ -350,7 +350,9 @@ pub(super) struct WelcomeForm {
 }
 
 /// Create the owner's admin account (with its password while password
-/// sign-in is on) and continue the session as that user.
+/// sign-in is on), then the coding agent's token, owned by that account
+/// (#799: one click less), and continue the session as that user on
+/// `/setup/agent`, which shows the token once in the block to paste.
 pub(super) async fn welcome_create(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -365,7 +367,25 @@ pub(super) async fn welcome_create(
     }
     let pw = password.then_some(f.password.as_str());
     match crate::users::create_owner_account(&state, &f.email, pw).await {
-        Ok(id) => crate::users::signed_in_as(&state, &headers, &id, "/"),
+        Ok(id) => {
+            let made =
+                crate::setup::create_agent_token(&state, &headers, "", Some(id.clone())).await;
+            let page = match &made {
+                Ok(token) => crate::setup::AgentView {
+                    token: Some(token.as_str()),
+                    ..crate::setup::AgentView::default()
+                },
+                // The account is made: the page says why the token is not
+                // and offers its form.
+                Err(m) => crate::setup::AgentView {
+                    error: Some(m.as_str()),
+                    new: true,
+                    ..crate::setup::AgentView::default()
+                },
+            };
+            let r = crate::setup::render(&state, &headers, &page).await;
+            crate::users::with_session(&state, &headers, &id, r)
+        }
         Err(m) => welcome_view(StatusCode::BAD_REQUEST, Some(&m)),
     }
 }
