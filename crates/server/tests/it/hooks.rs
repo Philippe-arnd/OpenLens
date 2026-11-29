@@ -231,9 +231,37 @@ async fn a_wrong_secret_answers_like_no_route_and_rotation_retires_the_old_url()
 
     // Rotation from the Releases page: the new URL is shown once.
     let cookie = login_cookie(&h).await;
-    let (s, _) = post_form_body(&h, "/p/default/releases/hook", &cookie, "").await;
-    assert_eq!(s, StatusCode::BAD_REQUEST, "rotating needs the box ticked");
-    let (s, page) = post_form_body(&h, "/p/default/releases/hook", &cookie, "confirm=yes").await;
+    // Rotating is confirmed in its dialog (#681): the old tick box's `yes`
+    // no longer does, and the old URL keeps working.
+    for body in ["", "confirm=yes"] {
+        let (s, _) = post_form_body(&h, "/p/default/releases/hook", &cookie, body).await;
+        assert_eq!(
+            s,
+            StatusCode::BAD_REQUEST,
+            "rotating needs its confirmation"
+        );
+    }
+    let old_secret = old.rsplit('/').next().unwrap();
+    assert!(
+        h.state
+            .meta
+            .deploy_hook_project(old_secret)
+            .unwrap()
+            .is_some()
+    );
+    let dialog = body_text(
+        get(
+            &h,
+            "/p/default/releases?confirm=rotate",
+            Some(&cookie),
+            false,
+        )
+        .await,
+    )
+    .await;
+    assert!(dialog.contains("class=\"shell\" inert"), "{dialog}");
+    assert!(dialog.contains("action=\"/p/default/releases/hook\""));
+    let (s, page) = post_form_body(&h, "/p/default/releases/hook", &cookie, "confirm=rotate").await;
     assert_eq!(s, StatusCode::OK);
     let at = page.find("/hooks/deploy/dh_").unwrap();
     let new: String = page[at..]

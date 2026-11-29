@@ -1,5 +1,6 @@
 //! Settings → API tokens and sessions (#342): list, create (the value is
-//! shown once) and revoke scoped API tokens, and *Sign out everywhere*,
+//! shown once), assign an owner to and revoke scoped API tokens, each
+//! through its engine command (#807, D-127), and *Sign out everywhere*,
 //! which refuses every session cookie issued so far. Admins only.
 
 use std::sync::atomic::Ordering;
@@ -7,60 +8,121 @@ use std::sync::atomic::Ordering;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use openlens_engine::commands::tokens::{
+    Assign, AssignInput, Create, CreateInput, List, ListInput, Revoke, RevokeInput,
+};
+use openlens_engine::commands::{Command, Error};
+use serde::Deserialize;
 
 use crate::AppState;
 use crate::auth;
 use crate::web::html_page;
 
-async fn render(
-    state: &AppState,
+/// What the page shows besides the list.
+#[derive(Default)]
+struct Shown<'a> {
     created: Option<String>,
-    notice: Option<&str>,
-    error: Option<&str>,
-) -> Response {
-    render_with(state, created, notice, error, None).await
+    notice: Option<&'a str>,
+    error: Option<&'a str>,
+    confirm: Option<openlens_ui::Confirm>,
+    /// `?confirm=revoke&item=<id>`: that token's revoke dialog (#681).
+    pending: Option<openlens_ui::Pending>,
+    owner: Option<String>,
 }
 
-/// [`render`], with the dialog of a destructive action open (#545).
-async fn render_with(
+async fn render(
     state: &AppState,
+    headers: &HeaderMap,
     created: Option<String>,
     notice: Option<&str>,
     error: Option<&str>,
-    confirm: Option<openlens_ui::Confirm>,
 ) -> Response {
+    let shown = Shown {
+        created,
+        notice,
+        error,
+        ..Shown::default()
+    };
+    render_with(state, headers, shown).await
+}
+
+/// [`render`], with the dialog of a destructive action open (#545) or the
+/// list filtered by owner.
+/// Every handler here took [`crate::access::Admin`], so the caller is an
+/// admin of every project even once *Sign out everywhere* has made the
+/// request's own cookie stale.
+async fn render_with(state: &AppState, headers: &HeaderMap, shown: Shown<'_>) -> Response {
+    let caller = openlens_engine::commands::Caller {
+        admin: true,
+        ..crate::commands::caller(state, headers)
+    };
+    let mut error = shown.error.map(str::to_owned);
+    let mut owner = shown.owner;
+    let input = ListInput {
+        owner: owner.clone(),
+    };
+    let listed = match List::run(state, &caller, input).await {
+        // An unknown owner in the filter: say so over the whole list.
+        Err(Error::Invalid(m)) if owner.is_some() => {
+            error = Some(m);
+            owner = None;
+            List::run(state, &caller, ListInput::default()).await
+        }
+        other => other,
+    };
     let meta = state.meta.clone();
     let loaded = tokio::task::spawn_blocking(move || {
-        Ok::<_, openlens_meta::MetaError>((meta.api_tokens()?, meta.projects()?))
+        Ok::<_, openlens_meta::MetaError>((meta.projects()?, meta.users()?))
     })
     .await;
-    let Ok(Ok((tokens, projects))) = loaded else {
-        return html_page(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            openlens_ui::message("Unavailable", "The metadata store is unavailable."),
-        );
+    let (list, (projects, users)) = match (listed, loaded) {
+        (Ok(list), Ok(Ok(rest))) => (list, rest),
+        _ => {
+            return html_page(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                openlens_ui::message("Unavailable", "The metadata store is unavailable."),
+            );
+        }
     };
+    // The instance owner first, then every enabled member.
+    let mut members = vec![(
+        openlens_meta::OWNER.to_owned(),
+        "Instance owner (admin token)".to_owned(),
+    )];
+    members.extend(users.into_iter().filter(|u| !u.disabled).map(|u| {
+        let who = u.name.unwrap_or_else(|| u.email.clone());
+        (u.id, format!("{who} · {}", u.role))
+    }));
     let view = openlens_ui::TokensView {
-        tokens: tokens
+        tokens: list
+            .tokens
             .into_iter()
             .map(|t| openlens_ui::TokenRow {
-                id: t.id,
-                label: t.label,
-                scope: t.scope,
-                projects: t.projects,
-                created_at: t.created_at,
-                last_used: t.last_used,
+                id: t.token.id,
+                label: t.token.label,
+                scope: t.token.scope,
+                projects: t.token.projects,
+                created_at: t.token.created_at,
+                last_used: t.token.last_used,
                 last_client: t
+                    .token
                     .last_client
                     .as_deref()
                     .map(openlens_engine::commands::setup::client_name),
+                owner: t.owner_name,
+                unused: t.unused,
             })
             .collect(),
+        members,
+        me: caller.user,
+        owner_filter: owner,
+        without_owner: list.without_owner,
         projects: projects.into_iter().map(|p| (p.id, p.name)).collect(),
-        created,
-        notice: notice.map(str::to_owned),
-        error: error.map(str::to_owned),
-        confirm,
+        created: shown.created,
+        notice: shown.notice.map(str::to_owned),
+        error,
+        confirm: shown.confirm,
+        pending: shown.pending,
         admin_token_agent: crate::setup::status(state)
             .await
             .and_then(|s| s.admin_token_agent),
@@ -74,17 +136,38 @@ async fn render_with(
     r
 }
 
-/// `GET /settings/tokens` (`?confirm=sign-out`: the dialog of *Sign out
-/// everywhere*, whose POST is unchanged).
+/// The page's query: `?confirm=sign-out` opens the dialog of *Sign out
+/// everywhere* (whose POST is unchanged), `?confirm=revoke&item=<id>` the
+/// one revoking that token (#681); `?owner=` filters the list by owner (a
+/// member's id, `owner`, or `none`).
+#[derive(Deserialize, Default)]
+pub(crate) struct PageQuery {
+    #[serde(default)]
+    confirm: Option<String>,
+    #[serde(default)]
+    item: Option<String>,
+    #[serde(default)]
+    owner: Option<String>,
+}
+
+/// `GET /settings/tokens`.
 pub(crate) async fn page(
     _: crate::access::Admin,
     State(state): State<AppState>,
-    Query(q): Query<crate::explore::ConfirmQuery>,
+    headers: HeaderMap,
+    Query(q): Query<PageQuery>,
 ) -> Response {
-    render_with(&state, None, None, None, q.action()).await
+    let shown = Shown {
+        confirm: openlens_ui::Confirm::parse(q.confirm.as_deref()),
+        pending: openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref()),
+        owner: q.owner.filter(|o| !o.trim().is_empty()),
+        ..Shown::default()
+    };
+    render_with(&state, &headers, shown).await
 }
 
-/// `POST /settings/tokens`: create one; its value is shown once.
+/// `POST /settings/tokens`: create one for a team member; its value is
+/// shown once.
 pub(crate) async fn create(
     _: crate::access::Admin,
     State(state): State<AppState>,
@@ -94,11 +177,13 @@ pub(crate) async fn create(
     // One `project` field per ticked project (none: every project), which
     // a struct cannot take from a form: read the pairs.
     let pairs: Vec<(String, String)> = serde_urlencoded::from_bytes(&body).unwrap_or_default();
-    let (mut label, mut scope, mut picked) = (String::new(), String::new(), Vec::new());
+    let (mut label, mut scope, mut owner, mut picked) =
+        (String::new(), String::new(), None, Vec::new());
     for (k, v) in pairs {
         match k.as_str() {
             "label" => label = v.trim().to_owned(),
             "scope" => scope = v,
+            "owner" => owner = Some(v),
             "project" if picked.len() < 100 => picked.push(v),
             _ => {}
         }
@@ -106,49 +191,101 @@ pub(crate) async fn create(
     if label.is_empty() {
         return render(
             &state,
+            &headers,
             None,
             None,
             Some("Give the token a label: what it is for."),
         )
         .await;
     }
-    let projects = (!picked.is_empty()).then_some(picked);
-    let meta = state.meta.clone();
-    let made = tokio::task::spawn_blocking(move || {
-        meta.create_api_token(&scope, projects.as_deref(), &label)
-    })
-    .await;
-    match made {
-        Ok(Ok((t, plain))) => {
+    let input = CreateInput {
+        scope,
+        projects: (!picked.is_empty()).then_some(picked),
+        label,
+        owner,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    match Create::run(&state, &caller, input).await {
+        Ok(made) => {
             crate::privacy::audit(
                 &state,
                 &headers,
                 None,
                 "token.create",
-                &format!("{} {}", t.id, t.scope),
+                &format!(
+                    "{} {} for {}",
+                    made.info.id,
+                    made.info.scope,
+                    made.info.owner.as_deref().unwrap_or("?")
+                ),
             );
-            render(&state, Some(plain), None, None).await
+            render(&state, &headers, Some(made.token), None, None).await
         }
-        Ok(Err(e)) => render(&state, None, None, Some(&e.to_string())).await,
-        Err(_) => render(&state, None, None, Some("The token could not be created.")).await,
+        Err(Error::Invalid(m)) => render(&state, &headers, None, None, Some(&m)).await,
+        Err(_) => {
+            render(
+                &state,
+                &headers,
+                None,
+                None,
+                Some("The token could not be created."),
+            )
+            .await
+        }
     }
 }
 
-/// `POST /settings/tokens/{id}/revoke`.
+#[derive(Deserialize)]
+pub(crate) struct OwnerForm {
+    #[serde(default)]
+    owner: String,
+}
+
+/// `POST /settings/tokens/{id}/owner`: give a token to a team member.
+pub(crate) async fn assign(
+    _: crate::access::Admin,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    axum::extract::Form(f): axum::extract::Form<OwnerForm>,
+) -> Response {
+    let caller = crate::commands::caller(&state, &headers);
+    let input = AssignInput { id, owner: f.owner };
+    match Assign::run(&state, &caller, input).await {
+        Ok(t) => {
+            crate::privacy::audit(
+                &state,
+                &headers,
+                None,
+                "token.assign",
+                &format!("{} to {}", t.id, t.owner.as_deref().unwrap_or("?")),
+            );
+            render(&state, &headers, None, Some("Owner assigned."), None).await
+        }
+        Err(Error::Invalid(m)) => render(&state, &headers, None, None, Some(&m)).await,
+        Err(_) => render(&state, &headers, None, None, Some("No such token.")).await,
+    }
+}
+
+/// `POST /settings/tokens/{id}/revoke`, once `revoke` is typed in its
+/// dialog (#681).
 pub(crate) async fn revoke(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    axum::extract::Form(f): axum::extract::Form<crate::explore::TypedConfirm>,
 ) -> Response {
-    let meta = state.meta.clone();
-    let key = id.clone();
-    match tokio::task::spawn_blocking(move || meta.revoke_api_token(&key)).await {
-        Ok(Ok(true)) => {
-            crate::privacy::audit(&state, &headers, None, "token.revoke", &id);
-            render(&state, None, Some("Token revoked."), None).await
+    if let Some(no) = f.refused(openlens_ui::Confirm::Revoke, "revoke the token") {
+        return no;
+    }
+    let caller = crate::commands::caller(&state, &headers);
+    match Revoke::run(&state, &caller, RevokeInput { id }).await {
+        Ok(done) => {
+            crate::privacy::audit(&state, &headers, None, "token.revoke", &done.revoked);
+            render(&state, &headers, None, Some("Token revoked."), None).await
         }
-        _ => render(&state, None, None, Some("No such token.")).await,
+        _ => render(&state, &headers, None, None, Some("No such token.")).await,
     }
 }
 
@@ -170,6 +307,7 @@ pub(crate) async fn sign_out_everywhere(
     if !matches!(saved, Ok(Ok(()))) {
         return render(
             &state,
+            &headers,
             None,
             None,
             Some("Could not sign out the other sessions."),
@@ -185,6 +323,7 @@ pub(crate) async fn sign_out_everywhere(
     );
     let mut r = render(
         &state,
+        &headers,
         None,
         Some("Every other session is signed out."),
         None,

@@ -113,11 +113,10 @@ pub fn me(
                             label.field { "Name" input type="text" name="name" value=[name] maxlength="80"; }
                         }
                         label.field { "Time zone"
-                            input type="text" name="timezone" value=[tz] placeholder="the project's" maxlength="64" list="tz-all";
-                            small { "Every time and every day on the boards follows this zone (an IANA name like Europe/Paris). Empty: each project's own zone." }
+                            (zone_select("timezone", tz.unwrap_or_default(), Some("Each project's own zone")))
+                            small { "Every time and every day on the boards follows this zone, else each project's own." }
                         }
                     }
-                    (zone_list())
                     (crate::project_settings::form_foot("Save", html! { "Only you see the pages this way." }))
                 }
             }

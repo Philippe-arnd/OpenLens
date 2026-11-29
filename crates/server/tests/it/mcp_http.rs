@@ -48,7 +48,7 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
     let (t, read) = h
         .state
         .meta
-        .create_api_token("read", None, "agent")
+        .create_api_token("read", None, "agent", openlens_meta::OWNER)
         .unwrap();
     let init = msg(
         1,
@@ -191,7 +191,7 @@ async fn the_endpoint_refuses_what_it_must() {
     let (_, read) = h
         .state
         .meta
-        .create_api_token("read", None, "agent")
+        .create_api_token("read", None, "agent", openlens_meta::OWNER)
         .unwrap();
     let list = || msg(1, "tools/list", serde_json::json!({}));
     // The admin token, an unknown token, no token: 401.
@@ -224,4 +224,56 @@ async fn the_endpoint_refuses_what_it_must() {
         .await
         .unwrap();
     assert_eq!(r.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+/// The ops profile's `tokens` lists what `GET /api/tokens` (the page's
+/// command) lists (#807), and a disabled owner's token is refused here too.
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_lists_the_tokens_the_api_lists_and_follows_the_owner() {
+    let h = harness();
+    let meta = &h.state.meta;
+    let (_, admin) = meta
+        .create_api_token("admin", None, "ops agent", openlens_meta::OWNER)
+        .unwrap();
+    meta.upsert_user("boss@example.org", "admin", None).unwrap();
+    let ann = meta.upsert_user("ann@example.org", "admin", None).unwrap();
+    let (_, hers) = meta
+        .create_api_token("read", None, "hers", &ann.id)
+        .unwrap();
+    let call = msg(
+        1,
+        "tools/call",
+        serde_json::json!({"name": "tokens", "arguments": {}}),
+    );
+    let (s, v) = rpc(&h, "/mcp?profile=ops", &admin, None, call).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["result"]["isError"], false, "{v}");
+    let text = v["result"]["content"][0]["text"].as_str().unwrap();
+    let over_mcp: serde_json::Value =
+        serde_json::from_str(openlens_mcp::unwrap_envelope(text).unwrap()).unwrap();
+    let ids = |v: &serde_json::Value| -> Vec<String> {
+        v["tokens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/tokens")
+                .header("authorization", "Bearer adm_test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let over_api: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(ids(&over_mcp), ids(&over_api));
+    assert!(ids(&over_api).len() > 1);
+
+    meta.set_user_disabled(&ann.id, true).unwrap();
+    let init = msg(2, "tools/list", serde_json::json!({}));
+    let (s, _) = rpc(&h, "/mcp", &hers, None, init).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
 }

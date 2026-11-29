@@ -95,6 +95,7 @@ pub(crate) async fn project_card(
     headers: &HeaderMap,
     project: &str,
     admin: bool,
+    pending: Option<&openlens_ui::Pending>,
 ) -> Option<Markup> {
     let caller = crate::commands::caller(state, headers);
     let input = ListInput {
@@ -107,6 +108,7 @@ pub(crate) async fn project_card(
             action: format!("/p/{project}/settings/alerts/channels"),
             project: Some(project),
             admin,
+            pending,
         },
     ))
 }
@@ -147,6 +149,11 @@ fn back(project: Option<&str>, done: &str) -> Response {
 pub(crate) struct Done {
     #[serde(default)]
     done: Option<String>,
+    /// `?confirm=remove&item=<id>`: that channel's removal dialog (#681).
+    #[serde(default)]
+    confirm: Option<String>,
+    #[serde(default)]
+    item: Option<String>,
 }
 
 /// `GET /settings/alerts`: the instance's channels and every project's.
@@ -157,10 +164,16 @@ async fn page(
     Query(q): Query<Done>,
 ) -> Response {
     let caller = crate::commands::caller(&state, &headers);
+    let pending = openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref());
     match cmd::List::run(&state, &caller, ListInput::default()).await {
         Ok(l) => html_page(
             StatusCode::OK,
-            openlens_ui::alert_channels_page(&l, q.done.as_deref().and_then(notice), None),
+            openlens_ui::alert_channels_page(
+                &l,
+                q.done.as_deref().and_then(notice),
+                None,
+                pending.as_ref(),
+            ),
         ),
         Err(e) => oops(&e),
     }
@@ -360,12 +373,17 @@ async fn page_edit(
     edit(&state, &headers, None, cid, f).await
 }
 
+/// Removing a channel is confirmed in its dialog (#681).
 async fn page_remove(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(cid): Path<i64>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Remove, "remove the channel") {
+        return no;
+    }
     remove(&state, &headers, None, cid).await
 }
 
@@ -398,12 +416,17 @@ async fn project_edit(
     edit(&state, &headers, Some(id), cid, f).await
 }
 
+/// Removing a channel is confirmed in its dialog (#681).
 async fn project_remove(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, cid)): Path<(String, i64)>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Remove, "remove the channel") {
+        return no;
+    }
     remove(&state, &headers, Some(id), cid).await
 }
 

@@ -20,6 +20,19 @@ pub struct ChannelsCard<'a> {
     pub project: Option<&'a str>,
     /// The viewer may change channels.
     pub admin: bool,
+    /// `?confirm=remove&item=<id>`: the dialog removing that channel
+    /// (#681).
+    pub pending: Option<&'a Pending>,
+}
+
+impl ChannelsCard<'_> {
+    /// The page the card is on, where a dialog's Cancel goes back to.
+    fn page(&self) -> String {
+        match self.project {
+            Some(p) => format!("/p/{p}/settings/alerts"),
+            None => "/settings/alerts".to_owned(),
+        }
+    }
 }
 
 fn when(t: i64) -> String {
@@ -135,7 +148,7 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
                     form.inline method="post" action={ (base) "/test" } { button.ghost type="submit" { "Test" } }
                 }
                 @if v.admin && own {
-                    form.inline method="post" action={ (base) "/delete" } { button.ghost type="submit" { "Remove" } }
+                    a.btn.ghost href={ (crate::detail::confirm_item_href(&v.page(), Confirm::Remove, &c.id.to_string())) "#channels" } { "Remove…" }
                     details {
                         summary { "Edit" }
                         form method="post" action={ (base) "/edit" } {
@@ -215,17 +228,34 @@ pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
         }
         .render())
         @if v.admin { (forms(v)) }
+        // The dialog removing a channel this card may change (#681).
+        @for c in v.listing.channels.iter().filter(|c| {
+            v.admin
+                && (v.project.is_none() || !c.inherited)
+                && Pending::asks(v.pending, Confirm::Remove, &c.id.to_string())
+        }) {
+            (crate::detail::word_dialog(&format!("Remove the {} channel {}?", c.kind, c.target),
+                html! { "Alerts stop going there. Its delivery log goes with it." },
+                &format!("{}/{}/delete", v.action, c.id), Confirm::Remove, "Remove", &v.page()))
+        }
     }
 }
 
 /// Settings → Alerts (#800): the instance's channels, which every project
 /// inherits unless it replaced them, and every project's own.
-pub fn alert_channels_page(listing: &Listing, notice: Option<&str>, error: Option<&str>) -> Markup {
+/// `pending`: the channel whose removal dialog is open (#681).
+pub fn alert_channels_page(
+    listing: &Listing,
+    notice: Option<&str>,
+    error: Option<&str>,
+    pending: Option<&Pending>,
+) -> Markup {
     let card = ChannelsCard {
         listing,
         action: "/settings/alerts/channels".into(),
         project: None,
         admin: true,
+        pending,
     };
     layout(
         "Alert channels",

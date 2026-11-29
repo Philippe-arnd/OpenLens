@@ -4,7 +4,7 @@
 //! users chart and on one page.
 
 use axum::Json;
-use axum::extract::{Form, Path, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
@@ -107,11 +107,13 @@ pub(crate) fn collect(
     out
 }
 
-/// `GET /p/{id}/timeline`.
+/// `GET /p/{id}/timeline` (`?confirm=delete&item=<note>`: the dialog that
+/// deletes that note, #681).
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(q): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
     let Ok(Some(p)) = state.meta.project(&id) else {
         return html_page(
@@ -143,7 +145,7 @@ pub(crate) async fn page(
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     html_page(
         StatusCode::OK,
-        openlens_ui::timeline(&info, &marks, &v.id, v.admin, &today),
+        openlens_ui::timeline(&info, &marks, &v.id, v.admin, &today, q.pending().as_ref()),
     )
 }
 
@@ -184,12 +186,17 @@ pub(crate) async fn add(
     }
 }
 
-/// `POST /p/{id}/timeline/{nid}/delete`: its author or an admin.
+/// `POST /p/{id}/timeline/{nid}/delete`: its author or an admin, once
+/// `delete` is typed in its dialog (#681).
 pub(crate) async fn delete(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
     Path((id, nid)): Path<(String, i64)>,
+    Form(f): Form<crate::explore::TypedConfirm>,
 ) -> Response {
+    if let Some(no) = f.refused(openlens_ui::Confirm::Delete, "delete the note") {
+        return no;
+    }
     match state.meta.delete_note(&id, nid, &v.id, v.admin) {
         Ok(true) => Redirect::to(&format!("/p/{id}/timeline")).into_response(),
         _ => html_page(

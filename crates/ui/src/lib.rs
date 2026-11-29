@@ -52,8 +52,12 @@ mod shell;
 mod table_names;
 mod tables;
 pub(crate) use tables::family_label;
+mod instance_status;
 mod slo;
 mod status_page;
+pub use instance_status::{
+    InstanceStatusRow, InstanceStatusSettings, instance_status_page, instance_status_settings,
+};
 mod team;
 mod totp;
 mod vitals;
@@ -70,7 +74,7 @@ pub use board_job::{JobView, board_job};
 pub use check_ins::{CheckInRow, CheckInsView, check_ins_card};
 pub use components::*;
 pub use cost::board_confirm;
-pub use detail::Confirm;
+pub use detail::{Confirm, Pending, RowActions};
 pub use entry::{login, login_continue, message, message_html, welcome};
 pub use events::events;
 pub use explore::*;

@@ -334,7 +334,8 @@ impl Meta {
         self.with(|c| Ok(c.execute("DELETE FROM login_links WHERE user_id = ?1", [id])?))
     }
 
-    /// Remove a user (their sessions stop working at once) and their links.
+    /// Remove a user (their sessions stop working at once), their links
+    /// and their API tokens (#807, D-127: the owner's state wins).
     /// Refuses the last admin.
     pub fn delete_user(&self, id: &str) -> Result<bool> {
         self.with(|c| {
@@ -342,7 +343,11 @@ impl Meta {
                 return Err(MetaError::Invalid("the last admin cannot be removed"));
             }
             c.execute("DELETE FROM login_links WHERE user_id = ?1", [id])?;
-            Ok(c.execute("DELETE FROM users WHERE id = ?1", [id])? == 1)
+            let gone = c.execute("DELETE FROM users WHERE id = ?1", [id])? == 1;
+            if gone {
+                c.execute("DELETE FROM api_tokens WHERE owner = ?1", [id])?;
+            }
+            Ok(gone)
         })
     }
 }

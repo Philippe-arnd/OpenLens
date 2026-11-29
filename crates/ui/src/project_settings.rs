@@ -90,8 +90,12 @@ pub struct SettingsView<'a> {
     /// The public status page's card (#561), on the *Sharing* tab.
     pub status_page: Option<Markup>,
     /// The destructive action to confirm in a dialog (`?confirm=`, #545):
-    /// the project's deletion, on the *Data* tab.
+    /// the project's deletion, on the *Data* tab, or rotating the capture
+    /// key, on the *Install* tab (#681).
     pub confirm: Option<Confirm>,
+    /// A row's destructive action to confirm (`?confirm=revoke&item=`,
+    /// #681): revoking a share link, on the *Sharing* tab.
+    pub pending: Option<Pending>,
 }
 
 /// A project's alert settings as the page shows them (#256).
@@ -262,11 +266,10 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                         small { (detected) }
                     }
                     label.field { "Time zone"
-                        input type="text" name="timezone" value=(v.timezone) required maxlength="64" list="tz-all";
-                        small { "Days and weeks of every KPI start here. An IANA name, like Europe/Paris." }
+                        (zone_select("timezone", v.timezone, None))
+                        small { "Days and weeks of every KPI start here." }
                     }
                 }
-                (zone_list())
                 (form_foot("Save", html! { "Changes apply to every board of this project." }))
             }
         } @else {
@@ -330,17 +333,21 @@ fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             }
         }
         @if v.admin {
-            form.card.wide.form-card.danger method="post" action={ (base) "/rotate-key" } aria-labelledby="key-h" {
+            // Rotating is confirmed in the same dialog as every destructive
+            // action (#681): `?confirm=rotate`, then `rotate` typed.
+            @let page = format!("{base}/install");
+            @let what = "The old key stops working at once: every app must get the new one. Events sent with the old key are refused from then on.";
+            section.card.wide.form-card.danger aria-labelledby="key-h" {
                 div.section-head { h2 #key-h { (icon("alert")) "Capture key" } }
                 p.small { "Now " code.mono { (p.key) } ". A new key replaces it everywhere at once." }
-                label.switch {
-                    input type="checkbox" name="confirm" value="yes" required;
-                    span { b { "The old key stops working at once" } small { "Every app must get the new one." } }
-                }
                 div.form-foot {
-                    button.btn.danger type="submit" { "Rotate the key" }
+                    a.btn.danger href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the key…" }
                     p { "Events sent with the old key are refused from then on." }
                 }
+            }
+            @if v.confirm == Some(Confirm::Rotate) {
+                (crate::detail::word_dialog("Rotate the capture key?", html! { (what) },
+                    &format!("{base}/rotate-key"), Confirm::Rotate, "Rotate the key", &page))
             }
         }
     }
@@ -418,6 +425,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
 
 /// *Sharing* (#229): the form card, then the links as a table.
 fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
+    let page = format!("{base}/sharing");
     html! {
         @if let Some(card) = &v.status_page { (card) }
         @if !v.admin { section.card { p.muted { "Admins make and revoke share links." } } }
@@ -451,11 +459,17 @@ fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
                                 td { (l.scope) } td.small { (l.release.as_deref().unwrap_or("all")) } td.small { (l.embed.as_deref().unwrap_or("no")) }
                                 td.small { @match l.expires_at { Some(t) => (chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())), None => "never" } }
                                 td.small { (l.created_by) }
-                                td { form.inline method="post" action={ (base) "/share/" (l.id) "/revoke" } { button.ghost type="submit" { "Revoke" } } }
+                                td { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Revoke, &l.id)) { "Revoke…" } }
                             }
                         } }
                     } }
                 }
+            }
+            // `?confirm=revoke&item=<id>`: the dialog revoking that link (#681).
+            @for l in v.shares.iter().filter(|l| Pending::asks(v.pending.as_ref(), Confirm::Revoke, &l.id)) {
+                (crate::detail::word_dialog(&format!("Revoke this {} link?", l.scope),
+                    html! { "Whoever has it can no longer read what it shows. There is no undo: make a new link to share again." },
+                    &format!("{base}/share/{}/revoke", crate::url_enc(&l.id)), Confirm::Revoke, "Revoke", &page))
             }
         }
     }
@@ -572,6 +586,7 @@ pub(crate) mod tests {
             allow_preview: None,
             status_page: None,
             confirm: None,
+            pending: None,
         }
     }
 

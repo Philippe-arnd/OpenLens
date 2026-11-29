@@ -108,63 +108,6 @@ fn project(args: &Value) -> String {
     enc(&s(args, "project").unwrap_or_else(|| "default".into()))
 }
 
-/// The `PATCH /api/projects/{id}` body of the `environments` tool's
-/// optional changes, or `None` when it only reads. Each change needs its
-/// companion argument (`host`+`env`, `alias`+`to`, `monitor`+`url`).
-fn environment_change(args: &Value) -> Result<Option<Value>, String> {
-    let mut body = serde_json::Map::new();
-    match (s(args, "host"), s(args, "env")) {
-        (Some(host), Some(env)) => {
-            body.insert(
-                "environment_rule".into(),
-                json!({ "host": host, "env": env }),
-            );
-            // A new rule re-labels the host's past events unless the agent
-            // says no_relabel (#802, D-126).
-            let skip = args
-                .get("no_relabel")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            body.insert("relabel".into(), json!(!skip));
-        }
-        (None, None) => {}
-        _ => return Err("send host and env together to set a rule".into()),
-    }
-    match (s(args, "alias"), s(args, "to")) {
-        (Some(from), Some(to)) => {
-            body.insert(
-                "environment_alias".into(),
-                json!({ "from": from, "to": to }),
-            );
-        }
-        (None, None) => {}
-        _ => return Err("send alias and to together to set an alias".into()),
-    }
-    match (s(args, "monitor"), s(args, "url")) {
-        (Some(env), Some(url)) => {
-            let level = s(args, "level").unwrap_or_default();
-            body.insert(
-                "environment_monitor".into(),
-                json!({ "env": env, "url": url, "level": level }),
-            );
-        }
-        (None, None) => {}
-        _ => return Err("send monitor and url together to check an environment".into()),
-    }
-    for (arg, field) in [
-        ("remove", "remove_environment_rule"),
-        ("unalias", "remove_environment_alias"),
-        ("hide", "hide_environment"),
-        ("show", "show_environment"),
-        ("unmonitor", "remove_environment_monitor"),
-    ] {
-        if let Some(v) = s(args, arg) {
-            body.insert(field.into(), json!(v));
-        }
-    }
-    Ok((!body.is_empty()).then_some(Value::Object(body)))
-}
-
 fn ok_or(status: u16, v: Value) -> Result<Value, String> {
     if (200..300).contains(&status) {
         Ok(v)
@@ -427,6 +370,8 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_announcements::specs());
         // The public status page (#561).
         tools.extend(crate::mcp_status_page::specs());
+        // API tokens and their owners (#807).
+        tools.extend(crate::mcp_tokens::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -664,7 +609,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "environments" => {
                 let p = project(args);
-                let change = environment_change(args)?;
+                let change = crate::mcp_environments::environment_change(args)?;
                 // The re-labelling a new rule ran (#802).
                 let mut rule_relabel = None;
                 if let Some(body) = change {
@@ -990,6 +935,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_maintenance::call(c, name, args))
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
+                .or_else(|| crate::mcp_tokens::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }
