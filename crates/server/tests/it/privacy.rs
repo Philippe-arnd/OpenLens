@@ -437,7 +437,7 @@ async fn the_audit_log_names_the_scoped_token_that_acted() {
     let (token, plain) = h
         .state
         .meta
-        .create_api_token("write", None, "ci-agent")
+        .create_api_token("write", None, "ci-agent", openlens_meta::OWNER)
         .unwrap();
     let map = "features:\n  - key: export-pdf\n    name: Export to PDF\n    entry: { routes: ['/export'] }\n";
     for (bearer, forged) in [(plain.as_str(), true), ("adm_test", false)] {

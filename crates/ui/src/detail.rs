@@ -442,6 +442,10 @@ mod tests {
             confirm: None,
             pending: None,
             admin_token_agent: None,
+            members: vec![],
+            me: None,
+            owner_filter: None,
+            without_owner: 0,
         };
         let plain = tokens(&v).into_string();
         assert!(!plain.contains("<dialog"));
@@ -467,6 +471,8 @@ mod tests {
             created_at: "2026-11-01T10:00:00Z".into(),
             last_used: None,
             last_client: None,
+            owner: None,
+            unused: false,
         };
         let mut v = TokensView {
             tokens: vec![row("tok_a", "ci"), row("tok_b", "deploy")],
@@ -477,6 +483,10 @@ mod tests {
             confirm: None,
             pending: None,
             admin_token_agent: None,
+            members: vec![],
+            me: None,
+            owner_filter: None,
+            without_owner: 0,
         };
         let plain = tokens(&v).into_string();
         assert!(!plain.contains("<dialog") && !plain.contains(" inert"));

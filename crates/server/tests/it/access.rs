@@ -488,7 +488,7 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         assert!(!html.contains("href=\"/theme/dark\""), "{page}");
     }
     let settings = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    assert!(settings.contains("list=\"tz-all\"") && settings.contains("Europe/Paris"));
+    assert!(settings.contains("<optgroup label=\"Europe\">") && settings.contains("Europe/Paris"));
     assert!(
         !settings.contains("name=\"quiet_start\""),
         "alerts have their own tab"
@@ -587,7 +587,7 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
         "{form}"
     );
     assert!(
-        form.contains("name=\"timezone\" value=\"Pacific/Auckland\""),
+        form.contains("value=\"Pacific/Auckland\" selected"),
         "{form}"
     );
 
@@ -814,14 +814,14 @@ async fn the_api_contract_matches_the_routes_and_v1_serves_them() {
 #[tokio::test]
 async fn an_unlimited_write_token_creates_a_project() {
     let h = harness();
-    let meta = &h.state.meta;
+    let (meta, o) = (&h.state.meta, openlens_meta::OWNER);
     let (_, write) = meta
-        .create_api_token("write", None, "coding agent")
+        .create_api_token("write", None, "coding agent", o)
         .unwrap();
     let (_, limited) = meta
-        .create_api_token("write", Some(&["default".to_owned()]), "one app")
+        .create_api_token("write", Some(&["default".to_owned()]), "one app", o)
         .unwrap();
-    let (_, read) = meta.create_api_token("read", None, "reader").unwrap();
+    let (_, read) = meta.create_api_token("read", None, "reader", o).unwrap();
     let create = |token: String, name: &'static str| {
         let state = h.state.clone();
         async move {

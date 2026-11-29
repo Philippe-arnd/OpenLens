@@ -218,7 +218,7 @@ async fn email_login_is_off_without_smtp_and_never_tells_who_exists() {
     }
 }
 
-async fn api_as(
+pub(super) async fn api_as(
     h: &Harness,
     method: &str,
     uri: &str,

@@ -3,7 +3,8 @@
 //! The product profile (the default) holds the method's tools: wiring,
 //! the feature map, the KPIs, releases and their verdict. The operations
 //! profile holds running the app: uptime, the status page,
-//! announcements, maintenance, job check-ins, availability and capacity.
+//! announcements, maintenance, job check-ins, availability, capacity and
+//! the API tokens (#807).
 //! `all` serves both. Every tool is in exactly one of the two lists below,
 //! or in `EVERY_PROFILE` (the entry point, served by all three, #779),
 //! which the parity test (`mcp_parity.rs`) checks; a tool in none is
@@ -15,7 +16,7 @@ pub enum Profile {
     /// The product tools: wiring, map, KPIs, releases and their verdict.
     Product,
     /// The operations tools: uptime, status page, announcements,
-    /// maintenance, jobs, availability, capacity.
+    /// maintenance, jobs, availability, capacity, API tokens.
     Ops,
     /// Every tool.
     All,
@@ -115,6 +116,10 @@ pub(crate) const OPS_TOOLS: &[&str] = &[
     "status",
     "status_page",
     "status_page_set",
+    "token_create",
+    "token_owner",
+    "token_revoke",
+    "tokens",
     "uptime_days",
 ];
 
