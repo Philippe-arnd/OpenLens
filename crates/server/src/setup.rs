@@ -131,7 +131,8 @@ struct AgentForm {
 }
 
 /// `POST /setup/agent`: a `write` token for every project, shown once,
-/// made and audited as on *Settings → API tokens*.
+/// made (`tokens.create`) and audited as on *Settings → API tokens*. It
+/// belongs to the admin who makes it (#807, D-127).
 async fn agent_create(
     _: crate::access::Admin,
     State(state): State<AppState>,
@@ -142,21 +143,35 @@ async fn agent_create(
         "" => "coding agent".to_owned(),
         l => l.to_owned(),
     };
-    let meta = state.meta.clone();
-    let made =
-        tokio::task::spawn_blocking(move || meta.create_api_token("write", None, &label)).await;
-    match made {
-        Ok(Ok((t, plain))) => {
+    let input = openlens_engine::commands::tokens::CreateInput {
+        scope: "write".to_owned(),
+        projects: None,
+        label,
+        owner: None,
+    };
+    let caller = Caller {
+        admin: true,
+        ..crate::commands::caller(&state, &headers)
+    };
+    match openlens_engine::commands::tokens::Create::run(&state, &caller, input).await {
+        Ok(made) => {
             crate::privacy::audit(
                 &state,
                 &headers,
                 None,
                 "token.create",
-                &format!("{} {}", t.id, t.scope),
+                &format!(
+                    "{} {} for {}",
+                    made.info.id,
+                    made.info.scope,
+                    made.info.owner.as_deref().unwrap_or("?")
+                ),
             );
-            render(&state, &headers, Some(&plain), None).await
+            render(&state, &headers, Some(&made.token), None).await
         }
-        Ok(Err(e)) => render(&state, &headers, None, Some(&e.to_string())).await,
+        Err(openlens_engine::commands::Error::Invalid(m)) => {
+            render(&state, &headers, None, Some(&m)).await
+        }
         Err(_) => {
             render(
                 &state,

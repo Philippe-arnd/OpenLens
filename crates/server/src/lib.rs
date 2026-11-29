@@ -58,6 +58,7 @@ mod privacy;
 mod proxies;
 mod purge;
 pub use purge::sweep_deleted_projects;
+mod instance_status_page;
 mod releases;
 mod replay;
 mod reword;
@@ -191,6 +192,7 @@ pub fn router(state: AppState) -> Router {
         .merge(announcements::routes())
         .merge(slo::routes())
         .merge(status_page::routes())
+        .merge(instance_status_page::routes())
         .merge(check_ins::routes())
         .merge(alert_channels::routes())
         .merge(capacity::routes())

@@ -159,7 +159,7 @@ async fn tokens_remember_the_client_that_used_them() {
     let (t, plain) = h
         .state
         .meta
-        .create_api_token("write", None, "agent")
+        .create_api_token("write", None, "agent", openlens_meta::OWNER)
         .unwrap();
     let row = || {
         h.state
@@ -249,9 +249,16 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
     let h = harness();
     let meta = &h.state.meta;
     meta.create_project("Shop", None).unwrap();
-    let (_, read) = meta.create_api_token("read", None, "reader").unwrap();
+    let (_, read) = meta
+        .create_api_token("read", None, "reader", openlens_meta::OWNER)
+        .unwrap();
     let (_, one) = meta
-        .create_api_token("read", Some(&["shop".to_owned()]), "shop only")
+        .create_api_token(
+            "read",
+            Some(&["shop".to_owned()]),
+            "shop only",
+            openlens_meta::OWNER,
+        )
         .unwrap();
     let v = api_setup(&h, &read).await;
     assert_eq!(v["next"]["key"], "account", "{v}");
@@ -373,7 +380,7 @@ async fn setup_progress_shows_the_checklist_and_takes_the_app_address() {
     let (_, token) = h
         .state
         .meta
-        .create_api_token("read", None, "reader")
+        .create_api_token("read", None, "reader", openlens_meta::OWNER)
         .unwrap();
     let v = api_setup(&h, &token).await;
     let watch = v["watch_url"].as_str().unwrap_or_default();

@@ -159,6 +159,7 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::tokens::page).post(crate::tokens::create),
         )
         .route("/settings/tokens/{id}/revoke", post(crate::tokens::revoke))
+        .route("/settings/tokens/{id}/owner", post(crate::tokens::assign))
         .route(
             "/settings/sessions/revoke",
             post(crate::tokens::sign_out_everywhere),
@@ -832,9 +833,15 @@ async fn projects_page(
     }
     list.sort_by_key(|p| std::cmp::Reverse(p.recent_events));
     let setup = crate::setup::pending_for(&state, Some(&viewer)).await;
+    // A new project starts in the admin's own zone, else UTC (#799).
+    let new_zone = viewer
+        .tz
+        .as_deref()
+        .filter(|t| t.parse::<chrono_tz::Tz>().is_ok())
+        .unwrap_or("UTC");
     html(
         StatusCode::OK,
-        openlens_ui::projects(&list, viewer.admin, setup.as_ref()),
+        openlens_ui::projects(&list, viewer.admin, setup.as_ref(), new_zone),
     )
 }
 

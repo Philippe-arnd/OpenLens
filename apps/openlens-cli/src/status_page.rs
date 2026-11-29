@@ -1,6 +1,7 @@
 //! `openlens-cli status-page` (#561, D-079): show or change the public
 //! status page's settings (`status_page.get`, `status_page.set`), and read
-//! the page itself as JSON.
+//! the page itself as JSON; and the same for the instance status page
+//! (#803, `instance_status_page.*`, admin token).
 
 use clap::Subcommand;
 use serde_json::{Value, json};
@@ -46,6 +47,60 @@ pub(crate) enum StatusPageCmd {
         /// The page's slug.
         slug: String,
     },
+    /// The instance status page's settings (admin token): on or off, the
+    /// title, the projects shown and those that may be.
+    InstanceShow,
+    /// Change the instance status page: only what is given changes.
+    InstanceSet {
+        /// Serve `/status`.
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        /// Stop serving it.
+        #[arg(long)]
+        off: bool,
+        /// The page's title.
+        #[arg(long)]
+        title: Option<String>,
+        /// A project shown, as `project-id` or `project-id=Public name`, in
+        /// the page's order; repeat for several. Given once, the list
+        /// replaces the current one.
+        #[arg(long = "project")]
+        projects: Vec<String>,
+    },
+    /// The instance status page as JSON, what anyone reads at
+    /// `/status.json`.
+    InstancePublic,
+}
+
+/// The body of `PUT /api/status-page`.
+pub(crate) fn instance_body(
+    on: bool,
+    off: bool,
+    title: Option<&str>,
+    projects: &[String],
+) -> Result<Value, String> {
+    let mut body = serde_json::Map::new();
+    if on || off {
+        body.insert("enabled".into(), json!(on));
+    }
+    if let Some(t) = title {
+        body.insert("title".into(), json!(t));
+    }
+    if !projects.is_empty() {
+        let list = projects
+            .iter()
+            .map(|raw| {
+                let (id, name) = raw.split_once('=').unwrap_or((raw, ""));
+                let id = id.trim();
+                if id.is_empty() {
+                    return Err(format!("--project {raw:?}: project-id=Public name"));
+                }
+                Ok(json!({ "project": id, "name": name.trim() }))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        body.insert("projects".into(), Value::Array(list));
+    }
+    Ok(Value::Object(body))
 }
 
 /// `environment=Public name` as a component.
@@ -104,6 +159,17 @@ pub(crate) fn run(c: &Client, cmd: &StatusPageCmd) -> Result<bool, String> {
             c.call("PUT", &at(project), Some(Body::Json(body)))?
         }
         StatusPageCmd::Public { slug } => c.call("GET", &slug_path(slug)?, None)?,
+        StatusPageCmd::InstanceShow => c.call("GET", "/api/status-page", None)?,
+        StatusPageCmd::InstanceSet {
+            on,
+            off,
+            title,
+            projects,
+        } => {
+            let body = instance_body(*on, *off, title.as_deref(), projects)?;
+            c.call("PUT", "/api/status-page", Some(Body::Json(body)))?
+        }
+        StatusPageCmd::InstancePublic => c.call("GET", "/status.json", None)?,
     };
     out(&v);
     Ok((200..300).contains(&status))

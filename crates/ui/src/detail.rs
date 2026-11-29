@@ -348,6 +348,10 @@ mod tests {
             error: None,
             confirm: None,
             admin_token_agent: None,
+            members: vec![],
+            me: None,
+            owner_filter: None,
+            without_owner: 0,
         };
         let plain = tokens(&v).into_string();
         assert!(!plain.contains("<dialog"));

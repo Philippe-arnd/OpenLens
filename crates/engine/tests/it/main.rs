@@ -17,6 +17,7 @@ mod board_people;
 mod board_window;
 mod commands;
 mod dependencies;
+mod instance_status_page;
 mod jobs;
 mod journeys;
 mod lifecycle;

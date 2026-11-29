@@ -54,8 +54,12 @@ mod shell;
 mod table_names;
 mod tables;
 pub(crate) use tables::family_label;
+mod instance_status;
 mod slo;
 mod status_page;
+pub use instance_status::{
+    InstanceStatusRow, InstanceStatusSettings, instance_status_page, instance_status_settings,
+};
 mod team;
 mod totp;
 mod vitals;

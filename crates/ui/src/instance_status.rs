@@ -1,0 +1,234 @@
+//! The instance status page (#803) and its settings page. The public page
+//! follows the project page's rules (no shell, no script, no form, no
+//! inline style, a refresh every minute, the system's theme) and prints
+//! only what [`InstancePublic`] holds: sections under their public names,
+//! never a project id.
+
+use openlens_engine::commands::instance_status_page::InstancePublic;
+
+use super::status_page::{announcement, art, at, component, span, tone};
+use super::*;
+
+/// The public page, served at `/status`.
+#[must_use]
+pub fn instance_status_page(v: &InstancePublic) -> Markup {
+    let base = "/status";
+    let notices: Vec<i64> = v
+        .sections
+        .iter()
+        .filter_map(|s| s.notice.as_ref().map(|n| n.id))
+        .collect();
+    let (current, past): (Vec<_>, Vec<_>) = v
+        .announcements
+        .iter()
+        .filter(|a| !notices.contains(&a.item.id))
+        .partition(|a| a.item.active || a.item.starts_at > v.generated_at);
+    html! {
+        (maud::DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="color-scheme" content="light dark";
+                meta http-equiv="refresh" content="60";
+                title { (v.name) }
+                link rel="stylesheet" href=(crate::css_href());
+                link rel="alternate" type="application/atom+xml" title={ (v.name) " announcements" } href={ (base) "/feed.atom" };
+            }
+            body.status-page {
+                main.status {
+                    header.status-head {
+                        div {
+                            h1 { (v.name) }
+                            p.muted { "Service status" }
+                        }
+                    }
+                    section.card.status-now {
+                        span class={ "tag " (tone(v.state)) } { (state_words(v.state)) }
+                        @if let Some(s) = v.since {
+                            p.muted { (if v.state == "operational" { "Last incident ended " } else { "Since " }) (at(s)) "." }
+                        }
+                    }
+                    @for s in &v.sections {
+                        @if let Some(n) = &s.notice {
+                            section.card.status-list {
+                                div.status-line { strong { (s.name) ": " (n.title) } span.tag.tone-info { "Notice" } }
+                                @if !n.body.is_empty() { p.comment-body { (crate::announcements::linked(&n.body)) } }
+                            }
+                        }
+                    }
+                    @if !v.maintenance.is_empty() {
+                        section.card.status-list {
+                            h2 { "Planned maintenance" }
+                            ul { @for m in &v.maintenance {
+                                li {
+                                    div.status-line {
+                                        strong { (m.project) " · " (m.item.components.join(", ")) }
+                                        @if m.item.state == "running" { span.tag.tone-warn { "Now" } } @else { span.tag.tone-info { "Planned" } }
+                                    }
+                                    p.muted.small { (span(m.item.starts_at, Some(m.item.ends_at))) }
+                                }
+                            } }
+                        }
+                    }
+                    @if !current.is_empty() {
+                        section.card.status-list {
+                            h2 { "Now" }
+                            ul { @for a in &current { (announcement(&a.item, Some(&a.project))) } }
+                        }
+                    }
+                    @for s in &v.sections {
+                        section.card.status-now {
+                            div.status-line {
+                                h2 { (s.name) }
+                                span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
+                            }
+                        }
+                        @for c in &s.components { (component(c)) }
+                    }
+                    p.muted.small.status-legend { "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC." }
+                    @if !past.is_empty() {
+                        section.card.status-list {
+                            h2 { "Past announcements" }
+                            ul { @for a in &past { (announcement(&a.item, Some(&a.project))) } }
+                        }
+                    }
+                    @if v.incidents.is_empty() {
+                        section.card.empty {
+                            (art())
+                            div {
+                                h2 { "No incident in 90 days" }
+                                p { "No component was detected down over the last 90 days." }
+                            }
+                        }
+                    } @else {
+                        section.card.table-card {
+                            h2 { "Detected incidents, last 90 days" }
+                            div.table-scroll { table {
+                                thead { tr { th { "Service" } th { "Component" } th { "Down" } th.num { "Length" } } }
+                                tbody { @for i in &v.incidents {
+                                    tr {
+                                        td { (i.project) }
+                                        td { (i.item.component) @if i.item.ended_at.is_none() { " " span.tag.tone-bad { "Ongoing" } } }
+                                        td { (span(i.item.started_at, i.item.ended_at)) }
+                                        td.num { (openlens_engine::maintenance::length(i.item.seconds)) }
+                                    }
+                                } }
+                            } }
+                        }
+                    }
+                    footer.status-foot {
+                        "Times are UTC. This page refreshes every minute (last at " (at(v.generated_at)) "). "
+                        a href={ (base) ".json" } { "JSON" } " · "
+                        a href={ (base) "/feed.atom" } { "Atom feed" } " · "
+                        a href={ (base) "/badge.svg" } { "Badge" }
+                        " · Served by OpenLens."
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One project of the settings page.
+#[derive(Debug, Clone, Default)]
+pub struct InstanceStatusRow {
+    /// Project id (the form's field names).
+    pub project: String,
+    /// The project's name.
+    pub name: String,
+    /// Its public name on the page; empty: the project's name.
+    pub public_name: String,
+    /// Its own page's slug; `None` when that page is off.
+    pub slug: Option<String>,
+    /// Shown on the instance page.
+    pub shown: bool,
+    /// Its place on the page, from 1.
+    pub order: Option<usize>,
+}
+
+/// What the settings page shows.
+#[derive(Debug, Clone, Default)]
+pub struct InstanceStatusSettings<'a> {
+    /// The page is on.
+    pub enabled: bool,
+    /// Its title.
+    pub title: String,
+    /// Its full address.
+    pub url: String,
+    /// Selected projects first, then the others whose own page is on.
+    pub rows: Vec<InstanceStatusRow>,
+    /// Projects shown at most.
+    pub max: usize,
+    /// A notice after saving.
+    pub notice: Option<&'a str>,
+    /// Why saving failed.
+    pub error: Option<&'a str>,
+}
+
+/// Instance settings → Status page.
+#[must_use]
+pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
+    layout(
+        "Instance status page",
+        None,
+        html! {
+            div.heading { div {
+                h1 { "Instance settings" }
+                p.muted { "One public status page for the whole instance, with the projects you choose." }
+            } }
+            @if let Some(n) = v.notice { p.notice role="status" { (n) } }
+            @if let Some(e) = v.error { p.alert role="alert" { (e) } }
+            section.card.wide.form-card #instance-status {
+                div {
+                    h2 { (icon("pulse")) "Instance status page" }
+                    p.muted.small {
+                        "A read-only page anyone can open without signing in, with one section per project: its state, its components and their 90 daily bars, and the announcements and planned maintenance of every project shown, merged and labelled. "
+                        "Each section is what the project's own status page shows, so only projects whose own page is on can be listed, and turning that page off takes the project off this one. Off by default."
+                    }
+                    p.small { @if v.enabled { span.tag.tone-good { "On" } " " a href=(v.url) { (v.url) } } @else { span.tag.tone-info { "Off" } " Its address will be " (v.url) } }
+                }
+                form method="post" action="/settings/status-page" {
+                    div.form-grid {
+                        div.field {
+                            span { "Page" }
+                            label.check { input type="checkbox" name="enabled" checked[v.enabled]; " Serve it to anyone" }
+                            small { "Off: /status and its JSON, badge and feed answer 404." }
+                        }
+                        label.field {
+                            span { "Title" }
+                            input type="text" name="title" value=(v.title) placeholder="Status" maxlength="60";
+                            small { "Shown at the top of the page and in the feed." }
+                        }
+                    }
+                    @if v.rows.is_empty() {
+                        p.muted { "No project has its own status page on yet. Turn one on in its Settings → Sharing, then come back to list it here." }
+                    } @else {
+                        div.table-scroll { table {
+                            thead { tr { th { "Show" } th { "Project" } th { "Public name" } th { "Order" } } }
+                            tbody { @for r in &v.rows {
+                                tr {
+                                    td { input type="checkbox" name={ "show:" (r.project) } checked[r.shown] aria-label={ "Show " (r.name) }; }
+                                    td {
+                                        (r.name)
+                                        @match &r.slug {
+                                            Some(s) => { " " span.muted.small.mono { "/status/" (s) } }
+                                            None => { " " span.tag.tone-warn { "Its own page is off: not shown" } }
+                                        }
+                                    }
+                                    td { input type="text" name={ "name:" (r.project) } value=(r.public_name) placeholder=(r.name) maxlength="60" aria-label={ "Public name of " (r.name) }; }
+                                    td { input type="number" name={ "order:" (r.project) } value=[r.order] min="1" max=(v.max) aria-label={ "Place of " (r.name) }; }
+                                }
+                            } }
+                        } }
+                    }
+                    small.muted { (v.max) " projects at most. A dedicated host name (status.example.com) is a reverse-proxy rule: see the deploy guide." }
+                    div.form-foot {
+                        button.btn.primary type="submit" { "Save" }
+                        p { "Saving replaces the published page at once." }
+                    }
+                }
+            }
+        },
+    )
+}

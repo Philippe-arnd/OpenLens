@@ -271,11 +271,10 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                         small { (detected) }
                     }
                     label.field { "Time zone"
-                        input type="text" name="timezone" value=(v.timezone) required maxlength="64" list="tz-all";
-                        small { "Days and weeks of every KPI start here. An IANA name, like Europe/Paris." }
+                        (zone_select("timezone", v.timezone, None))
+                        small { "Days and weeks of every KPI start here." }
                     }
                 }
-                (zone_list())
                 (form_foot("Save", html! { "Changes apply to every board of this project." }))
             }
         } @else {

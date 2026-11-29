@@ -27,6 +27,7 @@ mod features;
 mod goto;
 mod hooks;
 mod ingest;
+mod instance_status_page;
 mod manage;
 mod mcp_http;
 mod otlp;
@@ -39,6 +40,7 @@ mod setup;
 mod slo;
 mod status_page;
 mod team;
+mod token_owners;
 mod totp;
 mod voice;
 
