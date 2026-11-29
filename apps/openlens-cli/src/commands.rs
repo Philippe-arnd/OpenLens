@@ -8,7 +8,8 @@ pub(super) enum TokensCmd {
     List,
     /// Make a token for an agent or a script; it is printed once.
     Create {
-        /// read, write or admin.
+        /// read, write or admin. A `write` token with no `--project` is
+        /// enough for a coding agent to wire an app, `init` included.
         #[arg(long)]
         scope: String,
         /// Limit it to this project (repeat for several).
