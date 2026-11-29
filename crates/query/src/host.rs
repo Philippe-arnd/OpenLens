@@ -4,22 +4,28 @@
 //! partitions, whatever the host: memory beyond 1 GiB was never used, and
 //! under 768 MiB the kernel killed the process before DataFusion spilled.
 //! Both now follow the container (D-033), and the pool stops at 768 MiB
-//! (D-097): OpenLens stays under about 1 GiB on any host, container or
-//! not. There is no setting: when the detection is wrong, the detection is
-//! fixed.
+//! (D-097). Under a limit the pool takes 45 % of it (D-133): the rest of
+//! the process (caches, Parquet buffers, HTTP) needed more than the 256
+//! MiB it was left, and 4 M events under a 1 GiB cap were killed. There
+//! is no setting: when the detection is wrong, the detection is fixed.
 
 use std::path::Path;
 
 use crate::Limits;
 
 const MIB: u64 = 1024 * 1024;
-/// Kept out of the pool for the rest of the process: HTTP, ingestion
-/// buffers, caches, the allocator's own overhead.
-const RESERVED: u64 = 256 * MIB;
-/// Smallest pool, even on a tiny host: below it no board can run.
-const FLOOR: u64 = 256 * MIB;
-/// Largest pool, whatever the host (D-097): with [`RESERVED`], the process
-/// stays near 1 GiB. A query that needs more spills to disk or answers
+/// Share of the memory limit given to the pool, in percent (D-133). The
+/// other 55 % is for the rest of the process: HTTP, ingestion buffers,
+/// caches, Parquet reads outside the pool, the allocator's own overhead.
+const SHARE_PERCENT: u64 = 45;
+/// Smallest pool, even on a tiny host: below it no board can run. It
+/// applies only under about 284 MiB, so the share holds down to the
+/// smallest instance (D-133).
+const FLOOR: u64 = 128 * MIB;
+/// Largest pool, whatever the host (D-097), and the pool when no limit is
+/// known: with the rest of the process, measured at 1.2-1.4 GB under a
+/// 2 GiB cap at 4 M events (D-133), it keeps OpenLens between 1 and 2 GiB.
+/// A query that needs more spills to disk or answers
 /// *narrow the dates* (D-071, D-074) instead of growing with the machine.
 const CEILING: u64 = 768 * MIB;
 
@@ -71,11 +77,13 @@ fn ancestors(path: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The query pool for a process allowed `limit` bytes: the limit minus
-/// [`RESERVED`], between [`FLOOR`] and [`CEILING`].
+/// The query pool for a process allowed `limit` bytes: [`SHARE_PERCENT`]
+/// of the limit, between [`FLOOR`] and [`CEILING`] (D-133).
 pub(crate) fn pool_for(limit: Option<u64>) -> u64 {
     match limit {
-        Some(l) => l.saturating_sub(RESERVED).clamp(FLOOR, CEILING),
+        Some(l) => (l / 100)
+            .saturating_mul(SHARE_PERCENT)
+            .clamp(FLOOR, CEILING),
         // Unknown host: the ceiling.
         None => CEILING,
     }
@@ -143,9 +151,9 @@ pub(crate) fn mib(bytes: u64) -> u64 {
 
 impl Limits {
     /// The defaults, with the memory pool sized to this host (#444, D-033):
-    /// the container's memory limit (cgroup v2 or v1, else physical
-    /// memory) minus 256 MiB, from 256 MiB to 768 MiB (D-097). Logs what it
-    /// chose.
+    /// 45 % of the container's memory limit (cgroup v2 or v1, else
+    /// physical memory), from 128 MiB to 768 MiB (D-097, D-133). Logs what
+    /// it chose: one INFO line with the pool and the limit seen.
     pub fn from_host() -> Self {
         let limit = memory_limit();
         let pool = pool_for(limit);
@@ -169,10 +177,22 @@ mod tests {
 
     #[test]
     fn cgroup_files_never_panic_and_max_means_no_limit() {
+        // cgroup v2: a number, or "max".
         assert_eq!(parse_limit("1073741824\n"), Some(1024 * MIB));
         assert_eq!(parse_limit("max\n"), None);
+        // cgroup v1 writes "no limit" as a huge number: read as is, then
+        // capped by physical memory (see below) or by the ceiling.
+        assert_eq!(
+            parse_limit("9223372036854771712\n"),
+            Some(9_223_372_036_854_771_712)
+        );
+        assert_eq!(pool_for(parse_limit("9223372036854771712")), CEILING);
         assert_eq!(parse_limit(""), None);
         assert_eq!(parse_limit("garbage"), None);
+        assert_eq!(parse_limit("-1"), None);
+        assert_eq!(parse_limit("0"), None);
+        assert_eq!(parse_limit("99999999999999999999999"), None);
+        assert_eq!(parse_limit("12 34"), None);
         assert_eq!(read_limit(Path::new("/nonexistent/memory.max")), None);
     }
 
@@ -191,17 +211,30 @@ mod tests {
 
     #[test]
     fn the_pool_follows_a_small_container_and_stops_at_the_ceiling() {
-        // Under the default Helm limit, the pool is what it always was.
-        assert_eq!(pool_for(Some(1024 * MIB)), 768 * MIB);
-        // A large host, container or not, keeps the process near 1 GiB
-        // (D-097): the pool does not grow with the machine.
-        assert!(pool_for(Some(8 * 1024 * MIB)) <= pool_for(Some(1024 * MIB)));
-        assert!(pool_for(None) <= pool_for(Some(1024 * MIB)));
-        assert!(pool_for(Some(768 * MIB)) < pool_for(Some(1024 * MIB)));
-        // A tiny container still gets a usable pool, and never one larger
-        // than the container itself when it is above the floor.
+        // Under the default 1 GiB limit, 45 %: the rest of the process
+        // keeps more than half (D-133).
+        let gib = 1024 * MIB;
+        assert_eq!(pool_for(Some(gib)), gib / 100 * 45);
+        assert!(pool_for(Some(gib)) < gib / 2);
+        // 2 GiB and more: the ceiling (D-097), the pool does not grow with
+        // the machine.
+        assert_eq!(pool_for(Some(2 * gib)), CEILING);
+        assert_eq!(pool_for(Some(64 * gib)), CEILING);
+        assert_eq!(pool_for(Some(u64::MAX)), CEILING);
+        // No limit known: the ceiling, which keeps the process between 1
+        // and 2 GiB (D-133).
+        assert_eq!(pool_for(None), CEILING);
+        assert!(pool_for(Some(768 * MIB)) < pool_for(Some(gib)));
+        // The share holds down to small instances (D-133): 512 MiB gives
+        // about 230 MiB, leaving the rest of the process more than half.
+        assert_eq!(pool_for(Some(512 * MIB)), 512 * MIB / 100 * 45);
+        assert!(pool_for(Some(512 * MIB)) > 225 * MIB);
+        assert!(pool_for(Some(512 * MIB)) < 235 * MIB);
+        // A tiny container still gets a usable pool: the floor.
+        assert_eq!(FLOOR, 128 * MIB);
+        assert_eq!(pool_for(Some(256 * MIB)), FLOOR);
         assert_eq!(pool_for(Some(128 * MIB)), FLOOR);
-        assert!(pool_for(Some(512 * MIB)) < 512 * MIB);
+        assert_eq!(pool_for(Some(1)), FLOOR);
     }
 
     #[test]
