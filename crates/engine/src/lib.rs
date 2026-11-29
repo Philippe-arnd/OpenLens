@@ -542,8 +542,13 @@ pub struct Board {
     /// key, for "N feedback this week" on the insight cards. Counts only.
     #[serde(skip)]
     pub feedback_week: Vec<(String, i64)>,
-    /// Environments seen.
+    /// Environments seen; the server keeps the ones to offer
+    /// ([`environments::offered`], #802).
     pub environments: Vec<String>,
+    /// Set by the server (#802): hosts stored as `unknown` that no rule
+    /// classifies yet, shown on the `unknown` entry of the selector.
+    #[serde(skip)]
+    pub unclassified_hosts: usize,
     /// Raw role values no rule of the feature map matches, with user counts.
     pub role_gaps: Vec<(String, i64)>,
     /// Upgrades, downgrades and plan gaps (#712, D-113); none when the

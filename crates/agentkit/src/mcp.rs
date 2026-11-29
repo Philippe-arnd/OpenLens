@@ -119,6 +119,13 @@ fn environment_change(args: &Value) -> Result<Option<Value>, String> {
                 "environment_rule".into(),
                 json!({ "host": host, "env": env }),
             );
+            // A new rule re-labels the host's past events unless the agent
+            // says no_relabel (#802, D-126).
+            let skip = args
+                .get("no_relabel")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            body.insert("relabel".into(), json!(!skip));
         }
         (None, None) => {}
         _ => return Err("send host and env together to set a rule".into()),
@@ -301,8 +308,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "environments",
                 effect: Effect::Destructive,
-                description: "The app's environments: hosts per environment over 30 days (events, last seen, the rule that applies), the host rules, hosts no rule classifies yet (stored as 'unknown', counted in no production number), aliases, hidden environments and per-environment checks. Optional changes, applied first: host+env sets the rule for a host (exact or *.suffix; env is a name or 'ignore' to drop its events), remove removes it; alias+to stores an environment the app sends under another name ('ignore' drops it), unalias removes it; hide / show takes an environment out of the selector or back (its events stay readable by name); monitor+url (+level 'log' or 'notify', default log) checks a non-production environment at its own address every minute, unmonitor stops it. Rules and aliases apply to the next events, with no change to the app; relabel (a host or *.suffix, +days 1-90, default 30) then moves that host's past events to the environment the rules give now, as a dry run that only counts the moves unless dry_run is false. allow (a list of hosts or *.suffix, at most 50; [] turns it off) previews a host allow-list: the hosts outside it and their events over the last 24 h; with confirm true it is saved, and events of other hosts are then dropped at ingestion, but only while a listed host has sent events in the last 7 days (otherwise it is 'pending' and drops nothing); events without a page address always pass. The result's 'allow' shows the list, its status and the events it dropped per host.",
-                input_schema: json!({"type":"object","properties":with(json!({"allow":{"description":"Hosts or *.suffix to allow (at most 50; [] turns the allow-list off): previewed unless confirm is true","type":"array","items":{"type":"string"},"maxItems":50},"confirm":{"description":"Save the allow-list instead of previewing it (default: false)","type":"boolean","default":false},"relabel":{"description":"A host or *.suffix whose past events move to the environment the rules give now","type":"string"},"days":{"description":"How many days of past events relabel moves, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},"dry_run":{"description":"Only count the events relabel would move (default: true)","type":"boolean","default":true},"host":{"description":"A host (exact or *.suffix) to classify, with env","type":"string"},"env":{"description":"With host: the environment its events go to, or ignore to drop them","type":"string"},"remove":{"description":"A host rule to remove","type":"string"},"alias":{"description":"An environment name the app sends, stored under `to`","type":"string"},"to":{"description":"With alias: the environment to store it as, or ignore to drop its events","type":"string"},"unalias":{"description":"An alias to remove","type":"string"},"hide":{"description":"An environment to take out of the selector","type":"string"},"show":{"description":"A hidden environment to put back in the selector","type":"string"},"monitor":{"description":"A non-production environment to check every minute, with url","type":"string"},"url":{"description":"With monitor: the address to check","type":"string"},"level":{"description":"With monitor: log only records failures, notify also alerts (default: log)","type":"string","enum":["log","notify"]},"unmonitor":{"description":"An environment to stop checking","type":"string"}}))}),
+                description: "The app's environments: hosts per environment over 30 days (events, last seen, the rule that applies), the host rules, hosts no rule classifies yet (stored as 'unknown', counted in no production number), aliases, hidden environments and per-environment checks. Optional changes, applied first: host+env sets the rule for a host (exact or *.suffix; env is a name or 'ignore' to drop its events), remove removes it; alias+to stores an environment the app sends under another name ('ignore' drops it), unalias removes it; hide / show takes an environment out of the selector or back (its events stay readable by name); monitor+url (+level 'log' or 'notify', default log) checks a non-production environment at its own address every minute, unmonitor stops it. Rules and aliases apply to the next events, with no change to the app; a new rule (host+env) also moves that host's events of the last 30 days to it (the result's 'relabel'), unless no_relabel is true; relabel (a host or *.suffix, +days 1-90, default 30) moves a host's past events to the environment the rules give now, as a dry run that only counts the moves unless dry_run is false. allow (a list of hosts or *.suffix, at most 50; [] turns it off) previews a host allow-list: the hosts outside it and their events over the last 24 h; with confirm true it is saved, and events of other hosts are then dropped at ingestion, but only while a listed host has sent events in the last 7 days (otherwise it is 'pending' and drops nothing); events without a page address always pass. The result's 'allow' shows the list, its status and the events it dropped per host.",
+                input_schema: json!({"type":"object","properties":with(json!({"allow":{"description":"Hosts or *.suffix to allow (at most 50; [] turns the allow-list off): previewed unless confirm is true","type":"array","items":{"type":"string"},"maxItems":50},"confirm":{"description":"Save the allow-list instead of previewing it (default: false)","type":"boolean","default":false},"relabel":{"description":"A host or *.suffix whose past events move to the environment the rules give now","type":"string"},"days":{"description":"How many days of past events relabel moves, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},"dry_run":{"description":"Only count the events relabel would move (default: true)","type":"boolean","default":true},"host":{"description":"A host (exact or *.suffix) to classify, with env","type":"string"},"no_relabel":{"description":"With host+env: only save the rule, without moving the host's past events (default: false)","type":"boolean","default":false},"env":{"description":"With host: the environment its events go to, or ignore to drop them","type":"string"},"remove":{"description":"A host rule to remove","type":"string"},"alias":{"description":"An environment name the app sends, stored under `to`","type":"string"},"to":{"description":"With alias: the environment to store it as, or ignore to drop its events","type":"string"},"unalias":{"description":"An alias to remove","type":"string"},"hide":{"description":"An environment to take out of the selector","type":"string"},"show":{"description":"A hidden environment to put back in the selector","type":"string"},"monitor":{"description":"A non-production environment to check every minute, with url","type":"string"},"url":{"description":"With monitor: the address to check","type":"string"},"level":{"description":"With monitor: log only records failures, notify also alerts (default: log)","type":"string","enum":["log","notify"]},"unmonitor":{"description":"An environment to stop checking","type":"string"}}))}),
             },
             ToolSpec {
                 name: "verify",
@@ -658,13 +665,15 @@ impl<A: Api> Tools for OpenLensTools<A> {
             "environments" => {
                 let p = project(args);
                 let change = environment_change(args)?;
+                // The re-labelling a new rule ran (#802).
+                let mut rule_relabel = None;
                 if let Some(body) = change {
                     let (st, v) = c.call(
                         "PATCH",
                         &format!("/api/projects/{p}"),
                         Some(Body::Json(body)),
                     )?;
-                    ok_or(st, v)?;
+                    rule_relabel = ok_or(st, v)?.get("relabel").cloned();
                 }
                 // Re-labelling: a dry run unless the agent says otherwise.
                 let relabelled = match s(args, "relabel") {
@@ -703,7 +712,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 };
                 let (st, v) = c.call("GET", &format!("/api/projects/{p}/environments"), None)?;
                 let mut v = ok_or(st, v)?;
-                if let Some(r) = relabelled {
+                if let Some(r) = relabelled.or(rule_relabel) {
                     v["relabel"] = r;
                 }
                 if let Some(a) = allowed {

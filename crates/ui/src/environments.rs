@@ -25,7 +25,11 @@ fn action_form(base: &str, action: &str, fields: &[(&str, &str)], label: &str) -
 fn env_names(id: &str, e: &Environments, ignore: bool) -> Markup {
     let mut names: Vec<&str> = vec!["production", "staging", "development", "preview", "test"];
     for h in &e.hosts {
-        if !names.contains(&h.environment.as_str()) {
+        // `unknown` and `bot` are set by OpenLens, never by a rule.
+        if !names.contains(&h.environment.as_str())
+            && h.environment != "unknown"
+            && h.environment != "bot"
+        {
             names.push(&h.environment);
         }
     }
@@ -63,7 +67,7 @@ pub(crate) fn tab(
             h2.mint { (icon("route")) "Environments" }
             p.small { "Each event's environment comes from its page address. The app's own setting wins, then a host rule below, then the usual hostname patterns (localhost, staging., …). A host that nothing matches is stored as " code { "unknown" } " and never counted as production. " code { "ignore" } " drops a host's events at ingestion. Aliases rename an environment the app sends. Rules and aliases apply to events received from now on." }
             @if !e.unclassified.is_empty() {
-                p.notice role="status" { (e.unclassified.len()) " host(s) without a rule, stored as unknown: " @for (i, h) in e.unclassified.iter().enumerate() { @if i > 0 { ", " } span.mono { (h) } } }
+                (unclassified(base, admin, e))
             }
             (env_names("env-names", e, true))
             @if admin {
@@ -74,7 +78,8 @@ pub(crate) fn tab(
                         label.field { "Environment" input type="text" name="env" required maxlength="64" list="env-names" placeholder="production"; small { code { "ignore" } " drops its events." } }
                     }
                     datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
-                    (form_foot("Save the rule", html! { "It applies to events received from now on." }))
+                    label.check { input type="checkbox" name="relabel" value="1" checked; " Also re-classify the host's events already received (last " (RELABEL_DAYS) " days; per host in " em { "Hosts seen" } " below)" }
+                    (form_foot("Save the rule", html! { "It applies to events received from now on, and to the past ones when ticked." }))
                 }
             }
             h3 { "Rules" }
@@ -181,6 +186,45 @@ pub(crate) fn tab(
                 } }
             }
             p.muted.small { "Agents: " code { "openlens-cli env list" } ", " code { "env rule <host> <env>" } ", " code { "env relabel <host> --dry-run" } ", " code { "env alias <from> <to>" } ", " code { "env hide <env>" } ", " code { "env monitor <env> <url> --level notify" } ", " code { "env allow <hosts…>" } ", or the MCP tool " code { "environments" } "." }
+        }
+    }
+}
+
+/// Hosts listed on the notice of hosts without a rule, at most.
+const UNCLASSIFIED_FORMS: usize = 10;
+
+/// The hosts stored as `unknown` with no rule (#802): for an admin, each
+/// with its environment and the re-classification of the events it
+/// already sent (ticked, with their count); for others, the list.
+fn unclassified(base: &str, admin: bool, e: &Environments) -> Markup {
+    let events = |host: &str| -> i64 {
+        e.hosts
+            .iter()
+            .filter(|h| h.host == host && h.environment == "unknown")
+            .map(|h| h.events)
+            .sum()
+    };
+    html! {
+        div.notice role="status" {
+            p { (e.unclassified.len()) " host(s) without a rule, stored as unknown. Say which environment each one is:" }
+            @if admin {
+                @for h in e.unclassified.iter().take(UNCLASSIFIED_FORMS) {
+                    form.inline method="post" action={ (base) "/environments" } {
+                        input type="hidden" name="action" value="rule";
+                        input type="hidden" name="host" value=(h);
+                        span.mono { (h) } " "
+                        select name="env" aria-label={ "Environment of " (h) } {
+                            @for n in ["production", "staging", "preview", "development", "ignore"] { option value=(n) { (n) } }
+                        }
+                        " "
+                        label.check { input type="checkbox" name="relabel" value="1" checked; " also re-classify the " (compact(events(h))) " events already received" }
+                        " "
+                        button.ghost type="submit" { "Save" }
+                    }
+                }
+            } @else {
+                p.small { @for (i, h) in e.unclassified.iter().enumerate() { @if i > 0 { ", " } span.mono { (h) } } }
+            }
         }
     }
 }

@@ -1165,6 +1165,18 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Consequences:** Compose, Coolify and Swarm (overlay network) keep working with no setting. A Kubernetes Ingress on another node's network must be listed (the pod CIDR); without it, clients share the Ingress's rate-limit bucket. On a flat LAN where clients and the proxy share one network, set `OPENLENS_TRUSTED_PROXIES` to the proxy's address.
 
+## D-126 (2026-11-29, agent for #802 and #799 point 7a, owner-confirmed) A new host rule re-labels its host's past events by default; `unknown` leaves the selector once no host is left in it
+
+**Decision:**
+- **Re-labelling by default.** Adding or changing a host rule (exact or `*.suffix`) also moves that host's events of the last 30 days (`RELABEL_DAYS`, within `MAX_RELABEL_DAYS`) to the environment the rules now give, through the re-labelling of D-034/#484. This is a change of default for scripts: `PATCH /api/projects/{id}` with `environment_rule` re-labels unless it sends `"relabel": false`; `openlens-cli env rule` re-labels unless `--no-relabel`; the MCP `environments` tool with `host`+`env` re-labels unless `no_relabel: true`. *Settings → Environments* has the box "also re-classify the events already received" ticked, with the count per unclassified host. An `ignore` rule re-labels nothing (re-labelling never deletes). The rule is kept when the re-labelling fails, and the answer says why. The answer carries the moves as `relabel`, and the rewrite is audited as `environments.relabel`.
+- **The app address's host is production.** Setting or changing a project's app address gives its host a `production` rule, and re-labels its past events, unless a rule or a hostname pattern (`localhost`, `staging.`, …) already classifies it.
+- **`unknown` in the selector.** Every environment selector goes through one engine function, `offered`: hidden environments left out (D-034), and `unknown` left out once no `unknown` event of the last 30 days has a host other than an ignored one. While some remain, `unknown` says how many hosts have no rule ("unknown (2 hosts to classify)") and the selector links to their classification.
+- **Server events without a page address** that carry no environment stay `unknown`: OpenLens does not guess (rule 11). They never make `unknown` appear in the selector; they stay readable through `sql` and `?env=unknown`.
+
+**Why:** the owner set `journal.example.com → production` after a re-wire and still saw everything in `unknown` for 30 days: the re-labelling existed but nobody knew to run it, and the selector listed `unknown` as long as one stored event had it.
+
+**Consequences:** no new setting. A script that adds rules and expects past events untouched must send `relabel: false` / `--no-relabel`. Saving a rule takes as long as the rewrite of that host's 30 days of files. The selector reads the hosts stored as `unknown` once a minute per project, only when `unknown` is among the environments seen.
+
 ## D-128 (2026-11-29, agent for #800 PR 1, owner-confirmed decisions on the issue) Alert channels: N per instance and per project, inherited, retried and logged
 
 **Decision:**
