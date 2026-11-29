@@ -148,14 +148,13 @@ pub(crate) async fn page(
         let (board, revenue) = &**done;
         let host = crate::public_url(&headers);
         let revenue = revenue.as_ref().ok().and_then(Option::as_ref);
-        let board = crate::web::with_feedback(&state, &p.id, &job.filters, Ok(board.clone())).await;
         return crate::web::render_board(
             &state,
             &p,
             &job.filters,
             &host,
             (v.admin, crate::setup::shown_to(&v)),
-            board,
+            Ok(board.clone()),
             revenue,
         );
     }

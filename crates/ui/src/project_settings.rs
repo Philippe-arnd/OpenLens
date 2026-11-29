@@ -123,12 +123,11 @@ pub struct AlertsView {
     pub health_path: String,
     /// Email alerts.
     pub email: bool,
-    /// Webhook URL.
-    pub webhook: String,
-    /// ntfy topic.
-    pub ntfy: String,
     /// SMTP is configured.
     pub smtp: bool,
+    /// The alert channels card (#800): the project's own webhooks and
+    /// ntfy topics, and the instance's it inherits.
+    pub channels: Option<Markup>,
 }
 
 /// A project's settings: name, app address, time zone, capture key and
@@ -380,6 +379,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 h2.coral { (icon("bolt")) "Alerts" }
                 (intro)
             }
+            @if let Some(c) = &a.channels { (c) }
         }
         @if v.admin {
             form.card.wide.form-card #alerts method="post" action={ (base) "/alerts" } aria-labelledby="alerts-h" {
@@ -411,15 +411,13 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                         input type="checkbox" role="switch" name="email" checked[a.email];
                         span { b { "Email" } small { @if a.smtp { "To the alert list, the digest list, or the admins." } @else { "SMTP not set: no email goes out." } } }
                     }
-                    div.form-grid {
-                        label.field { "Webhook (Slack, Discord…)" input type="url" name="webhook" value=(a.webhook) placeholder="https://hooks.slack.com/…" maxlength="500"; small { "Empty: no webhook." } }
-                        label.field { "ntfy topic" input type="text" name="ntfy" value=(a.ntfy) placeholder="my-app-alerts" maxlength="300"; small { "A topic on ntfy.sh, or a full https:// topic URL." } }
-                    }
+                    p.small.muted { "Webhooks and ntfy topics are alert channels, in their card below." }
                 }
                 (form_foot("Save", html! { "One message when an incident starts, one when it ends." }))
             }
+            @if let Some(c) = &a.channels { (c) }
             section.card.wide {
-                form.inline method="post" action={ (base) "/alerts/test" } { button.soft type="submit" { "Send a test alert" } }
+                form.inline method="post" action={ (base) "/alerts/test" } { button.soft type="submit" { "Send a test alert on every channel" } }
                 p.muted.small { "Emails go to " code { "OPENLENS_ALERT_TO" } " (or the digest list, or the admins). ntfy: a topic on ntfy.sh, or a full https:// topic URL of your own server; install the ntfy app to get pushes on a phone. Quiet hours (the project's time zone) hold non-urgent alerts until they end; " em { "down" } " and an expired certificate always go out. An incident that lasts is repeated at most once an hour." }
             }
         }

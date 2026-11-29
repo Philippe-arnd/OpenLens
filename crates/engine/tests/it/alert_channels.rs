@@ -1,0 +1,137 @@
+//! Alert channels (#800, D-128): an instance channel serves every project
+//! that inherits it, a project may replace it, a project never touches
+//! another's channels, and a test lands in the channel's log.
+
+use openlens_engine::commands::alert_channels::{
+    self as ch, AddInput, ChannelInput, InheritInput, ListInput,
+};
+use openlens_engine::commands::{Caller, Command, Error, Host};
+
+use crate::maintenance::TestHost;
+
+async fn add(h: &TestHost, project: Option<&str>, target: &str) -> Result<ch::ChannelView, Error> {
+    let input = AddInput {
+        project: project.map(str::to_owned),
+        target: target.into(),
+        ..AddInput::default()
+    };
+    ch::Add::run(h, &Caller::default(), input).await
+}
+
+async fn listed(h: &TestHost, project: &str) -> ch::Listing {
+    let input = ListInput {
+        project: Some(project.to_owned()),
+    };
+    ch::List::run(h, &Caller::default(), input).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_instance_channel_serves_a_project_until_it_replaces_it() {
+    let (h, p) = TestHost::new();
+    let secret = "https://hooks.example.com/services/T0/B0/very-secret-path";
+    let inst = add(&h, None, secret).await.unwrap();
+    assert!(!inst.target.contains("very-secret"), "{}", inst.target);
+    let l = listed(&h, &p.id).await;
+    assert_eq!(l.inherit, Some(true));
+    assert!(
+        l.channels
+            .iter()
+            .any(|c| c.id == inst.id && c.inherited && c.active)
+    );
+    assert_eq!(ch::effective(h.meta(), &p.id).len(), 1);
+
+    let own = add(&h, Some(&p.id), "ops-phone").await.unwrap();
+    assert_eq!(own.kind, ch::NTFY, "a topic name is an ntfy channel");
+    assert_eq!(
+        ch::effective(h.meta(), &p.id).len(),
+        2,
+        "its own adds to the instance's"
+    );
+
+    let off = InheritInput {
+        project: p.id.clone(),
+        inherit: false,
+    };
+    ch::SetInherit::run(&h, &Caller::default(), off)
+        .await
+        .unwrap();
+    let served: Vec<i64> = ch::effective(h.meta(), &p.id)
+        .iter()
+        .map(|c| c.id)
+        .collect();
+    assert_eq!(served, [own.id], "replaced: only its own");
+    let l = listed(&h, &p.id).await;
+    assert!(
+        l.channels.iter().any(|c| c.id == inst.id && !c.active),
+        "the instance channel is listed, not active"
+    );
+}
+
+#[tokio::test]
+async fn a_project_cannot_change_another_scopes_channel_nor_a_limited_caller_the_instance() {
+    let (h, p) = TestHost::new();
+    let other = h.meta().create_project("blog", None).unwrap();
+    let theirs = add(&h, Some(&other.id), "https://hooks.example.com/blog")
+        .await
+        .unwrap();
+    let inst = add(&h, None, "https://hooks.example.com/all")
+        .await
+        .unwrap();
+    for id in [theirs.id, inst.id] {
+        let input = ChannelInput {
+            project: Some(p.id.clone()),
+            id,
+        };
+        assert!(
+            ch::Remove::run(&h, &Caller::default(), input)
+                .await
+                .is_err(),
+            "channel {id} is not the project's"
+        );
+    }
+    let limited = Caller {
+        projects: Some(vec![p.id.clone()]),
+        ..Caller::default()
+    };
+    let input = AddInput {
+        target: "https://hooks.example.com/x".into(),
+        ..AddInput::default()
+    };
+    assert!(ch::Add::run(&h, &limited, input).await.is_err());
+    let all = ch::List::run(&h, &limited, ListInput::default())
+        .await
+        .unwrap();
+    assert!(
+        all.channels
+            .iter()
+            .all(|c| c.project.as_deref() != Some(other.id.as_str())),
+        "a limited caller does not see another project's channels"
+    );
+    assert!(
+        add(&h, Some(&p.id), "http://plain.example/x")
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_test_is_recorded_in_the_channels_log() {
+    let (h, p) = TestHost::new();
+    let inst = add(&h, None, "https://hooks.example.com/all")
+        .await
+        .unwrap();
+    let input = ChannelInput {
+        project: Some(p.id.clone()),
+        id: inst.id,
+    };
+    let got = ch::Test::run(&h, &Caller::default(), input).await.unwrap();
+    assert!(
+        got.attempt.error.is_some(),
+        "this host sends nothing and says so"
+    );
+    let l = listed(&h, &p.id).await;
+    let c = l.channels.iter().find(|c| c.id == inst.id).unwrap();
+    assert_eq!(c.log.len(), 1);
+    assert_eq!(c.log[0].rule, "test");
+    assert_eq!(c.log[0].project, p.id);
+}

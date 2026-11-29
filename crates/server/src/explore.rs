@@ -480,26 +480,42 @@ pub(crate) async fn retention(
         return not_found("Unreadable filters.");
     };
     let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
-    let map = crate::load_map(&state, &p.id).await;
-    let input = cmd::ChurnInput {
-        project: p.id.clone(),
-        filters: Some(f.clone()),
-    };
-    let caller = Caller::default();
-    let (b, c) = tokio::join!(
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
-        cmd::Churn::run(&state, &caller, input)
-    );
+    let shell = waiting(&p, "Retention", "Computing the cohorts…");
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, async move {
+        let map = crate::load_map(&state, &p.id).await;
+        let input = cmd::ChurnInput {
+            project: p.id.clone(),
+            filters: Some(f.clone()),
+        };
+        let caller = Caller::default();
+        let (b, c) = tokio::join!(
+            crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+            cmd::Churn::run(&state, &caller, input)
+        );
+        let info = openlens_ui::ProjectInfo {
+            id: &p.id,
+            name: &p.name,
+            key: &p.api_key,
+        };
+        match (b, c) {
+            (Ok(b), Ok(c)) => html_page(StatusCode::OK, openlens_ui::retention(&info, &b, &f, &c)),
+            (Err(e), _) => cant_show(&e.to_string()),
+            (_, Err(e)) => cant_show(&e.to_string()),
+        }
+    })
+    .await
+}
+
+/// The shell of the page `title` of `p` with a waiting panel saying
+/// `doing`, sent first when the page is slow (#686).
+fn waiting(p: &openlens_meta::Project, title: &str, doing: &str) -> maud::Markup {
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    match (b, c) {
-        (Ok(b), Ok(c)) => html_page(StatusCode::OK, openlens_ui::retention(&info, &b, &f, &c)),
-        (Err(e), _) => cant_show(&e.to_string()),
-        (_, Err(e)) => cant_show(&e.to_string()),
-    }
+    openlens_ui::waiting_shell(title, &info, doing, None)
 }
 
 /// Answers of the surveys shown on the map's `churn_event` (an exit
@@ -725,34 +741,39 @@ pub(crate) async fn audience(
     };
     crate::audience::init(&state.data_dir);
     let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
-    let map = crate::load_map(&state, &p.id).await;
-    let caller = Caller::default();
-    let (b, a, accounts) = tokio::join!(
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
-        cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
-        // Account health, shown when the app sends `account` (#719).
-        crate::accounts::of_project(&state, &p.id, &f.environment)
-    );
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    };
-    match (b, a) {
-        (Ok(b), Ok(a)) => html_page(
-            StatusCode::OK,
-            openlens_ui::audience(
-                &info,
-                &b,
-                &f,
-                &a,
-                crate::audience::has_geo(),
-                accounts.as_ref(),
+    let shell = waiting(&p, "Audience", "Computing the audience…");
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, async move {
+        let map = crate::load_map(&state, &p.id).await;
+        let caller = Caller::default();
+        let (b, a, accounts) = tokio::join!(
+            crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+            cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
+            // Account health, shown when the app sends `account` (#719).
+            crate::accounts::of_project(&state, &p.id, &f.environment)
+        );
+        let info = openlens_ui::ProjectInfo {
+            id: &p.id,
+            name: &p.name,
+            key: &p.api_key,
+        };
+        match (b, a) {
+            (Ok(b), Ok(a)) => html_page(
+                StatusCode::OK,
+                openlens_ui::audience(
+                    &info,
+                    &b,
+                    &f,
+                    &a,
+                    crate::audience::has_geo(),
+                    accounts.as_ref(),
+                ),
             ),
-        ),
-        (Err(e), _) => cant_show(&e.to_string()),
-        (_, Err(e)) => cant_show(&e.to_string()),
-    }
+            (Err(e), _) => cant_show(&e.to_string()),
+            (_, Err(e)) => cant_show(&e.to_string()),
+        }
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -792,42 +813,47 @@ pub(crate) async fn flows(
     };
     let f = q.f.filters(&auth::tz_for(&state, &headers, &p.timezone));
     let fq = cmd::flow_query(q.from.as_deref(), q.to.as_deref());
-    let map = crate::load_map(&state, &p.id).await;
-    let caller = Caller::default();
-    let (b, flow) = tokio::join!(
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
-        cmd::Flows::run(&state, &caller, flows_input(&p, &f, &q))
-    );
-    let features: Vec<(String, String)> = map
-        .as_ref()
-        .map(|(m, _)| {
-            m.features
-                .iter()
-                .map(|x| (x.key.clone(), x.name.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    };
-    match (b, flow) {
-        (Ok(b), Ok(flow)) => html_page(
-            StatusCode::OK,
-            openlens_ui::flows(
-                &info,
-                &b,
-                &f,
-                &flow,
-                &features,
-                fq.from.as_deref(),
-                fq.to_success,
+    let shell = waiting(&p, "Feature flow", "Computing the flow…");
+    // Streamed when slow (#686, D-073).
+    crate::streamed::page(shell, async move {
+        let map = crate::load_map(&state, &p.id).await;
+        let caller = Caller::default();
+        let (b, flow) = tokio::join!(
+            crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+            cmd::Flows::run(&state, &caller, flows_input(&p, &f, &q))
+        );
+        let features: Vec<(String, String)> = map
+            .as_ref()
+            .map(|(m, _)| {
+                m.features
+                    .iter()
+                    .map(|x| (x.key.clone(), x.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let info = openlens_ui::ProjectInfo {
+            id: &p.id,
+            name: &p.name,
+            key: &p.api_key,
+        };
+        match (b, flow) {
+            (Ok(b), Ok(flow)) => html_page(
+                StatusCode::OK,
+                openlens_ui::flows(
+                    &info,
+                    &b,
+                    &f,
+                    &flow,
+                    &features,
+                    fq.from.as_deref(),
+                    fq.to_success,
+                ),
             ),
-        ),
-        (Err(e), _) => cant_show(&e.to_string()),
-        (_, Err(e)) => cant_show(&e.to_string()),
-    }
+            (Err(e), _) => cant_show(&e.to_string()),
+            (_, Err(e)) => cant_show(&e.to_string()),
+        }
+    })
+    .await
 }
 
 /// `GET /api/projects/{id}/flows[?from=&to=success]` (bearer): the same

@@ -6,30 +6,6 @@ fn settings_have_defaults_and_are_checked() {
     assert!(s.down && s.traffic && s.email && s.validate().is_ok());
     assert!(
         Settings {
-            webhook: "http://x".into(),
-            ..s.clone()
-        }
-        .validate()
-        .is_err()
-    );
-    assert!(
-        Settings {
-            ntfy: "my topic".into(),
-            ..s.clone()
-        }
-        .validate()
-        .is_err()
-    );
-    assert!(
-        Settings {
-            ntfy: "ops-alerts".into(),
-            ..s.clone()
-        }
-        .validate()
-        .is_ok()
-    );
-    assert!(
-        Settings {
             health_path: "healthz".into(),
             ..s.clone()
         }

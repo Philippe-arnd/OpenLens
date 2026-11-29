@@ -494,7 +494,7 @@ async fn a_failing_probe_opens_one_incident_and_alerts_are_configurable() {
             &h,
             "/p/default/settings/alerts",
             &owner,
-            "down=on&down_wait=2&health_path=%2Fhealthz&webhook=http%3A%2F%2Fx"
+            "down=on&down_wait=0&health_path=%2Fhealthz"
         )
         .await,
         StatusCode::BAD_REQUEST
@@ -504,7 +504,7 @@ async fn a_failing_probe_opens_one_incident_and_alerts_are_configurable() {
             &h,
             "/p/default/settings/alerts",
             &owner,
-            "down=on&down_wait=2&health_path=%2Fhealthz&ntfy=ops-alerts"
+            "down=on&down_wait=2&health_path=%2Fhealthz"
         )
         .await,
         StatusCode::SEE_OTHER
@@ -549,8 +549,23 @@ async fn a_failing_probe_opens_one_incident_and_alerts_are_configurable() {
     assert!(api.contains(r#""state":"down""#), "{api}");
     let page = body_text(get(&h, "/p/default/uptime", Some(&owner), false).await).await;
     assert!(page.contains("Down") && page.contains("/healthz") && !page.contains(" style="));
+    // An alert channel (#800): added, then only ever shown masked.
+    assert_eq!(
+        post_form(
+            &h,
+            "/p/default/settings/alerts/channels",
+            &owner,
+            "target=ops-alerts-secret-topic&label=phone"
+        )
+        .await,
+        StatusCode::SEE_OTHER
+    );
     let s = body_text(get(&h, "/p/default/settings/alerts", Some(&owner), false).await).await;
-    assert!(s.contains("ops-alerts"));
+    assert!(s.contains("ntfy.sh/") && s.contains("phone"), "{s}");
+    assert!(
+        !s.contains("ops-alerts-secret"),
+        "the topic is never shown again"
+    );
 }
 
 #[tokio::test]

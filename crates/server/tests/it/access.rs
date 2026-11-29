@@ -757,12 +757,10 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
             "email",
             "failing",
             "health_path",
-            "ntfy",
             "quiet_end",
             "quiet_start",
             "regressions",
             "traffic",
-            "webhook",
         ]
         .map(String::from)
         .into(),
@@ -773,7 +771,6 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
         "health_path" => "%2Freadyz",
         "quiet_start" => "22",
         "quiet_end" => "6",
-        "ntfy" => "ops-alerts",
         _ => "",
     };
     let body = alerts
@@ -808,7 +805,6 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
     for shown in [
         "name=\"down_wait\" min=\"1\" max=\"60\" value=\"7\"",
         "name=\"health_path\" value=\"/readyz\"",
-        "name=\"ntfy\" value=\"ops-alerts\"",
         "value=\"22\" selected",
         "value=\"6\" selected",
     ] {
