@@ -14,7 +14,7 @@ use crate::mcp_schema::with;
 use crate::{Body, Client};
 
 pub(crate) struct OpenLensTools {
-    client: Client,
+    pub(crate) client: Client,
     read_root: PathBuf,
     // Reserved for tools that write (exports); kept so the root is enforced
     // from day one.
@@ -424,14 +424,6 @@ impl OpenLensTools {
         tools.extend(crate::mcp_status_page::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
-    }
-}
-
-#[cfg(test)]
-impl OpenLensTools {
-    /// The header its calls send (#778).
-    pub(crate) fn client_header(&self) -> String {
-        self.client.client_header()
     }
 }
 

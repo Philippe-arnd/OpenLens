@@ -48,7 +48,7 @@ fn open_to_limited(method: &Method, path: &str) -> bool {
     (*method == Method::GET
         && matches!(
             path,
-            "/api/projects" | "/api/openapi.json" | "/api/portfolio" | "/api/digest"
+            "/api/projects" | "/api/openapi.json" | "/api/portfolio" | "/api/digest" | "/api/setup"
         ))
         || (*method == Method::POST && path == "/api/feature-map/validate")
 }

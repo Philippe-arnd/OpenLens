@@ -639,6 +639,11 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
+        Command::Onboarding => {
+            let (status, v) = client()?.call("GET", "/api/setup", None)?;
+            out(&v);
+            Ok(status == 200)
+        }
         Command::NextActions { project, state } => {
             let mut path = format!("/api/projects/{project}/next-actions");
             if let Some(s) = state {

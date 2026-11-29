@@ -324,6 +324,11 @@ pub trait Host: Sync {
     fn password_login(&self) -> bool {
         true
     }
+    /// What the setup reads of the instance's configuration (#779):
+    /// SMTP, the S3 copy, the AI key. Nothing by default.
+    fn instance_facts(&self) -> setup::InstanceFacts {
+        setup::InstanceFacts::default()
+    }
     /// This server's fixed public address (`https://analytics.example.com`),
     /// when one is configured: the links a background pass writes outside
     /// OpenLens (#575). None by default, and then no link is written.

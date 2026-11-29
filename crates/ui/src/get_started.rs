@@ -135,7 +135,7 @@ pub fn mcp_add_command(url: &str, token: &str) -> String {
 #[must_use]
 pub fn agent_prompt(url: &str) -> String {
     format!(
-        "Connect this app to OpenLens at {url}. Start with the MCP tool `guide` (or {url}/agents.md), and tell me what you could not do."
+        "Connect this app to OpenLens at {url}. Start with the MCP tool `onboarding`, then `guide` (or {url}/agents.md), and tell me what you could not do."
     )
 }
 
@@ -221,6 +221,9 @@ mod tests {
             total: 4,
             project: None,
             admin_token_agent: None,
+            projects: Vec::new(),
+            next: None,
+            suggestions: Vec::new(),
         }
     }
 

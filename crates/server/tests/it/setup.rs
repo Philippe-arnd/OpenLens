@@ -227,3 +227,106 @@ async fn tokens_remember_the_client_that_used_them() {
     let tokens = body_text(get(&h, "/settings/tokens", Some(&owner), false).await).await;
     assert!(tokens.contains("An agent uses the admin token") && tokens.contains("Cursor 1.0"));
 }
+
+async fn api_setup(h: &Harness, token: &str) -> serde_json::Value {
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/setup")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    serde_json::from_str(&body_text(r).await).unwrap()
+}
+
+/// `onboarding` (#779): the same steps for the agent, the next one, and
+/// what to propose, for the projects the token may see.
+#[tokio::test]
+async fn onboarding_says_what_is_next_and_what_to_propose() {
+    let h = harness();
+    let meta = &h.state.meta;
+    meta.create_project("Shop", None).unwrap();
+    let (_, read) = meta.create_api_token("read", None, "reader").unwrap();
+    let (_, one) = meta
+        .create_api_token("read", Some(&["shop".to_owned()]), "shop only")
+        .unwrap();
+    let v = api_setup(&h, &read).await;
+    assert_eq!(v["next"]["key"], "account", "{v}");
+    assert_eq!(v["steps"][1]["done"], true, "this call used a token");
+    assert_eq!(v["projects"].as_array().unwrap().len(), 2);
+    let v = api_setup(&h, &one).await;
+    let ids: Vec<&str> = v["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["shop"]);
+
+    // Wire `default`: an account, events with a role, a map, a release.
+    let pm = meta.upsert_user("pm@example.com", "admin", None).unwrap();
+    meta.set_password_hash(&pm.id, "argon2-hash", 1).unwrap();
+    let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let v = api_setup(&h, &read).await;
+    let next = &v["next"];
+    assert_eq!(
+        (
+            next["key"].as_str(),
+            next["project"].as_str(),
+            next["tool"].as_str()
+        ),
+        (Some("map"), Some("default"), Some("feature_map_push")),
+        "{v}"
+    );
+    meta.save_feature_map(
+        "default",
+        "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n",
+    )
+    .unwrap();
+    meta.record_deploy(
+        "default",
+        &openlens_meta::deploys::Deploy {
+            environment: "production".into(),
+            release: Some("v1".into()),
+            commit: None,
+            status: "succeeded".into(),
+            at: 1_700_000_000,
+            source: "plain".into(),
+        },
+        1_700_000_000,
+    )
+    .unwrap();
+    let keys = |v: &serde_json::Value| -> Vec<String> {
+        v["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["key"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let v = api_setup(&h, &read).await;
+    assert!(v["next"].is_null(), "{v}");
+    let before = keys(&v);
+    assert!(before.contains(&"flags".to_owned()) && !before.contains(&"release_step".to_owned()));
+    let alerts = v["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "alerts")
+        .unwrap();
+    assert_eq!(alerts["needs_operator"], true);
+    meta.save_flag(
+        "default",
+        "new-checkout",
+        r#"{"key":"new-checkout","enabled":true}"#,
+    )
+    .unwrap();
+    assert!(!keys(&api_setup(&h, &read).await).contains(&"flags".to_owned()));
+    let size = api_setup(&h, &read).await.to_string().len();
+    assert!(size < 8_000, "{size} bytes");
+}

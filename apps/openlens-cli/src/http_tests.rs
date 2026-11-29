@@ -99,7 +99,7 @@ fn calls_name_the_cli_and_the_mcp_client() {
         "params": {"clientInfo": {"name": "Claude Code (beta)\n", "version": "2.1"}}});
     assert!(openlens_mcp::handle(&tools, "openlens", "0", &req).is_some());
     assert_eq!(
-        tools.client_header(),
+        tools.client.client_header(),
         format!("Claude Code beta/2.1 ({me})")
     );
 }

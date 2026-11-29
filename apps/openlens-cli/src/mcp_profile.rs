@@ -5,7 +5,8 @@
 //! profile holds running the app: uptime, the status page,
 //! announcements, maintenance, job check-ins, availability and capacity.
 //! `all` serves both. Every tool is in exactly one of the two lists below,
-//! which the parity test (`mcp_parity.rs`) checks; a tool in neither is
+//! or in `EVERY_PROFILE` (the entry point, served by all three, #779),
+//! which the parity test (`mcp_parity.rs`) checks; a tool in none is
 //! served by no profile.
 
 /// The set of tools one MCP server serves.
@@ -85,6 +86,9 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "winback_flag",
 ];
 
+/// Tools every profile serves: the entry point (#779).
+pub(crate) const EVERY_PROFILE: &[&str] = &["onboarding"];
+
 /// The operations profile's tools. Their scope is frozen (fixes only)
 /// until the product batches land (D-115).
 pub(crate) const OPS_TOOLS: &[&str] = &[
@@ -124,11 +128,12 @@ impl Profile {
 
     /// Whether this profile serves `tool`.
     pub(crate) fn serves(self, tool: &str) -> bool {
-        match self {
-            Self::Product => PRODUCT_TOOLS.contains(&tool),
-            Self::Ops => OPS_TOOLS.contains(&tool),
-            Self::All => PRODUCT_TOOLS.contains(&tool) || OPS_TOOLS.contains(&tool),
-        }
+        EVERY_PROFILE.contains(&tool)
+            || match self {
+                Self::Product => PRODUCT_TOOLS.contains(&tool),
+                Self::Ops => OPS_TOOLS.contains(&tool),
+                Self::All => PRODUCT_TOOLS.contains(&tool) || OPS_TOOLS.contains(&tool),
+            }
     }
 
     /// Why this profile refuses `tool`, naming the profile that has it, or

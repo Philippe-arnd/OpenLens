@@ -101,7 +101,7 @@ fn initialize(id: &Value, name: &str, version: &str) -> Value {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": { "tools": {} },
             "serverInfo": { "name": name, "version": version },
-            "instructions": "OpenLens: product analytics for PMs. Start with `guide` to wire an app, `verify` to check it, `board` for the KPIs.",
+            "instructions": "OpenLens: product analytics for PMs. Call `onboarding` first: it says what is done, the next step, and what to propose to your user.",
         }),
     )
 }
