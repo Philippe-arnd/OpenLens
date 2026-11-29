@@ -106,6 +106,8 @@ pub(crate) const OPS_TOOLS: &[&str] = &[
     "capacity",
     "check_in",
     "incidents",
+    "instance_status_page",
+    "instance_status_page_set",
     "job_set",
     "jobs",
     "maintenance",
