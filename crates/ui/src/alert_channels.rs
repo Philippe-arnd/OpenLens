@@ -4,7 +4,9 @@
 //! always masked; each channel has its test, its edit, its removal and
 //! its delivery log, with no script (forms and `details`).
 
-use openlens_engine::commands::alert_channels::{ChannelView, FORMATS, Listing};
+use openlens_engine::commands::alert_channels::{
+    ChannelView, FLAG_AFTER, FORMATS, Listing, Routing,
+};
 use openlens_meta::AlertDelivery;
 
 use super::*;
@@ -23,6 +25,9 @@ pub struct ChannelsCard<'a> {
     /// `?confirm=remove&item=<id>`: the dialog removing that channel
     /// (#681).
     pub pending: Option<&'a Pending>,
+    /// The projects (id, name) an instance channel's routing may be
+    /// limited to; empty on a project's card.
+    pub projects: &'a [(String, String)],
 }
 
 impl ChannelsCard<'_> {
@@ -113,6 +118,7 @@ fn delivery(c: &ChannelView) -> Markup {
         @if let Some(chat) = &d.chat_id { br; span.small.muted { "chat " (chat) } }
         @if d.key_set { br; span.small.muted { "key set" } }
         @if !d.headers.is_empty() { br; span.small.muted { "headers: " (d.headers.join(", ")) } }
+        (crate::alert_routing::routing_summary(&d.routing))
     }
 }
 
@@ -141,6 +147,9 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
                     Some(d) => { span.muted { (when(d.at)) } br; (outcome(d)) },
                     None => span.muted { "never" },
                 }
+                @if c.failed_in_a_row >= FLAG_AFTER {
+                    br; span.tag.tone-bad { "Failing: " (c.failed_in_a_row) " messages in a row" }
+                }
                 (log(c))
             }
             td {
@@ -160,6 +169,7 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
                             label { input type="checkbox" name="clear_key" value="1"; " Remove the key" }
                             label.field { "New headers" textarea name="headers" rows="2" maxlength="5200" placeholder="empty: keep them" {} }
                             label { input type="checkbox" name="clear_headers" value="1"; " Remove the headers" }
+                            (crate::alert_routing::routing_fields(&c.delivery.routing, if c.project.is_none() { v.projects } else { &[][..] }))
                             button.btn type="submit" { "Save" }
                         }
                     }
@@ -201,6 +211,7 @@ fn forms(v: &ChannelsCard<'_>) -> Markup {
                         small { "One per line, Name: value; at most 5. For basic auth: Authorization: Basic followed by the base64 of user:password." } }
                 }
             }
+            (crate::alert_routing::routing_fields(&Routing::default(), v.projects))
             (crate::project_settings::form_foot("Add the channel", html! { "The address, key and header values are stored, then never shown again. A person sets them: agents cannot. A failure with a 5xx or no answer is tried again twice within 5 minutes." }))
         }
     }
@@ -244,11 +255,13 @@ pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
 /// Settings → Alerts (#800): the instance's channels, which every project
 /// inherits unless it replaced them, and every project's own.
 /// `pending`: the channel whose removal dialog is open (#681).
+/// `projects` (id, name): those an instance channel may be limited to.
 pub fn alert_channels_page(
     listing: &Listing,
     notice: Option<&str>,
     error: Option<&str>,
     pending: Option<&Pending>,
+    projects: &[(String, String)],
 ) -> Markup {
     let card = ChannelsCard {
         listing,
@@ -256,6 +269,7 @@ pub fn alert_channels_page(
         project: None,
         admin: true,
         pending,
+        projects,
     };
     layout(
         "Alert channels",

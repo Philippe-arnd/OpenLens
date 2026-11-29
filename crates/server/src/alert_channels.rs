@@ -4,6 +4,8 @@
 //! commands. Every change is audited with the channel's id and masked
 //! target, never the target itself.
 
+use std::collections::HashMap;
+
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -101,6 +103,7 @@ pub(crate) async fn project_card(
             project: Some(project),
             admin,
             pending,
+            projects: &[],
         },
     ))
 }
@@ -157,6 +160,14 @@ async fn page(
 ) -> Response {
     let caller = crate::commands::caller(&state, &headers);
     let pending = openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref());
+    // The projects an instance channel's routing may be limited to.
+    let projects: Vec<(String, String)> = state
+        .meta
+        .projects()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.id, p.name))
+        .collect();
     match cmd::List::run(&state, &caller, ListInput::default()).await {
         Ok(l) => html_page(
             StatusCode::OK,
@@ -165,15 +176,19 @@ async fn page(
                 q.done.as_deref().and_then(notice),
                 None,
                 pending.as_ref(),
+                &projects,
             ),
         ),
         Err(e) => oops(&e),
     }
 }
 
-/// The add form. Headers are typed one per line (`Name: value`).
+/// The add form. Headers are typed one per line (`Name: value`); the
+/// routing fields (`route…`) land in `rest`.
 #[derive(Deserialize)]
 pub(crate) struct AddForm {
+    #[serde(flatten)]
+    rest: HashMap<String, String>,
     target: String,
     #[serde(default)]
     label: String,
@@ -193,6 +208,8 @@ pub(crate) struct AddForm {
 /// one; the two boxes remove the key or the headers.
 #[derive(Deserialize)]
 pub(crate) struct EditForm {
+    #[serde(flatten)]
+    rest: HashMap<String, String>,
     #[serde(default)]
     label: String,
     #[serde(default)]
@@ -243,6 +260,7 @@ async fn add(
         chat_id: filled(f.chat_id),
         headers: typed,
         key: filled(f.key),
+        routing: crate::alert_routing::from_form(&f.rest),
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Add::run(state, &caller, input).await {
@@ -290,6 +308,7 @@ async fn edit(
         } else {
             filled(f.key)
         },
+        routing: crate::alert_routing::from_form(&f.rest),
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Update::run(state, &caller, input).await {
@@ -511,6 +530,8 @@ struct AddBody {
     headers: Option<Vec<cmd::Header>>,
     #[serde(default)]
     key: Option<String>,
+    #[serde(default)]
+    routing: Option<cmd::Routing>,
 }
 
 /// The body of an update.
@@ -524,6 +545,7 @@ struct UpdateBody {
     chat_id: Option<String>,
     headers: Option<Vec<cmd::Header>>,
     key: Option<String>,
+    routing: Option<cmd::Routing>,
 }
 
 /// The body of `PUT …/alert-channels/inherit`.
@@ -564,6 +586,7 @@ async fn add_api(
         chat_id: b.chat_id,
         headers: b.headers,
         key: b.key,
+        routing: b.routing,
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Add::run(state, &caller, input).await {
@@ -602,6 +625,7 @@ async fn update_api(
         chat_id: b.chat_id,
         headers: b.headers,
         key: b.key,
+        routing: b.routing,
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Update::run(state, &caller, input).await {

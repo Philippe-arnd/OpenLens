@@ -10,7 +10,7 @@
 //! `env:<env>:down|cert|cert_expired`, announced only at the `notify`
 //! level; at `log` they are recorded on Uptime and never sent.
 
-use openlens_engine::commands::alert_channels::Message;
+use openlens_engine::commands::alert_channels::{Message, Pass};
 use openlens_engine::commands::alerts::{self as cmd, Settings};
 use openlens_engine::commands::uptime;
 
@@ -35,20 +35,17 @@ fn probe(url: &str) -> (bool, Option<u16>, Option<i64>, Option<String>) {
     }
 }
 
-/// Send one message on every channel that serves the project (and email
-/// to the alert list when SMTP is set). Returns what was tried and how it went.
-/// The engine's alerts send through it (`Host::send_alert`).
-pub(crate) async fn deliver(
-    state: &AppState,
-    project: &str,
-    title: &str,
-    body: &str,
-    rule: &str,
-    resolved: bool,
-) -> Vec<cmd::Delivery> {
+/// Send one message on every channel that serves the project and whose
+/// routing takes it (#800), and by email to the alert list when SMTP is
+/// set, unless quiet hours hold email (`Pass::Quiet`). Returns what was
+/// tried and how it went. The engine's alerts send through it
+/// (`Host::send_alert`).
+pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Delivery> {
+    let (project, title, body) = (msg.project.as_str(), &msg.title, &msg.body);
     let s = Settings::load(&state.meta, project);
     let mut out = Vec::new();
     if s.email
+        && msg.pass != Pass::Quiet
         && let Some((url, from)) = crate::digest::login_mail()
     {
         let mut to: Vec<String> = std::env::var("OPENLENS_ALERT_TO")
@@ -89,15 +86,8 @@ pub(crate) async fn deliver(
         })
         .collect();
     // Webhooks and ntfy topics: the project's channels and the instance's
-    // it inherits (#800).
-    let msg = Message {
-        project: project.to_owned(),
-        title: title.to_owned(),
-        body: body.to_owned(),
-        rule: rule.to_owned(),
-        resolved,
-    };
-    sent.extend(crate::alert_send::deliver(state, &msg).await);
+    // it inherits, as their routing says (#800).
+    sent.extend(crate::alert_send::deliver(state, msg).await);
     sent
 }
 

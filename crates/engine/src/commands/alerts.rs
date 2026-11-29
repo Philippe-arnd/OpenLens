@@ -23,6 +23,9 @@ use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::environments::{NOTIFY, incident_rule, split_incident_rule};
 use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
+mod quiet;
+pub use quiet::{flush_queue, notify};
+
 /// One project's alert settings (`project:<id>:alerts`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -121,6 +124,10 @@ pub struct Status {
     /// Maintenance windows running now or starting within 7 days, any
     /// component (#563), dates in the project's zone.
     pub maintenance: Vec<MaintenanceWindow>,
+    /// Alert channels serving the project that failed their last 5
+    /// messages (#800): their label or masked target.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub failing_channels: Vec<String>,
 }
 
 /// The app's state now.
@@ -173,6 +180,7 @@ pub fn status(m: &Meta, project: &str) -> Status {
             .map(|w| MaintenanceWindow::of(w, now, &tz))
             .collect(),
         open,
+        failing_channels: super::alert_channels::routing::failing(m, project),
     }
 }
 
@@ -416,15 +424,14 @@ impl Command for Test {
         input: ProjectInput,
     ) -> Result<Vec<Delivery>, Error> {
         let p = project(host, &input.project).await?;
-        Ok(host
-            .send_alert(
-                &p.id,
-                &format!("🔔 Test alert for {}", p.name),
-                "This is a test from OpenLens: alerts reach you here.",
-                "test",
-                false,
-            )
-            .await)
+        let msg = super::alert_channels::Message {
+            title: format!("🔔 Test alert for {}", p.name),
+            body: "This is a test from OpenLens: alerts reach you here.".into(),
+            project: p.id,
+            rule: "test".into(),
+            ..Default::default()
+        };
+        Ok(host.send_alert(&msg).await)
     }
 }
 
@@ -462,81 +469,10 @@ fn budget(rule: &str) -> bool {
         .starts_with("budget_")
 }
 
-/// Urgent rules are never held by quiet hours.
-fn urgent(rule: &str) -> bool {
-    let rule = split_incident_rule(rule).map_or(rule, |(_, c)| c);
-    rule == "down" || rule == "cert_expired" || rule == "test" || rule.starts_with("key:")
-}
-
 /// Is an incident of this rule announced? Production's always are; a
 /// monitored environment's only at the `notify` level (#410).
 fn announced<H: Host>(host: &H, project: &str, rule: &str) -> bool {
     split_incident_rule(rule).is_none_or(|(env, _)| host.alert_level(project, env) == NOTIFY)
-}
-
-/// Is it within the project's quiet hours now?
-fn quiet_now(meta: &Meta, project: &str, s: &Settings) -> bool {
-    use chrono::Timelike;
-    let Some((a, b)) = s.quiet else { return false };
-    let tz = meta
-        .project(project)
-        .ok()
-        .flatten()
-        .and_then(|p| p.timezone.parse::<chrono_tz::Tz>().ok())
-        .unwrap_or(chrono_tz::UTC);
-    let h = u8::try_from(chrono::Utc::now().with_timezone(&tz).hour()).unwrap_or(0);
-    if a < b {
-        (a..b).contains(&h)
-    } else {
-        h >= a || h < b
-    }
-}
-
-/// Send one message, unless it is non-urgent and quiet hours hold it
-/// (then it waits in the project's queue and goes out when they end).
-pub async fn notify<H: Host>(
-    host: &H,
-    project: &str,
-    title: &str,
-    body: &str,
-    rule: &str,
-    resolved: bool,
-) {
-    let meta = host.meta();
-    let s = Settings::load(meta, project);
-    if !urgent(rule) && quiet_now(meta, project, &s) {
-        let mut q: Vec<(String, String, String, bool)> = meta
-            .project_setting(project, "alert_queue")
-            .ok()
-            .flatten()
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default();
-        if q.len() < 100 {
-            q.push((title.to_owned(), body.to_owned(), rule.to_owned(), resolved));
-        }
-        if let Ok(j) = serde_json::to_string(&q) {
-            let _ = meta.set_project_setting(project, "alert_queue", &j);
-        }
-        return;
-    }
-    host.send_alert(project, title, body, rule, resolved).await;
-}
-
-/// Send what quiet hours held, once they are over.
-pub async fn flush_queue<H: Host>(host: &H, project: &str, s: &Settings) {
-    let meta = host.meta();
-    if quiet_now(meta, project, s) {
-        return;
-    }
-    let Some(j) = meta.project_setting(project, "alert_queue").ok().flatten() else {
-        return;
-    };
-    let _ = meta.set_project_setting(project, "alert_queue", "");
-    let q: Vec<(String, String, String, bool)> = serde_json::from_str(&j).unwrap_or_default();
-    for (t, b, r, res) in q {
-        host.send_alert(project, &format!("{t} (held by quiet hours)"), &b, &r, res)
-            .await;
-    }
 }
 
 /// Open the rule's incident when `failing`, close it when not; announce

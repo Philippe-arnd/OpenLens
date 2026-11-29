@@ -10,6 +10,7 @@
 use maud::{Markup, PreEscaped, html};
 
 mod alert_channels;
+mod alert_routing;
 mod announcements;
 mod audience;
 mod board;

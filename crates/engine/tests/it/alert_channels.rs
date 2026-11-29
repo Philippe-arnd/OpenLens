@@ -185,3 +185,54 @@ async fn a_key_and_header_values_are_stored_never_listed_and_kept_by_an_edit_wit
         "Opsgenie needs its key"
     );
 }
+
+#[tokio::test]
+async fn an_instance_channel_routed_to_other_projects_does_not_serve_this_one() {
+    let (h, shop) = TestHost::new();
+    let blog = h.meta().create_project("blog", None).unwrap();
+    let routed = |projects: Vec<String>| ch::Routing {
+        projects,
+        ..ch::Routing::default()
+    };
+    let input = AddInput {
+        target: "https://hooks.example.com/services/T0/B0/blog-only".into(),
+        routing: Some(routed(vec![blog.id.clone()])),
+        ..AddInput::default()
+    };
+    let c = ch::Add::run(&h, &Caller::default(), input).await.unwrap();
+    assert_eq!(c.delivery.routing.projects, vec![blog.id.clone()]);
+    let l = listed(&h, &shop.id).await;
+    assert!(
+        l.channels.iter().any(|x| x.id == c.id && !x.active),
+        "shown, but it does not serve the shop"
+    );
+    let down = |project: &str| ch::Message {
+        project: project.to_owned(),
+        rule: "down".into(),
+        ..ch::Message::default()
+    };
+    assert!(ch::routing::routed(h.meta(), &down(&shop.id)).is_empty());
+    assert_eq!(ch::routing::routed(h.meta(), &down(&blog.id)).len(), 1);
+
+    // A project's own channel takes no project list; an unknown project
+    // is refused.
+    let own = AddInput {
+        project: Some(shop.id.clone()),
+        target: "ops-phone".into(),
+        routing: Some(routed(vec![blog.id.clone()])),
+        ..AddInput::default()
+    };
+    assert!(matches!(
+        ch::Add::run(&h, &Caller::default(), own).await,
+        Err(Error::Invalid(_))
+    ));
+    let unknown = AddInput {
+        target: "ops-phone".into(),
+        routing: Some(routed(vec!["nope".into()])),
+        ..AddInput::default()
+    };
+    assert!(matches!(
+        ch::Add::run(&h, &Caller::default(), unknown).await,
+        Err(Error::Invalid(_))
+    ));
+}

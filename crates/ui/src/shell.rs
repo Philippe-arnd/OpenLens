@@ -945,6 +945,7 @@ mod tests {
                 since: Some(1_700_000_000),
                 open: vec![("traffic".into(), 1_700_000_000, "No traffic".into())],
                 maintenance: Vec::new(),
+                failing_channels: Vec::new(),
             }),
             setup: Some((1, 3)),
             ..Board::default()
