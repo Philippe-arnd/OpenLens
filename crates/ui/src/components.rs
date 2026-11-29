@@ -193,6 +193,7 @@ pub(crate) fn context_bar_kept(
                 (if f.internal { "Team included" } else { "Team excluded" })
             }
         }
+        (filter_sheet(&to, b, f, &envs, page, with_period))
     }
 }
 
@@ -201,17 +202,6 @@ pub(crate) fn context_bar_kept(
 /// the URL can be shared.
 fn period_chip(to: &str, b: &Board, f: &Filters, page: &[(&str, &str)]) -> Markup {
     use openlens_engine::Window;
-    // The environment's releases (`releases.list`), or the board's latest
-    // ones when the window was not resolved (a board filtered on a release).
-    let releases: Vec<&str> = match b.window.as_ref().filter(|w| !w.releases.is_empty()) {
-        Some(w) => w.releases.iter().map(String::as_str).collect(),
-        None => b.releases.iter().map(|r| r.release.as_str()).collect(),
-    };
-    let (since, from, to_day) = match &f.window {
-        Window::Since { release } => (Some(release.as_str()), None, None),
-        Window::Range { from, to } => (None, Some(from.to_string()), Some(to.to_string())),
-        Window::Fixed | Window::Release => (None, None, None),
-    };
     let days = |d: i64| {
         if d == 1 {
             "1 day".to_owned()
@@ -240,27 +230,137 @@ fn period_chip(to: &str, b: &Board, f: &Filters, page: &[(&str, &str)]) -> Marku
         "Period",
         html! { (label) @if let Some(l) = &length { " " span { "· " (l) } } },
         to,
-        html! {
-            fieldset.seg {
-                legend.sr-only { "Release window" }
-                label { input type="radio" name="since" value="" checked[since.is_none()]; "Current release" }
-                @for r in &releases {
-                    label { input type="radio" name="since" value=(r) checked[since == Some(*r)]; "Since " (r) }
-                }
-            }
-            h3 { "Or a range" }
-            div.range {
-                // The browser shows a date field in its own locale; the hint
-                // gives the format the rest of the UI prints (#557).
-                label.field { "From" input type="date" name="from" value=[from] aria-describedby="period-date-format"; }
-                label.field { "To" input type="date" name="to" value=[to_day] aria-describedby="period-date-format"; }
-            }
-            p.muted.small #period-date-format { "Dates as YYYY-MM-DD" }
-            p.muted.small { "Filled dates win over the release. At most 400 days; an empty end is today." }
-        },
+        period_fields(b, f, true),
         &kept_filters(f, Ctx::Period, page),
         &foot,
     )
+}
+
+/// The period's fields: since a release, as a segmented control, or a date
+/// range. With `hint`, the date format hint the date fields point at; the
+/// phone sheet (#801) points at the chip's, so the id stays unique.
+fn period_fields(b: &Board, f: &Filters, hint: bool) -> Markup {
+    use openlens_engine::Window;
+    // The environment's releases (`releases.list`), or the board's latest
+    // ones when the window was not resolved (a board filtered on a release).
+    let releases: Vec<&str> = match b.window.as_ref().filter(|w| !w.releases.is_empty()) {
+        Some(w) => w.releases.iter().map(String::as_str).collect(),
+        None => b.releases.iter().map(|r| r.release.as_str()).collect(),
+    };
+    let (since, from, to_day) = match &f.window {
+        Window::Since { release } => (Some(release.as_str()), None, None),
+        Window::Range { from, to } => (None, Some(from.to_string()), Some(to.to_string())),
+        Window::Fixed | Window::Release => (None, None, None),
+    };
+    html! {
+        fieldset.seg {
+            legend.sr-only { "Release window" }
+            label { input type="radio" name="since" value="" checked[since.is_none()]; "Current release" }
+            @for r in &releases {
+                label { input type="radio" name="since" value=(r) checked[since == Some(*r)]; "Since " (r) }
+            }
+        }
+        h3 { "Or a range" }
+        div.range {
+            // The browser shows a date field in its own locale; the hint
+            // gives the format the rest of the UI prints (#557).
+            label.field { "From" input type="date" name="from" value=[from] aria-describedby="period-date-format"; }
+            label.field { "To" input type="date" name="to" value=[to_day] aria-describedby="period-date-format"; }
+        }
+        @if hint {
+            p.muted.small #period-date-format { "Dates as YYYY-MM-DD" }
+        } @else {
+            p.muted.small { "Dates as YYYY-MM-DD" }
+        }
+        p.muted.small { "Filled dates win over the release. At most 400 days; an empty end is today." }
+    }
+}
+
+/// The filters on a phone (#801): the chips do not fit one line, so the
+/// bar shows the active environment and one "Filters" button (with how
+/// many differ from the defaults) opening a bottom sheet: every filter in
+/// one GET form, stacked, each a real `select`, and one Apply. A native
+/// popover, no script. Hidden on wider screens, where the chips show.
+fn filter_sheet(
+    to: &str,
+    b: &Board,
+    f: &Filters,
+    envs: &[String],
+    page: &[(&str, &str)],
+    with_period: bool,
+) -> Markup {
+    use openlens_engine::Window;
+    let windowed = with_period && matches!(f.window, Window::Since { .. } | Window::Range { .. });
+    let changed = [
+        f.environment != "production",
+        f.role.is_some(),
+        f.release.is_some(),
+        f.internal,
+        windowed,
+    ]
+    .iter()
+    .filter(|c| **c)
+    .count();
+    // The page's own query, and the window off the board (it rides along;
+    // `kept_filters` leaves it out only for the period chip itself).
+    let mut keep: Vec<(String, String)> = page
+        .iter()
+        .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    if !with_period {
+        keep.extend(
+            kept_filters(f, Ctx::Env, &[])
+                .into_iter()
+                .filter(|(k, _)| ["since", "from", "to"].contains(&k.as_str())),
+        );
+    }
+    html! {
+        span.env-badge title="Environment" { span.sr-only { "Environment: " } (f.environment) }
+        button.filters-btn type="button" popovertarget="ctx-sheet" aria-haspopup="dialog" {
+            (icon("funnel")) "Filters" @if changed > 0 { " · " (changed) }
+        }
+        div.sheet #ctx-sheet popover role="dialog" aria-labelledby="ctx-sheet-title" {
+            form method="get" action=(to) aria-label="Filters" {
+                h3 #ctx-sheet-title { "Filters" }
+                @if with_period {
+                    h3 { "Period" }
+                    (period_fields(b, f, false))
+                }
+                label.field { "Environment"
+                    select name="env" {
+                        @for e in envs { option value=(e) selected[*e == f.environment] { (e) } }
+                    }
+                }
+                label.field { "Role"
+                    select name="role" {
+                        option value="" { "All roles" }
+                        @for r in b.roles.iter().filter_map(|r| r.role.as_deref()) {
+                            option value=(r) selected[f.role.as_deref() == Some(r)] { (r) }
+                        }
+                    }
+                }
+                label.field { "Release"
+                    select name="release" {
+                        option value="" { "All releases" }
+                        @for r in &b.releases {
+                            option value=(r.release) selected[f.release.as_deref() == Some(r.release.as_str())] { (r.release) }
+                        }
+                    }
+                }
+                label.field { "Team"
+                    select name="internal" {
+                        option value="" selected[!f.internal] { "Team excluded" }
+                        option value="1" selected[f.internal] { "Team included" }
+                    }
+                }
+                (hidden_fields(&keep))
+                div.pop-foot {
+                    button.ghost.sm type="button" popovertarget="ctx-sheet" popovertargetaction="hide" { "Cancel" }
+                    button.primary.sm type="submit" { "Apply" }
+                }
+            }
+        }
+    }
 }
 
 pub(crate) fn tile(accent: &str, glyph: &str, label: &str, value: &str, hint: &str) -> Markup {
@@ -645,6 +745,71 @@ pub(crate) mod tests {
             html.matches(r#"aria-describedby="period-date-format""#)
                 .count(),
             "{html}"
+        );
+    }
+
+    /// The phone sheet (#801): every filter in one form with one Apply,
+    /// the environment among them and shown in the bar, the page's own
+    /// query kept, and the button counting what differs from the defaults.
+    #[test]
+    fn the_phone_sheet_sets_every_filter_at_once_and_counts_the_changed_ones() {
+        let b = Board {
+            environments: vec!["staging".into()],
+            ..Board::default()
+        };
+        let html = context_bar("p1", &b, &filters(), "/breakdown?by=role", false).into_string();
+        let sheet = pop_form(&html, "Filters");
+        assert!(sheet.contains(r#"action="/p/p1/breakdown""#), "{sheet}");
+        for field in ["env", "role", "release", "internal"] {
+            assert!(
+                sheet.contains(&format!(r#"<select name="{field}">"#)),
+                "{field}: {sheet}"
+            );
+        }
+        assert!(sheet.contains(r#"<option value="production">"#), "{sheet}");
+        assert!(
+            sheet.contains(r#"<option value="staging" selected>"#),
+            "{sheet}"
+        );
+        assert!(
+            sheet.contains(r#"type="hidden" name="by" value="role""#),
+            "{sheet}"
+        );
+        // Off the board the window rides along, unchanged.
+        assert!(
+            sheet.contains(r#"type="hidden" name="from" value="2026-10-01""#),
+            "{sheet}"
+        );
+        assert!(sheet.contains(r#"type="submit">Apply<"#), "{sheet}");
+        assert!(html.contains(r#"popovertarget="ctx-sheet""#), "{html}");
+        assert!(html.contains(r#"id="ctx-sheet" popover"#), "{html}");
+        assert!(
+            html.contains(r#"class="env-badge""#) && html.contains("</span>staging</span>"),
+            "{html}"
+        );
+        // Four filters differ from the defaults: env, role, release, team.
+        let count = |h: &str| {
+            h.split(r#"class="filters-btn""#)
+                .nth(1)
+                .and_then(|s| s.split("</button>").next())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(count(&html).ends_with("Filters · 4"), "{html}");
+        let plain = context_bar("p1", &b, &Filters::default(), "", true).into_string();
+        assert!(count(&plain).ends_with("Filters"), "{plain}");
+        // On the board the period is in the sheet too, and counted.
+        let board = context_bar("p1", &b, &filters(), "", true).into_string();
+        assert!(count(&board).ends_with("Filters · 5"), "{board}");
+        let sheet = pop_form(&board, "Filters");
+        assert!(
+            sheet.contains(r#"type="date" name="from" value="2026-10-01""#),
+            "{sheet}"
+        );
+        assert_eq!(
+            board.matches(r#"id="period-date-format""#).count(),
+            1,
+            "{board}"
         );
     }
 }

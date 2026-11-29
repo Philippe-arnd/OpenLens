@@ -117,6 +117,51 @@ for (const theme of ["light", "dark"]) {
     await pt.screenshot({ path: `${out}/phone${p.replace("/p/default", "").replace(/[\/?=]/g, "-") || "-board"}-${theme}.png`, fullPage: true });
   }
 }
+// Phones, one line at the top (#801): at 375 × 667 the sticky header is a
+// single row of at most 56 px on the board, a feature page, the settings
+// and the setup, with no sidebar; the logo opens the menu (Esc closes it),
+// and the environment changes from the filters sheet.
+const se = await phone.newPage();
+await se.setViewportSize({ width: 375, height: 667 });
+await se.goto(`${server}/theme/light`);
+await se.goto(`${server}/p/default/features`);
+const featureHref = await se.evaluate(() => document.querySelector("main a[href*='/features/']")?.getAttribute("href") ?? "");
+const phonePages = ["/p/default", featureHref || "/p/default/features", "/p/default/settings", "/setup"];
+for (const p of phonePages) {
+  await se.goto(`${server}${p}`);
+  const head = await se.evaluate(() => {
+    const t = document.querySelector("header.topbar");
+    const side = document.querySelector(".side");
+    return { h: t ? t.getBoundingClientRect().height : -1, side: side ? side.getBoundingClientRect().width : 0 };
+  });
+  if (head.h <= 0 || head.h > 56) problems.push(`${p} (375 px): the header is ${head.h}px high, not one line of at most 56 px`);
+  if (head.side > 0) problems.push(`${p} (375 px): the sidebar still takes ${head.side}px`);
+  await se.screenshot({ path: `${out}/se${p.replace(/[\/?=]/g, "-")}.png` });
+}
+await se.goto(`${server}/p/default`);
+await se.click(".logo-btn");
+const menuOpen = await se.evaluate(() => document.querySelector("#nav-drawer")?.matches(":popover-open") ?? false);
+if (!menuOpen) problems.push("375 px: the logo did not open the menu");
+await se.keyboard.press("Tab");
+const inMenu = await se.evaluate(() => !!document.activeElement?.closest("#nav-drawer"));
+if (!inMenu) problems.push("375 px: Tab after the logo does not go into the menu");
+await se.screenshot({ path: `${out}/se-menu.png` });
+await se.keyboard.press("Escape");
+const menuClosed = await se.evaluate(() => !document.querySelector("#nav-drawer")?.matches(":popover-open"));
+if (!menuClosed) problems.push("375 px: Esc did not close the menu");
+await se.click(".filters-btn");
+const envs = await se.$$eval("#ctx-sheet select[name=env] option", (os) => os.map((o) => ({ v: o.value, on: o.selected })));
+const other = envs.find((o) => !o.on);
+if (!(await se.isVisible("#ctx-sheet select[name=env]"))) problems.push("375 px: the filters sheet did not open");
+else if (other) {
+  await se.selectOption("#ctx-sheet select[name=env]", other.v);
+  await se.screenshot({ path: `${out}/se-filters.png` });
+  await Promise.all([se.waitForNavigation(), se.click("#ctx-sheet button[type=submit]")]);
+  const badge = (await se.textContent(".topbar .env-badge"))?.trim() ?? "";
+  if (!se.url().includes(`env=${encodeURIComponent(other.v)}`)) problems.push(`375 px: Apply did not set the environment (${se.url()})`);
+  if (!badge.endsWith(other.v)) problems.push(`375 px: the bar shows "${badge}", not the environment ${other.v}`);
+  if (!(await se.textContent(".filters-btn"))?.includes("·")) problems.push("375 px: the Filters button does not count the changed environment");
+} else console.log("375 px: one environment only, the change from the sheet is not checked");
 await phone.close();
 
 // Accessibility (#161): axe-core on every page, light and dark. Injecting a
