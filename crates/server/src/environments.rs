@@ -69,6 +69,15 @@ pub(crate) fn sister_hosts(state: &AppState, project: &str, headers: &HeaderMap)
     }
 }
 
+/// Held across each read-modify-write of the rules ([`load`] then
+/// [`save`]): the upgrade seed runs in the background, and without it a
+/// change stored between the seed's read and its write was lost.
+pub(crate) fn write_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Store `rules` for `project`; ingestion uses them from the next batch.
 pub(crate) fn save(state: &AppState, project: &str, rules: &Rules) -> Result<(), String> {
     let r = state
@@ -102,6 +111,29 @@ pub(crate) fn apply(state: &AppState, project: &str, events: &mut Vec<Event>) {
     });
 }
 
+/// Store the seed's rules (#831): rules set while the seed ran are kept,
+/// since it merges into the stored value, not over it, under the write
+/// lock. Blocking. Returns how many rules it added.
+pub(crate) fn merge_seed(state: &AppState, project: &str, seeded: &Rules) -> Result<usize, String> {
+    let _held = write_lock();
+    let mut now = load(state, project).rules;
+    let mut added = 0;
+    for r in &seeded.rules {
+        if now.lookup(&r.host).is_none()
+            && env::set_environment_rule(&mut now, &r.host, &r.env).is_ok()
+        {
+            added += 1;
+        }
+    }
+    save(state, project, &now)?;
+    state
+        .meta
+        .set_project_setting(project, SEEDED, &chrono::Utc::now().to_rfc3339())
+        .map_err(|e| e.to_string())?;
+    state.caches.env_rules.remove(&project.to_owned());
+    Ok(added)
+}
+
 /// The upgrade seed (D-034), once per project, in the background: every
 /// host that sent production events in the last 30 days and that nothing
 /// classifies gets a `production` rule, so an upgrade moves no host out of
@@ -118,26 +150,7 @@ pub(crate) fn spawn_seed(state: &AppState, project: &str) {
         match env::seed_rules(&st.query, &key, &before.rules).await {
             Ok(seeded) => {
                 let (s, k) = (st.clone(), key.clone());
-                let stored = tokio::task::spawn_blocking(move || -> Result<usize, String> {
-                    // Rules set while the seed ran are kept: merge into the
-                    // stored value, not over it.
-                    let mut now = load(&s, &k).rules;
-                    let mut added = 0;
-                    for r in &seeded.rules {
-                        if now.lookup(&r.host).is_none()
-                            && env::set_environment_rule(&mut now, &r.host, &r.env).is_ok()
-                        {
-                            added += 1;
-                        }
-                    }
-                    save(&s, &k, &now)?;
-                    s.meta
-                        .set_project_setting(&k, SEEDED, &chrono::Utc::now().to_rfc3339())
-                        .map_err(|e| e.to_string())?;
-                    s.caches.env_rules.remove(&k);
-                    Ok(added)
-                })
-                .await;
+                let stored = tokio::task::spawn_blocking(move || merge_seed(&s, &k, &seeded)).await;
                 match stored {
                     Ok(Ok(n)) => {
                         st.caches.env_seeding.remove(&key);
@@ -271,6 +284,7 @@ pub(crate) fn change(
     c: &RuleChange,
 ) -> Result<Rules, (StatusCode, String)> {
     let bad_request = |e: &str| (StatusCode::BAD_REQUEST, e.to_owned());
+    let _held = write_lock();
     let mut rules = load(state, project).rules;
     if let Some(all) = &c.environment_rules {
         if all.len() > env::MAX_RULES {
@@ -552,3 +566,7 @@ async fn unknown_hosts(state: &AppState, project: &str) -> Option<Arc<Vec<String
         }
     }
 }
+
+#[cfg(test)]
+#[path = "environments_lock_tests.rs"]
+mod lock_tests;
