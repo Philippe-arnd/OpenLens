@@ -2499,11 +2499,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "openlens-agentkit"
+version = "0.9.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "openlens-engine",
+ "openlens-featuremap",
+ "openlens-flags",
+ "openlens-mcp",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "openlens-cli"
 version = "0.9.0"
 dependencies = [
  "chrono",
  "clap",
+ "openlens-agentkit",
  "openlens-engine",
  "openlens-featuremap",
  "openlens-flags",

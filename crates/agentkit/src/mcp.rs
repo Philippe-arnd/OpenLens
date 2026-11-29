@@ -1,8 +1,8 @@
 //! OpenLens tools for the MCP server (`openlens-cli mcp`).
 //!
-//! Every tool goes through the same HTTP API as the CLI. Tools that read
-//! files only accept paths inside `--automation-read-root`. The server
-//! serves the tools of one profile (`--profile`, D-115).
+//! Every tool goes through the same HTTP API as the CLI ([`Api`]). Tools
+//! that read files only accept paths inside `--automation-read-root`.
+//! The server serves the tools of one profile (`--profile`, D-115).
 
 use std::path::{Path, PathBuf};
 
@@ -11,24 +11,21 @@ use serde_json::{Value, json};
 
 use crate::mcp_profile::Profile;
 use crate::mcp_schema::with;
-use crate::{Body, Client};
+use crate::{Api, Body};
 
-pub(crate) struct OpenLensTools {
-    pub(crate) client: Client,
+/// The MCP tools, over any [`Api`] (the CLI's HTTP client, a test fake).
+pub struct OpenLensTools<A> {
+    /// The API every tool calls.
+    pub client: A,
     read_root: PathBuf,
-    // Reserved for tools that write (exports); kept so the root is enforced
-    // from day one.
+    // Reserved for tools that write (exports): enforced from day one.
     _write_root: PathBuf,
     profile: Profile,
 }
 
-impl OpenLensTools {
-    pub(crate) fn new(
-        client: Client,
-        read: &Path,
-        write: &Path,
-        profile: Profile,
-    ) -> Result<Self, String> {
+impl<A: Api> OpenLensTools<A> {
+    /// The tools of `profile`, reading files under `read` only.
+    pub fn new(client: A, read: &Path, write: &Path, profile: Profile) -> Result<Self, String> {
         let canon = |p: &Path| {
             p.canonicalize()
                 .map_err(|e| format!("{}: {e}", p.display()))
@@ -427,7 +424,7 @@ impl OpenLensTools {
     }
 }
 
-impl Tools for OpenLensTools {
+impl<A: Api> Tools for OpenLensTools<A> {
     /// The tools of this server's profile.
     fn list(&self) -> Vec<ToolSpec> {
         let mut tools = Self::every_tool();
@@ -440,7 +437,7 @@ impl Tools for OpenLensTools {
     }
 
     fn initialized(&self, client: &openlens_mcp::ClientInfo) {
-        self.client.set_mcp_client(&client.name, &client.version);
+        self.client.set_client(&client.name, &client.version);
     }
 
     fn call(&self, name: &str, args: &Value) -> Result<Value, String> {

@@ -5,27 +5,15 @@
 //! admin token come from `--server`/`--token` or `OPENLENS_SERVER` /
 //! `OPENLENS_TOKEN` (no config file, D-014).
 
-mod agent_kit;
 mod announce;
 use announce::AnnounceCmd;
-#[cfg(test)]
-mod agent_kit_tests;
 mod convert;
-mod lint;
-mod mcp;
-mod mcp_announcements;
-mod mcp_commands;
-mod mcp_maintenance;
-#[cfg(test)]
-mod mcp_parity;
-mod mcp_profile;
-mod mcp_schema;
-mod mcp_status_page;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
 mod commands;
@@ -55,19 +43,6 @@ struct Cli {
     tz: Option<String>,
     #[command(subcommand)]
     command: Command,
-}
-
-/// Percent-encode a query value.
-fn query_value(v: &str) -> String {
-    v.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
 }
 
 /// Plain HTTP is accepted only where the token never crosses the internet:
@@ -254,56 +229,14 @@ impl Client {
     }
 }
 
-/// The calls the agent kit makes (#524): the HTTP client, or a fake in
-/// tests, so the verify checklist and the MCP tools are tested without a
-/// server.
-pub(crate) trait Api {
-    /// One API call: its status and JSON body.
-    fn call(&self, method: &str, path: &str, body: Option<Body>) -> Result<(u16, Value), String>;
-
-    /// Read-only SQL on a project: its rows.
-    fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
-        let (status, v) = self.call(
-            "POST",
-            &format!("/api/projects/{project}/sql"),
-            Some(Body::Json(json!({ "sql": query }))),
-        )?;
-        if status != 200 {
-            return Err(format!("sql failed: {}", api_error(status, &v)));
-        }
-        Ok(v["rows"].as_array().cloned().unwrap_or_default())
-    }
-}
-
 impl Api for Client {
     fn call(&self, method: &str, path: &str, body: Option<Body>) -> Result<(u16, Value), String> {
         Client::call(self, method, path, body)
     }
-}
 
-/// An API error as one line, from its stable `code` (#312): texts may
-/// change between releases, codes do not.
-pub(crate) fn api_error(status: u16, v: &Value) -> String {
-    let message = v["message"]
-        .as_str()
-        .or_else(|| v["error"].as_str())
-        .map_or_else(|| v.to_string(), str::to_owned);
-    match v["code"].as_str() {
-        Some("unauthorized") => format!("the token was refused (HTTP {status}): {message}"),
-        Some("forbidden") => format!("this token may not do that (HTTP {status}): {message}"),
-        Some("not_found") => format!("not found (HTTP {status}): {message}"),
-        Some("busy" | "rate_limited" | "unavailable") => {
-            format!("the server is busy, try again shortly (HTTP {status}): {message}")
-        }
-        Some(code) => format!("{message} ({code}, HTTP {status})"),
-        None => format!("HTTP {status}: {message}"),
+    fn set_client(&self, name: &str, version: &str) {
+        self.set_mcp_client(name, version);
     }
-}
-
-pub(crate) enum Body {
-    Json(Value),
-    Text(String),
-    Raw(String),
 }
 
 fn out(v: &Value) {
@@ -335,7 +268,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             let c = client()?;
             let (status, mut v) = c.call("POST", "/api/projects", Some(Body::Json(body)))?;
             if status == 201 {
-                v["keep_it_running"] = agent_kit::keep_it_running(&c, &v);
+                v["keep_it_running"] = openlens_agentkit::keep_it_running(&c, &v);
             }
             out(&v);
             Ok(status == 201)
@@ -361,7 +294,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let text = std::fs::read_to_string(file)
                 .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-            let mut report = lint::lint(&text, src);
+            let mut report = openlens_agentkit::lint(&text, src);
             let mut ok = report["valid"] == true && report["errors"].as_u64() == Some(0);
             if *live {
                 let (status, h) = client()?.call(
@@ -969,7 +902,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             automation_write_root,
             profile,
         } => {
-            let tools = mcp::OpenLensTools::new(
+            let tools = openlens_agentkit::OpenLensTools::new(
                 client()?,
                 automation_read_root,
                 automation_write_root,
