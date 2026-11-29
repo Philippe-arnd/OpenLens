@@ -385,11 +385,8 @@ async fn direct_clients_are_rate_limited_whatever_headers_they_send() {
         burst_from(&h, "/capture", ev, "127.0.0.1:4000", true).await,
         0
     );
-    // SEC-A: a private peer that is not a proxy is a client like another.
-    assert!(
-        burst_from(&h, "/capture", ev, "192.168.77.9:4000", true).await > 0,
-        "a LAN client cannot forge X-Forwarded-For"
-    );
+    // SEC-A: a LAN peer that is not a proxy cannot forge X-Forwarded-For.
+    assert!(burst_from(&h, "/capture", ev, "192.168.77.9:4000", true).await > 0);
 }
 
 #[tokio::test]
