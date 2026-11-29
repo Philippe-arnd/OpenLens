@@ -326,10 +326,10 @@ pub(super) async fn owner_only(state: &AppState, headers: &HeaderMap) -> Option<
     }
 }
 
-fn welcome_view(status: StatusCode, error: Option<&str>) -> Response {
+fn welcome_view(status: StatusCode, errors: &openlens_ui::FormErrors) -> Response {
     html(
         status,
-        openlens_ui::welcome(crate::oidc::enabled(), crate::password::enabled(), error),
+        openlens_ui::welcome(crate::oidc::enabled(), crate::password::enabled(), errors),
     )
 }
 
@@ -337,7 +337,7 @@ pub(super) async fn welcome_page(State(state): State<AppState>, headers: HeaderM
     if let Some(r) = owner_only(&state, &headers).await {
         return r;
     }
-    welcome_view(StatusCode::OK, None)
+    welcome_view(StatusCode::OK, &openlens_ui::FormErrors::new())
 }
 
 #[derive(Deserialize)]
@@ -361,9 +361,14 @@ pub(super) async fn welcome_create(
     if let Some(r) = owner_only(&state, &headers).await {
         return r;
     }
+    // A failed form keeps the email typed, never the password (#683).
+    let failed = |field: &str, m: &str| {
+        let errors = openlens_ui::FormErrors::field(field, m).keep("email", &f.email);
+        welcome_view(StatusCode::BAD_REQUEST, &errors)
+    };
     let password = crate::password::enabled();
-    if password && let Err(m) = crate::password::check_new(&f.password, &f.again) {
-        return welcome_view(StatusCode::BAD_REQUEST, Some(m));
+    if password && let Err((field, m)) = crate::password::check_new(&f.password, &f.again) {
+        return failed(field, m);
     }
     let pw = password.then_some(f.password.as_str());
     match crate::users::create_owner_account(&state, &f.email, pw).await {
@@ -386,6 +391,6 @@ pub(super) async fn welcome_create(
             let r = crate::setup::render(&state, &headers, &page).await;
             crate::users::with_session(&state, &headers, &id, r)
         }
-        Err(m) => welcome_view(StatusCode::BAD_REQUEST, Some(&m)),
+        Err(m) => failed("email", &m),
     }
 }

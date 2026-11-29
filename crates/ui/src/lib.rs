@@ -28,6 +28,8 @@ mod events;
 mod explore;
 mod feature_page;
 mod features;
+mod form_errors;
+pub use form_errors::FormErrors;
 mod get_started;
 mod glossary;
 mod goals;

@@ -86,6 +86,7 @@ pub(crate) async fn page(
         id,
         nq,
         openlens_ui::SettingsTab::General,
+        openlens_ui::FormErrors::new(),
     )
     .await
 }
@@ -104,7 +105,16 @@ pub(crate) async fn tab_page(
             openlens_ui::message("Not found", "No such settings tab."),
         );
     };
-    page_at(viewer, state, headers, id, nq, tab).await
+    page_at(
+        viewer,
+        state,
+        headers,
+        id,
+        nq,
+        tab,
+        openlens_ui::FormErrors::new(),
+    )
+    .await
 }
 
 /// `GET /p/{id}/settings/alerts`.
@@ -122,6 +132,7 @@ pub(crate) async fn alerts_page(
         id,
         nq,
         openlens_ui::SettingsTab::Alerts,
+        openlens_ui::FormErrors::new(),
     )
     .await
 }
@@ -141,10 +152,13 @@ pub(crate) async fn environments_page(
         id,
         nq,
         openlens_ui::SettingsTab::Environments,
+        openlens_ui::FormErrors::new(),
     )
     .await
 }
 
+/// A settings tab; with `errors`, the form just posted failed: the page
+/// comes back as a 400 with each error tied to its field (#683).
 async fn page_at(
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
@@ -152,6 +166,7 @@ async fn page_at(
     id: String,
     Query(nq): Query<Notice>,
     tab: openlens_ui::SettingsTab,
+    errors: openlens_ui::FormErrors,
 ) -> Response {
     let Some(p) = load(&state, &id).await else {
         return html_page(
@@ -283,8 +298,13 @@ async fn page_at(
         name: &p.name,
         key: &p.api_key,
     };
+    let status = if errors.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
     html_page(
-        StatusCode::OK,
+        status,
         openlens_ui::project_settings(
             &info,
             &openlens_ui::SettingsView {
@@ -306,6 +326,7 @@ async fn page_at(
                 allow_preview,
                 status_page,
                 confirm: openlens_ui::Confirm::parse(nq.confirm.as_deref()),
+                errors,
                 pending: openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref()),
                 setup: setup_steps(&state, &p.id),
                 alerts: {
@@ -374,13 +395,28 @@ pub(crate) struct SaveForm {
 /// `POST /p/{id}/settings`: name, app address, time zone.
 pub(crate) async fn save(
     _: crate::access::ProjectWrite,
+    viewer: crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Form(f): Form<SaveForm>,
 ) -> Response {
-    let Ok(tz) = crate::api::check_timezone(&f.timezone) else {
-        return oops("The time zone must be an IANA name like Europe/Paris.");
+    // A failed save comes back as the tab, each error on its field, with
+    // what was typed (#683); both field checks run, so both show at once.
+    let typed = openlens_ui::FormErrors::new()
+        .keep("project-name", &f.name)
+        .keep("project-url", &f.app_url)
+        .keep("project-tz", &f.timezone);
+    let mut errors = typed.clone();
+    let tz = match crate::api::check_timezone(&f.timezone) {
+        Ok(tz) => tz,
+        Err(_) => {
+            errors = errors.with_field(
+                "project-tz",
+                "The time zone must be an IANA name like Europe/Paris.",
+            );
+            String::new()
+        }
     };
     let url = f.app_url.trim().to_owned();
     let app_url = if url.is_empty() {
@@ -388,14 +424,34 @@ pub(crate) async fn save(
     } else {
         match crate::icon::origin(&url) {
             Some(o) => o,
-            None => return oops("The app address must start with https:// (or http://)."),
+            None => {
+                errors = errors.with_field(
+                    "project-url",
+                    "The app address must start with https:// (or http://).",
+                );
+                String::new()
+            }
         }
     };
+    let general = |errors| {
+        page_at(
+            viewer,
+            State(state.clone()),
+            headers.clone(),
+            id.clone(),
+            Query(Notice::default()),
+            openlens_ui::SettingsTab::General,
+            errors,
+        )
+    };
+    if !errors.is_empty() {
+        return general(errors).await;
+    }
     let origin = app_url.clone();
-    let st = state.clone();
+    let (st, pid, name) = (state.clone(), id.clone(), f.name.clone());
     let res = tokio::task::spawn_blocking(move || {
-        let m = &st.meta;
-        if !m.rename_project(&id, &f.name)? {
+        let (m, id) = (&st.meta, pid);
+        if !m.rename_project(&id, &name)? {
             return Ok(None);
         }
         m.set_project_timezone(&id, &tz)?;
@@ -426,8 +482,11 @@ pub(crate) async fn save(
             StatusCode::NOT_FOUND,
             openlens_ui::message("Not found", "No such project."),
         ),
-        Ok(Err(e)) => oops(&e.to_string()),
-        Err(_) => oops("Try again."),
+        Ok(Err(openlens_meta::MetaError::Invalid(m))) if m.starts_with("project name") => {
+            general(typed.with_field("project-name", m)).await
+        }
+        Ok(Err(e)) => general(typed.with_form(&e.to_string())).await,
+        Err(_) => general(typed.with_form("Try again.")).await,
     }
 }
 

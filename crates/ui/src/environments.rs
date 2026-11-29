@@ -42,7 +42,10 @@ struct EnvPick<'a> {
 /// `""`), which shows a free field. No script: CSS shows the field only
 /// while *Other…* is picked (a browser without `:has` always shows it),
 /// and the server reads it only then.
-fn env_select(p: &EnvPick<'_>, e: &Environments, hint: Markup) -> Markup {
+///
+/// After a failed form (#683) the field carries its error, and the value
+/// typed comes back: picked in the list, or in *Other…*'s field.
+fn env_select(p: &EnvPick<'_>, e: &Environments, er: &crate::FormErrors, hint: Markup) -> Markup {
     let mut names: Vec<&str> = USUAL
         .into_iter()
         .filter(|n| p.production || *n != "production")
@@ -64,29 +67,30 @@ fn env_select(p: &EnvPick<'_>, e: &Environments, hint: Markup) -> Markup {
     if p.ignore {
         names.push("ignore");
     }
+    let kept = er.value(p.id, None).filter(|v| !v.is_empty());
+    let other = kept.filter(|v| !names.contains(v));
     html! {
         div.field.env-pick {
             label for=(p.id) { (p.label) }
-            select id=(p.id) name=(p.name) {
-                @for n in names { option value=(n) { (n) } }
-                option value="" { "Other…" }
+            (er.message(p.id))
+            select id=(p.id) name=(p.name) aria-invalid=[er.invalid(p.id)] aria-describedby=[er.described_by(p.id)] {
+                @for n in &names { option value=(n) selected[kept == Some(*n)] { (n) } }
+                option value="" selected[other.is_some()] { "Other…" }
             }
-            input.env-other type="text" name={ (p.name) "_other" } maxlength="64" placeholder="Other name, like qa" aria-label={ (p.label) ", other name" };
+            input.env-other type="text" name={ (p.name) "_other" } value=[other] maxlength="64" placeholder="Other name, like qa" aria-label={ (p.label) ", other name" };
             small { (hint) }
         }
     }
 }
 
-/// The tab's content. `tz`: the project's time zone, for the times shown.
-pub(crate) fn tab(
-    base: &str,
-    admin: bool,
-    tz: &str,
-    e: &Environments,
-    relabel: Option<&Result<Relabelled, String>>,
-    allow: Option<&AllowReport>,
-    allow_preview: Option<&Result<AllowPreview, String>>,
-) -> Markup {
+/// The tab's content, from the settings page's view: the project's time
+/// zone (for the times shown), the dry runs, the allow-list and the
+/// errors of a host rule just posted (#683).
+pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> Markup {
+    let (admin, tz, er) = (v.admin, v.timezone, &v.errors);
+    let relabel = v.relabel.as_ref();
+    let allow = v.allow.as_ref();
+    let allow_preview = v.allow_preview.as_ref();
     let mut seen: Vec<&str> = Vec::new();
     for h in &e.hosts {
         if !seen.contains(&h.environment.as_str()) {
@@ -109,8 +113,11 @@ pub(crate) fn tab(
                 form.form-body method="post" action={ (base) "/environments" } {
                     input type="hidden" name="action" value="rule";
                     div.form-grid {
-                        label.field { "Host" input type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"; small { "A hostname, or *.example.com for its sub-domains." } }
-                        (env_select(&EnvPick { name: "env", id: "rule-env", label: "Environment", ignore: true, production: true }, e, html! { code { "ignore" } " drops its events." }))
+                        label.field { "Host" (er.message("rule-host"))
+                            input #rule-host type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"
+                                value=[er.value("rule-host", None)] aria-invalid=[er.invalid("rule-host")] aria-describedby=[er.described_by("rule-host")];
+                            small { "A hostname, or *.example.com for its sub-domains." } }
+                        (env_select(&EnvPick { name: "env", id: "rule-env", label: "Environment", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
                     }
                     datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
                     label.check { input type="checkbox" name="relabel" value="1" checked; " Also re-classify the host's events already received (last " (RELABEL_DAYS) " days; per host in " em { "Hosts seen" } " below)" }
@@ -155,7 +162,7 @@ pub(crate) fn tab(
                     input type="hidden" name="action" value="alias";
                     div.form-grid {
                         label.field { "Sent as" input type="text" name="from" required maxlength="64" placeholder="live-eu"; small { "The name the app sends." } }
-                        (env_select(&EnvPick { name: "to", id: "alias-to", label: "Store as", ignore: true, production: true }, e, html! { code { "ignore" } " drops its events." }))
+                        (env_select(&EnvPick { name: "to", id: "alias-to", label: "Store as", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
                     }
                     (form_foot("Save the alias", html! { "It applies to events received from now on." }))
                 }
@@ -195,7 +202,7 @@ pub(crate) fn tab(
                 form.form-body method="post" action={ (base) "/environments" } {
                     input type="hidden" name="action" value="monitor";
                     div.form-grid {
-                        (env_select(&EnvPick { name: "env", id: "monitor-env", label: "Environment", ignore: false, production: false }, e, html! { "Not production: it uses the app address." }))
+                        (env_select(&EnvPick { name: "env", id: "monitor-env", label: "Environment", ignore: false, production: false }, e, er, html! { "Not production: it uses the app address." }))
                         label.field { "Address" input type="url" name="url" required maxlength="200" placeholder="https://staging.example.com"; small { "Checked every minute, with the same health path." } }
                         fieldset.field {
                             legend { "Alerts" }
@@ -436,16 +443,10 @@ mod tests {
             dropped: vec![],
             dropped_other: 0,
         };
-        let html = tab(
-            "/p/p1/settings",
-            true,
-            "Europe/Paris",
-            &e,
-            None,
-            Some(&a),
-            None,
-        )
-        .into_string();
+        let mut v = crate::project_settings::tests::view(crate::SettingsTab::Environments);
+        v.timezone = "Europe/Paris";
+        v.allow = Some(a);
+        let html = tab("/p/p1/settings", &v, &e).into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
         // Shown in the project's zone (Paris is ahead of UTC in November).
         assert!(html.contains("2026-11-26 02:54"), "{html}");
