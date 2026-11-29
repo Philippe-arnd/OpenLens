@@ -655,6 +655,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/setup/activity",
+        "read",
+        "`setup.activity` (#805): what the coding agent did on the project, oldest first (`entries`: `at`, `when`, `kind` `agent` for a write of an API token worded by the server, `fact` for a first-time fact, `note` for the agent's own status line, and `text`), the `now` line (`state`: `working`, `waiting`, `quiet`, `idle` or `done`; the last `note` under 15 minutes old; `for_you`, what waits for the person; `agent_step`, the first agent step left), `active` and `refresh`.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/setup/note",
+        "write",
+        "`setup.note` (#805): the agent's status line on *Setup progress*, JSON `text`, plain text of 1 to 200 characters (one line; longer is refused). The last 20 per project are kept, for 7 days. Returns the line as kept and `watch_url`.",
+    ),
+    (
+        "GET",
         "/api/portfolio",
         "read",
         "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, goals off track, open incidents, then activity), with the board's Outcomes, the latest production release and verdict, goals at risk or off track, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",

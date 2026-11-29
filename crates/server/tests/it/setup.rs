@@ -414,3 +414,84 @@ async fn setup_progress_shows_the_checklist_and_takes_the_app_address() {
         "{v}"
     );
 }
+
+async fn bearer(
+    h: &Harness,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: Option<serde_json::Value>,
+) -> (StatusCode, serde_json::Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {token}"));
+    if body.is_some() {
+        req = req.header("content-type", "application/json");
+    }
+    let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+    let r = router(h.state.clone())
+        .oneshot(req.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = r.status();
+    let v = serde_json::from_str(&body_text(r).await).unwrap_or_default();
+    (status, v)
+}
+
+/// What the agent did (#805): its writes with a token, worded by the
+/// server, and its status lines, in order; a note with HTML is shown as
+/// text, a 500-character one is refused, and the 21st drops the oldest.
+#[tokio::test]
+async fn setup_progress_shows_what_the_agent_did_and_its_status_line() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("write", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let new = serde_json::json!({ "name": "Shop" });
+    let (status, made) = bearer(&h, "POST", "/api/projects", &token, Some(new)).await;
+    assert!(status.is_success(), "{status} {made}");
+    let id = made["id"].as_str().unwrap().to_owned();
+    let note = format!("/api/projects/{id}/setup/note");
+    let long = serde_json::json!({ "text": "x".repeat(500) });
+    let (status, _) = bearer(&h, "POST", &note, &token, Some(long)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let html = serde_json::json!({ "text": "adding <b>identify()</b> to src/auth.ts" });
+    let (status, saved) = bearer(&h, "POST", &note, &token, Some(html)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(saved["watch_url"].as_str().unwrap().ends_with("/setup"));
+
+    let uri = format!("/api/projects/{id}/setup/activity");
+    let (status, a) = bearer(&h, "GET", &uri, &token, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let texts: Vec<&str> = a["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    let created = texts.iter().position(|t| *t == "Created the project");
+    let said = texts.iter().position(|t| t.contains("identify()"));
+    assert!(
+        created.is_some() && said.is_some() && created <= said,
+        "{a}"
+    );
+    assert_eq!(a["now"]["state"], "working", "{a}");
+    assert_eq!(a["refresh"], true);
+
+    let page = body_text(get(&h, &format!("/p/{id}/setup"), Some(&owner), false).await).await;
+    assert!(page.contains("What your agent did") && page.contains("Your agent is working"));
+    assert!(page.contains("&lt;b&gt;identify()") && !page.contains("<b>identify()"));
+    assert!(page.contains("http-equiv=\"refresh\""));
+
+    for i in 0..20 {
+        let body = serde_json::json!({ "text": format!("step {i}") });
+        let (status, _) = bearer(&h, "POST", &note, &token, Some(body)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let kept = h.state.meta.setup_notes(&id).unwrap();
+    assert!(kept.iter().all(|(_, t)| !t.contains("identify()")));
+}
