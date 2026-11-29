@@ -80,8 +80,15 @@ const ALERT_FIELDS: &[&str] = &[
     "quiet",
     "health_path",
     "email",
-    "webhook",
-    "ntfy",
+];
+
+/// The arguments of `alert_set` that change alert channels (#800).
+const CHANNEL_OPS: &[&str] = &[
+    "add_channel",
+    "update_channel",
+    "remove_channel",
+    "test_channel",
+    "inherit",
 ];
 
 /// The tools of this module.
@@ -171,8 +178,10 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "alerts",
             effect: Effect::ReadOnly,
-            description: "Uptime and alerting: the status, availability over a day and a week (planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, and the alert settings (what raises an alert, quiet hours, the probe's path, channels; a webhook or ntfy topic that is set reads '(set)').",
-            input_schema: json!({"type":"object","properties":proj()}),
+            description: "Uptime and alerting: the status, availability over a day and a week (planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, the alert settings (what raises an alert, quiet hours, the probe's path, email) and the alert channels: the project's own webhooks and ntfy topics and the instance's it inherits (`inherited`, `active`), each with its id, kind, masked target, label and delivery log. With instance true: only the instance's channels and every project's own.",
+            input_schema: json!({"type":"object","properties":with(json!({
+                "instance":{"description":"List the instance's alert channels and every project's own, instead of one project's alerting (default: false)","type":"boolean","default":false}
+            }))}),
         },
         ToolSpec {
             name: "uptime_days",
@@ -237,7 +246,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "alert_set",
             effect: Effect::Destructive,
-            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in the project's zone, or null), health_path, email, webhook (Slack, Discord or JSON URL), ntfy (topic or URL). With test true, then sends a test message on every channel and says which failed.",
+            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in the project's zone, or null), health_path, email. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Targets are stored and never shown again, only masked. With test true, then sends a test message on every channel and says which failed.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "down":{"description":"Alert when the app's address stops answering (checked every minute)","type":"boolean"},
                 "down_wait":{"description":"Minutes the app stays down before the alert goes out","type":"integer","minimum":0},
@@ -250,8 +259,12 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "quiet":{"description":"Quiet hours [start, end) in the project's zone, 0 to 23, or null for none","type":["array","null"],"items":{"type":"integer","minimum":0,"maximum":23},"minItems":2,"maxItems":2},
                 "health_path":{"description":"The path the uptime probe requests, such as /health","type":"string"},
                 "email":{"description":"Send alerts by email","type":"boolean"},
-                "webhook":{"description":"Slack, Discord or JSON webhook URL; empty removes it","type":"string"},
-                "ntfy":{"description":"ntfy topic or URL; empty removes it","type":"string"},
+                "instance":{"description":"Change the instance's alert channels instead of the project's (default: false)","type":"boolean","default":false},
+                "add_channel":{"description":"Add an alert channel: target (an https:// webhook URL, an ntfy topic or topic URL), kind (webhook or ntfy, detected when absent), label","type":"object","properties":{"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]},"label":{"type":"string"}},"required":["target"]},
+                "update_channel":{"description":"Change an alert channel: id (from `alerts`), label, target (and kind)","type":"object","properties":{"id":{"type":"integer"},"label":{"type":"string"},"target":{"type":"string"},"kind":{"type":"string","enum":["webhook","ntfy"]}},"required":["id"]},
+                "remove_channel":{"description":"The id of an alert channel to remove, with its log","type":"integer"},
+                "test_channel":{"description":"The id of an alert channel to send one test message to","type":"integer"},
+                "inherit":{"description":"The project's alerts also go to the instance's channels (true, the default) or only to its own (false)","type":"boolean"},
                 "test":{"description":"Then send a test message on every channel (default: false)","type":"boolean","default":false}
             }))}),
         },
@@ -363,20 +376,96 @@ fn set_objective(c: &dyn Api, args: &Value) -> Result<Value, String> {
 }
 
 fn alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
+    if args.get("instance").and_then(Value::as_bool) == Some(true) {
+        return Ok(json!({ "channels": get(c, "/api/alert-channels")? }));
+    }
     let uptime = get(c, &at(args, "/uptime"))?;
     let settings = get(c, &at(args, "/alerts"))?;
-    Ok(json!({ "uptime": uptime, "settings": settings }))
+    let channels = get(c, &at(args, "/alert-channels"))?;
+    Ok(json!({ "uptime": uptime, "settings": settings, "channels": channels }))
+}
+
+/// The alert channel changes of `alert_set` (#800), in a fixed order:
+/// add, update, remove, test, then inheritance.
+fn channel_changes(c: &dyn Api, args: &Value, instance: bool) -> Result<Value, String> {
+    let base = if instance {
+        "/api/alert-channels".to_owned()
+    } else {
+        at(args, "/alert-channels")
+    };
+    let given = |k: &str| args.get(k).filter(|v| !v.is_null());
+    let id_of = |k: &str| -> Result<Option<i64>, String> {
+        given(k)
+            .map(|v| {
+                v.as_i64()
+                    .ok_or_else(|| format!("{k}: a channel id from `alerts`"))
+            })
+            .transpose()
+    };
+    let mut out = serde_json::Map::new();
+    if let Some(a) = given("add_channel") {
+        out.insert("added".into(), send(c, "POST", &base, Some(a.clone()))?);
+    }
+    if let Some(u) = given("update_channel") {
+        let id = u
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or("update_channel.id is required")?;
+        let mut body = u.clone();
+        if let Some(o) = body.as_object_mut() {
+            o.remove("id");
+        }
+        let path = format!("{base}/{id}");
+        out.insert("updated".into(), send(c, "PATCH", &path, Some(body))?);
+    }
+    if let Some(id) = id_of("remove_channel")? {
+        let path = format!("{base}/{id}");
+        out.insert("removed".into(), send(c, "DELETE", &path, None)?);
+    }
+    if let Some(id) = id_of("test_channel")? {
+        let path = format!("{base}/{id}/test");
+        out.insert("tested".into(), send(c, "POST", &path, None)?);
+    }
+    if let Some(on) = given("inherit") {
+        let on = on.as_bool().ok_or("inherit: true or false")?;
+        let path = at(args, "/alert-channels/inherit");
+        let body = json!({ "inherit": on });
+        out.insert("inherit".into(), send(c, "PUT", &path, Some(body))?);
+    }
+    Ok(Value::Object(out))
 }
 
 fn alert_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
+    for k in ["webhook", "ntfy"] {
+        if args.get(k).is_some() {
+            return Err(format!(
+                "{k} is an alert channel now (#800): give add_channel {{ target }}"
+            ));
+        }
+    }
     let change: serde_json::Map<String, Value> = ALERT_FIELDS
         .iter()
         .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))
         .collect();
     let test = args.get("test").and_then(Value::as_bool).unwrap_or(false);
-    if change.is_empty() && !test {
-        return Err("give a setting to change, or test: true".into());
+    let channels = CHANNEL_OPS
+        .iter()
+        .any(|k| args.get(*k).is_some_and(|v| !v.is_null()));
+    if change.is_empty() && !test && !channels {
+        return Err("give a setting to change, a channel change (add_channel, update_channel, remove_channel, test_channel, inherit), or test: true".into());
     }
+    let instance = args
+        .get("instance")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if instance && (!change.is_empty() || test || args.get("inherit").is_some()) {
+        return Err("instance: true changes only the instance's channels (add_channel, update_channel, remove_channel, test_channel)".into());
+    }
+    let channel_result = if channels {
+        channel_changes(c, args, instance)?
+    } else {
+        Value::Null
+    };
     let changed = if change.is_empty() {
         Value::Null
     } else {
@@ -387,7 +476,7 @@ fn alert_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
     } else {
         Value::Null
     };
-    Ok(json!({ "changed": changed, "test": tested }))
+    Ok(json!({ "changed": changed, "channels": channel_result, "test": tested }))
 }
 
 fn check_in(c: &dyn Api, args: &Value) -> Result<Value, String> {

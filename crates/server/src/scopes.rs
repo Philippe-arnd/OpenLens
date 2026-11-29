@@ -111,7 +111,13 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
     // Creating a project is a `write` (#776): a coding agent wires an app
     // with the agent token, never the admin token. A project-limited token
     // is still refused it (`/api/projects` is not in `open_to_limited`).
+    // The instance's alert channels serve every project (#800): an
+    // `admin` changes them, a `read` token lists them masked.
+    let instance_channels = (path == "/api/alert-channels"
+        || path.starts_with("/api/alert-channels/"))
+        && !matches!(*method, Method::GET | Method::HEAD);
     if admin_area
+        || instance_channels
         || (path == "/api/projects" && !matches!(*method, Method::GET | Method::POST))
         || (project_itself && *method != Method::GET)
         || relabel
@@ -309,6 +315,18 @@ mod tests {
         );
         assert_eq!(
             required(&Method::POST, "/api/projects/a/next-actions/0a1b/x/propose"),
+            Scope::Write
+        );
+        // The instance's alert channels (#800): listed with `read`,
+        // changed and tested with `admin`; a project's with `write`.
+        assert_eq!(required(&Method::GET, "/api/alert-channels"), Scope::Read);
+        assert_eq!(required(&Method::POST, "/api/alert-channels"), Scope::Admin);
+        assert_eq!(
+            required(&Method::POST, "/api/alert-channels/3/test"),
+            Scope::Admin
+        );
+        assert_eq!(
+            required(&Method::POST, "/api/projects/a/alert-channels"),
             Scope::Write
         );
     }

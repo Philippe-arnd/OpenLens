@@ -9,6 +9,7 @@
 
 use maud::{Markup, PreEscaped, html};
 
+mod alert_channels;
 mod announcements;
 mod audience;
 mod board;
@@ -60,7 +61,10 @@ pub use instance_status::{
 mod team;
 mod totp;
 mod vitals;
+mod waiting;
+pub use waiting::waiting_shell;
 mod world;
+pub use alert_channels::{ChannelsCard, alert_channels_card, alert_channels_page};
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };

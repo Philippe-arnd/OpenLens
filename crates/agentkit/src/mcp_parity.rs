@@ -53,6 +53,13 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alerts.settings", "alerts"),
     ("alerts.set", "alert_set"),
     ("alerts.test", "alert_set"),
+    // Alert channels (#800): listed by `alerts`, changed by `alert_set`.
+    ("alert_channels.list", "alerts"),
+    ("alert_channels.add", "alert_set"),
+    ("alert_channels.update", "alert_set"),
+    ("alert_channels.remove", "alert_set"),
+    ("alert_channels.test", "alert_set"),
+    ("alert_channels.inherit", "alert_set"),
     ("tickets.target", "ticket_target"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),

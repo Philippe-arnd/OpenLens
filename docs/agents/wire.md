@@ -25,7 +25,9 @@ API quick reference (send `Authorization: Bearer <token>` on every call; a `writ
 
 Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is one of `invalid_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `too_large`, `rate_limited`, `busy` (another long query is running: retry after `Retry-After`), `unavailable` and `internal`. Messages may change between releases. The old `error` field repeats the message for one more release.
 
-1. **Project.** `openlens-cli init --name <app> --timezone <IANA zone>` (or `POST /api/projects`) creates the project and returns its capture key and snippet. `openlens-cli init` also makes the project's deploy hook URL and lists, under `keep_it_running`, the steps of [Keep it running](#keep-it-running) below: the hook URL is shown only there, so store it as a secret at once. Days and weeks of every KPI start in that zone: use the team's, from the app's config (a `TZ` or locale setting) or the commit history, `UTC` if unknown. `openlens-cli timezone <project> <zone>` changes it later. Put the key and the server URL in the app's existing config mechanism (env file, settings module). Never hard-code the key anywhere else.
+1. **Project.** `openlens-cli init --name <app> --timezone <IANA zone>` (MCP `init`, or `POST /api/projects`) creates the project and returns its capture key and snippet. `init` (CLI or MCP) also makes the project's deploy hook URL and lists, under `keep_it_running`, the steps of [Keep it running](#keep-it-running) below: the hook URL is shown only there, so store it as a secret at once. Days and weeks of every KPI start in that zone: use the team's, from the app's config (a `TZ` or locale setting) or the commit history, `UTC` if unknown. `openlens-cli timezone <project> <zone>` changes it later. Put the key and the server URL in the app's existing config mechanism (env file, settings module). Never hard-code the key anywhere else. If the app already ships the SDK (`openlens.init`, `script` tag, a `VITE_OPENLENS_KEY` or similar variable), this is a re-wire: create the project, replace the old key with the new one and redeploy.
+
+   **Reinstalling?** Restore the backup of the old server ([Backups](../deploy/README.md#backups)) to keep the projects and their `pk_` keys: the apps then need nothing. On a fresh install without the backup, each app gets a new project and key; the key is set at build time, so change it in each app's config and rebuild and redeploy each app.
 2. **SDK.** Pick one:
    - Server-rendered app: add `<script src="<url>/c.js" data-key="<key>" defer></script>` to the main layout.
    - SPA: `npm install @openlens-obs/web`, then call `openlens.init({ host, key })` at startup.
@@ -90,7 +92,7 @@ An internal tool, or an app without a public landing page, has nothing to do her
 
 ## Keep it running
 
-Once the app is wired, every release should be measured without anyone asking. `openlens-cli init` prints these steps under `keep_it_running`:
+Once the app is wired, every release should be measured without anyone asking. `init` (`openlens-cli init` or the MCP tool) returns these steps under `keep_it_running`:
 
 - **Deploy hook.** `init` makes the URL (the MCP tool `deploy_hook` makes a new one later, and the old one then stops working). Store it as a secret of the platform or the CI and paste it where the platform sends deploy notifications (step 5c).
 - **Release step.** Add `openlens-cli release` (or the `openlens-release` GitHub Action) to the deploy step, after the build, with the release name the SDK sends.

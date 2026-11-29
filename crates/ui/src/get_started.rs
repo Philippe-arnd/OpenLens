@@ -136,7 +136,7 @@ pub fn mcp_add_command(url: &str, token: &str) -> String {
 #[must_use]
 pub fn agent_prompt(url: &str) -> String {
     format!(
-        "Connect this app to OpenLens at {url}. Start with the MCP tool `onboarding`, then `guide` (or {url}/agents.md), and tell me what you could not do."
+        "Connect this app to OpenLens at {url}: the app in the current repository; if this workspace holds several apps, ask me which one first. Start with the MCP tool `onboarding`, then `guide` (or {url}/agents.md), and tell me what you could not do."
     )
 }
 
@@ -256,6 +256,8 @@ mod tests {
         assert!(before.contains("&lt;the agent token&gt;"));
         assert!(before.contains("--transport http openlens https://ol.example.com/mcp"));
         assert!(before.contains("Connect this app to OpenLens at https://ol.example.com"));
+        // #799: from a workspace of several apps, the agent asks first.
+        assert!(before.contains("ask me which one first"));
         let after = setup_agent(&AgentSetup {
             url,
             token: Some("olt_abc"),

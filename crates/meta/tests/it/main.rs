@@ -7,6 +7,7 @@
 use chrono::{Duration, Utc};
 use openlens_meta::{Meta, slug};
 
+mod alert_channels;
 mod uptime_history;
 
 #[test]
