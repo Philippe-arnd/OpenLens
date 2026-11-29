@@ -459,7 +459,7 @@ fn next_step(steps: &[Step], best: Option<&Wiring>) -> Option<Next> {
         return Some(Next {
             key: "first_app",
             project: None,
-            what: "Create the project for this app (init), then add the SDK.",
+            what: "Create the project for this app (init), then add the SDK. An app that already ships the SDK (`openlens.init`, `VITE_OPENLENS_KEY`) is a re-wire, for example after a reinstall: create the project, replace the key with the new one and redeploy (the key is set at build time, so rebuild).",
             tool: Some("init"),
         });
     };
