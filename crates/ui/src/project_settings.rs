@@ -339,9 +339,14 @@ fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             // action (#681): `?confirm=rotate`, then `rotate` typed.
             @let page = format!("{base}/install");
             @let what = "The old key stops working at once: every app must get the new one. Events sent with the old key are refused from then on.";
-            (crate::detail::danger_zone("key-h", "Capture key", crate::detail::danger_item("Rotate the key",
-                html! { "Now " code.mono { (p.key) } ". A new key replaces it everywhere at once." },
-                html! { a.btn.danger-btn href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the key…" } })))
+            section.card.wide.form-card.danger aria-labelledby="key-h" {
+                div.section-head { h2 #key-h { (icon("alert")) "Capture key" } }
+                p.small { "Now " code.mono { (p.key) } ". A new key replaces it everywhere at once." }
+                div.form-foot {
+                    a.btn.danger href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the key…" }
+                    p { "Events sent with the old key are refused from then on." }
+                }
+            }
             @if v.confirm == Some(Confirm::Rotate) {
                 (crate::detail::word_dialog("Rotate the capture key?", html! { (what) },
                     &format!("{base}/rotate-key"), Confirm::Rotate, "Rotate the key", &page))
