@@ -352,7 +352,7 @@ fn user_menu(title: &str, signed: bool) -> Markup {
                 a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
                 a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
                 (fold)
-                form method="post" action="/logout" {
+                form #logout method="post" action="/logout" {
                     button type="submit" { (icon("logout")) "Log out" }
                 }
             }
@@ -367,44 +367,43 @@ fn user_menu(title: &str, signed: bool) -> Markup {
 /// drawer from the left. A native popover, so no script: Esc and a tap
 /// outside close it, the browser exposes the button's expanded state, and
 /// Tab goes from the button into the drawer. Hidden on wider screens,
-/// where the sidebar holds the same links.
+/// where the sidebar holds the same links. Outside a project there is no
+/// menu to open (as in the sidebar): the logo leads home. Its "Log out"
+/// submits the user menu's form, so the page keeps one way out.
 fn drawer(title: &str, project: Option<&ProjectInfo<'_>>, current: Option<&str>) -> Markup {
     let scope = scope_of(title).map(|s| s.1);
+    let Some(p) = project else {
+        return html! {
+            a.logo-btn href="/" aria-label="OpenLens home" title="OpenLens home" { span.blob aria-hidden="true" {} }
+        };
+    };
     html! {
         button.logo-btn type="button" popovertarget="nav-drawer" aria-label="Menu" title="Menu" {
             span.blob aria-hidden="true" {}
         }
         div.drawer.me-menu #nav-drawer popover role="dialog" aria-label="Menu" {
             a.brand href="/" { span.blob aria-hidden="true" {} "OpenLens" }
-            @if let Some(p) = project {
-                a.switch href="/projects" {
-                    (project_mark(p))
-                    span.label { (p.name) small { "Switch project" } }
-                }
-                nav aria-label="Project menu" {
-                    @for g in NAV.iter() {
-                        a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
-                            (icon(g.icon)) (g.label)
-                        }
+            a.switch href="/projects" {
+                (project_mark(p))
+                span.label { (p.name) small { "Switch project" } }
+            }
+            nav aria-label="Project menu" {
+                @for g in NAV.iter() {
+                    a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
+                        (icon(g.icon)) (g.label)
                     }
                 }
-            } @else {
-                a href="/projects" aria-current=[(title == "Projects").then_some("page")] { (icon("layers")) "Projects" }
             }
             @if viewer_has_portfolio() {
                 a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
             }
-            @if project.is_some() {
-                nav.drawer-foot aria-label="Account" {
-                    @if viewer_is_admin() {
-                        a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Instance settings" }
-                    }
-                    a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
-                    a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
-                    form method="post" action="/logout" {
-                        button type="submit" { (icon("logout")) "Log out" }
-                    }
+            nav.drawer-foot aria-label="Account" {
+                @if viewer_is_admin() {
+                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Instance settings" }
                 }
+                a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
+                a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
+                button type="submit" form="logout" { (icon("logout")) "Log out" }
             }
         }
     }
@@ -795,21 +794,28 @@ mod tests {
             assert!(menu.contains(&format!("{}</a>", g.label)), "{}", g.label);
         }
         assert!(menu.contains(r#"aria-current="page""#), "{menu}");
-        assert!(menu.contains("action=\"/logout\""), "the account is in it");
+        assert!(menu.contains(r#"form="logout""#), "the account is in it");
+        assert!(
+            html.contains(r#"<form id="logout" method="post""#),
+            "{html}"
+        );
         assert!(!html.contains("<script"));
     }
 
-    /// On a phone the top bar is the only way to the menu (#801): a page
-    /// with no breadcrumb and no filters still renders it, marked empty so
-    /// that wider screens keep hiding it.
+    /// On a phone the top bar is the only chrome (#801): a page with no
+    /// breadcrumb and no filters still renders it, marked empty so that
+    /// wider screens keep hiding it. Outside a project, as in the sidebar,
+    /// there is no menu to open: the logo leads home.
     #[test]
-    fn every_page_has_a_top_bar_with_the_menu_on_a_phone() {
+    fn every_page_has_a_top_bar_with_the_logo_on_a_phone() {
         let bare = layout("Welcome", None, html! {}).into_string();
         assert!(bare.contains(r#"class="topbar is-empty""#), "{bare}");
-        assert!(bare.contains(r#"popovertarget="nav-drawer""#), "{bare}");
+        assert!(bare.contains(r#"<a class="logo-btn" href="/""#), "{bare}");
+        assert!(!bare.contains("nav-drawer"), "{bare}");
         assert!(bare.contains(r#"class="short-title">Welcome<"#), "{bare}");
         let full = layout("Events", Some(&demo()), html! {}).into_string();
         assert!(full.contains(r#"class="topbar""#), "{full}");
+        assert!(full.contains(r#"popovertarget="nav-drawer""#), "{full}");
         assert!(!full.contains("is-empty"), "{full}");
     }
 
