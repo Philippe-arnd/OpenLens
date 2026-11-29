@@ -778,8 +778,15 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Tokens { action } => {
             let c = client()?;
             let (status, v) = match action {
-                TokensCmd::List => c.call("GET", "/api/tokens", None)?,
+                TokensCmd::List { owner } => {
+                    let path = match owner {
+                        Some(o) => format!("/api/tokens?owner={}", query_value(&o)),
+                        None => "/api/tokens".to_owned(),
+                    };
+                    c.call("GET", &path, None)?
+                }
                 TokensCmd::Create {
+                    owner,
                     scope,
                     projects,
                     label,
@@ -787,10 +794,19 @@ fn run(cli: Cli) -> Result<bool, String> {
                     "POST",
                     "/api/tokens",
                     Some(Body::Json(
-                        json!({ "scope": scope, "projects": projects, "label": label }),
+                        json!({ "scope": scope, "projects": projects, "label": label, "owner": owner }),
                     )),
                 )?,
-                TokensCmd::Revoke { id } => c.call("DELETE", &format!("/api/tokens/{id}"), None)?,
+                TokensCmd::Assign { id, owner } => c.call(
+                    "PUT",
+                    &format!("/api/tokens/{}/owner", query_value(&id)),
+                    Some(Body::Json(json!({ "owner": owner }))),
+                )?,
+                TokensCmd::Revoke { id } => c.call(
+                    "DELETE",
+                    &format!("/api/tokens/{}", query_value(&id)),
+                    None,
+                )?,
             };
             out(&v);
             Ok(status == 200)

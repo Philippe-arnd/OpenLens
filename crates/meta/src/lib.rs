@@ -449,6 +449,17 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if !has_client {
         c.execute_batch("ALTER TABLE api_tokens ADD COLUMN last_client TEXT")?;
     }
+    // #807 (D-127): the team member a token belongs to (a user id, or
+    // `owner`), `NULL` for a token made before owners existed.
+    let has_owner: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('api_tokens') WHERE name = 'owner'")?
+        .exists([])?;
+    if !has_owner {
+        c.execute_batch(
+            "ALTER TABLE api_tokens ADD COLUMN owner TEXT; \
+             CREATE INDEX IF NOT EXISTS api_tokens_owner ON api_tokens (owner);",
+        )?;
+    }
     Ok(())
 }
 
@@ -635,7 +646,18 @@ pub struct ApiToken {
     pub last_used: Option<String>,
     /// The client that last used it, as it named itself (#778).
     pub last_client: Option<String>,
+    /// The team member it belongs to (#807, D-127): a user id, or
+    /// [`OWNER`]; `None` for a token made before owners existed.
+    pub owner: Option<String>,
 }
+
+/// The instance owner, who holds the admin token: a token owner with every
+/// right and no row in `users` (the server's sessions use the same id).
+pub const OWNER: &str = "owner";
+
+/// The columns [`api_token_row`] reads, in its order (table alias `t`).
+const API_TOKEN_COLS: &str =
+    "t.id, t.scope, t.projects, t.label, t.created_at, t.last_used, t.last_client, t.owner";
 
 fn api_token_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ApiToken> {
     let projects: Option<String> = r.get(2)?;
@@ -647,6 +669,7 @@ fn api_token_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ApiToken> {
         created_at: r.get(4)?,
         last_used: r.get(5)?,
         last_client: r.get(6)?,
+        owner: r.get(7)?,
     })
 }
 

@@ -38,6 +38,7 @@ mod setup;
 mod slo;
 mod status_page;
 mod team;
+mod token_owners;
 mod totp;
 mod voice;
 

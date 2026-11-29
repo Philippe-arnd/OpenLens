@@ -951,12 +951,19 @@ async fn an_unlimited_write_token_creates_a_project() {
     let h = harness();
     let meta = &h.state.meta;
     let (_, write) = meta
-        .create_api_token("write", None, "coding agent")
+        .create_api_token("write", None, "coding agent", openlens_meta::OWNER)
         .unwrap();
     let (_, limited) = meta
-        .create_api_token("write", Some(&["default".to_owned()]), "one app")
+        .create_api_token(
+            "write",
+            Some(&["default".to_owned()]),
+            "one app",
+            openlens_meta::OWNER,
+        )
         .unwrap();
-    let (_, read) = meta.create_api_token("read", None, "reader").unwrap();
+    let (_, read) = meta
+        .create_api_token("read", None, "reader", openlens_meta::OWNER)
+        .unwrap();
     let create = |token: String, name: &'static str| {
         let state = h.state.clone();
         async move {

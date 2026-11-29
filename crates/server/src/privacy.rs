@@ -39,9 +39,18 @@ pub(crate) fn actor(state: &AppState, headers: &HeaderMap) -> String {
             .ok()
             .and_then(|all| all.into_iter().find(|t| t.id == id))
             .map(|t| t.label);
+        // Its owner (#807), as the audit names people: their email.
+        let owner = crate::scopes::token_owner(state, headers).map(|o| {
+            if o == auth::OWNER {
+                o
+            } else {
+                state.meta.user(&o).ok().flatten().map_or(o, |u| u.email)
+            }
+        });
+        let of = owner.map(|o| format!(" of {o}")).unwrap_or_default();
         return match label {
-            Some(label) => format!("api token \"{label}\" ({id})"),
-            None => format!("api token ({id})"),
+            Some(label) => format!("api token \"{label}\" ({id}){of}"),
+            None => format!("api token ({id}){of}"),
         };
     }
     if auth::has_bearer(state, headers) {

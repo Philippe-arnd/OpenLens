@@ -36,7 +36,7 @@ pub(crate) fn sign(key: &str, msg: &str) -> String {
 }
 
 /// The owner: whoever holds the admin token.
-pub(crate) const OWNER: &str = "owner";
+pub(crate) const OWNER: &str = openlens_meta::OWNER;
 
 /// Who is looking at the dashboard.
 #[derive(Debug, Clone)]

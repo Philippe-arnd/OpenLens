@@ -15,6 +15,7 @@ mod mcp_maintenance;
 mod mcp_profile;
 mod mcp_schema;
 mod mcp_status_page;
+mod mcp_tokens;
 mod verify;
 
 #[cfg(test)]

@@ -108,6 +108,11 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("feedback.list", "feedback"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    // API tokens and their owners (#807, D-127).
+    ("tokens.list", "tokens"),
+    ("tokens.create", "token_create"),
+    ("tokens.assign", "token_owner"),
+    ("tokens.revoke", "token_revoke"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

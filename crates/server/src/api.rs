@@ -120,6 +120,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/audit", get(crate::privacy::api_audit))
         .route("/api/tokens", get(list_tokens).post(create_token))
         .route("/api/tokens/{id}", axum::routing::delete(revoke_token))
+        .route("/api/tokens/{id}/owner", axum::routing::put(assign_token))
         .route(
             "/api/projects/{project}/timeline",
             get(crate::timeline::api_list).post(crate::timeline::api_add),

@@ -4,10 +4,21 @@ use super::*;
 
 #[derive(Subcommand)]
 pub(super) enum TokensCmd {
-    /// Every scoped API token (never their values).
-    List,
-    /// Make a token for an agent or a script; it is printed once.
+    /// Every scoped API token (never their values), with its owner and
+    /// last use.
+    List {
+        /// Only this owner's: a member's id or email, `owner`, or `none`
+        /// for the tokens without owner.
+        #[arg(long)]
+        owner: Option<String>,
+    },
+    /// Make a token for a team member, within their rights; it is printed
+    /// once: hand it to them through a private channel.
     Create {
+        /// Who it belongs to: a member's id or email, or `owner` (the
+        /// default: whoever holds the token this command runs with).
+        #[arg(long)]
+        owner: Option<String>,
         /// read, write or admin. A `write` token with no `--project` is
         /// enough for a coding agent to wire an app, `init` included.
         #[arg(long)]
@@ -18,6 +29,15 @@ pub(super) enum TokensCmd {
         /// What it is for.
         #[arg(long, default_value = "")]
         label: String,
+    },
+    /// Give a token to a team member (one made before tokens had owners,
+    /// or one changing hands), within their rights.
+    Assign {
+        /// The token's id (from `tokens list`).
+        id: String,
+        /// Its new owner: a member's id or email, or `owner`.
+        #[arg(long)]
+        owner: String,
     },
     /// Revoke a token (id from `tokens list`).
     Revoke { id: String },
