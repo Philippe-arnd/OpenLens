@@ -302,6 +302,41 @@ fn init_makes_the_deploy_hook_and_lists_the_steps_that_keep_it_running() {
     assert!(steps[0]["do"].as_str().unwrap().contains("deploy_hook"));
 }
 
+/// #799: the MCP `init` returns what `openlens-cli init` does, so an agent
+/// over MCP gets the deploy hook URL (shown only then) and the steps.
+#[test]
+fn mcp_init_returns_the_deploy_hook_like_the_cli() {
+    use openlens_mcp::Tools;
+    let url = "https://lens.example.com/hooks/deploy/dh_abc";
+    let fake = Fake::new(
+        vec![
+            (
+                "POST",
+                "/api/projects/app/deploy-hook",
+                200,
+                json!({ "url": url }),
+            ),
+            (
+                "POST",
+                "/api/projects",
+                201,
+                json!({ "id": "app", "key": "k" }),
+            ),
+        ],
+        |_| Vec::new(),
+    );
+    let tools = crate::OpenLensTools::without_files(fake, crate::Profile::Product);
+    let v = tools.call("init", &json!({ "name": "App" })).unwrap();
+    assert_eq!(v["key"], "k", "the created project is still returned");
+    assert_eq!(v["keep_it_running"][0]["url"], url);
+    assert!(
+        tools
+            .client
+            .sent("POST", "/api/projects/app/deploy-hook")
+            .is_some()
+    );
+}
+
 #[test]
 fn suggested_features_turns_unclaimed_production_usage_into_entries() {
     // Findings as map health writes them (crates/engine/src/maphealth.rs, drift.rs).

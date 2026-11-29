@@ -70,6 +70,14 @@ impl Host for AppState {
         crate::alerts::deliver(self, project, title, body, rule, resolved).await
     }
 
+    async fn send_channel(
+        &self,
+        channel: &openlens_meta::AlertChannel,
+        msg: &openlens_engine::commands::alert_channels::Message,
+    ) -> openlens_engine::commands::alert_channels::Attempt {
+        crate::alert_send::send(channel.clone(), msg.clone()).await
+    }
+
     fn github(&self, project: &str) -> Option<GitHub> {
         crate::tickets::github(self, project).map(|(api, repo, token)| GitHub { api, repo, token })
     }

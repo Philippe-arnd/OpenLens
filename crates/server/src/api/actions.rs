@@ -173,27 +173,17 @@ async fn uptime(
     answer(alerts::GetUptime::run(&state, &Caller::default(), input).await)
 }
 
-/// What the API shows of a webhook URL or an ntfy topic that is set: they
-/// work as passwords, and a `read` token must not learn them.
+/// What a client may send back of a value it was shown hidden: the
+/// stored value is kept.
 const HIDDEN: &str = "(set)";
 
+/// The settings as the API shows them. Webhooks and ntfy topics are alert
+/// channels (#800), listed masked by `GET …/alert-channels`.
 fn shown(s: &alerts::Settings) -> Value {
-    let mut v = json!(s);
-    if let Some(o) = v.as_object_mut() {
-        for k in ["webhook", "ntfy"] {
-            if o.get(k)
-                .and_then(Value::as_str)
-                .is_some_and(|t| !t.is_empty())
-            {
-                o.insert(k.into(), json!(HIDDEN));
-            }
-        }
-    }
-    v
+    json!(s)
 }
 
-/// `GET /api/projects/{id}/alerts`: `alerts.settings`, the webhook and the
-/// ntfy topic hidden.
+/// `GET /api/projects/{id}/alerts`: `alerts.settings`.
 async fn alert_settings(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -222,6 +212,15 @@ fn merged(stored: &alerts::Settings, change: &Value) -> Result<alerts::Settings,
         return Err("settings unreadable".into());
     };
     for (k, val) in change {
+        if k == "webhook" || k == "ntfy" {
+            // What an older client read and sends back is no change.
+            if matches!(val.as_str(), Some("" | HIDDEN)) {
+                continue;
+            }
+            return Err(format!(
+                "`{k}` is an alert channel now: POST /api/projects/{{id}}/alert-channels (#800)"
+            ));
+        }
         if !o.contains_key(k) {
             return Err(format!("unknown setting `{k}`"));
         }
@@ -495,20 +494,16 @@ mod tests {
 
     #[test]
     fn an_alert_change_keeps_what_it_does_not_name_and_refuses_unknown_fields() {
-        let stored = alerts::Settings {
-            webhook: "https://hooks.example/secret".into(),
-            ..alerts::Settings::default()
-        };
-        let shown = shown(&stored);
-        assert_eq!(shown["webhook"], HIDDEN, "the webhook is not shown");
-        // Sending back what was shown keeps the stored secret.
-        let mut back = shown.clone();
+        let stored = alerts::Settings::default();
+        let mut back = shown(&stored);
         back["traffic"] = json!(!stored.traffic);
         let s = merged(&stored, &back).unwrap();
-        assert_eq!(s.webhook, stored.webhook);
         assert_ne!(s.traffic, stored.traffic);
         assert_eq!(s.down_wait, stored.down_wait);
         assert!(merged(&stored, &json!({ "nope": true })).is_err());
         assert!(merged(&stored, &json!({ "down_wait": "soon" })).is_err());
+        // A webhook is an alert channel now (#800): said, not dropped.
+        let moved = merged(&stored, &json!({ "webhook": "https://hooks.example/x" }));
+        assert!(moved.is_err_and(|m| m.contains("alert-channels")));
     }
 }
