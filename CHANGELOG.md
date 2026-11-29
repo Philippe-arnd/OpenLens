@@ -4,6 +4,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
 ### Added
 
 - **Get started** (#777): after the first login, `/` (before the first project) and `/setup` show one card with four steps that tick themselves from what the server sees: your admin account, your coding agent connected (an API token used, with the last call's time), a first app sending events, one app wired (users with a role, a feature map, a recorded release). Admins of every project also see a compact "Get started · n of 4" line atop Projects and the Focus board until it is done; the project's own setup card takes over afterwards. `/setup/agent` makes the agent's `write` token in one click (shown once, audited) and shows the commands to install `openlens-cli`, add it to Claude Code or any MCP client, and the prompt to paste. The engine command `setup.status` holds the steps.
@@ -657,7 +659,8 @@ These changes concern instances that ran pre-release builds:
 - Every input is treated as hostile: bounded sizes, a rejection list per event, no `unwrap`/`panic` in production code, and read-only SQL scoped to one project with time, memory and row caps.
 - HMAC session cookies (`HttpOnly`, `SameSite=Lax`), and origin checks on dashboard forms.
 
-[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.6.1...v0.7.0
 [0.6.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.5.0...v0.6.0
