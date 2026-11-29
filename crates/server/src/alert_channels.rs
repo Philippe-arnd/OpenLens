@@ -81,14 +81,6 @@ pub(crate) fn notice(done: &str) -> Option<&'static str> {
     }
 }
 
-/// The alert step of a project's setup (#403): whether a webhook or ntfy
-/// channel serves it, and whether only the instance's do.
-pub(crate) fn setup_state(meta: &openlens_meta::Meta, project: &str) -> (bool, bool) {
-    let own = !meta.alert_channels(project).unwrap_or_default().is_empty();
-    let served = !cmd::effective(meta, project).is_empty();
-    (served, served && !own)
-}
-
 /// The channels card of a project's *Alerts* tab.
 pub(crate) async fn project_card(
     state: &AppState,
@@ -117,9 +109,10 @@ fn audit(state: &AppState, headers: &HeaderMap, project: Option<&str>, action: &
     crate::privacy::audit(state, headers, project, action, detail);
 }
 
-/// What the audit log says of a channel: its id and masked target.
+/// What the audit log says of a channel: its id, masked target and
+/// format, never a key or a header value.
 fn named(c: &cmd::ChannelView) -> String {
-    format!("#{} {}", c.id, c.target)
+    format!("#{} {} ({})", c.id, c.target, c.delivery.format)
 }
 
 // ----- The pages (admins change; the access layer checks) -----
@@ -178,7 +171,7 @@ async fn page(
     }
 }
 
-/// The add form.
+/// The add form. Headers are typed one per line (`Name: value`).
 #[derive(Deserialize)]
 pub(crate) struct AddForm {
     target: String,
@@ -186,15 +179,49 @@ pub(crate) struct AddForm {
     label: String,
     #[serde(default)]
     kind: String,
+    #[serde(default)]
+    format: String,
+    #[serde(default)]
+    chat_id: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    headers: String,
 }
 
-/// The edit form: an empty target keeps the stored one.
+/// The edit form: an empty target, key or headers field keeps the stored
+/// one; the two boxes remove the key or the headers.
 #[derive(Deserialize)]
 pub(crate) struct EditForm {
     #[serde(default)]
     label: String,
     #[serde(default)]
     target: String,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    chat_id: Option<String>,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    headers: String,
+    #[serde(default)]
+    clear_key: Option<String>,
+    #[serde(default)]
+    clear_headers: Option<String>,
+}
+
+/// A form field: none when left empty.
+fn filled(s: String) -> Option<String> {
+    Some(s).filter(|v| !v.trim().is_empty())
+}
+
+/// The headers typed in a form: none when the field is empty.
+fn typed_headers(text: &str) -> Result<Option<Vec<cmd::Header>>, Error> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    cmd::parse_headers(text).map(Some).map_err(Error::Invalid)
 }
 
 async fn add(
@@ -203,11 +230,19 @@ async fn add(
     project: Option<String>,
     f: AddForm,
 ) -> Response {
+    let typed = match typed_headers(&f.headers) {
+        Ok(h) => h,
+        Err(e) => return oops(&e),
+    };
     let input = AddInput {
         project: project.clone(),
         target: f.target,
-        kind: Some(f.kind).filter(|k| !k.trim().is_empty()),
+        kind: filled(f.kind),
         label: f.label,
+        format: filled(f.format),
+        chat_id: filled(f.chat_id),
+        headers: typed,
+        key: filled(f.key),
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Add::run(state, &caller, input).await {
@@ -232,12 +267,29 @@ async fn edit(
     id: i64,
     f: EditForm,
 ) -> Response {
+    let typed = match typed_headers(&f.headers) {
+        Ok(h) => h,
+        Err(e) => return oops(&e),
+    };
     let input = UpdateInput {
         project: project.clone(),
         id,
         label: Some(f.label),
-        target: Some(f.target).filter(|t| !t.trim().is_empty()),
+        target: filled(f.target),
         kind: None,
+        // The select always sends a value: `""` is "detected".
+        format: f.format,
+        chat_id: f.chat_id,
+        headers: if f.clear_headers.is_some() {
+            Some(Vec::new())
+        } else {
+            typed
+        },
+        key: if f.clear_key.is_some() {
+            Some(String::new())
+        } else {
+            filled(f.key)
+        },
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Update::run(state, &caller, input).await {
@@ -451,6 +503,14 @@ struct AddBody {
     kind: Option<String>,
     #[serde(default)]
     label: String,
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    chat_id: Option<String>,
+    #[serde(default)]
+    headers: Option<Vec<cmd::Header>>,
+    #[serde(default)]
+    key: Option<String>,
 }
 
 /// The body of an update.
@@ -460,6 +520,10 @@ struct UpdateBody {
     label: Option<String>,
     target: Option<String>,
     kind: Option<String>,
+    format: Option<String>,
+    chat_id: Option<String>,
+    headers: Option<Vec<cmd::Header>>,
+    key: Option<String>,
 }
 
 /// The body of `PUT …/alert-channels/inherit`.
@@ -496,6 +560,10 @@ async fn add_api(
         target: b.target,
         kind: b.kind,
         label: b.label,
+        format: b.format,
+        chat_id: b.chat_id,
+        headers: b.headers,
+        key: b.key,
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Add::run(state, &caller, input).await {
@@ -530,6 +598,10 @@ async fn update_api(
         label: b.label,
         target: b.target,
         kind: b.kind,
+        format: b.format,
+        chat_id: b.chat_id,
+        headers: b.headers,
+        key: b.key,
     };
     let caller = crate::commands::caller(state, headers);
     match cmd::Update::run(state, &caller, input).await {

@@ -135,7 +135,7 @@ pub fn welcome(sso: bool, password: bool, errors: &FormErrors) -> Markup {
         "Welcome",
         html! {
             h1 #auth-h { "Welcome to OpenLens" }
-            p { "You are in with the admin token. Create your own admin account, so the team list knows who you are and you can invite others." }
+            p { "You are in with the admin token. Create your own admin account, so the team list knows who you are and you can invite others. Your coding agent's token is made with it: the next page gives you the one block to paste into the agent." }
             (errors.summary())
             form.auth-form method="post" action="/welcome" {
                 label.field for="email" {

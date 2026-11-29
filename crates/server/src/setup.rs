@@ -1,11 +1,12 @@
 //! *Get started* (#777): the engine's `setup.status` as the card on `/`
 //! (before the first project) and `/setup`, the compact line atop the
 //! projects and the Focus board, and `/setup/agent`, which makes the
-//! coding agent's `write` token (#776) and shows what to paste into the
-//! agent. Admins of every project only: the steps are the instance's.
+//! coding agent's `write` token (#776) and shows the one block to paste
+//! into the agent (#799). Admins of every project only: the steps are the
+//! instance's.
 
 use axum::Router;
-use axum::extract::{Form, State};
+use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -47,14 +48,28 @@ pub(crate) async fn pending_for(state: &AppState, viewer: Option<&Viewer>) -> Op
 }
 
 /// `GET /api/setup` (#779): any token; a token limited to some projects
-/// sees those.
-async fn api(State(state): State<AppState>, headers: HeaderMap) -> Response {
+/// sees those. `?project=` adds that project's map score (#799); the
+/// *Setup progress* addresses are absolute.
+async fn api(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(input): Query<StatusInput>,
+) -> Response {
     if !crate::auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
     let caller = crate::commands::caller(&state, &headers);
-    match Get::run(&state, &caller, StatusInput::default()).await {
-        Ok(s) => axum::Json(s).into_response(),
+    match Get::run(&state, &caller, input).await {
+        Ok(mut s) => {
+            let base = crate::public_url(&headers);
+            if let Some(u) = &mut s.watch_url {
+                *u = format!("{base}{u}");
+            }
+            for p in &mut s.projects {
+                p.watch_url = format!("{base}{}", p.watch_url);
+            }
+            axum::Json(s).into_response()
+        }
         Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
 }
@@ -74,12 +89,22 @@ async fn page(_: crate::access::Admin, State(state): State<AppState>) -> Respons
     }
 }
 
-async fn render(
-    state: &AppState,
-    headers: &HeaderMap,
-    token: Option<&str>,
-    error: Option<&str>,
-) -> Response {
+/// What `/setup/agent` renders besides the setup's state.
+#[derive(Default)]
+pub(crate) struct AgentView<'a> {
+    /// The token just made, shown this once.
+    pub token: Option<&'a str>,
+    /// Why the token could not be made.
+    pub error: Option<&'a str>,
+    /// The form for another token was asked for (`?new=1`).
+    pub new: bool,
+}
+
+/// `/setup/agent` from the same `setup.status` as the MCP `onboarding`
+/// (#799): the agent step's `done` decides the connected screen, and while
+/// a token waits for its first call the page refreshes itself (a
+/// `Refresh` header, as the board jobs do; no JavaScript, rule 12).
+pub(crate) async fn render(state: &AppState, headers: &HeaderMap, v: &AgentView<'_>) -> Response {
     let Some(s) = status(state).await else {
         return unavailable();
     };
@@ -87,10 +112,13 @@ async fn render(
     let url = crate::public_url(headers);
     let view = openlens_ui::AgentSetup {
         url: &url,
-        token,
+        token: v.token,
         state: agent.and_then(|a| a.detail.as_deref()),
         connected: agent.is_some_and(|a| a.done),
-        error,
+        // The engine gives the step a detail once a token exists.
+        waiting: agent.is_some_and(|a| !a.done && a.detail.is_some()),
+        new: v.new,
+        error: v.error,
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::setup_agent(&view));
     // The page can carry a fresh token: never cache it.
@@ -98,7 +126,19 @@ async fn render(
         axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"),
     );
+    if view.refreshes() {
+        r.headers_mut().insert(
+            axum::http::header::REFRESH,
+            axum::http::HeaderValue::from_static("5"),
+        );
+    }
     r
+}
+
+#[derive(Deserialize)]
+struct AgentQuery {
+    #[serde(default)]
+    new: Option<String>,
 }
 
 /// `GET /setup/agent`.
@@ -106,8 +146,13 @@ async fn agent_page(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(q): Query<AgentQuery>,
 ) -> Response {
-    render(&state, &headers, None, None).await
+    let view = AgentView {
+        new: q.new.is_some(),
+        ..AgentView::default()
+    };
+    render(&state, &headers, &view).await
 }
 
 #[derive(Deserialize)]
@@ -116,16 +161,20 @@ struct AgentForm {
     label: String,
 }
 
-/// `POST /setup/agent`: a `write` token for every project, shown once,
-/// made (`tokens.create`) and audited as on *Settings → API tokens*. It
-/// belongs to the admin who makes it (#807, D-127).
-async fn agent_create(
-    _: crate::access::Admin,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Form(f): Form<AgentForm>,
-) -> Response {
-    let label = match f.label.trim() {
+/// Make the coding agent's token: `write`, every project, shown once,
+/// made by `tokens.create` (rule 10) and audited as on *Settings → API
+/// tokens*. `owner`: who it belongs to (#807, D-127); `None`, the admin
+/// making it.
+///
+/// # Errors
+/// Why the token could not be made, for the person.
+pub(crate) async fn create_agent_token(
+    state: &AppState,
+    headers: &HeaderMap,
+    label: &str,
+    owner: Option<String>,
+) -> Result<String, String> {
+    let label = match label.trim() {
         "" => "coding agent".to_owned(),
         l => l.to_owned(),
     };
@@ -133,17 +182,17 @@ async fn agent_create(
         scope: "write".to_owned(),
         projects: None,
         label,
-        owner: None,
+        owner,
     };
     let caller = Caller {
         admin: true,
-        ..crate::commands::caller(&state, &headers)
+        ..crate::commands::caller(state, headers)
     };
-    match openlens_engine::commands::tokens::Create::run(&state, &caller, input).await {
+    match openlens_engine::commands::tokens::Create::run(state, &caller, input).await {
         Ok(made) => {
             crate::privacy::audit(
-                &state,
-                &headers,
+                state,
+                headers,
                 None,
                 "token.create",
                 &format!(
@@ -153,19 +202,35 @@ async fn agent_create(
                     made.info.owner.as_deref().unwrap_or("?")
                 ),
             );
-            render(&state, &headers, Some(&made.token), None).await
+            Ok(made.token)
         }
-        Err(openlens_engine::commands::Error::Invalid(m)) => {
-            render(&state, &headers, None, Some(&m)).await
+        Err(openlens_engine::commands::Error::Invalid(m)) => Err(m),
+        Err(_) => Err("The token could not be created.".to_owned()),
+    }
+}
+
+/// `POST /setup/agent`: another agent token, shown once.
+async fn agent_create(
+    _: crate::access::Admin,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<AgentForm>,
+) -> Response {
+    match create_agent_token(&state, &headers, &f.label, None).await {
+        Ok(token) => {
+            let view = AgentView {
+                token: Some(token.as_str()),
+                ..AgentView::default()
+            };
+            render(&state, &headers, &view).await
         }
-        Err(_) => {
-            render(
-                &state,
-                &headers,
-                None,
-                Some("The token could not be created."),
-            )
-            .await
+        Err(m) => {
+            let view = AgentView {
+                error: Some(m.as_str()),
+                new: true,
+                ..AgentView::default()
+            };
+            render(&state, &headers, &view).await
         }
     }
 }

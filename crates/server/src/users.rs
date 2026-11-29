@@ -670,8 +670,17 @@ pub(crate) fn signed_in_as(
     user: &str,
     to: &str,
 ) -> Response {
+    with_session(state, headers, user, Redirect::to(to).into_response())
+}
+
+/// `r`, with a new session for `user`.
+pub(crate) fn with_session(
+    state: &AppState,
+    headers: &HeaderMap,
+    user: &str,
+    mut r: Response,
+) -> Response {
     let c = auth::set_cookie(&auth::new_session(state, user), headers, auth::SESSION_SECS);
-    let mut r = Redirect::to(to).into_response();
     if let Ok(h) = axum::http::HeaderValue::from_str(&c) {
         r.headers_mut().append(axum::http::header::SET_COOKIE, h);
     }

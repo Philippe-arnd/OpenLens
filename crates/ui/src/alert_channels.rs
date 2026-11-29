@@ -4,7 +4,7 @@
 //! always masked; each channel has its test, its edit, its removal and
 //! its delivery log, with no script (forms and `details`).
 
-use openlens_engine::commands::alert_channels::{ChannelView, Listing};
+use openlens_engine::commands::alert_channels::{ChannelView, FORMATS, Listing};
 use openlens_meta::AlertDelivery;
 
 use super::*;
@@ -73,6 +73,49 @@ fn log(c: &ChannelView) -> Markup {
     }
 }
 
+/// A format's name, as people know the service.
+fn format_name(f: &str) -> &str {
+    match f {
+        "slack" => "Slack",
+        "discord" => "Discord",
+        "teams" => "Microsoft Teams (Workflows)",
+        "google_chat" => "Google Chat",
+        "mattermost" => "Mattermost or Rocket.Chat",
+        "telegram" => "Telegram",
+        "ntfy" => "ntfy",
+        "generic" => "JSON (OpenLens body, signed with a key)",
+        "pagerduty" => "PagerDuty (Events v2)",
+        "opsgenie" => "Opsgenie",
+        other => other,
+    }
+}
+
+/// The format choice; `current` is selected (none: detected).
+fn format_select(current: Option<&str>) -> Markup {
+    html! {
+        label.field { "Format"
+            select name="format" {
+                option value="" selected[current.is_none()] { "Detected from the address" }
+                @for f in FORMATS {
+                    option value=(f) selected[current == Some(f)] { (format_name(f)) }
+                }
+            }
+        }
+    }
+}
+
+/// The format, and what is set besides the target (never its value).
+fn delivery(c: &ChannelView) -> Markup {
+    let d = &c.delivery;
+    html! {
+        span.small { (format_name(&d.format)) }
+        @if d.detected { span.small.muted { " (detected)" } }
+        @if let Some(chat) = &d.chat_id { br; span.small.muted { "chat " (chat) } }
+        @if d.key_set { br; span.small.muted { "key set" } }
+        @if !d.headers.is_empty() { br; span.small.muted { "headers: " (d.headers.join(", ")) } }
+    }
+}
+
 fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
     let base = format!("{}/{}", v.action, c.id);
     // A project changes its own channels; it tests the instance's too.
@@ -80,7 +123,8 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
     html! {
         tr {
             td {
-                @if c.label.is_empty() { span.muted { (c.kind) } } @else { (c.label) br; span.small.muted { (c.kind) } }
+                @if !c.label.is_empty() { (c.label) br; }
+                (delivery(c))
             }
             td.mono.small { (c.target) }
             td.small {
@@ -110,6 +154,12 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
                         form method="post" action={ (base) "/edit" } {
                             label.field { "Label" input type="text" name="label" value=(c.label) maxlength="80"; }
                             label.field { "New target" input type="text" name="target" maxlength="500" placeholder="empty: keep it"; small { "The stored one is never shown again." } }
+                            (format_select((!c.delivery.detected).then_some(c.delivery.format.as_str())))
+                            label.field { "Telegram chat id" input type="text" name="chat_id" maxlength="65" value=[c.delivery.chat_id.as_deref()]; }
+                            label.field { "New key" input type="password" name="key" maxlength="1000" autocomplete="off" placeholder="empty: keep it"; }
+                            label { input type="checkbox" name="clear_key" value="1"; " Remove the key" }
+                            label.field { "New headers" textarea name="headers" rows="2" maxlength="5200" placeholder="empty: keep them" {} }
+                            label { input type="checkbox" name="clear_headers" value="1"; " Remove the headers" }
                             button.btn type="submit" { "Save" }
                         }
                     }
@@ -137,17 +187,21 @@ fn forms(v: &ChannelsCard<'_>) -> Markup {
         form.card.wide.form-card method="post" action=(v.action) aria-labelledby="channel-h" {
             div.section-head { h2 #channel-h { (icon("bolt")) "Add a channel" } }
             div.form-grid {
-                label.field { "Webhook URL or ntfy topic" input type="text" name="target" required maxlength="500" placeholder="https://hooks.slack.com/… or my-app-alerts"; small { "Slack, Discord, Mattermost or any JSON webhook; an ntfy topic on ntfy.sh, or an https:// topic URL." } }
+                label.field { "Webhook URL or ntfy topic" input type="text" name="target" required maxlength="500" placeholder="https://hooks.slack.com/… or my-app-alerts"; small { "Slack, Discord, Teams, Google Chat, Mattermost, any JSON webhook; https://api.telegram.org, https://events.pagerduty.com or https://api.opsgenie.com with their key; an ntfy topic on ntfy.sh, or an https:// topic URL on your own server." } }
                 label.field { "Label" input type="text" name="label" maxlength="80" placeholder="what it is for"; small { "Optional." } }
-                label.field { "Kind"
-                    select name="kind" {
-                        option value="" { "Detected from the target" }
-                        option value="webhook" { "Webhook" }
-                        option value="ntfy" { "ntfy" }
-                    }
+                (format_select(None))
+            }
+            details {
+                summary { "Key, chat id and headers" }
+                div.form-grid {
+                    label.field { "Key" input type="password" name="key" maxlength="1000" autocomplete="off";
+                        small { "Telegram: the bot token. PagerDuty: the routing key. Opsgenie: the API key. ntfy: an access token, for a server that needs one. JSON: a signing key (16 characters or more) for the X-OpenLens-Signature header." } }
+                    label.field { "Telegram chat id" input type="text" name="chat_id" maxlength="65" placeholder="-1001234567890 or @channel"; }
+                    label.field { "Headers" textarea name="headers" rows="2" maxlength="5200" placeholder="Authorization: Bearer …" {}
+                        small { "One per line, Name: value; at most 5. For basic auth: Authorization: Basic followed by the base64 of user:password." } }
                 }
             }
-            (crate::project_settings::form_foot("Add the channel", html! { "Stored, then only shown masked. A failure with a 5xx or no answer is tried again twice within 5 minutes." }))
+            (crate::project_settings::form_foot("Add the channel", html! { "The address, key and header values are stored, then never shown again. A person sets them: agents cannot. A failure with a 5xx or no answer is tried again twice within 5 minutes." }))
         }
     }
 }

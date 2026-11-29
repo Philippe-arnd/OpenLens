@@ -30,6 +30,10 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()["cache-control"], "no-store");
+    assert!(
+        r.headers().get("refresh").is_none(),
+        "a refresh would lose the token"
+    );
     let page = body_text(r).await;
     let token: String = page
         .split("Bearer olt_")
@@ -49,7 +53,11 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         ),
         ("write", true, "my agent")
     );
-    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    // While the token waits for its first call, the page refreshes itself
+    // (#799); never while it shows the token.
+    let waiting = get(&h, "/setup/agent", Some(&owner), false).await;
+    assert_eq!(waiting.headers()["refresh"], "5");
+    let again = body_text(waiting).await;
     assert!(
         !again.contains(&token),
         "a reload never shows the token again"
@@ -68,8 +76,18 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(done_of(&h, &owner).await, "1");
-    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    // #799 point 3: the page reads the same `setup.status` as `onboarding`
+    // and turns into the connected screen, without the token form, and
+    // stops refreshing.
+    let onboarding = api_setup(&h, &token).await;
+    assert_eq!(onboarding["steps"][1]["done"], true, "{onboarding}");
+    let connected = get(&h, "/setup/agent", Some(&owner), false).await;
+    assert!(connected.headers().get("refresh").is_none());
+    let again = body_text(connected).await;
     assert!(again.contains("my agent · last call"), "{again}");
+    assert!(again.contains("Your coding agent is connected"), "{again}");
+    assert!(!again.contains("action=\"/setup/agent\""), "{again}");
+    assert!(again.contains("href=\"/setup\""));
 
     // A capture with the project's key ticks step 3 (the batch also
     // identifies a user with a role).
@@ -336,4 +354,63 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
     assert!(!keys(&api_setup(&h, &read).await).contains(&"flags".to_owned()));
     let size = api_setup(&h, &read).await.to_string().len();
     assert!(size < 8_000, "{size} bytes");
+}
+
+/// *Setup progress* (#799): the project's one checklist with who does
+/// each step, the app address form while it is empty, a refresh while
+/// the agent's steps are left; the settings card and `onboarding` lead
+/// there.
+#[tokio::test]
+async fn setup_progress_shows_the_checklist_and_takes_the_app_address() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/setup", Some(&owner), false).await).await;
+    assert!(page.contains("Feature map pushed") && page.contains("Your coding agent"));
+    assert!(
+        page.contains("http-equiv=\"refresh\""),
+        "the agent's steps are left"
+    );
+    assert!(page.contains("action=\"/p/default/setup/app-url\""));
+    let status = post_form(
+        &h,
+        "/p/default/setup/app-url",
+        &owner,
+        "app_url=https%3A%2F%2Fshop.example.com%2Fhome",
+    )
+    .await;
+    assert!(status.is_redirection(), "{status}");
+    assert_eq!(
+        h.state
+            .meta
+            .project_setting("default", "app_url")
+            .unwrap()
+            .as_deref(),
+        Some("https://shop.example.com")
+    );
+    let page = body_text(get(&h, "/p/default/setup?still=1", Some(&owner), false).await).await;
+    assert!(!page.contains("/setup/app-url") && page.contains("https://shop.example.com"));
+    assert!(!page.contains("http-equiv"), "still=1 stops the refresh");
+
+    let settings = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
+    assert!(settings.contains("href=\"/p/default/setup\""));
+    assert!(settings.contains("/p/default/setup#step-source_maps"));
+
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("read", None, "reader", openlens_meta::OWNER)
+        .unwrap();
+    let v = api_setup(&h, &token).await;
+    let watch = v["watch_url"].as_str().unwrap_or_default();
+    assert!(
+        watch.starts_with("http") && watch.ends_with("/p/default/setup"),
+        "{v}"
+    );
+    let steps = v["projects"][0]["steps"].as_array().unwrap();
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["key"] == "map" && s["by"] == "agent" && s["required"] == true),
+        "{v}"
+    );
 }
