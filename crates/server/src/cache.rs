@@ -167,6 +167,10 @@ pub struct Caches {
     pub(crate) env_allow: Bounded<String, openlens_engine::environments::AllowState>,
     /// Projects whose environment upgrade seed is running now.
     pub(crate) env_seeding: Bounded<String, ()>,
+    /// Hosts stored as `unknown` per project over 30 days (#802), for
+    /// the environment selector (a minute; cleared on a rule change or a
+    /// re-labelling).
+    pub(crate) env_unknown: Bounded<String, std::sync::Arc<Vec<String>>>,
     /// The last two probes of each monitored environment (#410), keyed
     /// `project|env`.
     pub(crate) env_checks: Bounded<String, Vec<bool>>,
@@ -221,6 +225,7 @@ impl Default for Caches {
             env_rules: Bounded::new(10_000, MIN),
             env_allow: Bounded::new(10_000, 8 * 24 * 60 * MIN),
             env_seeding: Bounded::new(10_000, 10 * MIN),
+            env_unknown: Bounded::new(10_000, MIN),
             env_checks: Bounded::new(10_000, 10 * MIN),
             replay_rates: Bounded::new(10_000, 25 * 60 * MIN),
             identity_checked: Bounded::new(10_000, 10 * MIN),
@@ -261,6 +266,7 @@ impl Caches {
             ("login_emails", n(self.login_emails.len())),
             ("env_rules", n(self.env_rules.len())),
             ("env_allow", n(self.env_allow.len())),
+            ("env_unknown", n(self.env_unknown.len())),
             ("env_checks", n(self.env_checks.len())),
             ("replay_rates", n(self.replay_rates.len())),
             ("release_builds", n(self.release_builds.len())),

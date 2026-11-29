@@ -154,8 +154,18 @@ pub(crate) fn context_bar_kept(
             (chip_pop("env", "Environment", html! { (icon("globe")) (f.environment) }, &to, html! {
                 label.field { "Environment"
                     select name="env" {
-                        @for e in &envs { option value=(e) selected[*e == f.environment] { (e) } }
+                        @for e in &envs {
+                            option value=(e) selected[*e == f.environment] {
+                                (e)
+                                @if e == "unknown" && b.unclassified_hosts > 0 { " (" (b.unclassified_hosts) " host" @if b.unclassified_hosts > 1 { "s" } " to classify)" }
+                            }
+                        }
                     }
+                }
+                // `unknown` is not an environment to pick like the others
+                // (#802): it leads to the classification of its hosts.
+                @if b.unclassified_hosts > 0 && envs.iter().any(|e| e == "unknown") {
+                    p.small { a href={ "/p/" (project) "/settings/environments#environments" } { "Classify the " (b.unclassified_hosts) " host" @if b.unclassified_hosts > 1 { "s" } " stored as unknown" } }
                 }
             }, &kept_filters(f, Ctx::Env, page), ""))
             (chip_pop("role", "Role", html! { (role) }, &to, html! {

@@ -26,7 +26,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PATCH",
         "/api/projects/{project}",
         "admin",
-        "Rename a project, set its time zone or its environment settings (host rules, aliases, hidden environments, checks per environment).",
+        "Rename a project, set its time zone or its environment settings (host rules, aliases, hidden environments, checks per environment). A new `environment_rule` also re-labels its host's events of the last 30 days (returned as `relabel`) unless `relabel` is false.",
     ),
     (
         "GET",

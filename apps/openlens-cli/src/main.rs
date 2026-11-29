@@ -490,12 +490,18 @@ fn run(cli: Cli) -> Result<bool, String> {
                     &format!("/api/projects/{project}/environments"),
                     None,
                 )?,
-                EnvCmd::Rule { host, env, project } => c.call(
+                EnvCmd::Rule {
+                    host,
+                    env,
+                    no_relabel,
+                    project,
+                } => c.call(
                     "PATCH",
                     &format!("/api/projects/{project}"),
-                    Some(Body::Json(
-                        json!({ "environment_rule": { "host": host, "env": env } }),
-                    )),
+                    Some(Body::Json(json!({
+                        "environment_rule": { "host": host, "env": env },
+                        "relabel": !no_relabel,
+                    }))),
                 )?,
                 EnvCmd::Relabel {
                     host,
