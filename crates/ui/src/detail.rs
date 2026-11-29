@@ -172,11 +172,13 @@ mod tests {
     fn person_page(confirm: Option<&str>) -> String {
         person(
             &P,
-            "ana",
-            None,
-            &[],
-            &[],
-            &[],
+            crate::PersonPage {
+                who: "ana",
+                person: None,
+                roles: &[],
+                replays: &[],
+                events: &[],
+            },
             "UTC",
             true,
             Confirm::parse(confirm),
@@ -293,11 +295,13 @@ mod tests {
     fn a_viewer_gets_no_danger_zone_and_no_dialog() {
         let html = person(
             &P,
-            "ana",
-            None,
-            &[],
-            &[],
-            &[],
+            crate::PersonPage {
+                who: "ana",
+                person: None,
+                roles: &[],
+                replays: &[],
+                events: &[],
+            },
             "UTC",
             false,
             Some(Confirm::Forget),
