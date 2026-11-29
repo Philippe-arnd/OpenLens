@@ -154,8 +154,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "onboarding",
             effect: Effect::ReadOnly,
-            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's one checklist, #799: `steps` in order, each with `by` (`agent` or `human`), `required`, `done`, a `detail` and, for an agent step not done, `how`: the tool and the step of `guide`; `done`/`total` count the required ones), `watch_url` (the page where your user follows the setup: send them there once you start), `agent_active`, `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: propose it and wait for the user's answer, never turn it on alone; the others you may do while wiring. `profile: ops` means its tool is in `openlens-cli mcp --profile ops`.",
-            input_schema: json!({"type":"object","properties":{}}),
+            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's one checklist, #799: `steps` in order, each with `by` (`agent` or `human`), `required`, `done`, a `detail` and, for an agent step not done, `how`: the tool and the step of `guide`; `done`/`total` count the required ones), `watch_url` (the page where your user follows the setup: send them there once you start), `agent_active`, `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: propose it and wait for the user's answer, never turn it on alone; the others you may do while wiring. `profile: ops` means its tool is in `openlens-cli mcp --profile ops`. With `project` (#805): that project's `map_score`, and `activity`, what your user sees on the watch page: the dated timeline of what you did (your writes, worded by the server, the first-time facts and your status lines) and the `now` line (`working`, `waiting` with `for_you`, what waits for your user, `quiet`, `idle` or `done`).",
+            input_schema: json!({"type":"object","properties":with(json!({}))}),
+        },
+        ToolSpec {
+            name: "onboarding_note",
+            effect: Effect::Additive,
+            description: "Tell your user what you are doing, in one line of plain text (at most 200 characters), shown on the project's Setup progress page (`watch_url`) as your words: post one at each step of the wiring (\"adding identify() to src/auth.ts\"). It shows under Now while under 15 minutes old. The last 20 per project are kept, for 7 days. No personal data, no secret.",
+            input_schema: json!({"type":"object","properties":with(json!({"text":{"description":"What you are doing, one line, at most 200 characters","type":"string","maxLength":200}})),"required":["project","text"]}),
         },
         ToolSpec {
             name: "portfolio",
@@ -585,6 +591,20 @@ fn routes(c: &dyn Api, args: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
+/// `onboarding`: `setup.status`; with `project`, its map score and its
+/// `setup.activity` (#805).
+fn onboarding(c: &dyn Api, args: &Value) -> Result<Value, String> {
+    let Some(p) = s(args, "project") else {
+        return get(c, "/api/setup");
+    };
+    let mut out = get(c, &format!("/api/setup?project={}", enc(&p)))?;
+    let activity = get(c, &at(args, "/setup/activity"))?;
+    if let Some(o) = out.as_object_mut() {
+        o.insert("activity".into(), activity);
+    }
+    Ok(out)
+}
+
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
 pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
@@ -597,7 +617,11 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "runtime" => get(c, &query(args, "/runtime", &["env"])),
         "capacity" => get(c, "/api/capacity"),
         "portfolio" => get(c, "/api/portfolio"),
-        "onboarding" => get(c, "/api/setup"),
+        "onboarding" => onboarding(c, args),
+        "onboarding_note" => required(args, "text").and_then(|text| {
+            let body = json!({ "text": text });
+            send(c, "POST", &at(args, "/setup/note"), Some(body))
+        }),
         "delete_goal" => required(args, "goal").and_then(|g| {
             let path = at(args, &format!("/goals/{}", enc(&g)));
             send(c, "DELETE", &path, None)

@@ -6,10 +6,11 @@
 //! environment. Every step not done says what it does, who does it and
 //! the exact action: for the agent's, the prompt to give it. No
 //! JavaScript: while the agent works, the page refreshes itself every 5 s
-//! (`<meta http-equiv="refresh">`) and stops once the agent's steps are
-//! done.
+//! (`<meta http-equiv="refresh">`) and stops once the app is wired or the
+//! agent stopped. Under the checklist, the *Now* line and what the agent
+//! did (#805, `setup_activity`).
 
-use openlens_engine::commands::setup::{By, ProjectSetup, ProjectStep};
+use openlens_engine::commands::setup::{Activity, By, ProjectSetup, ProjectStep};
 
 use crate::project_settings::progress_bar;
 use crate::*;
@@ -30,6 +31,8 @@ pub struct SetupProgress<'a> {
     pub notice: Option<&'a str>,
     /// Refresh the page every 5 s.
     pub refresh: bool,
+    /// What the agent did and where the setup stands now (#805).
+    pub activity: Option<&'a Activity>,
 }
 
 /// Who does a step, for a person.
@@ -291,6 +294,10 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                     @for (i, st) in req.iter().enumerate() { (step(s, i + 1, st, v, current == Some(i))) }
                 }
             }
+            @if let Some(a) = v.activity {
+                (crate::setup_activity::now_card(p.id, a))
+                (crate::setup_activity::timeline_card(a))
+            }
             @if !v.hosts.is_empty() { (hosts_card(p.id, v)) }
             section.card.wide.setup aria-labelledby="optional-h" {
                 div.section-head { h2 #optional-h { "Optional" } }
@@ -351,6 +358,7 @@ mod tests {
             hosts: &hosts,
             refresh: true,
             notice: None,
+            activity: None,
         };
         let p = ProjectInfo {
             id: "shop",

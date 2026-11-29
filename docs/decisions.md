@@ -1225,3 +1225,13 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** a team running several apps on one instance wants one link that says whether "our services" work, without giving out one link per project or paying for a hosted page that aggregates them. Reusing each project's own page keeps one definition of what is public.
 
 **Consequences:** a dedicated host name stays a reverse-proxy rule (docs/deploy), not a setting. The instance has no icon of its own, so the page shows none.
+
+## D-131 (2026-11-29, agent for #805) The coding agent's status lines on *Setup progress*: the last 20 per project, 7 days
+
+**Decision:** the coding agent may post one line saying what it is doing (`setup.note`, `write` access; MCP `onboarding_note`; `POST /api/projects/{id}/setup/note`). A line is plain text, made one line (control characters become spaces), 1 to 200 characters; longer is refused, never cut. It is stored in a new table `setup_notes` (project, time, text): only the **last 20 per project** are kept, and none older than **7 days** (trimmed at each write; read back only within 7 days). Deleting the project deletes them. They are shown on *Setup progress* as the agent's words, quoted and escaped (untrusted text, SEC-E), never as markup, and are not written to the audit log.
+
+**The timeline is derived, not stored:** `setup.activity` (`read`) builds *What your agent did* from the project's audit entries of the last 30 days whose actor is an API token, each worded by the server from the action's name (the entry's detail is never shown; the feature map's version number is the one value read from it), the first-time facts (first event and its host, first person identified with no name or id, first release, first source map) and the status lines. *Now* reads: working (a line or a write in the last 15 minutes, with the last line), waiting for you (the person's required steps, approvals asked of them), quiet, stopped (no line, write or token call for 30 minutes while agent steps are left) or done. The page refreshes every 5 s while the agent works or its steps are left and it has not stopped, never once the app is wired.
+
+**Why:** while the agent works for 5 to 10 minutes, a checklist only ticks; the person needs to see what happened and whether the agent is stuck. A status line is a progress signal, not a log: a short, fixed retention keeps it from becoming a store of what the agent wrote (D-015).
+
+**Consequences:** no setting (rule 17): the limits are fixed. Agents are told not to put personal data or secrets in a line (`docs/agents/wire.md`, the tool's description).

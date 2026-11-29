@@ -13,13 +13,16 @@
 //!
 //! Each project's checklist (#799, [`checklist`]) is the single source of
 //! its steps, with who does each: the card, `verify`, `onboarding` and the
-//! *Setup progress* page read it.
+//! *Setup progress* page read it. What the agent did on a project, and
+//! its status lines, are [`activity`]'s (#805).
 
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 
+pub mod activity;
 mod checklist;
+pub use activity::{Activity, GetActivity, Note, project_activity};
 pub use checklist::{By, ProjectSetup, ProjectStep, with_map_score};
 
 /// The settings where the server keeps the admin token's last client and

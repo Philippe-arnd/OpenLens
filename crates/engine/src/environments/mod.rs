@@ -40,6 +40,7 @@ pub use allow::{
     PREVIEW_HOURS, allow_report, allow_status, allows, check_allowed, preview_allowed_hosts,
     set_allowed_hosts,
 };
+pub(crate) use list::HOST_SQL;
 pub use list::{Environments, HostRow, environments, seed_rules};
 pub use offer::{APP_HOST_ENVIRONMENT, Offered, app_host_rule, offered, unknown_hosts};
 pub use relabel::{

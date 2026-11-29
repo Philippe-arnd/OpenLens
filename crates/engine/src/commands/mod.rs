@@ -220,6 +220,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<accounts::List>(),
     // Get started, the instance's first setup (#777).
     spec::<setup::Get>(),
+    // What the agent did on a project, and its status lines (#805).
+    spec::<setup::GetActivity>(),
+    spec::<setup::Note>(),
     // API tokens belong to a team member (#807, D-127).
     spec::<tokens::List>(),
     spec::<tokens::Create>(),

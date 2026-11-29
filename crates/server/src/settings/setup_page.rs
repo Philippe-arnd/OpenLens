@@ -2,15 +2,17 @@
 //! progress*, fed by `setup.status`'s checklist: what the coding agent
 //! did and does, what waits for the person, the app address when it is
 //! empty and the hosts seen without a rule (each posts the *Environments*
-//! rule form, with the re-labelling). It refreshes itself every 5 s while
-//! a required step of the agent's is not done.
+//! rule form, with the re-labelling), the *Now* line and what the agent
+//! did (`setup.activity`, #805). It refreshes itself every 5 s while the
+//! agent is at work (a note or a write in the last 15 minutes) or its
+//! steps are left and it has not stopped; never once the app is wired.
 
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use openlens_engine::commands::setup::{project_setup, with_map_score};
+use openlens_engine::commands::setup::{project_activity, project_setup, with_map_score};
 
 use super::{classify_app_host, load, oops};
 use crate::AppState;
@@ -48,6 +50,8 @@ pub(crate) async fn page(
         );
     };
     with_map_score(&state, &mut s).await;
+    // `setup.activity` on the checklist already read (#805).
+    let activity = project_activity(&state, &s, chrono::Utc::now()).await;
     let instance = crate::setup::status(&state).await;
     let agent = instance
         .as_ref()
@@ -92,11 +96,12 @@ pub(crate) async fn page(
     };
     let view = openlens_ui::SetupProgress {
         agent: agent.as_deref(),
-        agent_active: instance.as_ref().is_some_and(|i| i.agent_active),
+        agent_active: activity.active || instance.as_ref().is_some_and(|i| i.agent_active),
         admin: viewer.admin,
         hosts: &hosts,
         notice,
-        refresh: s.waiting_on_agent() && q.still.is_none(),
+        refresh: activity.refresh && q.still.is_none(),
+        activity: Some(&activity),
     };
     html_page(
         StatusCode::OK,
