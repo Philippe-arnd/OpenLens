@@ -1,6 +1,6 @@
 {
   "name": "@openlens-obs/web",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "OpenLens browser SDK: one dependency for product analytics by role, feature and release.",
   "keywords": [
     "analytics",
