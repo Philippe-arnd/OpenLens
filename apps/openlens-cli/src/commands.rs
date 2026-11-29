@@ -305,7 +305,8 @@ pub(super) enum Command {
     },
     /// The public status page (#561): show or change its settings (on or
     /// off, the address, the components and their public names), or read
-    /// the page as anyone sees it.
+    /// the page as anyone sees it; `instance-show`, `instance-set` and
+    /// `instance-public` do the same for the instance status page (#803).
     StatusPage {
         #[command(subcommand)]
         action: crate::status_page::StatusPageCmd,

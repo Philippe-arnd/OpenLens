@@ -1,0 +1,494 @@
+//! The instance status page (#803, D-129): one public page for the whole
+//! instance at `/status`, with the projects an instance admin selects,
+//! each as a section built from that project's own public status page
+//! (#561, D-079). Nothing is configured twice: a section's components and
+//! their public names are the project's own page's.
+//!
+//! Three commands:
+//! - `instance_status_page.get` ([`Access::Admin`]): the settings, and the
+//!   projects that may be listed (those whose own page is on);
+//! - `instance_status_page.set` ([`Access::Admin`], audited by the front
+//!   end): on or off, the page's title, and the projects shown, in order,
+//!   with their public names;
+//! - `instance_status_page.public` ([`Access::Public`]): what the page
+//!   shows. Off, or with no project left to show, it is
+//!   [`Error::NotFound`].
+//!
+//! A project can be selected only while its own page is on; turning that
+//! page off later takes the project off the instance page (it stays
+//! selected, so turning it back on brings it back). The page never shows
+//! a project id: sections, announcements, maintenance and incidents carry
+//! the section's public name only.
+
+use chrono::{DateTime, Utc};
+use openlens_meta::{Meta, MetaError};
+use serde::{Deserialize, Serialize};
+
+use super::status_page::{
+    self, MAX_ANNOUNCEMENTS, MAX_NAME, PublicAnnouncement, PublicComponent, PublicIncident,
+    PublicMaintenance, check_name, rank,
+};
+use super::{Access, Caller, Command, Error, Host};
+
+/// Projects the page shows at most, so one request stays one bounded
+/// computation.
+pub const MAX_PROJECTS: usize = 20;
+/// The instance setting that holds the page's settings (JSON).
+pub const SETTING: &str = "instance_status_page";
+/// The page's title when none is given.
+pub const DEFAULT_TITLE: &str = "Status";
+/// The page's address.
+pub const PATH: &str = "/status";
+/// Projects whose own page is on, listed at most as candidates.
+const MAX_CANDIDATES: usize = 1_000;
+
+fn storage(e: MetaError) -> Error {
+    match e {
+        MetaError::Invalid(m) => Error::Invalid(m.to_owned()),
+        e => Error::Storage(e.to_string()),
+    }
+}
+
+/// One selected project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// Project id (never shown on the public page).
+    pub project: String,
+    /// Its public name; empty: the project's name.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// The instance status page's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Served to anyone at `/status`.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The page's title ("Acme services").
+    #[serde(default = "default_title")]
+    pub title: String,
+    /// The projects shown, in order.
+    #[serde(default)]
+    pub projects: Vec<Entry>,
+}
+
+fn default_title() -> String {
+    DEFAULT_TITLE.to_owned()
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            title: default_title(),
+            projects: Vec::new(),
+        }
+    }
+}
+
+/// The stored settings, or the defaults (off, no project). What no longer
+/// passes the checks is left out.
+#[must_use]
+pub fn load(meta: &Meta) -> Settings {
+    let mut s: Settings = meta
+        .setting(SETTING)
+        .ok()
+        .flatten()
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default();
+    if check_name(&s.title).is_err() {
+        s.title = default_title();
+    }
+    let mut seen: Vec<Entry> = Vec::new();
+    for e in s.projects {
+        let named = e.name.is_empty() || check_name(&e.name).is_ok_and(|n| n == e.name);
+        if named && !seen.iter().any(|x| x.project == e.project) {
+            seen.push(e);
+        }
+    }
+    seen.truncate(MAX_PROJECTS);
+    s.projects = seen;
+    s
+}
+
+/// A project whose own page is on, so it may be listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Candidate {
+    /// Project id.
+    pub project: String,
+    /// The project's name.
+    pub name: String,
+    /// Its own page's slug.
+    pub slug: String,
+}
+
+/// What `instance_status_page.get` and `.set` return.
+#[derive(Debug, Clone, Serialize)]
+pub struct View {
+    /// The settings.
+    #[serde(flatten)]
+    pub settings: Settings,
+    /// `/status` (prefix it with the server's public address).
+    pub path: &'static str,
+    /// The projects that may be listed: those whose own page is on.
+    pub candidates: Vec<Candidate>,
+    /// Selected projects not shown now, because their own page is off.
+    pub hidden: Vec<String>,
+}
+
+/// The projects whose own page is on: one indexed lookup per project of
+/// the instance, at most [`MAX_CANDIDATES`] listed.
+fn candidates(meta: &Meta) -> Result<Vec<Candidate>, Error> {
+    let mut out = Vec::new();
+    for p in meta.projects().map_err(storage)? {
+        if out.len() >= MAX_CANDIDATES {
+            break;
+        }
+        if let Some(row) = meta
+            .status_page(&p.id)
+            .map_err(storage)?
+            .filter(|r| r.enabled)
+        {
+            out.push(Candidate {
+                project: p.id,
+                name: p.name,
+                slug: row.slug,
+            });
+        }
+    }
+    Ok(out)
+}
+
+fn view(meta: &Meta) -> Result<View, Error> {
+    let settings = load(meta);
+    let candidates = candidates(meta)?;
+    let hidden = settings
+        .projects
+        .iter()
+        .filter(|e| !candidates.iter().any(|c| c.project == e.project))
+        .map(|e| e.project.clone())
+        .collect();
+    Ok(View {
+        settings,
+        path: PATH,
+        candidates,
+        hidden,
+    })
+}
+
+/// The input of `instance_status_page.get`: none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GetInput {}
+
+/// `instance_status_page.get`: the instance status page's settings.
+pub struct Get;
+
+impl Command for Get {
+    const NAME: &'static str = "instance_status_page.get";
+    const ACCESS: Access = Access::Admin;
+    type Input = GetInput;
+    type Output = View;
+
+    async fn run<H: Host>(host: &H, _: &Caller, _: GetInput) -> Result<View, Error> {
+        view(host.meta())
+    }
+}
+
+/// The input of `instance_status_page.set`: only the fields given change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SetInput {
+    /// Serve the page.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// The page's title; empty: [`DEFAULT_TITLE`].
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The projects shown, in order, with their public names. Given, the
+    /// list replaces the current one.
+    #[serde(default)]
+    pub projects: Option<Vec<Entry>>,
+}
+
+/// A project id as an error message may print it.
+fn shown_id(id: &str) -> String {
+    format!("{:?}", id.chars().take(64).collect::<String>())
+}
+
+/// The settings once `i` is applied to `current`, checked. `on` is the
+/// projects whose own page is on; a project already selected may stay
+/// while its page is off (it is not shown then).
+///
+/// # Errors
+/// What is wrong, for the person.
+pub fn changed(current: &Settings, i: &SetInput, on: &[String]) -> Result<Settings, Error> {
+    let mut s = current.clone();
+    if let Some(on) = i.enabled {
+        s.enabled = on;
+    }
+    if let Some(t) = &i.title {
+        s.title = if t.trim().is_empty() {
+            default_title()
+        } else {
+            check_name(t).map_err(|_| {
+                Error::Invalid(format!(
+                    "the page's title is one line of 1 to {MAX_NAME} characters"
+                ))
+            })?
+        };
+    }
+    if let Some(list) = &i.projects {
+        if list.len() > MAX_PROJECTS {
+            return Err(Error::Invalid(format!(
+                "{MAX_PROJECTS} projects at most on the instance status page"
+            )));
+        }
+        let mut out: Vec<Entry> = Vec::with_capacity(list.len());
+        for e in list {
+            let id = e.project.trim();
+            if out.iter().any(|x| x.project == id) {
+                return Err(Error::Invalid(format!("{} is listed twice", shown_id(id))));
+            }
+            let kept = current.projects.iter().any(|x| x.project == id);
+            if !kept && !on.iter().any(|p| p == id) {
+                return Err(Error::Invalid(format!(
+                    "project {} has no status page that is on: turn its own page on first (its Settings → Sharing)",
+                    shown_id(id)
+                )));
+            }
+            let name = if e.name.trim().is_empty() {
+                String::new()
+            } else {
+                check_name(&e.name)?
+            };
+            out.push(Entry {
+                project: id.to_owned(),
+                name,
+            });
+        }
+        s.projects = out;
+    }
+    Ok(s)
+}
+
+/// `instance_status_page.set`: turn the page on or off, set its title and
+/// the projects it shows (at most [`MAX_PROJECTS`], each with its own
+/// page on), in order, with their public names. The front end audits it.
+pub struct Set;
+
+impl Command for Set {
+    const NAME: &'static str = "instance_status_page.set";
+    const ACCESS: Access = Access::Admin;
+    type Input = SetInput;
+    type Output = View;
+
+    async fn run<H: Host>(host: &H, _: &Caller, i: SetInput) -> Result<View, Error> {
+        let meta = host.meta();
+        let on: Vec<String> = candidates(meta)?.into_iter().map(|c| c.project).collect();
+        let s = changed(&load(meta), &i, &on)?;
+        let json = serde_json::to_string(&s).map_err(|e| Error::Storage(e.to_string()))?;
+        meta.set_setting(SETTING, &json).map_err(storage)?;
+        view(host.meta())
+    }
+}
+
+/// One project's section of the page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Section {
+    /// Its public name.
+    pub name: String,
+    /// `operational`, `degraded`, `down`, `maintenance` or `unknown`.
+    pub state: &'static str,
+    /// Since when (Unix seconds), when known.
+    pub since: Option<i64>,
+    /// Its components, as on its own page.
+    pub components: Vec<PublicComponent>,
+    /// Its pinned notice, if one is active.
+    pub notice: Option<PublicAnnouncement>,
+}
+
+/// An item of a project's page, labelled with its section's public name.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Labelled<T> {
+    /// The section's public name.
+    pub project: String,
+    /// The item, as on the project's own page.
+    #[serde(flatten)]
+    pub item: T,
+}
+
+/// What the instance status page shows, and nothing else.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InstancePublic {
+    /// The page's title.
+    pub name: String,
+    /// The worst state of the sections.
+    pub state: &'static str,
+    /// Since when (Unix seconds), when known.
+    pub since: Option<i64>,
+    /// When this was computed (Unix seconds).
+    pub generated_at: i64,
+    /// One per project shown, in the admin's order.
+    pub sections: Vec<Section>,
+    /// The sections' announcements, newest first.
+    pub announcements: Vec<Labelled<PublicAnnouncement>>,
+    /// Maintenance running now or planned, soonest first.
+    pub maintenance: Vec<Labelled<PublicMaintenance>>,
+    /// Detected incidents that no announcement follows, newest first.
+    pub incidents: Vec<Labelled<PublicIncident>>,
+}
+
+/// The overall state: the worst section's. Since when: the earliest start
+/// among the sections in that state, or, when all work, the end of the
+/// last incident.
+#[must_use]
+pub fn overall(sections: &[Section]) -> (&'static str, Option<i64>) {
+    let Some(worst) = sections.iter().map(|s| s.state).max_by_key(|s| rank(s)) else {
+        return ("unknown", None);
+    };
+    let at = sections
+        .iter()
+        .filter(|s| s.state == worst)
+        .filter_map(|s| s.since);
+    let since = if worst == "operational" {
+        at.max()
+    } else {
+        at.min()
+    };
+    (worst, since)
+}
+
+/// One shown project: its section's public name, id and name.
+#[derive(Debug, Clone)]
+pub struct Shown {
+    /// The section's public name.
+    pub label: String,
+    /// Project id.
+    pub project: String,
+    /// The project's name.
+    pub name: String,
+    /// Its own page's components.
+    pub components: Vec<status_page::Component>,
+}
+
+fn tagged<T>(label: &str, items: Vec<T>) -> Vec<Labelled<T>> {
+    items
+        .into_iter()
+        .map(|item| Labelled {
+            project: label.to_owned(),
+            item,
+        })
+        .collect()
+}
+
+/// What the page shows for `shown`, titled `title`, as of `now`: each
+/// project's [`status_page::public`] result, merged.
+///
+/// # Errors
+/// When the store cannot be read.
+pub fn public(
+    meta: &Meta,
+    title: &str,
+    shown: &[Shown],
+    now: DateTime<Utc>,
+) -> Result<InstancePublic, Error> {
+    let mut sections = Vec::with_capacity(shown.len());
+    let mut announcements = Vec::new();
+    let mut maintenance = Vec::new();
+    let mut incidents = Vec::new();
+    for s in shown.iter().take(MAX_PROJECTS) {
+        let p = status_page::public(meta, &s.project, &s.name, &s.components, now)?;
+        announcements.extend(tagged(&s.label, p.announcements));
+        maintenance.extend(tagged(&s.label, p.maintenance));
+        incidents.extend(tagged(&s.label, p.incidents));
+        sections.push(Section {
+            name: s.label.clone(),
+            state: p.state,
+            since: p.since,
+            components: p.components,
+            notice: p.notice,
+        });
+    }
+    announcements.sort_by(|a, b| (b.item.starts_at, b.item.id).cmp(&(a.item.starts_at, a.item.id)));
+    announcements.truncate(MAX_ANNOUNCEMENTS);
+    maintenance.sort_by_key(|m| (m.item.starts_at, m.item.ends_at));
+    incidents.sort_by(|a, b| b.item.started_at.cmp(&a.item.started_at));
+    let (state, since) = overall(&sections);
+    Ok(InstancePublic {
+        name: title.to_owned(),
+        state,
+        since,
+        generated_at: now.timestamp(),
+        sections,
+        announcements,
+        maintenance,
+        incidents,
+    })
+}
+
+/// A section's public name: the one chosen, else the project's name cut
+/// to [`MAX_NAME`] characters on one line.
+fn section_name(e: &Entry, project_name: &str) -> String {
+    if !e.name.is_empty() {
+        return e.name.clone();
+    }
+    let n: String = project_name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME)
+        .collect();
+    let n = n.trim();
+    if n.is_empty() {
+        status_page::DEFAULT_NAME.to_owned()
+    } else {
+        n.to_owned()
+    }
+}
+
+/// The input of `instance_status_page.public`: none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PublicInput {}
+
+/// `instance_status_page.public`: what `/status` shows. Anyone may run
+/// it; off, or with no selected project whose own page is on, it is
+/// [`Error::NotFound`].
+pub struct GetPublic;
+
+impl Command for GetPublic {
+    const NAME: &'static str = "instance_status_page.public";
+    const ACCESS: Access = Access::Public;
+    type Input = PublicInput;
+    type Output = InstancePublic;
+
+    async fn run<H: Host>(host: &H, _: &Caller, _: PublicInput) -> Result<InstancePublic, Error> {
+        let meta = host.meta();
+        let s = load(meta);
+        if !s.enabled {
+            return Err(Error::NotFound);
+        }
+        let mut shown = Vec::with_capacity(s.projects.len());
+        for e in &s.projects {
+            let Some(row) = meta
+                .status_page(&e.project)
+                .map_err(storage)?
+                .filter(|r| r.enabled)
+            else {
+                continue;
+            };
+            let Some(p) = host.project(&e.project).await else {
+                continue;
+            };
+            let own = status_page::settings_of(&row, &status_page::monitored(meta, &p.id));
+            shown.push(Shown {
+                label: section_name(e, &p.name),
+                project: p.id,
+                name: p.name,
+                components: own.components,
+            });
+        }
+        if shown.is_empty() {
+            return Err(Error::NotFound);
+        }
+        public(meta, &s.title, &shown, Utc::now())
+    }
+}

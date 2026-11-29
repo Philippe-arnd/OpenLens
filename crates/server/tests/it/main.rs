@@ -26,6 +26,7 @@ mod features;
 mod goto;
 mod hooks;
 mod ingest;
+mod instance_status_page;
 mod manage;
 mod mcp_http;
 mod otlp;

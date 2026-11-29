@@ -145,6 +145,13 @@ pub struct Caches {
     /// a page's settings change).
     pub(crate) status_pages:
         Bounded<String, std::sync::Arc<openlens_engine::commands::status_page::Public>>,
+    /// The instance status page as computed (#803): one entry, 30
+    /// seconds, cleared when its settings or any project's page settings
+    /// change.
+    pub(crate) instance_status: Bounded<
+        (),
+        std::sync::Arc<openlens_engine::commands::instance_status_page::InstancePublic>,
+    >,
     /// When "disk almost full" was last logged.
     pub(crate) disk_logged: Mutex<Option<Instant>>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
@@ -211,6 +218,7 @@ impl Default for Caches {
             status_buckets: Mutex::default(),
             check_in_buckets: Mutex::default(),
             status_pages: Bounded::new(crate::status_page::CACHED, crate::status_page::TTL),
+            instance_status: Bounded::new(1, crate::status_page::TTL),
             disk_logged: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
             icons_in_flight: Bounded::new(10_000, 5 * MIN),
@@ -253,6 +261,7 @@ impl Caches {
             ("status_buckets", n(buckets(&self.status_buckets))),
             ("check_in_buckets", n(buckets(&self.check_in_buckets))),
             ("status_pages", n(self.status_pages.len())),
+            ("instance_status", n(self.instance_status.len())),
             ("cookieless", n(self.cookieless.len())),
             ("icons_in_flight", n(self.icons_in_flight.len())),
             ("oidc", n(self.oidc.len())),

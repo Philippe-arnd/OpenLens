@@ -33,6 +33,7 @@ pub mod flags;
 pub mod goals;
 pub mod goto;
 pub mod in_flight;
+pub mod instance_status_page;
 pub mod jobs;
 pub mod maintenance;
 pub mod portfolio;
@@ -191,6 +192,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<status_page::Get>(),
     spec::<status_page::Set>(),
     spec::<status_page::GetPublic>(),
+    // The instance status page (#803).
+    spec::<instance_status_page::Get>(),
+    spec::<instance_status_page::Set>(),
+    spec::<instance_status_page::GetPublic>(),
     // Job check-ins (#609).
     spec::<jobs::CheckIn>(),
     spec::<jobs::List>(),

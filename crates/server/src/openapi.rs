@@ -475,6 +475,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/status-page",
+        "admin",
+        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name}]` in the page's order; an empty `name` is the project's name), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name` and `slug`) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg` and `/status/feed.atom`), public, without a token.",
+    ),
+    (
+        "PUT",
+        "/api/status-page",
+        "admin",
+        "Change the instance status page: only the fields given change. `enabled`, `title` (one line, 60 characters at most; empty: Status), `projects` (`[{project, name}]`, at most 20, each with its own status page on; the list replaces the current one).",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/alerts",
         "read",
         "Alert settings (a webhook URL or ntfy topic that is set reads `(set)`).",
