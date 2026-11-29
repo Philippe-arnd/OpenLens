@@ -883,6 +883,8 @@ Supersedes the trace-header and naming parts of D-082 (nothing of it was release
 
 **Consequences:** no new setting. A larger memory limit no longer speeds the board up; a query that needs more than the pool spills to disk or answers *narrow the dates* (D-071, D-074). The sizing docs say 1 GiB up to 4 M events. Above that size, the answer is fewer low-value events (budgets, dedup), not more memory. The `scale` job runs 4 M under 1 GiB every night, and a missed target in the nightly fails it; the board-compute target is above what is measured today, and the work that brings it under is tracked in the issues the table links.
 
+*Amended by D-133 (2026-11-29):* under a limit the pool is 45 % of it, not the limit minus 256 MiB; the 256 MiB floor and the 768 MiB ceiling stay.
+
 ## D-107 (2026-11-28, agent for #702 and #703) A daily event budget: distribution-only events from a sample of sessions, errors and identify sent once
 
 **Decision:** OpenLens stays light by storing fewer low-value events, with fixed rules and no setting (D-014). Measured on a production instance (2026-11-22 to 28): per active user-day about 8 clicks, 6 vitals, 4 scrolls and 2.5 page views, and `$identify` about 10 times though nothing changed.
@@ -1263,3 +1265,18 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** a person setting or typing a long password wants to check what they typed. CSS cannot change an input's `type`, and the CSS-only tricks (`-webkit-text-security` with `:has`) break password managers and screen readers. The owner accepted this exception on 2026-11-29 (#799 point 1, #827).
 
 **Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 in its own PR. Any other script, or this one on another page, needs a new decision.
+
+## D-133 (2026-11-29, agent for #748) The query pool is 45 % of the memory limit, 768 MiB with none
+
+**Decision:** amends D-097, where the pool size is decided (and D-033 before it). At start the server reads its memory limit as before: the cgroup v2 `memory.max` of its own cgroup and its ancestors, else cgroup v1 `memory.limit_in_bytes`, capped by physical memory; `max`, a number above physical memory (v1's "no limit"), an unreadable file or garbage mean no cgroup limit, and nothing panics. The query pool is then **45 % of that limit, from 256 MiB to 768 MiB**, instead of the limit minus 256 MiB. When no limit can be read at all, the pool is 768 MiB. One INFO line at start, `query limits from the host`, gives the pool (`query_memory_mib`), the limit seen (`memory_limit_mib`) and the query threads. `OPENLENS_*` gains nothing: there was no variable for the pool and there is none now.
+
+| Memory limit | Pool before | Pool now |
+| --- | --- | --- |
+| 512 MiB | 256 MiB | 256 MiB (floor) |
+| 1 GiB | 768 MiB | 460 MiB |
+| 1.5 GiB | 768 MiB | 691 MiB |
+| 2 GiB and more, or none | 768 MiB | 768 MiB |
+
+**Why:** scale run 46292354727 (#748): 4 M events under a 1 GiB cap were killed during the first board computation, with the pool at 768 MiB, so the rest of the process (caches, Parquet buffers and decoding outside the pool, HTTP, the allocator) had only 256 MiB. Under a 2 GiB cap, the same pool of 768 MiB gave a peak of 1.2–1.4 GB: about 450–600 MB beyond the pool. Giving the pool less than half of the limit leaves 564 MiB of a 1 GiB cap to the rest, which is what was measured; above 2 GiB the D-097 ceiling applies and the measured 1.2–1.4 GB is the process with no limit, between the 1 and 2 GiB the owner asked for. No setting (D-014): if the share is wrong, the share is changed.
+
+**Consequences:** under 1 GiB a query spills to disk or answers *narrow the dates* (D-071, D-074) sooner than before, so the board may compute more slowly at 4 M events; a larger limit (1.5–2 GiB) gives back the 768 MiB pool. Whether 4 M events now pass under 1 GiB is measured by the nightly `scale` job, and the D-097 targets stay. Concurrent board queries and caches are not resized: they are not tied to the pool.
