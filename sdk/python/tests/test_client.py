@@ -50,6 +50,7 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(ol.is_enabled("pro-only", "u1", plan="pro", properties={"Seats": 12, "trial": True}))
         self.assertFalse(ol.is_enabled("pro-only", "u1", plan="free", properties={"seats": 12, "trial": True}))
         srv.shutdown()
+        srv.server_close()
 
     def test_never_raises_when_down(self):
         errors = []
@@ -96,6 +97,7 @@ class CheckInTest(unittest.TestCase):
         self.assertGreaterEqual(len(errors), 1)
         ol.shutdown()
         srv.shutdown()
+        srv.server_close()
 
 
 class ReleaseTest(unittest.TestCase):
@@ -136,6 +138,7 @@ class ExceptionTest(unittest.TestCase):
             ol.capture_exception(ValueError("same"))
         ol.shutdown()
         srv.shutdown()
+        srv.server_close()
         errs = [e for _, b in GOT for e in b["batch"] if e["event"] == "$error"]
         first = errs[0]
         p = first["properties"]
@@ -174,6 +177,7 @@ class UncaughtTest(unittest.TestCase):
         src = os.path.join(os.path.dirname(__file__), "..")
         r = subprocess.run([sys.executable, "-c", code], cwd=src, capture_output=True, timeout=30)
         srv.shutdown()
+        srv.server_close()
         self.assertNotEqual(r.returncode, 0, "the process still fails")
         self.assertIn(b"LookupError: crash", r.stderr, "Python's own report is kept")
         errs = [e for _, b in GOT for e in b["batch"] if e["event"] == "$error"]
