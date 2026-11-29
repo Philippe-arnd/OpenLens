@@ -5,7 +5,7 @@
 use openlens_mcp::{Effect, ToolSpec};
 use serde_json::{Value, json};
 
-use crate::{Body, Client};
+use crate::{Api, Body};
 
 fn path(args: &Value, tail: &str) -> String {
     let p = args
@@ -25,7 +25,7 @@ fn path(args: &Value, tail: &str) -> String {
     format!("/api/projects/{p}/maintenance{tail}")
 }
 
-fn call_api(c: &Client, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn call_api(c: &dyn Api, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let (st, v) = c.call(method, path, body.map(Body::Json))?;
     if (200..300).contains(&st) {
         Ok(v)
@@ -62,7 +62,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-fn maintenance_set(c: &Client, args: &Value) -> Result<Value, String> {
+fn maintenance_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let action = args.get("action").and_then(Value::as_str).unwrap_or("");
     let id = || {
         args.get("id")
@@ -97,7 +97,7 @@ fn maintenance_set(c: &Client, args: &Value) -> Result<Value, String> {
 }
 
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
-pub(crate) fn call(c: &Client, name: &str, args: &Value) -> Option<Result<Value, String>> {
+pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "maintenance" => call_api(c, "GET", &path(args, ""), None),
         "maintenance_set" => maintenance_set(c, args),

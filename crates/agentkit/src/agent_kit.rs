@@ -39,7 +39,7 @@ fn first_int(rows: &[Value], col: &str) -> i64 {
 /// `init`'s output: the deploy hook URL (made now, shown once), the release
 /// step, the rules and the check. A hook that cannot be made says how to
 /// make it later instead.
-pub(crate) fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
+pub fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
     let id = created["id"].as_str().unwrap_or_default();
     let url = if valid_key(id) {
         c.call("POST", &format!("/api/projects/{id}/deploy-hook"), None)

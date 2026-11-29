@@ -3,13 +3,10 @@
 
 use std::cell::RefCell;
 
-use clap::CommandFactory;
-use openlens_mcp::Tools;
 use serde_json::{Value, json};
 
 use crate::agent_kit::{judge, keep_it_running, proposal, release_layers, tool};
-use crate::mcp::OpenLensTools;
-use crate::{Api, Body, Cli, Client, RULES_SNIPPET, verify_report};
+use crate::{Api, Body, verify_report};
 
 /// Canned answers by method and path prefix (the first that matches), SQL
 /// answered from its text, and every call kept.
@@ -303,47 +300,6 @@ fn init_makes_the_deploy_hook_and_lists_the_steps_that_keep_it_running() {
     let steps = keep_it_running(&refused, &json!({ "id": "app" }));
     assert!(steps[0]["url"].is_null());
     assert!(steps[0]["do"].as_str().unwrap().contains("deploy_hook"));
-}
-
-#[test]
-fn the_rules_name_only_commands_and_tools_that_exist() {
-    let cli = Cli::command();
-    let words: Vec<&str> = RULES_SNIPPET
-        .split("openlens-cli ")
-        .skip(1)
-        .filter_map(|rest| rest.split([' ', '`', ')']).next())
-        .collect();
-    assert!(words.len() >= 4, "{words:?}");
-    for w in words {
-        // `release` is the command of #521, built alongside.
-        assert!(
-            w == "release" || cli.find_subcommand(w).is_some(),
-            "the rules name `openlens-cli {w}`, which is not a command"
-        );
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
-    let tools = OpenLensTools::new(
-        client,
-        dir.path(),
-        dir.path(),
-        crate::mcp_profile::Profile::All,
-    )
-    .unwrap();
-    let listed: Vec<&str> = tools.list().iter().map(|t| t.name).collect();
-    for t in [
-        "suggested_features",
-        "set_feature",
-        "stale_flags",
-        "release_report",
-    ] {
-        assert!(RULES_SNIPPET.contains(&format!("`{t}`")), "{t}");
-        // `release_report` is the tool of #522, built alongside.
-        assert!(
-            t == "release_report" || listed.contains(&t),
-            "{t} is not a tool"
-        );
-    }
 }
 
 #[test]

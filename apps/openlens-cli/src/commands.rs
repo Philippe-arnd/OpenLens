@@ -540,8 +540,8 @@ pub(super) enum Command {
         /// Which tools to serve (D-115): `product` (the default: wiring,
         /// map, KPIs, releases), `ops` (uptime, status page,
         /// announcements, maintenance, jobs) or `all`.
-        #[arg(long, value_enum, default_value_t = crate::mcp_profile::Profile::Product)]
-        profile: crate::mcp_profile::Profile,
+        #[arg(long, value_enum, default_value_t = openlens_agentkit::Profile::Product)]
+        profile: openlens_agentkit::Profile,
     },
 }
 

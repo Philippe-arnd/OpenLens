@@ -6,7 +6,7 @@
 use openlens_mcp::{Effect, ToolSpec};
 use serde_json::{Map, Value, json};
 
-use crate::{Body, Client};
+use crate::{Api, Body};
 
 fn s(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(Value::as_str).map(str::to_owned)
@@ -36,7 +36,7 @@ fn id(args: &Value) -> Result<i64, String> {
         .ok_or_else(|| "id (an announcement id from `announcements`) is required".into())
 }
 
-fn send(c: &Client, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn send(c: &dyn Api, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let (st, v) = c.call(method, path, body.map(Body::Json))?;
     if (200..300).contains(&st) {
         Ok(v)
@@ -139,7 +139,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 }
 
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
-pub(crate) fn call(c: &Client, name: &str, args: &Value) -> Option<Result<Value, String>> {
+pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "announcements" => {
             let q = args
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn every_listed_tool_is_answered_and_others_are_not() {
-        let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+        let client = crate::Offline;
         let args = json!({"id": 1, "title": "t", "state": "identified", "body": "b", "send": true});
         for t in specs() {
             assert!(

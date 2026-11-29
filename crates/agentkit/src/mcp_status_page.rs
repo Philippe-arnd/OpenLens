@@ -6,7 +6,7 @@
 use openlens_mcp::{Effect, ToolSpec};
 use serde_json::{Map, Value, json};
 
-use crate::{Body, Client};
+use crate::{Api, Body};
 
 fn s(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(Value::as_str).map(str::to_owned)
@@ -30,7 +30,7 @@ fn base(args: &Value) -> String {
     format!("/api/projects/{}/status-page", enc(&p))
 }
 
-fn send(c: &Client, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn send(c: &dyn Api, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let (st, v) = c.call(method, path, body.map(Body::Json))?;
     if (200..300).contains(&st) {
         Ok(v)
@@ -70,12 +70,10 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 }
 
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
-pub(crate) fn call(c: &Client, name: &str, args: &Value) -> Option<Result<Value, String>> {
+pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "status_page" => match s(args, "slug") {
-            Some(slug) => {
-                crate::status_page::slug_path(&slug).and_then(|p| send(c, "GET", &p, None))
-            }
+            Some(slug) => crate::slug_path(&slug).and_then(|p| send(c, "GET", &p, None)),
             None => send(c, "GET", &base(args), None),
         },
         "status_page_set" => {
@@ -94,11 +92,8 @@ mod tests {
     #[test]
     fn a_slug_cannot_reach_another_route() {
         for bad in ["../api/users", "a/b", "a?x=1", "A%2F", ""] {
-            assert!(crate::status_page::slug_path(bad).is_err(), "{bad:?}");
+            assert!(crate::slug_path(bad).is_err(), "{bad:?}");
         }
-        assert_eq!(
-            crate::status_page::slug_path("acme").as_deref(),
-            Ok("/status/acme.json")
-        );
+        assert_eq!(crate::slug_path("acme").as_deref(), Ok("/status/acme.json"));
     }
 }

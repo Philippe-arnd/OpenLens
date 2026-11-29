@@ -11,7 +11,7 @@
 
 /// The set of tools one MCP server serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum Profile {
+pub enum Profile {
     /// The product tools: wiring, map, KPIs, releases and their verdict.
     Product,
     /// The operations tools: uptime, status page, announcements,
