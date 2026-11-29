@@ -11,6 +11,7 @@ OpenLens needs **no setting** to run (D-014): every variable below is optional, 
 | `OPENLENS_ADDR` | `0.0.0.0:8686` | Address and port the server listens on. | D-014 |
 | `OPENLENS_DATA_DIR` | `./data` (`/data` in the image) | Where events, replays, `meta.db` and the key files live. | D-014 |
 | `OPENLENS_PUBLIC_URL` | `SERVICE_URL_OPENLENS` (set by Coolify), else `http://localhost:8686` | The URL in login links, emails and links back to OpenLens. | D-014 |
+| `OPENLENS_TRUSTED_PROXIES` | loopback and the networks the host is attached to | Reverse proxies whose `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host` and `X-Forwarded-Proto` are read: addresses or CIDR ranges, comma-separated. Loopback always counts. Set it when the proxy is on another network (a Kubernetes Ingress: the pod CIDR). | D-125 |
 | `OPENLENS_ADMIN_TOKEN` | generated at first start, with a one-hour owner link in the log | The admin token you choose yourself. It always works on the login page. | D-014 |
 | `OPENLENS_PASSWORD_LOGIN` | on | `off` turns email + password sign-in off (SSO-only installs). | D-014 |
 | `OPENLENS_PROJECT_KEY` | none | Creates a project `default` with this capture key at start when there is no project yet (CI, demos). | D-014 |

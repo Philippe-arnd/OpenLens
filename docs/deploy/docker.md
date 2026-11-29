@@ -38,7 +38,7 @@ The image has no shell: the healthcheck uses the binary's own `healthcheck` subc
 
 ## HTTPS and reverse proxy
 
-Publish the port on `127.0.0.1` only and put your proxy in front. OpenLens reads the client address from the last `X-Forwarded-For` entry, which is the one your proxy adds.
+Publish the port on `127.0.0.1` only and put your proxy in front. OpenLens reads the client address from the last `X-Forwarded-For` entry, which is the one your proxy adds. It reads it only from a proxy on loopback or on a network the container is attached to (Compose, Coolify's Traefik); for a proxy elsewhere, list it in `OPENLENS_TRUSTED_PROXIES` (D-125).
 
 **Caddy** (automatic HTTPS):
 ```

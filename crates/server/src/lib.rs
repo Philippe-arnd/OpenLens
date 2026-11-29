@@ -53,6 +53,7 @@ mod otlp;
 mod password;
 mod portfolio;
 mod privacy;
+mod proxies;
 mod purge;
 pub use purge::sweep_deleted_projects;
 mod releases;
