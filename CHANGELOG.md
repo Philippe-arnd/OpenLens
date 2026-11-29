@@ -4,6 +4,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-29
+
 ### Added
 
 - **Copy buttons** (#841, D-135) next to the block to paste into your coding agent (`/setup/agent`), the prompt of *Connect an app* and the agent's prompts on *Setup progress*. A small first-party script, loaded only on those pages; without JavaScript, clicking the block still selects all of it.
@@ -713,7 +715,8 @@ These changes concern instances that ran pre-release builds:
 - Every input is treated as hostile: bounded sizes, a rejection list per event, no `unwrap`/`panic` in production code, and read-only SQL scoped to one project with time, memory and row caps.
 - HMAC session cookies (`HttpOnly`, `SameSite=Lax`), and origin checks on dashboard forms.
 
-[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.7.0...v0.8.0
