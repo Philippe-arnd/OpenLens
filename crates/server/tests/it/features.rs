@@ -711,6 +711,15 @@ async fn goals_part_two_guardrails_objectives_and_the_api() {
 #[tokio::test]
 async fn churn_part_two_cancels_exports_and_win_back_flags() {
     let h = harness();
+    // Identity read from the metadata store from the start, as on a
+    // running server (`backfill_all` at start-up). Without it, the first
+    // batch starts the backfill in the background, and until it ends the
+    // engine reads identity derived from the files, kept up to 30 s: a
+    // copy taken while the batch was being written hid `quitter` from
+    // `persons` in about half the runs (#761).
+    openlens_server::identity::backfill(&h.state, "default")
+        .await
+        .unwrap();
     h.state
         .meta
         .save_feature_map(
