@@ -1,0 +1,101 @@
+use super::*;
+use openlens_event::Event;
+use openlens_query::Limits;
+use openlens_storage::{FlushPolicy, Writer};
+
+/// Four users on `release` `hours` ago, each with a pageview and, when
+/// `error` is given, that error.
+fn events(release: &str, hours: i64, error: Option<&str>, tag: &str) -> Vec<Event> {
+    let ts = Utc::now() - chrono::Duration::hours(hours);
+    let mut out = Vec::new();
+    for u in 0..4 {
+        let ev = |event: &str, props: String| Event {
+            uuid: format!("{tag}-{release}-{u}-{event}"),
+            project: "p".into(),
+            event: event.into(),
+            distinct_id: format!("u{u}"),
+            session_id: Some(format!("{release}-s{u}")),
+            timestamp: ts,
+            received_at: ts,
+            url: None,
+            path: Some("/".into()),
+            feature: None,
+            role: None,
+            account: None,
+            plan: None,
+            environment: "production".into(),
+            release: Some(release.into()),
+            flags: None,
+            properties: props,
+        };
+        out.push(ev("$pageview", "{}".into()));
+        if let Some(m) = error {
+            out.push(ev(
+                "$error",
+                serde_json::json!({ "$message": m }).to_string(),
+            ));
+        }
+    }
+    out
+}
+
+/// The board's verdict kept for a while (#748) is the one judged now on
+/// the same data; while it is kept, new data does not move it, and the
+/// Releases page (judged now) sees that data at once.
+#[tokio::test]
+async fn the_kept_verdict_is_the_one_judged_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut first = events("v1", 72, None, "a");
+    first.extend(events("v2", 30, Some("TypeError: x is undefined"), "a"));
+    w.append(&first).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let r = crate::releases::releases(&q, "p", "UTC", Some("production"), &[], &[])
+        .await
+        .unwrap();
+    let touched = HashMap::new();
+    let scope = Scope {
+        environment: "production",
+        tz: &r.timezone,
+        map: None,
+        goals: &[],
+        touched: &touched,
+    };
+    let json = |x: &Option<Report>| serde_json::to_value(x).unwrap();
+    let now = Utc::now();
+
+    let kept = judge_latest(&q, "p", scope, &r.releases, now)
+        .await
+        .unwrap();
+    let judged = judge_latest_now(&q, "p", scope, &r.releases, now)
+        .await
+        .unwrap();
+    assert!(kept.as_ref().is_some_and(|k| k.release == "v2"), "{kept:?}");
+    assert_eq!(json(&kept), json(&judged));
+
+    // A second error group lands in v2.
+    w.append(&events("v2", 29, Some("RangeError: y is too large"), "b"))
+        .unwrap();
+    w.flush().unwrap();
+    let again = judge_latest(&q, "p", scope, &r.releases, now)
+        .await
+        .unwrap();
+    assert_eq!(json(&again), json(&kept), "the verdict is the one kept");
+    let fresh = judge_latest_now(&q, "p", scope, &r.releases, now)
+        .await
+        .unwrap();
+    let new_errors = |x: &Option<Report>| x.as_ref().map_or(0, |r| r.current.new_errors.len());
+    assert!(new_errors(&fresh) > new_errors(&kept), "{fresh:?}");
+
+    // Another day is another key: judged now, with the new group.
+    let tomorrow = now + chrono::Duration::days(1);
+    let next = judge_latest(&q, "p", scope, &r.releases, tomorrow)
+        .await
+        .unwrap();
+    let next_now = judge_latest_now(&q, "p", scope, &r.releases, tomorrow)
+        .await
+        .unwrap();
+    assert_eq!(json(&next), json(&next_now));
+    assert!(new_errors(&next) > new_errors(&kept));
+}
