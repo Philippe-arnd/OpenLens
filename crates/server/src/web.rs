@@ -154,6 +154,7 @@ pub(crate) fn routes() -> Router<AppState> {
             get(crate::tokens::page).post(crate::tokens::create),
         )
         .route("/settings/tokens/{id}/revoke", post(crate::tokens::revoke))
+        .route("/settings/tokens/{id}/owner", post(crate::tokens::assign))
         .route(
             "/settings/sessions/revoke",
             post(crate::tokens::sign_out_everywhere),

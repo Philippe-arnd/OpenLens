@@ -676,19 +676,25 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/tokens",
         "admin",
-        "API tokens (never their values).",
+        "API tokens (never their values), with their owners and last use; ?owner= a member, owner or none.",
     ),
     (
         "POST",
         "/api/tokens",
         "admin",
-        "Create a scoped API token; its value is shown once.",
+        "Create a scoped API token for a team member (owner, default the caller), within their rights; its value is shown once.",
     ),
     (
         "DELETE",
         "/api/tokens/{id}",
         "admin",
         "Revoke an API token.",
+    ),
+    (
+        "PUT",
+        "/api/tokens/{id}/owner",
+        "admin",
+        "Give an API token to a team member, within their rights.",
     ),
     (
         "POST",
