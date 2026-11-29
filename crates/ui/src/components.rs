@@ -291,14 +291,15 @@ fn filter_sheet(
     .iter()
     .filter(|c| **c)
     .count();
-    // The page's own query, and the window off the board (it rides along).
+    // The page's own query, and the window off the board (it rides along;
+    // `kept_filters` leaves it out only for the period chip itself).
     let mut keep: Vec<(String, String)> = page
         .iter()
         .map(|&(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
     if !with_period {
         keep.extend(
-            kept_filters(f, Ctx::Period, &[])
+            kept_filters(f, Ctx::Env, &[])
                 .into_iter()
                 .filter(|(k, _)| ["since", "from", "to"].contains(&k.as_str())),
         );
