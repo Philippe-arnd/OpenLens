@@ -46,7 +46,7 @@ pub(crate) fn totp_card(card: &TotpCard) -> Markup {
                     h2.violet { (icon("shield")) "Set up an authenticator app" }
                     p.small { "Scan this code with your authenticator app, or type the key by hand. Then enter the code it shows, with your password." }
                     @if let Some(svg) = qr_svg {
-                        div.qr aria-label="QR code of the key" { (PreEscaped(svg)) }
+                        div.qr role="img" aria-label="QR code of the key" { (PreEscaped(svg)) }
                     }
                     p { "Key: " code.mono { (key) } }
                     form.settings method="post" action="/me/totp/enable" {
