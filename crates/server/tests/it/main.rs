@@ -16,6 +16,7 @@ use tower::ServiceExt;
 
 mod access;
 mod agents;
+mod alert_channels;
 mod allowlist;
 mod announcements;
 mod auth;

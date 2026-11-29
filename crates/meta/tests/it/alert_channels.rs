@@ -1,0 +1,84 @@
+//! Alert channels (#800, D-128): the upgrade of a project's single webhook
+//! and ntfy topic, and the bounds of the channels and their log.
+
+use openlens_meta::alert_channels::{KEEP_DELIVERIES, MAX_CHANNELS};
+use openlens_meta::{AlertDelivery, Meta};
+
+#[test]
+fn an_upgrade_moves_a_projects_webhook_and_topic_into_its_channels_in_replace_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    let (with, without) = {
+        let m = Meta::open(&path).unwrap();
+        let a = m.create_project("Journal", None).unwrap();
+        let b = m.create_project("Kanban", None).unwrap();
+        m.set_project_setting(
+            &a.id,
+            "alerts",
+            r#"{"down":false,"webhook":"https://hooks.example/secret","ntfy":"ops-alerts"}"#,
+        )
+        .unwrap();
+        m.set_project_setting(&b.id, "alerts", r#"{"traffic":false,"webhook":""}"#)
+            .unwrap();
+        (a.id, b.id)
+    };
+    let m = Meta::open(&path).unwrap();
+    let moved = m.alert_channels(&with).unwrap();
+    let mut kinds: Vec<&str> = moved.iter().map(|c| c.kind.as_str()).collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, ["ntfy", "webhook"]);
+    assert!(
+        !m.alert_inherit(&with).unwrap(),
+        "a project that had its own channel keeps it alone: nothing changes on upgrade"
+    );
+    assert!(m.alert_inherit(&without).unwrap(), "the others inherit");
+    assert!(m.alert_channels(&without).unwrap().is_empty());
+    let settings = m.project_setting(&with, "alerts").unwrap().unwrap();
+    assert!(
+        !settings.contains("webhook") && settings.contains("\"down\":false"),
+        "the other settings stay: {settings}"
+    );
+    drop(m);
+    // Opening again moves nothing twice.
+    let m = Meta::open(&path).unwrap();
+    assert_eq!(m.alert_channels(&with).unwrap().len(), moved.len());
+}
+
+#[test]
+fn channels_are_bounded_per_scope_and_their_log_keeps_the_latest_attempts() {
+    let m = Meta::in_memory().unwrap();
+    let p = m.create_project("Journal", None).unwrap();
+    for i in 0..MAX_CHANNELS {
+        m.add_alert_channel("", "ntfy", &format!("topic-{i}"), "", 1)
+            .unwrap();
+    }
+    assert!(
+        m.add_alert_channel("", "ntfy", "one-more", "", 1).is_err(),
+        "the instance is full"
+    );
+    let id = m
+        .add_alert_channel(&p.id, "webhook", "https://hooks.example/a", "ops", 1)
+        .unwrap();
+    for at in 0..(KEEP_DELIVERIES + 5) {
+        let d = AlertDelivery {
+            at,
+            project: p.id.clone(),
+            rule: "down".into(),
+            attempt: 1,
+            status: Some(200),
+            error: None,
+            excerpt: None,
+        };
+        m.record_alert_delivery(id, &d).unwrap();
+    }
+    let log = m.alert_deliveries(id).unwrap();
+    assert_eq!(i64::try_from(log.len()).unwrap(), KEEP_DELIVERIES);
+    assert!(log[0].at > log[log.len() - 1].at, "newest first");
+    assert!(m.delete_project(&p.id).unwrap());
+    assert!(m.alert_channel(id).unwrap().is_none());
+    assert!(m.alert_deliveries(id).unwrap().is_empty());
+    assert_eq!(
+        i64::try_from(m.alert_channels("").unwrap().len()).unwrap(),
+        MAX_CHANNELS
+    );
+}
