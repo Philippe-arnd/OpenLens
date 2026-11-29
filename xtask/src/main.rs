@@ -81,6 +81,7 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
 /// that roll up every closed day): nightly and on release tags, so a pull
 /// request waits 5 minutes at most.
 fn ci(heavy: bool) -> Result<(), String> {
+    lockfile()?;
     run("cargo", &["fmt", "--all", "--check"])?;
     run(
         "cargo",
@@ -111,6 +112,27 @@ fn ci(heavy: bool) -> Result<(), String> {
         eprintln!("xtask: cargo-deny not installed, licence check NOT run");
     }
     Ok(())
+}
+
+/// `Cargo.lock` matches the manifests (#765). The gate builds without
+/// `--locked`, so a manifest change without its lockfile line passed it
+/// and broke every `--locked` build on main (the release binaries and
+/// the image, #762). `cargo metadata --locked` only resolves: no build.
+fn lockfile() -> Result<(), String> {
+    eprintln!("xtask: checking Cargo.lock is up to date");
+    let out = Command::new("cargo")
+        .args(["metadata", "--locked", "--format-version", "1"])
+        .stdout(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot start cargo metadata: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "Cargo.lock is out of date with the manifests. Run `cargo update -w` \
+         (or any plain `cargo build`) and commit Cargo.lock.\n{}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
 }
 
 /// The tests. cargo-nextest runs every test binary at once (each test in

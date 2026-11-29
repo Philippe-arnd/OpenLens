@@ -25,6 +25,7 @@ import sysconfig
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -209,7 +210,7 @@ class OpenLens:
                 flags = json.loads(r.read().decode("utf-8")).get("flags", [])
             return isinstance(flags, list) and flag in flags
         except Exception as e:  # noqa: BLE001 - never raise into the app
-            self.on_error(e)
+            self._fail(e)
             return False
 
     def check_in(
@@ -241,7 +242,7 @@ class OpenLens:
                 r.read()
             return True
         except Exception as e:  # noqa: BLE001 - never raise into the app
-            self.on_error(e)
+            self._fail(e)
             return False
 
     def capture_exception(
@@ -339,7 +340,15 @@ class OpenLens:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 r.read()
         except Exception as e:  # noqa: BLE001
-            self.on_error(e)
+            self._fail(e)
+
+    def _fail(self, e: Exception) -> None:
+        """A failed request goes to `on_error`. An HTTP error holds the
+        server's open response: close it first, so an app that keeps the
+        error does not keep the socket (#694)."""
+        if isinstance(e, urllib.error.HTTPError):
+            e.close()
+        self.on_error(e)
 
     def shutdown(self) -> None:
         """Flush and stop the background thread (call on exit)."""

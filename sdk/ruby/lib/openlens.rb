@@ -217,7 +217,7 @@ module OpenLens
       path = "/check-in/#{URI.encode_www_form_component(slug.to_s)}"
       path += "?#{URI.encode_www_form(q)}" unless q.empty?
       uri = URI("#{@host}#{path}")
-      res = http(uri) { |h| h.post(uri.request_uri, "", "x-openlens-key" => @key) }
+      res = http(uri) { |h| h.post(uri.request_uri, "", "content-type" => "text/plain", "x-openlens-key" => @key) }
       return true if res.code.to_i < 300
 
       @on_error.call(RuntimeError.new("OpenLens: check-in returned #{res.code}"))

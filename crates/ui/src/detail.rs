@@ -172,11 +172,13 @@ mod tests {
     fn person_page(confirm: Option<&str>) -> String {
         person(
             &P,
-            "ana",
-            None,
-            &[],
-            &[],
-            &[],
+            crate::PersonPage {
+                who: "ana",
+                person: None,
+                roles: &[],
+                replays: &[],
+                events: &[],
+            },
             "UTC",
             true,
             Confirm::parse(confirm),
@@ -256,7 +258,20 @@ mod tests {
                 session_id: None,
             })
             .collect();
-        let html = person(&P, "ana", None, &[], &[], &rows, "UTC", true, None).into_string();
+        let html = person(
+            &P,
+            crate::PersonPage {
+                who: "ana",
+                person: None,
+                roles: &[],
+                replays: &[],
+                events: &rows,
+            },
+            "UTC",
+            true,
+            None,
+        )
+        .into_string();
         let listed = rows
             .iter()
             .filter(|r| html.contains(&format!(">{}<", r.event)))
@@ -280,11 +295,13 @@ mod tests {
     fn a_viewer_gets_no_danger_zone_and_no_dialog() {
         let html = person(
             &P,
-            "ana",
-            None,
-            &[],
-            &[],
-            &[],
+            crate::PersonPage {
+                who: "ana",
+                person: None,
+                roles: &[],
+                replays: &[],
+                events: &[],
+            },
             "UTC",
             false,
             Some(Confirm::Forget),

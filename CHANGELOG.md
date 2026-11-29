@@ -21,6 +21,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **The PR gate fails when `Cargo.lock` is out of date** (#765): `cargo xtask ci` starts with `cargo metadata --locked`, so a manifest change without its lockfile line is caught before it breaks the release and image builds.
+- **No warnings in the server SDK tests** (#694): the Python client closes an HTTP error's response before `on_error` gets it, and the Ruby check-in names its empty body's type.
 - **The first admin account gets its password** (#775): *Welcome*, the page the first sign-in with the admin token opens, now asks for a password with the email while password sign-in is on (the email only with `OPENLENS_PASSWORD_LOGIN=off`), so the owner can sign in again without the token. It is the same account creation as *My profile*, audited the same way, and it is only open while nobody has an account: before, it stayed open to the token later on, and an existing member's email there silently made them an admin of every project.
 
 ## [0.8.0] - 2026-11-28
