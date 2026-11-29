@@ -512,6 +512,7 @@ pub(crate) fn setup_steps(
         done,
         required,
         href,
+        detail: None,
     };
     vec![
         step(

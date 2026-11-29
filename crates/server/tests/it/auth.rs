@@ -508,3 +508,150 @@ async fn a_new_login_link_keeps_the_access_a_user_has() {
         "an owner link says it lasts less than an invite"
     );
 }
+
+/// First setup: the owner lands on the welcome page, creates their admin
+/// account and continues as that user; once someone has an account, the
+/// token goes straight to the board.
+#[tokio::test]
+async fn first_owner_login_creates_the_admin_account() {
+    let h = harness();
+    let login = || async {
+        router(h.state.clone())
+            .oneshot(
+                Request::post("/login")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from("token=adm_test"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+    let first = login().await;
+    assert_eq!(first.headers()["location"], "/welcome");
+    let owner = first.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        get(&h, "/welcome", Some(&owner), false).await.status(),
+        StatusCode::OK
+    );
+    assert!(
+        get(&h, "/welcome", None, false)
+            .await
+            .status()
+            .is_redirection()
+    );
+
+    let welcome = |body: &'static str| {
+        let owner = owner.clone();
+        let state = h.state.clone();
+        async move {
+            router(state)
+                .oneshot(
+                    Request::post("/welcome")
+                        .header("cookie", &owner)
+                        .header("origin", "http://localhost:8686")
+                        .header("content-type", "application/x-www-form-urlencoded")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+        }
+    };
+    // Password sign-in is on: the account gets its password here (#775).
+    assert_eq!(
+        welcome("email=Phil%40Example.com").await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        welcome("email=Phil%40Example.com&password=violet+tram+seven&again=violet+tram+eight")
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(h.state.meta.users().unwrap().is_empty());
+    let created =
+        welcome("email=Phil%40Example.com&password=violet+tram+seven&again=violet+tram+seven")
+            .await;
+    assert_eq!(created.headers()["location"], "/");
+    let user = created.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    assert_ne!(user, owner, "the session now belongs to the new account");
+    let users = h.state.meta.users().unwrap();
+    assert_eq!(users.len(), 1);
+    assert_eq!(
+        (users[0].email.as_str(), users[0].role.as_str()),
+        ("phil@example.com", "admin")
+    );
+    assert_eq!(
+        get(&h, "/users", Some(&user), false).await.status(),
+        StatusCode::OK
+    );
+    assert!(
+        get(&h, "/welcome", Some(&user), false)
+            .await
+            .status()
+            .is_redirection(),
+        "a user already has an account"
+    );
+
+    assert_eq!(
+        login().await.headers()["location"],
+        "/",
+        "set up: straight to the board"
+    );
+    // The password works without the token, and the creation is audited.
+    let back = router(h.state.clone())
+        .oneshot(
+            Request::post("/login/password")
+                .header("origin", "http://localhost:8686")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "email=phil%40example.com&password=violet+tram+seven",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(back.status(), StatusCode::SEE_OTHER);
+    let log = body_text(get(&h, "/api/audit", None, true).await).await;
+    assert!(
+        log.contains("auth.password_set") && log.contains("account created"),
+        "{log}"
+    );
+
+    // Once someone has an account, the welcome page is closed even to the
+    // token: it can never promote a member (#775).
+    h.state
+        .meta
+        .upsert_user("vi@example.com", "viewer", None)
+        .unwrap();
+    assert!(
+        get(&h, "/welcome", Some(&owner), false)
+            .await
+            .status()
+            .is_redirection()
+    );
+    let r =
+        welcome("email=vi%40example.com&password=violet+tram+seven&again=violet+tram+seven").await;
+    assert!(r.status().is_redirection());
+    assert_eq!(
+        h.state
+            .meta
+            .user_by_email("vi@example.com")
+            .unwrap()
+            .unwrap()
+            .role,
+        "viewer"
+    );
+}

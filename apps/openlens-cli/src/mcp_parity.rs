@@ -135,6 +135,9 @@ const PENDING: &[&str] = &[
     // the Next actions page.
     "actions.approve",
     "actions.dismiss",
+    // Get started (#777): the dashboard's card for now; the `onboarding`
+    // tool brings it to agents with what to propose next (#779).
+    "setup.status",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind

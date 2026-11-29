@@ -19,7 +19,12 @@ pub struct ProjectSummary {
 }
 
 /// All projects, busiest first.
-pub fn projects(list: &[ProjectSummary], admin: bool) -> Markup {
+/// `setup`: *Get started* while it is not done, for admins (#777).
+pub fn projects(
+    list: &[ProjectSummary],
+    admin: bool,
+    setup: Option<&openlens_engine::commands::setup::Status>,
+) -> Markup {
     layout(
         "Projects",
         None,
@@ -28,6 +33,7 @@ pub fn projects(list: &[ProjectSummary], admin: bool) -> Markup {
                 div { h1 { "Projects" } p.muted { "One per app. Pick one to open its Focus board." } }
                 @if admin { a.btn href="/users" { (icon("users")) "Team" } " " a.btn href="/settings/storage" { (icon("layers")) "Storage and backups" } " " a.btn href="/settings/tokens" { (icon("code")) "API tokens" } " " a.btn href="/settings/ai" { (icon("spark")) "AI" } " " a.btn href="/audit" { (icon("shield")) "Audit log" } }
             }
+            @if let Some(s) = setup { (crate::get_started_line(s)) }
             @if admin {
                 details.card.wide.new-project {
                     summary { (icon("plus")) "New project" }

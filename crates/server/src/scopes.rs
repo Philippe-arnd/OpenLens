@@ -106,8 +106,11 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .strip_prefix("/api/projects/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "environments" || tail == "environments/allow");
+    // Creating a project is a `write` (#776): a coding agent wires an app
+    // with the agent token, never the admin token. A project-limited token
+    // is still refused it (`/api/projects` is not in `open_to_limited`).
     if admin_area
-        || (path == "/api/projects" && *method != Method::GET)
+        || (path == "/api/projects" && !matches!(*method, Method::GET | Method::POST))
         || (project_itself && *method != Method::GET)
         || relabel
     {
@@ -213,7 +216,7 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
 
 #[cfg(test)]
 mod tests {
-    use super::{Scope, required};
+    use super::{Scope, open_to_limited, required};
     use axum::http::Method;
 
     #[test]
@@ -229,7 +232,9 @@ mod tests {
             Scope::Write
         );
         assert_eq!(required(&Method::DELETE, "/api/projects/a"), Scope::Admin);
-        assert_eq!(required(&Method::POST, "/api/projects"), Scope::Admin);
+        assert_eq!(required(&Method::POST, "/api/projects"), Scope::Write);
+        assert_eq!(required(&Method::PATCH, "/api/projects/a"), Scope::Admin);
+        assert!(!open_to_limited(&Method::POST, "/api/projects"));
         assert_eq!(required(&Method::GET, "/api/users"), Scope::Admin);
         assert_eq!(required(&Method::POST, "/api/login-links"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/tokens"), Scope::Admin);

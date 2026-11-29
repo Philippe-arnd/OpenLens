@@ -523,35 +523,23 @@ pub(crate) async fn me_password(
         f.current.clone(),
         f.password.clone(),
     );
+    if owner {
+        return match create_owner_account(&state, &email, Some(&pw)).await {
+            Ok(target) => signed_in_as(&state, &headers, &target, "/me/sign-in?done=account"),
+            Err(m) => err(&m),
+        };
+    }
     let res = tokio::task::spawn_blocking(move || -> Result<String, (bool, String)> {
         let other = |e: String| (false, e);
-        let target = if owner {
-            // The token holder becomes a real admin account, never by
-            // taking over an existing member's.
-            if meta
-                .user_by_email(&email)
-                .map_err(|e| other(e.to_string()))?
-                .is_some()
-            {
-                return Err(other(
-                    "That email already belongs to a team member: sign in as them, or use another email.".into(),
-                ));
-            }
-            meta.upsert_user(&email, "admin", None)
-                .map_err(|e| other(e.to_string()))?
-                .id
-        } else {
-            if let Some((hash, _)) = meta.password_of(&id).map_err(|e| other(e.to_string()))?
-                && !crate::password::verify(&hash, &current)
-            {
-                return Err((true, "The current password is not right.".into()));
-            }
-            id
-        };
+        if let Some((hash, _)) = meta.password_of(&id).map_err(|e| other(e.to_string()))?
+            && !crate::password::verify(&hash, &current)
+        {
+            return Err((true, "The current password is not right.".into()));
+        }
         let h = crate::password::hash(&pw).map_err(other)?;
-        meta.set_password_hash(&target, &h, chrono::Utc::now().timestamp())
+        meta.set_password_hash(&id, &h, chrono::Utc::now().timestamp())
             .map_err(|e| other(e.to_string()))?;
-        Ok(target)
+        Ok(id)
     })
     .await
     .unwrap_or_else(|e| Err((false, e.to_string())));
@@ -568,34 +556,80 @@ pub(crate) async fn me_password(
         }
         a.done(!wrong);
     }
-    let res = res.map_err(|(_, m)| m);
-    match res {
+    match res.map_err(|(_, m)| m) {
         Ok(target) => {
-            crate::privacy::audit_as(
-                &state,
-                &target,
-                None,
-                "auth.password_set",
-                if owner { "account created" } else { "" },
-            );
-            let c = auth::set_cookie(
-                &auth::new_session(&state, &target),
-                &headers,
-                auth::SESSION_SECS,
-            );
-            let to = if owner {
-                "/me/sign-in?done=account"
-            } else {
-                "/me/sign-in?done=password"
-            };
-            let mut r = Redirect::to(to).into_response();
-            if let Ok(h) = axum::http::HeaderValue::from_str(&c) {
-                r.headers_mut().append(axum::http::header::SET_COOKIE, h);
-            }
-            r
+            crate::privacy::audit_as(&state, &target, None, "auth.password_set", "");
+            signed_in_as(&state, &headers, &target, "/me/sign-in?done=password")
         }
         Err(m) => err(&m),
     }
+}
+
+/// Redirect to `to` with a new session for `user`.
+pub(crate) fn signed_in_as(
+    state: &AppState,
+    headers: &HeaderMap,
+    user: &str,
+    to: &str,
+) -> Response {
+    let c = auth::set_cookie(&auth::new_session(state, user), headers, auth::SESSION_SECS);
+    let mut r = Redirect::to(to).into_response();
+    if let Ok(h) = axum::http::HeaderValue::from_str(&c) {
+        r.headers_mut().append(axum::http::header::SET_COOKIE, h);
+    }
+    r
+}
+
+/// The one way the admin-token holder gets their own admin account (#775),
+/// from `/welcome` and from *My profile*. It never takes over an existing
+/// member's account (that would promote them silently), sets the password
+/// when one is given (the caller checked it with `check_new`), and audits
+/// the creation. Returns the new user's id.
+pub(crate) async fn create_owner_account(
+    state: &AppState,
+    email: &str,
+    password: Option<&str>,
+) -> Result<String, String> {
+    let meta = state.meta.clone();
+    let email = email.trim().to_lowercase();
+    let pw = password.map(str::to_owned);
+    let with_password = pw.is_some();
+    let id = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        if meta
+            .user_by_email(&email)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Err(
+                "That email already belongs to a team member: sign in as them, or use another email."
+                    .into(),
+            );
+        }
+        let hash = pw.as_deref().map(crate::password::hash).transpose()?;
+        let id = meta
+            .upsert_user(&email, "admin", None)
+            .map_err(|e| e.to_string())?
+            .id;
+        if let Some(h) = hash {
+            meta.set_password_hash(&id, &h, chrono::Utc::now().timestamp())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(id)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    crate::privacy::audit_as(
+        state,
+        &id,
+        None,
+        if with_password {
+            "auth.password_set"
+        } else {
+            "auth.account_created"
+        },
+        "account created",
+    );
+    Ok(id)
 }
 
 #[derive(Deserialize)]

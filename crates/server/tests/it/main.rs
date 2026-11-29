@@ -33,6 +33,7 @@ mod portfolio;
 mod privacy;
 mod releases;
 mod routes;
+mod setup;
 mod slo;
 mod status_page;
 mod team;

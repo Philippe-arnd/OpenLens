@@ -940,3 +940,58 @@ async fn the_api_contract_matches_the_routes_and_v1_serves_them() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+/// A `write` token for all projects may create one, so a coding agent
+/// wires an app without the admin token (#776); a project-limited or a
+/// `read` token may not, and the creation is credited to the token.
+#[tokio::test]
+async fn an_unlimited_write_token_creates_a_project() {
+    let h = harness();
+    let meta = &h.state.meta;
+    let (_, write) = meta
+        .create_api_token("write", None, "coding agent")
+        .unwrap();
+    let (_, limited) = meta
+        .create_api_token("write", Some(&["default".to_owned()]), "one app")
+        .unwrap();
+    let (_, read) = meta.create_api_token("read", None, "reader").unwrap();
+    let create = |token: String, name: &'static str| {
+        let state = h.state.clone();
+        async move {
+            router(state)
+                .oneshot(
+                    Request::post("/api/projects")
+                        .header("authorization", format!("Bearer {token}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(format!(r#"{{"name":"{name}"}}"#)))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+        }
+    };
+    assert_eq!(create(limited, "Shop").await, StatusCode::FORBIDDEN);
+    assert_eq!(create(read, "Shop").await, StatusCode::FORBIDDEN);
+    assert_eq!(create(write.clone(), "Shop").await, StatusCode::CREATED);
+    assert!(meta.project("shop").unwrap().is_some());
+    let made: Vec<String> = meta
+        .audit_log(20)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.3 == "project.create")
+        .map(|e| e.1)
+        .collect();
+    assert!(made.iter().any(|a| a.contains("coding agent")), "{made:?}");
+    // Deleting a project stays the admin's.
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::delete("/api/projects/shop?confirm=shop")
+                .header("authorization", format!("Bearer {write}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}

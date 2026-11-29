@@ -941,3 +941,23 @@ fn the_ranked_list_shows_four_rows_and_the_rest_on_demand() {
     };
     assert!(!page(&few).contains("Show all"));
 }
+
+/// Get started's compact line tops the board while it is not done (#777).
+#[test]
+fn the_board_carries_get_started_while_it_is_not_done() {
+    let p = ProjectInfo {
+        id: "a",
+        name: "A",
+        key: "k",
+    };
+    let f = Filters::default();
+    let mut b = Board {
+        get_started: Some((2, 4)),
+        ..Board::default()
+    };
+    let empty = board(&p, &b, &f, "http://x", &[], None, &[]).into_string();
+    assert!(empty.contains("get-started-line") && empty.contains("2 of 4"));
+    b.get_started = Some((4, 4));
+    let done = board(&p, &b, &f, "http://x", &[], None, &[]).into_string();
+    assert!(!done.contains("get-started-line"));
+}

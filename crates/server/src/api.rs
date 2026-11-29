@@ -347,7 +347,10 @@ async fn create_project(
     })
     .await
     {
-        Ok(Ok(p)) => (
+        Ok(Ok(p)) => {
+            // Credited to the token that created it (#668, #776).
+            crate::privacy::audit(&state, &headers, Some(&p.id), "project.create", "(api)");
+            (
             StatusCode::CREATED,
             Json(json!({
                 "id": p.id, "name": p.name, "key": p.api_key, "timezone": p.timezone,
@@ -355,9 +358,13 @@ async fn create_project(
                 "guide": format!("{host}/agents.md"),
             })),
         )
-            .into_response(),
+            .into_response()
+        }
         Ok(Err(e)) => err(StatusCode::CONFLICT, &e.to_string()),
-        Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "metadata store unavailable"),
+        Err(_) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "metadata store unavailable",
+        ),
     }
 }
 

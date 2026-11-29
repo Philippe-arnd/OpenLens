@@ -368,6 +368,7 @@ async fn home(
 ) -> Response {
     let meta = state.meta.clone();
     let viewer = auth::viewer(&state, &headers);
+    let viewer_admin = viewer.as_ref().is_some_and(crate::setup::shown_to);
     let visible = tokio::task::spawn_blocking(move || meta.projects())
         .await
         .map(|r| {
@@ -381,6 +382,15 @@ async fn home(
         Ok(Ok(ps)) if ps.len() > 1 => Redirect::to("/projects").into_response(),
         Ok(Ok(ps)) => match ps.first() {
             Some(p) => Redirect::to(&format!("/p/{}", p.id)).into_response(),
+            // Before the first project, an admin of every project gets the
+            // Get started card (#777); the others the plain message.
+            None if viewer_admin => match crate::setup::status(&state).await {
+                Some(s) => html(StatusCode::OK, openlens_ui::get_started_page(&s)),
+                None => html(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    openlens_ui::message("Oops", "The metadata store is unavailable."),
+                ),
+            },
             None => html(
                 StatusCode::OK,
                 openlens_ui::message(
@@ -810,7 +820,11 @@ async fn projects_page(
         });
     }
     list.sort_by_key(|p| std::cmp::Reverse(p.recent_events));
-    html(StatusCode::OK, openlens_ui::projects(&list, viewer.admin))
+    let setup = crate::setup::pending_for(&state, Some(&viewer)).await;
+    html(
+        StatusCode::OK,
+        openlens_ui::projects(&list, viewer.admin, setup.as_ref()),
+    )
 }
 
 async fn digest_page(
