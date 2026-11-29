@@ -309,10 +309,8 @@ pub async fn find(
     }
     // What was ruled out: the outgoing calls and the runtime of both periods.
     let deps_sql = dependencies::stats_sql(&w, Some(PART), dependencies::MAX_HOSTS * 2);
-    let (d, rt) = futures::join!(
-        qp.sql(project, &deps_sql),
-        qp.sql(project, &runtime_sql(&w))
-    );
+    let rt_sql = runtime_sql(&w);
+    let (d, rt) = futures::join!(qp.sql(project, &deps_sql), qp.sql(project, &rt_sql));
     let (mut d_recent, mut d_before) = (Vec::new(), Vec::new());
     for x in &d?.rows {
         let Some(s) = dependencies::row_stat(x) else {
