@@ -2,14 +2,16 @@
 
 use super::*;
 
-/// The roles a team member may have (#844): an App maintainer always
-/// names at least one project (one who sees every project is an admin).
+/// The roles a team member may have (#844): an App maintainer is always
+/// limited to a list of projects, empty at first when they will create
+/// their app's project themselves (#841); one who sees every project is
+/// an admin.
 fn check_role(role: &str, projects: Option<&[String]>) -> Result<()> {
     match role {
         "admin" | "viewer" => Ok(()),
-        "maintainer" if projects.is_some_and(|p| p.iter().any(|s| !s.trim().is_empty())) => Ok(()),
+        "maintainer" if projects.is_some() => Ok(()),
         "maintainer" => Err(MetaError::Invalid(
-            "an app maintainer needs at least one project",
+            "an app maintainer sees a list of projects, never all of them",
         )),
         _ => Err(MetaError::Invalid(
             "role must be admin, maintainer or viewer",

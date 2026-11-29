@@ -383,6 +383,14 @@ async fn home(
 ) -> Response {
     let meta = state.meta.clone();
     let viewer = auth::viewer(&state, &headers);
+    // An App maintainer's sign-in lands on their Get started until their
+    // agent called (#841).
+    if viewer
+        .as_ref()
+        .is_some_and(|v| crate::maintainers::needs_agent(&state, v))
+    {
+        return Redirect::to("/setup").into_response();
+    }
     let viewer_admin = viewer.as_ref().is_some_and(crate::setup::shown_to);
     let visible = tokio::task::spawn_blocking(move || meta.projects())
         .await

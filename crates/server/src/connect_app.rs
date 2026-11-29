@@ -33,12 +33,28 @@ pub(crate) struct RowsQuery {
     rows: Option<usize>,
 }
 
+/// Who may connect an app: an admin, or an App maintainer, whose new
+/// project then joins their projects (#841, #844, D-134).
+fn may_connect(viewer: &crate::auth::Viewer) -> Option<Response> {
+    (!viewer.admin && !viewer.maintainer).then(|| {
+        html_page(
+            StatusCode::FORBIDDEN,
+            openlens_ui::message(
+                "Read-only",
+                "Your role can look but not change things. Ask an admin to make you an App maintainer.",
+            ),
+        )
+    })
+}
+
 /// `GET /setup/app`.
 pub(crate) async fn page(
-    _: crate::access::Admin,
     crate::access::Signed(viewer): crate::access::Signed,
     Query(q): Query<RowsQuery>,
 ) -> Response {
+    if let Some(r) = may_connect(&viewer) {
+        return r;
+    }
     let zone = zone_of(&viewer);
     let v = openlens_ui::ConnectApp {
         rows: q.rows.unwrap_or(FIRST_ROWS),
@@ -109,12 +125,14 @@ fn read(f: &HashMap<String, String>, zone: &str) -> (Vec<(String, String)>, Resu
 /// `POST /setup/app`: "Add an address" (`more`) shows the form again with
 /// one more row; otherwise the project is created with its addresses.
 pub(crate) async fn create(
-    _: crate::access::Admin,
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Form(f): Form<HashMap<String, String>>,
 ) -> Response {
+    if let Some(r) = may_connect(&viewer) {
+        return r;
+    }
     let zone = zone_of(&viewer);
     let rows: usize = f
         .get("rows")
@@ -151,10 +169,14 @@ pub(crate) async fn create(
         s.zone.clone(),
         app_url.clone(),
     );
+    let maintainer = viewer.maintainer.then(|| viewer.id.clone());
     let made = tokio::task::spawn_blocking(move || {
         let p = meta.create_project(&n, None)?;
         meta.set_project_timezone(&p.id, &z)?;
         meta.set_project_setting(&p.id, "app_url", &u)?;
+        if let Some(m) = maintainer {
+            meta.grant_project_to_user(&m, &p.id)?;
+        }
         Ok::<_, openlens_meta::MetaError>(p.id)
     })
     .await;

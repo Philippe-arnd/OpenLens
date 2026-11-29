@@ -24,6 +24,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/setup", get(page))
         .route("/setup/agent", get(agent_page).post(agent_create))
+        .route("/setup/maintainers", get(crate::maintainers::invite_page))
         .route(
             "/setup/app",
             get(crate::connect_app::page).post(crate::connect_app::create),
@@ -165,8 +166,27 @@ fn unavailable() -> Response {
     )
 }
 
-/// `GET /setup`: the card.
-async fn page(_: crate::access::Admin, State(state): State<AppState>) -> Response {
+fn not_for_you() -> Response {
+    html_page(
+        StatusCode::FORBIDDEN,
+        openlens_ui::message(
+            "Not for you",
+            "Only admins and App maintainers set up OpenLens.",
+        ),
+    )
+}
+
+/// `GET /setup`: the card; an App maintainer's own two steps (#841).
+async fn page(
+    crate::access::Signed(viewer): crate::access::Signed,
+    State(state): State<AppState>,
+) -> Response {
+    if viewer.maintainer {
+        return crate::maintainers::page(&state, &viewer);
+    }
+    if !viewer.admin {
+        return not_for_you();
+    }
     match status(&state).await {
         Some(s) => html_page(StatusCode::OK, openlens_ui::get_started_page(&s)),
         None => unavailable(),
@@ -204,8 +224,37 @@ pub(crate) async fn render(state: &AppState, headers: &HeaderMap, v: &AgentView<
         new: v.new,
         error: v.error,
         watch: s.watch_url.as_deref(),
+        maintainer: false,
     };
-    let mut r = html_page(StatusCode::OK, openlens_ui::setup_agent(&view));
+    respond(&view)
+}
+
+/// `/setup/agent` for an App maintainer (#841): their own token, limited
+/// to their projects, and their own agent's state.
+async fn render_for(
+    state: &AppState,
+    headers: &HeaderMap,
+    viewer: &Viewer,
+    v: &AgentView<'_>,
+) -> Response {
+    let own = crate::maintainers::own_agent(state, viewer);
+    let url = crate::public_url(headers);
+    let view = openlens_ui::AgentSetup {
+        url: &url,
+        token: v.token,
+        state: own.last_call.as_deref(),
+        connected: own.last_call.is_some(),
+        waiting: own.has_token && own.last_call.is_none(),
+        new: v.new,
+        error: v.error,
+        watch: None,
+        maintainer: true,
+    };
+    respond(&view)
+}
+
+fn respond(view: &openlens_ui::AgentSetup<'_>) -> Response {
+    let mut r = html_page(StatusCode::OK, openlens_ui::setup_agent(view));
     // The page can carry a fresh token: never cache it.
     r.headers_mut().insert(
         axum::http::header::CACHE_CONTROL,
@@ -228,7 +277,7 @@ struct AgentQuery {
 
 /// `GET /setup/agent`.
 async fn agent_page(
-    _: crate::access::Admin,
+    crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(q): Query<AgentQuery>,
@@ -237,6 +286,12 @@ async fn agent_page(
         new: q.new.is_some(),
         ..AgentView::default()
     };
+    if viewer.maintainer {
+        return render_for(&state, &headers, &viewer, &view).await;
+    }
+    if !viewer.admin {
+        return not_for_you();
+    }
     render(&state, &headers, &view).await
 }
 
@@ -258,6 +313,7 @@ pub(crate) async fn create_agent_token(
     headers: &HeaderMap,
     label: &str,
     owner: Option<String>,
+    projects: Option<Vec<String>>,
 ) -> Result<String, String> {
     let label = match label.trim() {
         "" => "coding agent".to_owned(),
@@ -265,7 +321,7 @@ pub(crate) async fn create_agent_token(
     };
     let input = openlens_engine::commands::tokens::CreateInput {
         scope: "write".to_owned(),
-        projects: None,
+        projects,
         label,
         owner,
     };
@@ -294,28 +350,37 @@ pub(crate) async fn create_agent_token(
     }
 }
 
-/// `POST /setup/agent`: another agent token, shown once.
+/// `POST /setup/agent`: another agent token, shown once. An App
+/// maintainer's is theirs, limited to their projects (#841, #844).
 async fn agent_create(
-    _: crate::access::Admin,
+    crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Form(f): Form<AgentForm>,
 ) -> Response {
-    match create_agent_token(&state, &headers, &f.label, None).await {
-        Ok(token) => {
-            let view = AgentView {
-                token: Some(token.as_str()),
-                ..AgentView::default()
-            };
-            render(&state, &headers, &view).await
-        }
-        Err(m) => {
-            let view = AgentView {
-                error: Some(m.as_str()),
-                new: true,
-                ..AgentView::default()
-            };
-            render(&state, &headers, &view).await
-        }
+    let (owner, projects) = if viewer.maintainer {
+        (
+            Some(viewer.id.clone()),
+            Some(viewer.projects.clone().unwrap_or_default()),
+        )
+    } else if viewer.admin {
+        (None, None)
+    } else {
+        return not_for_you();
+    };
+    let made = create_agent_token(&state, &headers, &f.label, owner, projects).await;
+    let (token, error) = match &made {
+        Ok(t) => (Some(t.as_str()), None),
+        Err(m) => (None, Some(m.as_str())),
+    };
+    let view = AgentView {
+        token,
+        error,
+        new: error.is_some(),
+    };
+    if viewer.maintainer {
+        render_for(&state, &headers, &viewer, &view).await
+    } else {
+        render(&state, &headers, &view).await
     }
 }

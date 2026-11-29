@@ -404,11 +404,14 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/p/{project}/actions/{action}/dismiss", Write),
     ("GET", "/settings/tokens", Admin),
     // Get started (#777).
-    ("GET", "/setup", Admin),
-    ("GET", "/setup/agent", Admin),
-    ("POST", "/setup/agent", Admin),
-    ("GET", "/setup/app", Admin),
-    ("POST", "/setup/app", Admin),
+    // An admin or an App maintainer (#841): each handler refuses the
+    // others (tests in `setup.rs`).
+    ("GET", "/setup", Signed),
+    ("GET", "/setup/agent", Signed),
+    ("POST", "/setup/agent", Signed),
+    ("GET", "/setup/app", Signed),
+    ("POST", "/setup/app", Signed),
+    ("GET", "/setup/maintainers", Admin),
     ("POST", "/settings/tokens", Admin),
     ("POST", "/settings/tokens/{id}/revoke", Admin),
     ("POST", "/settings/tokens/{id}/owner", Admin),

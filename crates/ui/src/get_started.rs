@@ -126,6 +126,8 @@ pub fn get_started_page(s: &Status) -> Markup {
                 p.muted { "Four steps from this first login to an app your coding agent has wired. Each one ticks itself when OpenLens sees it done." }
             } }
             (get_started_card(s))
+            // #841: the admin wires apps, or lets their maintainers do it.
+            @if !s.complete() { (crate::maintainers::who_wires()) }
         },
     )
 }
@@ -152,6 +154,9 @@ pub struct AgentSetup<'a> {
     /// The *Setup progress* page of the project nearest to wired
     /// (`/p/{id}/setup`), once a project exists.
     pub watch: Option<&'a str>,
+    /// The reader is an App maintainer (#841, #844): the token is theirs,
+    /// limited to their projects.
+    pub maintainer: bool,
 }
 
 impl AgentSetup<'_> {
@@ -227,14 +232,18 @@ fn paste_block(url: &str, token: &str) -> Markup {
     }
 }
 
-fn agent_token_form() -> Markup {
+fn agent_token_form(maintainer: bool) -> Markup {
     html! {
         form.card.wide.form-card method="post" action="/setup/agent" aria-labelledby="agent-token-h" {
             div.section-head { h2 #agent-token-h { (icon("code")) "Create the agent token" } }
             div.form-grid {
                 label.field { "Label" input type="text" name="label" value="coding agent" maxlength="100" required; small { "Shown in Settings → API tokens, never the token itself." } }
             }
-            (crate::project_settings::form_foot("Create the agent token", html! { "A " code { "write" } " token for every project, shown once in the block to paste." }))
+            @if maintainer {
+                (crate::project_settings::form_foot("Create the agent token", html! { "Your own " code { "write" } " token, for your projects (and the ones your agent creates), shown once in the block to paste." }))
+            } @else {
+                (crate::project_settings::form_foot("Create the agent token", html! { "A " code { "write" } " token for every project, shown once in the block to paste." }))
+            }
         }
     }
 }
@@ -285,7 +294,7 @@ pub fn setup_agent(v: &AgentSetup<'_>) -> Markup {
                     div.actions { a.btn href="/setup" { "Back to Get started" } }
                 }
             } @else {
-                (agent_token_form())
+                (agent_token_form(v.maintainer))
                 section.card.wide aria-labelledby="agent-paste-h" {
                     h2 #agent-paste-h { "What you will paste" }
                     p.small { "One block for your coding agent: the MCP connection with its token, then the prompt. The token is filled in once it is made." }

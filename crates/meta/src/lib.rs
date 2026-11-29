@@ -705,7 +705,12 @@ fn api_token_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ApiToken> {
     Ok(ApiToken {
         id: r.get(0)?,
         scope: r.get(1)?,
-        projects: projects.map(|p| p.split(',').map(str::to_owned).collect()),
+        projects: projects.map(|p| {
+            p.split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        }),
         label: r.get(3)?,
         created_at: r.get(4)?,
         last_used: r.get(5)?,

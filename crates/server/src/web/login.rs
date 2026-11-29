@@ -374,7 +374,8 @@ pub(super) async fn welcome_create(
     match crate::users::create_owner_account(&state, &f.email, pw).await {
         Ok(id) => {
             let made =
-                crate::setup::create_agent_token(&state, &headers, "", Some(id.clone())).await;
+                crate::setup::create_agent_token(&state, &headers, "", Some(id.clone()), None)
+                    .await;
             let page = match &made {
                 Ok(token) => crate::setup::AgentView {
                     token: Some(token.as_str()),

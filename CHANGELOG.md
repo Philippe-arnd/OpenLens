@@ -6,6 +6,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Added
 
+- **Who wires your apps?** (#841): *Get started* offers two ways, one after the other if you like: *Wire an app* (connect your own coding agent) and *Give app maintainers access to OpenLens* (invite App maintainers, with or without projects yet). A maintainer's first sign-in opens their own *Get started*: their coding agent with their own token (shown to them only, revocable by an admin), then, optional, *Connect an app*.
 - **App maintainer** (#844, D-134): a third team role between viewer and admin. On their projects an App maintainer wires the app (app address, host rules, feature map, deploy hook and releases, flags, surveys) and owns their own `write` token, which may also create a project for them (it joins their projects and the token's). Alerts, the status page, announcements, deleting a project and the team stay with admins.
 - **Connect an app** (#841): step 3 of *Get started* asks the app's name and its addresses, each with its environment (production becomes the app address, the others host rules), creates the project, then gives the prompt for the coding agent that names it, and an *I sent it to my agent* button that leads to *Setup progress*, where the hand-over shows in the timeline.
 

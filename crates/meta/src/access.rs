@@ -23,7 +23,12 @@ impl Meta {
         if !matches!(scope, "read" | "write" | "admin") {
             return Err(MetaError::Invalid("scope must be read, write or admin"));
         }
-        let projects = projects.map(token_projects).transpose()?;
+        // An empty list: an App maintainer who has no project yet (#841);
+        // their token may only create one (checked in `within`).
+        let projects = match projects {
+            Some([]) => Some(Vec::new()),
+            p => p.map(token_projects).transpose()?,
+        };
         let plain = format!("olt_{}", token(40));
         let t = ApiToken {
             id: format!("tok_{}", token(12)),
@@ -54,6 +59,31 @@ impl Meta {
             Ok(())
         })?;
         Ok((t, plain))
+    }
+
+    /// Add `project` to the projects `user` sees (#841): a project an App
+    /// maintainer created on *Connect an app*. Nothing for a user who sees
+    /// every project.
+    pub fn grant_project_to_user(&self, user: &str, project: &str) -> Result<()> {
+        self.with(|c| {
+            let own: Option<String> = c
+                .query_row("SELECT projects FROM users WHERE id = ?1", [user], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
+            if let Some(l) = own {
+                let mut v = split_projects(&l);
+                if !v.iter().any(|x| x == project) {
+                    v.push(project.to_owned());
+                }
+                c.execute(
+                    "UPDATE users SET projects = ?2 WHERE id = ?1",
+                    params![user, v.join(",")],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// A project the token `token_id` just created (#844): an App
@@ -328,6 +358,11 @@ fn within(scope: &str, projects: Option<&[String]>, rights: &Rights) -> Result<(
     }
     if scope == "admin" && !rights.admin {
         return Err(MetaError::Invalid("only an admin may own an admin token"));
+    }
+    if projects.is_some_and(<[String]>::is_empty) && (rights.admin || rights.viewer) {
+        return Err(MetaError::Invalid(
+            "name at least one project, or none for every project",
+        ));
     }
     if scope == "write" && rights.viewer {
         return Err(MetaError::Invalid(

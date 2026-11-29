@@ -47,6 +47,7 @@ mod icon;
 pub mod identity;
 mod llm;
 mod llm_presets;
+mod maintainers;
 mod maintenance;
 mod manage;
 pub mod mcp_http;
