@@ -62,6 +62,17 @@ pub(crate) fn current_admin() -> bool {
 }
 
 tokio::task_local! {
+    /// Whether someone is signed in for this request (#843): pages with no
+    /// project keep the account menu and the Projects link.
+    static SIGNED: bool;
+}
+
+/// For `openlens_ui`: the current request's [`SIGNED`].
+pub(crate) fn current_signed() -> bool {
+    SIGNED.try_with(|a| *a).unwrap_or(false)
+}
+
+tokio::task_local! {
     /// Whether the reader of this request may see two projects or more
     /// (#717): the sidebar links the portfolio.
     static PORTFOLIO: bool;
@@ -92,8 +103,12 @@ pub(crate) async fn display_layer(
                 .map(|ps| ps.iter().filter(|p| v.can_see(&p.id)).count() >= 2)
                 .unwrap_or(false)
         });
+    let signed = viewer.is_some();
     let mut r = ADMIN
-        .scope(admin, PORTFOLIO.scope(portfolio, next.run(req)))
+        .scope(
+            admin,
+            SIGNED.scope(signed, PORTFOLIO.scope(portfolio, next.run(req))),
+        )
         .await;
     if let Some(user) = session_started(&r).filter(|u| u != auth::OWNER) {
         let meta = state.meta.clone();

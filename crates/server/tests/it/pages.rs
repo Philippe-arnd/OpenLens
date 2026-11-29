@@ -715,6 +715,33 @@ async fn several_projects_open_on_the_project_switcher() {
         get(&h, "/projects", None, false).await.status(),
         StatusCode::SEE_OTHER
     );
+    // #843: pages with no project keep the account menu, and the sidebar
+    // links back to the projects.
+    for path in ["/projects", "/portfolio", "/setup"] {
+        let html = body_text(get(&h, path, Some(&cookie), false).await).await;
+        assert!(html.contains(r#"id="me-menu""#), "{path}: account menu");
+        assert!(
+            html.contains(r#"href="/settings""#),
+            "{path}: instance settings"
+        );
+        assert!(
+            html.contains(r#"href="/projects" title="Projects""#),
+            "{path}"
+        );
+    }
+    let html = body_text(get(&h, "/projects", Some(&cookie), false).await).await;
+    assert!(html.contains(r#"href="/projects" title="Projects" aria-current="page""#));
+    let board = body_text(get(&h, "/p/journal/settings", Some(&cookie), false).await).await;
+    assert!(board.contains(r#"href="/projects" title="Projects""#));
+    assert!(!board.contains(r#"href="/projects" title="Projects" aria-current"#));
+    // A viewer gets the menu without the instance settings.
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": format!("ana{}example.com", '\u{40}'), "role": "viewer", "projects": ["default", "journal"]}),
+    )
+    .await;
+    let html = body_text(get(&h, "/projects", Some(&viewer), false).await).await;
+    assert!(html.contains(r#"id="me-menu""#) && !html.contains(r#"href="/settings""#));
 }
 
 #[tokio::test]

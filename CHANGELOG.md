@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Fixed
+
+- **Projects**, **Portfolio** and **Get started** show the account menu again (instance settings, profile, appearance, log out), like the pages inside a project, and the sidebar has a **Projects** entry on every page to come back to the list (#843).
+
 ### Changed
 
 - The query memory pool is 45 % of the memory limit (128 MiB to 768 MiB, 768 MiB with no limit) instead of the limit minus 256 MiB, so the rest of the process has room under a 1 GiB cap (#748, D-133).

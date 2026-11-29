@@ -203,6 +203,19 @@ pub(crate) fn viewer_is_admin() -> bool {
     ADMIN.get().is_some_and(|f| f())
 }
 
+static SIGNED: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// Where pages learn whether someone is signed in (#843): pages with no
+/// project (Projects, Portfolio, Get started) still show the account menu
+/// and the link back to the projects. Set once.
+pub fn set_signed_source(source: fn() -> bool) {
+    let _ = SIGNED.set(source);
+}
+
+fn viewer_is_signed() -> bool {
+    SIGNED.get().is_some_and(|f| f())
+}
+
 static PORTFOLIO: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
 
 /// Where pages learn whether the reader may see two projects or more (the
@@ -373,28 +386,33 @@ fn user_menu(title: &str, signed: bool) -> Markup {
 /// submits the user menu's form, so the page keeps one way out.
 fn drawer(title: &str, project: Option<&ProjectInfo<'_>>, current: Option<&str>) -> Markup {
     let scope = scope_of(title).map(|s| s.1);
-    let Some(p) = project else {
+    // Signed in with no project in the page (#843): the menu still holds
+    // the projects and the account.
+    if project.is_none() && !viewer_is_signed() {
         return html! {
             a.logo-btn href="/" aria-label="OpenLens home" title="OpenLens home" { span.blob aria-hidden="true" {} }
         };
-    };
+    }
     html! {
         button.logo-btn type="button" popovertarget="nav-drawer" aria-label="Menu" title="Menu" {
             span.blob aria-hidden="true" {}
         }
         div.drawer.me-menu #nav-drawer popover role="dialog" aria-label="Menu" {
             a.brand href="/" { span.blob aria-hidden="true" {} "OpenLens" }
-            a.switch href="/projects" {
-                (project_mark(p))
-                span.label { (p.name) small { "Switch project" } }
-            }
-            nav aria-label="Project menu" {
-                @for g in NAV.iter() {
-                    a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
-                        (icon(g.icon)) (g.label)
+            @if let Some(p) = project {
+                a.switch href="/projects" {
+                    (project_mark(p))
+                    span.label { (p.name) small { "Switch project" } }
+                }
+                nav aria-label="Project menu" {
+                    @for g in NAV.iter() {
+                        a href={ "/p/" (p.id) (g.tabs[0].0) } aria-current=[(current == Some(g.label)).then_some("page")] {
+                            (icon(g.icon)) (g.label)
+                        }
                     }
                 }
             }
+            a href="/projects" aria-current=[(title == "Projects").then_some("page")] { (icon("grid")) "Projects" }
             @if viewer_has_portfolio() {
                 a href="/portfolio" aria-current=[(title == "Portfolio").then_some("page")] { (icon("layers")) "Portfolio" }
             }
@@ -499,6 +517,9 @@ fn page(
     let current = project
         .and_then(|p| group_of(title, p.name))
         .map(|g| g.label);
+    // A project page is always read by someone signed in; the others ask
+    // the request (#843: Projects and Portfolio lost the account menu).
+    let signed = project.is_some() || viewer_is_signed();
     let (body, dialog) = lift_dialog(PreEscaped(crate::table_names::name_tables(
         body.into_string(),
     )));
@@ -539,14 +560,19 @@ fn page(
                                 }
                             }
                         }
-                        @if viewer_has_portfolio() {
+                        @if signed {
                             nav.side-nav.side-portfolio aria-label="All projects" {
-                                a href="/portfolio" title="Portfolio" aria-current=[(title == "Portfolio").then_some("page")] {
-                                    (icon("layers")) span.label { "Portfolio" }
+                                a href="/projects" title="Projects" aria-current=[(title == "Projects").then_some("page")] {
+                                    (icon("grid")) span.label { "Projects" }
+                                }
+                                @if viewer_has_portfolio() {
+                                    a href="/portfolio" title="Portfolio" aria-current=[(title == "Portfolio").then_some("page")] {
+                                        (icon("layers")) span.label { "Portfolio" }
+                                    }
                                 }
                             }
                         }
-                        div.side-foot { (user_menu(title, project.is_some())) }
+                        div.side-foot { (user_menu(title, signed)) }
                     }
                     div.content {
                         // On a phone (#801) the bar is the only chrome: the logo
@@ -805,8 +831,8 @@ mod tests {
 
     /// On a phone the top bar is the only chrome (#801): a page with no
     /// breadcrumb and no filters still renders it, marked empty so that
-    /// wider screens keep hiding it. Outside a project, as in the sidebar,
-    /// there is no menu to open: the logo leads home.
+    /// wider screens keep hiding it. Outside a project and signed out, as
+    /// in the sidebar, there is no menu to open: the logo leads home.
     #[test]
     fn every_page_has_a_top_bar_with_the_logo_on_a_phone() {
         let bare = layout("Welcome", None, html! {}).into_string();

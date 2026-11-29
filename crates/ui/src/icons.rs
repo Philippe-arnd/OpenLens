@@ -12,6 +12,10 @@ const ICONS: &[(&str, &str)] = &[
         r#"<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6"/>"#,
     ),
     ("plus", r#"<path d="M12 5.5v13M5.5 12h13"/>"#),
+    (
+        "grid",
+        r#"<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>"#,
+    ),
     ("menu", r#"<path d="M4.5 7h15M4.5 12h15M4.5 17h15"/>"#),
     (
         "globe",
