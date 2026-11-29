@@ -225,9 +225,12 @@ mod tests {
         matches!(c as u32, 0x2600..=0x27BF | 0x1F000..=0x1FAFF)
     }
 
-    /// No inline style or script (CSP), no emoji, no shell.
+    /// No inline style and no script but the password toggle's (CSP,
+    /// D-132), no emoji, no shell.
     fn plain_entry_page(html: &str) {
-        assert!(!html.contains(" style=") && !html.contains("<script"));
+        let toggle = crate::password_toggle::script().into_string();
+        let rest = html.replace(&toggle, "");
+        assert!(!html.contains(" style=") && !rest.contains("<script"));
         assert!(!html.chars().any(is_emoji), "no emoji");
         assert!(!html.contains("<aside") && !html.contains("side-nav"));
         assert!(html.contains("auth-card"));
