@@ -4,6 +4,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **A route slowing down over weeks** (#771, D-121): a new next action (`next_actions`, `GET /api/projects/{id}/next-actions`, the Next actions page) for a production route whose last 7 days are slower than days 22 to 28 ago (p95 1.5 times and 200 ms above, mean 1.3 times above, 50 requests in each), whatever releases happened in between: data growth, a missing index or code getting a little slower on every release. It lists the releases in between (and those that touched the feature, for a key action), the outgoing hosts and runtime numbers that moved, the slowest recent request and the likely causes; a route the verdict already judged slower after a release is left to that release's finding. *Create ticket* drafts it.
+- **Data-store time per route** (#772, D-122): the Node SDK's `instrumentPg(pool)` counts each request's `pg` queries, their time and the time waiting for a free connection; with `captureOutgoing()`, outgoing HTTP calls count on their request's route too. `routes` (API and MCP) gains `stores` per route: calls per request, share of the time in calls and share waiting for a connection, per kind (`postgresql`, `http`); the slowest request shows its own. Only measures: arguments and results pass through unchanged, and a failure stops measuring after one `onError`.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

@@ -1,0 +1,174 @@
+//! The next action of a route slowing down over weeks (#771, D-121).
+
+use super::Finding;
+use crate::routes::RouteStat;
+use crate::routes::drift::{BEFORE_FROM_DAYS, BEFORE_TO_DAYS, Drift, RECENT_DAYS};
+
+/// A route slowing down over weeks (#771, D-121) in `env` (pure).
+#[must_use]
+pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
+    let (r, b) = (&d.recent, &d.before);
+    let name = r.name();
+    let mut evidence = vec![format!(
+        "p95 {:.0} → {:.0} ms, mean {:.0} → {:.0} ms, {} → {} requests (days {}–{} ago, then the last {} days)",
+        b.p95(),
+        r.p95(),
+        b.mean_ms(),
+        r.mean_ms(),
+        b.requests,
+        r.requests,
+        BEFORE_TO_DAYS + 1,
+        BEFORE_FROM_DAYS,
+        RECENT_DAYS,
+    )];
+    evidence.push(match (&r.key_of, d.touched_by.is_empty()) {
+        (Some(f), true) => format!(
+            "{} releases in between, none touched the code of its feature {f}: likely data, not code.",
+            d.releases_between
+        ),
+        (Some(f), false) => format!(
+            "{} releases in between; these touched the code of its feature {f}: {}.",
+            d.releases_between,
+            d.touched_by.join(", ")
+        ),
+        (None, _) => format!(
+            "{} releases in between; its feature is not known (declare the route under `server:` in the feature map).",
+            d.releases_between
+        ),
+    });
+    evidence.push(if d.dependencies.is_empty() {
+        "Outgoing calls: normal (no host slower or failing more).".into()
+    } else {
+        format!(
+            "Outgoing calls moved: {}.",
+            d.dependencies
+                .iter()
+                .map(|c| format!(
+                    "{} p95 {:.0} → {:.0} ms, failures {:.1}% → {:.1}%",
+                    c.host,
+                    c.previous_p95_ms,
+                    c.p95_ms,
+                    c.previous_error_rate * 100.0,
+                    c.error_rate * 100.0
+                ))
+                .collect::<Vec<_>>()
+                .join("; ")
+        )
+    });
+    evidence.push(d.runtime.line());
+    let mut links = vec![format!("/p/{pid}/errors")];
+    if let Some(x) = &r.slowest {
+        evidence.push(format!(
+            "Slowest recent request: {:.0} ms at {}",
+            x.ms, x.time
+        ));
+        if let Some(sid) = x.session_id.as_ref().filter(|_| x.replay) {
+            links.push(format!("/p/{pid}/replays/{sid}"));
+        }
+    }
+    evidence.push(stores_line(r, b));
+    evidence.push(
+        "Next step: likely causes, in order: data growth or a missing index, contention, an outgoing call, \
+         code creep when releases touched the feature."
+            .into(),
+    );
+    Finding {
+        kind: "route".into(),
+        subject: format!("{env}:{name}"),
+        title: format!(
+            "{name} slowed down over weeks: p95 {:.0} → {:.0} ms",
+            b.p95(),
+            r.p95()
+        ),
+        evidence,
+        links,
+        impact: if r.key_of.is_some() { 0.9 } else { 0.7 },
+        confidence: 0.7,
+    }
+}
+
+/// Where the route's time goes in data stores (#772), recent against
+/// earlier, or how to measure it.
+fn stores_line(recent: &RouteStat, before: &RouteStat) -> String {
+    if recent.stores.is_empty() {
+        return "Data stores: not measured (the Node SDK's instrumentPg(pool) and captureOutgoing() add it)."
+            .into();
+    }
+    let parts: Vec<String> = recent
+        .stores
+        .iter()
+        .map(|s| {
+            let was = before.stores.iter().find(|b| b.kind == s.kind);
+            let mut line = format!(
+                "{}: {:.0}% of the time{}, {:.1} calls per request{}",
+                s.kind,
+                s.time_share * 100.0,
+                was.map_or_else(String::new, |b| format!(
+                    " (was {:.0}%)",
+                    b.time_share * 100.0
+                )),
+                s.calls_per_request,
+                was.map_or_else(String::new, |b| format!(
+                    " (was {:.1})",
+                    b.calls_per_request
+                )),
+            );
+            if s.wait_ms > 0.0 {
+                line.push_str(&format!(
+                    ", {:.0}% waiting for a connection{}",
+                    s.wait_share * 100.0,
+                    was.map_or_else(String::new, |b| format!(
+                        " (was {:.0}%)",
+                        b.wait_share * 100.0
+                    )),
+                ));
+            }
+            line
+        })
+        .collect();
+    format!("Data stores: {}.", parts.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routes::StoreStat;
+    use crate::routes::drift::RuntimeMove;
+
+    fn drift(key: Option<&str>, stores: Vec<StoreStat>) -> Drift {
+        let stat = |ms: i64| RouteStat {
+            method: "GET".into(),
+            route: "/api/x".into(),
+            requests: 100,
+            sum_ms: ms * 100,
+            key_of: key.map(str::to_owned),
+            stores: stores.clone(),
+            ..RouteStat::default()
+        };
+        Drift {
+            recent: stat(800),
+            before: stat(200),
+            releases_between: 3,
+            touched_by: Vec::new(),
+            dependencies: Vec::new(),
+            runtime: RuntimeMove::default(),
+        }
+    }
+
+    #[test]
+    fn a_key_action_outranks_another_route_and_measured_stores_replace_the_hint() {
+        let plain = from_drift("p", "production", &drift(None, Vec::new()));
+        let key = from_drift("p", "production", &drift(Some("checkout"), Vec::new()));
+        assert!(key.rank() > plain.rank());
+        assert!(plain.evidence.iter().any(|e| e.contains("not measured")));
+        let pg = StoreStat {
+            kind: "postgresql".into(),
+            calls: 300,
+            time_ms: 60_000.0,
+            ..StoreStat::default()
+        };
+        let measured = from_drift("p", "production", &drift(None, vec![pg]));
+        assert!(measured.evidence.iter().any(|e| e.contains("postgresql")));
+        assert!(!measured.evidence.iter().any(|e| e.contains("not measured")));
+    }
+}

@@ -51,6 +51,7 @@ fn broken() -> Report {
         trace_id: None,
         session_id: Some("browser-1".into()),
         replay: false,
+        stores: Vec::new(),
     });
     new.routes = vec![
         sign_in,

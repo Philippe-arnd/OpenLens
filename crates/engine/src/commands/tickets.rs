@@ -379,6 +379,37 @@ pub async fn draft<H: Host>(
                 "If we apply the change below, the map's health score goes up.".into(),
             )
         }
+        // A route slowing down over weeks (#771): `<environment>:<METHOD> <route>`.
+        "route" => {
+            let (env, name) = subject
+                .split_once(':')
+                .ok_or("Name the environment and the route.")?;
+            let found = crate::routes::drift::find(
+                host.query(),
+                host.meta(),
+                &p.id,
+                env,
+                map.as_ref().map(|(m, _)| m),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            let d = found
+                .iter()
+                .find(|d| d.recent.name() == name)
+                .ok_or("This route is not slowing down any more.")?;
+            let fd = super::actions::from_drift(&p.id, env, d);
+            (
+                fd.title.clone(),
+                format!("`{name}` got slower over weeks without a release that explains it."),
+                fd.evidence.clone(),
+                fd.links.iter().map(|l| format!("{host_url}{l}")).collect(),
+                None,
+                format!(
+                    "If we fix the cause, the p95 of {name} gets back to about {:.0} ms.",
+                    d.before.p95()
+                ),
+            )
+        }
         _ => return Err("Unknown kind of finding.".into()),
     };
     let (current, n) = match metric.as_deref() {
