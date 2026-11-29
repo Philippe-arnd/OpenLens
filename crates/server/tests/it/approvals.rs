@@ -126,7 +126,7 @@ async fn a_write_token_files_a_status_page_and_an_instance_admin_approves_it() {
 #[tokio::test]
 async fn requests_off_the_list_invalid_or_with_a_secret_are_refused() {
     let h = harness();
-    let token = write_token(&h).await;
+    let write = write_token(&h).await;
     for body in [
         serde_json::json!({"command": "tokens.create", "input": {"scope": "admin"}}),
         // Off the list since the owner's decision on #804.
@@ -140,7 +140,7 @@ async fn requests_off_the_list_invalid_or_with_a_secret_are_refused() {
         serde_json::json!({"command": "status_page.set", "input": {"enabled": true}}),
         serde_json::json!({"command": "announcements.send", "input": {"send": true}, "why": "x".repeat(301)}),
     ] {
-        let (s, v) = api_as(&h, "POST", LIST, &token, &body.to_string()).await;
+        let (s, v) = api_as(&h, "POST", LIST, &write, &body.to_string()).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}: {v}");
     }
     assert!(pending(&h).await.is_empty());
@@ -149,7 +149,7 @@ async fn requests_off_the_list_invalid_or_with_a_secret_are_refused() {
     // `admin` token limited to some projects, is refused.
     let read = token(&h, "read", "reader").await;
     assert_eq!(
-        api_as(&h, "GET", LIST, &token, "").await.0,
+        api_as(&h, "GET", LIST, &write, "").await.0,
         StatusCode::FORBIDDEN
     );
     assert_eq!(
