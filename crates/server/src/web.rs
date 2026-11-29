@@ -18,6 +18,7 @@ mod goto;
 mod heatmap;
 mod login;
 mod my_tokens;
+mod password_toggle;
 mod replays;
 mod second_factor;
 pub(crate) use appearance::{current_admin, current_portfolio, display_layer};
@@ -270,25 +271,30 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/assets/player.css", get(player_css))
         .route("/assets/app.css", get(css))
         .route("/assets/app/{file}", get(css_hashed))
+        .route(
+            "/assets/password-toggle/{file}",
+            get(password_toggle::password_toggle_js),
+        )
         .route("/assets/favicon.svg", get(favicon))
         .route("/favicon.ico", get(favicon))
         .route("/theme/{mode}", get(set_theme))
         .route("/nav/{mode}", get(set_nav))
 }
 
-/// Strict headers for every HTML page: no scripts at all, no framing.
+/// Strict headers for every HTML page: no scripts at all (but the password
+/// toggle's on a page with a password field, D-132), no framing.
 pub(crate) fn html_page(status: StatusCode, m: Markup) -> Response {
     html(status, m)
 }
 
 fn html(status: StatusCode, m: Markup) -> Response {
-    let mut r = (status, m).into_response();
+    let page = m.into_string();
+    let csp = password_toggle::csp(&page);
+    let mut r = (status, axum::response::Html(page)).into_response();
     let h = r.headers_mut();
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        ),
+        HeaderValue::from_static(csp),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(

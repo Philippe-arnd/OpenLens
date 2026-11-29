@@ -1223,3 +1223,15 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Why:** a team running several apps on one instance wants one link that says whether "our services" work, without giving out one link per project or paying for a hosted page that aggregates them. Reusing each project's own page keeps one definition of what is public.
 
 **Consequences:** a dedicated host name stays a reverse-proxy rule (docs/deploy), not a setting. The instance has no icon of its own, so the page shows none.
+
+## D-132 (2026-11-29, agent for #827, owner-accepted exception) A show/hide toggle on password fields: the one script besides the replay player
+
+**Decision:** the dashboard stays without client-side JavaScript (D-011, rule 12), with one more narrow exception next to the replay player: a first-party script of a few lines, `crates/ui/assets/password-toggle.js`, that shows or hides what was typed in a password field. Scope, and only that:
+- **Which fields:** the account passwords: the password sign-in (`/login` with password sign-in on), the first-start `/welcome` (password and its repeat) and *My profile → Sign-in* (create an account, set or change a password). Not the admin token, nor API keys or secrets in settings, nor the second factor's password confirmations.
+- **How it is served:** from the same origin at `/assets/password-toggle/<hash>.js` (the start of its SHA-256, cached a year and immutable, like the stylesheet, #579; only the current name answers). No dependency, no inline code, no `eval`.
+- **Policy:** a page gets `script-src 'self'` only when it holds that script's exact `<script>` element, which escaped text cannot produce; every other page keeps the no-script policy (`default-src 'none'`). Inline scripts stay refused everywhere (no `'unsafe-inline'`, no `'unsafe-eval'`).
+- **Progressive enhancement:** the button is rendered `hidden` and the script reveals it, so without JavaScript nothing changes. One button per form controls its password fields (`aria-controls`: a password and its repeat together); it toggles their `type` between `password` and `text`, carries `aria-pressed` and the accessible name "Show password" / "Hide password", and puts the fields back to `password` when the form is sent, so a password is never submitted from a text field (autofill and form history leave it alone).
+
+**Why:** a person setting or typing a long password wants to check what they typed. CSS cannot change an input's `type`, and the CSS-only tricks (`-webkit-text-security` with `:has`) break password managers and screen readers. The owner accepted this exception on 2026-11-29 (#799 point 1, #827).
+
+**Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 in its own PR. Any other script, or this one on another page, needs a new decision.

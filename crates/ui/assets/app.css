@@ -142,6 +142,8 @@
   .btn.danger-solid { background: var(--bad); border-color: var(--bad); color: oklch(99% 0 0); }
   .btn.danger-solid:hover { background: color-mix(in oklab, var(--bad) 85%, var(--ink)); border-color: transparent; }
   :is(.btn, button)[disabled] { opacity: .55; cursor: not-allowed; }
+  :is(.btn, button)[hidden] { display: none; }
+  .pw-toggle { grid-column: 1 / -1; justify-self: start; align-self: start; }
 
   /* Page heading (the v2 page head): title, one muted line, actions at the end. */
   .heading { margin: 8px 0 24px; display: flex; align-items: end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }

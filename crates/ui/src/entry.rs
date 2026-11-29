@@ -75,8 +75,10 @@ pub fn login(failed: bool, sso: bool, email: bool, password: bool) -> Markup {
                         "Password"
                         input #pw name="password" type="password" autocomplete="current-password" required;
                     }
+                    (crate::password_toggle::toggle("pw"))
                     button.btn.primary type="submit" { "Log in" }
                 }
+                (crate::password_toggle::script())
                 // The way back in, always (#428): a lost password, a locked account.
                 details.token-login {
                     summary { "Use the admin token" }
@@ -158,6 +160,8 @@ pub fn welcome(sso: bool, password: bool, errors: &FormErrors) -> Markup {
                         input #again name="again" type="password" autocomplete="new-password" required minlength="12" maxlength="200"
                             aria-invalid=[errors.invalid("again")] aria-describedby=[errors.described_by("again")];
                     }
+                    (crate::password_toggle::toggle("password again"))
+                    (crate::password_toggle::script())
                 }
                 button.btn.primary type="submit" { "Create my admin account" }
             }

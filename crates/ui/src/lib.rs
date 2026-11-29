@@ -41,6 +41,10 @@ mod maintenance;
 mod manage;
 mod my_tokens;
 mod next_actions;
+mod password_toggle;
+pub use password_toggle::{
+    PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
+};
 mod people;
 mod portfolio;
 mod profile;
@@ -123,17 +127,21 @@ pub const CSS: &str = include_str!("../assets/app.css");
 /// keep the file for a year (#579).
 pub fn css_file() -> &'static str {
     static FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FILE.get_or_init(|| {
-        use sha2::Digest;
-        use std::fmt::Write;
-        let digest = sha2::Sha256::digest(CSS.as_bytes());
-        let mut name = String::with_capacity(20);
-        for b in digest.iter().take(8) {
-            let _ = write!(name, "{b:02x}");
-        }
-        name.push_str(".css");
-        name
-    })
+    FILE.get_or_init(|| hashed_name(CSS, "css"))
+}
+
+/// An immutable asset's file name: the start of its SHA-256, then `ext`.
+pub(crate) fn hashed_name(body: &str, ext: &str) -> String {
+    use sha2::Digest;
+    use std::fmt::Write;
+    let digest = sha2::Sha256::digest(body.as_bytes());
+    let mut name = String::with_capacity(20);
+    for b in digest.iter().take(8) {
+        let _ = write!(name, "{b:02x}");
+    }
+    name.push('.');
+    name.push_str(ext);
+    name
 }
 
 /// Where every page links the stylesheet: `/assets/app/<hash>.css`.
