@@ -319,6 +319,10 @@ pub(crate) fn change(
     Ok(rules)
 }
 
+/// The rules after a change, and the re-labelling it ran, if any (its
+/// error as text).
+pub(crate) type Changed = (Rules, Option<Result<env::Relabelled, String>>);
+
 /// [`change`], then the re-labelling of the new rule's host (#802,
 /// D-126): a rule set with `environment_rule` moves that host's past
 /// events (exact or `*.suffix`, the last [`env::RELABEL_DAYS`] days) to
@@ -329,7 +333,7 @@ pub(crate) fn change_and_relabel(
     state: &AppState,
     project: &str,
     c: &RuleChange,
-) -> Result<(Rules, Option<Result<env::Relabelled, String>>), (StatusCode, String)> {
+) -> Result<Changed, (StatusCode, String)> {
     let rules = change(state, project, c)?;
     let relabelled = c
         .environment_rule
