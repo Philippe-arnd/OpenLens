@@ -123,19 +123,10 @@ jobs:
           body="Names $TAG in the CHANGELOG and moves main to $next. Opened by the release train."
           # A PR opened with this token starts no CI: start it on the branch
           # (its checks land on the same commit), wait, then merge.
-          # A PR opened with the workflow token also gets a pull_request CI
-          # run that Actions holds for approval and that never starts (#692):
-          # it only shows red on the PR, so delete it once CI is dispatched.
-          drop_held_runs() {
-            gh run list --workflow ci.yml --branch "$branch" --event pull_request --limit 20 \
-              --json databaseId,conclusion -q '.[]|select(.conclusion=="action_required")|.databaseId' |
-              while read -r id; do gh run delete "$id" > /dev/null || true; done
-          }
           merged() {
             url=$(GH_TOKEN="$PR_TOKEN" gh pr create --base main --head "$branch" --title "Release $TAG, develop $next" --body "$body") || return 1
             gh workflow run ci.yml --ref "$branch" || return 1
             sleep 20
-            drop_held_runs
             run=$(gh run list --workflow ci.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId -q '.[0].databaseId')
             [ -n "$run" ] && gh run watch "$run" --exit-status --interval 60 > /dev/null || return 1
             GH_TOKEN="$PR_TOKEN" gh pr merge "$url" --merge --delete-branch

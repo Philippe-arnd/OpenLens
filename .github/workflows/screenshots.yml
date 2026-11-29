@@ -137,17 +137,8 @@ jobs:
           if ! url=$(GH_TOKEN="$PR_TOKEN" gh pr create --base main --head "$branch" --title "Screenshots of $TAG" --body "$body"); then
             echo "::error::could not open the PR; the images are on $branch and in the artifact"; exit 1
           fi
-          # A PR opened with the workflow token also gets a pull_request CI
-          # run that Actions holds for approval and that never starts (#692):
-          # it only shows red on the PR, so delete it once CI is dispatched.
-          drop_held_runs() {
-            gh run list --workflow ci.yml --branch "$branch" --event pull_request --limit 20 \
-              --json databaseId,conclusion -q '.[]|select(.conclusion=="action_required")|.databaseId' |
-              while read -r id; do gh run delete "$id" > /dev/null || true; done
-          }
           gh workflow run ci.yml --ref "$branch"
           sleep 20
-          drop_held_runs
           run=$(gh run list --workflow ci.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId -q '.[0].databaseId')
           if [ -z "$run" ] || ! gh run watch "$run" --exit-status --interval 60 > /dev/null; then
             echo "::error::CI did not pass on $url; it waits for a merge"; exit 1
