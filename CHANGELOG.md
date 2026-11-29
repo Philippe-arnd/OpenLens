@@ -4,6 +4,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-29
+
 ### Added
 
 - **Instance status page** (#803, D-129): one public page for the whole instance at `/status` (with `/status.json`, `/status/badge.svg` and `/status/feed.atom`). An instance admin picks up to 20 projects among those whose own page is on; each shows as a section, the overall state is the worst one, and announcements and maintenance are merged and labelled by project.
@@ -692,7 +694,8 @@ These changes concern instances that ran pre-release builds:
 - Every input is treated as hostile: bounded sizes, a rejection list per event, no `unwrap`/`panic` in production code, and read-only SQL scoped to one project with time, memory and row caps.
 - HMAC session cookies (`HttpOnly`, `SameSite=Lax`), and origin checks on dashboard forms.
 
-[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Philippe-arnd/OpenLens/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/Philippe-arnd/OpenLens/compare/v0.6.1...v0.7.0
