@@ -124,6 +124,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("tokens.create", "token_create"),
     ("tokens.assign", "token_owner"),
     ("tokens.revoke", "token_revoke"),
+    // Approval requests (#804, D-130).
+    ("approvals.request", "approval_request"),
+    ("approvals.list", "approval_list"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.
@@ -152,6 +155,9 @@ const PENDING: &[&str] = &[
     // the Next actions page.
     "actions.approve",
     "actions.dismiss",
+    // A person approves or declines a request on the project's Setup
+    // progress page (#804, D-130): no agent decides.
+    "approvals.decide",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind

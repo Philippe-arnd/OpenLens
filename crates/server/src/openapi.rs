@@ -179,6 +179,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "Propose to work on a next action (`note`): its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
     ),
     (
+        "GET",
+        "/api/projects/{project}/approvals",
+        "read",
+        "Approval requests waiting for a person, oldest first (#804), and `approve_at`, the page where they are approved.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/approvals",
+        "write",
+        "File an approval request (`command`, `input`, `why`): one prepared command from a fixed list, checked now, run when a person approves it on the project's Setup progress page. Secrets are refused.",
+    ),
+    (
         "POST",
         "/api/projects/{project}/import",
         "write",

@@ -139,7 +139,7 @@ pub struct View {
 
 /// The projects whose own page is on: one indexed lookup per project of
 /// the instance, at most [`MAX_CANDIDATES`] listed.
-fn candidates(meta: &Meta) -> Result<Vec<Candidate>, Error> {
+pub(crate) fn candidates(meta: &Meta) -> Result<Vec<Candidate>, Error> {
     let mut out = Vec::new();
     for p in meta.projects().map_err(storage)? {
         if out.len() >= MAX_CANDIDATES {

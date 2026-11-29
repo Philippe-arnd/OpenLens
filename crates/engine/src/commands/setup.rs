@@ -82,6 +82,9 @@ pub struct Status {
     /// What to propose to the user next, only what is not on yet, in a
     /// fixed order (#779).
     pub suggestions: Vec<Suggestion>,
+    /// The approval requests waiting for a person, in the projects the
+    /// caller may see (#804): send your user to each `approve_at`.
+    pub waiting_on_human: Vec<super::approvals::Waiting>,
 }
 
 /// Where a step is explained: the tool that does or checks it, and the
@@ -400,6 +403,8 @@ pub fn status<H: Host>(
     let done = steps.iter().filter(|s| s.done).count();
     let next = next_step(&steps, best);
     let suggestions = best.map_or_else(Vec::new, |w| suggestions(host, w));
+    let ids: Vec<&str> = projects.iter().map(|w| w.id.as_str()).collect();
+    let waiting_on_human = super::approvals::waiting(meta, &ids, now.timestamp());
     Ok(Status {
         total: steps.len(),
         done,
@@ -410,6 +415,7 @@ pub fn status<H: Host>(
         agent_active,
         next,
         suggestions,
+        waiting_on_human,
         steps,
     })
 }

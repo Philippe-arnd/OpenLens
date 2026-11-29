@@ -44,14 +44,31 @@ pub fn get_started_card(s: &Status) -> Markup {
     }
 }
 
+/// "2 waiting for you": the approval requests of the agent (#804),
+/// linking to the first one's *Setup progress*; nothing when none waits.
+fn waiting_line(s: &Status) -> Markup {
+    let Some(first) = s.waiting_on_human.first() else {
+        return html! {};
+    };
+    html! {
+        p.small {
+            a href=(first.approve_at) { (s.waiting_on_human.len()) " waiting for you" }
+            ": changes your agent prepared, to approve or decline."
+        }
+    }
+}
+
 fn steps_card(s: &Status) -> Markup {
     if s.complete() {
         return html! {
             section.card.wide.setup aria-label="Get started" {
-                div.setup-head { div.section-head {
-                    h2 { (icon("task")) "Set up" }
-                    span.muted { "Your account, your agent and a wired app. Each project's Settings track the rest." }
-                } }
+                div.setup-head {
+                    div.section-head {
+                        h2 { (icon("task")) "Set up" }
+                        span.muted { "Your account, your agent and a wired app. Each project's Settings track the rest." }
+                    }
+                    (waiting_line(s))
+                }
             }
         };
     }
@@ -68,6 +85,7 @@ fn steps_card(s: &Status) -> Markup {
                 @if let Some(w) = &s.watch_url {
                     p.small { "Follow what your agent does, step by step: " a href=(w) { "Setup progress" } "." }
                 }
+                (waiting_line(s))
             }
             div.steps {
                 @for (i, st) in steps.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
@@ -289,6 +307,7 @@ mod tests {
             agent_active: false,
             next: None,
             suggestions: Vec::new(),
+            waiting_on_human: Vec::new(),
         }
     }
 

@@ -22,6 +22,7 @@ pub mod actions;
 pub mod alert_channels;
 pub mod alerts;
 pub mod announcements;
+pub mod approvals;
 pub mod ask;
 pub mod board;
 pub mod capacity;
@@ -225,6 +226,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<tokens::Create>(),
     spec::<tokens::Assign>(),
     spec::<tokens::Revoke>(),
+    // Approval requests: the agent prepares, a person approves (#804, D-130).
+    spec::<approvals::File>(),
+    spec::<approvals::List>(),
+    spec::<approvals::Decide>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).
@@ -335,6 +340,22 @@ pub trait Host: Sync {
                 error: Some("this host sends no alert".into()),
                 ..alert_channels::Attempt::default()
             }
+        }
+    }
+    /// Apply an approved change to a project's environment rules (#804):
+    /// a host rule with the re-labelling of its past events, or the host
+    /// allow-list. What was done, in one sentence. A host that keeps no
+    /// rules refuses it.
+    fn apply_environments(
+        &self,
+        project: &str,
+        change: &approvals::EnvChange,
+    ) -> impl Future<Output = Result<String, Error>> + Send {
+        let _ = (project, change);
+        async {
+            Err(Error::Unavailable(
+                "this host keeps no environment rules".into(),
+            ))
         }
     }
     /// Where the project files its GitHub issues, when a repository and a

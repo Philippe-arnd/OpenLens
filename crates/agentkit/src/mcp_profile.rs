@@ -28,6 +28,8 @@ pub enum Profile {
 pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "accounts",
     "acquisition",
+    "approval_list",
+    "approval_request",
     "audience",
     "board",
     "board_job",

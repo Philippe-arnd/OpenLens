@@ -372,6 +372,8 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_status_page::specs());
         // API tokens and their owners (#807).
         tools.extend(crate::mcp_tokens::specs());
+        // Approval requests (#804).
+        tools.extend(crate::mcp_approvals::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -936,6 +938,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
+                .or_else(|| crate::mcp_approvals::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

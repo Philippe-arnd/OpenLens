@@ -78,6 +78,14 @@ impl Host for AppState {
         crate::alert_send::send(channel.clone(), msg.clone()).await
     }
 
+    async fn apply_environments(
+        &self,
+        project: &str,
+        change: &openlens_engine::commands::approvals::EnvChange,
+    ) -> Result<String, openlens_engine::commands::Error> {
+        crate::approvals::apply_environments(self, project, change).await
+    }
+
     fn github(&self, project: &str) -> Option<GitHub> {
         crate::tickets::github(self, project).map(|(api, repo, token)| GitHub { api, repo, token })
     }

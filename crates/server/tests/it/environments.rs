@@ -62,7 +62,7 @@ pub(super) async fn api(
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
-async fn seeded(h: &Harness) {
+pub(super) async fn seeded(h: &Harness) {
     for _ in 0..100 {
         if h.state
             .meta
@@ -78,7 +78,7 @@ async fn seeded(h: &Harness) {
 }
 
 /// Environments stored per host, from the Parquet files.
-async fn stored(h: &Harness) -> std::collections::BTreeMap<String, Vec<String>> {
+pub(super) async fn stored(h: &Harness) -> std::collections::BTreeMap<String, Vec<String>> {
     openlens_server::flush_now(&h.state).unwrap();
     let r = h
         .state

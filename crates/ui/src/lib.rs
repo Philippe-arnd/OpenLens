@@ -11,6 +11,8 @@ use maud::{Markup, PreEscaped, html};
 
 mod alert_channels;
 mod announcements;
+mod approvals;
+pub use approvals::approvals_card;
 mod audience;
 mod board;
 mod board_job;
