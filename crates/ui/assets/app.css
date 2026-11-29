@@ -862,6 +862,11 @@
     .steps .step > :last-child { grid-column: 2; justify-self: start; }
   }
 
+  /* Get started (#777): the compact line atop the projects and the board. */
+  .get-started-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; padding: 10px 16px; color: var(--ink); text-decoration: none; }
+  .get-started-line svg.progress { flex: 1 1 120px; max-width: 220px; }
+  .agent-blocks h3 { margin: 18px 0 6px; font-size: var(--step-0); }
+
   .form-card.danger { border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); }
 
   /* Form card: the form is the card; fields in a grid, help under each. */

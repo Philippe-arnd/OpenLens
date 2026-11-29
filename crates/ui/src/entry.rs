@@ -115,7 +115,9 @@ pub fn login_continue(action: &str) -> Markup {
 
 /// First login with the admin token or the agent's link: create your own
 /// admin account (named in the team list, and the one SSO signs in to).
-pub fn welcome(sso: bool, error: Option<&str>) -> Markup {
+/// With password sign-in on, the account gets its password here, so the
+/// owner can come back without the token (#775).
+pub fn welcome(sso: bool, password: bool, error: Option<&str>) -> Markup {
     auth_page(
         "Welcome",
         html! {
@@ -125,13 +127,25 @@ pub fn welcome(sso: bool, error: Option<&str>) -> Markup {
             form.auth-form method="post" action="/welcome" {
                 label.field for="email" {
                     "Your email"
-                    input #email name="email" type="email" autocomplete="email" required autofocus;
+                    input #email name="email" type="email" autocomplete="username" required autofocus maxlength="200";
+                }
+                @if password {
+                    label.field for="password" {
+                        "Password"
+                        input #password name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200";
+                        small { "At least 12 characters; a few words work well." }
+                    }
+                    label.field for="again" {
+                        "Again"
+                        input #again name="again" type="password" autocomplete="new-password" required minlength="12" maxlength="200";
+                    }
                 }
                 button.btn.primary type="submit" { "Create my admin account" }
             }
             a.btn.ghost href="/" { "Skip for now" }
             p.small {
-                @if sso { "Next time, sign in with your company account." }
+                @if password { "Next time, sign in with this email and password. The admin token stays the way back in." }
+                @else if sso { "Next time, sign in with your company account." }
                 @else { "Next time, use a login link from your agent (" code { "openlens-cli login-link --email you@… --role admin" } ") or the admin token." }
             }
         },
@@ -204,8 +218,8 @@ mod tests {
             &all,
             &token,
             &login_continue("/l/abc").into_string(),
-            &welcome(false, Some("nope")).into_string(),
-            &welcome(true, None).into_string(),
+            &welcome(false, true, Some("nope")).into_string(),
+            &welcome(true, false, None).into_string(),
             &crate::login_code("ch", true).into_string(),
         ] {
             plain_entry_page(html);
@@ -226,6 +240,19 @@ mod tests {
         assert!(or < hint && token[hint..].contains("openlens-cli login-link"));
     }
 
+    /// The welcome page sets the password with the account while password
+    /// sign-in is on, and asks for the email only on SSO installs (#775).
+    #[test]
+    fn welcome_asks_for_a_password_unless_password_sign_in_is_off() {
+        let with = welcome(false, true, None).into_string();
+        assert!(tag_of(&with, "password").contains("type=\"password\""));
+        assert!(tag_of(&with, "again").contains("autocomplete=\"new-password\""));
+        assert!(with.contains("Skip for now"));
+        let sso = welcome(true, false, None).into_string();
+        assert!(!sso.contains("name=\"password\"") && !sso.contains("name=\"again\""));
+        assert!(sso.contains("id=\"email\"") && sso.contains("company account"));
+    }
+
     #[test]
     fn every_brand_outside_the_shell_is_the_morphing_blob() {
         let shared = render_shared(|| message("Gone", "This link expired.")).into_string();
@@ -233,7 +260,7 @@ mod tests {
             login(false, false, false, false).into_string(),
             login(true, true, true, true).into_string(),
             login_continue("/l/abc").into_string(),
-            welcome(false, None).into_string(),
+            welcome(false, true, None).into_string(),
             crate::login_code("ch", true).into_string(),
             shared,
         ] {

@@ -40,6 +40,7 @@ pub mod release_notes;
 pub mod releases;
 pub mod routes;
 pub mod runtime;
+pub mod setup;
 pub mod status_page;
 pub mod tickets;
 pub mod uptime;
@@ -203,6 +204,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<feedback::List>(),
     // Account health (#719).
     spec::<accounts::List>(),
+    // Get started, the instance's first setup (#777).
+    spec::<setup::Get>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).
@@ -315,6 +318,16 @@ pub trait Host: Sync {
     /// Nothing is known by default, and the floors apply.
     fn capacity_inputs(&self) -> crate::capacity::Inputs {
         crate::capacity::Inputs::default()
+    }
+    /// Password sign-in is on (#428): *Get started* then wants the
+    /// first admin account to have a password (#777). On by default.
+    fn password_login(&self) -> bool {
+        true
+    }
+    /// What the setup reads of the instance's configuration (#779):
+    /// SMTP, the S3 copy, the AI key. Nothing by default.
+    fn instance_facts(&self) -> setup::InstanceFacts {
+        setup::InstanceFacts::default()
     }
     /// This server's fixed public address (`https://analytics.example.com`),
     /// when one is configured: the links a background pass writes outside

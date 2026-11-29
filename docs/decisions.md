@@ -1104,3 +1104,47 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Consequences:** `routeOf` stays in the SDK; the server and the stats events are unchanged (`http.route` carries the new values). Journal and Kanban show `/api/auth/*` after they bump the vendored SDK.
 
+## D-121 (2026-11-29, agent for #771, owner-confirmed) Next actions: a route slowing down over weeks, compared week to week across releases
+
+**Decision:**
+- A new finding kind of `actions.next` (D-114), `route` (subject `<environment>:<METHOD> <route>`): a production route whose **last 7 days** are slower than **days 22 to 28 ago**, whatever releases happened in between (`openlens_engine::routes::drift`).
+- **Rule, fixed:** at least 50 requests in each period; p95 (merged histograms) at least 1.5 times **and** 200 ms above, as in the verdict (D-083), **and** the mean (`sum / count`, exact) at least 1.3 times above, because the p95 is a bucket's upper bound (250 → 500 → 750 ms) and a small move across a bucket edge must not count. Health checks (D-110), `(unmatched)` and `(regex)` are never judged. A route the verdict judged slower between two consecutive releases of the span (up to 100 releases read) is left out: that release explains it, and the release finding says so.
+- **The finding carries** both periods' p95, mean and requests; the releases in between and, for a key action (`server:`, D-083), those that touched its feature's code (D-095); the outgoing hosts slower or failing more between the periods (D-090); the runtime's event-loop delay p99 and largest RSS when they moved (1.5 times, and 10 ms for the delay); the slowest recent request with its replay; the data stores' share of the time when the app measures them (D-122); and the likely causes in order.
+- **Rank:** impact 0.9 for a key action, else 0.7; confidence 0.7. A regressed release (1 × 0.9) still ranks first.
+- `tickets.draft` drafts it (no success metric: the hypothesis names the earlier p95).
+- Computed on each `actions.next` call, like the other kinds: one grouped query over the two periods (at most about 1 M small rows at the SDK's bound of 500 keys a window), plus the release, dependency and runtime reads only when a route qualifies.
+
+**Why:** the verdict compares a release with the one before, and the route alerts only watch 5xx. Nothing saw a route getting slower with no code change (data growth, a missing index, contention), which only production shows, nor one getting a little slower on each of many releases. Comparing a release live for 14 days, the first idea, would never fire on apps that ship twice a day (#771). The mean as a second condition costs nothing and removes the bucket-edge false positives.
+
+**Consequences:** no new setting, no SDK or app change. A route needs four weeks of stats before it can be judged. A route slower because traffic grew is found too, and the finding's runtime line says so when the process is under pressure. The verdict's exclusion reads at most 500 route rows across the span's releases, the busiest first: a quiet release's routes may be missing from it, and they were too few to judge anyway.
+
+## D-122 (2026-11-29, agent for #772, owner-confirmed) Data-store time per route: per kind, from the Node SDK, `pg` first
+
+**Decision:**
+- The Node SDK's `express()` opens one `AsyncLocalStorage` context per request. **`instrumentPg(pool)`** wraps that pool's `connect` and the clients it hands out (`pool.query` goes through them): each query made inside a request counts there, with its time, and the time spent waiting for a free connection counts apart. The pool's wait queue keeps the caller's context (`AsyncResource.bind`), so a query handed a client by another request's release lands on its own route. Queries outside a request are not counted. With `captureOutgoing()` (D-090), outgoing HTTP calls made during a request count there too, under kind `http`.
+- **Kinds** are `db.system.name` values of the OpenTelemetry semantic conventions plus `http`: `postgresql` and `http` in this version (`STORE_KINDS`, SDK and engine). Each later driver is an adapter that adds its kind: those with diagnostics channels (`mysql2`, `ioredis`, `@redis/client`, postgres.js) need no app code; `mongodb`, `better-sqlite3` and Prisma need one call.
+- **Sent** on the existing `$request_stats` point, flat so the server reads them like the histogram: `store.<kind>.calls` (sum), `.calls_max` (most in one request), `.time` and `.wait` (seconds). An exemplar carries the same numbers for its request in `filtered_attributes`. No new event.
+- **Read** by `routes.list` (`GET /api/projects/{id}/routes`, MCP `routes`: `stores` per route with calls per request, `time_share`, `wait_share`) and by the D-121 finding; the verdict does not judge them. The other route reads (verdict, trend, alerts) do not pay for the columns.
+- **Never break the app:** the wrapper only measures; arguments, callbacks and results pass through unchanged. If its bookkeeping fails, it reports once to `onError` and stops measuring that pool.
+- **Left out:** SQL text or a normalised statement (values could leak, distinct values explode, and an agent with the code finds the query), per-query detail and lock waits (traces, out of scope: D-082, D-085, D-090), a global patch of `pg` (a driver upgrade would break it silently).
+
+**Why:** when a route slows down (D-121), the question left is whether the time goes to a data store and in which form: many queries per request, slow queries, or waiting for a connection. They call for opposite fixes, so they are measured apart. `pg` and `pg-pool` publish no diagnostics channel, so an explicit wrapper next to the pool's creation is the smallest safe hook.
+
+**Consequences:** a few numbers per kind more on at most 72,000 points a day; the SDK's overhead is under a microsecond per query. An app that does not call `instrumentPg` or `captureOutgoing` shows no `stores`, never zeros. Calls per request are averaged over every request of the route, including those made before the app instrumented its pool.
+
+## D-123 (2026-11-29, agent for #780, owner-confirmed) MCP over Streamable HTTP at `/mcp`: JSON answers, API tokens only, no file access
+
+**Decision:**
+- The server serves the MCP tools itself at **`POST /mcp`**: one JSON-RPC message in, one JSON answer out (`application/json`), as the 2025-06-18 Streamable HTTP transport allows. No event stream and no session: `GET` and `DELETE` answer 405, a notification answers 202, and a batch (an array) is refused with `-32600`.
+- The tools are the ones `openlens-cli mcp` serves (`crates/agentkit`, moved out of the CLI as is). Each tool calls **this server's own router in-process**, with the caller's `Authorization`: scopes, project limits, audit, rate limits and error codes are the REST API's, with no second copy of any rule (rule 10).
+- **Auth:** `olt_` API tokens only, checked before anything else. The admin token is refused (owner-confirmed on #780), so an agent always holds a revocable credential. No cookie is read, and the route is outside the form CSRF check because it checks its own `Origin`.
+- **`Origin`**, when sent, must be this server's (the protocol's guard against DNS rebinding); otherwise 403.
+- **No file access** (AGENTS.md rule 15): `feature_map_lint` and `feature_map_push` take the map's text as `content`. Over HTTP the lint checks the map only and says so (`code_checked: false`, rule 11), pointing to `openlens-cli features lint --src .` in the app's CI.
+- **Bounds:** a message of at most 4 MB (`MAX_LINE`, as over stdio; over it `-32600`), and the same result cap and truncation hint as stdio.
+- **Profile:** the product tools by default, `/mcp?profile=ops|all` as `--profile` (D-115).
+- `initialize`'s `clientInfo` is recorded on the token (#778) as `<name>/<version> (mcp http)`.
+- No macOS build of `openlens-cli` (owner-confirmed): with `/mcp` the CLI is only needed in CI (`release`, `sourcemaps`, `features lint --src`).
+
+**Why:** connecting a coding agent on a laptop meant installing a Linux-only binary or compiling it with a Rust toolchain. A URL and a token are all an MCP client needs.
+
+**Consequences:** no new setting. A reverse proxy must pass `/mcp` with its `Authorization` header and bodies up to 4 MB. *Get started → Connect your coding agent* shows the one-line `claude mcp add --transport http` setup; the stdio CLI stays documented for CI.

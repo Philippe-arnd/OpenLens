@@ -70,7 +70,11 @@ pub fn board(
     marks: &[Mark],
 ) -> Markup {
     if b.total_events == 0 {
-        return layout("Focus board", Some(p), empty(p, host));
+        return layout(
+            "Focus board",
+            Some(p),
+            html! { (crate::get_started::get_started_counts(b.get_started)) (empty(p, host)) },
+        );
     }
     let scope = match (&f.role, &f.release) {
         (Some(r), Some(v)) => format!("{r} · {v}"),
@@ -84,6 +88,7 @@ pub fn board(
         context_bar(p.id, b, f, "", true),
         html! {
             div.board {
+                (crate::get_started::get_started_counts(b.get_started))
                 div.page-head {
                     div {
                         h1 { "Focus board" }

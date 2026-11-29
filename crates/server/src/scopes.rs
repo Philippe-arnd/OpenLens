@@ -48,7 +48,7 @@ fn open_to_limited(method: &Method, path: &str) -> bool {
     (*method == Method::GET
         && matches!(
             path,
-            "/api/projects" | "/api/openapi.json" | "/api/portfolio" | "/api/digest"
+            "/api/projects" | "/api/openapi.json" | "/api/portfolio" | "/api/digest" | "/api/setup"
         ))
         || (*method == Method::POST && path == "/api/feature-map/validate")
 }
@@ -106,8 +106,11 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .strip_prefix("/api/projects/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "environments" || tail == "environments/allow");
+    // Creating a project is a `write` (#776): a coding agent wires an app
+    // with the agent token, never the admin token. A project-limited token
+    // is still refused it (`/api/projects` is not in `open_to_limited`).
     if admin_area
-        || (path == "/api/projects" && *method != Method::GET)
+        || (path == "/api/projects" && !matches!(*method, Method::GET | Method::POST))
         || (project_itself && *method != Method::GET)
         || relabel
     {
@@ -150,6 +153,36 @@ fn denied(msg: &str) -> Response {
     crate::capture::error(StatusCode::FORBIDDEN, msg)
 }
 
+/// The header a client names itself with (#778).
+pub(crate) const CLIENT: &str = "x-openlens-client";
+use openlens_engine::commands::setup::{ADMIN_CLIENT, ADMIN_USED};
+
+/// The client a request names, when it is short printable ASCII (at most
+/// 80 bytes); anything else is ignored.
+fn client_of(headers: &axum::http::HeaderMap) -> Option<String> {
+    let v = headers.get(CLIENT)?.to_str().ok()?.trim();
+    (!v.is_empty() && v.len() <= 80 && v.bytes().all(|b| (0x20..0x7f).contains(&b)))
+        .then(|| v.to_owned())
+}
+
+/// Record the admin token's use by `client`, at most once a minute unless
+/// the client changes (blocking).
+fn admin_token_used(meta: &openlens_meta::Meta, client: &str) {
+    let now = chrono::Utc::now();
+    let recent = meta
+        .setting(ADMIN_USED)
+        .ok()
+        .flatten()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok())
+        .is_some_and(|at| (now - at.with_timezone(&chrono::Utc)).num_seconds() < 60);
+    let same = meta.setting(ADMIN_CLIENT).ok().flatten().as_deref() == Some(client);
+    if recent && same {
+        return;
+    }
+    let _ = meta.set_setting(ADMIN_CLIENT, client);
+    let _ = meta.set_setting(ADMIN_USED, &now.to_rfc3339());
+}
+
 /// The middleware.
 pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     req.headers_mut().remove(MARK);
@@ -159,18 +192,27 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
     if !path.starts_with("/api/") && path != "/metrics" {
         return next.run(req).await;
     }
-    let Some(given) = req
+    let bearer = req
         .headers()
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|t| t.trim().to_owned())
-        .filter(|t| t.starts_with("olt_"))
-    else {
+        .map(|t| t.trim().to_owned());
+    let client = client_of(req.headers());
+    let Some(given) = bearer.clone().filter(|t| t.starts_with("olt_")) else {
+        // The admin token used by a client that names itself: kept, so the
+        // dashboard can say an agent holds the super-token (#778).
+        if let (Some(t), Some(c)) = (bearer, client)
+            && path.starts_with("/api/")
+            && crate::admin_token_matches(&state, &t)
+        {
+            let meta = state.meta.clone();
+            let _ = tokio::task::spawn_blocking(move || admin_token_used(&meta, &c)).await;
+        }
         return next.run(req).await;
     };
     let meta = state.meta.clone();
-    let found = tokio::task::spawn_blocking(move || meta.api_token(&given))
+    let found = tokio::task::spawn_blocking(move || meta.api_token(&given, client.as_deref()))
         .await
         .ok()
         .and_then(Result::ok)
@@ -213,7 +255,7 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
 
 #[cfg(test)]
 mod tests {
-    use super::{Scope, required};
+    use super::{Scope, open_to_limited, required};
     use axum::http::Method;
 
     #[test]
@@ -229,7 +271,9 @@ mod tests {
             Scope::Write
         );
         assert_eq!(required(&Method::DELETE, "/api/projects/a"), Scope::Admin);
-        assert_eq!(required(&Method::POST, "/api/projects"), Scope::Admin);
+        assert_eq!(required(&Method::POST, "/api/projects"), Scope::Write);
+        assert_eq!(required(&Method::PATCH, "/api/projects/a"), Scope::Admin);
+        assert!(!open_to_limited(&Method::POST, "/api/projects"));
         assert_eq!(required(&Method::GET, "/api/users"), Scope::Admin);
         assert_eq!(required(&Method::POST, "/api/login-links"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/tokens"), Scope::Admin);

@@ -5,6 +5,8 @@
 use clap::Subcommand;
 use serde_json::{Value, json};
 
+use openlens_agentkit::slug_path;
+
 use crate::{Body, Client, out};
 
 #[derive(Subcommand)]
@@ -83,20 +85,6 @@ pub(crate) fn set_body(
         body.insert("components".into(), Value::Array(list));
     }
     Ok(Value::Object(body))
-}
-
-/// A slug as a path segment: only the characters a slug may hold.
-pub(crate) fn slug_path(slug: &str) -> Result<String, String> {
-    if !slug.is_empty()
-        && slug.len() <= 40
-        && slug
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
-        Ok(format!("/status/{slug}.json"))
-    } else {
-        Err("a slug is 3 to 40 of a-z, 0-9 and -".into())
-    }
 }
 
 /// Run one `status-page` subcommand: true when the server agreed.

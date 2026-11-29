@@ -101,7 +101,7 @@ None of these is needed. Each feature stays off until its variables are set.
 | --- | --- |
 | Where the server listens (default `0.0.0.0:8686`) and keeps its data (default `./data`; `/data` in the image) | `OPENLENS_ADDR`, `OPENLENS_DATA_DIR` |
 | Choose the admin token yourself, instead of a generated one and a one-hour owner link in the first log (#342) | `OPENLENS_ADMIN_TOKEN` |
-| Turn off email + password sign-in (#428), for installs that sign in with SSO only. On by default: after the first sign-in with the token, *My profile* creates your admin account (email + password), and the login page leads with it. **The admin token always works** on the login page (*Use the admin token*): it is the way back in after a lost password. An admin can also reset a member's password from *Team* (a one-time link). Each member can add an authenticator app as a second factor on *My profile → Sign-in* (#440); it is sealed with the same key as the S3 secret, so a store restored without that key loses the second factors | `OPENLENS_PASSWORD_LOGIN=off` |
+| Turn off email + password sign-in (#428), for installs that sign in with SSO only. On by default: the first sign-in with the token opens *Welcome*, which creates your admin account with its email and password (#775; with the setting off it asks for the email only), and the login page then leads with it. Signed in with the token later, *My profile* offers the same account creation. **The admin token always works** on the login page (*Use the admin token*): it is the way back in after a lost password. An admin can also reset a member's password from *Team* (a one-time link). Each member can add an authenticator app as a second factor on *My profile → Sign-in* (#440); it is sealed with the same key as the S3 secret, so a store restored without that key loses the second factors | `OPENLENS_PASSWORD_LOGIN=off` |
 | A project `default` with this capture key, created at start when there is no project yet (CI, demos, templates) | `OPENLENS_PROJECT_KEY` |
 | *Create ticket* posts the drafted issue to GitHub (else it is stored encrypted from the ticket page, or you copy the Markdown). The same repository and token read each release's pull requests (release notes) and write a production release's healthy or regressed verdict back (#575): a commit status `openlens/release`, a note in the GitHub release, one comment per pull request, an issue when regressed. Permissions on the app's repository: a fine-grained token with *Metadata* read, *Contents*, *Commit statuses*, *Issues* and *Pull requests* read and write (or a classic token with `repo`, `public_repo` for a public repository). A permission left out is reported on the Releases page and in `release_report`, and that part is not written; nothing else breaks. Links back to OpenLens need `OPENLENS_PUBLIC_URL` | `OPENLENS_GITHUB_TOKEN` |
 | Single sign-on (OpenID Connect). Register `<public url>/oidc/callback` as the redirect URI. Only invited emails (Team) can sign in. | `OPENLENS_OIDC_ISSUER`, `OPENLENS_OIDC_CLIENT_ID`, `OPENLENS_OIDC_CLIENT_SECRET` |
@@ -119,12 +119,14 @@ The digest is always visible in the dashboard (*This week vs last*), and agents 
 
 ## After the deploy: hand it to your agent
 
-```
-Connect <app> to OpenLens at https://<your-domain>.
-Guide: https://<your-domain>/agents.md — admin token: <token>.
-```
+Open the server and sign in with the admin token: OpenLens asks for your email and a password and creates your admin account. You then land on **Get started** (#777), four steps that tick themselves:
 
-The agent creates the project, wires the SDK with roles, writes the feature map and sends you a login link.
+1. *Your admin account*.
+2. *Connect your coding agent*: **Create the agent token** makes a `write` token for every project (never the admin token, #776) and shows the one-line MCP setup (`claude mcp add --transport http openlens https://<your-domain>/mcp …`, #780: nothing to install) and the prompt to paste into the agent. The step ticks on the agent's first call. Your reverse proxy must pass `/mcp` with its `Authorization` header and bodies up to 4 MB.
+3. *First app connected*: the agent creates the project and adds the SDK; the step ticks on the first event.
+4. *App wired*: users identified with their role, a feature map pushed, a release recorded.
+
+The agent creates the project, wires the SDK with roles, writes the feature map and records releases. The admin token stays the operator's way back in.
 
 ## Already on OpenTelemetry
 

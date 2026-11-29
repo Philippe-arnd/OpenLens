@@ -8,7 +8,8 @@ pub(super) enum TokensCmd {
     List,
     /// Make a token for an agent or a script; it is printed once.
     Create {
-        /// read, write or admin.
+        /// read, write or admin. A `write` token with no `--project` is
+        /// enough for a coding agent to wire an app, `init` included.
         #[arg(long)]
         scope: String,
         /// Limit it to this project (repeat for several).
@@ -281,6 +282,9 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
+    /// Where this server's setup stands (#779): the Get started steps, each
+    /// project's wiring, the next step and what to propose to the user.
+    Onboarding,
     /// What to work on next (#715): findings ranked by impact ×
     /// confidence, each with its id and state (new, proposed, approved,
     /// shipped, learned).
@@ -536,8 +540,8 @@ pub(super) enum Command {
         /// Which tools to serve (D-115): `product` (the default: wiring,
         /// map, KPIs, releases), `ops` (uptime, status page,
         /// announcements, maintenance, jobs) or `all`.
-        #[arg(long, value_enum, default_value_t = crate::mcp_profile::Profile::Product)]
-        profile: crate::mcp_profile::Profile,
+        #[arg(long, value_enum, default_value_t = openlens_agentkit::Profile::Product)]
+        profile: openlens_agentkit::Profile,
     },
 }
 

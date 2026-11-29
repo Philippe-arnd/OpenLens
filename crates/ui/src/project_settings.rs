@@ -178,13 +178,6 @@ pub(crate) fn setup_progress(steps: &[SetupStep]) -> Markup {
     let opt: Vec<&SetupStep> = steps.iter().filter(|s| !s.required).collect();
     let done = req.iter().filter(|s| s.done).count();
     let opt_done = opt.iter().filter(|s| s.done).count();
-    // The bar's width is an SVG attribute (the CSP forbids style=), in
-    // the units of a 100-wide track, so it can never pass the track.
-    let width = if req.is_empty() {
-        100.0
-    } else {
-        (done as f64 * 100.0 / req.len() as f64).clamp(0.0, 100.0)
-    };
     let first_todo = req.iter().position(|s| !s.done);
     html! {
         section.card.wide.setup aria-label="Setup" {
@@ -193,10 +186,7 @@ pub(crate) fn setup_progress(steps: &[SetupStep]) -> Markup {
                     h2 { (if done == req.len() { "Set up" } else { "Finish the setup" }) }
                     span.muted.num { (done) " of " (req.len()) " required · " (opt_done) " of " (opt.len()) " optional" }
                 }
-                svg.progress role="img" aria-label=(format!("{done} of {} required steps done", req.len())) viewBox="0 0 100 6" preserveAspectRatio="none" {
-                    rect.track width="100" height="6" {}
-                    rect.bar width=(format!("{width:.1}")) height="6" {}
-                }
+                (progress_bar(done, req.len(), &format!("{done} of {} required steps done", req.len())))
             }
             div.steps {
                 @for (i, st) in req.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
@@ -216,9 +206,26 @@ pub(crate) fn setup_progress(steps: &[SetupStep]) -> Markup {
     }
 }
 
-/// One setup step: its state (a tick, or its number), its label, and
-/// either "Done" or its action.
-fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
+/// The progress bar of a setup card. Its width is an SVG attribute (the
+/// CSP forbids style=), in the units of a 100-wide track, so it can never
+/// pass the track.
+pub(crate) fn progress_bar(done: usize, total: usize, label: &str) -> Markup {
+    let width = if total == 0 {
+        100.0
+    } else {
+        (done as f64 * 100.0 / total as f64).clamp(0.0, 100.0)
+    };
+    html! {
+        svg.progress role="img" aria-label=(label) viewBox="0 0 100 6" preserveAspectRatio="none" {
+            rect.track width="100" height="6" {}
+            rect.bar width=(format!("{width:.1}")) height="6" {}
+        }
+    }
+}
+
+/// One setup step: its state (a tick, or its number), its label, where
+/// it stands when known, and either "Done" or its action.
+pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
     html! {
         div class={ "step " (if st.done { "done" } else { "todo" }) } {
             span.state {
@@ -226,6 +233,7 @@ fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
             }
             div {
                 b { (st.label) }
+                @if let Some(d) = &st.detail { p { (d) } }
                 @if !st.required { p { "Optional" } }
             }
             @if st.done {
@@ -505,6 +513,7 @@ pub(crate) mod tests {
             done,
             required,
             href: href.into(),
+            detail: None,
         };
         vec![
             s("First event received", done > 0, true, "/s/install"),

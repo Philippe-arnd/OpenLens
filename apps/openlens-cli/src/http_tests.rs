@@ -29,8 +29,8 @@ fn every_path_the_cli_calls_is_in_the_contract() {
     let mut checked = 0;
     for src in [
         include_str!("main.rs"),
-        include_str!("mcp.rs"),
-        include_str!("agent_kit.rs"),
+        include_str!("../../../crates/agentkit/src/mcp.rs"),
+        include_str!("../../../crates/agentkit/src/agent_kit.rs"),
     ] {
         for lit in src
             .split('"')
@@ -78,5 +78,72 @@ fn plain_http_only_stays_inside() {
         "http://",
     ] {
         assert!(!plain_http_ok(no), "{no}");
+    }
+}
+
+/// Every call names the CLI, and the MCP client once `initialize` said
+/// who it is (#778); a client name cannot break the header's format.
+#[test]
+fn calls_name_the_cli_and_the_mcp_client() {
+    let c = super::Client::new(Some("https://ol.example.com".into()), Some("t".into())).unwrap();
+    let me = concat!("openlens-cli/", env!("CARGO_PKG_VERSION"));
+    assert_eq!(c.client_header(), me);
+    let tools = openlens_agentkit::OpenLensTools::new(
+        c,
+        std::path::Path::new("."),
+        std::path::Path::new("."),
+        openlens_agentkit::Profile::All,
+    )
+    .unwrap();
+    let req = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"clientInfo": {"name": "Claude Code (beta)\n", "version": "2.1"}}});
+    assert!(openlens_mcp::handle(&tools, "openlens", "0", &req).is_some());
+    assert_eq!(
+        tools.client.client_header(),
+        format!("Claude Code beta/2.1 ({me})")
+    );
+}
+
+#[test]
+fn the_rules_name_only_commands_and_tools_that_exist() {
+    let cli = <super::Cli as clap::CommandFactory>::command();
+    let words: Vec<&str> = super::RULES_SNIPPET
+        .split("openlens-cli ")
+        .skip(1)
+        .filter_map(|rest| rest.split([' ', '`', ')']).next())
+        .collect();
+    assert!(words.len() >= 4, "{words:?}");
+    for w in words {
+        // `release` is the command of #521, built alongside.
+        assert!(
+            w == "release" || cli.find_subcommand(w).is_some(),
+            "the rules name `openlens-cli {w}`, which is not a command"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let client = super::Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+    let tools = openlens_agentkit::OpenLensTools::new(
+        client,
+        dir.path(),
+        dir.path(),
+        openlens_agentkit::Profile::All,
+    )
+    .unwrap();
+    let listed: Vec<&str> = openlens_mcp::Tools::list(&tools)
+        .iter()
+        .map(|t| t.name)
+        .collect();
+    for t in [
+        "suggested_features",
+        "set_feature",
+        "stale_flags",
+        "release_report",
+    ] {
+        assert!(super::RULES_SNIPPET.contains(&format!("`{t}`")), "{t}");
+        // `release_report` is the tool of #522, built alongside.
+        assert!(
+            t == "release_report" || listed.contains(&t),
+            "{t} is not a tool"
+        );
     }
 }

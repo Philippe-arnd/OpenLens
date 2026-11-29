@@ -28,6 +28,8 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Verdict write-back | A production release's healthy or regressed verdict written to GitHub: a commit status, a note in the GitHub release, a comment on each pull request and an issue when regressed |
 | Delivery | On the Releases page: deploy frequency, lead time, change failure rate and time to restore per environment |
 | Map drift | Routes new in the latest release that no feature of the map claims |
+| Route slowing down | A next action (#771): a production route slower over weeks, compared week to week across releases, with what was ruled out |
+| Data stores | On Quality › Routes and in `routes` (#772): per route and per kind (`postgresql`, `http`), calls per request, share of the time in calls and share waiting for a connection |
 | Counted with | On a feature's releases: the map version in force when the release came out |
 | Production right now | The status strip at the top of the board: the app, the latest release's verdict, open incidents and the setup left, each in a word |
 | Outcomes | On the board: one tile per question (Reach, Value, Retention, Quality, Speed, and Income when there is revenue), each with what it compares with |
@@ -53,3 +55,4 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | What users say | On a feature's page and in `feedback`: the `$feedback` users send (a text, the feature it is about, a rating 1 to 5), counted per rating, the texts for admins; "N feedback this week" on the feature's insight cards |
 | Accounts | On People › Audience and in `accounts`, when the app sends `account`: each account's known and active users, weekly return, churned users, plan and state (healthy, at risk, inactive), at risk first; accounts under 3 users counted together as small accounts. For an internal tool, an account reads as a team |
 | Sister hosts | The project's other hosts in the same environment (a landing page and its app, from the host rules), between which a link carries the anonymous visitor |
+| Get started | The instance's first setup (`/`, `/setup`, then a compact line atop Projects and the Focus board for admins): your admin account, your coding agent connected, a first app sending events, one app wired (roles, feature map, a release), each ticked by what the server sees. `/setup/agent` makes the agent's token and shows what to paste |

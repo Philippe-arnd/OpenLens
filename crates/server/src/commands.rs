@@ -109,6 +109,18 @@ impl Host for AppState {
         crate::fixed_public_url()
     }
 
+    fn password_login(&self) -> bool {
+        crate::password::enabled()
+    }
+
+    fn instance_facts(&self) -> openlens_engine::commands::setup::InstanceFacts {
+        openlens_engine::commands::setup::InstanceFacts {
+            smtp: crate::digest::login_mail().is_some(),
+            s3: crate::s3::configured(&self.meta, &self.data_dir).is_some(),
+            ai: crate::llm::config(self).is_some(),
+        }
+    }
+
     async fn cached_board(
         &self,
         project: &Project,

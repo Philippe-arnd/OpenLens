@@ -51,7 +51,10 @@ pub(super) async fn board(
         }
     }
     let host = crate::public_url(&headers);
-    let admin = auth::viewer(&state, &headers).is_some_and(|v| v.admin);
+    let me = auth::viewer(&state, &headers);
+    let admin = me.as_ref().is_some_and(|v| v.admin);
+    // Get started's compact line (#777): admins of every project only.
+    let everywhere = me.as_ref().is_some_and(crate::setup::shown_to);
     let ready = crate::boards::ready(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)));
     // Served from the cache, or computed last time in under a second: the
     // whole page at once, with no waiting panel (D-073).
@@ -60,7 +63,7 @@ pub(super) async fn board(
             .estimate
             .is_some_and(|d| d < std::time::Duration::from_secs(1))
     {
-        return board_page(state, p, f, map, host, admin).await;
+        return board_page(state, p, f, map, host, admin, everywhere).await;
     }
     // A cold cache means seconds of computing: send the page shell at once
     // (head, sidebar, a waiting panel with the last compute time), then the
@@ -78,7 +81,7 @@ pub(super) async fn board(
         .map(|d| d.as_millis().div_ceil(1000).try_into().unwrap_or(u64::MAX));
     let shell = openlens_ui::board_shell(&info, wait).into_string();
     let Some(cut) = shell.rfind("</main>") else {
-        return board_page(state, p, f, map, host, admin).await;
+        return board_page(state, p, f, map, host, admin, everywhere).await;
     };
     let (open, close) = (shell[..cut].to_owned(), shell[cut..].to_owned());
     // What the shell's `<main>` has before the panel (breadcrumbs, tabs):
@@ -91,7 +94,7 @@ pub(super) async fn board(
         _ => String::new(),
     };
     let rest = async move {
-        let page = board_page(state, p, f, map, host, admin).await;
+        let page = board_page(state, p, f, map, host, admin, everywhere).await;
         let bytes = axum::body::to_bytes(page.into_body(), 64 * 1024 * 1024)
             .await
             .unwrap_or_default();
@@ -136,6 +139,7 @@ pub(super) async fn board_page(
     map: Option<(openlens_featuremap::FeatureMap, i64)>,
     host: String,
     admin: bool,
+    everywhere: bool,
 ) -> Response {
     let (board, revenue) =
         match crate::boards::with_revenue(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
@@ -145,7 +149,15 @@ pub(super) async fn board_page(
             Err(e) => (Err(e), None),
         };
     let board = with_feedback(&state, &p.id, &f, board).await;
-    render_board(&state, &p, &f, &host, admin, board, revenue.as_ref())
+    render_board(
+        &state,
+        &p,
+        &f,
+        &host,
+        (admin, everywhere),
+        board,
+        revenue.as_ref(),
+    )
 }
 
 /// The board with the week's feedback per feature (#718), read only when
@@ -170,7 +182,7 @@ pub(crate) fn render_board(
     p: &openlens_meta::Project,
     f: &openlens_engine::Filters,
     host: &str,
-    admin: bool,
+    (admin, everywhere): (bool, bool),
     mut board: openlens_engine::Result<openlens_engine::Board>,
     revenue: Option<&openlens_engine::Revenue>,
 ) -> Response {
@@ -186,6 +198,17 @@ pub(crate) fn render_board(
         b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, b);
         if admin {
             b.setup = Some(crate::settings::setup_count(state, &p.id));
+        }
+        // Read from the metadata, no query (#777).
+        if everywhere {
+            b.get_started = openlens_engine::commands::setup::status(
+                state,
+                &openlens_engine::commands::Caller::default(),
+                chrono::Utc::now(),
+            )
+            .ok()
+            .filter(|s| !s.complete())
+            .map(|s| (s.done, s.total));
         }
         b.alerts = Some(openlens_engine::commands::alerts::status(
             &state.meta,

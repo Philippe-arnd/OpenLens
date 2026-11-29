@@ -9,7 +9,7 @@
 use openlens_mcp::{Effect, ToolSpec};
 use serde_json::{Value, json};
 
-use crate::{Body, Client};
+use crate::{Api, Body};
 
 fn s(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(Value::as_str).map(str::to_owned)
@@ -55,12 +55,12 @@ fn ok_or(status: u16, v: Value) -> Result<Value, String> {
     }
 }
 
-fn get(c: &Client, path: &str) -> Result<Value, String> {
+fn get(c: &dyn Api, path: &str) -> Result<Value, String> {
     let (st, v) = c.call("GET", path, None)?;
     ok_or(st, v)
 }
 
-fn send(c: &Client, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+fn send(c: &dyn Api, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     let (st, v) = c.call(method, path, body.map(Body::Json))?;
     ok_or(st, v)
 }
@@ -126,6 +126,12 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             name: "capacity",
             effect: Effect::ReadOnly,
             description: "What this OpenLens instance keeps, as its disk allows (D-088): recordings kept per project a day, with `value`, `floor` (300: never less), `ceiling` and a `reason`; replay retention (30 days) and event retention (400 days), fixed whatever the disk (D-015, `derived` false); the disk budget (80 % of the data volume minus other files, or `OPENLENS_DISK_BUDGET`) and where it comes from, the volume, free and used bytes, and each project's bytes a day and share of the budget; `stats_window`, the route-stats window in seconds (60, 300 or 600: finer when the budget has room and the busiest project has few active routes, D-091) with its `reason`, which the server SDKs follow. `derived` is false when the floor applies because the volume or the disk could not be measured; `reason` says why. Instance-wide: needs the admin token.",
+            input_schema: json!({"type":"object","properties":{}}),
+        },
+        ToolSpec {
+            name: "onboarding",
+            effect: Effect::ReadOnly,
+            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's wiring steps `events`, `roles`, `map`, `release`, with `how`: the tool and the step of `guide` for the ones not done), `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: propose it and wait for the user's answer, never turn it on alone; the others you may do while wiring. `profile: ops` means its tool is in `openlens-cli mcp --profile ops`.",
             input_schema: json!({"type":"object","properties":{}}),
         },
         ToolSpec {
@@ -347,7 +353,7 @@ fn required(args: &Value, k: &str) -> Result<String, String> {
     s(args, k).ok_or_else(|| format!("{k} is required"))
 }
 
-fn set_objective(c: &Client, args: &Value) -> Result<Value, String> {
+fn set_objective(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let body = json!({
         "title": required(args, "title")?,
         "goals": args.get("goals").cloned().unwrap_or_else(|| json!([])),
@@ -356,13 +362,13 @@ fn set_objective(c: &Client, args: &Value) -> Result<Value, String> {
     send(c, "POST", &at(args, "/objectives"), Some(body))
 }
 
-fn alerts(c: &Client, args: &Value) -> Result<Value, String> {
+fn alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let uptime = get(c, &at(args, "/uptime"))?;
     let settings = get(c, &at(args, "/alerts"))?;
     Ok(json!({ "uptime": uptime, "settings": settings }))
 }
 
-fn alert_set(c: &Client, args: &Value) -> Result<Value, String> {
+fn alert_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let change: serde_json::Map<String, Value> = ALERT_FIELDS
         .iter()
         .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))
@@ -384,7 +390,7 @@ fn alert_set(c: &Client, args: &Value) -> Result<Value, String> {
     Ok(json!({ "changed": changed, "test": tested }))
 }
 
-fn check_in(c: &Client, args: &Value) -> Result<Value, String> {
+fn check_in(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let slug = required(args, "slug")?;
     let body = json!({
         "status": s(args, "status"),
@@ -395,7 +401,7 @@ fn check_in(c: &Client, args: &Value) -> Result<Value, String> {
     send(c, "POST", &path, Some(body))
 }
 
-fn job_set(c: &Client, args: &Value) -> Result<Value, String> {
+fn job_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let on = args.get("in_availability").and_then(Value::as_bool);
     let remove = s(args, "remove");
     if on.is_none() && remove.is_none() {
@@ -422,7 +428,7 @@ fn job_set(c: &Client, args: &Value) -> Result<Value, String> {
     Ok(json!({ "availability": availability, "removed": removed }))
 }
 
-fn flag_update(c: &Client, args: &Value) -> Result<Value, String> {
+fn flag_update(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let key = required(args, "key")?;
     let mut body = serde_json::Map::new();
     if let Some(e) = args.get("enabled").and_then(Value::as_bool) {
@@ -438,7 +444,7 @@ fn flag_update(c: &Client, args: &Value) -> Result<Value, String> {
     send(c, "PATCH", &path, Some(Value::Object(body)))
 }
 
-fn churn(c: &Client, args: &Value) -> Result<Value, String> {
+fn churn(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let report = get(c, &at(args, "/churn"))?;
     let flags = get(c, &at(args, "/churn/flags"))?;
     Ok(json!({ "report": report, "winback_flags": flags["flags"] }))
@@ -446,7 +452,7 @@ fn churn(c: &Client, args: &Value) -> Result<Value, String> {
 
 /// The routes, with the outgoing dependencies of the same environment and
 /// days as `dependencies` (#608).
-fn routes(c: &Client, args: &Value) -> Result<Value, String> {
+fn routes(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let with_days = |base: &str| {
         let mut path = query(args, base, &["env"]);
         if let Some(d) = args.get("days").and_then(Value::as_i64) {
@@ -464,7 +470,7 @@ fn routes(c: &Client, args: &Value) -> Result<Value, String> {
 }
 
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
-pub(crate) fn call(c: &Client, name: &str, args: &Value) -> Option<Result<Value, String>> {
+pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "next_actions" => get(c, &query(args, "/next-actions", &["state"])),
         "propose_action" => required(args, "id").and_then(|id| {
@@ -475,6 +481,7 @@ pub(crate) fn call(c: &Client, name: &str, args: &Value) -> Option<Result<Value,
         "runtime" => get(c, &query(args, "/runtime", &["env"])),
         "capacity" => get(c, "/api/capacity"),
         "portfolio" => get(c, "/api/portfolio"),
+        "onboarding" => get(c, "/api/setup"),
         "delete_goal" => required(args, "goal").and_then(|g| {
             let path = at(args, &format!("/goals/{}", enc(&g)));
             send(c, "DELETE", &path, None)
@@ -568,7 +575,7 @@ mod tests {
 
     #[test]
     fn every_listed_tool_is_answered_and_others_are_not() {
-        let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+        let client = crate::Offline;
         // Enough arguments for each tool to reach the server (which is not
         // there): a tool this module does not answer would return `None`.
         let args = json!({"goal": "g", "title": "t", "end": "2027-01-01", "objective": "o",

@@ -520,6 +520,10 @@ pub struct Board {
     /// (done, total), for the status strip's Setup cell.
     #[serde(skip)]
     pub setup: Option<(usize, usize)>,
+    /// Set by the server for admins of every project (#777): *Get
+    /// started* (done, total) while it is not done, for the compact line.
+    #[serde(skip)]
+    pub get_started: Option<(usize, usize)>,
     /// Set by the server with the board (#614): the verdict of the newest
     /// release of the filtered environment; none when it was not asked
     /// for (the engine's own [`board`] does not judge releases).

@@ -18,7 +18,8 @@ use axum::response::Response;
 
 /// Paths that take cross-site requests on purpose.
 fn exempt(path: &str) -> bool {
-    matches!(path, "/capture" | "/e" | "/r" | "/v1/metrics")
+    // `/mcp` checks its own Origin and takes API tokens only (#780).
+    matches!(path, "/capture" | "/e" | "/r" | "/v1/metrics" | "/mcp")
         || path.starts_with("/api/")
         || path.starts_with("/hooks/")
         || path.starts_with("/check-in/")

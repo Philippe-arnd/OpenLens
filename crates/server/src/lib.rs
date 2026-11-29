@@ -44,7 +44,8 @@ mod llm;
 mod llm_presets;
 mod maintenance;
 mod manage;
-pub mod metrics;
+pub mod mcp_http;
+mod metrics;
 mod next_actions;
 mod oidc;
 mod openapi;
@@ -64,6 +65,7 @@ mod scopes;
 pub mod secrets;
 mod serve;
 mod settings;
+mod setup;
 mod share;
 mod slo;
 mod status_page;
@@ -188,6 +190,8 @@ pub fn router(state: AppState) -> Router {
         .merge(check_ins::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
+        .merge(setup::routes())
+        .merge(mcp_http::routes())
         .merge(feedback::routes())
         .merge(accounts::routes())
         // Pages, the API, the scripts and the assets go out gzip or Brotli

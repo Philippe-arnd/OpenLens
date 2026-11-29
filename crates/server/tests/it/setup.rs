@@ -1,0 +1,332 @@
+//! Get started (#777): four steps from the first login to a wired app,
+//! each ticked by what the server sees, and the agent's token page.
+
+use super::*;
+
+/// The number of steps done, as the card says it.
+async fn done_of(h: &Harness, cookie: &str) -> String {
+    let page = body_text(get(h, "/setup", Some(cookie), false).await).await;
+    let at = page.find(" of 4 done").expect("the card counts its steps");
+    page[at.saturating_sub(1)..at].to_owned()
+}
+
+#[tokio::test]
+async fn get_started_ticks_each_step_from_what_the_server_sees() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    assert_eq!(done_of(&h, &owner).await, "0");
+
+    // The agent's token: a write token for every project, shown once.
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::post("/setup/agent")
+                .header("cookie", &owner)
+                .header("origin", "http://localhost:8686")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("label=my+agent"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let page = body_text(r).await;
+    let token: String = page
+        .split("Bearer olt_")
+        .nth(1)
+        .map(|t| t.chars().take_while(char::is_ascii_alphanumeric).collect())
+        .map(|t: String| format!("olt_{t}"))
+        .unwrap();
+    assert!(token.starts_with("olt_"), "{token}");
+    assert!(page.contains("Connect this app to OpenLens at"));
+    let tokens = h.state.meta.api_tokens().unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(
+        (
+            tokens[0].scope.as_str(),
+            tokens[0].projects.is_none(),
+            tokens[0].label.as_str()
+        ),
+        ("write", true, "my agent")
+    );
+    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    assert!(
+        !again.contains(&token),
+        "a reload never shows the token again"
+    );
+    assert!(again.contains("Waiting for the agent"));
+
+    // One call with it ticks step 2.
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/projects")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(done_of(&h, &owner).await, "1");
+    let again = body_text(get(&h, "/setup/agent", Some(&owner), false).await).await;
+    assert!(again.contains("my agent · last call"), "{again}");
+
+    // A capture with the project's key ticks step 3 (the batch also
+    // identifies a user with a role).
+    let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    assert_eq!(done_of(&h, &owner).await, "2");
+
+    // A feature map and a release wire it.
+    h.state
+        .meta
+        .save_feature_map(
+            "default",
+            "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n",
+        )
+        .unwrap();
+    h.state
+        .meta
+        .record_deploy(
+            "default",
+            &openlens_meta::deploys::Deploy {
+                environment: "production".into(),
+                release: Some("v1".into()),
+                commit: None,
+                status: "succeeded".into(),
+                at: 1_700_000_000,
+                source: "plain".into(),
+            },
+            1_700_000_000,
+        )
+        .unwrap();
+    assert_eq!(done_of(&h, &owner).await, "3");
+
+    // The board carries the compact line while the setup is not done.
+    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(
+        board.contains("get-started-line"),
+        "the board shows Get started"
+    );
+
+    // Viewers never see it.
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": "v@example.com", "role": "viewer"}),
+    )
+    .await;
+    for page in ["/setup", "/setup/agent"] {
+        assert_eq!(
+            get(&h, page, Some(&viewer), false).await.status(),
+            StatusCode::FORBIDDEN,
+            "{page}"
+        );
+    }
+    let board = body_text(get(&h, "/p/default", Some(&viewer), false).await).await;
+    assert!(!board.contains("get-started-line"));
+}
+
+/// Before the first project, `/` is the card for the owner.
+#[tokio::test]
+async fn the_home_page_is_get_started_before_the_first_project() {
+    let h = harness();
+    h.state.meta.delete_project("default").ok();
+    let owner = login_cookie(&h).await;
+    let home = get(&h, "/", Some(&owner), false).await;
+    assert_eq!(home.status(), StatusCode::OK);
+    let page = body_text(home).await;
+    assert!(page.contains("Get started") && page.contains("href=\"/setup/agent\""));
+}
+
+async fn call_with(h: &Harness, token: &str, client: Option<&str>) -> StatusCode {
+    let mut req = Request::get("/api/projects").header("authorization", format!("Bearer {token}"));
+    if let Some(c) = client {
+        req = req.header("x-openlens-client", c);
+    }
+    router(h.state.clone())
+        .oneshot(req.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+/// Which agent is connected (#778): the client a token was last used by,
+/// written at most once a minute, and the admin token's own trace.
+#[tokio::test]
+async fn tokens_remember_the_client_that_used_them() {
+    let h = harness();
+    let (t, plain) = h
+        .state
+        .meta
+        .create_api_token("write", None, "agent")
+        .unwrap();
+    let row = || {
+        h.state
+            .meta
+            .api_tokens()
+            .unwrap()
+            .into_iter()
+            .find(|x| x.id == t.id)
+            .unwrap()
+    };
+    let client = "Claude Code/2.1 (openlens-cli/0.9.0)";
+    assert_eq!(call_with(&h, &plain, Some(client)).await, StatusCode::OK);
+    let first = row();
+    assert_eq!(first.last_client.as_deref(), Some(client));
+    // The same client within the minute: no new write.
+    assert_eq!(call_with(&h, &plain, Some(client)).await, StatusCode::OK);
+    assert_eq!(row().last_used, first.last_used);
+    // Too long or not ASCII: ignored, the last client stays.
+    let long = "x".repeat(300);
+    assert_eq!(call_with(&h, &plain, Some(&long)).await, StatusCode::OK);
+    assert_eq!(row().last_client.as_deref(), Some(client));
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/projects")
+                .header("authorization", format!("Bearer {plain}"))
+                .header(
+                    "x-openlens-client",
+                    axum::http::HeaderValue::from_bytes("Clàude".as_bytes()).unwrap(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(row().last_client.as_deref(), Some(client));
+    // Another client is written at once.
+    assert_eq!(
+        call_with(&h, &plain, Some("Cursor/1.0")).await,
+        StatusCode::OK
+    );
+    assert_eq!(row().last_client.as_deref(), Some("Cursor/1.0"));
+
+    // The admin token used by an agent: kept, and the card warns.
+    assert_eq!(
+        call_with(&h, "adm_test", Some(client)).await,
+        StatusCode::OK
+    );
+    let meta = &h.state.meta;
+    assert_eq!(
+        meta.setting("admin_token_last_client").unwrap().as_deref(),
+        Some(client)
+    );
+    assert!(meta.setting("admin_token_last_used").unwrap().is_some());
+    let owner = login_cookie(&h).await;
+    let card = body_text(get(&h, "/setup", Some(&owner), false).await).await;
+    assert!(
+        card.contains("An agent uses the admin token (Claude Code 2.1"),
+        "{card}"
+    );
+    assert!(
+        card.contains("Cursor 1.0"),
+        "step 2 names the client: {card}"
+    );
+    let tokens = body_text(get(&h, "/settings/tokens", Some(&owner), false).await).await;
+    assert!(tokens.contains("An agent uses the admin token") && tokens.contains("Cursor 1.0"));
+}
+
+async fn api_setup(h: &Harness, token: &str) -> serde_json::Value {
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/setup")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    serde_json::from_str(&body_text(r).await).unwrap()
+}
+
+/// `onboarding` (#779): the same steps for the agent, the next one, and
+/// what to propose, for the projects the token may see.
+#[tokio::test]
+async fn onboarding_says_what_is_next_and_what_to_propose() {
+    let h = harness();
+    let meta = &h.state.meta;
+    meta.create_project("Shop", None).unwrap();
+    let (_, read) = meta.create_api_token("read", None, "reader").unwrap();
+    let (_, one) = meta
+        .create_api_token("read", Some(&["shop".to_owned()]), "shop only")
+        .unwrap();
+    let v = api_setup(&h, &read).await;
+    assert_eq!(v["next"]["key"], "account", "{v}");
+    assert_eq!(v["steps"][1]["done"], true, "this call used a token");
+    assert_eq!(v["projects"].as_array().unwrap().len(), 2);
+    let v = api_setup(&h, &one).await;
+    let ids: Vec<&str> = v["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["shop"]);
+
+    // Wire `default`: an account, events with a role, a map, a release.
+    let pm = meta.upsert_user("pm@example.com", "admin", None).unwrap();
+    meta.set_password_hash(&pm.id, "argon2-hash", 1).unwrap();
+    let (status, _) = post(&h, "/capture", batch(&h.key), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let v = api_setup(&h, &read).await;
+    let next = &v["next"];
+    assert_eq!(
+        (
+            next["key"].as_str(),
+            next["project"].as_str(),
+            next["tool"].as_str()
+        ),
+        (Some("map"), Some("default"), Some("feature_map_push")),
+        "{v}"
+    );
+    meta.save_feature_map(
+        "default",
+        "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n",
+    )
+    .unwrap();
+    meta.record_deploy(
+        "default",
+        &openlens_meta::deploys::Deploy {
+            environment: "production".into(),
+            release: Some("v1".into()),
+            commit: None,
+            status: "succeeded".into(),
+            at: 1_700_000_000,
+            source: "plain".into(),
+        },
+        1_700_000_000,
+    )
+    .unwrap();
+    let keys = |v: &serde_json::Value| -> Vec<String> {
+        v["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| s["key"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let v = api_setup(&h, &read).await;
+    assert!(v["next"].is_null(), "{v}");
+    let before = keys(&v);
+    assert!(before.contains(&"flags".to_owned()) && !before.contains(&"release_step".to_owned()));
+    let alerts = v["suggestions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["key"] == "alerts")
+        .unwrap();
+    assert_eq!(alerts["needs_operator"], true);
+    meta.save_flag(
+        "default",
+        "new-checkout",
+        r#"{"key":"new-checkout","enabled":true}"#,
+    )
+    .unwrap();
+    assert!(!keys(&api_setup(&h, &read).await).contains(&"flags".to_owned()));
+    let size = api_setup(&h, &read).await.to_string().len();
+    assert!(size < 8_000, "{size} bytes");
+}

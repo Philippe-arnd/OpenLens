@@ -10,13 +10,12 @@ use openlens_engine::commands::REGISTRY;
 use openlens_mcp::Tools;
 use serde_json::json;
 
-use crate::Client;
 use crate::mcp::OpenLensTools;
-use crate::mcp_profile::{OPS_TOOLS, PRODUCT_TOOLS, Profile};
+use crate::mcp_profile::{EVERY_PROFILE, OPS_TOOLS, PRODUCT_TOOLS, Profile};
 
 fn served(profile: Profile) -> Vec<&'static str> {
     let dir = tempfile::tempdir().unwrap();
-    let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+    let client = crate::Offline;
     let tools = OpenLensTools::new(client, dir.path(), dir.path(), profile).unwrap();
     tools.list().iter().map(|t| t.name).collect()
 }
@@ -38,6 +37,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("capacity.get", "capacity"),
     // The portfolio across projects (#717).
     ("portfolio.get", "portfolio"),
+    // Get started, for agents (#779).
+    ("setup.status", "onboarding"),
     ("tickets.list", "tickets"),
     ("tickets.draft", "create_ticket"),
     ("tickets.file", "create_ticket"),
@@ -223,6 +224,14 @@ fn every_tool_is_in_exactly_one_profile_and_all_serves_both() {
     for t in &all {
         let in_product = PRODUCT_TOOLS.contains(t);
         let in_ops = OPS_TOOLS.contains(t);
+        if EVERY_PROFILE.contains(t) {
+            // The entry point (#779): in no list, served by every profile.
+            assert!(
+                !in_product && !in_ops && product.contains(t) && ops.contains(t),
+                "tool `{t}` is served by every profile: keep it out of PRODUCT_TOOLS and OPS_TOOLS"
+            );
+            continue;
+        }
         assert!(
             in_product != in_ops,
             "tool `{t}`: list it in exactly one of PRODUCT_TOOLS and OPS_TOOLS (mcp_profile.rs)"
@@ -232,14 +241,14 @@ fn every_tool_is_in_exactly_one_profile_and_all_serves_both() {
             "tool `{t}` must be served by exactly one of the product and ops profiles"
         );
     }
-    for t in PRODUCT_TOOLS.iter().chain(OPS_TOOLS) {
+    for t in PRODUCT_TOOLS.iter().chain(OPS_TOOLS).chain(EVERY_PROFILE) {
         assert!(
             all.contains(t),
             "the profiles name `{t}`, which is not a tool"
         );
     }
     assert!(
-        product.len() + ops.len() == all.len(),
+        product.len() + ops.len() - EVERY_PROFILE.len() == all.len(),
         "`all` serves the union of the two profiles and nothing else"
     );
     // The commands an agent reaches over MCP are each in one profile.
@@ -254,7 +263,7 @@ fn every_tool_is_in_exactly_one_profile_and_all_serves_both() {
 #[test]
 fn a_tool_of_another_profile_is_refused_with_the_profile_that_has_it() {
     let dir = tempfile::tempdir().unwrap();
-    let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+    let client = crate::Offline;
     let product = OpenLensTools::new(client, dir.path(), dir.path(), Profile::Product).unwrap();
     let (Some(ops_tool), Some(product_tool)) = (OPS_TOOLS.first(), PRODUCT_TOOLS.first()) else {
         panic!("both profiles hold tools");
@@ -285,7 +294,7 @@ fn a_tool_of_another_profile_is_refused_with_the_profile_that_has_it() {
 /// `tools/list` as an agent reads it.
 fn listed_tools() -> Vec<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();
-    let client = Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+    let client = crate::Offline;
     let tools = OpenLensTools::new(client, dir.path(), dir.path(), Profile::All).unwrap();
     let req = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
     let reply = openlens_mcp::handle(&tools, "t", "0", &req).unwrap();

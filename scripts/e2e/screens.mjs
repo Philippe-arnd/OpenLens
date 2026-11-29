@@ -14,7 +14,7 @@ const [server, token, out] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const pages = ["", "/events", "/pages", "/errors", "/replays", "/flags", "/surveys", "/digest", "/audience", "/flows", "/features", "/settings", "/breakdown?by=role", "/acquisition", "/churn", "/live", "/uptime", "/goals", "/revenue", "/forms"];
 // Pages outside a project (the owner is an admin, so /users is allowed).
-const global = ["/projects", "/users", "/welcome"];
+const global = ["/projects", "/users", "/welcome", "/setup", "/setup/agent"];
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });

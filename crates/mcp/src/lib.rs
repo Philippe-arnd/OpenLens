@@ -71,6 +71,18 @@ pub trait Tools {
     fn unavailable(&self, _name: &str) -> Option<String> {
         None
     }
+    /// The client said who it is in `initialize` (`clientInfo`, #778), so
+    /// the tools can name it to the server. Nothing by default.
+    fn initialized(&self, _client: &ClientInfo) {}
+}
+
+/// Who connected, from `initialize`'s `clientInfo`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClientInfo {
+    /// `claude-code`, `Cursor`…
+    pub name: String,
+    /// Its version, when given.
+    pub version: String,
 }
 
 fn response(id: &Value, result: Value) -> Value {
@@ -81,6 +93,19 @@ fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+/// The answer to `initialize`.
+fn initialize(id: &Value, name: &str, version: &str) -> Value {
+    response(
+        id,
+        json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": name, "version": version },
+            "instructions": "OpenLens: product analytics for PMs. Call `onboarding` first: it says what is done, the next step, and what to propose to your user.",
+        }),
+    )
+}
+
 /// Handle one request; `None` for notifications.
 pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Option<Value> {
     let id = req.get("id")?.clone();
@@ -89,15 +114,23 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
         .and_then(Value::as_str)
         .unwrap_or_default();
     Some(match method {
-        "initialize" => response(
-            &id,
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": { "tools": {} },
-                "serverInfo": { "name": name, "version": version },
-                "instructions": "OpenLens: product analytics for PMs. Start with `guide` to wire an app, `verify` to check it, `board` for the KPIs.",
-            }),
-        ),
+        "initialize" => {
+            let info = req.pointer("/params/clientInfo");
+            let field = |k: &str| {
+                info.and_then(|i| i.get(k))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let client = ClientInfo {
+                name: field("name"),
+                version: field("version"),
+            };
+            if !client.name.is_empty() {
+                tools.initialized(&client);
+            }
+            initialize(&id, name, version)
+        }
         "ping" => response(&id, json!({})),
         "tools/list" => response(
             &id,
@@ -311,6 +344,37 @@ mod tests {
                 Ok(args.clone())
             }
         }
+    }
+
+    /// `initialize` hands the client's name to the tools (#778).
+    #[test]
+    fn initialize_names_the_client_to_the_tools() {
+        struct Named(std::sync::Mutex<Option<ClientInfo>>);
+        impl Tools for Named {
+            fn list(&self) -> Vec<ToolSpec> {
+                Vec::new()
+            }
+            fn call(&self, _: &str, _: &Value) -> Result<Value, String> {
+                Ok(Value::Null)
+            }
+            fn initialized(&self, client: &ClientInfo) {
+                if let Ok(mut c) = self.0.lock() {
+                    *c = Some(client.clone());
+                }
+            }
+        }
+        let tools = Named(std::sync::Mutex::new(None));
+        let req = json!({"jsonrpc":"2.0","id":1,"method":"initialize",
+            "params": {"clientInfo": {"name": "claude-code", "version": "2.1"}}});
+        assert!(handle(&tools, "t", "0", &req).is_some());
+        let got = tools.0.lock().ok().and_then(|c| c.clone());
+        assert_eq!(
+            got,
+            Some(ClientInfo {
+                name: "claude-code".into(),
+                version: "2.1".into()
+            })
+        );
     }
 
     #[test]
