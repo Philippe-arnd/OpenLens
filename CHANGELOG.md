@@ -6,6 +6,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- **Monitors' probes are not route stats** (#861): the Node SDK skips requests from OpenLens's own uptime probe and from well-known monitors (Uptime Kuma, kube-probe, UptimeRobot, Better Uptime, ELB and Google health checkers, Pingdom, StatusCake, Coolify) by user agent, whatever the path; their errors are still captured. A file served by `express.static` is counted as `(static)` instead of `(unmatched)`. `(static)`, `(unmatched)` and `(regex)` are no longer judged in release verdicts. `verify` warns when one sessionless route holds most of a day's requests, which looks like a probe.
+
 - **Uptime: a 4xx is down** (#863, D-136). Only a 2xx or 3xx answer counts as up. Behind Traefik/Coolify, Caddy or nginx a stopped app answers 404 from the proxy, which showed as up. A project whose probe saw a 4xx turns down after the upgrade, and its incident says to check the health path in *Settings › Alerts*.
 - **The health path finds itself** (#863, D-136): while it is `/` (the default), OpenLens tries the usual health routes (`/health`, `/api/health`, `/healthz`, `/readyz`...) when the app address is set and once a day, and probes the first that answers 2xx with something other than an HTML page. If none does, it keeps `/`. *Settings › Alerts* shows the route found; a path set there is the override.
 
