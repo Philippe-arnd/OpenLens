@@ -35,7 +35,7 @@ pub fn projects(
         html! {
             div.heading {
                 div { h1 { "Projects" } p.muted { "One per app. Pick one to open its Focus board." } }
-                @if admin { a.btn href="/users" { (icon("users")) "Team" } " " a.btn href="/settings/storage" { (icon("layers")) "Storage and backups" } " " a.btn href="/settings/tokens" { (icon("code")) "API tokens" } " " a.btn href="/settings/ai" { (icon("spark")) "AI" } " " a.btn href="/audit" { (icon("shield")) "Audit log" } }
+                @if admin { a.btn href="/settings" { (icon("gear")) "Administration" } }
             }
             @if let Some(s) = setup { (crate::get_started_line(s)) }
             @if admin {
@@ -642,7 +642,7 @@ pub fn user_edit(
     )
 }
 
-/// Instance settings → About (#438, #551): the version, whether a newer
+/// Administration → About (#438, #551): the version, whether a newer
 /// one is out (a tag says it besides the line), and where the docs are.
 pub fn about() -> Markup {
     let update = crate::update_available();
@@ -656,7 +656,7 @@ pub fn about() -> Markup {
         None,
         html! {
             div.heading { div {
-                h1 { "Instance settings" }
+                h1 { "Administration" }
                 p.muted { "What runs here, for the whole install." }
             } }
             section.card.wide.about aria-labelledby="about-h" {

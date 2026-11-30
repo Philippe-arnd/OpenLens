@@ -479,10 +479,11 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
     let owner = login_cookie(&h).await;
     // Three scopes (#438): the instance's, mine, and the project's.
     for (page, scope) in [
-        ("/settings/ai", "Instance settings"),
-        ("/settings/storage", "Instance settings"),
-        ("/settings/about", "Instance settings"),
-        ("/users", "Instance settings"),
+        ("/settings/ai", "Administration"),
+        ("/settings/storage", "Administration"),
+        ("/settings/about", "Administration"),
+        ("/users", "Administration"),
+        ("/audit", "Administration"),
         ("/me", "My profile"),
         ("/me/sign-in", "My profile"),
         ("/me/appearance", "My profile"),

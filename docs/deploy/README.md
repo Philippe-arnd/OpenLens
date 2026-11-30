@@ -145,7 +145,7 @@ status.example.com {
 
 With Nginx: `location = / { proxy_pass http://openlens:8686/status/my-app; }` and `location / { proxy_pass http://openlens:8686; }`. Only the status page and its assets need to be reachable on that host.
 
-The instance status page (Instance settings → Status page, #803) works the same way with `/status` in place of `/status/my-app`: `rewrite / /status` with Caddy, `location = / { proxy_pass http://openlens:8686/status; }` with Nginx.
+The instance status page (Administration → Status page, #803) works the same way with `/status` in place of `/status/my-app`: `rewrite / /status` with Caddy, `location = / { proxy_pass http://openlens:8686/status; }` with Nginx.
 
 ## Job check-ins behind a proxy
 

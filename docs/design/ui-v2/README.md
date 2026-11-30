@@ -126,7 +126,7 @@ Rules: animate only `opacity`, `translate`, `scale` and colours (never layout pr
 - **Project switcher:** `img.picon` currently shows a broken image when the project has no icon. The server decides instead: add `has_icon: bool` to the data behind `ProjectInfo` and render `span.monogram` (first letter) when it is false. No `onerror`.
 - **Go to…:** `form method="get" action="/p/{id}/go"` with `input type="search" name="q" list="goto-list"`. The new route resolves `q` (section names, feature names, person ids) and answers `303` to the page, or renders a small results page. Server-render the `<datalist>` with at most 50 options (sections, then features). Bound the input length (rule 18).
 - **Sections:** `accesskey="1"`…`"8"`. The `kbd` hint shows on hover or focus only.
-- **User menu:** one `button popovertarget="me-menu"` opening `div#me-menu[popover]` with Instance settings (admins only), My profile, Appearance, Collapse the menu, and the existing `form method=post action=/logout`.
+- **User menu:** one `button popovertarget="me-menu"` opening `div#me-menu[popover]` with Administration (admins only), My profile, Appearance, Collapse the menu, and the existing `form method=post action=/logout`.
 - The sidebar stays `position: sticky; top: 0; height: 100dvh` in the product (it is not sticky on the canvas, because of how the canvas renders).
 
 ### 4.2 Top bar and context bar (`components.rs`: `filter_bar`, `filter_fields`, `window_fields`)

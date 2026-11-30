@@ -10,6 +10,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- **Administration** (#883): *Instance settings* is renamed *Administration*, the audit log is one of its tabs (it was reachable only from a button on Projects), and the Projects page has one *Administration* button instead of five shortcuts. URLs are unchanged.
 - **Event-loop delay without the sampling interval** (#862): the Node SDK sent the event-loop delay with its 20 ms sampling interval included, so an idle app showed p50 ≈ 20 ms. It now sends the delay above that interval (never negative). *Releases › Runtime* shows a one-off drop of about 20 ms on the first release with the new SDK; loop delay is shown, never judged, so no verdict changes.
 
 - **Monitors' probes are not route stats** (#861): the Node SDK skips requests from OpenLens's own uptime probe and from well-known monitors (Uptime Kuma, kube-probe, UptimeRobot, Better Uptime, ELB and Google health checkers, Pingdom, StatusCake, Coolify) by user agent, whatever the path; their errors are still captured. A file served by `express.static` is counted as `(static)` instead of `(unmatched)`. `(static)`, `(unmatched)` and `(regex)` are no longer judged in release verdicts. `verify` warns when one sessionless route holds most of a day's requests, which looks like a probe.
