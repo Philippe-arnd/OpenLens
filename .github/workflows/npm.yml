@@ -55,6 +55,12 @@ jobs:
       - name: test (Node SDK, no dependencies)
         if: matrix.dir == 'sdk/node'
         run: npm test
+      - name: version from the tag (#808)
+        if: github.ref_type == 'tag'
+        working-directory: .
+        run: |
+          # A tag cut before #808 has no script: its manifests already say its version.
+          if [ -x scripts/release/set-version.sh ]; then scripts/release/set-version.sh "$GITHUB_REF_NAME"; fi
       - name: tag matches package version
         if: github.ref_type == 'tag'
         run: |

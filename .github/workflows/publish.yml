@@ -100,9 +100,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.arch }}
+      - name: version from the tag (#808)
+        run: |
+          # A tag cut before #808 has no script: its manifests already say its version.
+          if [ -x scripts/release/set-version.sh ]; then scripts/release/set-version.sh "$TAG"; fi
       - name: binaries
         run: |
           cargo build --release --locked -p openlens -p openlens-cli
+          # The built version is the tag's (X.Y.Z for a build release vX.Y.Z-YYMMDD-sha).
+          want="${TAG#v}"
+          [[ "$want" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-[0-9]{6}-[0-9a-f]{7,}$ ]] && want="${BASH_REMATCH[1]}"
+          got=$(target/release/openlens-cli --version)
+          [ "$got" = "openlens-cli $want" ] || { echo "::error::built '$got', tag $TAG"; exit 1; }
           d="openlens-$TAG-${{ matrix.arch }}-linux"
           mkdir -p "dist/$d"
           cp target/release/openlens target/release/openlens-cli LICENSE README.md CHANGELOG.md "dist/$d/"
