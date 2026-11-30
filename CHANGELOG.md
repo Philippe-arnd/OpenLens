@@ -8,6 +8,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 - **Uptime: a 4xx is down** (#863, D-139). Only a 2xx or 3xx answer counts as up. Behind Traefik/Coolify, Caddy or nginx a stopped app answers 404 from the proxy, which showed as up. A project whose probe saw a 4xx turns down after the upgrade, and its incident says to check the health path in *Settings › Alerts*.
 - **The health path finds itself** (#863, D-139): while it is `/` (the default), OpenLens tries the usual health routes (`/health`, `/api/health`, `/healthz`, `/readyz`...) when the app address is set and once a day, and probes the first that answers 2xx with something other than an HTML page. If none does, it keeps `/`. *Settings › Alerts* shows the route found; a path set there is the override.
+- Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
 
 ## [0.11.0] - 2026-11-29
 

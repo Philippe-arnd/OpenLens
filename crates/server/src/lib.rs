@@ -726,8 +726,9 @@ pub(crate) fn public_url(headers: &axum::http::HeaderMap) -> String {
 /// trusted, the same as everywhere else this server decides who to trust.
 ///
 /// Also sets the response headers that follow from the same public URL:
-/// HSTS when it is HTTPS, and, on `/api`, `nosniff` and `no-store` since
-/// those responses carry session-authenticated JSON.
+/// HSTS when it is HTTPS, `nosniff` on every response (D-136), and, on
+/// `/api`, `no-store` since those responses carry session-authenticated
+/// JSON.
 pub(crate) async fn trusted_headers_layer(
     mut req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -752,11 +753,14 @@ pub(crate) async fn trusted_headers_layer(
             HeaderValue::from_static("max-age=31536000"),
         );
     }
+    // Every response (D-136): under `script-src 'self'`, a same-origin
+    // response that is not JavaScript (JSON, CSV, text) must never run as a
+    // script.
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     if api {
-        h.insert(
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        );
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     res
