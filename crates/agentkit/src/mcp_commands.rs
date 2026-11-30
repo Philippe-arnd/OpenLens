@@ -82,7 +82,7 @@ const ALERT_FIELDS: &[&str] = &[
     "email",
 ];
 
-/// The arguments of `alert_set` that change alert channels (#800).
+/// The arguments of `set_alerts` that change alert channels (#800).
 const CHANNEL_OPS: &[&str] = &[
     "add_channel",
     "update_channel",
@@ -154,11 +154,11 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "onboarding",
             effect: Effect::ReadOnly,
-            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's one checklist, #799: `steps` in order, each with `by` (`agent` or `human`), `required`, `done`, a `detail` and, for an agent step not done, `how`: the tool and the step of `guide`; `done`/`total` count the required ones), `watch_url` (the page where your user follows the setup: send them there once you start), `agent_active`, `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: never turn it on alone. The status page, an alert channel without a key or headers and an announcement: do not ask your user to click through Settings, file the change fully prepared with `approval_request` (with a one-line `why`) and send your user to its `approve_at`, where an instance admin approves it. The rest (alerts, backups, the AI key, email): propose it and wait for the user's answer. The others you may do while wiring. `waiting_on_human` lists the requests still waiting for a person, across projects (`project`, `id`, `command`, `description`, `expires_at`, `approve_at`). `profile: ops` means its tool is in `openlens-cli mcp --profile ops`. With `project` (#805): that project's `map_score`, and `activity`, what your user sees on the watch page: the dated timeline of what you did (your writes, worded by the server, the first-time facts and your status lines) and the `now` line (`working`, `waiting` with `for_you`, what waits for your user, `quiet`, `idle` or `done`).",
+            description: "Call this first (#779). Where this OpenLens server's setup stands, the same as the dashboard's Get started card: `steps` (`account`, `agent`, `first_app`, `wired`, each `done` with a `detail`), `projects` (each project's one checklist, #799: `steps` in order, each with `by` (`agent` or `human`), `required`, `done`, a `detail` and, for an agent step not done, `how`: the tool and the step of `guide`; `done`/`total` count the required ones), `watch_url` (the page where your user follows the setup: send them there once you start), `agent_active`, `next` (the step to do now: `key`, `project`, `do`, `tool`; null once an app is wired) and `suggestions`: features to propose to your user, only those not on yet, in order. A suggestion with `needs_operator: true` sends messages outside, makes something public or needs a secret: never turn it on alone. The status page, an alert channel without a key or headers and an announcement: do not ask your user to click through Settings, file the change fully prepared with `request_approval` (with a one-line `why`) and send your user to its `approve_at`, where an instance admin approves it. The rest (alerts, backups, the AI key, email): propose it and wait for the user's answer. The others you may do while wiring. `waiting_on_human` lists the requests still waiting for a person, across projects (`project`, `id`, `command`, `description`, `expires_at`, `approve_at`). `profile: ops` means its tool is in `openlens-cli mcp --profile ops`. With `project` (#805): that project's `map_score`, and `activity`, what your user sees on the watch page: the dated timeline of what you did (your writes, worded by the server, the first-time facts and your status lines) and the `now` line (`working`, `waiting` with `for_you`, what waits for your user, `quiet`, `idle` or `done`).",
             input_schema: json!({"type":"object","properties":with(json!({}))}),
         },
         ToolSpec {
-            name: "onboarding_note",
+            name: "post_onboarding_note",
             effect: Effect::Additive,
             description: "Tell your user what you are doing, in one line of plain text (at most 200 characters), shown on the project's Setup progress page (`watch_url`) as your words: post one at each step of the wiring (\"adding identify() to src/auth.ts\"). It shows under Now while under 15 minutes old. The last 20 per project are kept, for 7 days. No personal data, no secret.",
             input_schema: json!({"type":"object","properties":with(json!({"text":{"description":"What you are doing, one line, at most 200 characters","type":"string","maxLength":200}})),"required":["project","text"]}),
@@ -222,7 +222,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"}}))}),
         },
         ToolSpec {
-            name: "availability_target",
+            name: "set_availability_target",
             effect: Effect::Destructive,
             description: "Set or remove an environment's availability target over a rolling 30 days: target a share from 0.5 to 0.99999 (0.999 for 99.9%), or null to remove it; env defaults to production. Alerts go out when its error budget is spent or burning fast.",
             input_schema: json!({"type":"object","properties":with(json!({
@@ -257,7 +257,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             })),"required":["slug"]}),
         },
         ToolSpec {
-            name: "job_set",
+            name: "set_jobs",
             effect: Effect::Destructive,
             description: "Change the jobs of a project: in_availability (true or false: count check-ins and missed runs in the Uptime page's 24-hour and 7-day availability; off by default), and/or remove (a job's slug: forget it and its check-ins, its open incidents close without a message).",
             input_schema: json!({"type":"object","properties":with(json!({
@@ -266,7 +266,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }))}),
         },
         ToolSpec {
-            name: "alert_set",
+            name: "set_alerts",
             effect: Effect::Destructive,
             description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in the project's zone, or null), health_path, email. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Each channel sends in its format (Slack, Discord, Teams, Google Chat, Mattermost, Telegram, ntfy, generic signed JSON, PagerDuty, Opsgenie), detected from its address. Targets, keys and header values are stored and never shown again, only masked; an agent never sets a key or headers. Each channel may be routed (routing in add_channel or update_channel): rules, environments, projects (instance channels), min_severity, resolutions, quiet_hours; by default it takes every alert, as before. A channel that failed its last 5 messages is flagged on the setup card and the board. With test true, then sends a test message on every channel and says which failed.",
             input_schema: json!({"type":"object","properties":with(json!({
@@ -291,15 +291,15 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }))}),
         },
         ToolSpec {
-            name: "ticket_target",
+            name: "set_ticket_target",
             effect: Effect::Destructive,
             description: "Set the GitHub repository (owner/name) that create_ticket with to='github' files issues in; empty unsets it. The GitHub token is set by a person on the Tickets page.",
             input_schema: json!({"type":"object","properties":with(json!({"repo":{"description":"The GitHub repository as owner/name; empty unsets it","type":"string"}})),"required":["repo"]}),
         },
         ToolSpec {
-            name: "flag_update",
+            name: "update_flag",
             effect: Effect::Destructive,
-            description: "Switch an existing flag on or off and/or set its rollout (0-100 %), keeping its targeting. Widen a rollout step by step once the board shows its cohort is fine; flag_set creates or rewrites a flag.",
+            description: "Switch an existing flag on or off and/or set its rollout (0-100 %), keeping its targeting. Widen a rollout step by step once the board shows its cohort is fine; set_flag creates or rewrites a flag.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "key":{"description":"The flag's key, from `flags`","type":"string"},
                 "enabled":{"description":"Switch it on (true) or off (false)","type":"boolean"},
@@ -313,9 +313,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":proj()}),
         },
         ToolSpec {
-            name: "winback_flag",
+            name: "create_winback_flag",
             effect: Effect::Additive,
-            description: "Make a flag, off, listing the users at risk now with a control group held out (holdout %, default 20, at most 50), for a win-back nudge behind openlens.isEnabled(key). Switch it on with flag_update; churn then compares the two groups.",
+            description: "Make a flag, off, listing the users at risk now with a control group held out (holdout %, default 20, at most 50), for a win-back nudge behind openlens.isEnabled(key). Switch it on with update_flag; churn then compares the two groups.",
             input_schema: json!({"type":"object","properties":with(json!({"holdout":{"description":"Share of users at risk held out as the control group, 0 to 50 % (default: 20)","type":"integer","minimum":0,"maximum":50}}))}),
         },
         ToolSpec {
@@ -407,7 +407,7 @@ fn alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
     Ok(json!({ "uptime": uptime, "settings": settings, "channels": channels }))
 }
 
-/// The alert channel changes of `alert_set` (#800), in a fixed order:
+/// The alert channel changes of `set_alerts` (#800), in a fixed order:
 /// add, update, remove, test, then inheritance.
 fn channel_changes(c: &dyn Api, args: &Value, instance: bool) -> Result<Value, String> {
     let base = if instance {
@@ -468,7 +468,7 @@ fn channel_changes(c: &dyn Api, args: &Value, instance: bool) -> Result<Value, S
     Ok(Value::Object(out))
 }
 
-fn alert_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
+fn set_alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
     for k in ["webhook", "ntfy"] {
         if args.get(k).is_some() {
             return Err(format!(
@@ -523,7 +523,7 @@ fn check_in(c: &dyn Api, args: &Value) -> Result<Value, String> {
     send(c, "POST", &path, Some(body))
 }
 
-fn job_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
+fn set_jobs(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let on = args.get("in_availability").and_then(Value::as_bool);
     let remove = s(args, "remove");
     if on.is_none() && remove.is_none() {
@@ -550,7 +550,7 @@ fn job_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
     Ok(json!({ "availability": availability, "removed": removed }))
 }
 
-fn flag_update(c: &dyn Api, args: &Value) -> Result<Value, String> {
+fn update_flag(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let key = required(args, "key")?;
     let mut body = serde_json::Map::new();
     if let Some(e) = args.get("enabled").and_then(Value::as_bool) {
@@ -618,7 +618,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "capacity" => get(c, "/api/capacity"),
         "portfolio" => get(c, "/api/portfolio"),
         "onboarding" => onboarding(c, args),
-        "onboarding_note" => required(args, "text").and_then(|text| {
+        "post_onboarding_note" => required(args, "text").and_then(|text| {
             let body = json!({ "text": text });
             send(c, "POST", &at(args, "/setup/note"), Some(body))
         }),
@@ -635,10 +635,10 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "alerts" => alerts(c, args),
         "uptime_days" => get(c, &query(args, "/uptime/days", &["from", "to", "env"])),
         "availability" => get(c, &query(args, "/uptime/report", &["env"])),
-        "availability_target" if args.get("target").is_none() => {
+        "set_availability_target" if args.get("target").is_none() => {
             Err("target is required: a share such as 0.999, or null to remove it".into())
         }
-        "availability_target" => {
+        "set_availability_target" => {
             let body = json!({
                 "environment": s(args, "env"),
                 "target": args.get("target").and_then(Value::as_f64),
@@ -656,15 +656,15 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         }
         "jobs" => get(c, &at(args, "/jobs")),
         "check_in" => check_in(c, args),
-        "job_set" => job_set(c, args),
-        "alert_set" => alert_set(c, args),
-        "ticket_target" => required(args, "repo").and_then(|repo| {
+        "set_jobs" => set_jobs(c, args),
+        "set_alerts" => set_alerts(c, args),
+        "set_ticket_target" => required(args, "repo").and_then(|repo| {
             let body = json!({ "repo": repo });
             send(c, "PUT", &at(args, "/tickets/target"), Some(body))
         }),
-        "flag_update" => flag_update(c, args),
+        "update_flag" => update_flag(c, args),
         "churn" => churn(c, args),
-        "winback_flag" => {
+        "create_winback_flag" => {
             let holdout = args
                 .get("holdout")
                 .and_then(Value::as_u64)
