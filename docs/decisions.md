@@ -96,6 +96,8 @@ Append-only. Each entry: id, date, decision, why, consequences.
 - Nothing is detected in the browser: the dashboard runs no script (strict CSP), and without a choice a reader sees what D-017 showed, so nothing changes by itself.
 - Caches stay valid: the board snapshot holds UTC rows, and buckets are computed per query.
 
+*Superseded for display by D-137 (#858):* the reader's browser zone (the `tz` cookie) comes first, then *My profile*, then UTC; the project's zone no longer applies.
+
 ## D-019 (2026-11-23, agent for #269) An explicit cancel event, optional, in the feature map
 
 **Decision:** the feature map may declare `churn_event` (for example `subscription_cancelled`). A user who sends it counts as churned at once, without waiting for `churn_after_days`. Without it nothing changes.
@@ -1325,3 +1327,14 @@ Still **forbidden** without a new decision: a single-page app, React, Vue, htmx 
 **Why:** the owner asked what the zero-JS rule is for (#859, 2026-11-29). Its value, in order: XSS containment (the dashboard renders data sent by the tracked apps' visitors; `default-src 'none'` and no inline script make a missed escape non-exploitable), no front-end toolchain, robustness and accessibility (links and forms work everywhere), one language to review. None of these needs *zero* JavaScript; they need no inline or foreign script, no framework, no build and no function that depends on JavaScript. Each small comfort (the password toggle, the copy button, the browser's time zone #858) otherwise cost a decision and its own PR.
 
 **Consequences:** amends D-011 (its UI part: the dashboard may now load first-party enhancement scripts besides the vendored player), D-132 and D-135 (both scripts now stand under this rule; their scope and behaviour are unchanged, and the policy no longer depends on their `<script>` element). AGENTS.md rule 12 states this rule. Tests: the size budget, no inline `<script>` and no `on*=` attribute on the rendered pages, and the dashboard policy has no `unsafe-*` nor any foreign origin. No new setting.
+
+## D-137 (2026-11-30, agent for #858, owner-decided) Times follow the reader's browser; projects own no time zone
+
+**Decision:** everything is stored in UTC and shown in the time zone of the browser of the person reading. The dashboard's order is: the `tz` cookie, then the zone in the reader's *My profile*, then UTC. The project's zone no longer decides how anyone reads a page.
+- **The cookie:** a first-party enhancement script under D-136 (`crates/ui/assets/tz.js`, on every dashboard page the server renders, never on share links or status pages) reads `Intl.DateTimeFormat().resolvedOptions().timeZone` and sets the first-party `tz` cookie (one year, `SameSite=Lax`, `Secure` over HTTPS), nothing else. The server takes it only when it names a zone chrono-tz knows (at most 64 characters of `A-Z a-z 0-9 / _ + -`), as that zone's own name; any other value is ignored and never echoed.
+- **My profile** stays the explicit zone for a reader whose browser runs no script. When both are there, the browser wins (option A of #858, owner, 2026-11-29).
+- **Day boundaries** (board "today", KPI days, charts by day, timelines) are cut in that zone per request. Rollups stay in 15-minute UTC buckets (D-025); the board cache key already holds the zone, so only zones in use are computed.
+
+**Why:** a project has no single place where people read it (owner, #858). The browser knows where its reader is; asking a zone before a project exists made no sense.
+
+**Consequences:** supersedes D-017 and the project default of D-018 for display. Delivered in two steps: first the cookie and the reader order (#858 part 1), then the project's zone leaves the forms, Project settings and the API (`projects.create` accepts and ignores `timezone` for one release; `set_timezone` is deprecated), and what has no reader (digests, alerts, the days of scheduled work) uses UTC or its recipient's zone (#858 part 2). API, CLI and MCP timestamps stay UTC (RFC 3339 `Z`). No new setting: the cookie is a viewer preference allowed by D-136.

@@ -6,6 +6,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- Times and days follow **your browser's time zone** (#858, D-137): a small first-party script tells the server your zone in a `tz` cookie, and every page shows times and cuts days ("today", days on the charts) in it. *My profile*'s zone counts when the browser does not say (JavaScript off), then UTC. The project's zone no longer decides how a page reads. Storage and API timestamps stay UTC.
 - Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
 
 ## [0.11.0] - 2026-11-29

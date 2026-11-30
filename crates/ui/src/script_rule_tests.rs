@@ -8,6 +8,7 @@ use crate::{FormErrors, MePassword, MeTab, TotpCard};
 const SCRIPTS: &[(&str, &str)] = &[
     ("password-toggle.js", crate::PASSWORD_TOGGLE_JS),
     ("copy.js", crate::COPY_JS),
+    ("tz.js", crate::TZ_JS),
 ];
 
 /// Each file, gzipped (D-136).

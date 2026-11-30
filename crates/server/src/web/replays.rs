@@ -80,7 +80,7 @@ pub(super) async fn replays_page(
                 &l,
                 q.u.as_deref(),
                 view,
-                &auth::tz_for(&state, &headers, &p.timezone),
+                &auth::tz_for(&state, &headers),
                 &state.meta.replay_comment_counts(&p.id).unwrap_or_default(),
                 &rate,
             ),
@@ -241,7 +241,7 @@ pub(super) async fn watch_churned(
     };
     let map = crate::load_map(&state, &p.id).await;
     let f = openlens_engine::Filters {
-        tz: auth::tz_for(&state, &headers, &p.timezone),
+        tz: auth::tz_for(&state, &headers),
         ..openlens_engine::Filters::default()
     };
     let (sessions, recorded) = tokio::join!(

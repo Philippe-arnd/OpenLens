@@ -122,8 +122,8 @@ pub fn me(
                                     aria-invalid=[e.invalid("me-name")] aria-describedby=[e.described_by("me-name")]; }
                         }
                         label.field { "Time zone"
-                            (zone_field("timezone", "me-tz", e.value("me-tz", tz).unwrap_or_default(), Some("Each project's own zone"), e))
-                            small { "Every time and every day on the boards follows this zone, else each project's own." }
+                            (zone_field("timezone", "me-tz", e.value("me-tz", tz).unwrap_or_default(), Some("Your browser's zone"), e))
+                            small { "Times and days follow the zone your browser reports. This one counts when it does not (JavaScript off); with neither, UTC." }
                         }
                     }
                     (crate::project_settings::form_foot("Save", html! { "Only you see the pages this way." }))

@@ -759,7 +759,7 @@ pub(crate) async fn uptime(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let tz = crate::auth::tz_for(&state, &headers, &p.timezone);
+    let tz = crate::auth::tz_for(&state, &headers);
     let u = match alerts::GetUptime::run(&state, &Caller::default(), project_input(&p.id)).await {
         Ok(u) => u,
         Err(e) => return oops(&e.to_string()),
