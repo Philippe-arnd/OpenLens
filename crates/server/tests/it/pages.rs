@@ -510,7 +510,14 @@ async fn replay_pages_list_play_and_lock_down() {
         .to_owned();
     assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"));
     let html = text(page).await;
-    assert!(html.contains("/assets/player.js") && html.contains("events.json"));
+    assert!(html.contains("events.json"));
+    // #675: the page links the player at its hashed URLs, not the old ones.
+    for (src, old) in [
+        (openlens_ui::player_js_src(), "/assets/player.js"),
+        (openlens_ui::player_css_href(), "/assets/player.css"),
+    ] {
+        assert!(html.contains(src) && !html.contains(old), "{src}");
+    }
     // Other dashboard pages allow their own scripts only (D-136): the
     // player's wider styles and images stay on the player page.
     let ev = get(&h, &format!("/p/{project}/events"), Some(&cookie), false).await;

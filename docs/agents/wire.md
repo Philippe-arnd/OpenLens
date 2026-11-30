@@ -291,7 +291,7 @@ If the app sends a `Content-Security-Policy` header (or a `<meta http-equiv>`), 
 
 | Directive | Why | Add |
 | --- | --- | --- |
-| `script-src` | `c.js` (script tag), and the recorder `/r.js` and survey widget `/s.js` that the SDK loads lazily from the same server | `https://lens.example.com` |
+| `script-src` | `c.js` (script tag), and the recorder and survey widget that the SDK loads lazily from the same server (`/sdk/r/…` and `/sdk/s/…` from `c.js`, `/r.js` and `/s.js` from the npm package) | `https://lens.example.com` |
 | `connect-src` | events (`/capture`), flags and surveys (`/flags`), replay chunks (`/r`), all sent with `fetch` or `sendBeacon` | `https://lens.example.com` |
 
 Nothing else is needed:
@@ -322,7 +322,7 @@ How to set the header:
 Some content blockers drop requests to third-party analytics hosts. That undercounts users, and unevenly: blocker use differs by audience. To avoid it, serve OpenLens under a path of the app's own domain, then point the SDK at that path. CORS and CSP become same-origin as a bonus.
 
 1. **Pick a neutral prefix**, for example `/_l`. Avoid words that block lists match, such as `analytics`, `track`, `collect` or `openlens`.
-2. **Forward `/_l/*` to the OpenLens server with the prefix removed:** `/_l/capture` → `https://lens.example.com/capture`. The paths in use are `/c.js`, `/r.js`, `/s.js`, `/capture`, `/flags` and `/r`. Requests are at most 1 MB.
+2. **Forward `/_l/*` to the OpenLens server with the prefix removed:** `/_l/capture` → `https://lens.example.com/capture`. The paths in use are `/c.js`, `/r.js`, `/s.js`, `/sdk/*`, `/capture`, `/flags` and `/r`. Requests are at most 1 MB.
 3. **Point the SDK at the prefix:**
    - **script tag:** `<script src="/_l/c.js" data-key="pk_…" defer></script>`. The server is wherever `c.js` came from, prefix included, so no other attribute is needed.
    - **npm:** `openlens.init({ host: "/_l", key: "pk_…" })`. A relative host works, as does `https://app.example.com/_l`.

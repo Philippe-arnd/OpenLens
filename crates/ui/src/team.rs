@@ -264,7 +264,7 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
                 h1 { "Click heatmap" }
                 p.muted { span.mono { (path) } " · drawn over a recorded visit of this page (text is masked as recorded)" }
             } }
-            link rel="stylesheet" href="/assets/player.css";
+            link rel="stylesheet" href=(crate::player_css_href());
             section.card.wide {
                 div #ol-player
                     data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" }
@@ -273,7 +273,7 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
                     p.muted { "Loading the page…" }
                 }
             }
-            script src="/assets/player.js" defer {}
+            script src=(crate::player_js_src()) defer {}
         },
     )
 }

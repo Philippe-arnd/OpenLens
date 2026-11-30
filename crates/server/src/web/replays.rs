@@ -2,10 +2,11 @@
 
 use super::*;
 
-/// The replay player (rrweb Replayer, MIT) and its stylesheet.
-pub(super) const PLAYER_JS: &str = include_str!("../../../../sdk/js/dist/openlens-player.min.js");
-pub(super) const PLAYER_CSS: &str = include_str!("../../../../sdk/js/dist/openlens-player.min.css");
+// The replay player (rrweb Replayer, MIT) and its stylesheet.
+use openlens_ui::{PLAYER_CSS, PLAYER_JS};
 
+/// The player at its old, unhashed URL, kept for a page loaded before
+/// #675: a short cache, since its content changes with each release.
 pub(super) async fn player_js() -> Response {
     (
         [
@@ -21,6 +22,7 @@ pub(super) async fn player_js() -> Response {
         .into_response()
 }
 
+/// The player stylesheet at its old, unhashed URL (see [`player_js`]).
 pub(super) async fn player_css() -> Response {
     (
         [
@@ -28,6 +30,28 @@ pub(super) async fn player_css() -> Response {
             (header::CACHE_CONTROL, "public, max-age=3600"),
         ],
         PLAYER_CSS,
+    )
+        .into_response()
+}
+
+/// The player or its stylesheet at its content-hashed URL (#675), cached
+/// for a year: a new release links new names. Only the current names
+/// answer.
+pub(super) async fn player_hashed(Path(file): Path<String>) -> Response {
+    let (kind, body) = if file == openlens_ui::player_js_file() {
+        ("application/javascript; charset=utf-8", PLAYER_JS)
+    } else if file == openlens_ui::player_css_file() {
+        ("text/css; charset=utf-8", PLAYER_CSS)
+    } else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        body,
     )
         .into_response()
 }

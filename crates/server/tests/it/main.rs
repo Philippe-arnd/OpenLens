@@ -21,6 +21,7 @@ mod alert_channels;
 mod allowlist;
 mod announcements;
 mod approvals;
+mod assets;
 mod auth;
 mod board_cache;
 mod board_jobs;

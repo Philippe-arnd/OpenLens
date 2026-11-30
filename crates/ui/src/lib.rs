@@ -49,10 +49,14 @@ mod manage;
 mod my_tokens;
 mod next_actions;
 mod password_toggle;
+mod player_assets;
 pub use browser_zone::{TZ_JS, tz_file, tz_src, tz_tag, with_tz_script};
 pub use copy_button::{COPY_JS, copy_file, copy_src, copy_tag};
 pub use password_toggle::{
     PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
+};
+pub use player_assets::{
+    PLAYER_CSS, PLAYER_JS, player_css_file, player_css_href, player_js_file, player_js_src,
 };
 mod people;
 mod portfolio;
@@ -145,8 +149,10 @@ pub fn css_file() -> &'static str {
     FILE.get_or_init(|| hashed_name(CSS, "css"))
 }
 
-/// An immutable asset's file name: the start of its SHA-256, then `ext`.
-pub(crate) fn hashed_name(body: &str, ext: &str) -> String {
+/// An immutable asset's file name: the start of its SHA-256, then `ext`
+/// (the stylesheet, the dashboard's scripts, and the SDK's lazy bundles,
+/// #675).
+pub fn hashed_name(body: &str, ext: &str) -> String {
     use sha2::Digest;
     use std::fmt::Write;
     let digest = sha2::Sha256::digest(body.as_bytes());
