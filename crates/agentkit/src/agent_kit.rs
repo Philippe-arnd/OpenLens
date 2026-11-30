@@ -81,6 +81,8 @@ pub fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
 /// Which release layers are active, as a checklist: a build fingerprint
 /// seen (7 days), the deploy hook made, deploys recorded and releases
 /// judged (90 days). Reported by `verify`, never required for its `ok`.
+/// The deploy hook and recorded deploys are `optional` (#864): verdicts
+/// come from the SDK's release tag, so their `fix` says what they add.
 pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
     let builds = first_int(
         &c.sql(
@@ -119,20 +121,22 @@ pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Va
         {
             "layer": "deploy hook configured",
             "active": hook.is_some(),
+            "optional": true,
             "detail": or_error(json!(hook)),
-            "fix": "make the URL with the MCP tool rotate_deploy_hook and paste it in the platform's deploy notifications (/agents.md, step 5c)",
+            "fix": "optional: adds each deploy's time and status. Make the URL with the MCP tool rotate_deploy_hook and paste it in the platform's deploy notifications (/agents.md, step 5c)",
         },
         {
             "layer": "releases recorded",
             "active": deploys > 0,
+            "optional": true,
             "detail": or_error(json!(deploys)),
-            "fix": "run `openlens-cli release` (or the `openlens-release` GitHub Action) in the deploy step, or let the deploy hook report each deploy",
+            "fix": "optional: adds the deploy time and the commit range, for release notes and the verdict written back to GitHub; verdicts work without it. Run `openlens-cli release` in the deploy step, or let the deploy hook report each deploy (the `openlens-release` GitHub Action never runs behind a merge pushed with GITHUB_TOKEN)",
         },
         {
             "layer": "verdicts present",
             "active": judged > 0,
             "detail": verdicts,
-            "fix": "keep releases recorded: each release is judged once enough users have used it; read it with `release_report` through MCP",
+            "fix": "pass the app's release to the SDK: each release is judged once enough users have used it; read it with `release_report` through MCP",
         },
     ]))
 }

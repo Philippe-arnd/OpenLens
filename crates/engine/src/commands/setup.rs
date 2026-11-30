@@ -8,7 +8,7 @@
 //! 2. *Connect your coding agent*: an API token has been used.
 //! 3. *First app connected*: a project has received an event.
 //! 4. *App wired*: one project has persons with a role, a feature map and
-//!    a recorded release. The project's own setup card (#403) takes over
+//!    a release tagged by the SDK (#864). The project's own setup card (#403) takes over
 //!    from there, so the two never list the same step.
 //!
 //! Each project's checklist (#799, [`checklist`]) is the single source of
@@ -253,10 +253,10 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
     (
         "release",
         How {
-            tool: "record_release",
-            section: "5d. Record each release from the deploy step",
+            tool: "verify",
+            section: "2. SDK",
         },
-        "Record each release from the deploy step (openlens-cli release, or the deploy hook).",
+        "Pass the app's release (git SHA or version, from the build) to the SDK, deploy and load a page: each event then carries it, and the verdicts come from that.",
     ),
 ];
 
@@ -295,7 +295,7 @@ impl Wiring {
             left.push("a feature map");
         }
         if !self.done("release") {
-            left.push("a recorded release");
+            left.push("a release tagged by the SDK");
         }
         left.join(", ")
     }
@@ -505,10 +505,10 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
     };
     [
         (
-            w.f.release,
+            w.f.deploys,
             s(
                 "release_step",
-                "Each deploy gets a verdict (healthy or regressed) within a day.",
+                "Optional: each deploy recorded with its time and commit range, for release notes and the GitHub write-back (verdicts already come from the SDK's release).",
                 Some("rotate_deploy_hook"),
                 None,
                 false,
@@ -693,7 +693,7 @@ mod tests {
     fn a_wired_project_has_roles_a_map_and_a_release() {
         let mut w = wiring(true, true, false, false);
         assert!(!w.wired());
-        assert_eq!(w.missing(), "a feature map, a recorded release");
+        assert_eq!(w.missing(), "a feature map, a release tagged by the SDK");
         w.f.map_version = Some(1);
         w.f.release = true;
         assert!(w.wired() && w.missing().is_empty());
