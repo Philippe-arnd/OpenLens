@@ -345,20 +345,24 @@ fn project_mark(p: &ProjectInfo<'_>) -> Markup {
     }
 }
 
-/// The user menu (#540): one button opening a popover with the instance
-/// settings (admins), the profile, the appearance, folding the menu and
-/// logging out. Pages outside a project keep only the folding links.
+/// The user menu (#540): one button opening a popover with Administration
+/// (admins), the profile, the appearance and logging out. Beside it, the
+/// sidebar toggle is always in view (#897): one click folds or unfolds the
+/// menu. Pages outside a project keep only the toggle.
 fn user_menu(title: &str, signed: bool) -> Markup {
     let scope = scope_of(title).map(|s| s.1);
     let fold = html! {
-        a.collapse href="/nav/collapsed" title="Collapse the menu" { (icon("left")) span.label { "Collapse the menu" } }
-        a.expand href="/nav/expanded" title="Expand the menu" aria-label="Expand the menu" { (icon("right")) span.label { "Expand the menu" } }
+        a.nav-toggle.collapse href="/nav/collapsed" title="Collapse the menu" aria-label="Collapse the menu" { (icon("sidebar")) }
+        a.nav-toggle.expand href="/nav/expanded" title="Expand the menu" aria-label="Expand the menu" { (icon("sidebar")) }
     };
     html! {
         @if signed {
-            button.me type="button" popovertarget="me-menu" title="Account" {
-                span.avatar aria-hidden="true" { (icon("users")) }
-                span.label { "Account" small { "Settings, profile, log out" } }
+            div.me-row {
+                button.me type="button" popovertarget="me-menu" title="Account" {
+                    span.avatar aria-hidden="true" { (icon("users")) }
+                    span.label { "Account" small { "Settings, profile, log out" } }
+                }
+                (fold)
             }
             div.me-menu #me-menu popover aria-label="Account" {
                 @if viewer_is_admin() {
@@ -366,13 +370,12 @@ fn user_menu(title: &str, signed: bool) -> Markup {
                 }
                 a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
                 a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
-                (fold)
                 form #logout method="post" action="/logout" {
                     button type="submit" { (icon("logout")) "Log out" }
                 }
             }
         } @else {
-            nav.me-menu.inline aria-label="Menu" { (fold) }
+            nav.me-row aria-label="Menu" { (fold) }
         }
     }
 }

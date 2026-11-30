@@ -283,14 +283,14 @@ fn the_user_menu_is_a_popover_that_holds_the_logout_form() {
     let tag = &html[open..menu + html[menu..].find('>').unwrap()];
     assert!(tag.contains(" popover"), "{tag}");
     let inside = &html[menu..menu + html[menu..].find("</div>").unwrap()];
-    for part in [
-        "action=\"/logout\"",
-        "href=\"/me\"",
-        "/me/appearance",
-        "/nav/",
-    ] {
+    for part in ["action=\"/logout\"", "href=\"/me\"", "/me/appearance"] {
         assert!(inside.contains(part), "{part}");
     }
+    // #897: the sidebar toggle is beside the account button, in view
+    // without opening the menu.
+    assert!(!inside.contains("/nav/"));
+    let toggle = html.find("href=\"/nav/collapsed\"").unwrap();
+    assert!(button < toggle && toggle < menu);
     assert_eq!(html.matches("action=\"/logout\"").count(), 1, "one way out");
     // Outside a project, no menu to open, but the fold links stay.
     let out = crate::message("Not found", "Nothing here.").into_string();
