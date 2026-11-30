@@ -15,6 +15,7 @@ use openlens_storage::{FlushPolicy, Writer, count_rows};
 use tower::ServiceExt;
 
 mod access;
+mod agent_views;
 mod agents;
 mod alert_channels;
 mod allowlist;

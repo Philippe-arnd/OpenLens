@@ -160,6 +160,18 @@ impl Command for Breakdown {
     }
 }
 
+/// The breakdown as `GET /api/projects/{id}/breakdown` answers it: the
+/// rows of `explore.breakdown` by `by`, with their window and role rule.
+#[must_use]
+pub fn breakdown_report(by: &str, rows: &[BreakdownRow]) -> serde_json::Value {
+    json!({
+        "by": by,
+        "window_days": 30,
+        "role_rule": "role at event time: each event keeps the role the user had when it was sent",
+        "rows": rows,
+    })
+}
+
 /// The input of `explore.sql`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SqlInput {
