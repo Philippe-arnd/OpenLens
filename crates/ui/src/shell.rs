@@ -217,6 +217,40 @@ fn viewer_is_signed() -> bool {
     SIGNED.get().is_some_and(|f| f())
 }
 
+static NAME: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+
+/// Where pages learn the reader's display name (#897): the account button
+/// shows it with its initial. Set once.
+pub fn set_name_source(source: fn() -> Option<String>) {
+    let _ = NAME.set(source);
+}
+
+fn viewer_name() -> Option<String> {
+    NAME.get().and_then(|f| f())
+}
+
+/// The account button (#897): the reader's name and its initial when
+/// known, else "Account". It opens the account menu.
+pub(crate) fn me_button(name: Option<&str>) -> Markup {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    let initial = name
+        .and_then(|n| n.chars().find(|c| c.is_alphanumeric()))
+        .map(|c| c.to_uppercase().collect::<String>());
+    html! {
+        button.me type="button" popovertarget="me-menu" title="Account" {
+            @match &initial {
+                Some(i) => span.avatar.initial aria-hidden="true" { (i) },
+                None => span.avatar aria-hidden="true" { (icon("users")) },
+            }
+            @match name {
+                Some(n) => span.label { span.sr-only { "Account: " } (n) },
+                None => span.label { "Account" small { "Settings, profile, log out" } },
+            }
+            span.chev aria-hidden="true" { (icon("down")) }
+        }
+    }
+}
+
 static PORTFOLIO: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
 
 /// Where pages learn whether the reader may see two projects or more (the
@@ -358,10 +392,7 @@ fn user_menu(title: &str, signed: bool) -> Markup {
     html! {
         @if signed {
             div.me-row {
-                button.me type="button" popovertarget="me-menu" title="Account" {
-                    span.avatar aria-hidden="true" { (icon("users")) }
-                    span.label { "Account" small { "Settings, profile, log out" } }
-                }
+                (me_button(viewer_name().as_deref()))
                 (fold)
             }
             div.me-menu #me-menu popover aria-label="Account" {

@@ -22,7 +22,9 @@ mod password_toggle;
 mod replays;
 mod second_factor;
 mod welcome_account;
-pub(crate) use appearance::{current_admin, current_portfolio, current_signed, display_layer};
+pub(crate) use appearance::{
+    current_admin, current_name, current_portfolio, current_signed, display_layer,
+};
 pub(crate) use board_view::render_board;
 use board_view::*;
 use heatmap::*;

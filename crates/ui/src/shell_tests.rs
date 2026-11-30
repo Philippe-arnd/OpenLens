@@ -402,3 +402,16 @@ fn an_open_confirmation_leaves_the_page_behind_it_inert() {
     assert!(html.find("Before").unwrap() > shell && html.find("After").unwrap() < shell_end);
     assert_eq!(html.matches("<dialog").count(), 1);
 }
+
+/// #897: the account button shows the reader's name and its initial, and
+/// says "Account" when the name is unknown.
+#[test]
+fn the_account_button_shows_the_name_and_its_initial() {
+    let named = me_button(Some("philippe Arnaud")).into_string();
+    assert!(named.contains("philippe Arnaud") && named.contains(">P</span>"));
+    assert!(!named.contains("Settings, profile, log out"));
+    let anon = me_button(None).into_string();
+    assert!(anon.contains("Account") && !anon.contains("avatar initial"));
+    // A blank name is no name.
+    assert_eq!(me_button(Some("  ")).into_string(), anon);
+}

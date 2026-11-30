@@ -605,6 +605,9 @@
   .nav-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: var(--r-s); color: var(--ink-2); }
   .nav-toggle:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
   html[data-nav="collapsed"] .me-row { flex-direction: column; }
+  .avatar.initial { color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); font-size: 13px; font-weight: 600; }
+  .me .chev { margin-left: auto; display: flex; color: var(--muted); }
+  html[data-nav="collapsed"] .me .chev { display: none; }
 
   /* The user menu: a native popover, anchored where supported. */
   .me-menu { flex-direction: column; gap: 2px; min-width: 220px; padding: 6px; color: var(--ink); }
