@@ -47,6 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - run: shellcheck deploy/systemd/openlens-update deploy/docker/openlens-compose-update
       - run: docker compose -f deploy/swarm/openlens.yaml config -q
 
@@ -57,6 +59,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: the binaries, from the image
         run: |
           docker pull -q "$IMAGE"
@@ -134,6 +138,8 @@ jobs:
       DIR: /tmp/openlens
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: a local registry with the image under a channel tag
         run: |
           docker run -d -p 5000:5000 --name registry registry:2
@@ -213,6 +219,8 @@ jobs:
       SVC: openlens_openlens
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: a one-node swarm and a local registry
         run: |
           docker swarm init > /dev/null

@@ -3,6 +3,12 @@ name: Auto Merge
 # Renovate PRs merge themselves once CI is green; a PR that fails a required
 # check gets a deduplicated issue (label renovate-ci-failure), closed again
 # when it is fixed (#195). Majors (label major-update) wait for a person.
+#
+# Only a Renovate PR from a branch of this repository is considered (#670):
+# the run must come from a same-repository head pushed by renovate[bot], and
+# the PR found from the commit must be opened by renovate[bot]. Nothing from
+# the triggering run (branch name, PR title) is expanded into a script: every
+# value reaches the shell through an environment variable.
 on:
   workflow_run:
     workflows:
@@ -16,25 +22,128 @@ permissions:
   issues: write
 
 concurrency:
-  group: auto-merge-${{ github.event.workflow_run.head_branch }}
+  group: auto-merge-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
   auto-merge:
     name: Auto Merge
     # One CI workflow: run on failure too, or a failing PR never gets its issue.
-    if: github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
-    uses: Philippe-arnd/reusable-workflow-vibecoded/.github/workflows/reusable-auto-merge.yml@9085e222057537f2718519134ef6c1b92d6e3f21 # main
-    with:
-      required-checks: |
-        cargo xtask ci
-        sdk (build, size budget, committed bundle up to date)
-        dependency advisories (RustSec)
-      conditional-checks: |
-        browser e2e (one script tag, real server)
-      merge-method: "merge"
-      base-branch: "main"
-      block-label: "major-update"
-      file-issue-on-failure: true
-      triggering-conclusion: ${{ github.event.workflow_run.conclusion }}
-      triggering-branch: ${{ github.event.workflow_run.head_branch }}
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login == 'renovate[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      BASE: main
+      BLOCK_LABEL: major-update
+      FAILURE_LABEL: renovate-ci-failure
+    steps:
+      - name: find the Renovate PR of this commit
+        id: pr
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/commits/$SHA/pulls" > "$RUNNER_TEMP/prs.json"
+          pr=$(jq -r --arg repo "$REPO" --arg base "$BASE" --arg sha "$SHA" '
+            [.[] | select(.state == "open" and .base.ref == $base and .head.sha == $sha
+                          and .head.repo.full_name == $repo and .user.login == "renovate[bot]")]
+            | first | .number // empty' "$RUNNER_TEMP/prs.json")
+          if [ -z "$pr" ]; then echo "no open Renovate PR on $BASE for $SHA"; exit 0; fi
+          gh api "repos/$REPO/pulls/$pr" > "$RUNNER_TEMP/pr.json"
+          if [ "$(jq -r .draft "$RUNNER_TEMP/pr.json")" = true ]; then echo "PR #$pr is a draft"; exit 0; fi
+          if [ "$(jq -r .mergeable_state "$RUNNER_TEMP/pr.json")" = dirty ]; then echo "PR #$pr has conflicts"; exit 0; fi
+          if jq -e --arg l "$BLOCK_LABEL" 'any(.labels[]; .name == $l)' "$RUNNER_TEMP/pr.json" > /dev/null; then
+            echo "PR #$pr has the $BLOCK_LABEL label: a person merges it"; exit 0
+          fi
+          echo "number=$pr" >> "$GITHUB_OUTPUT"
+
+      - name: wait for the required checks
+        id: checks
+        if: steps.pr.outputs.number != ''
+        run: |
+          set -euo pipefail
+          required=(
+            "cargo xtask ci"
+            "sdk (build, size budget, committed bundle up to date)"
+            "dependency advisories (RustSec)"
+          )
+          # These block only when they ran.
+          conditional=(
+            "browser e2e (one script tag, real server)"
+          )
+          runs="$RUNNER_TEMP/runs.json"
+          # The latest run of a check: its conclusion, "pending", or "" when absent.
+          state() {
+            jq -r --arg n "$1" '[.check_runs[] | select(.name == $n)] | max_by(.id) // empty
+              | if .status == "completed" then .conclusion else "pending" end' "$runs"
+          }
+          verdict=timeout
+          for attempt in $(seq 1 16); do
+            gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" > "$runs"
+            waiting=0 failed=0
+            for n in "${required[@]}"; do
+              s=$(state "$n")
+              case "$s" in
+                success) ;;
+                ""|pending) waiting=1 ;;
+                *) echo "required check '$n': $s"; failed=1 ;;
+              esac
+            done
+            for n in "${conditional[@]}"; do
+              s=$(state "$n")
+              case "$s" in
+                ""|success|skipped) ;;
+                pending) waiting=1 ;;
+                *) echo "check '$n' ran and did not pass: $s"; failed=1 ;;
+              esac
+            done
+            if [ "$failed" = 1 ]; then verdict=failure; break; fi
+            if [ "$waiting" = 0 ]; then verdict=success; break; fi
+            echo "attempt $attempt/16: checks still running"
+            if [ "$attempt" -lt 16 ]; then sleep 30; fi
+          done
+          echo "verdict: $verdict"
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+
+      - name: file an issue for a red Renovate PR
+        # A timeout (slow checks) is not a breaking change: no issue.
+        if: steps.checks.outputs.verdict == 'failure'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          marker="<!-- renovate-ci-failure-pr-$PR -->"
+          if gh api "repos/$REPO/issues?state=open&labels=$FAILURE_LABEL&per_page=100" \
+              | jq -e --arg m "$marker" 'any(.[]; (.body // "") | contains($m))' > /dev/null; then
+            echo "issue already filed for PR #$PR"; exit 0
+          fi
+          title="Dependency update breaks CI: $(gh pr view "$PR" -R "$REPO" --json title -q .title)"
+          url=$(gh pr view "$PR" -R "$REPO" --json url -q .url)
+          body=$(printf '%s\nRenovate PR #%s (%s) failed one or more required checks and was not auto-merged.\n\nInvestigate the failure, fix forward, or close the PR if the update should be skipped.' "$marker" "$PR" "$url")
+          # The label may not exist yet: file the issue without it rather than lose it.
+          gh issue create -R "$REPO" --title "$title" --body "$body" --label "$FAILURE_LABEL" \
+            || gh issue create -R "$REPO" --title "$title" --body "$body"
+
+      - name: merge
+        if: steps.checks.outputs.verdict == 'success'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          if ! gh pr merge "$PR" -R "$REPO" --merge --match-head-commit "$SHA"; then
+            gh pr comment "$PR" -R "$REPO" --body "Auto-merge was attempted and failed. Please merge by hand or check for conflicts."
+            exit 1
+          fi
+          gh pr comment "$PR" -R "$REPO" --body "All required CI checks passed: merged into \`$BASE\` automatically."
+          # Close the failure issue of an earlier, now fixed, attempt.
+          marker="<!-- renovate-ci-failure-pr-$PR -->"
+          gh api "repos/$REPO/issues?state=open&labels=$FAILURE_LABEL&per_page=100" \
+            | jq -r --arg m "$marker" '.[] | select((.body // "") | contains($m)) | .number' \
+            | while read -r issue; do
+                gh issue close "$issue" -R "$REPO" --comment "PR #$PR was fixed and merged: closing."
+              done
