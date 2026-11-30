@@ -14,6 +14,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - *Setup progress* shows what the agent does (*Now* and *What your agent did*) to the right of the steps on a wide screen, under them on a phone; once the required steps are done it stops refreshing and offers *Go to the Focus board*. Bigger step badges (a waiting-for-you step is tinted) and choice cards (#857).
 - *Get started*'s second choice reads *Create a team member* (#857).
 - The required step *Releases recorded* is now *Release tagged*: done when the SDK sends a release, which is what the verdicts use. A recorded deploy (deploy hook, `openlens-cli release`, `record_release`) is the new optional step *Deploys recorded*, and no longer ticks the required one. `verify` marks `deploy hook configured` and `releases recorded` as `optional`; without deploys, `releases` and `release_report` say recording them is optional and adds release notes. The wiring guide says why the `openlens-release` action never runs behind a merge pushed with `GITHUB_TOKEN` (#864).
+- Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
 
 ## [0.11.0] - 2026-11-29
 
