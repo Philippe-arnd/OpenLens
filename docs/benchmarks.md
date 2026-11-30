@@ -6,6 +6,8 @@ Numbers to keep OpenLens honest about "lean". Re-run them when ingestion, storag
 
 **Target (M1):** 10,000 events/s on one vCPU. **Measured:** about **80,000 events/s**, with no failed requests.
 
+**Latest (restated after D-074, #578, #678):** **132,000 events/s**, capture p99 **23 ms** while boards are read, no failed request: the `perf.yml` run (started by hand, with the `scale` job) [46139867454](https://github.com/Philippe-arnd/OpenLens/actions/runs/46139867454) on `main` at `c044d22` (2026-11-28), as recorded in #748. It is the `ingestion and board` job (`xtask bench` on demo data, perf build, a 4-vCPU GitHub runner, not pinned to one core), so it is not comparable with the one-core table below, which is kept as the M1 measurement of 2026-11-22. Runs on hosted runners vary: the persona run of 2026-11-29 measured 96,100 events/s with the same job (see "Persona size"). Both are well over the D-097 floor of 20,000 events/s.
+
 | Batch × connections | Events/s | p50 | p95 | p99 |
 | --- | --- | --- | --- | --- |
 | 50 × 4 | 83,300 | 1.8 ms | 3.4 ms | 4.9 ms |
@@ -49,6 +51,35 @@ Pages, the API, the scripts and the assets are compressed (gzip or Brotli, which
 | `/assets/app.css` | 107,103 | 22,670 | 23,917 |
 | `/r.js` (replay recorder) | 200,916 | 64,956 | 47,107 |
 | `/assets/player.js` (replay player) | 291,808 | 92,845 | 73,117 |
+
+## Image and asset sizes (#678, 2026-11-30)
+
+**Docker image** `ghcr.io/philippe-arnd/openlens`, the multi-arch image published from `main` at `d3e6600` (the merge of #885; tags `d3e6600` and `edge`, index `sha256:9c1ae5d7…`). Compressed size, the sum of the layer sizes in each platform's registry manifest, which is what a `docker pull` downloads:
+
+| Platform | Compressed | of which the two binaries | GeoIP country database | distroless base and the rest |
+| --- | --- | --- | --- | --- |
+| linux/amd64 | 58,819,037 B (56.1 MiB) | 45,635,250 B | 3,999,793 B | 9,183,994 B |
+| linux/arm64 | 56,265,280 B (53.7 MiB) | 43,285,819 B | 3,999,797 B | 8,979,664 B |
+
+The uncompressed (on-disk) size is not recorded: the image config does not carry it, and it is not measured by pulling the image here.
+
+**Assets**, at `main` `ef2be9e` (2026-11-30): bytes of each embedded file, and compressed at the highest levels (`gzip -9`, `brotli -q 11`). The server compresses at the library's default level (#674), so its bytes on the wire are somewhat larger (see "Transfer sizes" above); these are the floor.
+
+| File | Served at | Raw | gzip -9 | Brotli -q 11 |
+| --- | --- | --- | --- | --- |
+| `crates/ui/assets/app.css` | `/assets/app.css` (hashed URL too) | 110,299 | 22,970 | 19,403 |
+| `crates/ui/assets/copy.js` | dashboard script | 999 | 515 | 395 |
+| `crates/ui/assets/password-toggle.js` | `/assets/password-toggle/<hash>.js` | 1,166 | 611 | 459 |
+| `crates/ui/assets/tz.js` | dashboard script | 685 | 479 | 360 |
+| `sdk/js/dist/openlens-player.min.js` | `/assets/player.js` (replay player) | 291,808 | 91,666 | 62,357 |
+| `sdk/js/dist/openlens-player.min.css` | replay player CSS | 3,171 | 1,673 | 1,358 |
+| `sdk/js/dist/openlens.min.js` | `/c.js` (every customer page) | 23,127 | 9,205 | 8,386 |
+| `sdk/js/dist/openlens-replay.min.js` | `/r.js`, `/sdk/r/<hash>.js` (recorder) | 200,916 | 64,091 | 40,395 |
+| `sdk/js/dist/openlens-survey.min.js` | `/s.js`, `/sdk/s/<hash>.js` (survey widget) | 2,720 | 1,298 | 1,047 |
+
+The first-party dashboard scripts (rule 12) take 1,605 bytes gzipped together, against a budget of 2 kB each and 8 kB in all. `/c.js` serves `openlens.min.js` with `/r.js` and `/s.js` replaced by the hashed URLs (#675), a few bytes more.
+
+To measure again: `IMAGE=ghcr.io/philippe-arnd/openlens:<tag> scripts/perf/asset-sizes.sh` prints both tables' numbers (gzip, brotli, and for the image `docker buildx` and `jq`; nothing is built or pulled). Leave `IMAGE` unset for the assets only.
 
 ## Board
 
