@@ -78,6 +78,17 @@ tokio::task_local! {
     static PORTFOLIO: bool;
 }
 
+tokio::task_local! {
+    /// The reader's display name for the account button (#897): their
+    /// name, else the part of their email before the `@`.
+    static NAME: Option<String>;
+}
+
+/// For `openlens_ui`: the current request's [`NAME`].
+pub(crate) fn current_name() -> Option<String> {
+    NAME.try_with(Clone::clone).ok().flatten()
+}
+
 /// For `openlens_ui`: the current request's [`PORTFOLIO`].
 pub(crate) fn current_portfolio() -> bool {
     PORTFOLIO.try_with(|a| *a).unwrap_or(false)
@@ -104,10 +115,23 @@ pub(crate) async fn display_layer(
                 .unwrap_or(false)
         });
     let signed = viewer.is_some();
+    // Pages only: the account button shows who is signed in (#897).
+    let name = viewer
+        .as_ref()
+        .filter(|v| page && v.id != auth::OWNER)
+        .and_then(|v| state.meta.user(&v.id).ok().flatten())
+        .map(|u| {
+            u.name
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| u.email.split('@').next().unwrap_or_default().to_owned())
+        });
     let mut r = ADMIN
         .scope(
             admin,
-            SIGNED.scope(signed, PORTFOLIO.scope(portfolio, next.run(req))),
+            SIGNED.scope(
+                signed,
+                PORTFOLIO.scope(portfolio, NAME.scope(name, next.run(req))),
+            ),
         )
         .await;
     if let Some(user) = session_started(&r).filter(|u| u != auth::OWNER) {

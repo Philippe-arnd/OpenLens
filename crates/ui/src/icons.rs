@@ -38,6 +38,10 @@ const ICONS: &[(&str, &str)] = &[
         r#"<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4.5 7.5 12 13l7.5-5.5"/>"#,
     ),
     ("left", r#"<path d="M14.5 6.5 9 12l5.5 5.5"/>"#),
+    (
+        "sidebar",
+        r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>"#,
+    ),
     ("right", r#"<path d="M9.5 6.5 15 12l-5.5 5.5"/>"#),
     (
         "board",

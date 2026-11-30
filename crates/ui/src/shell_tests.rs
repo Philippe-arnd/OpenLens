@@ -283,14 +283,14 @@ fn the_user_menu_is_a_popover_that_holds_the_logout_form() {
     let tag = &html[open..menu + html[menu..].find('>').unwrap()];
     assert!(tag.contains(" popover"), "{tag}");
     let inside = &html[menu..menu + html[menu..].find("</div>").unwrap()];
-    for part in [
-        "action=\"/logout\"",
-        "href=\"/me\"",
-        "/me/appearance",
-        "/nav/",
-    ] {
+    for part in ["action=\"/logout\"", "href=\"/me\"", "/me/appearance"] {
         assert!(inside.contains(part), "{part}");
     }
+    // #897: the sidebar toggle is beside the account button, in view
+    // without opening the menu.
+    assert!(!inside.contains("/nav/"));
+    let toggle = html.find("href=\"/nav/collapsed\"").unwrap();
+    assert!(button < toggle && toggle < menu);
     assert_eq!(html.matches("action=\"/logout\"").count(), 1, "one way out");
     // Outside a project, no menu to open, but the fold links stay.
     let out = crate::message("Not found", "Nothing here.").into_string();
@@ -401,4 +401,17 @@ fn an_open_confirmation_leaves_the_page_behind_it_inert() {
     assert!(open > shell_end, "the dialog is outside the inert shell");
     assert!(html.find("Before").unwrap() > shell && html.find("After").unwrap() < shell_end);
     assert_eq!(html.matches("<dialog").count(), 1);
+}
+
+/// #897: the account button shows the reader's name and its initial, and
+/// says "Account" when the name is unknown.
+#[test]
+fn the_account_button_shows_the_name_and_its_initial() {
+    let named = me_button(Some("philippe Arnaud")).into_string();
+    assert!(named.contains("philippe Arnaud") && named.contains(">P</span>"));
+    assert!(!named.contains("Settings, profile, log out"));
+    let anon = me_button(None).into_string();
+    assert!(anon.contains("Account") && !anon.contains("avatar initial"));
+    // A blank name is no name.
+    assert_eq!(me_button(Some("  ")).into_string(), anon);
 }
