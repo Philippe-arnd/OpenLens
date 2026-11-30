@@ -127,6 +127,14 @@ fn no_page_holds_an_inline_script_or_a_handler_attribute() {
     };
     let pages = [
         crate::welcome(false, true, &errors),
+        crate::welcome_account(
+            &crate::WelcomeAccount {
+                email: "ana",
+                password: true,
+                ..crate::WelcomeAccount::default()
+            },
+            &errors,
+        ),
         crate::login(false, false, false, true),
         crate::message("Not found", "<script>alert(1)</script>"),
         crate::setup_agent(&crate::AgentSetup {
