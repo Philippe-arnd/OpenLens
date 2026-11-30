@@ -146,7 +146,7 @@ fn section_tabs(title: &str, p: &ProjectInfo<'_>) -> Markup {
 /// A tab group outside projects: path, label, titles.
 type Tabs = &'static [(&'static str, &'static str, &'static [&'static str])];
 
-/// The whole install's settings, for admins (#403, #438).
+/// Administration: the whole install, for admins (#403, #438, #883).
 const INSTANCE_TABS: Tabs = &[
     ("/users", "Team", &["Team"]),
     ("/settings/tokens", "API tokens", &["API tokens"]),
@@ -158,6 +158,7 @@ const INSTANCE_TABS: Tabs = &[
         &["Instance status page"],
     ),
     ("/settings/storage", "Storage", &["Storage and backups"]),
+    ("/audit", "Audit log", &["Audit log"]),
     ("/settings/about", "About", &["About"]),
 ];
 
@@ -173,7 +174,7 @@ const PROFILE_TABS: Tabs = &[
 /// starts, and its tabs.
 fn scope_of(title: &str) -> Option<(&'static str, &'static str, Tabs)> {
     [
-        ("Instance settings", "/settings", INSTANCE_TABS),
+        ("Administration", "/settings", INSTANCE_TABS),
         ("My profile", "/me", PROFILE_TABS),
     ]
     .into_iter()
@@ -194,7 +195,7 @@ fn instance_tabs(title: &str) -> Markup {
 static ADMIN: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
 
 /// Where pages learn whether the reader is an admin (the sidebar shows
-/// the instance settings to admins only). Set once.
+/// Administration to admins only). Set once.
 pub fn set_admin_source(source: fn() -> bool) {
     let _ = ADMIN.set(source);
 }
@@ -259,7 +260,7 @@ pub(crate) struct Crumbs(pub Vec<(String, Option<String>)>);
 
 impl Crumbs {
     /// The default trail of a page: `Projects › <project> › <section> ›
-    /// <tab>`, or `<scope> › <tab>` (Instance settings, My profile).
+    /// <tab>`, or `<scope> › <tab>` (Administration, My profile).
     pub(crate) fn of(title: &str, project: Option<&ProjectInfo<'_>>) -> Self {
         let mut c = Vec::new();
         if let Some((name, home, tabs)) = scope_of(title)
@@ -361,7 +362,7 @@ fn user_menu(title: &str, signed: bool) -> Markup {
             }
             div.me-menu #me-menu popover aria-label="Account" {
                 @if viewer_is_admin() {
-                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Instance settings" }
+                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Administration" }
                 }
                 a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
                 a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
@@ -418,7 +419,7 @@ fn drawer(title: &str, project: Option<&ProjectInfo<'_>>, current: Option<&str>)
             }
             nav.drawer-foot aria-label="Account" {
                 @if viewer_is_admin() {
-                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Instance settings" }
+                    a href="/settings" aria-current=[(scope == Some("/settings")).then_some("page")] { (icon("gear")) "Administration" }
                 }
                 a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
                 a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
