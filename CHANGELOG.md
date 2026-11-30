@@ -8,6 +8,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 - **The agent tools' views in the API and the CLI** (#690): what `map_overview`, `suggest_map_changes`, `feature_relations`, `insights` and `kpi_report` answer is now computed by engine commands, served at `GET /api/projects/{id}/feature-map/overview`, `…/feature-map/suggestions?limit=`, `…/feature-map/relations?feature=`, `…/insights` and `…/kpi-report?by=`, and printed by `openlens-cli features overview|suggestions|relations`, `openlens-cli insights` and `openlens-cli kpi-report`. The MCP tools answer exactly as before.
 
+### Deprecated
+
+- **MCP tool names, verb first** (#689): every tool that changes something is now named verb first, and `tools/list` shows only the new names. The old names still work until 0.13.0, and each new tool's description names the old one as deprecated. Update agent prompts and allow-lists that name a tool: `feature_map_lint` → `lint_feature_map`, `feature_map_push` → `push_feature_map`, `flag_set` → `set_flag`, `flag_update` → `update_flag`, `survey_set` → `set_survey`, `deploy_hook` → `rotate_deploy_hook`, `environments` → `manage_environments`, `board_job` → `run_board_job`, `login_link` → `create_login_link`, `ticket_target` → `set_ticket_target`, `winback_flag` → `create_winback_flag`, `approval_request` → `request_approval`, `approval_list` → `list_approvals`, `onboarding_note` → `post_onboarding_note`; *ops*: `alert_set` → `set_alerts`, `availability_target` → `set_availability_target`, `job_set` → `set_jobs`, `maintenance_set` → `set_maintenance`, `status_page_set` → `set_status_page`, `instance_status_page_set` → `set_instance_status_page`, `announcement_update` → `post_announcement_update`, `announcement_edit` → `edit_announcement`, `announcement_close` → `close_announcement`, `announcement_delete` → `delete_announcement`, `announcement_send` → `set_announcement_sending`, `token_create` → `create_token`, `token_owner` → `set_token_owner`, `token_revoke` → `revoke_token`.
+
 ## [0.11.0] - 2026-11-29
 
 ### Added

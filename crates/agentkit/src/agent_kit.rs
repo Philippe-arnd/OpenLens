@@ -53,12 +53,12 @@ pub fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
         Some(url) => json!({
             "step": "deploy hook",
             "url": url,
-            "do": "Shown only now. Store this URL as a secret of the platform or the CI, never in the repository, and paste it where the platform sends deploy notifications (/agents.md, step 5c). The MCP tool deploy_hook makes a new one; the old one then stops working.",
+            "do": "Shown only now. Store this URL as a secret of the platform or the CI, never in the repository, and paste it where the platform sends deploy notifications (/agents.md, step 5c). The MCP tool rotate_deploy_hook makes a new one; the old one then stops working.",
         }),
         None => json!({
             "step": "deploy hook",
             "url": null,
-            "do": format!("Not made: make it with the MCP tool deploy_hook (or POST /api/projects/{id}/deploy-hook), then paste it where the platform sends deploy notifications (/agents.md, step 5c)."),
+            "do": format!("Not made: make it with the MCP tool rotate_deploy_hook (or POST /api/projects/{id}/deploy-hook), then paste it where the platform sends deploy notifications (/agents.md, step 5c)."),
         }),
     };
     json!([
@@ -120,7 +120,7 @@ pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Va
             "layer": "deploy hook configured",
             "active": hook.is_some(),
             "detail": or_error(json!(hook)),
-            "fix": "make the URL with the MCP tool deploy_hook and paste it in the platform's deploy notifications (/agents.md, step 5c)",
+            "fix": "make the URL with the MCP tool rotate_deploy_hook and paste it in the platform's deploy notifications (/agents.md, step 5c)",
         },
         {
             "layer": "releases recorded",
@@ -209,7 +209,7 @@ fn suggested_features<A: Api + ?Sized>(
         .unwrap_or_default();
     Ok(json!({
         "suggestions": picks,
-        "apply": "check each against the code, add its success event, then set_feature { feature } (or edit openlens.features.yaml and feature_map_push)",
+        "apply": "check each against the code, add its success event, then set_feature { feature } (or edit openlens.features.yaml and push_feature_map)",
     }))
 }
 

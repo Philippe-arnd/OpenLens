@@ -88,7 +88,7 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
     let names = tool_names(&list);
     assert!(names.contains(&"projects".to_owned()) && names.contains(&"onboarding".to_owned()));
     assert!(
-        !names.contains(&"alert_set".to_owned()),
+        !names.contains(&"set_alerts".to_owned()),
         "the product profile by default"
     );
 
@@ -145,7 +145,7 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
         None,
         call(
             5,
-            "feature_map_lint",
+            "lint_feature_map",
             serde_json::json!({"file": "/etc/passwd"}),
         ),
     )
@@ -157,7 +157,7 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
         "/mcp",
         &read,
         None,
-        call(6, "feature_map_lint", serde_json::json!({"content": map})),
+        call(6, "lint_feature_map", serde_json::json!({"content": map})),
     )
     .await;
     let text = v["result"]["content"][0]["text"].as_str().unwrap();
@@ -176,7 +176,7 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
     )
     .await;
     let names = tool_names(&ops);
-    assert!(names.contains(&"alert_set".to_owned()) && !names.contains(&"board".to_owned()));
+    assert!(names.contains(&"set_alerts".to_owned()) && !names.contains(&"board".to_owned()));
 
     // A notification gets no answer.
     let note =

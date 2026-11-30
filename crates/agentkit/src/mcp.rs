@@ -146,13 +146,13 @@ impl<A: Api> OpenLensTools<A> {
                 input_schema: json!({"type":"object","properties":{"project":{"description":"Project id, as `projects` lists them","type":"string"},"timezone":{"description":"IANA time zone name, e.g. Europe/Paris","type":"string"}},"required":["project","timezone"]}),
             },
             ToolSpec {
-                name: "feature_map_lint",
+                name: "lint_feature_map",
                 effect: Effect::ReadOnly,
                 description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`).",
                 input_schema: json!({"type":"object","properties":{"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"content":{"description":"The text of openlens.features.yaml, instead of file","type":"string"},"src":{"description":"Directory of the app code to check against, relative to the read root (default: the read root)","type":"string"}}}),
             },
             ToolSpec {
-                name: "feature_map_push",
+                name: "push_feature_map",
                 effect: Effect::Destructive,
                 description: "Upload openlens.features.yaml (`file`, relative to the read root, or its text as `content`; over `/mcp`, `content` only) as the project's new feature map. Returns issues with fixes when invalid.",
                 input_schema: json!({"type":"object","properties":with(json!({"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"content":{"description":"The text of openlens.features.yaml, instead of file","type":"string"}}))}),
@@ -160,7 +160,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "map_health",
                 effect: Effect::ReadOnly,
-                description: "How good the pushed feature map is, measured on 30 days of usage: a score out of 100, findings ranked by impact (pages no feature claims, overlapping routes, dead features, success events that never fire or fire on every use, data-feature values not declared, requires contradicted by usage, a feature whose users split into separate paths (split it), two features almost always used together (merge them), steps done in another order than declared, routes new in the latest release that no feature claims), each with evidence and a YAML fix, plus the relations inferred between features (lift, which comes first, leads to value). Nothing is applied: edit the file, then feature_map_push.",
+                description: "How good the pushed feature map is, measured on 30 days of usage: a score out of 100, findings ranked by impact (pages no feature claims, overlapping routes, dead features, success events that never fire or fire on every use, data-feature values not declared, requires contradicted by usage, a feature whose users split into separate paths (split it), two features almost always used together (merge them), steps done in another order than declared, routes new in the latest release that no feature claims), each with evidence and a YAML fix, plus the relations inferred between features (lift, which comes first, leads to value). Nothing is applied: edit the file, then push_feature_map.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -184,7 +184,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "suggest_map_changes",
                 effect: Effect::ReadOnly,
-                description: "Changes to make to openlens.features.yaml, ranked by impact, each with its evidence and a YAML patch. Nothing is applied: edit the file, then feature_map_push.",
+                description: "Changes to make to openlens.features.yaml, ranked by impact, each with its evidence and a YAML patch. Nothing is applied: edit the file, then push_feature_map.",
                 input_schema: json!({"type":"object","properties":with(json!({"limit":{"description":"How many changes at most, 1 to 50 (default: 10)","type":"integer","minimum":1,"maximum":50}}))}),
             },
             ToolSpec {
@@ -225,7 +225,7 @@ impl<A: Api> OpenLensTools<A> {
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment (default: every environment)","type":"string"},"days":{"description":"How many days back to measure, 1 to 90 (default: 90)","type":"integer","minimum":1,"maximum":90}}))}),
             },
             ToolSpec {
-                name: "deploy_hook",
+                name: "rotate_deploy_hook",
                 effect: Effect::Destructive,
                 description: "Make or rotate the app's deploy hook URL (/hooks/deploy/SECRET), shown in this result only: the previous URL stops working at once. Paste it in the platform's deploy notifications (Coolify, Vercel, Netlify, Render, GitHub deployment_status, Argo CD, Flux), or post {status: started|succeeded|failed|rolled_back, release?, commit?, environment?, at?} to it from a deploy step; add ?env=NAME when the platform does not say the environment. Deploys then show in `releases`.",
                 input_schema: json!({"type":"object","properties":proj}),
@@ -249,7 +249,7 @@ impl<A: Api> OpenLensTools<A> {
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
-                name: "environments",
+                name: "manage_environments",
                 effect: Effect::Destructive,
                 description: "The app's environments: hosts per environment over 30 days (events, last seen, the rule that applies), the host rules, hosts no rule classifies yet (stored as 'unknown', counted in no production number), aliases, hidden environments and per-environment checks. Optional changes, applied first: host+env sets the rule for a host (exact or *.suffix; env is a name or 'ignore' to drop its events), remove removes it; alias+to stores an environment the app sends under another name ('ignore' drops it), unalias removes it; hide / show takes an environment out of the selector or back (its events stay readable by name); monitor+url (+level 'log' or 'notify', default log) checks a non-production environment at its own address every minute, unmonitor stops it. Rules and aliases apply to the next events, with no change to the app; a new rule (host+env) also moves that host's events of the last 30 days to it (the result's 'relabel'), unless no_relabel is true; relabel (a host or *.suffix, +days 1-90, default 30) moves a host's past events to the environment the rules give now, as a dry run that only counts the moves unless dry_run is false. allow (a list of hosts or *.suffix, at most 50; [] turns it off) previews a host allow-list: the hosts outside it and their events over the last 24 h; with confirm true it is saved, and events of other hosts are then dropped at ingestion, but only while a listed host has sent events in the last 7 days (otherwise it is 'pending' and drops nothing); events without a page address always pass. The result's 'allow' shows the list, its status and the events it dropped per host.",
                 input_schema: json!({"type":"object","properties":with(json!({"allow":{"description":"Hosts or *.suffix to allow (at most 50; [] turns the allow-list off): previewed unless confirm is true","type":"array","items":{"type":"string"},"maxItems":50},"confirm":{"description":"Save the allow-list instead of previewing it (default: false)","type":"boolean","default":false},"relabel":{"description":"A host or *.suffix whose past events move to the environment the rules give now","type":"string"},"days":{"description":"How many days of past events relabel moves, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},"dry_run":{"description":"Only count the events relabel would move (default: true)","type":"boolean","default":true},"host":{"description":"A host (exact or *.suffix) to classify, with env","type":"string"},"no_relabel":{"description":"With host+env: only save the rule, without moving the host's past events (default: false)","type":"boolean","default":false},"env":{"description":"With host: the environment its events go to, or ignore to drop them","type":"string"},"remove":{"description":"A host rule to remove","type":"string"},"alias":{"description":"An environment name the app sends, stored under `to`","type":"string"},"to":{"description":"With alias: the environment to store it as, or ignore to drop its events","type":"string"},"unalias":{"description":"An alias to remove","type":"string"},"hide":{"description":"An environment to take out of the selector","type":"string"},"show":{"description":"A hidden environment to put back in the selector","type":"string"},"monitor":{"description":"A non-production environment to check every minute, with url","type":"string"},"url":{"description":"With monitor: the address to check","type":"string"},"level":{"description":"With monitor: log only records failures, notify also alerts (default: log)","type":"string","enum":["log","notify"]},"unmonitor":{"description":"An environment to stop checking","type":"string"}}))}),
@@ -291,7 +291,7 @@ impl<A: Api> OpenLensTools<A> {
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in the project's zone (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in the project's zone (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
             },
             ToolSpec {
-                name: "board_job",
+                name: "run_board_job",
                 effect: Effect::Destructive,
                 description: "A long board period (a date range or past release that reads more than 30 days of events) computed in the background instead of in one call. `action: start` with the `board` tool's parameters returns the job's `id` (refused while you already have one queued or running; the error names it); `action: status` with `job` returns `state` (queued, running, done, failed, cancelled), `progress` (0 to 1, time against the estimate) and, once done, the `board`; `action: cancel` with `job` stops it. Jobs are kept an hour, for whoever started them.",
                 input_schema: json!({"type":"object","properties":with(json!({"action":{"description":"start a job, read its status, or cancel it","type":"string","enum":["start","status","cancel"]},"job":{"description":"The job id that start returned (for status and cancel)","type":"string"},"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in the project's zone (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in the project's zone (with from)","type":"string"}})),"required":["action"]}),
@@ -321,7 +321,7 @@ impl<A: Api> OpenLensTools<A> {
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
-                name: "flag_set",
+                name: "set_flag",
                 effect: Effect::Destructive,
                 description: "Create or update a flag: put a risky change behind openlens.isEnabled(key), start with a small rollout or one role, then widen it once the board shows its cohort is fine. On an existing flag only the fields you pass change; the others (and its variants, users and holdout) are kept.",
                 input_schema: json!({"type":"object","properties":with(json!({
@@ -341,7 +341,7 @@ impl<A: Api> OpenLensTools<A> {
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
-                name: "survey_set",
+                name: "set_survey",
                 effect: Effect::Destructive,
                 description: "Create or update a micro-survey: one question shown right after `trigger` (a success event like entry_saved) to `sample`% of users (optionally some roles), once each. kind: rating (1-5), yes_no, choice (2-6 choices) or text. Ask about the moment that just happened, in plain words. A new survey needs question, kind and trigger; on an existing one only the fields you pass change.",
                 input_schema: json!({"type":"object","properties":with(json!({
@@ -356,7 +356,7 @@ impl<A: Api> OpenLensTools<A> {
                 })),"required":["key"]}),
             },
             ToolSpec {
-                name: "login_link",
+                name: "create_login_link",
                 effect: Effect::Additive,
                 description: "A one-time login link. Without email: an owner link for the PM (valid 24 hours). With email (+ role viewer|maintainer|admin, optional projects; an App maintainer needs projects): invites that person with that access (valid 7 days); for someone who already has an account, a role or projects left out keep their current access.",
                 input_schema: json!({"type":"object","properties":{"email":{"description":"The person to invite (none: an owner link for the PM)","type":"string"},"role":{"description":"With email: their access (default: viewer)","type":"string","enum":["viewer","maintainer","admin"]},"projects":{"description":"With email: the project ids they may see (default: every project)","type":"array","items":{"type":"string"}}}}),
@@ -388,6 +388,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
     }
 
     fn unavailable(&self, name: &str) -> Option<String> {
+        let name = crate::mcp_profile::current(name).unwrap_or(name);
         self.profile.refusal(name)
     }
 
@@ -395,7 +396,17 @@ impl<A: Api> Tools for OpenLensTools<A> {
         self.client.set_client(&client.name, &client.version);
     }
 
+    fn renamed(&self, name: &str) -> Option<&'static str> {
+        crate::mcp_profile::current(name)
+    }
+
+    fn former_name(&self, tool: &str) -> Option<String> {
+        crate::mcp_profile::former_name(tool)
+    }
+
     fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        // A former name runs its tool (#689).
+        let name = crate::mcp_profile::current(name).unwrap_or(name);
         if !self.profile.serves(name) {
             return Err(self
                 .profile
@@ -436,8 +447,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "feature_map_lint" => crate::mcp_files::lint(self.read_root.as_deref(), args),
-            "feature_map_push" => {
+            "lint_feature_map" => crate::mcp_files::lint(self.read_root.as_deref(), args),
+            "push_feature_map" => {
                 let text = crate::mcp_files::map_text(self.read_root.as_deref(), args)?;
                 let (st, v) = c.call(
                     "PUT",
@@ -578,7 +589,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "deploy_hook" => {
+            "rotate_deploy_hook" => {
                 let (st, v) = c.call(
                     "POST",
                     &format!("/api/projects/{}/deploy-hook", project(args)),
@@ -594,7 +605,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "environments" => {
+            "manage_environments" => {
                 let p = project(args);
                 let change = crate::mcp_environments::environment_change(args)?;
                 // The re-labelling a new rule ran (#802).
@@ -685,7 +696,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
-            "board_job" => {
+            "run_board_job" => {
                 let base = format!("/api/projects/{}/board/jobs", project(args));
                 let job = || -> Result<String, String> {
                     let id: String = s(args, "job")
@@ -765,7 +776,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "flag_set" => {
+            "set_flag" => {
                 let key = s(args, "key").ok_or("key is required")?;
                 let rules = args
                     .get("rules")
@@ -813,7 +824,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "survey_set" => {
+            "set_survey" => {
                 let key = s(args, "key").ok_or("key is required")?;
                 let list = format!("/api/projects/{}/surveys", project(args));
                 let (st, v) = c.call("GET", &list, None)?;
@@ -859,7 +870,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "login_link" => {
+            "create_login_link" => {
                 // Role and projects only when given: a new link for an
                 // existing user keeps their access.
                 let body = s(args, "email").map(|e| {

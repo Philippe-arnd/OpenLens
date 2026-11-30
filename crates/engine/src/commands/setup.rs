@@ -243,7 +243,7 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
     (
         "map",
         How {
-            tool: "feature_map_push",
+            tool: "push_feature_map",
             section: "4. Feature map",
         },
         "Write openlens.features.yaml (features, entry points, success events, roles), lint it and push it.",
@@ -507,7 +507,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             s(
                 "release_step",
                 "Each deploy gets a verdict (healthy or regressed) within a day.",
-                Some("deploy_hook"),
+                Some("rotate_deploy_hook"),
                 None,
                 false,
             ),
@@ -527,7 +527,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             s(
                 "flags",
                 "Ship the next risky change to 10 % of users first.",
-                Some("flag_set"),
+                Some("set_flag"),
                 None,
                 false,
             ),
@@ -537,7 +537,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             s(
                 "survey",
                 "Ask one question right after the main success event, to learn why users stay.",
-                Some("survey_set"),
+                Some("set_survey"),
                 None,
                 false,
             ),
@@ -547,7 +547,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             s(
                 "alerts",
                 "Know when an app is down or traffic stops: one alert channel for the instance serves every project.",
-                Some("alert_set"),
+                Some("set_alerts"),
                 Some("ops"),
                 true,
             ),
@@ -557,7 +557,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             s(
                 "status_page",
                 "A public page that shows users whether the app is up.",
-                Some("status_page_set"),
+                Some("set_status_page"),
                 Some("ops"),
                 true,
             ),
