@@ -691,7 +691,7 @@ pub fn surveys(
             div.heading {
                 div {
                     h1 { "Micro-surveys" }
-                    p.muted { "One question, right after a moment of value, to a sample of users, once each. Create them here or let agents do it (" code { "survey_set" } "); answers are " code { "$survey" } " events." }
+                    p.muted { "One question, right after a moment of value, to a sample of users, once each. Create them here or let agents do it (" code { "set_survey" } "); answers are " code { "$survey" } " events." }
                 }
                 a.btn href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" }
             }
@@ -702,7 +702,7 @@ pub fn surveys(
                         h2 #no-surveys { "No survey yet" }
                         p { "Ask your agent, in plain words, for example:" }
                         pre.snippet { code { "After entry_saved, ask 10% of users how useful writing felt, 1 to 5." } }
-                        p { "It sets the survey up with " code { "survey_set" } ". Answers then arrive here, and in Events as " code { "$survey" } "." }
+                        p { "It sets the survey up with " code { "set_survey" } ". Answers then arrive here, and in Events as " code { "$survey" } "." }
                         div.actions { a.btn.primary href={ "/p/" (p.id) "/surveys-edit" } { (icon("plus")) "New survey" } }
                     }
                 }

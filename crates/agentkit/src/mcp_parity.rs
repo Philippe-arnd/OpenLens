@@ -11,7 +11,7 @@ use openlens_mcp::Tools;
 use serde_json::json;
 
 use crate::mcp::OpenLensTools;
-use crate::mcp_profile::{EVERY_PROFILE, OPS_TOOLS, PRODUCT_TOOLS, Profile};
+use crate::mcp_profile::{EVERY_PROFILE, OPS_TOOLS, PRODUCT_TOOLS, Profile, RENAMED};
 
 fn served(profile: Profile) -> Vec<&'static str> {
     let dir = tempfile::tempdir().unwrap();
@@ -41,11 +41,11 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("setup.status", "onboarding"),
     // What the agent did on a project, and its status lines (#805).
     ("setup.activity", "onboarding"),
-    ("setup.note", "onboarding_note"),
+    ("setup.note", "post_onboarding_note"),
     ("tickets.list", "tickets"),
     ("tickets.draft", "create_ticket"),
     ("tickets.file", "create_ticket"),
-    ("deploys.rotate_hook", "deploy_hook"),
+    ("deploys.rotate_hook", "rotate_deploy_hook"),
     // #525: the tools of `mcp_commands.rs`, and the existing tools whose
     // REST route runs the command.
     ("goals.delete", "delete_goal"),
@@ -54,21 +54,21 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alerts.status", "status"),
     ("alerts.uptime", "alerts"),
     ("alerts.settings", "alerts"),
-    ("alerts.set", "alert_set"),
-    ("alerts.test", "alert_set"),
-    // Alert channels (#800): listed by `alerts`, changed by `alert_set`.
+    ("alerts.set", "set_alerts"),
+    ("alerts.test", "set_alerts"),
+    // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),
-    ("alert_channels.add", "alert_set"),
-    ("alert_channels.update", "alert_set"),
-    ("alert_channels.remove", "alert_set"),
-    ("alert_channels.test", "alert_set"),
-    ("alert_channels.inherit", "alert_set"),
-    ("tickets.target", "ticket_target"),
+    ("alert_channels.add", "set_alerts"),
+    ("alert_channels.update", "set_alerts"),
+    ("alert_channels.remove", "set_alerts"),
+    ("alert_channels.test", "set_alerts"),
+    ("alert_channels.inherit", "set_alerts"),
+    ("tickets.target", "set_ticket_target"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
     ("actions.propose", "propose_action"),
     ("flags.list", "flags"),
-    ("flags.update", "flag_update"),
+    ("flags.update", "update_flag"),
     ("explore.person", "user_timeline"),
     ("explore.breakdown", "kpi_report"),
     // The trimmed reads the agent tools return (#690).
@@ -82,7 +82,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("explore.forms", "forms"),
     ("explore.churn", "churn"),
     ("explore.flag_audiences", "churn"),
-    ("explore.make_audience", "winback_flag"),
+    ("explore.make_audience", "create_winback_flag"),
     ("explore.vitals", "vitals"),
     ("explore.audience", "audience"),
     ("explore.flows", "flows"),
@@ -96,46 +96,46 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("uptime.incidents", "incidents"),
     // Availability windows and the SLO (#560).
     ("uptime.report", "availability"),
-    ("uptime.set_target", "availability_target"),
+    ("uptime.set_target", "set_availability_target"),
     // Planned maintenance (#563).
     ("maintenance.list", "maintenance"),
-    ("maintenance.schedule", "maintenance_set"),
-    ("maintenance.extend", "maintenance_set"),
-    ("maintenance.end_now", "maintenance_set"),
-    ("maintenance.cancel", "maintenance_set"),
+    ("maintenance.schedule", "set_maintenance"),
+    ("maintenance.extend", "set_maintenance"),
+    ("maintenance.end_now", "set_maintenance"),
+    ("maintenance.cancel", "set_maintenance"),
     // Status announcements (#562).
     ("announcements.list", "announcements"),
     ("announcements.create", "announce"),
-    ("announcements.add_update", "announcement_update"),
-    ("announcements.update", "announcement_edit"),
-    ("announcements.close", "announcement_close"),
-    ("announcements.delete", "announcement_delete"),
-    ("announcements.send", "announcement_send"),
+    ("announcements.add_update", "post_announcement_note"),
+    ("announcements.update", "edit_announcement"),
+    ("announcements.close", "close_announcement"),
+    ("announcements.delete", "delete_announcement"),
+    ("announcements.send", "set_announcement_sending"),
     // The public status page (#561).
     ("status_page.get", "status_page"),
-    ("status_page.set", "status_page_set"),
+    ("status_page.set", "set_status_page"),
     ("status_page.public", "status_page"),
     // The instance status page (#803).
     ("instance_status_page.get", "instance_status_page"),
-    ("instance_status_page.set", "instance_status_page_set"),
+    ("instance_status_page.set", "set_instance_status_page"),
     ("instance_status_page.public", "instance_status_page"),
     // Job check-ins (#609).
     ("jobs.list", "jobs"),
     ("jobs.check_in", "check_in"),
-    ("jobs.remove", "job_set"),
-    ("jobs.set_availability", "job_set"),
+    ("jobs.remove", "set_jobs"),
+    ("jobs.set_availability", "set_jobs"),
     // What users say (#718).
     ("feedback.list", "feedback"),
     // Account health (#719).
     ("accounts.list", "accounts"),
     // API tokens and their owners (#807, D-127).
     ("tokens.list", "tokens"),
-    ("tokens.create", "token_create"),
-    ("tokens.assign", "token_owner"),
-    ("tokens.revoke", "token_revoke"),
+    ("tokens.create", "create_token"),
+    ("tokens.assign", "set_token_owner"),
+    ("tokens.revoke", "revoke_token"),
     // Approval requests (#804, D-130).
-    ("approvals.request", "approval_request"),
-    ("approvals.list", "approval_list"),
+    ("approvals.request", "request_approval"),
+    ("approvals.list", "list_approvals"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.
@@ -177,20 +177,20 @@ const NOT_COMMANDS: &[&str] = &[
     "projects",
     "init",
     "set_timezone",
-    "feature_map_lint",
-    "feature_map_push",
+    "lint_feature_map",
+    "push_feature_map",
     "map_health",
     "feature_context",
-    "environments",
+    "manage_environments",
     "verify",
     "digest",
-    "board_job",
+    "run_board_job",
     "errors",
     "sql",
-    "flag_set",
+    "set_flag",
     "surveys",
-    "survey_set",
-    "login_link",
+    "set_survey",
+    "create_login_link",
     // The agent kit (#524, D-069): map health's findings as entries, one
     // entry pushed through the feature-map route, flags judged from the
     // flags route and SQL.
@@ -385,4 +385,72 @@ fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
             );
         }
     }
+}
+
+/// The verbs a tool that changes something starts with (#689).
+const VERBS: &[&str] = &[
+    "announce", "check", "close", "create", "delete", "edit", "init", "list", "lint", "manage",
+    "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set", "suggest",
+    "update", "verify",
+];
+
+/// #689: one naming style in `tools/list`. A tool that changes something
+/// starts with its verb (`set_flag`), and no tool name ends with one
+/// (`flag_set`), so a read is named by what it returns.
+#[test]
+fn tool_names_put_the_verb_first() {
+    for t in listed_tools() {
+        let name = t["name"].as_str().unwrap_or("?");
+        let words: Vec<&str> = name.split('_').collect();
+        if t["annotations"]["readOnlyHint"] == false {
+            assert!(
+                VERBS.contains(&words[0]),
+                "tool `{name}` changes something: name it verb first (verb_noun)"
+            );
+        }
+        if words.len() > 1 {
+            assert!(
+                !VERBS.contains(&words[words.len() - 1]),
+                "tool `{name}` ends with a verb: put the verb first"
+            );
+        }
+    }
+}
+
+/// #689: a former name still runs its tool for one minor version, is not
+/// listed, and the new name's description says it is deprecated.
+#[test]
+fn a_former_tool_name_still_runs_and_is_marked_deprecated() {
+    let all = served(Profile::All);
+    let listed = listed_tools();
+    let dir = tempfile::tempdir().unwrap();
+    let tools = OpenLensTools::new(crate::Offline, dir.path(), dir.path(), Profile::All).unwrap();
+    for (old, new) in RENAMED {
+        assert!(!all.contains(old), "`{old}` is renamed: list only `{new}`");
+        assert!(
+            all.contains(new),
+            "`{old}` became `{new}`, which is not a tool"
+        );
+        let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": old, "arguments": {}}});
+        let reply = openlens_mcp::handle(&tools, "openlens", "0", &req).unwrap();
+        assert!(
+            reply["error"].is_null() && reply["result"].is_object(),
+            "`{old}` still runs `{new}`: {reply}"
+        );
+        let text = listed
+            .iter()
+            .find(|t| t["name"] == *new)
+            .and_then(|t| t["description"].as_str())
+            .unwrap_or_default();
+        assert!(
+            text.contains(&format!("`{old}`")) && text.contains("deprecated"),
+            "`{new}` says `{old}` is deprecated: {text}"
+        );
+    }
+    // A former name of another profile's tool is refused with that profile.
+    let product =
+        OpenLensTools::new(crate::Offline, dir.path(), dir.path(), Profile::Product).unwrap();
+    let err = product.call("alert_set", &json!({})).unwrap_err();
+    assert!(err.contains("--profile ops"), "{err}");
 }

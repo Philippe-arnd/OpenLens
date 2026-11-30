@@ -74,6 +74,16 @@ pub trait Tools {
     /// The client said who it is in `initialize` (`clientInfo`, #778), so
     /// the tools can name it to the server. Nothing by default.
     fn initialized(&self, _client: &ClientInfo) {}
+    /// The current name of a tool called by a former, deprecated name
+    /// (#689): `tools/call` runs that tool. `None` by default.
+    fn renamed(&self, _name: &str) -> Option<&'static str> {
+        None
+    }
+    /// What `tools/list` adds to a tool's description when the tool has a
+    /// former name that still works (#689). `None` by default.
+    fn former_name(&self, _tool: &str) -> Option<String> {
+        None
+    }
 }
 
 /// Who connected, from `initialize`'s `clientInfo`.
@@ -134,10 +144,17 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
         "ping" => response(&id, json!({})),
         "tools/list" => response(
             &id,
-            json!({ "tools": tools.list().iter().map(|t| json!({
-                "name": t.name, "description": described(t.description, t.effect), "inputSchema": t.input_schema,
-                "annotations": t.effect.annotations(),
-            })).collect::<Vec<_>>() }),
+            json!({ "tools": tools.list().iter().map(|t| {
+                let mut description = described(t.description, t.effect);
+                if let Some(note) = tools.former_name(t.name) {
+                    description.push(' ');
+                    description.push_str(&note);
+                }
+                json!({
+                    "name": t.name, "description": description, "inputSchema": t.input_schema,
+                    "annotations": t.effect.annotations(),
+                })
+            }).collect::<Vec<_>>() }),
         ),
         "tools/call" => {
             let params = req.get("params").cloned().unwrap_or_default();
@@ -145,6 +162,8 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
+            // A former name still runs its tool (#689).
+            let tool = tools.renamed(tool).unwrap_or(tool);
             if !tools.list().iter().any(|t| t.name == tool) {
                 let message = tools
                     .unavailable(tool)
