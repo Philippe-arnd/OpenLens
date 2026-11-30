@@ -109,13 +109,19 @@ pub enum QueryError {
     /// Storage problem.
     #[error("storage: {0}")]
     Storage(String),
-    /// Another long (cold) query is running: one at a time (#326).
+    /// Other long (cold) queries kept every turn for the whole time limit
+    /// (#326, #677).
     #[error("another long query is running; try again in a few seconds")]
     Busy,
     /// The query needs more memory than the server gives queries (#326).
     #[error("this query needs more memory than the server allows: narrow the dates or the filters")]
     TooBig,
 }
+
+/// Free-form (cold) queries that run at once per engine (D-029, D-138):
+/// each may scan any range and use the whole query pool, so two at once
+/// would only split the pool and slow the board beside them.
+pub const COLD_TURNS: usize = 1;
 
 /// Limits applied to every query.
 #[derive(Debug, Clone, Copy)]
@@ -197,8 +203,9 @@ pub struct QueryEngine {
     /// Bumped by every identity change, so a read that overlapped one is
     /// not cached (#450).
     identity_gen: Arc<std::sync::atomic::AtomicU64>,
-    /// One long (cold) query at a time per engine, so the board and
-    /// ingestion never wait behind two of them (#326). Shared by every copy
+    /// [`COLD_TURNS`] long (cold) queries at a time per engine, so the
+    /// board and ingestion never wait behind more (#326); the others wait
+    /// for a turn, at most their time limit (#677). Shared by every copy
     /// of the engine: one per process in the server. Not a process-wide
     /// static, so engines in the same test binary do not take turns (#458).
     cold_turn: Arc<tokio::sync::Semaphore>,
@@ -232,7 +239,7 @@ impl QueryEngine {
             identity_source: None,
             identity_scans: Arc::default(),
             identity_gen: Arc::default(),
-            cold_turn: Arc::new(tokio::sync::Semaphore::new(1)),
+            cold_turn: Arc::new(tokio::sync::Semaphore::new(COLD_TURNS)),
             slots: Arc::new(tokio::sync::Semaphore::new(host::query_threads())),
             timeouts: Arc::default(),
             params: Arc::default(),
@@ -247,8 +254,9 @@ impl QueryEngine {
     }
 
     /// This engine, for free-form queries that may scan any range (Ask,
-    /// the SQL page, the API): at most one runs at a time, and another one
-    /// fails at once with [`QueryError::Busy`] instead of waiting (#326).
+    /// the agents' `sql`, the SQL page, the API): at most [`COLD_TURNS`]
+    /// run at a time (#326); another one waits for a turn, and fails with
+    /// [`QueryError::Busy`] if none frees within its time limit (#677).
     pub fn cold(&self) -> Self {
         Self {
             cold: true,
@@ -595,8 +603,14 @@ impl QueryEngine {
         if sql.len() > 20_000 {
             return Err(QueryError::Rejected("query is too long".into()));
         }
+        // A cold query waits for its turn, at most its time limit, and is
+        // busy after that (#677, D-138): a burst of agent `sql` calls queues
+        // instead of failing, and never runs beside the one under way.
         let _turn = if self.cold {
-            Some(self.cold_turn.try_acquire().map_err(|_| QueryError::Busy)?)
+            match tokio::time::timeout(self.limits.timeout, self.cold_turn.acquire()).await {
+                Ok(Ok(turn)) => Some(turn),
+                Ok(Err(_)) | Err(_) => return Err(QueryError::Busy),
+            }
         } else {
             None
         };
