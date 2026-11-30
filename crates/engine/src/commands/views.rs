@@ -140,7 +140,7 @@ pub fn suggestions(h: &Value, limit: Option<u64>) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    json!({ "score": h["score"], "suggestions": picks, "apply": "edit openlens.features.yaml, then feature_map_push" })
+    json!({ "score": h["score"], "suggestions": picks, "apply": "edit openlens.features.yaml, then push_feature_map" })
 }
 
 /// The board `b`'s insights, paths to value, readiness and role gaps.

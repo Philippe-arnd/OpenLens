@@ -38,7 +38,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     let with = crate::mcp_schema::with;
     vec![
         ToolSpec {
-            name: "approval_request",
+            name: "request_approval",
             effect: Effect::Additive,
             description: "Ask your user to approve one change you prepared that makes something public or sends data outside, instead of asking them to type it into Settings (#804). Use it for an `onboarding` suggestion with `needs_operator: true` that needs no secret. `command` is one of: `status_page.set` (`{\"enabled\", \"slug\", \"components\"}`: the project's public status page), `instance_status_page.set` (`{\"enabled\", \"title\", \"projects\"}`), `alert_channels.add` (`{\"target\", \"kind\", \"label\", \"format\", \"chat_id\"}`: a channel such as an ntfy topic or a webhook URL, never its key or headers) or `announcements.send` (`{\"send\": true}`); nothing else can be requested (host rules are your user's, with one select on the Setup progress page; alerts and maintenance you may set yourself). The input is checked now by the command's own checks, so an invalid one is refused here, never shown to your user; one holding a secret (key, headers, token, password) is refused: secrets stay a person's to set. The project is the request's. Your user sees a sentence OpenLens writes from the command, and your `why` below it as quoted text. Then tell them to approve it at `approve_at` (the project's Setup progress page, where an instance admin approves it). At most 20 wait per project; a new request for the same command and target replaces the older one; a request is gone after 7 days. Nothing runs until a person approves.",
             input_schema: json!({"type":"object","properties":with(json!({
@@ -48,7 +48,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             })),"required":["command","input"]}),
         },
         ToolSpec {
-            name: "approval_list",
+            name: "list_approvals",
             effect: Effect::ReadOnly,
             description: "The approval requests of a project that wait for a person, oldest first (#804): per request its id, command, target, input, the sentence your user sees (`description`), your `why`, who filed it, `requested_at` and `expires_at` (Unix seconds), and `approve_at`, the page where your user approves. A request leaves the list once approved, declined, replaced or expired. Needs an admin token for every project (only an instance admin lists them); with a `write` token, read `onboarding`'s `waiting_on_human`, the same requests across projects.",
             input_schema: json!({"type":"object","properties":with(json!({}))}),
@@ -59,7 +59,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 /// Run the tool `name`, or `None` when it is not one of [`specs`].
 pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
-        "approval_request" => match s(args, "command") {
+        "request_approval" => match s(args, "command") {
             None => Err("command is required".into()),
             Some(command) => {
                 let body = json!({
@@ -70,7 +70,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 send(c, "POST", &path(args), Some(body))
             }
         },
-        "approval_list" => send(c, "GET", &path(args), None),
+        "list_approvals" => send(c, "GET", &path(args), None),
         _ => return None,
     })
 }

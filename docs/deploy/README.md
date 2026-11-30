@@ -165,6 +165,6 @@ Every event carries an environment, and the board shows production by default.
 - **Hide:** `openlens-cli env hide qa` takes `qa` out of the environment selector. Its events stay stored and readable by name (`?env=qa`, SQL, the API). `env show qa` brings it back. Production cannot be hidden.
 - **Checks per environment:** production is checked at the project's app address and gets every alert. `openlens-cli env monitor staging https://staging.example.com` checks staging every minute too (same health path, certificate daily). Only a 2xx or 3xx answer is up: behind a proxy such as Traefik a stopped app answers 404, which is down. Leave the health path at `/` and OpenLens finds a health route such as `/api/health` by itself (D-139). At the default level, `log`, its incidents are only recorded on Uptime. With `--level notify` they are sent on the project's alert channels like production's.
 
-All of this is also in *Settings → Environments*, `PATCH /api/projects/{id}` and the MCP `environments` tool. The browser SDK sends `unknown` for a host no pattern matches, and older SDKs send `production`: the server reads both the same way.
+All of this is also in *Settings → Environments*, `PATCH /api/projects/{id}` and the MCP `manage_environments` tool. The browser SDK sends `unknown` for a host no pattern matches, and older SDKs send `production`: the server reads both the same way.
 
 After an upgrade, every host that sent production events in the last 30 days gets a `production` rule, so nothing moves.

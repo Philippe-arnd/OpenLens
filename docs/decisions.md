@@ -1304,7 +1304,6 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 and D-132 in this PR. Any other script, or this one on another page, needs a new decision. *Amended by D-136:* this script now stands under the general rule for first-party enhancement scripts, and every dashboard page allows `script-src 'self'`.
 
-
 ## D-136 (2026-11-30, agent for #859, owner-decided) First-party enhancement scripts: one general rule instead of one decision per script
 
 **Decision:** the dashboard's "no client-side JavaScript, one decision per exception" (D-011's UI part, D-132, D-135) becomes a general rule. A **first-party enhancement script** needs no decision of its own when it meets all of these:
@@ -1333,3 +1332,11 @@ Still **forbidden** without a new decision: a single-page app, React, Vue, htmx 
 **Why:** behind Traefik/Coolify, Caddy, nginx or a PaaS edge a stopped app answers 404 from the proxy, never 5xx, so "below 500 is up" kept a stopped app green (#863). A home page served by an SPA answers 200 on every path, so an HTML answer proves nothing about a health route.
 
 **Consequences:** no new setting (D-014). A project whose probe saw a 4xx turns down after upgrade unless detection finds a health route first; its incident says which setting to fix, instead of a silent switch. The Settings › Alerts form shows the route found (*Auto: /api/health*). A detected route is in `HEALTH_ROUTES`, so its traffic was already left out of route stats (D-110).
+
+## D-138 (2026-11-30, agent for #677) Free-form queries wait for their turn
+
+**Decision:** amends D-029. Free-form (cold) queries, from Ask, the agents' `sql` (`ask.sql`, `explore.sql`), the SQL page and `POST /api/.../sql`, still run **one at a time per engine** (`COLD_TURNS = 1`). A second one no longer fails at once: it **waits for the turn, at most its time limit** (15 s by default), then runs under its own time limit. If no turn frees within that limit, it fails as before with `busy` (503 with `Retry-After` on the API). The board and the pages stay hot and never wait for that turn (they have their own slots, #748).
+
+**Why:** an agent often sends several `sql` calls at once. Refusing all but one made it retry blindly, and running them together would split the query pool between scans of any range and slow the board beside them. Waiting keeps the cap and turns the burst into a queue. One turn, not more: at 4 M events under 1 GiB (D-133), one free-form scan can use the whole pool.
+
+**Consequences:** no setting (D-014). A cold query can take up to twice its time limit in all (the wait, then the run). A waiting call is an idle task, not a thread.

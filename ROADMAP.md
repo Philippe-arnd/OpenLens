@@ -86,7 +86,7 @@ A layered workspace, `cargo xtask ci`, AGENTS.md, Docker and compose with the he
 - ✅ Weekly digest: dashboard page, MCP `digest`, Monday email when SMTP is set
 - ✅ Users and roles: admin / viewer, optional per-project access, invites by login link (`/users`, CLI, MCP)
 - ✅ Single sign-on with OpenID Connect (optional: issuer, client id and secret; invited emails only)
-- ✅ In-app micro-surveys: one question after a success event, sampled, once per user; results by role (`/p/{id}/surveys`, CLI, MCP `survey_set`)
+- ✅ In-app micro-surveys: one question after a success event, sampled, once per user; results by role (`/p/{id}/surveys`, CLI, MCP `set_survey`)
 - ✅ LLM rewording of cards (optional `OPENLENS_LLM_API_KEY`; numbers guarded, originals kept)
 - ✅ S3 copy (optional): closed days and a daily metadata snapshot, signed with our own SigV4 (checked against the AWS example)
 
