@@ -24,7 +24,7 @@ The six reference screens are patterns. Every other screen is built from the sam
 
 Everything in `AGENTS.md` applies. These rules matter most for this work:
 
-1. **No client-side JavaScript** (rule 12, D-011). Every interaction is a link, a form, or a native HTML feature: `popover`, `<dialog>`, `<details>`, `accesskey`, `<datalist>`. No JS island, not even a small one.
+1. **Works without client-side JavaScript** (rule 12, D-011, D-136). Every interaction is a link, a form, or a native HTML feature: `popover`, `<dialog>`, `<details>`, `accesskey`, `<datalist>`. A small first-party enhancement script may add comfort under the rule of D-136 (same origin, hashed URL, no inline code, no framework, within its size budget), never carry a function.
 2. **The CSP stays strict.** `crates/server/src/web.rs` sends `default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`. Consequences:
    - **No `style="…"` attributes.** The mockups use inline styles for widths (bars, progress, heat cells) because they are mockups. In maud, render widths as SVG attributes, as `components.rs` already does (`svg.fill > rect width=…`). Cohort heat cells become SVG `rect`s with a `fill-opacity` attribute, or classes bucketed by tenths (`.p0`…`.p10`).
    - **No inline `<script>`**, so no speculation rules unless a decision allows them (see 4.4).

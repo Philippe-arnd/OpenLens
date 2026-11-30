@@ -8,6 +8,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 - **The agent tools' views in the API and the CLI** (#690): what `map_overview`, `suggest_map_changes`, `feature_relations`, `insights` and `kpi_report` answer is now computed by engine commands, served at `GET /api/projects/{id}/feature-map/overview`, `…/feature-map/suggestions?limit=`, `…/feature-map/relations?feature=`, `…/insights` and `…/kpi-report?by=`, and printed by `openlens-cli features overview|suggestions|relations`, `openlens-cli insights` and `openlens-cli kpi-report`. The MCP tools answer exactly as before.
 
+### Changed
+
+- Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
+
 ## [0.11.0] - 2026-11-29
 
 ### Added
