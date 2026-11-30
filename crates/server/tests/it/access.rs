@@ -482,6 +482,8 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         ("/settings/ai", "Administration"),
         ("/settings/storage", "Administration"),
         ("/settings/about", "Administration"),
+        ("/settings/alerts", "Administration"),
+        ("/settings/status-page", "Administration"),
         ("/users", "Administration"),
         ("/audit", "Administration"),
         ("/me", "My profile"),
