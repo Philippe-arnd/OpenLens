@@ -106,31 +106,31 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":with(create),"required":["title"]}),
         },
         ToolSpec {
-            name: "announcement_update",
+            name: "post_announcement_note",
             effect: Effect::Additive,
             description: "Post a dated update on an announcement: state investigating, identified, monitoring or resolved, and what is happening. A resolved update also resolves and ends it.",
             input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The announcement id, from `announcements`","type":"integer"},"state":states,"body":{"description":"What is happening, in plain text","type":"string","maxLength":4000}})),"required":["id","state","body"]}),
         },
         ToolSpec {
-            name: "announcement_edit",
+            name: "edit_announcement",
             effect: Effect::Destructive,
             description: "Change an announcement: only the fields given change (end \"\" removes the end).",
             input_schema: json!({"type":"object","properties":with(edit),"required":["id"]}),
         },
         ToolSpec {
-            name: "announcement_close",
+            name: "close_announcement",
             effect: Effect::Destructive,
             description: "End an announcement now (Mark resolved), with an optional closing body posted as a resolved update.",
             input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The announcement id, from `announcements`","type":"integer"},"body":{"description":"An optional closing word, posted as a resolved update","type":"string"}})),"required":["id"]}),
         },
         ToolSpec {
-            name: "announcement_delete",
+            name: "delete_announcement",
             effect: Effect::Destructive,
             description: "Delete an announcement and its updates.",
             input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The announcement id, from `announcements`","type":"integer"}})),"required":["id"]}),
         },
         ToolSpec {
-            name: "announcement_send",
+            name: "set_announcement_sending",
             effect: Effect::Destructive,
             description: "Also send announcements, their updates and their end to the project's alert channels (email, webhook, ntfy): send true or false (off by default).",
             input_schema: json!({"type":"object","properties":with(json!({"send":{"description":"Send announcements to the alert channels (true) or not (false)","type":"boolean"}})),"required":["send"]}),
@@ -153,23 +153,23 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             keys.push("state");
             send(c, "POST", &base(args), Some(only(args, &keys)))
         }
-        "announcement_update" => id(args).and_then(|i| {
+        "post_announcement_note" => id(args).and_then(|i| {
             let path = format!("{}/{i}/updates", base(args));
             send(c, "POST", &path, Some(only(args, &["state", "body"])))
         }),
-        "announcement_edit" => id(args).and_then(|i| {
+        "edit_announcement" => id(args).and_then(|i| {
             let path = format!("{}/{i}", base(args));
             send(c, "PATCH", &path, Some(only(args, FIELDS)))
         }),
-        "announcement_close" => id(args).and_then(|i| {
+        "close_announcement" => id(args).and_then(|i| {
             let path = format!("{}/{i}/close", base(args));
             send(c, "POST", &path, Some(only(args, &["body"])))
         }),
-        "announcement_delete" => id(args).and_then(|i| {
+        "delete_announcement" => id(args).and_then(|i| {
             let path = format!("{}/{i}", base(args));
             send(c, "DELETE", &path, None)
         }),
-        "announcement_send" => match args.get("send").and_then(Value::as_bool) {
+        "set_announcement_sending" => match args.get("send").and_then(Value::as_bool) {
             Some(on) => send(
                 c,
                 "PUT",

@@ -103,7 +103,7 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
         "map" => (
             "The feature map names the app's features, their pages and their success events. Every number on the board is read through it.",
             prompt(format!(
-                "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `feature_map_push`, then read `map_health` and fix what it finds."
+                "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `push_feature_map`, then read `map_health` and fix what it finds."
             )),
         ),
         "release" => (
@@ -115,7 +115,7 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
         "deploys" => (
             "Optional: each deploy recorded with its time and commit range adds release notes and the verdict written back to GitHub. Verdicts work without it.",
             prompt(format!(
-                "Optional: record each deploy of {name} (OpenLens project `{id}`): the deploy hook (MCP tool `deploy_hook`), or `openlens-cli release <version> --project {id} --commit <sha>` in the deploy step, with the same release the SDK sends. A push made with GITHUB_TOKEN (an auto-merge bot) starts no `on: push` workflow, so the GitHub Action would never run behind one: use the deploy hook or a `workflow_dispatch` call then."
+                "Optional: record each deploy of {name} (OpenLens project `{id}`): the deploy hook (MCP tool `rotate_deploy_hook`), or `openlens-cli release <version> --project {id} --commit <sha>` in the deploy step, with the same release the SDK sends. A push made with GITHUB_TOKEN (an auto-merge bot) starts no `on: push` workflow, so the GitHub Action would never run behind one: use the deploy hook or a `workflow_dispatch` call then."
             )),
         ),
         "alerts" => (
@@ -417,7 +417,7 @@ mod tests {
         assert!(!html.contains("http-equiv=\"refresh\""));
         assert!(html.contains("refresh it"));
         assert!(html.contains("Your agent is on it") && html.contains("Waiting for you"));
-        assert!(html.contains("feature_map_push") && html.contains("project `shop`"));
+        assert!(html.contains("push_feature_map") && html.contains("project `shop`"));
         assert!(html.contains("action=\"/p/shop/setup/app-url\""));
         assert!(
             html.contains("<select name=\"env\"") && html.contains("name=\"back\" value=\"setup\"")

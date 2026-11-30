@@ -415,7 +415,7 @@ async fn sql(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    // Free-form SQL is a cold query: one at a time (#326).
+    // Free-form SQL is a cold query: one at a time, the next waits (#326, #677).
     match state.query.cold().sql(&p.id, &body.sql).await {
         Ok(res) => Json(res).into_response(),
         Err(e @ openlens_query::QueryError::Busy) => {

@@ -13,7 +13,7 @@ const SHARED: &[(&str, &str)] = &[
     ),
     (
         "env",
-        "Environment name, as `environments` lists them (default: production)",
+        "Environment name, as `manage_environments` lists them (default: production)",
     ),
     (
         "role",

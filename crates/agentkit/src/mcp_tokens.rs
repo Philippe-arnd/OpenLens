@@ -45,7 +45,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }}),
         },
         ToolSpec {
-            name: "token_create",
+            name: "create_token",
             effect: Effect::Additive,
             description: "Create an API token for a team member, within their rights: its projects must be among the member's (a token for every project needs a member who sees every project) and only an admin may own an `admin` token, and only an admin or an App maintainer a `write` token (a viewer, `read` only). The value is returned once and never shown again: hand it to its owner through a private channel, never in a ticket or a log. Needs the admin token.",
             input_schema: json!({"type":"object","properties":{
@@ -56,7 +56,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             },"required":["scope","label"]}),
         },
         ToolSpec {
-            name: "token_owner",
+            name: "set_token_owner",
             effect: Effect::Destructive,
             description: "Give an API token to a team member (one made before tokens had owners, or one changing hands), within their rights, as when it is created. Needs the admin token.",
             input_schema: json!({"type":"object","properties":{
@@ -65,7 +65,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             },"required":["id","owner"]}),
         },
         ToolSpec {
-            name: "token_revoke",
+            name: "revoke_token",
             effect: Effect::Destructive,
             description: "Revoke an API token: it stops working at once. Needs the admin token.",
             input_schema: json!({"type":"object","properties":{
@@ -85,7 +85,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             };
             send(c, "GET", &path, None)
         }
-        "token_create" => required(args, "scope").and_then(|scope| {
+        "create_token" => required(args, "scope").and_then(|scope| {
             let body = json!({
                 "scope": scope,
                 "projects": args.get("projects").filter(|p| p.is_array()),
@@ -94,12 +94,12 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             });
             send(c, "POST", "/api/tokens", Some(body))
         }),
-        "token_owner" => required(args, "id").and_then(|id| {
+        "set_token_owner" => required(args, "id").and_then(|id| {
             let owner = required(args, "owner")?;
             let path = format!("/api/tokens/{}/owner", query_value(&id));
             send(c, "PUT", &path, Some(json!({ "owner": owner })))
         }),
-        "token_revoke" => required(args, "id").and_then(|id| {
+        "revoke_token" => required(args, "id").and_then(|id| {
             send(
                 c,
                 "DELETE",

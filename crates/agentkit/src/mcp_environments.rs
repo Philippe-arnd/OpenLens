@@ -1,4 +1,4 @@
-//! The `environments` tool's optional changes, as the body of
+//! The `manage_environments` tool's optional changes, as the body of
 //! `PATCH /api/projects/{id}`. Moved out of `mcp.rs` as is, for its
 //! 1000-line limit.
 
@@ -8,7 +8,7 @@ fn s(args: &Value, k: &str) -> Option<String> {
     args.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// The `PATCH /api/projects/{id}` body of the `environments` tool's
+/// The `PATCH /api/projects/{id}` body of the `manage_environments` tool's
 /// optional changes, or `None` when it only reads. Each change needs its
 /// companion argument (`host`+`env`, `alias`+`to`, `monitor`+`url`).
 pub(crate) fn environment_change(args: &Value) -> Result<Option<Value>, String> {
