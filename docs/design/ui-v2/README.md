@@ -92,7 +92,7 @@ Replace `crates/ui/assets/app.css` with the layered structure in `mockups/v2.css
 
 The mockups use **Geist** and **Geist Mono** (SIL OFL 1.1), loaded from Google Fonts on the canvas only. In the product:
 
-1. Record a decision in `docs/decisions.md` (OFL-1.1 is not on the `deny.toml` allowlist, which covers crates, but rule 24 asks for provenance) and an entry in `ATTRIBUTION.md`.
+1. Record a decision in `docs/decisions/` (OFL-1.1 is not on the `deny.toml` allowlist, which covers crates, but rule 24 asks for provenance) and an entry in `ATTRIBUTION.md`.
 2. Ship one subset woff2 variable file per family (Latin, weights 400–700), about 30 kB each, in `crates/ui/assets/`, served from `/assets/` with immutable caching. Preload only the text face.
 3. Add `font-src 'self'` to both CSPs (`web.rs` and `share.rs`).
 4. Use `font-display: swap` and a metric-matched fallback (`size-adjust`, `ascent-override`) so swapping does not shift the layout.

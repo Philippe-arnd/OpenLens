@@ -161,7 +161,7 @@ The [self-hosting guide](docs/deploy/README.md) covers requirements, release cha
 - **The method** is code, not configuration. The feature map resolves canonical roles and features in SQL. The engine computes the KPIs, insight cards, journeys, funnels, cohorts and significance tests, and each board is computed once per project and filters, then served from memory until new data lands (it shows the new data within about 20 s).
 - **The dashboard** is server-rendered HTML (maud) with a strict CSP: no inline script, no framework, no build. A few small first-party scripts add comfort (show a password, copy a block) and every page works without them (D-136); the replay player runs under its own policy.
 - **Agents** use `openlens-cli`, which prints JSON, and its MCP server. They drive the same commands as the dashboard.
-- **The codebase** is a layered Rust workspace (`cargo xtask layers`), with no `unwrap` or `panic` in production code ([architecture](docs/architecture.md), [decisions](docs/decisions.md)).
+- **The codebase** is a layered Rust workspace (`cargo xtask layers`), with no `unwrap` or `panic` in production code ([architecture](docs/architecture.md), [decisions](docs/decisions/README.md)).
 
 ## ⚡ Performance
 

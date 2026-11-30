@@ -62,7 +62,7 @@ These wait for the maintainer. When the fix needs one of them, open no pull requ
 - anything under `.github/` (workflows, CODEOWNERS, templates);
 - `deny.toml`, including a new advisory or licence ignore;
 - `unsafe` code, a lint `allow`, or a lint-config change;
-- AGENTS.md, this file, `docs/decisions.md` and the Renovate configuration;
+- AGENTS.md, this file, `docs/decisions/` and the Renovate configuration;
 - a new setting or environment variable (rule 17);
 - a release, a tag, a secret, a repository setting.
 
