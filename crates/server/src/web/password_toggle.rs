@@ -1,26 +1,19 @@
 //! The show/hide script of password fields (#827, D-132) and the Copy
 //! button of the blocks to paste into a coding agent (#841, D-135): their
-//! routes and the policy of the pages that load them.
+//! routes, and the policy of every dashboard page (D-136).
 
 use super::*;
 
-/// The policy of every dashboard page: no script at all.
-const NO_SCRIPT: &str = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+/// The policy of every dashboard page (D-136): its own first-party
+/// scripts from the same origin, nothing else. Inline code and `eval` stay
+/// refused: neither `'unsafe-inline'` nor `'unsafe-eval'` is given, and no
+/// other origin is named.
+const DASHBOARD: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-/// The same policy plus same-origin scripts, for the pages that hold a
-/// password field (and so the toggle's script). Inline code and `eval`
-/// stay refused: neither `'unsafe-inline'` nor `'unsafe-eval'` is given.
-const PASSWORD_PAGE: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-
-/// The page's policy: `script-src 'self'` only when the page holds the
-/// toggle's or the Copy button's exact `<script>` element, which escaped
-/// text cannot produce.
-pub(super) fn csp(page: &str) -> &'static str {
-    if page.contains(openlens_ui::password_toggle_tag()) || page.contains(openlens_ui::copy_tag()) {
-        PASSWORD_PAGE
-    } else {
-        NO_SCRIPT
-    }
+/// The page's policy. Since D-136 it no longer depends on which scripts the
+/// page holds: every dashboard page may load its first-party scripts.
+pub(super) fn csp(_page: &str) -> &'static str {
+    DASHBOARD
 }
 
 /// The script at its content-hashed URL, cached for a year like the
@@ -75,34 +68,29 @@ mod tests {
             .to_owned()
     }
 
+    /// D-136: every dashboard page, with or without a script of its own,
+    /// sends the same policy: same-origin scripts only, no inline code, no
+    /// `eval`, no foreign origin.
     #[test]
-    fn a_password_page_allows_its_own_scripts_and_no_inline_one() {
+    fn every_dashboard_page_allows_only_its_own_origin_scripts() {
         let errors = openlens_ui::FormErrors::new();
         for csp in [
             policy(openlens_ui::welcome(false, true, &errors)),
-            policy(openlens_ui::login(false, false, false, true)),
-        ] {
-            assert!(csp.contains("script-src 'self';"), "{csp}");
-            assert!(!csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"));
-            assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
-        }
-    }
-
-    #[test]
-    fn a_page_without_a_password_field_keeps_the_no_script_policy() {
-        let errors = openlens_ui::FormErrors::new();
-        for csp in [
             policy(openlens_ui::welcome(false, false, &errors)),
-            policy(openlens_ui::login(false, false, false, false)),
+            policy(openlens_ui::login(false, false, false, true)),
             policy(openlens_ui::message("Not found", "No such project.")),
-            // The script's address as text is escaped, never the element.
-            policy(openlens_ui::message(
-                "x",
-                openlens_ui::password_toggle_tag(),
-            )),
+            policy(openlens_ui::setup_agent(&openlens_ui::AgentSetup {
+                url: "https://ol.example.com",
+                token: Some("olt_abc"),
+                ..openlens_ui::AgentSetup::default()
+            })),
         ] {
-            assert!(!csp.contains("script-src"), "{csp}");
             assert!(csp.contains("default-src 'none'"), "{csp}");
+            assert!(csp.contains("script-src 'self';"), "{csp}");
+            assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+            assert!(!csp.contains("unsafe"), "{csp}");
+            // No other origin: no scheme, no wildcard.
+            assert!(!csp.contains("http") && !csp.contains('*'), "{csp}");
         }
     }
 
@@ -121,18 +109,15 @@ mod tests {
         assert_eq!(old.status(), StatusCode::NOT_FOUND);
     }
 
-    /// D-135: the pages with a block to paste allow their Copy script;
-    /// the text of its tag does not.
+    /// D-135: the Copy script answers at its hashed name only.
     #[tokio::test]
-    async fn a_page_with_a_block_to_paste_allows_its_copy_script() {
+    async fn the_copy_script_answers_at_its_hashed_name_only() {
         let agent = openlens_ui::setup_agent(&openlens_ui::AgentSetup {
             url: "https://ol.example.com",
             token: Some("olt_abc"),
             ..openlens_ui::AgentSetup::default()
         });
         assert!(policy(agent).contains("script-src 'self';"));
-        let text = policy(openlens_ui::message("x", openlens_ui::copy_tag()));
-        assert!(!text.contains("script-src"), "{text}");
         let ok = copy_js(Path(openlens_ui::copy_file().to_owned())).await;
         assert_eq!(ok.status(), StatusCode::OK);
         let old = copy_js(Path("0000000000000000.js".to_owned())).await;
