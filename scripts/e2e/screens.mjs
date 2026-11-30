@@ -216,6 +216,77 @@ if (found.length) {
 } else {
   console.log("accessibility: no WCAG 2.2 AA axe violation");
 }
+
+// JavaScript off (#892, D-136): first-party scripts only enhance, so every
+// page signs in, renders and posts its forms without them. Its own context:
+// the Appearance post below changes this context's cookies only.
+const noJs = await browser.newContext({ viewport: { width: 1360, height: 900 }, javaScriptEnabled: false, reducedMotion: "reduce" });
+const nj = await noJs.newPage();
+await nj.goto(`${server}/login`);
+await nj.fill("form[action='/login'] input[name=token]", token);
+await Promise.all([nj.waitForNavigation(), nj.click("form[action='/login'] button[type=submit]")]);
+if (new URL(nj.url()).pathname === "/login") problems.push(`JS off: the sign-in form did not sign in (still on ${nj.url()})`);
+// Path and the title it opens (the `<title>` starts with it).
+const noJsPages = [
+  ["/p/default", "Focus board"],
+  ["/p/default/events", "Events"],
+  ["/p/default/setup", "Setup progress"],
+  // Administration: /settings opens its first tab.
+  ["/settings", "Team"],
+  ["/users", "Team"],
+  ["/settings/tokens", "API tokens"],
+  ["/settings/ai", "AI"],
+  ["/settings/alerts", "Alert channels"],
+  ["/settings/status-page", "Instance status page"],
+  ["/settings/storage", "Storage and backups"],
+  ["/audit", "Audit log"],
+  ["/settings/about", "About"],
+  // My profile.
+  ["/me", "My profile"],
+  ["/me/sign-in", "Sign-in"],
+  ["/me/appearance", "Appearance"],
+  ["/me/tokens", "Your API tokens"],
+];
+let forms = 0;
+let scriptControls = 0;
+for (const [p, title] of noJsPages) {
+  const r = await nj.goto(`${server}${p}`);
+  const where = `JS off: ${p}`;
+  if (!r || r.status() !== 200) {
+    problems.push(`${where}: HTTP ${r ? r.status() : "none"}`);
+    continue;
+  }
+  const got = await nj.title();
+  if (!got.startsWith(title)) problems.push(`${where}: the title is "${got}", not "${title}"`);
+  const h1 = (await nj.locator("main h1").first().textContent().catch(() => ""))?.trim() ?? "";
+  const main = (await nj.locator("main").first().innerText().catch(() => "")).trim();
+  if (!h1) problems.push(`${where}: no heading in main`);
+  if (main.length <= h1.length) problems.push(`${where}: main shows nothing beyond its heading`);
+  // Every form on screen can be sent without a script: it has a visible submit control.
+  for (const f of await nj.locator("main form").all()) {
+    if (!(await f.isVisible())) continue;
+    forms++;
+    const submit = f.locator("button:not([type]), button[type=submit], input[type=submit]");
+    let shown = false;
+    for (const b of await submit.all()) shown ||= await b.isVisible();
+    if (!shown) problems.push(`${where}: a form (action ${await f.getAttribute("action")}) has no visible submit button`);
+  }
+  // A control a script reveals (D-136: rendered hidden) stays hidden here.
+  for (const c of await nj.locator("button.pw-toggle, button.copy").all()) {
+    scriptControls++;
+    if (await c.isVisible()) problems.push(`${where}: a script-revealed control shows with JavaScript off`);
+  }
+}
+// A settings form posts: the Appearance theme changes and is shown checked.
+await nj.goto(`${server}/me/appearance`);
+const before = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
+const next = before === "dark" ? "light" : "dark";
+await nj.check(`form[action='/me/appearance'] input[name=theme][value=${next}]`);
+await Promise.all([nj.waitForNavigation(), nj.click("form[action='/me/appearance'] button[type=submit]")]);
+const after = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
+if (after !== next || after === before) problems.push(`JS off: the Appearance form did not save (theme ${before} -> ${after}, wanted ${next})`);
+await noJs.close();
+console.log(`JS off: ${noJsPages.length} pages, ${forms} forms with a submit button, ${scriptControls} script controls hidden, theme ${before} -> ${after}`);
 await browser.close();
 
 if (problems.length) {
