@@ -93,7 +93,9 @@ pub use components::*;
 pub use connect_app::*;
 pub use cost::board_confirm;
 pub use detail::{Confirm, Pending, RowActions};
-pub use entry::{login, login_continue, message, message_html, welcome};
+pub use entry::{
+    WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,
+};
 pub use events::events;
 pub use explore::*;
 pub use feature_page::*;

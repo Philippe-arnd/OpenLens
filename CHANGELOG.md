@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- An invited person's login link opens *Create your sign-in* (`/welcome/account`) while they have no password and no company (OIDC) identity: name prefilled, email read-only, password twice, the company account when OIDC is on. It can be skipped only when another way back in exists (email sign-in links or OIDC). Then they continue on their *Get started* (admins and App maintainers). Later links go to the board as before, and once the sign-in exists the page is never reachable again, so a link cannot replace a password. Audited as `user.account_created` (#860).
+
 ### Changed
 
 - *Setup progress* lists its 5 required steps in the order things happen: the app address, then the coding agent's steps as it does them (feature map pushed, first event received, users identified with their role, releases recorded). An alert channel is now optional: a project is set up without one. `onboarding` (MCP) proposes the agent's steps in the same order (#857).

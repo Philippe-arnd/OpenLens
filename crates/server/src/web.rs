@@ -21,6 +21,7 @@ mod my_tokens;
 mod password_toggle;
 mod replays;
 mod second_factor;
+mod welcome_account;
 pub(crate) use appearance::{current_admin, current_portfolio, current_signed, display_layer};
 pub(crate) use board_view::render_board;
 use board_view::*;
@@ -46,6 +47,10 @@ pub(crate) fn routes() -> Router<AppState> {
             get(projects_page).post(crate::settings::create),
         )
         .route("/welcome", get(welcome_page).post(welcome_create))
+        .route(
+            "/welcome/account",
+            get(welcome_account::page).post(welcome_account::create),
+        )
         .route("/users", get(crate::users::page).post(crate::users::invite))
         .route(
             "/users/{id}",
