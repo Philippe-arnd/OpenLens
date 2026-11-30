@@ -511,14 +511,25 @@ async fn replay_pages_list_play_and_lock_down() {
     assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"));
     let html = text(page).await;
     assert!(html.contains("/assets/player.js") && html.contains("events.json"));
-    // Other pages keep the no-script policy.
+    // Other dashboard pages allow their own scripts only (D-136): the
+    // player's wider styles and images stay on the player page.
     let ev = get(&h, &format!("/p/{project}/events"), Some(&cookie), false).await;
+    let other = ev.headers()["content-security-policy"].to_str().unwrap();
+    assert!(other.contains("script-src 'self';"), "{other}");
     assert!(
-        !ev.headers()["content-security-policy"]
-            .to_str()
-            .unwrap()
-            .contains("script-src")
+        !other.contains("unsafe") && other.len() < csp.len(),
+        "{other}"
     );
+    // A same-origin answer that is not a script cannot be run as one under
+    // `script-src 'self'` (D-136).
+    let raw = get(
+        &h,
+        &format!("{base}/sess-9/events.json"),
+        Some(&cookie),
+        false,
+    )
+    .await;
+    assert_eq!(raw.headers()["x-content-type-options"], "nosniff");
     let json = text(
         get(
             &h,

@@ -499,6 +499,9 @@ mod diff_tests {
 mod motion_tests;
 
 #[cfg(test)]
+mod script_rule_tests;
+
+#[cfg(test)]
 mod css_budget_tests {
     /// The gzip budget of `app.css` (docs/design/ui-v2/README.md §3.1),
     /// revised in #579 to the pruned size rounded up to the next kB, then
