@@ -516,7 +516,10 @@ async fn replay_pages_list_play_and_lock_down() {
     let ev = get(&h, &format!("/p/{project}/events"), Some(&cookie), false).await;
     let other = ev.headers()["content-security-policy"].to_str().unwrap();
     assert!(other.contains("script-src 'self';"), "{other}");
-    assert!(!other.contains("unsafe") && other.len() < csp.len(), "{other}");
+    assert!(
+        !other.contains("unsafe") && other.len() < csp.len(),
+        "{other}"
+    );
     // A same-origin answer that is not a script cannot be run as one under
     // `script-src 'self'` (D-136).
     let raw = get(

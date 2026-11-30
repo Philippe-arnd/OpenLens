@@ -86,9 +86,7 @@ fn violations(page: &str) -> Vec<String> {
 
 #[test]
 fn the_checker_catches_inline_code_and_handlers() {
-    assert!(
-        violations(r#"<p>ok</p><script src="/assets/copy/ab.js" defer></script>"#).is_empty()
-    );
+    assert!(violations(r#"<p>ok</p><script src="/assets/copy/ab.js" defer></script>"#).is_empty());
     assert_eq!(violations("<script>alert(1)</script>").len(), 1);
     assert_eq!(
         violations(r#"<script src="https://cdn.example/x.js"></script>"#).len(),
