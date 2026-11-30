@@ -742,6 +742,49 @@ async fn team_crud_and_the_viewer_time_zone() {
     )
     .unwrap();
     assert!(html.contains("Times in Asia/Tokyo"), "viewer zone shown");
+    // #858: the browser's zone (the `tz` cookie its script sets) wins over
+    // her profile; a zone chrono-tz does not know, or a forged value, is
+    // ignored and never echoed.
+    for (cookie, shown) in [
+        (
+            format!("{ana}; tz=America/New_York"),
+            "Times in America/New_York",
+        ),
+        (format!("{ana}; tz=Europe/Nowhere"), "Times in Asia/Tokyo"),
+        (format!("{ana}; tz=Mars%2FOlympus"), "Times in Asia/Tokyo"),
+        (format!("{ana}; tz=<b>UTC"), "Times in Asia/Tokyo"),
+    ] {
+        let ev = get(&h, "/p/default/events", Some(&cookie), false).await;
+        let html = String::from_utf8(
+            axum::body::to_bytes(ev.into_body(), 1 << 20)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(shown), "{cookie}");
+        assert!(
+            !html.contains("Nowhere") && !html.contains("Olympus") && !html.contains("&lt;b&gt;"),
+            "{cookie}"
+        );
+    }
+    // Neither cookie nor profile zone: UTC, whatever zone the project
+    // still carries (the project no longer picks how people read it).
+    h.state
+        .meta
+        .set_project_timezone("default", "Europe/Paris")
+        .unwrap();
+    let ev = get(&h, "/p/default/events", Some(&owner), false).await;
+    let html = String::from_utf8(
+        axum::body::to_bytes(ev.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Times in UTC") && !html.contains("Times in Europe/Paris"));
+    // The dashboard page loads the browser-zone script.
+    assert!(html.contains(openlens_ui::tz_tag()));
     assert_eq!(
         post_form(&h, "/me", &ana, "timezone=Mars").await,
         StatusCode::BAD_REQUEST

@@ -102,7 +102,7 @@ pub(crate) async fn page_start(
     let Some(p) = find(&state, &project).await else {
         return not_found();
     };
-    let tz = crate::auth::tz_for(&state, &headers, &p.timezone);
+    let tz = crate::auth::tz_for(&state, &headers);
     let new = match new_job(&state, v.id, &p, &q, &tz).await {
         Ok(n) => n,
         Err(e) => {

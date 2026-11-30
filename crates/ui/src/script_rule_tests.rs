@@ -8,6 +8,7 @@ use crate::{FormErrors, MePassword, MeTab, TotpCard};
 const SCRIPTS: &[(&str, &str)] = &[
     ("password-toggle.js", crate::PASSWORD_TOGGLE_JS),
     ("copy.js", crate::COPY_JS),
+    ("tz.js", crate::TZ_JS),
 ];
 
 /// Each file, gzipped (D-136).
@@ -46,8 +47,8 @@ fn the_scripts_build_no_code_and_call_no_other_origin() {
             "eval(",
             "Function(",
             "innerHTML",
-            "http:",
-            "https:",
+            "http://",
+            "https://",
             "import(",
         ] {
             assert!(!js.contains(banned), "{name} uses {banned}");

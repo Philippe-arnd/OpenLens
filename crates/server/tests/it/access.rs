@@ -479,10 +479,13 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
     let owner = login_cookie(&h).await;
     // Three scopes (#438): the instance's, mine, and the project's.
     for (page, scope) in [
-        ("/settings/ai", "Instance settings"),
-        ("/settings/storage", "Instance settings"),
-        ("/settings/about", "Instance settings"),
-        ("/users", "Instance settings"),
+        ("/settings/ai", "Administration"),
+        ("/settings/storage", "Administration"),
+        ("/settings/about", "Administration"),
+        ("/settings/alerts", "Administration"),
+        ("/settings/status-page", "Administration"),
+        ("/users", "Administration"),
+        ("/audit", "Administration"),
         ("/me", "My profile"),
         ("/me/sign-in", "My profile"),
         ("/me/appearance", "My profile"),
@@ -670,7 +673,9 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
         assert!(form.contains(shown), "{shown}: {form}");
     }
     for page in [&page, &after] {
-        assert!(!page.contains(" style=") && !page.contains("<script"));
+        // No script but the browser-zone one every dashboard page loads (#858).
+        let rest = page.replace(openlens_ui::tz_tag(), "");
+        assert!(!page.contains(" style=") && !rest.contains("<script"));
     }
 }
 
