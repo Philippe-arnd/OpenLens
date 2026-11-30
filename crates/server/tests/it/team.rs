@@ -467,76 +467,6 @@ async fn deleting_a_project_needs_confirmation_and_removes_everything() {
     );
 }
 
-/// A project's time zone (D-017): set at creation or later, IANA names only.
-#[tokio::test]
-async fn project_time_zone_is_set_and_checked() {
-    let h = harness();
-    let send = |method: &'static str, path: &'static str, body: &'static str| {
-        router(h.state.clone()).oneshot(
-            Request::builder()
-                .method(method)
-                .uri(path)
-                .header("authorization", "Bearer adm_test")
-                .header("content-type", "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-        )
-    };
-    let created = send(
-        "POST",
-        "/api/projects",
-        r#"{"name":"Paris app","timezone":"Europe/Paris"}"#,
-    )
-    .await
-    .unwrap();
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let p = h.state.meta.project("paris-app").unwrap().unwrap();
-    assert_eq!(p.timezone, "Europe/Paris");
-    assert_eq!(
-        h.state.meta.project("default").unwrap().unwrap().timezone,
-        "UTC"
-    );
-    let bad = send(
-        "POST",
-        "/api/projects",
-        r#"{"name":"Bad","timezone":"Mars/Olympus"}"#,
-    )
-    .await
-    .unwrap();
-    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-    let ok = send(
-        "PATCH",
-        "/api/projects/default",
-        r#"{"timezone":"America/New_York"}"#,
-    )
-    .await
-    .unwrap();
-    assert_eq!(ok.status(), StatusCode::OK);
-    assert_eq!(
-        h.state.meta.project("default").unwrap().unwrap().timezone,
-        "America/New_York"
-    );
-    let bad = send("PATCH", "/api/projects/default", r#"{"timezone":"x'; --"}"#)
-        .await
-        .unwrap();
-    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
-    let missing = send("PATCH", "/api/projects/nope", r#"{"timezone":"UTC"}"#)
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-    // The board still loads with a zone set.
-    let board = router(h.state.clone())
-        .oneshot(
-            Request::get("/api/projects/default/board")
-                .header("authorization", "Bearer adm_test")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(board.status(), StatusCode::OK);
-}
-
 #[tokio::test]
 async fn project_settings_do_what_the_cli_does() {
     let h = harness();
@@ -566,10 +496,10 @@ async fn project_settings_do_what_the_cli_does() {
         StatusCode::SEE_OTHER
     );
     let p = h.state.meta.project("default").unwrap().unwrap();
-    assert_eq!(
-        (p.name.as_str(), p.timezone.as_str()),
-        ("Journal", "Europe/Paris")
-    );
+    assert_eq!(p.name, "Journal");
+    // The zone an older form sends is ignored (D-137): the page names none.
+    let general = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
+    assert!(!general.contains("Europe/Paris"), "{general}");
     assert_eq!(
         h.state
             .meta
@@ -578,8 +508,13 @@ async fn project_settings_do_what_the_cli_does() {
             .as_deref(),
         Some("https://journal.example")
     );
+    // A bad zone no longer fails the save: the field is not read.
     assert_eq!(
         post_form(&h, "/p/default/settings", &owner, "name=J&timezone=Nowhere").await,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        post_form(&h, "/p/default/settings", &owner, "name=&timezone=UTC").await,
         StatusCode::BAD_REQUEST
     );
 
@@ -742,6 +677,49 @@ async fn team_crud_and_the_viewer_time_zone() {
     )
     .unwrap();
     assert!(html.contains("Times in Asia/Tokyo"), "viewer zone shown");
+    // #858: the browser's zone (the `tz` cookie its script sets) wins over
+    // her profile; a zone chrono-tz does not know, or a forged value, is
+    // ignored and never echoed.
+    for (cookie, shown) in [
+        (
+            format!("{ana}; tz=America/New_York"),
+            "Times in America/New_York",
+        ),
+        (format!("{ana}; tz=Europe/Nowhere"), "Times in Asia/Tokyo"),
+        (format!("{ana}; tz=Mars%2FOlympus"), "Times in Asia/Tokyo"),
+        (format!("{ana}; tz=<b>UTC"), "Times in Asia/Tokyo"),
+    ] {
+        let ev = get(&h, "/p/default/events", Some(&cookie), false).await;
+        let html = String::from_utf8(
+            axum::body::to_bytes(ev.into_body(), 1 << 20)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(shown), "{cookie}");
+        assert!(
+            !html.contains("Nowhere") && !html.contains("Olympus") && !html.contains("&lt;b&gt;"),
+            "{cookie}"
+        );
+    }
+    // Neither cookie nor profile zone: UTC, whatever zone the project
+    // still carries (the project no longer picks how people read it).
+    h.state
+        .meta
+        .set_project_timezone("default", "Europe/Paris")
+        .unwrap();
+    let ev = get(&h, "/p/default/events", Some(&owner), false).await;
+    let html = String::from_utf8(
+        axum::body::to_bytes(ev.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Times in UTC") && !html.contains("Times in Europe/Paris"));
+    // The dashboard page loads the browser-zone script.
+    assert!(html.contains(openlens_ui::tz_tag()));
     assert_eq!(
         post_form(&h, "/me", &ana, "timezone=Mars").await,
         StatusCode::BAD_REQUEST

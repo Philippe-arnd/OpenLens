@@ -396,7 +396,7 @@ async fn acquisition(
         Err(r) => return *r,
     };
     let input = explore::AcquisitionInput {
-        filters: q.f.filters(&p.timezone),
+        filters: q.f.filters("UTC"),
         project: p.id,
         by: q.by,
         touch: q.touch,
@@ -424,7 +424,7 @@ async fn lifecycle(
         Err(r) => return *r,
     };
     let input = explore::LifecycleInput {
-        filters: q.f.filters(&p.timezone),
+        filters: q.f.filters("UTC"),
         project: p.id,
         by: q.by,
     };
@@ -433,7 +433,7 @@ async fn lifecycle(
 
 fn filtered(p: Project, q: &FilterQuery) -> explore::FilteredInput {
     explore::FilteredInput {
-        filters: q.filters(&p.timezone),
+        filters: q.filters("UTC"),
         project: p.id,
     }
 }

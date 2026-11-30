@@ -85,6 +85,8 @@ Append-only. Each entry: id, date, decision, why, consequences.
 - Storage stays in UTC. Partitions are UTC days, so changing the zone rewrites nothing.
 - The SDK still starts a new session when the UTC day changes, because the browser does not know the project's zone. A session belongs to the local day it starts in.
 
+*Superseded by D-137 (#858):* projects own no time zone. The stored zone is read by nothing; `init --timezone` and `timezone` are deprecated and do nothing.
+
 ## D-018 (2026-11-22, Phil) Times follow the reader, the project's zone is the default
 
 **Decision:** every time shown and every day or week bucket follows the time zone of the person reading (#215). It supersedes D-017 for display. The project's zone stays as the default: for readers who chose none, for the admin API and the CLI without `--tz`, and for scheduled digests.
@@ -95,6 +97,8 @@ Append-only. Each entry: id, date, decision, why, consequences.
 - The order is: the reader's zone (*My profile*, `/me`; the owner's is a setting), then `?tz=` on the API (`openlens-cli --tz` / `OPENLENS_TZ`), then the project's zone, then UTC.
 - Nothing is detected in the browser: the dashboard runs no script (strict CSP), and without a choice a reader sees what D-017 showed, so nothing changes by itself.
 - Caches stay valid: the board snapshot holds UTC rows, and buckets are computed per query.
+
+*Superseded for display by D-137 (#858):* the reader's browser zone (the `tz` cookie) comes first, then *My profile*, then UTC; the project's zone no longer applies.
 
 ## D-019 (2026-11-23, agent for #269) An explicit cancel event, optional, in the feature map
 
@@ -1324,6 +1328,25 @@ Still **forbidden** without a new decision: a single-page app, React, Vue, htmx 
 **Why:** the owner asked what the zero-JS rule is for (#859, 2026-11-29). Its value, in order: XSS containment (the dashboard renders data sent by the tracked apps' visitors; `default-src 'none'` and no inline script make a missed escape non-exploitable), no front-end toolchain, robustness and accessibility (links and forms work everywhere), one language to review. None of these needs *zero* JavaScript; they need no inline or foreign script, no framework, no build and no function that depends on JavaScript. Each small comfort (the password toggle, the copy button, the browser's time zone #858) otherwise cost a decision and its own PR.
 
 **Consequences:** amends D-011 (its UI part: the dashboard may now load first-party enhancement scripts besides the vendored player), D-132 and D-135 (both scripts now stand under this rule; their scope and behaviour are unchanged, and the policy no longer depends on their `<script>` element). AGENTS.md rule 12 states this rule. Tests: the size budget, no inline `<script>` and no `on*=` attribute on the rendered pages, and the dashboard policy has no `unsafe-*` nor any foreign origin. No new setting.
+
+## D-137 (2026-11-30, agent for #858, owner-decided) Times follow the reader's browser; projects own no time zone
+
+**Decision:** everything is stored in UTC and shown in the time zone of the browser of the person reading. The dashboard's order is: the `tz` cookie, then the zone in the reader's *My profile*, then UTC. The project's zone no longer decides how anyone reads a page.
+- **The cookie:** a first-party enhancement script under D-136 (`crates/ui/assets/tz.js`, on every dashboard page the server renders, never on share links or status pages) reads `Intl.DateTimeFormat().resolvedOptions().timeZone` and sets the first-party `tz` cookie (one year, `SameSite=Lax`, `Secure` over HTTPS), nothing else. The server takes it only when it names a zone chrono-tz knows (at most 64 characters of `A-Z a-z 0-9 / _ + -`), as that zone's own name; any other value is ignored and never echoed.
+- **My profile** stays the explicit zone for a reader whose browser runs no script. When both are there, the browser wins (option A of #858, owner, 2026-11-29).
+- **Day boundaries** (board "today", KPI days, charts by day, timelines) are cut in that zone per request. Rollups stay in 15-minute UTC buckets (D-025); the board cache key already holds the zone, so only zones in use are computed.
+
+**Why:** a project has no single place where people read it (owner, #858). The browser knows where its reader is; asking a zone before a project exists made no sense.
+
+**Consequences:** supersedes D-017 and the project default of D-018 for display. Delivered in two steps: first the cookie and the reader order (#858 part 1), then the project's zone leaves the forms, Project settings and the API (`projects.create` accepts and ignores `timezone` for one release; `set_timezone` is deprecated), and what has no reader (digests, alerts, the days of scheduled work) uses UTC or its recipient's zone (#858 part 2). API, CLI and MCP timestamps stay UTC (RFC 3339 `Z`). No new setting: the cookie is a viewer preference allowed by D-136.
+
+*Part 2 (#858), as delivered:*
+- The forms (*Connect an app*, *New project*, Project settings) ask no zone and the project list says none; a zone an older form sends is ignored. The stored column stays, read by nothing: no destructive migration.
+- `POST /api/projects` and `PATCH /api/projects/{id}` accept `timezone` and ignore it, answering with a `deprecated` note; `GET /api/projects` and the create answer still carry `"timezone": "UTC"` for older clients. The MCP tool `set_timezone`, `init`'s `timezone`, and `openlens-cli timezone` / `init --timezone` are deprecated and removed in 0.13.0, with the renamed MCP names of #689.
+- What has no reader counts in UTC, the simple option: the API's and the agents' day cuts unless `?tz=` (`--tz`) is given, the hourly checks (goals, regressions, alerts), Ask, replay sampling, uptime's calendar months, maintenance and announcement times given as `YYYY-MM-DD HH:MM` without a zone, and the maintenance message sent to the channels (which names UTC). The digest's numbers were already rolling windows; it goes to a list of people, so it uses no recipient's zone.
+- **Quiet hours are UTC hours.** The Settings › Alerts form says so. A project that set them in its own zone sees them shift by its offset after the upgrade and should set them again (named in the CHANGELOG).
+- The board computed ahead (D-072) is computed in UTC once after startup, then in the zone of the last reader who asked for that project's board while its boards are watched, so it still serves the people reading it.
+- Pages that still used the project's zone now use the reader's: Project settings, the feature map and feature pages, a flag's page and the timeline.
 
 ## D-139 (2026-11-30, agent for #863) Uptime: only 2xx and 3xx are up, and the health path finds itself
 

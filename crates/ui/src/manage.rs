@@ -668,7 +668,7 @@ pub fn player(
                     }
                 }
             }
-            link rel="stylesheet" href="/assets/player.css";
+            link rel="stylesheet" href=(crate::player_css_href());
             section.card.wide {
                 div #ol-player data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" } data-timeline={ "/p/" (p.id) "/replays/" (session) "/timeline.json" } data-at=[at] data-t=[t] data-comments=(data) {
                     p.muted { "Loading the recording…" }
@@ -700,7 +700,7 @@ pub fn player(
                     button type="submit" { "Add" }
                 }
             }
-            script src="/assets/player.js" defer {}
+            script src=(crate::player_js_src()) defer {}
             @if let Some(c) = deleting {
                 (crate::detail::word_dialog("Delete this comment?", html! { "“" (c.body) "” leaves the recording." },
                     &format!("{base}/comments/{}/delete", c.id), Confirm::Delete, "Delete", &base))

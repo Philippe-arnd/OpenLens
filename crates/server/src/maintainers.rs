@@ -1,8 +1,10 @@
-//! App maintainers on *Get started* (#841 A, on the #844 role): the
-//! admin invites them from `/setup/maintainers`; a maintainer's own
-//! `/setup` has two steps, their coding agent (their own `write` token,
-//! made and shown to them alone) and, optional, connecting an app; their
-//! first sign-in lands there until their agent called.
+//! App maintainers and viewers on *Get started* (#841 A, #844, #860): the
+//! admin invites them from `/setup/maintainers`; their own `/setup` has
+//! their sign-in, for a maintainer their coding agent (their own `write`
+//! token, made and shown to them alone) and, optional, connecting an app,
+//! then the projects shared with them with each one's setup (the engine's
+//! `setup` checklist). A maintainer's first sign-in lands there until
+//! their agent called.
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -54,15 +56,54 @@ pub(crate) fn needs_agent(state: &AppState, viewer: &Viewer) -> bool {
     viewer.maintainer && own_agent(state, viewer).last_call.is_none()
 }
 
-/// `GET /setup` for an App maintainer.
-pub(crate) fn page(state: &AppState, viewer: &Viewer) -> Response {
-    let agent = own_agent(state, viewer);
-    let apps = viewer.projects.as_ref().map_or(0, Vec::len);
+/// The projects `viewer` was given, each with its setup (at most
+/// [`MAX_SHARED`], in the store's order).
+fn shared(state: &AppState, viewer: &Viewer) -> Vec<openlens_ui::SharedProject> {
+    state
+        .meta
+        .projects()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| viewer.can_see(&p.id))
+        .take(MAX_SHARED)
+        .filter_map(|p| {
+            let s = openlens_engine::commands::setup::project_setup(state, &p.id)
+                .ok()
+                .flatten()?;
+            let events = s.steps.iter().any(|st| st.key == "events" && st.done);
+            Some(openlens_ui::SharedProject {
+                id: s.id,
+                name: s.name,
+                done: s.done,
+                total: s.total,
+                events,
+            })
+        })
+        .collect()
+}
+
+/// Projects *Get started* lists at most (each reads its setup facts).
+const MAX_SHARED: usize = 50;
+
+/// `GET /setup` (and `/` before any project) for an App maintainer or a
+/// viewer (#860).
+pub(crate) async fn page(state: &AppState, viewer: &Viewer) -> Response {
+    let agent = viewer
+        .maintainer
+        .then(|| own_agent(state, viewer).last_call)
+        .flatten();
+    let account = crate::web::has_sign_in(state, &viewer.id).await;
+    let (st, v) = (state.clone(), viewer.clone());
+    let projects = tokio::task::spawn_blocking(move || shared(&st, &v))
+        .await
+        .unwrap_or_default();
     html_page(
         StatusCode::OK,
-        openlens_ui::maintainer_start_page(&openlens_ui::MaintainerStart {
-            agent: agent.last_call.as_deref(),
-            apps,
+        openlens_ui::member_start_page(&openlens_ui::MemberStart {
+            maintainer: viewer.maintainer,
+            account,
+            agent: agent.as_deref(),
+            projects: &projects,
         }),
     )
 }

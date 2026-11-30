@@ -47,6 +47,7 @@ fn not_found() -> Response {
 /// `GET /p/{id}/flags-edit?key=` (no key: a new flag).
 pub(crate) async fn flag_page(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<KeyQuery>,
 ) -> Response {
@@ -66,8 +67,9 @@ pub(crate) async fn flag_page(
     let readout = match current.filter(|f| !f.variants.is_empty()) {
         Some(f) => {
             let map = crate::load_map(&state, &p.id).await;
+            // Days in the reader's zone (D-137).
             let filters = openlens_engine::Filters {
-                tz: p.timezone.clone(),
+                tz: crate::auth::tz_for(&state, &headers),
                 ..openlens_engine::Filters::default()
             };
             openlens_engine::variant_readout(

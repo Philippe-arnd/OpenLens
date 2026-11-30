@@ -217,6 +217,40 @@ fn viewer_is_signed() -> bool {
     SIGNED.get().is_some_and(|f| f())
 }
 
+static NAME: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+
+/// Where pages learn the reader's display name (#897): the account button
+/// shows it with its initial. Set once.
+pub fn set_name_source(source: fn() -> Option<String>) {
+    let _ = NAME.set(source);
+}
+
+fn viewer_name() -> Option<String> {
+    NAME.get().and_then(|f| f())
+}
+
+/// The account button (#897): the reader's name and its initial when
+/// known, else "Account". It opens the account menu.
+pub(crate) fn me_button(name: Option<&str>) -> Markup {
+    let name = name.map(str::trim).filter(|n| !n.is_empty());
+    let initial = name
+        .and_then(|n| n.chars().find(|c| c.is_alphanumeric()))
+        .map(|c| c.to_uppercase().collect::<String>());
+    html! {
+        button.me type="button" popovertarget="me-menu" title="Account" {
+            @match &initial {
+                Some(i) => span.avatar.initial aria-hidden="true" { (i) },
+                None => span.avatar aria-hidden="true" { (icon("users")) },
+            }
+            @match name {
+                Some(n) => span.label { span.sr-only { "Account: " } (n) },
+                None => span.label { "Account" small { "Settings, profile, log out" } },
+            }
+            span.chev aria-hidden="true" { (icon("down")) }
+        }
+    }
+}
+
 static PORTFOLIO: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
 
 /// Where pages learn whether the reader may see two projects or more (the
@@ -345,20 +379,21 @@ fn project_mark(p: &ProjectInfo<'_>) -> Markup {
     }
 }
 
-/// The user menu (#540): one button opening a popover with the instance
-/// settings (admins), the profile, the appearance, folding the menu and
-/// logging out. Pages outside a project keep only the folding links.
+/// The user menu (#540): one button opening a popover with Administration
+/// (admins), the profile, the appearance and logging out. Beside it, the
+/// sidebar toggle is always in view (#897): one click folds or unfolds the
+/// menu. Pages outside a project keep only the toggle.
 fn user_menu(title: &str, signed: bool) -> Markup {
     let scope = scope_of(title).map(|s| s.1);
     let fold = html! {
-        a.collapse href="/nav/collapsed" title="Collapse the menu" { (icon("left")) span.label { "Collapse the menu" } }
-        a.expand href="/nav/expanded" title="Expand the menu" aria-label="Expand the menu" { (icon("right")) span.label { "Expand the menu" } }
+        a.nav-toggle.collapse href="/nav/collapsed" title="Collapse the menu" aria-label="Collapse the menu" { (icon("sidebar")) }
+        a.nav-toggle.expand href="/nav/expanded" title="Expand the menu" aria-label="Expand the menu" { (icon("sidebar")) }
     };
     html! {
         @if signed {
-            button.me type="button" popovertarget="me-menu" title="Account" {
-                span.avatar aria-hidden="true" { (icon("users")) }
-                span.label { "Account" small { "Settings, profile, log out" } }
+            div.me-row {
+                (me_button(viewer_name().as_deref()))
+                (fold)
             }
             div.me-menu #me-menu popover aria-label="Account" {
                 @if viewer_is_admin() {
@@ -366,13 +401,12 @@ fn user_menu(title: &str, signed: bool) -> Markup {
                 }
                 a href="/me" aria-current=[(scope == Some("/me") && title != "Appearance").then_some("page")] { (icon("users")) "My profile" }
                 a href="/me/appearance" aria-current=[(title == "Appearance").then_some("page")] { (icon("auto")) "Appearance" }
-                (fold)
                 form #logout method="post" action="/logout" {
                     button type="submit" { (icon("logout")) "Log out" }
                 }
             }
         } @else {
-            nav.me-menu.inline aria-label="Menu" { (fold) }
+            nav.me-row aria-label="Menu" { (fold) }
         }
     }
 }

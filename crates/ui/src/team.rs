@@ -14,20 +14,18 @@ pub struct ProjectSummary {
     pub recent_events: i64,
     /// Latest event (UTC), if any.
     pub last_event: Option<String>,
-    /// Time zone of the project's days (D-017).
-    pub timezone: String,
 }
 
 /// All projects, busiest first.
 /// `setup`: *Get started* while it is not done, for admins (#777).
-/// `new_zone`: the time zone preselected for a new project, the admin's
-/// own zone from My profile, else `UTC` (#799: a page without script
-/// cannot read the browser's).
+/// *New project* opens *Connect an app* (#857): the same form, result
+/// and next page as onboarding, for admins and App maintainers
+/// (`can_create`, #860), whose new project joins theirs.
 pub fn projects(
     list: &[ProjectSummary],
     admin: bool,
+    can_create: bool,
     setup: Option<&openlens_engine::commands::setup::Status>,
-    new_zone: &str,
 ) -> Markup {
     layout(
         "Projects",
@@ -38,15 +36,10 @@ pub fn projects(
                 @if admin { a.btn href="/settings" { (icon("gear")) "Administration" } }
             }
             @if let Some(s) = setup { (crate::get_started_line(s)) }
-            @if admin {
-                details.card.wide.new-project {
-                    summary { (icon("plus")) "New project" }
-                    form.invite method="post" action="/projects" {
-                        label { "Name " input type="text" name="name" required maxlength="80" placeholder="My app"; }
-                        label { "Time zone " (zone_select("timezone", new_zone, None)) }
-                        button type="submit" { "Create" }
-                    }
-                    p.muted.small { "Agents do the same with " code { "openlens-cli init --name <app>" } ". The time zone starts at yours (My profile), else UTC." }
+            @if can_create {
+                div.actions.new-project {
+                    a.btn.primary href="/setup/app" { (icon("plus")) "New project" }
+                    span.muted.small { "Name the app and its addresses, then give the prompt to your coding agent. Agents do the same with " code { "openlens-cli init --name <app>" } "." }
                 }
             }
             ul.project-list {
@@ -60,7 +53,6 @@ pub fn projects(
                                 p.muted { "No events in the last 7 days" }
                             }
                             @if let Some(t) = &p.last_event { p.muted.small { "Last event " (t.get(..16).unwrap_or(t)) " UTC" } }
-                            p.muted.small { "Days in " (p.timezone) }
                         }
                     }
                 }
@@ -271,7 +263,7 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
                 h1 { "Click heatmap" }
                 p.muted { span.mono { (path) } " · drawn over a recorded visit of this page (text is masked as recorded)" }
             } }
-            link rel="stylesheet" href="/assets/player.css";
+            link rel="stylesheet" href=(crate::player_css_href());
             section.card.wide {
                 div #ol-player
                     data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" }
@@ -280,7 +272,7 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
                     p.muted { "Loading the page…" }
                 }
             }
-            script src="/assets/player.js" defer {}
+            script src=(crate::player_js_src()) defer {}
         },
     )
 }
@@ -490,7 +482,7 @@ pub fn users(
             @if let Some((email, link)) = new_link {
                 section.card.wide {
                     h2.mint { (icon("task")) "Login link for " (email) }
-                    p { "Send this one-time link (valid 7 days, 24 hours after a password reset):" }
+                    p { "Send them this one-time link, with: “Open this link to create your sign-in (valid 7 days).” After a password reset it is valid 24 hours." }
                     pre.snippet { code { (link) } }
                 }
             }

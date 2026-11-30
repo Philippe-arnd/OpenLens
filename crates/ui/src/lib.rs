@@ -34,6 +34,7 @@ mod feature_page;
 mod features;
 mod form_errors;
 pub use form_errors::FormErrors;
+mod browser_zone;
 mod copy_button;
 mod get_started;
 mod glossary;
@@ -48,9 +49,14 @@ mod manage;
 mod my_tokens;
 mod next_actions;
 mod password_toggle;
+mod player_assets;
+pub use browser_zone::{TZ_JS, tz_file, tz_src, tz_tag, with_tz_script};
 pub use copy_button::{COPY_JS, copy_file, copy_src, copy_tag};
 pub use password_toggle::{
     PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
+};
+pub use player_assets::{
+    PLAYER_CSS, PLAYER_JS, player_css_file, player_css_href, player_js_file, player_js_src,
 };
 mod people;
 mod portfolio;
@@ -93,7 +99,9 @@ pub use components::*;
 pub use connect_app::*;
 pub use cost::board_confirm;
 pub use detail::{Confirm, Pending, RowActions};
-pub use entry::{login, login_continue, message, message_html, welcome};
+pub use entry::{
+    WelcomeAccount, login, login_continue, message, message_html, welcome, welcome_account,
+};
 pub use events::events;
 pub use explore::*;
 pub use feature_page::*;
@@ -104,7 +112,7 @@ pub use goals::*;
 pub use goto::{GotoPlace, goto_results, goto_sections};
 pub use icons::icon;
 pub use live::live;
-pub use maintainers::{MaintainerStart, invite_maintainers_page, maintainer_start_page};
+pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, member_start_page};
 pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};
@@ -119,8 +127,8 @@ pub use routes_page::routes_page;
 pub use settings::*;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with};
 pub use shell::{
-    NavProject, set_admin_source, set_icon_source, set_nav_project_source, set_portfolio_source,
-    set_signed_source,
+    NavProject, set_admin_source, set_icon_source, set_name_source, set_nav_project_source,
+    set_portfolio_source, set_signed_source,
 };
 pub use slo::{AvailabilityView, availability_card};
 pub use status_page::{
@@ -141,8 +149,10 @@ pub fn css_file() -> &'static str {
     FILE.get_or_init(|| hashed_name(CSS, "css"))
 }
 
-/// An immutable asset's file name: the start of its SHA-256, then `ext`.
-pub(crate) fn hashed_name(body: &str, ext: &str) -> String {
+/// An immutable asset's file name: the start of its SHA-256, then `ext`
+/// (the stylesheet, the dashboard's scripts, and the SDK's lazy bundles,
+/// #675).
+pub fn hashed_name(body: &str, ext: &str) -> String {
     use sha2::Digest;
     use std::fmt::Write;
     let digest = sha2::Sha256::digest(body.as_bytes());

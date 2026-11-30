@@ -61,7 +61,7 @@ async fn board_checks(
     }
     let p = known_project(state, project).await?;
     let f = q
-        .filters(&p.timezone)
+        .filters("UTC")
         .map_err(|e| Box::new(err(StatusCode::BAD_REQUEST, &e.to_string())))?;
     let map = crate::load_map(state, &p.id).await;
     // A long date range or past release runs once confirmed (D-061).

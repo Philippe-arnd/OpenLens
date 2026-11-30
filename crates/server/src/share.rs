@@ -208,7 +208,6 @@ pub(crate) async fn view(
                 let f = openlens_engine::Filters {
                     environment: link.environment.clone(),
                     release: link.release.clone(),
-                    tz: p.timezone.clone(),
                     ..openlens_engine::Filters::default()
                 };
                 let map = crate::load_map(&state, &p.id).await;

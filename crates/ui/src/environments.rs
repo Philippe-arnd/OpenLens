@@ -448,7 +448,7 @@ mod tests {
         v.allow = Some(a);
         let html = tab("/p/p1/settings", &v, &e).into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
-        // Shown in the project's zone (Paris is ahead of UTC in November).
+        // Shown in the reader's zone (Paris is ahead of UTC in November).
         assert!(html.contains("2026-11-26 02:54"), "{html}");
         assert!(html.contains("2026-11-25 09:00"), "{html}");
     }

@@ -177,7 +177,7 @@ Measured on 2026-11-22, on one core of a 4-vCPU VPS ([docs/benchmarks.md](docs/b
 
 - **One node.** The WAL and SQLite have one writer, so Kubernetes runs one replica. S3 holds a copy of closed days, not shared storage; with the opt-in cold tier, it becomes the only copy of days older than 120 days (D-032).
 - **Web first.** There is no native mobile SDK yet.
-- **Sessions are cut at UTC midnight** by the SDK; KPI days follow the project's time zone.
+- **Sessions are cut at UTC midnight** by the SDK; KPI days follow the reader's browser zone (UTC in the API).
 - **Small samples:** insight cards wait for at least 8 users per compared group.
 - **npm:** `@openlens-obs/web` and `@openlens-obs/node` are published from v0.8.0 on. Use the script tag before that.
 

@@ -136,13 +136,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "init",
                 effect: Effect::Additive,
-                description: "Create a project; returns the capture key, the snippet to add to the app and, under keep_it_running, the deploy hook URL (shown only here: store it as a secret at once) and the steps that measure every release. Pass the team's IANA time zone (e.g. Europe/Paris): days and weeks of every KPI are counted in it.",
-                input_schema: json!({"type":"object","properties":{"name":{"description":"The project's name, shown in the dashboard","type":"string"},"timezone":{"description":"IANA time zone where the team's days and weeks start, e.g. Europe/Paris (default: UTC)","type":"string"}},"required":["name"]}),
+                description: "Create a project; returns the capture key, the snippet to add to the app and, under keep_it_running, the deploy hook URL (shown only here: store it as a secret at once) and the steps that measure every release. A project has no time zone: pages follow each reader's zone, the API counts days in UTC (D-137).",
+                input_schema: json!({"type":"object","properties":{"name":{"description":"The project's name, shown in the dashboard","type":"string"},"timezone":{"description":"Deprecated and ignored (D-137): projects have no time zone. Removed in 0.13.0.","type":"string"}},"required":["name"]}),
             },
             ToolSpec {
                 name: "set_timezone",
                 effect: Effect::Destructive,
-                description: "Set a project's time zone (IANA name, e.g. Europe/Paris): where its days and weeks start.",
+                description: "Deprecated (#858, D-137): projects have no time zone, so this is accepted and changes nothing; removed in 0.13.0. Pages follow each reader's zone and the API counts days in UTC.",
                 input_schema: json!({"type":"object","properties":{"project":{"description":"Project id, as `projects` lists them","type":"string"},"timezone":{"description":"IANA time zone name, e.g. Europe/Paris","type":"string"}},"required":["project","timezone"]}),
             },
             ToolSpec {
@@ -257,7 +257,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "verify",
                 effect: Effect::ReadOnly,
-                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, verdicts present), each with how to turn it on.",
+                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, verdicts present), each with how to turn it on; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -288,13 +288,13 @@ impl<A: Api> OpenLensTools<A> {
                 name: "board",
                 effect: Effect::ReadOnly,
                 description: "The Focus board numbers (KPIs by role/environment/release, features, roles, role gaps, releases, vitals). Period blocks read since the current release by default; `since` (a release) or `from`/`to` (YYYY-MM-DD, project days, at most 400 days, none in the future) pick another period, compared in `window` with the same length before. A period reading more than 30 days of events fails with its estimate (days, bytes, rough time) until called again with `confirm: \"1\"`.",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in the project's zone (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in the project's zone (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"},"confirm":{"description":"1 to read a period longer than 30 days of events after seeing its estimate","type":"string"}}))}),
             },
             ToolSpec {
                 name: "run_board_job",
                 effect: Effect::Destructive,
                 description: "A long board period (a date range or past release that reads more than 30 days of events) computed in the background instead of in one call. `action: start` with the `board` tool's parameters returns the job's `id` (refused while you already have one queued or running; the error names it); `action: status` with `job` returns `state` (queued, running, done, failed, cancelled), `progress` (0 to 1, time against the estimate) and, once done, the `board`; `action: cancel` with `job` stops it. Jobs are kept an hour, for whoever started them.",
-                input_schema: json!({"type":"object","properties":with(json!({"action":{"description":"start a job, read its status, or cancel it","type":"string","enum":["start","status","cancel"]},"job":{"description":"The job id that start returned (for status and cancel)","type":"string"},"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in the project's zone (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in the project's zone (with from)","type":"string"}})),"required":["action"]}),
+                input_schema: json!({"type":"object","properties":with(json!({"action":{"description":"start a job, read its status, or cancel it","type":"string","enum":["start","status","cancel"]},"job":{"description":"The job id that start returned (for status and cancel)","type":"string"},"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"}})),"required":["action"]}),
             },
             ToolSpec {
                 name: "vitals",
