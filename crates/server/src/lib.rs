@@ -70,6 +70,7 @@ mod rollup_write;
 mod routes_api;
 mod s3;
 mod scopes;
+mod sdk_bundles;
 pub mod secrets;
 mod serve;
 mod settings;
@@ -174,11 +175,11 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(metrics::readyz))
         .route("/metrics", get(metrics::metrics))
         .route("/version", get(version))
-        .route("/c.js", get(sdk))
-        .route("/r.js", get(recorder))
-        .route("/s.js", get(survey_widget))
-        .route("/sdk/r/{file}", get(recorder_hashed))
-        .route("/sdk/s/{file}", get(survey_hashed))
+        .route("/c.js", get(sdk_bundles::sdk))
+        .route("/r.js", get(sdk_bundles::recorder))
+        .route("/s.js", get(sdk_bundles::survey_widget))
+        .route("/sdk/r/{file}", get(sdk_bundles::recorder_hashed))
+        .route("/sdk/s/{file}", get(sdk_bundles::survey_hashed))
         .route("/agents.md", get(agents_guide))
         .route("/api/projects/{project}/digest", get(digest::api))
         .route("/api/digest", get(digest::api_all))
@@ -269,131 +270,6 @@ pub fn router(state: AppState) -> Router {
         req
     });
     app.nest_service("/api/v1", v1)
-}
-
-/// The browser SDK, embedded at build time (`sdk/js/dist`, committed).
-const SDK_JS: &str = include_str!("../../../sdk/js/dist/openlens.min.js");
-
-/// The SDK as `/c.js` serves it (#675): the recorder and the survey
-/// widget it loads lazily point to their content-hashed URLs
-/// (`/sdk/r/<hash>.js`, `/sdk/s/<hash>.js`) instead of `/r.js` and `/s.js`,
-/// so a release reaches them as soon as `/c.js` is fetched again. The
-/// bundle names them in two places each (where it loads them, and the list
-/// of its own bundles left out of the build fingerprint), all replaced.
-fn sdk_body() -> &'static str {
-    static BODY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    BODY.get_or_init(|| {
-        SDK_JS
-            .replace("/r.js", &recorder_src())
-            .replace("/s.js", &survey_src())
-    })
-}
-
-/// `GET /c.js`: the SDK for script-tag installs, at the stable URL pasted
-/// into apps. Cached for an hour so that SDK updates roll out quickly
-/// without hammering the server; the bundles it loads are immutable.
-async fn sdk() -> impl axum::response::IntoResponse {
-    (
-        [
-            ("content-type", "application/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=3600"),
-            ("access-control-allow-origin", "*"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        sdk_body(),
-    )
-}
-
-/// The recorder's file name under `/sdk/r/` (#675).
-fn recorder_file() -> &'static str {
-    static FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FILE.get_or_init(|| openlens_ui::hashed_name(RECORDER_JS, "js"))
-}
-
-fn recorder_src() -> String {
-    format!("/sdk/r/{}", recorder_file())
-}
-
-/// The survey widget's file name under `/sdk/s/` (#675).
-fn survey_file() -> &'static str {
-    static FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FILE.get_or_init(|| openlens_ui::hashed_name(SURVEY_JS, "js"))
-}
-
-fn survey_src() -> String {
-    format!("/sdk/s/{}", survey_file())
-}
-
-/// A lazy SDK bundle at its hashed URL: cached a year and immutable. A
-/// `/c.js` cached before an upgrade asks for the previous name for up to
-/// an hour: it is sent to the stable URL, which serves the current bundle.
-fn hashed_bundle(
-    file: &str,
-    current: &str,
-    body: &'static str,
-    stable: &'static str,
-) -> axum::response::Response {
-    use axum::response::IntoResponse;
-    if file != current {
-        return axum::response::Redirect::temporary(stable).into_response();
-    }
-    (
-        [
-            ("content-type", "application/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=31536000, immutable"),
-            ("access-control-allow-origin", "*"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        body,
-    )
-        .into_response()
-}
-
-/// `GET /sdk/r/{file}`: the replay recorder at its hashed URL (#675).
-async fn recorder_hashed(
-    axum::extract::Path(file): axum::extract::Path<String>,
-) -> axum::response::Response {
-    hashed_bundle(&file, recorder_file(), RECORDER_JS, "/r.js")
-}
-
-/// `GET /sdk/s/{file}`: the survey widget at its hashed URL (#675).
-async fn survey_hashed(
-    axum::extract::Path(file): axum::extract::Path<String>,
-) -> axum::response::Response {
-    hashed_bundle(&file, survey_file(), SURVEY_JS, "/s.js")
-}
-
-/// The replay recorder (rrweb, MIT), loaded lazily by the SDK.
-const RECORDER_JS: &str = include_str!("../../../sdk/js/dist/openlens-replay.min.js");
-
-/// `GET /r.js`: the replay recorder bundle, at the stable URL the npm
-/// package and `/c.js` files cached before #675 load.
-async fn recorder() -> impl axum::response::IntoResponse {
-    (
-        [
-            ("content-type", "application/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=3600"),
-            ("access-control-allow-origin", "*"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        RECORDER_JS,
-    )
-}
-
-/// The micro-survey widget, loaded by the SDK only when a survey is due.
-const SURVEY_JS: &str = include_str!("../../../sdk/js/dist/openlens-survey.min.js");
-
-/// `GET /s.js`: the survey widget bundle, at its stable URL (see `/r.js`).
-async fn survey_widget() -> impl axum::response::IntoResponse {
-    (
-        [
-            ("content-type", "application/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=3600"),
-            ("access-control-allow-origin", "*"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        SURVEY_JS,
-    )
 }
 
 /// The agent wiring guide, served so an agent can fetch it from the server
