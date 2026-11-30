@@ -1304,3 +1304,10 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 and D-132 in this PR. Any other script, or this one on another page, needs a new decision.
 
+## D-138 (2026-11-30, agent for #677) Free-form queries wait for their turn
+
+**Decision:** amends D-029. Free-form (cold) queries, from Ask, the agents' `sql` (`ask.sql`, `explore.sql`), the SQL page and `POST /api/.../sql`, still run **one at a time per engine** (`COLD_TURNS = 1`). A second one no longer fails at once: it **waits for the turn, at most its time limit** (15 s by default), then runs under its own time limit. If no turn frees within that limit, it fails as before with `busy` (503 with `Retry-After` on the API). The board and the pages stay hot and never wait for that turn (they have their own slots, #748).
+
+**Why:** an agent often sends several `sql` calls at once. Refusing all but one made it retry blindly, and running them together would split the query pool between scans of any range and slow the board beside them. Waiting keeps the cap and turns the burst into a queue. One turn, not more: at 4 M events under 1 GiB (D-133), one free-form scan can use the whole pool.
+
+**Consequences:** no setting (D-014). A cold query can take up to twice its time limit in all (the wait, then the run). A waiting call is an idle task, not a thread.
