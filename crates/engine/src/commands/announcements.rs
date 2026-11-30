@@ -173,7 +173,7 @@ pub fn parse_time(raw: &str, tz: &str, now: i64) -> Result<Option<i64>, Error> {
     }
     let bad = || {
         Error::Invalid(format!(
-            "{s:?} is not a time: RFC 3339, Unix seconds, or YYYY-MM-DD HH:MM in the project's time zone"
+            "{s:?} is not a time: RFC 3339, Unix seconds, or YYYY-MM-DD HH:MM in UTC unless a zone is given"
         ))
     };
     if s.len() > 40 {
@@ -253,8 +253,8 @@ async fn project<H: Host>(host: &H, id: &str) -> Result<Project, Error> {
     host.project(id).await.ok_or(Error::NotFound)
 }
 
-fn tz_of(caller: &Caller, p: &Project) -> String {
-    caller.tz.clone().unwrap_or_else(|| p.timezone.clone())
+fn tz_of(caller: &Caller) -> String {
+    caller.tz.clone().unwrap_or_else(|| "UTC".to_owned())
 }
 
 fn existing(meta: &Meta, project: &str, id: i64) -> Result<Announcement, Error> {
@@ -439,7 +439,7 @@ pub struct CreateInput {
     #[serde(default)]
     pub components: Vec<String>,
     /// Start: RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in the
-    /// project's zone; now when absent.
+    /// caller's zone, else UTC (D-137); now when absent.
     #[serde(default)]
     pub start: Option<String>,
     /// End, the same way; none when absent.
@@ -508,7 +508,7 @@ impl Command for Create {
     ) -> Result<Announcement, Error> {
         let p = project(host, &i.project).await?;
         let now = chrono::Utc::now().timestamp();
-        let (f, first) = new_fields(&i, &tz_of(caller, &p), now)?;
+        let (f, first) = new_fields(&i, &tz_of(caller), now)?;
         check_incident(host.meta(), &p.id, f.incident)?;
         let a = host
             .meta()
@@ -624,7 +624,7 @@ impl Command for Update {
         let now = chrono::Utc::now().timestamp();
         let meta = host.meta();
         let a = existing(meta, &p.id, i.id)?;
-        let f = changed_fields(&a.fields, &i, &tz_of(caller, &p), now)?;
+        let f = changed_fields(&a.fields, &i, &tz_of(caller), now)?;
         if f.incident != a.fields.incident {
             check_incident(meta, &p.id, f.incident)?;
         }

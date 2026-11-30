@@ -75,14 +75,14 @@ impl MaintenanceWindow {
     }
 }
 
-/// The zone times are read and shown in: the caller's, else the
-/// project's.
-fn zone(caller: &Caller, project_tz: &str) -> String {
+/// The zone times are read and shown in: the caller's, else UTC
+/// (projects own no zone, D-137).
+fn zone(caller: &Caller) -> String {
     caller
         .tz
         .clone()
         .filter(|t| t.parse::<chrono_tz::Tz>().is_ok())
-        .unwrap_or_else(|| project_tz.to_owned())
+        .unwrap_or_else(|| "UTC".to_owned())
 }
 
 /// A time given by a person or an agent, as Unix seconds: `now`, RFC 3339,
@@ -204,7 +204,7 @@ impl Command for List {
     ) -> Result<Vec<MaintenanceWindow>, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let now = chrono::Utc::now().timestamp();
-        Ok(list(host, &p.id, &zone(caller, &p.timezone), now))
+        Ok(list(host, &p.id, &zone(caller), now))
     }
 }
 
@@ -261,7 +261,7 @@ impl Command for Schedule {
         input: ScheduleInput,
     ) -> Result<MaintenanceWindow, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let tz = zone(caller, &p.timezone);
+        let tz = zone(caller);
         let now = chrono::Utc::now().timestamp();
         let start = match input.start.as_deref().filter(|s| !s.trim().is_empty()) {
             Some(s) => parse_time(s, &tz, now).map_err(Error::Invalid)?,
@@ -304,12 +304,12 @@ impl Command for Schedule {
             .map_err(|e| Error::Storage(e.to_string()))?
             .ok_or_else(|| Error::Storage("the window was not stored".into()))?;
         if input.announce {
-            // The channels' readers are the team: the project's zone, named.
+            // The channels' readers are the whole team, in many zones: UTC,
+            // named (D-137).
             let title = format!(
-                "🛠 {}: planned maintenance on {} ({})",
+                "🛠 {}: planned maintenance on {} (UTC)",
                 p.name,
-                describe(&w, &p.timezone),
-                p.timezone
+                describe(&w, "UTC"),
             );
             let body = format!(
                 "{text}\nCovers: {}. Alerts for it are held during the window, and its time is not counted against availability.",
@@ -352,7 +352,7 @@ impl Command for Extend {
         input: ExtendInput,
     ) -> Result<MaintenanceWindow, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let tz = zone(caller, &p.timezone);
+        let tz = zone(caller);
         let now = chrono::Utc::now().timestamp();
         let w = window(host, &p.id, input.id)?;
         if w.ends_at <= now {
@@ -398,7 +398,7 @@ impl Command for EndNow {
             // Ended in the second it started, it still lasts one.
             "running" => {
                 let end = now.max(w.starts_at + 1);
-                set_end(host, &p.id, &w, end, now, &zone(caller, &p.timezone))
+                set_end(host, &p.id, &w, end, now, &zone(caller))
             }
             "planned" => Err(Error::Invalid(
                 "this window has not started; cancel it instead".into(),
@@ -433,7 +433,7 @@ impl Command for Cancel {
         host.meta()
             .delete_maintenance(&p.id, w.id)
             .map_err(|e| Error::Storage(e.to_string()))?;
-        Ok(MaintenanceWindow::of(&w, now, &zone(caller, &p.timezone)))
+        Ok(MaintenanceWindow::of(&w, now, &zone(caller)))
     }
 }
 

@@ -34,3 +34,33 @@ async fn pages_without_a_project_keep_the_account_menu_and_a_projects_entry() {
     let html = body_text(get(&h, "/projects", Some(&viewer), false).await).await;
     assert!(html.contains(r#"id="me-menu""#) && !html.contains(r#"href="/settings""#));
 }
+
+/// #897: the account button names the person signed in, with their
+/// initial; the admin token (no account) keeps "Account".
+#[tokio::test]
+async fn the_account_button_names_the_person_signed_in() {
+    let h = harness();
+    let email = format!("ana{}example.com", '\u{40}');
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": email, "role": "viewer", "projects": ["default"]}),
+    )
+    .await;
+    let user = h.state.meta.user_by_email(&email).unwrap().unwrap();
+    let projects = vec!["default".to_owned()];
+    h.state
+        .meta
+        .update_user(
+            &user.id,
+            Some("Ana Lima"),
+            &email,
+            "viewer",
+            Some(&projects),
+        )
+        .unwrap();
+    let html = body_text(get(&h, "/projects", Some(&viewer), false).await).await;
+    assert!(html.contains("Ana Lima") && html.contains(">A</span>"));
+    let owner = login_cookie(&h).await;
+    let html = body_text(get(&h, "/projects", Some(&owner), false).await).await;
+    assert!(!html.contains("Ana Lima"));
+}

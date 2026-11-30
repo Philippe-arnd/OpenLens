@@ -21,7 +21,7 @@ use crate::web::html_page;
 /// they recover), objectives past their period are archived with the
 /// final values, and a snapshot feeds the board banner and the digest.
 pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project, alert: bool) {
-    let Ok(ev) = Box::pin(cmd::evaluate(state, p, &p.timezone)).await else {
+    let Ok(ev) = Box::pin(cmd::evaluate(state, p, "UTC")).await else {
         return;
     };
     if alert {
@@ -135,7 +135,7 @@ pub(crate) async fn create(
     let Some(p) = state.project(&id).await else {
         return oops("No such project.");
     };
-    let tz = auth::tz_for(&state, &headers, &p.timezone);
+    let tz = auth::tz_for(&state, &headers);
     let Ok(ev) = cmd::evaluate(&state, &p, &tz).await else {
         return oops("The board is unavailable.");
     };

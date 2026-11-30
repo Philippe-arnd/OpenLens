@@ -21,6 +21,7 @@ mod alert_channels;
 mod allowlist;
 mod announcements;
 mod approvals;
+mod assets;
 mod auth;
 mod board_cache;
 mod board_jobs;
@@ -46,9 +47,11 @@ mod setup;
 mod slo;
 mod status_page;
 mod team;
+mod time_zone;
 mod token_owners;
 mod totp;
 mod voice;
+mod welcome_account;
 
 struct Harness {
     _dir: tempfile::TempDir,

@@ -21,13 +21,17 @@ mod my_tokens;
 mod password_toggle;
 mod replays;
 mod second_factor;
-pub(crate) use appearance::{current_admin, current_portfolio, current_signed, display_layer};
+mod welcome_account;
+pub(crate) use appearance::{
+    current_admin, current_name, current_portfolio, current_signed, display_layer,
+};
 pub(crate) use board_view::render_board;
 use board_view::*;
 use heatmap::*;
 use login::*;
 use replays::*;
 pub(crate) use second_factor::totp_card;
+pub(crate) use welcome_account::has_sign_in;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -46,6 +50,10 @@ pub(crate) fn routes() -> Router<AppState> {
             get(projects_page).post(crate::settings::create),
         )
         .route("/welcome", get(welcome_page).post(welcome_create))
+        .route(
+            "/welcome/account",
+            get(welcome_account::page).post(welcome_account::create),
+        )
         .route("/users", get(crate::users::page).post(crate::users::invite))
         .route(
             "/users/{id}",
@@ -269,6 +277,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/p/{project}/heatmap/overlay", get(heatmap_overlay))
         .route("/assets/player.js", get(player_js))
         .route("/assets/player.css", get(player_css))
+        .route("/assets/player/{file}", get(replays::player_hashed))
         .route("/assets/app.css", get(css))
         .route("/assets/app/{file}", get(css_hashed))
         .route(
@@ -276,6 +285,7 @@ pub(crate) fn routes() -> Router<AppState> {
             get(password_toggle::password_toggle_js),
         )
         .route("/assets/copy/{file}", get(password_toggle::copy_js))
+        .route("/assets/tz/{file}", get(password_toggle::tz_js))
         .route("/assets/favicon.svg", get(favicon))
         .route("/favicon.ico", get(favicon))
         .route("/theme/{mode}", get(set_theme))
@@ -289,7 +299,8 @@ pub(crate) fn html_page(status: StatusCode, m: Markup) -> Response {
 }
 
 fn html(status: StatusCode, m: Markup) -> Response {
-    let page = m.into_string();
+    // Every dashboard page reports the browser's zone (#858, D-136).
+    let page = openlens_ui::with_tz_script(m.into_string());
     let csp = password_toggle::csp(&page);
     let mut r = (status, axum::response::Html(page)).into_response();
     let h = r.headers_mut();
@@ -415,13 +426,12 @@ async fn home(
                     openlens_ui::message("Oops", "The metadata store is unavailable."),
                 ),
             },
-            None => html(
-                StatusCode::OK,
-                openlens_ui::message(
-                    "No project yet",
-                    "Your coding agent creates one for each app and wires it in: give it this server's guide, /agents.md (it starts with openlens-cli init --name <your app>).",
-                ),
-            ),
+            // #860 C: a maintainer or a viewer gets their *Get started*,
+            // which says no project was shared with them yet.
+            None => match auth::viewer(&state, &headers) {
+                Some(v) => crate::maintainers::page(&state, &v).await,
+                None => to_login(),
+            },
         },
         _ => html(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -477,7 +487,7 @@ async fn events(
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
-    let f = q.f.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.f.filters(&auth::tz_for(&state, &headers));
     let eq = openlens_engine::EventQuery {
         event: some(&q.f.event),
         family: some(&q.family),
@@ -705,9 +715,7 @@ async fn errors_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q
-        .filters
-        .filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters.filters(&auth::tz_for(&state, &headers));
     let origin = q.origin();
     let shell = openlens_ui::waiting_shell(
         "Errors",
@@ -799,7 +807,7 @@ async fn pages_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
     let info = openlens_ui::ProjectInfo {
@@ -849,20 +857,13 @@ async fn projects_page(
             last_event,
             id: p.id,
             name: p.name,
-            timezone: p.timezone,
         });
     }
     list.sort_by_key(|p| std::cmp::Reverse(p.recent_events));
     let setup = crate::setup::pending_for(&state, Some(&viewer)).await;
-    // A new project starts in the admin's own zone, else UTC (#799).
-    let new_zone = viewer
-        .tz
-        .as_deref()
-        .filter(|t| t.parse::<chrono_tz::Tz>().is_ok())
-        .unwrap_or("UTC");
     html(
         StatusCode::OK,
-        openlens_ui::projects(&list, viewer.admin, setup.as_ref(), new_zone),
+        openlens_ui::projects(&list, viewer.admin, viewer.can_wire(), setup.as_ref()),
     )
 }
 

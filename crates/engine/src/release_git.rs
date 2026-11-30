@@ -550,7 +550,7 @@ fn read_notes<H: Host>(host: &H, project: &str, environment: &str, release: &str
         None => {
             return none(
                 NotesState::NoRange,
-                "No commit range recorded for this release: record it with `openlens-cli release --commit <sha>` in the deploy step.",
+                "No deploy recorded for this release. Optional: record deploys to get release notes (`openlens-cli release --commit <sha>` in the deploy step, or the deploy hook); its verdict works without it.",
             );
         }
     };
@@ -635,9 +635,19 @@ pub struct ListedNotes {
     pub releases: Vec<ReleaseNotes>,
 }
 
+/// Why there are no release notes while no deploy is recorded (#864).
+pub const NO_DEPLOYS: &str = "Optional: record deploys to get release notes (the deploy hook, or `openlens-cli release --commit <sha>` in the deploy step), with a GitHub repository and read token set on the Tickets page. Verdicts work without them, from the release the SDK sends.";
+
 /// The notes of the newest releases of `project` recorded with a commit
 /// range (at most [`LISTED`]).
 pub fn listed<H: Host>(host: &H, project: &str) -> ListedNotes {
+    // #864: recording deploys is optional; say so before the GitHub setup.
+    if host.meta().deploys(project, 0).is_ok_and(|d| d.is_empty()) {
+        return ListedNotes {
+            unavailable: Some(NO_DEPLOYS.into()),
+            releases: Vec::new(),
+        };
+    }
     if host.github(project).is_none() {
         return ListedNotes {
             unavailable: Some(

@@ -86,8 +86,9 @@ struct Inner {
     quiet: tokio::sync::RwLock<()>,
     /// Period blocks of windows of closed days (#516, D-064).
     closed: crate::closed_days::ClosedDays,
-    /// When each project's boards were last asked for (D-072).
-    viewed: Mutex<HashMap<String, Instant>>,
+    /// When each project's boards were last asked for (D-072), and in
+    /// which zone: the board computed ahead is read in it (D-137).
+    viewed: Mutex<HashMap<String, (Instant, String)>>,
     /// Projects whose default board was computed ahead once (D-072).
     prewarmed: Mutex<std::collections::HashSet<String>>,
     /// How long each key took to compute last (D-073): kept past its
@@ -236,10 +237,11 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 }
 
 /// Compute the default board page of each project ahead (#452, D-072):
-/// production, the release window (D-055), no role or release, in the
-/// project's zone, as `GET /p/{id}` asks for it. A project's board is
-/// computed once after startup, then after new data only while its boards
-/// were asked for in the last [`WATCHED`]. It is skipped while a rollup
+/// production, the release window (D-055), no role or release, as
+/// `GET /p/{id}` asks for it. A project's board is computed once after
+/// startup, in UTC, then after new data only while its boards were asked
+/// for in the last [`WATCHED`], in the zone of the last reader who asked
+/// (D-137: a project owns no zone). It is skipped while a rollup
 /// pass runs ([`BoardCache::exclusive`]) or while that board is already
 /// being computed, and when it is fresh; the next call tries again.
 /// Projects are taken one at a time. Run every few seconds by the
@@ -264,17 +266,21 @@ pub(crate) async fn prewarm(state: &AppState) {
             .prewarmed
             .lock()
             .is_ok_and(|s| s.contains(&p.id));
+        // The zone of the last reader of its boards, while they watch;
+        // UTC otherwise: a project owns no zone (D-137).
         let watched = cache
             .inner
             .viewed
             .lock()
             .ok()
-            .and_then(|m| m.get(&p.id).copied())
-            .is_some_and(|t| t.elapsed() < WATCHED);
-        if once && !watched {
+            .and_then(|m| m.get(&p.id).cloned())
+            .filter(|(t, _)| t.elapsed() < WATCHED)
+            .map(|(_, zone)| zone);
+        if once && watched.is_none() {
             continue;
         }
-        let Ok(f) = crate::board_query::BoardQuery::default().filters(&p.timezone) else {
+        let zone = watched.as_deref().unwrap_or("UTC");
+        let Ok(f) = crate::board_query::BoardQuery::default().filters(zone) else {
             continue;
         };
         let map = crate::load_map(state, &p.id).await;
@@ -339,7 +345,7 @@ pub(crate) fn ready(
 /// The default board of `p` (as `GET /p/{id}` asks for it) when the
 /// cache keeps it, whatever its age, with that age and the last compute
 /// time (#717, D-118): read in the reader's zone first (the board page's
-/// key), else the project's (the board computed ahead). Never computes,
+/// key), else in UTC (the board computed ahead after startup, D-137). Never computes,
 /// and does not count as asking for the board ([`WATCHED`]): the
 /// portfolio reads boards, it does not keep them warm.
 pub(crate) async fn kept_default(
@@ -350,9 +356,9 @@ pub(crate) async fn kept_default(
     let map = crate::load_map(state, &p.id).await;
     let m = map.as_ref().map(|(m, v)| (m, *v));
     let zones = tz
-        .filter(|t| *t != p.timezone && t.parse::<chrono_tz::Tz>().is_ok())
+        .filter(|t| *t != "UTC" && t.parse::<chrono_tz::Tz>().is_ok())
         .into_iter()
-        .chain([p.timezone.as_str()]);
+        .chain(["UTC"]);
     let mut took = None;
     for zone in zones {
         let Ok(f) = crate::board_query::BoardQuery::default().filters(zone) else {
@@ -418,9 +424,9 @@ async fn cached(
     let key = key_of(project, f, map);
     if let Ok(mut m) = cache.inner.viewed.lock() {
         if m.len() > CAPACITY * 4 {
-            m.retain(|_, t| t.elapsed() < WATCHED);
+            m.retain(|_, (t, _)| t.elapsed() < WATCHED);
         }
-        m.insert(project.to_owned(), Instant::now());
+        m.insert(project.to_owned(), (Instant::now(), f.tz.clone()));
     }
     let generation = cache.generation(project);
     if let Some(e) = cache.get(&key)
@@ -604,6 +610,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let meta = openlens_meta::Meta::in_memory().unwrap();
         let p = meta.create_project("Ahead", None).unwrap();
+        // A zone stored before D-137 (#858) is not read any more.
+        assert!(meta.set_project_timezone(&p.id, "Europe/Paris").unwrap());
         let (writer, _) =
             openlens_storage::Writer::open(dir.path(), openlens_storage::FlushPolicy::default())
                 .unwrap();
@@ -630,23 +638,28 @@ mod tests {
         super::prewarm(&state).await;
         assert_eq!(state.boards.computed(), 1);
         // The board page's own request is served from the cache.
-        let f = crate::board_query::BoardQuery::default()
-            .filters(&p.timezone)
-            .unwrap();
-        assert!(super::warm(&state, &p.id, &f, None));
+        // Computed in UTC, whatever zone the project had (D-137).
+        let zoned = |tz: &str| {
+            crate::board_query::BoardQuery::default()
+                .filters(tz)
+                .unwrap()
+        };
+        assert!(super::warm(&state, &p.id, &zoned("UTC"), None));
+        assert!(!super::warm(&state, &p.id, &zoned("Europe/Paris"), None));
         // New data, but nobody asked for the board since: not again.
         state.boards.bump(&p.id);
         super::prewarm(&state).await;
         assert_eq!(state.boards.computed(), 1);
         // Asked for lately (as `cached` marks it): computed ahead of the
-        // new data.
+        // new data, in the zone of the reader who asked.
+        let f = zoned("Pacific/Kiritimati");
         state
             .boards
             .inner
             .viewed
             .lock()
             .unwrap()
-            .insert(p.id.clone(), std::time::Instant::now());
+            .insert(p.id.clone(), (std::time::Instant::now(), f.tz.clone()));
         super::prewarm(&state).await;
         assert_eq!(state.boards.computed(), 2);
         assert!(super::warm(&state, &p.id, &f, None));

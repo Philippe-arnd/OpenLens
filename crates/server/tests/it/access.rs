@@ -501,7 +501,10 @@ async fn instance_pages_keep_the_project_menu_and_a_breadcrumb() {
         assert!(!html.contains("href=\"/theme/dark\""), "{page}");
     }
     let settings = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
-    assert!(settings.contains("<optgroup label=\"Europe\">") && settings.contains("Europe/Paris"));
+    // The zone picker lives in My profile only: projects own no zone (D-137).
+    assert!(!settings.contains("name=\"timezone\""));
+    let me = body_text(get(&h, "/me", Some(&owner), false).await).await;
+    assert!(me.contains("<optgroup label=\"Europe\">") && me.contains("Europe/Paris"));
     assert!(
         !settings.contains("name=\"quiet_start\""),
         "alerts have their own tab"
@@ -576,19 +579,20 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
     let general = form_fields(form_at(&page, "/p/default/settings"));
     assert_eq!(
         names(&general),
-        ["app_url", "name", "timezone"].map(String::from).into(),
+        ["app_url", "name"].map(String::from).into(),
         "{general:?}"
     );
     assert!(form_at(&page, "/p/default/settings").contains("method=\"post\""));
-    let body = general
+    let mut body = general
         .iter()
         .map(|(n, _)| match n.as_str() {
             "name" => "name=Renamed%20shop",
-            "timezone" => "timezone=Pacific%2FAuckland",
             _ => "app_url=",
         })
         .collect::<Vec<_>>()
         .join("&");
+    // An older form's zone is accepted and ignored (D-137).
+    body.push_str("&timezone=Pacific%2FAuckland");
     assert_eq!(
         post_form(&h, "/p/default/settings", &owner, &body).await,
         StatusCode::SEE_OTHER
@@ -599,10 +603,7 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
         form.contains("name=\"name\" value=\"Renamed shop\""),
         "{form}"
     );
-    assert!(
-        form.contains("value=\"Pacific/Auckland\" selected"),
-        "{form}"
-    );
+    assert!(!after.contains("Pacific/Auckland"), "{form}");
 
     // Alerts: `AlertsForm`. Every switch on, every threshold changed.
     let uri = "/p/default/settings/alerts";
@@ -673,7 +674,9 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
         assert!(form.contains(shown), "{shown}: {form}");
     }
     for page in [&page, &after] {
-        assert!(!page.contains(" style=") && !page.contains("<script"));
+        // No script but the browser-zone one every dashboard page loads (#858).
+        let rest = page.replace(openlens_ui::tz_tag(), "");
+        assert!(!page.contains(" style=") && !rest.contains("<script"));
     }
 }
 

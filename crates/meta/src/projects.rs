@@ -19,7 +19,6 @@ impl Meta {
                 id,
                 name: name.to_owned(),
                 api_key,
-                timezone: "UTC".to_owned(),
             })
         })
     }
@@ -27,14 +26,12 @@ impl Meta {
     /// All projects, oldest first.
     pub fn projects(&self) -> Result<Vec<Project>> {
         self.read(|c| {
-            let mut st =
-                c.prepare("SELECT id, name, api_key, timezone FROM projects ORDER BY created_at")?;
+            let mut st = c.prepare("SELECT id, name, api_key FROM projects ORDER BY created_at")?;
             let rows = st.query_map([], |r| {
                 Ok(Project {
                     id: r.get(0)?,
                     name: r.get(1)?,
                     api_key: r.get(2)?,
-                    timezone: r.get(3)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -45,14 +42,13 @@ impl Meta {
     pub fn project_by_key(&self, key: &str) -> Result<Option<Project>> {
         self.read(|c| {
             Ok(c.query_row(
-                "SELECT id, name, api_key, timezone FROM projects WHERE api_key = ?1",
+                "SELECT id, name, api_key FROM projects WHERE api_key = ?1",
                 [key],
                 |r| {
                     Ok(Project {
                         id: r.get(0)?,
                         name: r.get(1)?,
                         api_key: r.get(2)?,
-                        timezone: r.get(3)?,
                     })
                 },
             )
@@ -60,8 +56,10 @@ impl Meta {
         })
     }
 
-    /// Set the time zone of a project (an IANA name, checked by the
-    /// caller). Returns false when the project does not exist.
+    /// Store a time zone on a project (an IANA name, checked by the
+    /// caller), as releases before D-137 (#858) did. Nothing reads it any
+    /// more and no handler writes it: tests use it to model a database
+    /// from before. Returns false when the project does not exist.
     pub fn set_project_timezone(&self, id: &str, timezone: &str) -> Result<bool> {
         if timezone.is_empty()
             || timezone.len() > 64

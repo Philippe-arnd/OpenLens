@@ -112,6 +112,7 @@ pub(crate) fn collect(
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<crate::explore::ConfirmQuery>,
 ) -> Response {
@@ -122,8 +123,9 @@ pub(crate) async fn page(
         );
     };
     let map = crate::load_map(&state, &p.id).await;
+    // Days in the reader's zone (D-137).
     let f = openlens_engine::Filters {
-        tz: p.timezone.clone(),
+        tz: crate::auth::tz_for(&state, &headers),
         ..openlens_engine::Filters::default()
     };
     let releases: Vec<(String, String)> =

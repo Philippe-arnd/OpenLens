@@ -26,6 +26,9 @@ async fn an_app_maintainer_connects_their_agent_then_creates_their_app() {
     assert_eq!(home.headers()["location"], "/setup");
     let own = body_text(get(&h, "/setup", Some(&mia), false).await).await;
     assert!(own.contains("You are an App maintainer") && own.contains("Optional"));
+    // #860 B: the admin's onboarding minus what only an admin does.
+    assert!(!own.contains("Create a team member") && !own.contains("/setup/maintainers"));
+    assert!(own.contains("No project shared with you yet"));
     let (status, page) = post_form_body(&h, "/setup/agent", &mia, "label=mia").await;
     assert_eq!(status, StatusCode::OK);
     let token = page
@@ -83,13 +86,26 @@ async fn an_app_maintainer_connects_their_agent_then_creates_their_app() {
         .unwrap()
         .unwrap();
     assert_eq!(user.projects.map(|p| p.len()), Some(2));
-    // A viewer may do none of it.
+    // #860 B: Projects offers them *New project*; their Get started lists
+    // both projects with a link to each one's Setup progress.
+    let projects = body_text(get(&h, "/projects", Some(&mia), false).await).await;
+    assert!(projects.contains("href=\"/setup/app\""));
+    let own = body_text(get(&h, "/setup", Some(&mia), false).await).await;
+    assert!(own.contains("Projects shared with you") && own.contains("Blog"));
+    assert!(own.contains(&format!("href=\"/p/{id}/setup\"")));
+    // A viewer may do none of it, but has their own Get started (#860 C).
     let vic = invite(
         &h,
         serde_json::json!({"email": format!("vic{}example.com", '\u{40}'), "role": "viewer", "projects": ["default"]}),
     )
     .await;
-    for path in ["/setup", "/setup/agent", "/setup/app"] {
+    let theirs = get(&h, "/setup", Some(&vic), false).await;
+    assert_eq!(theirs.status(), StatusCode::OK);
+    let theirs = body_text(theirs).await;
+    assert!(theirs.contains("Projects shared with you") && !theirs.contains("Blog"));
+    let projects = body_text(get(&h, "/projects", Some(&vic), false).await).await;
+    assert!(!projects.contains("href=\"/setup/app\""));
+    for path in ["/setup/agent", "/setup/app"] {
         assert_eq!(
             get(&h, path, Some(&vic), false).await.status(),
             StatusCode::FORBIDDEN,

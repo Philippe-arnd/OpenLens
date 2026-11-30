@@ -150,13 +150,35 @@ pub(crate) fn viewer(state: &AppState, headers: &HeaderMap) -> Option<Viewer> {
     })
 }
 
-/// The time zone this request reads times and days in (#215, D-018): the
-/// viewer's own choice, else the project's, else UTC.
-pub(crate) fn tz_for(state: &AppState, headers: &HeaderMap, project_tz: &str) -> String {
-    viewer(state, headers)
-        .and_then(|v| v.tz)
-        .filter(|t| t.parse::<chrono_tz::Tz>().is_ok())
-        .unwrap_or_else(|| project_tz.to_owned())
+/// The time zone this request reads times and days in (#858): the
+/// browser's (the `tz` cookie its script sets), else the zone in the
+/// viewer's My profile, else UTC. Storage stays UTC; this only shows.
+pub(crate) fn tz_for(state: &AppState, headers: &HeaderMap) -> String {
+    browser_zone(headers)
+        .or_else(|| {
+            viewer(state, headers)
+                .and_then(|v| v.tz)
+                .filter(|t| t.parse::<chrono_tz::Tz>().is_ok())
+        })
+        .unwrap_or_else(|| "UTC".to_owned())
+}
+
+/// The zone of the `tz` cookie when it names a zone chrono-tz knows, as
+/// that zone's own name. Anything else (too long, odd characters, an
+/// unknown or made-up zone) is ignored, never echoed.
+pub(crate) fn browser_zone(headers: &HeaderMap) -> Option<String> {
+    let raw = cookie(headers, "tz")?;
+    if raw.is_empty()
+        || raw.len() > 64
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b))
+    {
+        return None;
+    }
+    raw.parse::<chrono_tz::Tz>()
+        .ok()
+        .map(|z| z.name().to_owned())
 }
 
 pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {

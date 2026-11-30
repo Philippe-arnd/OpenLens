@@ -53,7 +53,7 @@ impl SettingsTab {
 pub struct SettingsView<'a> {
     /// The tab shown (#438).
     pub tab: SettingsTab,
-    /// Time zone of the project's days (D-017).
+    /// The reader's time zone (D-137): where the times shown fall.
     pub timezone: &'a str,
     /// The app address set by an admin, if any.
     pub app_url: Option<&'a str>,
@@ -69,7 +69,7 @@ pub struct SettingsView<'a> {
     pub admin: bool,
     /// A notice to show at the top (after an action).
     pub notice: Option<&'a str>,
-    /// Yesterday, in the project's zone (default export day).
+    /// Yesterday, in UTC (default export day).
     pub yesterday: &'a str,
     /// Alert settings (#256).
     pub alerts: AlertsView,
@@ -94,7 +94,7 @@ pub struct SettingsView<'a> {
     /// key, on the *Install* tab (#681).
     pub confirm: Option<Confirm>,
     /// The errors of the form just posted, with what was typed (#683):
-    /// *General* (`project-name`, `project-url`, `project-tz`) and the
+    /// *General* (`project-name`, `project-url`) and the
     /// host rule of *Environments* (`rule-host`, `rule-env`).
     pub errors: crate::FormErrors,
     /// A row's destructive action to confirm (`?confirm=revoke&item=`,
@@ -242,7 +242,7 @@ pub(crate) fn progress_bar(done: usize, total: usize, label: &str) -> Markup {
 /// it stands when known, and either "Done" or its action.
 pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
     html! {
-        div class={ "step " (if st.done { "done" } else { "todo" }) (if next && !st.done { " next" } else { "" }) } {
+        div class={ "step " (if st.done { "done" } else { "todo" }) (if next && !st.done { " next" } else { "" }) (if !st.done && st.by == Some(openlens_engine::commands::setup::By::Human) { " you" } else { "" }) } {
             span.state {
                 @if st.done { (icon("task")) span.sr-only { "Done:" } } @else { (n) }
             }
@@ -287,10 +287,6 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                             aria-invalid=[er.invalid("project-url")] aria-describedby=[er.described_by("project-url")];
                         small { (detected) }
                     }
-                    label.field { "Time zone"
-                        (zone_field("timezone", "project-tz", er.value("project-tz", Some(v.timezone)).unwrap_or_default(), None, er))
-                        small { "Days and weeks of every KPI start here." }
-                    }
                 }
                 (form_foot("Save", html! { "Changes apply to every board of this project." }))
             }
@@ -300,9 +296,8 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 dl.facts {
                     dt { "Name" } dd { (p.name) }
                     dt { "App address" } dd { (v.app_url.or(v.detected_url).unwrap_or("—")) }
-                    dt { "Time zone" } dd { (v.timezone) }
                 }
-                p.muted.small { (detected) " Days and weeks of every KPI start in the time zone (an IANA name like Europe/Paris)." }
+                p.muted.small { (detected) }
             }
         }
     }
@@ -422,7 +417,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 fieldset {
                     legend { "Quiet hours" }
                     div.form-grid {
-                        label.field { "From" (hour_select("quiet_start", a.quiet.map(|q| q.0))) small { "In the project's time zone." } }
+                        label.field { "From" (hour_select("quiet_start", a.quiet.map(|q| q.0))) small { "In UTC." } }
                         label.field { "To" (hour_select("quiet_end", a.quiet.map(|q| q.1))) small { "Down and an expired certificate always go out." } }
                     }
                 }
@@ -439,7 +434,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             @if let Some(c) = &a.channels { (c) }
             section.card.wide {
                 form.inline method="post" action={ (base) "/alerts/test" } { button.soft type="submit" { "Send a test alert on every channel" } }
-                p.muted.small { "Emails go to " code { "OPENLENS_ALERT_TO" } " (or the digest list, or the admins). ntfy: a topic on ntfy.sh, or a full https:// topic URL of your own server; install the ntfy app to get pushes on a phone. Quiet hours (the project's time zone) hold non-urgent alerts until they end; " em { "down" } " and an expired certificate always go out. An incident that lasts is repeated at most once an hour." }
+                p.muted.small { "Emails go to " code { "OPENLENS_ALERT_TO" } " (or the digest list, or the admins). ntfy: a topic on ntfy.sh, or a full https:// topic URL of your own server; install the ntfy app to get pushes on a phone. Quiet hours (UTC) hold non-urgent alerts until they end; " em { "down" } " and an expired certificate always go out. An incident that lasts is repeated at most once an hour." }
             }
         }
     }
@@ -545,25 +540,25 @@ pub(crate) mod tests {
     #[test]
     fn failed_settings_forms_tie_each_error_to_its_field() {
         let mut v = view(SettingsTab::General);
-        v.errors = crate::FormErrors::field("project-tz", "bad zone")
-            .keep("project-tz", "Mars/Olympus")
+        v.errors = crate::FormErrors::field("project-url", "bad address")
+            .keep("project-url", "ftp://shop")
             .keep("project-name", "Shop 2");
         let html = project_settings(&P, &v).into_string();
-        assert!(html.contains("href=\"#project-tz\""));
-        // The zone picker: the select points at its message, and the zone
-        // typed (unknown to the list) stays picked.
-        let at = html.find("id=\"project-tz\"").unwrap();
-        let tz = &html[html[..at].rfind('<').unwrap()..];
-        let tz = &tz[..tz.find('>').unwrap()];
-        assert!(tz.starts_with("<select") && tz.contains("aria-invalid=\"true\""));
-        assert!(tz.contains("aria-describedby=\"project-tz-error\""));
-        assert!(html.contains("id=\"project-tz-error\""));
-        assert!(html.contains("value=\"Mars/Olympus\" selected"));
+        assert!(html.contains("href=\"#project-url\""));
+        let url = inputs(&html)
+            .into_iter()
+            .find(|t| t.contains("id=\"project-url\""))
+            .unwrap();
+        assert!(url.contains("aria-invalid=\"true\"") && url.contains("value=\"ftp://shop\""));
+        assert!(url.contains("aria-describedby=\"project-url-error\""));
+        assert!(html.contains("id=\"project-url-error\""));
         let name = inputs(&html)
             .into_iter()
             .find(|t| t.contains("id=\"project-name\""))
             .unwrap();
         assert!(name.contains("value=\"Shop 2\"") && !name.contains("aria-invalid"));
+        // Projects own no time zone (D-137): the form has no zone field.
+        assert!(!html.contains("name=\"timezone\""));
         // The host rule of Environments, both fields at once.
         let mut v = view(SettingsTab::Environments);
         v.errors =

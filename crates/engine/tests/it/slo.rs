@@ -71,7 +71,7 @@ async fn a_month_with_50_minutes_down_spends_a_999_budget_and_alerts_once() {
     };
     SetTarget::run(&h, &Caller::default(), input).await.unwrap();
 
-    let r = slo::report(m, &p.id, "production", &p.timezone, at(now)).unwrap();
+    let r = slo::report(m, &p.id, "production", "UTC", at(now)).unwrap();
     let o = r.slo.clone().unwrap();
     assert!(o.spent(), "50 min down spends the 43 min of 99.9%: {o:?}");
     assert!(o.spent_seconds > o.budget_seconds);
@@ -106,7 +106,7 @@ async fn a_month_with_50_minutes_down_spends_a_999_budget_and_alerts_once() {
         target: None,
     };
     SetTarget::run(&h, &Caller::default(), clear).await.unwrap();
-    let r = slo::report(m, &p.id, "production", &p.timezone, at(now)).unwrap();
+    let r = slo::report(m, &p.id, "production", "UTC", at(now)).unwrap();
     assert!(r.slo.is_none());
 }
 
@@ -122,7 +122,7 @@ async fn hours_with_no_check_are_neither_up_nor_down() {
     probe(m, &p.id, now - DAY, gap.0, gap.0 - 180..gap.0);
     probe(m, &p.id, gap.1, now, 0..0);
 
-    let r = slo::report(m, &p.id, "production", &p.timezone, at(now)).unwrap();
+    let r = slo::report(m, &p.id, "production", "UTC", at(now)).unwrap();
     let d = window(&r, "24h");
     assert!(
         d.unmeasured_seconds >= gap.1 - gap.0,
@@ -145,7 +145,7 @@ async fn planned_maintenance_is_left_out_and_said() {
     let (s, e) = (now - 5 * 3600, now - 4 * 3600);
     down(m, &p.id, s, e);
     probe(m, &p.id, now - DAY, now, s..e);
-    let without = slo::report(m, &p.id, "production", &p.timezone, at(now)).unwrap();
+    let without = slo::report(m, &p.id, "production", "UTC", at(now)).unwrap();
     let comps = vec!["production".to_owned()];
     m.add_maintenance(
         &p.id,
@@ -159,7 +159,7 @@ async fn planned_maintenance_is_left_out_and_said() {
         },
     )
     .unwrap();
-    let with = slo::report(m, &p.id, "production", &p.timezone, at(now)).unwrap();
+    let with = slo::report(m, &p.id, "production", "UTC", at(now)).unwrap();
     let (a, b) = (window(&without, "24h"), window(&with, "24h"));
     assert!(b.availability > a.availability);
     assert_eq!(b.availability, Some(1.0));

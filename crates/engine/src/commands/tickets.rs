@@ -162,13 +162,6 @@ fn fmt(v: f64, share: bool) -> String {
     }
 }
 
-fn filters(p: &Project) -> Filters {
-    Filters {
-        tz: p.timezone.clone(),
-        ..Filters::default()
-    }
-}
-
 /// The ticket for a finding, from what the board shows now. `host_url`
 /// is the app's public address, for the links. `flag` names the flag the
 /// change will ship behind; a flag card names its own.
@@ -196,7 +189,7 @@ pub async fn draft<H: Host>(
             _ => None,
         },
     };
-    let f = filters(p);
+    let f = Filters::default();
     let map = host.feature_map(&p.id).await;
     let b = host
         .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
@@ -564,7 +557,7 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
     let Some(GitHub { api, repo, token }) = host.github(&p.id) else {
         return;
     };
-    let f = filters(p);
+    let f = Filters::default();
     let map = host.feature_map(&p.id).await;
     let Ok(b) = host
         .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))

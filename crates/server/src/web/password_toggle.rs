@@ -55,6 +55,25 @@ pub(super) async fn copy_js(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
+/// The browser-zone script (#858, D-136), like [`password_toggle_js`].
+pub(super) async fn tz_js(Path(file): Path<String>) -> Response {
+    if file != openlens_ui::tz_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        openlens_ui::TZ_JS,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
