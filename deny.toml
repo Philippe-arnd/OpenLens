@@ -1,5 +1,5 @@
 # Dependency licence allowlist. A licence not listed here needs a decision
-# recorded in docs/decisions.md before the dependency can land.
+# recorded in docs/decisions/ before the dependency can land.
 [graph]
 all-features = true
 

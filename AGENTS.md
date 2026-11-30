@@ -23,12 +23,12 @@ These rules apply to every human and every coding agent working in this reposito
 9. Fix the code that a lint flags. Do not silence it with `allow` or a lint-config edit.
 10. **Every action is an engine command** (`crates/engine`). The UI, the CLI and the MCP server dispatch commands; none of them has private logic. Anything you can do in the UI, an agent can do through MCP.
 11. **Do not present partial work as success.** An unfinished feature says it is not available, in the UI, the CLI and MCP results alike.
-12. **Rust only**, with one documented exception: the browser SDK in `sdk/js` (see `docs/decisions.md`, D-003). The UI is server-rendered HTML from Rust (maud). Client-side JavaScript in the dashboard is limited to vendored, permissively licensed players where unavoidable (D-011) and **first-party enhancement scripts** (D-136). A first-party script needs no new decision when it meets all of these: a hand-written, dependency-free file in `crates/ui/assets/` served from the same origin at a hashed, immutable URL; no inline script, no `on*=` attribute, no `eval` or `new Function`, no third-party or CDN script, and no `'unsafe-inline'` or `'unsafe-eval'` in the policy; no framework, no bundler, no build step; progressive enhancement only (every page works without it, and a control it adds is rendered `hidden` and revealed by it); each file under 2 kB gzipped and all of them together under 8 kB gzipped; no network call except to the same origin, and no storage beyond a first-party cookie or `localStorage` for a viewer preference; axe 0 violations and `prefers-reduced-motion` respected. A single-page app, any framework (React, Vue, htmx…), a bundler, client-side rendering of data, or a script a page cannot work without still needs a new decision.
+12. **Rust only**, with one documented exception: the browser SDK in `sdk/js` (see `docs/decisions/`, D-003). The UI is server-rendered HTML from Rust (maud). Client-side JavaScript in the dashboard is limited to vendored, permissively licensed players where unavoidable (D-011) and **first-party enhancement scripts** (D-136). A first-party script needs no new decision when it meets all of these: a hand-written, dependency-free file in `crates/ui/assets/` served from the same origin at a hashed, immutable URL; no inline script, no `on*=` attribute, no `eval` or `new Function`, no third-party or CDN script, and no `'unsafe-inline'` or `'unsafe-eval'` in the policy; no framework, no bundler, no build step; progressive enhancement only (every page works without it, and a control it adds is rendered `hidden` and revealed by it); each file under 2 kB gzipped and all of them together under 8 kB gzipped; no network call except to the same origin, and no storage beyond a first-party cookie or `localStorage` for a viewer preference; axe 0 violations and `prefers-reduced-motion` respected. A single-page app, any framework (React, Vue, htmx…), a bundler, client-side rendering of data, or a script a page cannot work without still needs a new decision.
 13. Dates and times go through `chrono`. Do not hand-roll UTC or calendar math.
 14. CI changes go in their own PR. A feature or fix PR does not touch `.github/workflows/`.
 15. The stdio MCP entry point (`openlens-cli mcp`) refuses to start without `--automation-read-root` and `--automation-write-root`, and it refuses any file access outside them. The HTTP MCP endpoint (`/mcp`, served by the server) has no file access at all: a tool that needs a file takes its content as an argument.
 16. Keep secrets and personal data out of code, logs, fixtures and requests. Report vulnerabilities through the private security advisory (see `SECURITY.md`).
-17. **No new configuration.** OpenLens is a methodology carried out by a tool, not a toolbox (D-014). Pick a sound fixed default. A new setting, env var or option needs a decision entry in `docs/decisions.md`.
+17. **No new configuration.** OpenLens is a methodology carried out by a tool, not a toolbox (D-014). Pick a sound fixed default. A new setting, env var or option needs a decision entry in `docs/decisions/`.
 18. **Security and performance before features.** Every endpoint authenticates, bounds its input and its work, and fails closed. Prefer the simpler and faster design over the deeper one.
 19. User-visible feature names are our own words, never another company's product or feature names. Record new names in `docs/feature-names.md`.
 
@@ -37,7 +37,7 @@ These rules apply to every human and every coding agent working in this reposito
 20. **Never read the source code of any commercial analytics tool, or any GPL, LGPL or AGPL source code** (this includes OpenObserve). Learn only from public documentation, published screenshots, talks and blog posts, papers, open specifications (for example the rrweb event format, W3C specs, MCP), and behaviour you observe with your own test inputs. Log every source in `docs/clean-room.md`.
 21. Copy ideas and behaviour only. Never copy code, UI text, help text, icons or artwork.
 22. Do not rely on remembered knowledge of a product's internals. If no public source shows a fact, leave it out.
-23. A new dependency's licence must be on the allowlist in `deny.toml`. If it is not, record a decision in `docs/decisions.md` first. MPL-2.0 is allowed only for unmodified third-party crates.
+23. A new dependency's licence must be on the allowlist in `deny.toml`. If it is not, record a decision in `docs/decisions/` first. MPL-2.0 is allowed only for unmodified third-party crates.
 24. Every asset and fixture is our own work or under an allowlisted licence, and its provenance is recorded in `ATTRIBUTION.md` in the same change.
 
 ## Tests
@@ -84,6 +84,6 @@ cargo xtask layers
 Paths and conventions:
 
 - Every crate sets `[lints] workspace = true`.
-- Decisions: `docs/decisions.md`. Feature names: `docs/feature-names.md`. Clean-room source log: `docs/clean-room.md`.
+- Decisions: `docs/decisions/`. Feature names: `docs/feature-names.md`. Clean-room source log: `docs/clean-room.md`.
 - Status: `ROADMAP.md`, `docs/target-app-parity.md`, `docs/gaps.md`.
 - `plan/` and `log/` are local, gitignored notebooks.
