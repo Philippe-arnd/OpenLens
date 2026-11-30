@@ -54,6 +54,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: version from the tag (#808)
+        if: github.ref_type == 'tag'
+        run: |
+          # A tag cut before #808 has no script: its manifests already say its version.
+          if [ -x scripts/release/set-version.sh ]; then scripts/release/set-version.sh "$GITHUB_REF_NAME"; fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: build (cargo-chef dependency layer, GHA cache per platform)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -68,6 +73,13 @@ jobs:
       - name: start the container exactly as Coolify does (compose, named volume, healthcheck)
         run: docker compose up -d --wait --wait-timeout 60
       - run: scripts/smoke.sh http://localhost:8686
+      - name: the image runs the tag's version (#808)
+        if: github.ref_type == 'tag'
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          [[ "$want" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-[0-9]{6}-[0-9a-f]{7,}$ ]] && want="${BASH_REMATCH[1]}"
+          got=$(curl -fsS http://localhost:8686/version | jq -r .version)
+          [ "$got" = "$want" ] || { echo "::error::the image says '$got', tag $GITHUB_REF_NAME"; exit 1; }
       - name: the country database is in the image and loads (#225)
         run: docker compose logs | grep -q "country database loaded" || { echo "::error::no country database in the image"; exit 1; }
       - if: failure()
