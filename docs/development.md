@@ -122,7 +122,7 @@ Run it by hand from the Actions tab: `dry_run` (on by default) only reports what
 
 **Re-attach assets** to an existing tag: run *Release* by hand with `tag` set.
 
-**npm, once.** The packages live in the npm organisation `openlens-obs` (`openlens` was taken). The first publish needs a granular access token (read and write, scope `@openlens-obs`) as the `NPM_TOKEN` repository secret. Then, on npmjs.com, add a *trusted publisher* to each package (repository `Philippe-arnd/OpenLens`, workflow `npm.yml`) and delete the token.
+**npm, once.** The packages live in the npm organisation `openlens-obs` (`openlens` was taken). `npm.yml` publishes with npm trusted publishing (OIDC, with provenance) and no npm token is stored in the repository (#670). npm sets a trusted publisher only on a package that exists, so the very first version of each package is published once by hand by an owner of the organisation (`npm login`, then `npm publish --access public` in `sdk/js` and in `sdk/node`, at a release tag). Then, on npmjs.com, in each package's *Settings*, add a *trusted publisher*: GitHub Actions, owner `Philippe-arnd`, repository `OpenLens`, workflow `npm.yml`, no environment. Every later tag publishes from CI.
 
 
 ## Maintenance on autopilot (M9)

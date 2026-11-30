@@ -2,11 +2,11 @@ name: npm
 
 # Publishes @openlens-obs/web and @openlens-obs/node to npm on v* tags (and
 # on demand, as a dry run; a run by hand on a tag can publish it).
-# Publishing uses npm trusted publishing (OIDC, with provenance): configure
-# it once on npmjs.com for this repository and this workflow, per package.
-# Before that, an NPM_TOKEN repository secret works too (needed for the very
-# first publish, before a trusted publisher can be set on the package).
-# Provenance needs a public repository.
+# Publishing uses npm trusted publishing only (OIDC, with provenance; #670):
+# no npm token is stored in this repository. Each package names this
+# repository and this workflow file (npm.yml) as its trusted publisher on
+# npmjs.com. Trusted publishing needs npm 11.5.1 or later, and provenance a
+# public repository.
 on:
   push:
     tags: ["v*"]
@@ -40,6 +40,8 @@ jobs:
         working-directory: ${{ matrix.dir }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
@@ -59,8 +61,8 @@ jobs:
           v=$(node -p 'require("./package.json").version')
           test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != package v$v"; exit 1; }
       - run: npm pack --dry-run
-      - name: publish
+      - name: publish (trusted publishing, OIDC)
         if: github.ref_type == 'tag' && (github.event_name == 'push' || !inputs.dry_run)
-        run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm install -g npm@^11.5.1
+          npm publish --provenance --access public
