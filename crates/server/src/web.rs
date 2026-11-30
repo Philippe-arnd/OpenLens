@@ -288,8 +288,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/nav/{mode}", get(set_nav))
 }
 
-/// Strict headers for every HTML page: no scripts at all (but the password
-/// toggle's on a page with a password field, D-132), no framing.
+/// Strict headers for every HTML page: same-origin first-party scripts
+/// only, no inline code (D-136), no framing.
 pub(crate) fn html_page(status: StatusCode, m: Markup) -> Response {
     html(status, m)
 }

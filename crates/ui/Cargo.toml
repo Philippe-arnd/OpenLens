@@ -1,6 +1,6 @@
 [package]
 name = "openlens-ui"
-description = "Web dashboard: server-rendered HTML (maud) and SVG charts, no client-side JavaScript."
+description = "Web dashboard: server-rendered HTML (maud) and SVG charts, with small first-party enhancement scripts only."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

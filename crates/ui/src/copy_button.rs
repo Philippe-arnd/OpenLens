@@ -1,7 +1,6 @@
 //! A Copy button next to a block to paste into a coding agent (#841,
-//! D-135): the third first-party script besides the replay player (D-011)
-//! and the password toggle (D-132), loaded only on the pages that hold
-//! such a block.
+//! D-135): a first-party enhancement script under the rule of D-136,
+//! loaded only on the pages that hold such a block.
 //!
 //! Progressive enhancement: [`button`] renders hidden, the script reveals
 //! it; without it the block stays selectable whole by one click.
@@ -24,8 +23,7 @@ pub fn copy_src() -> &'static str {
     SRC.get_or_init(|| format!("/assets/copy/{}", copy_file()))
 }
 
-/// The exact `<script>` element a page with a block holds. The server
-/// allows `script-src 'self'` on a page only when it holds this element.
+/// The exact `<script>` element a page with a block holds.
 pub fn copy_tag() -> &'static str {
     static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     TAG.get_or_init(|| format!("<script src=\"{}\" defer></script>", copy_src()))
