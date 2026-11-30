@@ -20,7 +20,7 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
     let i = Crumbs::of("Storage and backups", None)
         .render()
         .into_string();
-    assert!(i.contains("Instance") && i.contains("aria-current=\"page\">Storage"));
+    assert!(i.contains("Administration") && i.contains("aria-current=\"page\">Storage"));
     assert!(
         Crumbs::of("Demo", Some(&p))
             .render()
@@ -31,6 +31,13 @@ fn breadcrumbs_follow_the_section_and_the_instance_pages() {
         instance_tabs("AI")
             .into_string()
             .contains("href=\"/settings/ai\" aria-current=\"page\"")
+    );
+    // #883: the audit log is an Administration tab, not a page reached
+    // only from a button on Projects.
+    assert!(
+        instance_tabs("Audit log")
+            .into_string()
+            .contains("href=\"/audit\" aria-current=\"page\"")
     );
     assert!(instance_tabs("Events").into_string().is_empty());
     // #438: the profile is its own scope, not an instance tab.

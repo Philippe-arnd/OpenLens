@@ -1,6 +1,6 @@
 //! The instance status page (#803, D-129): `/status` (HTML),
 //! `/status.json`, `/status/badge.svg` and `/status/feed.atom`, for
-//! anyone; and its settings, on Instance settings → Status page and
+//! anyone; and its settings, on Administration → Status page and
 //! through the API.
 //!
 //! The same bounds as a project's page (D-079): a token from the
