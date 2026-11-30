@@ -158,6 +158,11 @@ jobs:
         # Releases before the chart existed (v0.1.x) ship without it.
         if: hashFiles('deploy/helm/openlens/Chart.yaml') != ''
         run: helm package deploy/helm/openlens --version "${TAG#v}" --app-version "$TAG" --destination dist
+      - name: deploy files of this release (#808)
+        # Plain Kubernetes manifests, Coolify template, Swarm stack, on this
+        # tag: generated here, not committed to main. Older tags have no script.
+        run: |
+          if [ -x scripts/release/deploy-files.sh ]; then scripts/release/deploy-files.sh "$TAG" dist; fi
       - name: SBOM of the source tree, SPDX (#349)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:

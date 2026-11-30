@@ -6,12 +6,12 @@ On Coolify, the template maps two values that Coolify generates itself: the publ
 
 ## Option A: template (image from GHCR)
 
-1. In Coolify: **New Resource → Docker Compose (empty)**, then paste `deploy/coolify/openlens.yaml`.
+1. In Coolify: **New Resource → Docker Compose (empty)**, then paste the template of the newest release, [`openlens-coolify.yaml`](https://github.com/Philippe-arnd/OpenLens/releases/latest/download/openlens-coolify.yaml) (attached to every release, on its minor channel).
 2. Click **Deploy**. Coolify assigns a domain and generates `SERVICE_PASSWORD_64_OPENLENSADMIN`, which is the admin token.
 3. Open the domain and log in with that token. Or let your agent call `POST /api/login-links` and send you the link.
    The first time, OpenLens asks for your email and a password and creates your admin account, so you sign in without the token from then on and the team list knows who you are (you can skip it). Then follow **Get started** to connect your coding agent with its own token. Invite others from **Team**.
 
-The template follows the minor channel of the current release (for example `:0.5`): a redeploy brings its fixes, never a behaviour change. Moving to the next minor is a choice: read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md), then change the tag (for example to `:0.6`) and redeploy. To take every release as it comes, use `:latest` instead. The template is updated to each new minor by the release train, so a new install starts on the newest one.
+The template follows the minor channel of the current release (for example `:0.5`): a redeploy brings its fixes, never a behaviour change. Moving to the next minor is a choice: read its **Changed** section in the [CHANGELOG](../../CHANGELOG.md), then change the tag (for example to `:0.6`) and redeploy. To take every release as it comes, use `:latest` instead. Every release attaches the template on its own minor channel, so a new install from the latest release starts on the newest one.
 
 ## Option B: build from the repository
 

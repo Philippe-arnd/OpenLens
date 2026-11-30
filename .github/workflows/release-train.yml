@@ -41,7 +41,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
       - name: decide
         id: d
         env:
@@ -109,13 +108,9 @@ jobs:
           # the package version matches it.
           sed -i "/\"name\": \"@openlens-obs\/\(web\|node\)\"/{n;s/\"version\": \"$V\"/\"version\": \"$next\"/}" \
             sdk/js/package.json sdk/js/package-lock.json sdk/node/package.json examples/tasks-spa/package-lock.json
-          # Plain-manifest and chart defaults name the release just cut.
-          sed -i "s/^appVersion: .*/appVersion: \"$TAG\"/; s/^version: .*/version: $V/" deploy/helm/openlens/Chart.yaml
-          sed -i -E "s/^(\s*newTag:) .*/\\1 $TAG/" deploy/k8s/example/kustomization.yaml
-          # The Coolify template and the Swarm stack follow the minor
-          # channel of the newest release (#198): new installs start there.
-          sed -i -E "s#(ghcr.io/philippe-arnd/openlens):[0-9]+\.[0-9]+\$#\\1:$major.$minor#" deploy/coolify/openlens.yaml deploy/swarm/openlens.yaml
-          scripts/render-k8s.sh
+          # The chart, the plain manifests, the Coolify template and the
+          # Swarm stack of the release are generated at publication and
+          # attached to it (publish.yml, #808): nothing to commit for them.
           branch="release/develop-$next"
           git checkout -q -b "$branch"
           git commit -qam "Release $TAG, develop $next"
