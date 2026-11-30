@@ -20,16 +20,18 @@ mod disk;
 mod feedback;
 pub use feedback::trim_feedback;
 mod pending;
+mod recent;
 pub mod relabel;
 mod segments;
 mod typed;
 pub use disk::{COST_DAYS, DiskUse, disk_use, tree_bytes};
 pub use pending::Pending;
 use pending::projects_of;
+use recent::{Recent, uuid_key};
 pub use segments::{
     DaySize, SegmentFacts, count_rows, day_sizes, days_without_events, segment_facts, segment_files,
 };
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -133,35 +135,6 @@ impl Default for FlushPolicy {
             max_events: 50_000,
             max_age: std::time::Duration::from_secs(10),
         }
-    }
-}
-
-/// Event uuids remembered to drop resent events (the SDK retries a failed
-/// send with the same uuids). Retries come within minutes; compaction
-/// removes any duplicate that gets past this window (a restart, say).
-const RECENT_UUIDS: usize = 100_000;
-
-/// The last [`RECENT_UUIDS`] event uuids, oldest first.
-#[derive(Default)]
-struct Recent {
-    set: HashSet<String>,
-    order: VecDeque<String>,
-}
-
-impl Recent {
-    /// Remember `uuid`; false if it was already seen.
-    fn insert(&mut self, uuid: &str) -> bool {
-        if self.set.contains(uuid) {
-            return false;
-        }
-        if self.order.len() >= RECENT_UUIDS
-            && let Some(old) = self.order.pop_front()
-        {
-            self.set.remove(&old);
-        }
-        self.set.insert(uuid.to_owned());
-        self.order.push_back(uuid.to_owned());
-        true
     }
 }
 
@@ -301,7 +274,7 @@ impl Writer {
                 recent: {
                     let mut r = Recent::default();
                     for ev in &recovered {
-                        r.insert(&ev.uuid);
+                        r.insert(uuid_key(&ev.uuid));
                     }
                     r
                 },
@@ -333,12 +306,15 @@ impl Writer {
     /// gets a ticket covering every write so far, so its 200 waits until
     /// the first copy is on disk.
     pub fn write(&mut self, events: &[Event]) -> Result<u64> {
-        let mut batch = HashSet::new();
-        let fresh: Vec<Event> = events
-            .iter()
-            .filter(|ev| !self.recent.set.contains(&ev.uuid) && batch.insert(ev.uuid.as_str()))
-            .cloned()
-            .collect();
+        let mut keys = HashSet::new();
+        let (mut fresh, mut fresh_keys) = (Vec::new(), Vec::new());
+        for ev in events {
+            let key = uuid_key(&ev.uuid);
+            if !self.recent.contains(key) && keys.insert(key) {
+                fresh.push(ev.clone());
+                fresh_keys.push(key);
+            }
+        }
         if !fresh.is_empty() {
             for ev in &fresh {
                 serde_json::to_writer(&mut self.wal, ev).map_err(std::io::Error::other)?;
@@ -347,8 +323,8 @@ impl Writer {
             self.wal.flush()?;
             // Only once written: a failed write leaves the uuids unknown,
             // so the client's retry is stored rather than dropped.
-            for ev in &fresh {
-                self.recent.insert(&ev.uuid);
+            for key in fresh_keys {
+                self.recent.insert(key);
             }
             self.buffer.extend(fresh);
             self.oldest.get_or_insert_with(Instant::now);
