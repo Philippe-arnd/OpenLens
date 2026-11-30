@@ -581,14 +581,26 @@ pub(crate) struct NewForm {
     name: String,
 }
 
-/// `POST /projects`: a new project (admins), then its settings page. A
+/// `POST /projects`: a new project (admins and App maintainers, whose
+/// new project joins theirs, #860, D-134), then its settings page. The
+/// UI uses *Connect an app* (#857); this form stays for older pages. A
 /// `timezone` field (an older form) is ignored (D-137).
 pub(crate) async fn create(
-    _: crate::access::Admin,
+    crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
     headers: HeaderMap,
     Form(f): Form<NewForm>,
 ) -> Response {
+    if !viewer.can_wire() {
+        return crate::web::html_page(
+            StatusCode::FORBIDDEN,
+            openlens_ui::message(
+                "Read-only",
+                "Your role can look but not change things. Ask an admin to make you an App maintainer.",
+            ),
+        );
+    }
+    let maintainer = viewer.maintainer.then(|| viewer.id.clone());
     let name = f.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 80 {
         return oops("The name must be 1-80 characters.");
@@ -596,6 +608,9 @@ pub(crate) async fn create(
     let meta = state.meta.clone();
     match tokio::task::spawn_blocking(move || {
         let p = meta.create_project(&name, None)?;
+        if let Some(m) = maintainer {
+            meta.grant_project_to_user(&m, &p.id)?;
+        }
         Ok::<_, openlens_meta::MetaError>(p.id)
     })
     .await

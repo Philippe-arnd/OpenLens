@@ -176,16 +176,16 @@ fn not_for_you() -> Response {
     )
 }
 
-/// `GET /setup`: the card; an App maintainer's own two steps (#841).
+/// `GET /setup`: the card; an App maintainer's or a viewer's own steps
+/// (#841, #860).
 async fn page(
     crate::access::Signed(viewer): crate::access::Signed,
     State(state): State<AppState>,
 ) -> Response {
-    if viewer.maintainer {
-        return crate::maintainers::page(&state, &viewer);
-    }
-    if !viewer.admin {
-        return not_for_you();
+    // #860: App maintainers and viewers get their own steps and the
+    // projects shared with them.
+    if viewer.maintainer || !viewer.admin {
+        return crate::maintainers::page(&state, &viewer).await;
     }
     match status(&state).await {
         Some(s) => html_page(StatusCode::OK, openlens_ui::get_started_page(&s)),
