@@ -106,7 +106,7 @@ pub use goals::*;
 pub use goto::{GotoPlace, goto_results, goto_sections};
 pub use icons::icon;
 pub use live::live;
-pub use maintainers::{MaintainerStart, invite_maintainers_page, maintainer_start_page};
+pub use maintainers::{MemberStart, SharedProject, invite_maintainers_page, member_start_page};
 pub use maintenance::{MaintenanceRow, MaintenanceView, maintenance_card};
 pub use manage::*;
 pub use my_tokens::{MyTokensView, my_tokens};

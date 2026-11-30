@@ -146,13 +146,15 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
         serde_json::json!({"email": "v@example.com", "role": "viewer"}),
     )
     .await;
-    for page in ["/setup", "/setup/agent"] {
-        assert_eq!(
-            get(&h, page, Some(&viewer), false).await.status(),
-            StatusCode::FORBIDDEN,
-            "{page}"
-        );
-    }
+    assert_eq!(
+        get(&h, "/setup/agent", Some(&viewer), false).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    // #860 C: a viewer's own Get started lists the projects shared with
+    // them, never the instance's steps or the agent.
+    let start = body_text(get(&h, "/setup", Some(&viewer), false).await).await;
+    assert!(start.contains("Projects shared with you") && start.contains("/p/default"));
+    assert!(!start.contains("href=\"/setup/agent\"") && !start.contains("Create a team member"));
     let board = body_text(get(&h, "/p/default", Some(&viewer), false).await).await;
     assert!(!board.contains("get-started-line"));
 }
