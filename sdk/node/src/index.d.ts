@@ -28,7 +28,9 @@ export interface ExceptionContext extends RequestContext {
   properties?: Record<string, unknown>;
 }
 /** One request; `traceId` and `sessionId` are kept if it becomes an exemplar (never a user id). */
-export interface RequestRecord { method: string; route: string; status: number; ms: number; traceId?: string; sessionId?: string }
+export interface RequestRecord { method: string; route: string; status: number; ms: number; traceId?: string; sessionId?: string;
+  /** Only read to skip monitors' probes (`MONITOR_AGENTS`); never kept or sent. */
+  userAgent?: string }
 export declare const SERVER_ID: "$server";
 /** The default stats window (10 minutes), used until the server advertises another. */
 export declare const STATS_WINDOW_MS: number;
@@ -39,6 +41,8 @@ export declare const BOUNDS_S: number[];
 export declare const RUNTIME_WINDOW_MS: number;
 /** Health-check route templates never counted as route stats (`/health/*`: any route under `/health/`). */
 export declare const HEALTH_ROUTES: readonly string[];
+/** User-agent prefixes of uptime monitors and load-balancer probes (OpenLens's own first), compared without case: their requests are not route stats. */
+export declare const MONITOR_AGENTS: readonly string[];
 export declare const SESSION_HEADER: "x-openlens-session";
 /** Distinct external hosts kept per stats window by `captureOutgoing()`; the rest count as `_OTHER`. */
 export declare const MAX_CLIENT_HOSTS: number;
@@ -55,7 +59,7 @@ export declare class OpenLens {
   /** Report uncaught exceptions and unhandled rejections (opt-in). */
   captureUncaught(): void;
   /** Count one request in its route's stats window (any framework); `ms` in milliseconds.
-   * Health checks (`HEALTH_ROUTES`) are not counted. */
+   * Health checks (`HEALTH_ROUTES`) and monitors' probes (`MONITOR_AGENTS`, by `userAgent`) are not counted. */
   recordRequest(r: RequestRecord): void;
   /** Runtime health: one `$runtime_stats` at the process start, then one every 10 minutes
    * (event-loop delay p50/p99, largest RSS and heap used of those 10 minutes). On with `express()`. */
@@ -81,6 +85,8 @@ export declare class OpenLens {
 export declare function requestContext(headers: Record<string, string | string[] | undefined>): RequestContext;
 /** Is `route` a health check: one of `HEALTH_ROUTES`, without case, query or trailing slash? */
 export declare function isHealthRoute(route: string): boolean;
+/** Is `ua` an uptime monitor's or load balancer's probe: starts with one of `MONITOR_AGENTS`, without case? */
+export declare function isMonitorAgent(ua: string | undefined): boolean;
 export declare function appFrame(stack?: string): string | undefined;
 export declare function detectRelease(env: Record<string, string | undefined>): string | undefined;
 export default OpenLens;
