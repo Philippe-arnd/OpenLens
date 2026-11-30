@@ -136,6 +136,10 @@ fn shared_card(v: &MemberStart<'_>) -> Markup {
                         }
                     }
                 }
+                // #860 B: a maintainer can still connect a new app.
+                @if v.maintainer {
+                    div.actions { a.btn href="/setup/app" { (icon("plus")) "Connect another app" } }
+                }
             }
         }
     }
