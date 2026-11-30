@@ -307,6 +307,8 @@ mod tests {
         // one character, so on a phone the table squeezed the Event column
         // until each name broke letter by letter.
         assert!(crate::CSS.contains(".table-card td .ev { overflow-wrap: break-word; }"));
+        // A path breaks anywhere by design, so its cell keeps a floor.
+        assert!(crate::CSS.contains("td.path { min-width: 12ch; }"));
     }
 
     #[test]
