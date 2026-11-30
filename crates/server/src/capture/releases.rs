@@ -121,7 +121,7 @@ fn resolve(
 
 /// Record, once per project, that a release was seen in its stored
 /// `events` (#834): Get started's *App wired* and the checklist's
-/// *Releases recorded* read it, so they never scan events. The same
+/// *Release tagged* read it, so they never scan events. The same
 /// events as the Releases page count: a release, not a bot, not
 /// `$server`. A cached project costs nothing; otherwise one metadata
 /// read, and one write the first time.

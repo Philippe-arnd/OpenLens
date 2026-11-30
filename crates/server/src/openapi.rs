@@ -20,13 +20,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects",
         "admin",
-        "Create a project; returns its key and snippet.",
+        "Create a project; returns its key and snippet. `timezone` is deprecated (#858, D-137): accepted and ignored, projects have no time zone; the answer then says so in `deprecated`. Removed in 0.13.0.",
     ),
     (
         "PATCH",
         "/api/projects/{project}",
         "admin",
-        "Rename a project, set its time zone or its environment settings (host rules, aliases, hidden environments, checks per environment). A new `environment_rule` also re-labels its host's events of the last 30 days (returned as `relabel`) unless `relabel` is false.",
+        "Change a project's environment settings (host rules, aliases, hidden environments, checks per environment). A new `environment_rule` also re-labels its host's events of the last 30 days (returned as `relabel`) unless `relabel` is false. `timezone` is deprecated (#858, D-137): accepted and ignored, projects have no time zone; the answer says so in `deprecated`. Removed in 0.13.0.",
     ),
     (
         "GET",
@@ -386,7 +386,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/maintenance",
         "write",
-        "Schedule a maintenance window: `start` (now, RFC 3339 or YYYY-MM-DD HH:MM in the project's zone; default now), `end` or `minutes` (at most 3 days), `components` (production, the default, and/or environments), `text`, `announce` (once on the alert channels). Its incidents are not announced and its time is not counted in availability.",
+        "Schedule a maintenance window: `start` (now, RFC 3339 or YYYY-MM-DD HH:MM in `?tz=`, else UTC; default now), `end` or `minutes` (at most 3 days), `components` (production, the default, and/or environments), `text`, `announce` (once on the alert channels). Its incidents are not announced and its time is not counted in availability.",
     ),
     (
         "POST",
@@ -422,7 +422,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/uptime/report",
         "read",
-        "Availability (`uptime.report`) of `env` (default production) over 24h, 7d, 30d, 90d, this month, last month (in the project's zone) and 365d: time up over time measured, seconds not measured (no check: neither up nor down) and of planned maintenance left out, incidents, p95; and `slo` when a target is set: target, 30-day availability, error budget, spent and left (seconds), burn rate over the last hour and day.",
+        "Availability (`uptime.report`) of `env` (default production) over 24h, 7d, 30d, 90d, this month, last month (in `?tz=`, else UTC) and 365d: time up over time measured, seconds not measured (no check: neither up nor down) and of planned maintenance left out, incidents, p95; and `slo` when a target is set: target, 30-day availability, error budget, spent and left (seconds), burn rate over the last hour and day.",
     ),
     (
         "PUT",
@@ -465,7 +465,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/announcements",
         "write",
-        "Post an announcement: `title`, `body` (plain text, at most 4000 characters), `level` (information, degraded, outage, resolved), `components` (production or environment names), `start`/`end` (RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in the project's zone), `pinned` (information only), `incident` (an id), `state` (its first update).",
+        "Post an announcement: `title`, `body` (plain text, at most 4000 characters), `level` (information, degraded, outage, resolved), `components` (production or environment names), `start`/`end` (RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in `?tz=`, else UTC), `pinned` (information only), `incident` (an id), `state` (its first update).",
     ),
     (
         "PATCH",

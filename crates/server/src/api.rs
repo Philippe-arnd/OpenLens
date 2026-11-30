@@ -185,7 +185,7 @@ async fn list_projects(State(state): State<AppState>, headers: HeaderMap) -> Res
     let only = crate::scopes::limited_to(&state, &headers);
     match tokio::task::spawn_blocking(move || meta.projects()).await {
         Ok(Ok(ps)) => Json(json!({
-            "projects": ps.iter().filter(|p| only.as_ref().is_none_or(|l| l.contains(&p.id))).map(|p| json!({"id": p.id, "name": p.name, "key": p.api_key, "timezone": p.timezone})).collect::<Vec<_>>()
+            "projects": ps.iter().filter(|p| only.as_ref().is_none_or(|l| l.contains(&p.id))).map(|p| json!({"id": p.id, "name": p.name, "key": p.api_key, "timezone": "UTC"})).collect::<Vec<_>>()
         }))
         .into_response(),
         _ => err(StatusCode::INTERNAL_SERVER_ERROR, "metadata store unavailable"),
@@ -195,9 +195,14 @@ async fn list_projects(State(state): State<AppState>, headers: HeaderMap) -> Res
 #[derive(Deserialize)]
 struct NewProject {
     name: String,
-    /// IANA time zone of the team (D-017); `UTC` when absent.
-    timezone: Option<String>,
+    /// Deprecated (D-137): accepted and ignored, projects own no time zone.
+    #[serde(default)]
+    timezone: Option<Value>,
 }
+
+/// What a response says when a request still sends a project `timezone`
+/// (deprecated by D-137, #858).
+pub(crate) const ZONE_IGNORED: &str = "timezone is deprecated and ignored: projects have no time zone. Pages follow each reader's zone; the API counts days in UTC unless ?tz= is given (D-137).";
 
 /// A valid IANA time zone name (`Europe/Paris`, `UTC`), or an error message.
 pub(crate) fn check_timezone(tz: &str) -> Result<String, &'static str> {
@@ -209,15 +214,18 @@ pub(crate) fn check_timezone(tz: &str) -> Result<String, &'static str> {
 
 #[derive(Deserialize)]
 struct ProjectUpdate {
-    timezone: Option<String>,
+    /// Deprecated (D-137): accepted and ignored.
+    #[serde(default)]
+    timezone: Option<Value>,
     /// Environment host rules (#410, D-034).
     #[serde(flatten)]
     rules: crate::environments::RuleChange,
 }
 
-/// `PATCH /api/projects/{id}` with `{"timezone": "Europe/Paris"}` (where
-/// the project's days and weeks start, D-017) and/or the environment
-/// changes of [`crate::environments::RuleChange`] (D-034).
+/// `PATCH /api/projects/{id}` with the environment changes of
+/// [`crate::environments::RuleChange`] (D-034). A `timezone` (older
+/// clients, `set_timezone`) is accepted and changes nothing (D-137): the
+/// answer says so in `deprecated`.
 async fn update_project(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -227,82 +235,49 @@ async fn update_project(
     if let Some(r) = guard(&state, &headers) {
         return r;
     }
-    if body.timezone.is_none() && body.rules.is_empty() {
+    let zone_sent = body.timezone.is_some();
+    if !zone_sent && body.rules.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
-            "nothing to change: send timezone or an environment change (environment_rule, environment_alias, hide_environment, environment_monitor, ...)",
+            "nothing to change: send an environment change (environment_rule, environment_alias, hide_environment, environment_monitor, ...)",
         );
     }
-    // A bad time zone changes nothing, rules included.
-    if let Some(Err(e)) = body.timezone.as_deref().map(check_timezone) {
-        return err(StatusCode::BAD_REQUEST, e);
+    if let Err(r) = known_project(&state, &project).await {
+        return *r;
     }
-    if !body.rules.is_empty() {
-        if let Err(r) = known_project(&state, &project).await {
-            return *r;
-        }
-        let (st, id) = (state.clone(), project.clone());
-        let changed = tokio::task::spawn_blocking(move || {
-            crate::environments::change_and_relabel(&st, &id, &body.rules)
-        })
-        .await;
-        let (rules, relabelled) = match changed {
-            Ok(Ok(r)) => r,
-            Ok(Err((status, msg))) => return err(status, &msg),
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "update failed"),
-        };
-        crate::privacy::audit(&state, &headers, Some(&project), "environments.set", "api");
-        // A new rule re-labels its host's past events by default (#802).
-        let relabel = match &relabelled {
-            Some(Ok(r)) => {
-                crate::environments::audit_relabel(&state, &headers, &project, r);
-                json!(r)
-            }
-            Some(Err(msg)) => json!({ "error": msg }),
-            None => Value::Null,
-        };
-        let Some(tz) = body.timezone else {
-            let mut v = crate::environments::as_json(&rules);
-            v["id"] = json!(project);
-            if !relabel.is_null() {
-                v["relabel"] = relabel;
-            }
-            return Json(v).into_response();
-        };
-        return set_timezone(&state, project, &tz, Some(rules)).await;
+    if body.rules.is_empty() {
+        return Json(json!({ "id": project, "timezone": "UTC", "deprecated": ZONE_IGNORED }))
+            .into_response();
     }
-    let Some(tz) = body.timezone else {
-        return err(StatusCode::BAD_REQUEST, "nothing to change");
+    let (st, id) = (state.clone(), project.clone());
+    let changed = tokio::task::spawn_blocking(move || {
+        crate::environments::change_and_relabel(&st, &id, &body.rules)
+    })
+    .await;
+    let (rules, relabelled) = match changed {
+        Ok(Ok(r)) => r,
+        Ok(Err((status, msg))) => return err(status, &msg),
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "update failed"),
     };
-    set_timezone(&state, project, &tz, None).await
-}
-
-async fn set_timezone(
-    state: &AppState,
-    project: String,
-    tz: &str,
-    rules: Option<openlens_engine::environments::Rules>,
-) -> Response {
-    let tz = match check_timezone(tz) {
-        Ok(t) => t,
-        Err(e) => return err(StatusCode::BAD_REQUEST, e),
-    };
-    let meta = state.meta.clone();
-    let id = project.clone();
-    let t = tz.clone();
-    match tokio::task::spawn_blocking(move || meta.set_project_timezone(&id, &t)).await {
-        Ok(Ok(true)) => {
-            let mut v = rules.map_or_else(|| json!({}), |r| crate::environments::as_json(&r));
-            (v["id"], v["timezone"]) = (json!(project), json!(tz));
-            Json(v).into_response()
+    crate::privacy::audit(&state, &headers, Some(&project), "environments.set", "api");
+    // A new rule re-labels its host's past events by default (#802).
+    let relabel = match &relabelled {
+        Some(Ok(r)) => {
+            crate::environments::audit_relabel(&state, &headers, &project, r);
+            json!(r)
         }
-        Ok(Ok(false)) => err(StatusCode::NOT_FOUND, "no such project"),
-        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, &e.to_string()),
-        Err(_) => err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "metadata store unavailable",
-        ),
+        Some(Err(msg)) => json!({ "error": msg }),
+        None => Value::Null,
+    };
+    let mut v = crate::environments::as_json(&rules);
+    v["id"] = json!(project);
+    if !relabel.is_null() {
+        v["relabel"] = relabel;
     }
+    if zone_sent {
+        v["deprecated"] = json!(ZONE_IGNORED);
+    }
+    Json(v).into_response()
 }
 
 #[derive(Deserialize)]
@@ -353,10 +328,7 @@ async fn create_project(
     if body.name.trim().is_empty() || body.name.len() > 80 {
         return err(StatusCode::BAD_REQUEST, "name must be 1-80 characters");
     }
-    let tz = match body.timezone.as_deref().map(check_timezone).transpose() {
-        Ok(t) => t,
-        Err(e) => return err(StatusCode::BAD_REQUEST, e),
-    };
+    let zone_sent = body.timezone.is_some();
     let meta = state.meta.clone();
     let host = crate::public_url(&headers);
     // A project-limited token got here only as an App maintainer's (#844,
@@ -364,11 +336,7 @@ async fn create_project(
     let grant =
         crate::scopes::limited_to(&state, &headers).and(crate::scopes::token_id(&state, &headers));
     match tokio::task::spawn_blocking(move || {
-        let mut p = meta.create_project(body.name.trim(), None)?;
-        if let Some(tz) = tz {
-            meta.set_project_timezone(&p.id, &tz)?;
-            p.timezone = tz;
-        }
+        let p = meta.create_project(body.name.trim(), None)?;
         if let Some(t) = grant {
             meta.grant_new_project(&t, &p.id)?;
         }
@@ -379,15 +347,17 @@ async fn create_project(
         Ok(Ok(p)) => {
             // Credited to the token that created it (#668, #776).
             crate::privacy::audit(&state, &headers, Some(&p.id), "project.create", "(api)");
-            (
-            StatusCode::CREATED,
-            Json(json!({
-                "id": p.id, "name": p.name, "key": p.api_key, "timezone": p.timezone,
+            // `timezone` stays in the answer, always UTC, for older
+            // clients until it is removed (D-137).
+            let mut v = json!({
+                "id": p.id, "name": p.name, "key": p.api_key, "timezone": "UTC",
                 "snippet": format!(r#"<script src="{host}/c.js" data-key="{}" defer></script>"#, p.api_key),
                 "guide": format!("{host}/agents.md"),
-            })),
-        )
-            .into_response()
+            });
+            if zone_sent {
+                v["deprecated"] = json!(ZONE_IGNORED);
+            }
+            (StatusCode::CREATED, Json(v)).into_response()
         }
         Ok(Err(e)) => err(StatusCode::CONFLICT, &e.to_string()),
         Err(_) => err(
@@ -808,7 +778,7 @@ async fn errors(
     };
     let map = crate::load_map(&state, &p.id).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-    let f = q.filters.filters(&p.timezone);
+    let f = q.filters.filters("UTC");
     match openlens_engine::error_groups_of(&state.query, &p.id, &src, &f, q.origin()).await {
         Ok(g) => {
             let g = crate::web::with_replays(&state, &p.id, g).await;
@@ -852,7 +822,7 @@ async fn breakdown(
     use openlens_engine::commands::{Caller, Command, explore};
     let input = explore::BreakdownInput {
         project: p.id.clone(),
-        filters: q.filters.filters(&p.timezone),
+        filters: q.filters.filters("UTC"),
         by: q.by.clone(),
     };
     match explore::Breakdown::run(&state, &Caller::default(), input).await {

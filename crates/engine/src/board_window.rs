@@ -254,7 +254,7 @@ pub(crate) mod tests {
             Some("v3".into())
         );
         assert!(current_release(&rs, "staging", "UTC").is_none());
-        // Times written in the project's zone are read back as UTC.
+        // Times written in the reader's zone are read back as UTC.
         let rs = [rel("v1", "production", State::Live, "2026-01-05 10:00")];
         let paris = current_release(&rs, "production", "Europe/Paris").unwrap_or_default();
         assert!(

@@ -19,7 +19,7 @@ pub(super) async fn board(
     // The board page reads its period blocks since the current release
     // (D-055), or the date range or past release its picker asked for
     // (D-060).
-    let f = match q.filters(&auth::tz_for(&state, &headers, &p.timezone)) {
+    let f = match q.filters(&auth::tz_for(&state, &headers)) {
         Ok(f) => f,
         Err(e) => {
             return html(

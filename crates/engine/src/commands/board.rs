@@ -28,7 +28,7 @@ pub struct EstimateInput {
     /// A past release the window runs since.
     #[serde(default)]
     pub since: Option<String>,
-    /// First day of a date range (`YYYY-MM-DD`, the project's days).
+    /// First day of a date range (`YYYY-MM-DD`, the reader's days).
     #[serde(default)]
     pub from: Option<String>,
     /// Last day of the range; today when absent.
@@ -56,7 +56,7 @@ impl Command for GetEstimate {
     ) -> Result<Option<Estimate>, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let some = |v: Option<String>| v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-        let tz = caller.tz.clone().unwrap_or_else(|| p.timezone.clone());
+        let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
         let invalid = |e: crate::EngineError| Error::Invalid(e.to_string());
         let window = Window::asked(
             input.since.as_deref(),

@@ -292,8 +292,15 @@ pub(super) async fn login_link(
         &headers,
         auth::SESSION_SECS,
     );
+    // #860: an invited person's first sign-in (no password, no OIDC
+    // identity yet) creates their sign-in before anything else.
     let to = if who == auth::OWNER {
         after_owner_login(&state).await
+    } else if super::welcome_account::needs_account(&state, &who)
+        .await
+        .is_some()
+    {
+        "/welcome/account"
     } else {
         "/"
     };

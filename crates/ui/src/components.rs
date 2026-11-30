@@ -480,13 +480,9 @@ pub(crate) fn tabs(aria_label: &str, items: &[(String, &str, bool)]) -> Markup {
 /// (value `""`), for an optional zone. A current value that is not a
 /// known zone stays first and selected, so saving the form as rendered
 /// never changes it silently. Each option reads as the place (`Paris`
-/// under *Europe*), so typing its first letters finds it.
-pub(crate) fn zone_select(name: &str, current: &str, empty: Option<&str>) -> Markup {
-    zone_field(name, "", current, empty, &crate::FormErrors::new())
-}
-
-/// [`zone_select`] with an element id, tied to its error after a failed
-/// form (#683): the message, `aria-invalid`, `aria-describedby`.
+/// under *Europe*), so typing its first letters finds it. `id` ties it
+/// to its error after a failed form (#683): the message, `aria-invalid`,
+/// `aria-describedby`.
 pub(crate) fn zone_field(
     name: &str,
     id: &str,
@@ -827,5 +823,22 @@ pub(crate) mod tests {
             1,
             "{board}"
         );
+    }
+
+    /// The zone picker after a failed form (#683, on *My profile*): the
+    /// select points at its message, and a zone typed that the list does
+    /// not know stays picked. Moved here from the project settings test
+    /// when projects lost their zone (D-137).
+    #[test]
+    fn a_failed_zone_ties_its_error_and_keeps_what_was_typed() {
+        let er = crate::FormErrors::field("me-tz", "bad zone").keep("me-tz", "Mars/Olympus");
+        let html = zone_field("timezone", "me-tz", "Mars/Olympus", None, &er).into_string();
+        let at = html.find("id=\"me-tz\"").unwrap();
+        let tz = &html[html[..at].rfind('<').unwrap()..];
+        let tz = &tz[..tz.find('>').unwrap()];
+        assert!(tz.starts_with("<select") && tz.contains("aria-invalid=\"true\""));
+        assert!(tz.contains("aria-describedby=\"me-tz-error\""));
+        assert!(html.contains("id=\"me-tz-error\""));
+        assert!(html.contains("value=\"Mars/Olympus\" selected"));
     }
 }

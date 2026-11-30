@@ -5,8 +5,6 @@
 //! skipped when the queue is sent ([`Pass::Held`]), so it never gets it
 //! twice. Email always waits, as before.
 
-use openlens_meta::Meta;
-
 use super::Settings;
 use crate::commands::Host;
 use crate::commands::alert_channels::{Message, Pass};
@@ -21,17 +19,12 @@ fn urgent(rule: &str) -> bool {
     rule == "down" || rule == "cert_expired" || rule == "test" || rule.starts_with("key:")
 }
 
-/// Is it within the project's quiet hours now?
-fn quiet_now(meta: &Meta, project: &str, s: &Settings) -> bool {
+/// Is it within the project's quiet hours now? Hours are UTC: a project
+/// owns no time zone, and its channels reach a team in many (D-137).
+fn quiet_now(s: &Settings) -> bool {
     use chrono::Timelike;
     let Some((a, b)) = s.quiet else { return false };
-    let tz = meta
-        .project(project)
-        .ok()
-        .flatten()
-        .and_then(|p| p.timezone.parse::<chrono_tz::Tz>().ok())
-        .unwrap_or(chrono_tz::UTC);
-    let h = u8::try_from(chrono::Utc::now().with_timezone(&tz).hour()).unwrap_or(0);
+    let h = u8::try_from(chrono::Utc::now().hour()).unwrap_or(0);
     if a < b {
         (a..b).contains(&h)
     } else {
@@ -65,7 +58,7 @@ pub async fn notify<H: Host>(
     let meta = host.meta();
     let s = Settings::load(meta, project);
     let mut msg = message(project, title, body, rule, resolved);
-    if !urgent(rule) && quiet_now(meta, project, &s) {
+    if !urgent(rule) && quiet_now(&s) {
         let mut q: Vec<(String, String, String, bool)> = meta
             .project_setting(project, "alert_queue")
             .ok()
@@ -87,7 +80,7 @@ pub async fn notify<H: Host>(
 /// channels that respect quiet hours.
 pub async fn flush_queue<H: Host>(host: &H, project: &str, s: &Settings) {
     let meta = host.meta();
-    if quiet_now(meta, project, s) {
+    if quiet_now(s) {
         return;
     }
     let Some(j) = meta.project_setting(project, "alert_queue").ok().flatten() else {

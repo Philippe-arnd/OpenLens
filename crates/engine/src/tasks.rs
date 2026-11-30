@@ -95,7 +95,7 @@ pub(crate) async fn task_times(
 /// `churn` days earlier: they had churned and came back. `rows` is a table
 /// of the last 90 days with `distinct_id`, `first_ts` and `last_ts`, one row
 /// per person and UTC day at most (the board's people rows, D-040, or
-/// [`event_rows`]): a UTC day spans at most two days of the project's zone,
+/// [`event_rows`]): a UTC day spans at most two days of the reader's zone,
 /// so a person's active days there are the days of its rows' first and last
 /// events (#452, D-059).
 pub(crate) async fn resurrected(
@@ -136,7 +136,7 @@ pub(crate) fn event_rows(src: &str, f: &Filters) -> Result<String> {
 
 /// One weekly retention cohort: users first seen that week, and the share
 /// of them active again 1, 2, … weeks later (weeks start on Monday, in the
-/// project's time zone).
+/// reader's time zone).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RetentionRow {
     /// First day of the cohort week (YYYY-MM-DD).
@@ -160,7 +160,7 @@ pub(crate) async fn retention(
     ident: &str,
 ) -> Result<Vec<RetentionRow>> {
     let q = &q.with_params(&f.params()?);
-    // Weeks start on Monday in the project's time zone (D-017).
+    // Weeks start on Monday in the reader's time zone (D-017).
     let first = f.local("least(min(ev.first_ts), min(p.first_seen))")?;
     let ts = f.local("act.ts")?;
     let now = f.local("now()")?;

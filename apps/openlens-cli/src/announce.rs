@@ -33,7 +33,7 @@ pub(crate) enum AnnounceCmd {
         #[arg(long = "component")]
         components: Vec<String>,
         /// Start: RFC 3339, Unix seconds or `YYYY-MM-DD HH:MM` in the
-        /// project's zone (default now).
+        /// `--tz` zone, else UTC (default now).
         #[arg(long)]
         start: Option<String>,
         /// End, the same way.

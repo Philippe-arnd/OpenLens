@@ -252,8 +252,8 @@ pub(crate) fn short_hash(s: &str) -> String {
 /// Who runs a command, beyond the access level the adapter checked.
 #[derive(Debug, Clone, Default)]
 pub struct Caller {
-    /// The viewer's own time zone, when valid; `None` counts in the
-    /// project's (D-017).
+    /// The viewer's own time zone, when valid; `None` counts in UTC
+    /// (D-137: a project owns no zone).
     pub tz: Option<String>,
     /// The caller may read personal text, such as what a user wrote in a
     /// feedback (#718, D-116): an admin or the automation token. Off by
@@ -393,7 +393,7 @@ pub trait Host: Sync {
         None
     }
     /// The default board of `project` (production, the release window, no
-    /// role or release, in `tz` or else the project's zone) when the host
+    /// role or release, in `tz` or else UTC) when the host
     /// keeps it already, and how long it took last time (#717, D-118).
     /// Never computes it. Nothing is kept by default.
     fn cached_board(

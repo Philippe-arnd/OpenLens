@@ -542,16 +542,10 @@ pub fn prune(all: &mut Vec<Tracked>, done: impl Fn(&Tracked) -> bool) {
     }
 }
 
-fn filters(p: &Project) -> Filters {
-    Filters {
-        tz: p.timezone.clone(),
-        ..Filters::default()
-    }
-}
-
 /// The findings now, and the sources that could not be read.
 async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<String>), Error> {
-    let f = filters(p);
+    // Days in UTC: no reader here (D-137).
+    let f = Filters::default();
     let map = host.feature_map(&p.id).await;
     let b = host
         .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
@@ -562,7 +556,7 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     let src = crate::source(map.as_ref().map(|(m, _)| m));
     let (errors, goals, health, drift) = futures::join!(
         crate::error_groups(host.query(), &p.id, &src, &f),
-        Box::pin(super::goals::evaluate(host, p, &p.timezone)),
+        Box::pin(super::goals::evaluate(host, p, "UTC")),
         async {
             match &map {
                 Some((m, _)) => Some(crate::map_health(host.query(), &p.id, m, &f).await),
