@@ -125,6 +125,9 @@ pub struct AlertsView {
     pub quiet: Option<(u8, u8)>,
     /// Probe path.
     pub health_path: String,
+    /// The health route found on the app while the path is left to
+    /// detection (#863).
+    pub health_detected: Option<String>,
     /// Email alerts.
     pub email: bool,
     /// SMTP is configured.
@@ -406,7 +409,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 ul.alert-rows {
                     (alert_row("down", a.down, "App down", "Checked every minute at the app address (needed).", html! {
                         label.field { "Announce after (min)" input type="number" name="down_wait" min="1" max="60" value=(a.down_wait); small { "A shorter outage stays quiet." } }
-                        label.field { "Health path" input type="text" name="health_path" value=(a.health_path) maxlength="200" list="health-paths"; small { "The page the check opens." } }
+                        label.field { "Health path" input type="text" name="health_path" value=(a.health_path) maxlength="200" list="health-paths"; small { @if let Some(d) = &a.health_detected { "Auto: " code { (d) } ". Set a path to override it." } @else { "Leave / to let OpenLens find a health route. A 4xx counts as down." } } }
                     }))
                     (alert_row("traffic", a.traffic, "Traffic stopped", "Much longer than usual, after four weeks of history.", html! {}))
                     (alert_row("regressions", a.regressions, "Regressions and new errors", "Checked every hour: more errors after a release or a flag, pages turning slow, a new error hitting several users.", html! {}))

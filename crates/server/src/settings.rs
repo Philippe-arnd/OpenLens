@@ -340,6 +340,9 @@ async fn page_at(
                         budget_spent: a.budget_spent,
                         budget_burn: a.budget_burn,
                         quiet: a.quiet,
+                        health_detected: alerts::health::is_unset(&a.health_path)
+                            .then(|| alerts::health::probe_path(&state.meta, &p.id, &a))
+                            .filter(|d| d != "/"),
                         health_path: a.health_path,
                         email: a.email,
                         smtp: crate::digest::login_mail().is_some(),
