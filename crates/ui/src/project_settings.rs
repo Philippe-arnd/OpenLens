@@ -69,7 +69,7 @@ pub struct SettingsView<'a> {
     pub admin: bool,
     /// A notice to show at the top (after an action).
     pub notice: Option<&'a str>,
-    /// Yesterday, in the project's zone (default export day).
+    /// Yesterday, in UTC (default export day).
     pub yesterday: &'a str,
     /// Alert settings (#256).
     pub alerts: AlertsView,
@@ -417,7 +417,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 fieldset {
                     legend { "Quiet hours" }
                     div.form-grid {
-                        label.field { "From" (hour_select("quiet_start", a.quiet.map(|q| q.0))) small { "In the project's time zone." } }
+                        label.field { "From" (hour_select("quiet_start", a.quiet.map(|q| q.0))) small { "In UTC." } }
                         label.field { "To" (hour_select("quiet_end", a.quiet.map(|q| q.1))) small { "Down and an expired certificate always go out." } }
                     }
                 }
@@ -434,7 +434,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             @if let Some(c) = &a.channels { (c) }
             section.card.wide {
                 form.inline method="post" action={ (base) "/alerts/test" } { button.soft type="submit" { "Send a test alert on every channel" } }
-                p.muted.small { "Emails go to " code { "OPENLENS_ALERT_TO" } " (or the digest list, or the admins). ntfy: a topic on ntfy.sh, or a full https:// topic URL of your own server; install the ntfy app to get pushes on a phone. Quiet hours (the project's time zone) hold non-urgent alerts until they end; " em { "down" } " and an expired certificate always go out. An incident that lasts is repeated at most once an hour." }
+                p.muted.small { "Emails go to " code { "OPENLENS_ALERT_TO" } " (or the digest list, or the admins). ntfy: a topic on ntfy.sh, or a full https:// topic URL of your own server; install the ntfy app to get pushes on a phone. Quiet hours (UTC) hold non-urgent alerts until they end; " em { "down" } " and an expired certificate always go out. An incident that lasts is repeated at most once an hour." }
             }
         }
     }

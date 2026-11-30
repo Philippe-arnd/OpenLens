@@ -203,13 +203,8 @@ async fn list(
     match listed {
         Ok(Ok(l)) => {
             // The rate and why, as on the replay page (#327).
-            let tz = state
-                .meta
-                .project(&project)
-                .ok()
-                .flatten()
-                .map_or_else(|| "UTC".to_owned(), |p| p.timezone);
-            let rate = rate(&state, &project, &tz).await;
+            // Yesterday in UTC: the API's days (D-137).
+            let rate = rate(&state, &project, "UTC").await;
             Json(json!({ "replays": l, "replay_rate": rate })).into_response()
         }
         Ok(Err(openlens_replay::Error::InvalidId)) => {

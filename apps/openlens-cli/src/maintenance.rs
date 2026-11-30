@@ -22,7 +22,7 @@ pub(crate) enum MaintenanceCmd {
         #[arg(long)]
         text: String,
         /// Start: now (the default), RFC 3339, or `YYYY-MM-DD HH:MM` in
-        /// the project's zone.
+        /// the `--tz` zone, else UTC.
         #[arg(long)]
         start: Option<String>,
         /// End, like the start; or give --minutes.

@@ -67,7 +67,7 @@ impl Command for Board {
         input: BoardInput,
     ) -> Result<BoardData, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let mut f = filters(caller, &p.timezone);
+        let mut f = filters(caller, "UTC");
         f.role = input.role.filter(|r| r.len() <= MAX_ROLE);
         let map = host.feature_map(&p.id).await;
         host.board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
@@ -105,7 +105,7 @@ impl Command for Feature {
         let Some((m, _)) = host.feature_map(&p.id).await else {
             return Err(Error::Invalid("no feature map, or no key".into()));
         };
-        let f = filters(caller, &p.timezone);
+        let f = filters(caller, "UTC");
         let history = crate::inforce::History::load(host.meta(), &p.id, &f.environment);
         let ctx = crate::feature_context(host.query(), &p.id, &m, &history, &f, &input.key)
             .await
@@ -136,7 +136,7 @@ impl Command for Errors {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let map = host.feature_map(&p.id).await;
         let src = crate::source(map.as_ref().map(|(m, _)| m));
-        let f = filters(caller, &p.timezone);
+        let f = filters(caller, "UTC");
         crate::error_groups(host.query(), &p.id, &src, &f)
             .await
             .map_err(unavailable)
@@ -159,7 +159,7 @@ impl Command for Vitals {
     ) -> Result<Vec<VitalReport>, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let map = host.feature_map(&p.id).await;
-        let f = filters(caller, &p.timezone);
+        let f = filters(caller, "UTC");
         crate::vitals(host.query(), &p.id, &f, map.as_ref().map(|(m, _)| m))
             .await
             .map_err(unavailable)

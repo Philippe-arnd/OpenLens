@@ -89,7 +89,7 @@ pub(super) async fn replays_page(
         tokio::task::spawn_blocking(move || {
             openlens_replay::list_view(&root, &pid, who.as_deref(), view)
         }),
-        crate::replay::rate(&state, &p.id, &p.timezone)
+        crate::replay::rate(&state, &p.id, "UTC")
     );
     let info = openlens_ui::ProjectInfo {
         id: &p.id,

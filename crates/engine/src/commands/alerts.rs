@@ -50,7 +50,7 @@ pub struct Settings {
     /// Alert when, at the last day's rate, the error budget left is gone
     /// within two days (#560).
     pub budget_burn: bool,
-    /// Quiet hours in the project's time zone (`[start, end)`, hours 0–23):
+    /// Quiet hours in UTC (`[start, end)`, hours 0–23, D-137):
     /// non-urgent alerts raised then wait until they end. *Down* and an
     /// expired certificate are never held.
     pub quiet: Option<(u8, u8)>,
@@ -125,7 +125,7 @@ pub struct Status {
     /// Open incidents: (rule, started_at, cause).
     pub open: Vec<(String, i64, String)>,
     /// Maintenance windows running now or starting within 7 days, any
-    /// component (#563), dates in the project's zone.
+    /// component (#563), dates in UTC (D-137).
     pub maintenance: Vec<MaintenanceWindow>,
     /// Alert channels serving the project that failed their last 5
     /// messages (#800): their label or masked target.
@@ -150,11 +150,8 @@ pub fn status(m: &Meta, project: &str) -> Status {
         .flatten()
         .is_some();
     let last = m.checks(project, now - 600).unwrap_or_default();
-    let tz = m
-        .project(project)
-        .ok()
-        .flatten()
-        .map_or_else(|| "UTC".to_owned(), |p| p.timezone);
+    // Dates in UTC: a project owns no zone (D-137).
+    let tz = "UTC";
     let windows = m
         .maintenance_windows(project, now, now + 7 * 86400)
         .unwrap_or_default();
@@ -180,7 +177,7 @@ pub fn status(m: &Meta, project: &str) -> Status {
         }),
         maintenance: windows
             .iter()
-            .map(|w| MaintenanceWindow::of(w, now, &tz))
+            .map(|w| MaintenanceWindow::of(w, now, tz))
             .collect(),
         open,
         failing_channels: super::alert_channels::routing::failing(m, project),
@@ -246,7 +243,7 @@ pub struct Uptime {
     /// availability of the last day and week.
     pub maintenance_left_out: (i64, i64),
     /// Planned and running maintenance windows, and those ended within 7
-    /// days, by start (dates in the project's zone).
+    /// days, by start (dates in UTC, D-137).
     pub maintenance: Vec<MaintenanceWindow>,
     /// Median and 95th percentile response time over the last day (ms).
     pub ms: (Option<i64>, Option<i64>),
@@ -327,7 +324,7 @@ impl Command for GetUptime {
             ),
             maintenance: windows
                 .iter()
-                .map(|w| MaintenanceWindow::of(w, now, &p.timezone))
+                .map(|w| MaintenanceWindow::of(w, now, "UTC"))
                 .collect(),
             ms: (pct(0.5), pct(0.95)),
             incidents: meta
@@ -658,10 +655,7 @@ const REGRESSIONS: [&str; 3] = ["release_regression", "flag_regression", "slow_p
 /// hitting at least two users in the last hour is announced once.
 pub async fn regressions<H: Host>(host: &H, p: &Project) {
     let map = host.feature_map(&p.id).await;
-    let f = crate::Filters {
-        tz: p.timezone.clone(),
-        ..crate::Filters::default()
-    };
+    let f = crate::Filters::default();
     let Ok(board) = host
         .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await

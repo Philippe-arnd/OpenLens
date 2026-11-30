@@ -58,10 +58,10 @@ impl SessionRows<'_> {
 
     /// The sessions block over `span` (7 days, or the release window and
     /// its comparison, D-055): per session (by `session_id` alone), its
-    /// first person, its day in the project's zone, its interactions,
+    /// first person, its day in the reader's zone, its interactions,
     /// length, errors and tasks.
     pub(crate) fn sessions_sql(&self, f: &Filters, span: Span) -> Result<String> {
-        // The day of the session's first event, in the project's zone:
+        // The day of the session's first event, in the reader's zone:
         // exact from `first_ts` in any zone (D-041).
         let day = format!(
             "CAST(CAST({} AS DATE) AS VARCHAR)",

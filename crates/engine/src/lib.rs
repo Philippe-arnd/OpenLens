@@ -151,8 +151,8 @@ pub enum Window {
     /// against the same length before it; the last 14 days against the 14
     /// before when the environment has no release: the board pages.
     Release,
-    /// From the first day to the last, both included, in the project's
-    /// days (D-017), against the same length before (D-060). At most 400
+    /// From the first day to the last, both included, in the reader's
+    /// days (D-137), against the same length before (D-060). At most 400
     /// days, none in the future, within the 400 days kept (D-015).
     Range {
         /// First day.
@@ -180,8 +180,8 @@ pub struct Filters {
     /// Include the team's own users (identified with `internal: true`).
     /// Off by default: on a small app the team's clicks would weigh a lot.
     pub internal: bool,
-    /// The project's time zone (IANA name): where a day and a week start
-    /// (D-017). Set from the project, not from the request.
+    /// The time zone (IANA name) where a day and a week start: the
+    /// reader's, else UTC (D-137). A project owns none.
     pub tz: String,
     /// The window of the board's period blocks (D-055): fixed unless a
     /// board page asks for the release window.
@@ -229,7 +229,7 @@ impl Filters {
     }
 
     /// WHERE clause for these filters plus a time window of `days`.
-    /// `expr` (a UTC timestamp) as wall-clock time in the project's zone,
+    /// `expr` (a UTC timestamp) as wall-clock time in the reader's zone,
     /// for `date_trunc` and casts to a date.
     pub(crate) fn local(&self, expr: &str) -> Result<String> {
         if self.tz == "UTC" {

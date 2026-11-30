@@ -85,6 +85,8 @@ Append-only. Each entry: id, date, decision, why, consequences.
 - Storage stays in UTC. Partitions are UTC days, so changing the zone rewrites nothing.
 - The SDK still starts a new session when the UTC day changes, because the browser does not know the project's zone. A session belongs to the local day it starts in.
 
+*Superseded by D-137 (#858):* projects own no time zone. The stored zone is read by nothing; `init --timezone` and `timezone` are deprecated and do nothing.
+
 ## D-018 (2026-11-22, Phil) Times follow the reader, the project's zone is the default
 
 **Decision:** every time shown and every day or week bucket follows the time zone of the person reading (#215). It supersedes D-017 for display. The project's zone stays as the default: for readers who chose none, for the admin API and the CLI without `--tz`, and for scheduled digests.
@@ -1337,6 +1339,14 @@ Still **forbidden** without a new decision: a single-page app, React, Vue, htmx 
 **Why:** a project has no single place where people read it (owner, #858). The browser knows where its reader is; asking a zone before a project exists made no sense.
 
 **Consequences:** supersedes D-017 and the project default of D-018 for display. Delivered in two steps: first the cookie and the reader order (#858 part 1), then the project's zone leaves the forms, Project settings and the API (`projects.create` accepts and ignores `timezone` for one release; `set_timezone` is deprecated), and what has no reader (digests, alerts, the days of scheduled work) uses UTC or its recipient's zone (#858 part 2). API, CLI and MCP timestamps stay UTC (RFC 3339 `Z`). No new setting: the cookie is a viewer preference allowed by D-136.
+
+*Part 2 (#858), as delivered:*
+- The forms (*Connect an app*, *New project*, Project settings) ask no zone and the project list says none; a zone an older form sends is ignored. The stored column stays, read by nothing: no destructive migration.
+- `POST /api/projects` and `PATCH /api/projects/{id}` accept `timezone` and ignore it, answering with a `deprecated` note; `GET /api/projects` and the create answer still carry `"timezone": "UTC"` for older clients. The MCP tool `set_timezone`, `init`'s `timezone`, and `openlens-cli timezone` / `init --timezone` are deprecated and removed in 0.13.0, with the renamed MCP names of #689.
+- What has no reader counts in UTC, the simple option: the API's and the agents' day cuts unless `?tz=` (`--tz`) is given, the hourly checks (goals, regressions, alerts), Ask, replay sampling, uptime's calendar months, maintenance and announcement times given as `YYYY-MM-DD HH:MM` without a zone, and the maintenance message sent to the channels (which names UTC). The digest's numbers were already rolling windows; it goes to a list of people, so it uses no recipient's zone.
+- **Quiet hours are UTC hours.** The Settings › Alerts form says so. A project that set them in its own zone sees them shift by its offset after the upgrade and should set them again (named in the CHANGELOG).
+- The board computed ahead (D-072) is computed in UTC once after startup, then in the zone of the last reader who asked for that project's board while its boards are watched, so it still serves the people reading it.
+- Pages that still used the project's zone now use the reader's: Project settings, the feature map and feature pages, a flag's page and the timeline.
 
 ## D-139 (2026-11-30, agent for #863) Uptime: only 2xx and 3xx are up, and the health path finds itself
 

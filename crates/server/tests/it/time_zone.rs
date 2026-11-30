@@ -44,3 +44,146 @@ async fn an_event_lands_on_the_readers_own_day() {
     assert!(in_utc.contains(&utc) && !in_utc.contains(&far), "{in_utc}");
     assert!(in_far.contains(&far) && !in_far.contains(&utc), "{in_far}");
 }
+
+/// #858 part 2: what has no reader counts days in UTC. A zone stored on
+/// the project before D-137 is not read any more: the API's board puts an
+/// event at 23:30 UTC on its UTC day, though the project was at UTC+14.
+#[tokio::test]
+async fn the_api_counts_days_in_utc_whatever_zone_the_project_had() {
+    let h = harness();
+    assert!(
+        h.state
+            .meta
+            .set_project_timezone("default", "Pacific/Kiritimati")
+            .unwrap()
+    );
+    let at = (chrono::Utc::now() - chrono::Duration::days(3))
+        .date_naive()
+        .and_hms_opt(23, 30, 0)
+        .unwrap()
+        .and_utc();
+    let ts = at.to_rfc3339();
+    let body = serde_json::json!({"key": h.key, "batch": [
+        {"event": "$identify", "distinct_id": "u1", "timestamp": ts,
+         "properties": {"$role": "owner"}},
+        {"event": "$pageview", "distinct_id": "u1", "timestamp": ts,
+         "properties": {"$pathname": "/"}}
+    ]});
+    post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::get("/api/projects/default/board")
+                .header("authorization", "Bearer adm_test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    let days: Vec<String> = v["dau_series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d[0].as_str().map(str::to_owned))
+        .collect();
+    let utc_day = at.date_naive().to_string();
+    let far_day = at
+        .with_timezone(&chrono_tz::Pacific::Kiritimati)
+        .date_naive()
+        .to_string();
+    assert!(far_day > utc_day, "{far_day} is after {utc_day}");
+    assert!(
+        days.contains(&utc_day) && !days.contains(&far_day),
+        "{days:?}"
+    );
+}
+
+/// Projects own no time zone (D-137, #858): a zone sent by an older client
+/// (create, PATCH, `set_timezone`) is accepted, said to be deprecated and
+/// changes nothing visible. It used to be stored and checked (D-017).
+#[tokio::test]
+async fn a_project_time_zone_is_accepted_and_ignored() {
+    let h = harness();
+    let send = |method: &'static str, path: &'static str, body: &'static str| {
+        router(h.state.clone()).oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("authorization", "Bearer adm_test")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+    let json = |r: axum::response::Response| async move {
+        serde_json::from_str::<serde_json::Value>(&body_text(r).await).unwrap()
+    };
+    let projects = || {
+        let state = h.state.clone();
+        async move {
+            json(
+                router(state)
+                    .oneshot(
+                        Request::get("/api/projects")
+                            .header("authorization", "Bearer adm_test")
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap(),
+            )
+            .await
+        }
+    };
+    let before = projects().await;
+    // Created with a zone, even one that is not a zone: no error, and the
+    // project reads like one created without.
+    for (body, id) in [
+        (
+            r#"{"name":"Paris app","timezone":"Europe/Paris"}"#,
+            "paris-app",
+        ),
+        (r#"{"name":"Odd app","timezone":"Mars/Olympus"}"#, "odd-app"),
+    ] {
+        let created = send("POST", "/api/projects", body).await.unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED, "{body}");
+        let v = json(created).await;
+        assert_eq!(v["id"], id);
+        assert_eq!(v["timezone"], before["projects"][0]["timezone"], "{v}");
+        assert!(v["deprecated"].as_str().unwrap().contains("D-137"), "{v}");
+    }
+    let plain = send("POST", "/api/projects", r#"{"name":"Plain app"}"#)
+        .await
+        .unwrap();
+    assert!(json(plain).await.get("deprecated").is_none());
+    // PATCH with a zone: accepted, said deprecated, nothing changes.
+    let ok = send(
+        "PATCH",
+        "/api/projects/default",
+        r#"{"timezone":"America/New_York"}"#,
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert!(json(ok).await["deprecated"].is_string());
+    let after = projects().await;
+    let default = |v: &serde_json::Value| {
+        v["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "default")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(default(&after), default(&before));
+    // Still a known project, and still something to send.
+    let missing = send("PATCH", "/api/projects/nope", r#"{"timezone":"UTC"}"#)
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let nothing = send("PATCH", "/api/projects/default", "{}").await.unwrap();
+    assert_eq!(nothing.status(), StatusCode::BAD_REQUEST);
+}

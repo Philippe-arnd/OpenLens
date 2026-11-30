@@ -32,6 +32,7 @@ pub(crate) struct PageQuery {
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<PageQuery>,
 ) -> Response {
@@ -57,8 +58,9 @@ pub(crate) async fn page(
     let history = state.meta.feature_map_versions(&p.id).unwrap_or_default();
     let (health, roles) = match parsed.map.as_ref() {
         Some(m) => {
+            // Days in the reader's zone (D-137).
             let f = openlens_engine::Filters {
-                tz: p.timezone.clone(),
+                tz: crate::auth::tz_for(&state, &headers),
                 ..openlens_engine::Filters::default()
             };
             // The version shown: its rolled-up days come from the rollups.
@@ -278,7 +280,7 @@ pub(crate) async fn feature_or_download(
     let Some(feature) = m.features.iter().find(|f| f.key == current) else {
         return gone();
     };
-    let f = q.filters.filters(&p.timezone);
+    let f = q.filters.filters(&crate::auth::tz_for(&state, &headers));
     let history = crate::map_history(&state, &p.id, &f.environment).await;
     let tab = q
         .tab
@@ -479,7 +481,7 @@ pub(crate) async fn api_health(
         Ok(x) => x,
         Err(r) => return *r,
     };
-    let f = q.filters(&p.timezone);
+    let f = q.filters("UTC");
     match openlens_engine::map_health_in(&state.query, &p.id, &m, Some(version), &f).await {
         Ok(h) => axum::Json(h).into_response(),
         Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
@@ -508,7 +510,7 @@ pub(crate) async fn api_relations(
         Err(r) => return *r,
     };
     let input = views::RelationsInput {
-        filters: q.filters(&p.timezone),
+        filters: q.filters("UTC"),
         project: p.id,
         feature: only.feature,
     };
@@ -541,7 +543,7 @@ pub(crate) async fn api_overview(
         Err(r) => return *r,
     };
     let input = views::FilteredInput {
-        filters: q.filters(&p.timezone),
+        filters: q.filters("UTC"),
         project: p.id,
     };
     view_answer(views::MapOverview::run(&state, &Caller::default(), input).await)
@@ -568,7 +570,7 @@ pub(crate) async fn api_suggestions(
         Err(r) => return *r,
     };
     let input = views::SuggestionsInput {
-        filters: q.filters(&p.timezone),
+        filters: q.filters("UTC"),
         project: p.id,
         limit: s.limit,
     };
@@ -587,7 +589,7 @@ pub(crate) async fn api_feature(
         Ok(x) => x,
         Err(r) => return *r,
     };
-    let f = q.filters(&p.timezone);
+    let f = q.filters("UTC");
     let history = crate::map_history(&state, &p.id, &f.environment).await;
     match openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &key).await {
         Ok(Some(c)) => {

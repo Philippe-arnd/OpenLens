@@ -3,7 +3,7 @@
 //! release window of D-055.
 //!
 //! - **Range**: from the first day's midnight to the midnight after the
-//!   last day (now, for today), in the project's zone (D-017), so a day
+//!   last day (now, for today), in the reader's zone (D-017), so a day
 //!   with a change of clock lasts 23 or 25 hours. At most
 //!   [`MAX_RANGE_DAYS`] days, none in the future, and none before the
 //!   400 days the events are kept (D-015).
@@ -30,7 +30,7 @@ const MAX_NAME: usize = 200;
 
 impl Window {
     /// The window asked for by a page's or the API's query: `since` (a
-    /// release), or `from` and `to` (`YYYY-MM-DD`, the project's days in
+    /// release), or `from` and `to` (`YYYY-MM-DD`, the reader's days in
     /// `tz`; `to` missing is today). The dates win when both are given.
     /// None: nothing was asked, and the caller keeps its default. The
     /// range itself is checked when the board resolves it.

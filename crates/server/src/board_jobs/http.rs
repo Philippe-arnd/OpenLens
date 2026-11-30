@@ -266,7 +266,7 @@ pub(crate) async fn api_start(
         Err(r) => return *r,
     };
     let owner = api_owner(&state, &headers);
-    let new = match new_job(&state, owner, &p, &q, &p.timezone).await {
+    let new = match new_job(&state, owner, &p, &q, "UTC").await {
         Ok(n) => n,
         Err(e) => return crate::apierr::json(StatusCode::BAD_REQUEST, e),
     };
