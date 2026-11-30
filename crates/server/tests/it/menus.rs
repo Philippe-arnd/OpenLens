@@ -13,7 +13,7 @@ async fn pages_without_a_project_keep_the_account_menu_and_a_projects_entry() {
         assert!(html.contains(r#"id="me-menu""#), "{path}: account menu");
         assert!(
             html.contains(r#"href="/settings""#),
-            "{path}: instance settings"
+            "{path}: administration"
         );
         assert!(
             html.contains(r#"href="/projects" title="Projects""#),
@@ -25,7 +25,7 @@ async fn pages_without_a_project_keep_the_account_menu_and_a_projects_entry() {
     let board = body_text(get(&h, "/p/journal/settings", Some(&cookie), false).await).await;
     assert!(board.contains(r#"href="/projects" title="Projects""#));
     assert!(!board.contains(r#"href="/projects" title="Projects" aria-current"#));
-    // A viewer gets the menu without the instance settings.
+    // A viewer gets the menu without Administration.
     let viewer = invite(
         &h,
         serde_json::json!({"email": format!("ana{}example.com", '\u{40}'), "role": "viewer", "projects": ["default", "journal"]}),

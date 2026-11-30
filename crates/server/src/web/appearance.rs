@@ -128,7 +128,7 @@ pub(crate) async fn display_layer(
     r
 }
 
-/// `GET /settings`: the instance settings start at *Team*.
+/// `GET /settings`: Administration starts at *Team*.
 pub(crate) async fn instance_home(_: crate::access::Admin) -> Response {
     Redirect::to("/users").into_response()
 }

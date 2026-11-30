@@ -166,7 +166,7 @@ pub struct InstanceStatusSettings<'a> {
     pub error: Option<&'a str>,
 }
 
-/// Instance settings → Status page.
+/// Administration → Status page.
 #[must_use]
 pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
     layout(
@@ -174,7 +174,7 @@ pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
         None,
         html! {
             div.heading { div {
-                h1 { "Instance settings" }
+                h1 { "Administration" }
                 p.muted { "One public status page for the whole instance, with the projects you choose." }
             } }
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
