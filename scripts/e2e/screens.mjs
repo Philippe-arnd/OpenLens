@@ -281,7 +281,8 @@ for (const [p, title] of noJsPages) {
 await nj.goto(`${server}/me/appearance`);
 const before = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
 const next = before === "dark" ? "light" : "dark";
-await nj.check(`form[action='/me/appearance'] input[name=theme][value=${next}]`);
+// Click the option's label, as a person does: its swatch covers the radio.
+await nj.click(`form[action='/me/appearance'] label:has(input[name=theme][value=${next}])`);
 await Promise.all([nj.waitForNavigation(), nj.click("form[action='/me/appearance'] button[type=submit]")]);
 const after = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
 if (after !== next || after === before) problems.push(`JS off: the Appearance form did not save (theme ${before} -> ${after}, wanted ${next})`);
