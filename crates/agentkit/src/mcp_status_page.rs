@@ -53,7 +53,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }}),
         },
         ToolSpec {
-            name: "status_page_set",
+            name: "set_status_page",
             effect: Effect::Destructive,
             description: "Change the public status page (only the fields given change): enabled (needs a slug), slug (3 to 40 of a-z, 0-9 and -, unique across projects), components ([{environment, name, response_time}]; production is always first, other environments must be monitored). Off by default.",
             input_schema: json!({"type":"object","properties":{
@@ -76,7 +76,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }}),
         },
         ToolSpec {
-            name: "instance_status_page_set",
+            name: "set_instance_status_page",
             effect: Effect::Destructive,
             description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; the list replaces the current one). Off by default.",
             input_schema: json!({"type":"object","properties":{
@@ -98,7 +98,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             Some(slug) => crate::slug_path(&slug).and_then(|p| send(c, "GET", &p, None)),
             None => send(c, "GET", &base(args), None),
         },
-        "status_page_set" => {
+        "set_status_page" => {
             let body: Map<String, Value> = ["enabled", "slug", "components"]
                 .iter()
                 .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))
@@ -112,7 +112,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 send(c, "GET", "/api/status-page", None)
             }
         }
-        "instance_status_page_set" => {
+        "set_instance_status_page" => {
             let body: Map<String, Value> = ["enabled", "title", "projects"]
                 .iter()
                 .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))

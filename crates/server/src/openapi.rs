@@ -108,6 +108,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/insights",
+        "read",
+        "The board's insights, paths to value, readiness and role gaps, with the board's parameters.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/kpi-report",
+        "read",
+        "The board's KPIs trimmed for an agent (users, sessions, vitals, the top features, roles and releases, plans when the map declares them), with the board's parameters; `by` adds the breakdown by one dimension.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/people/{distinct_id}",
         "read",
         "One person's profile and recent events.",
@@ -140,7 +152,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/relations",
         "read",
-        "Relations inferred between features from 30 days of sessions: lift, which comes first, leads to value.",
+        "Relations inferred between features from 30 days of sessions: lift, which comes first, leads to value. `feature` keeps the relations of one feature.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/feature-map/overview",
+        "read",
+        "Map health's score, coverage, features, areas and adoption ladder, without the findings.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/feature-map/suggestions",
+        "read",
+        "The map changes map health suggests (its findings with a fix), each with its evidence and patch; `limit` from 1 to 50 (default 10).",
     ),
     (
         "GET",

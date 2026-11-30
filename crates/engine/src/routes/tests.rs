@@ -52,6 +52,25 @@ fn a_route_that_starts_failing_or_slows_down_is_worse_and_too_little_traffic_is_
 }
 
 #[test]
+fn unnamed_routes_are_never_judged_by_the_verdict() {
+    let named = |route: &str, errors: i64| RouteStat {
+        route: route.into(),
+        ..stat(400, errors, 390, 4)
+    };
+    let judged = checks(&[named("/api/login", 400)], &[named("/api/login", 0)]);
+    assert!(
+        !judged.is_empty(),
+        "a named route with the same traffic is judged"
+    );
+    for r in ["(unmatched)", "(static)", "(regex)"] {
+        assert!(
+            checks(&[named(r, 400)], &[named(r, 0)]).is_empty(),
+            "{r} is shown, never judged"
+        );
+    }
+}
+
+#[test]
 fn a_failing_hour_alerts_only_well_above_the_usual_share() {
     let week = stat(10_000, 100, 9_000, 4);
     assert!(failing(&stat(100, 80, 90, 4), Some(&week)).is_some());

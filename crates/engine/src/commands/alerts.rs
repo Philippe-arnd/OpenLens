@@ -23,6 +23,7 @@ use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::environments::{NOTIFY, incident_rule, split_incident_rule};
 use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
+pub mod health;
 mod quiet;
 pub use quiet::{flush_queue, notify};
 
@@ -53,7 +54,9 @@ pub struct Settings {
     /// non-urgent alerts raised then wait until they end. *Down* and an
     /// expired certificate are never held.
     pub quiet: Option<(u8, u8)>,
-    /// Path the probe asks for (default `/`).
+    /// Path the probe asks for. `/` (the default) leaves it to detection
+    /// among the fixed health routes, `/` when none qualifies (#863,
+    /// [`health`]); any other path is the override.
     pub health_path: String,
     /// Email the alerts (when SMTP is set). Webhooks and ntfy topics are
     /// alert channels, N per project and per instance (#800,
@@ -274,7 +277,7 @@ impl Command for GetUptime {
             .ok()
             .flatten()
             .filter(|_| settings.down)
-            .map(|o| format!("{o}{}", settings.health_path));
+            .map(|o| format!("{o}{}", health::probe_path(meta, &p.id, &settings)));
         let all = meta.checks(&p.id, now - 7 * 86400).unwrap_or_default();
         // Planned maintenance is not counted (#563, D-076).
         let windows = meta

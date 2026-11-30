@@ -54,7 +54,7 @@ pub(crate) fn map_text(root: Option<&Path>, args: &Value) -> Result<String, Stri
     std::fs::read_to_string(&file).map_err(|e| e.to_string())
 }
 
-/// `feature_map_lint`: the map, and the code under `src` when there is a
+/// `lint_feature_map`: the map, and the code under `src` when there is a
 /// read root.
 pub(crate) fn lint(root: Option<&Path>, args: &Value) -> Result<Value, String> {
     let text = map_text(root, args)?;
