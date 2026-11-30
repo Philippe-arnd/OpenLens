@@ -31,6 +31,17 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **The health path finds itself** (#863, D-139): while it is `/` (the default), OpenLens tries the usual health routes (`/health`, `/api/health`, `/healthz`, `/readyz`...) when the app address is set and once a day, and probes the first that answers 2xx with something other than an HTML page. If none does, it keeps `/`. *Settings › Alerts* shows the route found; a path set there is the override.
 - Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
 
+- **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
+
+### Fixed
+
+- On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
+
+### Security
+
+- The Docker image pins its base images by digest, and the build fails when the GeoIP database does not match the checksum its publisher lists (#669).
+- The npm packages `@openlens-obs/web` and `@openlens-obs/node` are published by the CI alone, with trusted publishing and provenance; no npm token is stored. CI checkouts no longer keep their credentials, and the auto-merge workflow only merges Renovate's pull requests (#670).
+
 ### Deprecated
 
 - **A project's time zone** (#858, D-137): `timezone` in `POST /api/projects` and `PATCH /api/projects/{id}`, the MCP tool `set_timezone` and `init`'s `timezone`, and `openlens-cli timezone` / `init --timezone` are accepted and do nothing (the answer says so in `deprecated`). `"timezone"` in project answers is always `UTC`. All are removed in 0.13.0.
