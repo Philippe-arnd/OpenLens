@@ -22,8 +22,9 @@ pub enum By {
 /// One step of a project's setup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectStep {
-    /// Stable key: `events`, `app_url`, `roles`, `map`, `release`,
-    /// `alerts` (required), `source_maps`, `s3`, `smtp`, `ai` (optional).
+    /// Stable key: `app_url`, `map`, `events`, `roles`, `release`
+    /// (required, in this order, #857), `alerts`, `source_maps`, `s3`,
+    /// `smtp`, `ai` (optional).
     pub key: &'static str,
     /// What it is, for a person.
     pub label: &'static str,
@@ -197,15 +198,13 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             None
         },
     };
+    // #857: the required steps in the order things happen: the person
+    // gives the app address (*Connect an app*), then the agent's steps in
+    // the order it does them. It pushes the map before the first page
+    // load is confirmed; the roles come from `identify` in the events, so
+    // they are only seen after the first event. An alert channel is
+    // optional, first of the optional ones.
     let steps = vec![
-        step(
-            "events",
-            "First event received",
-            By::Agent,
-            true,
-            f.events,
-            None,
-        ),
         step(
             "app_url",
             "App address (your production site)",
@@ -215,20 +214,28 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             f.app_url.clone(),
         ),
         step(
-            "roles",
-            "Users identified, with their role",
-            By::Agent,
-            true,
-            f.roles,
-            None,
-        ),
-        step(
             "map",
             "Feature map pushed",
             By::Agent,
             true,
             f.map_version.is_some(),
             f.map_version.map(|v| format!("Version {v}")),
+        ),
+        step(
+            "events",
+            "First event received",
+            By::Agent,
+            true,
+            f.events,
+            None,
+        ),
+        step(
+            "roles",
+            "Users identified, with their role",
+            By::Agent,
+            true,
+            f.roles,
+            None,
         ),
         step(
             "release",
@@ -242,7 +249,7 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             "alerts",
             "An alert channel (email, webhook or ntfy)",
             By::Human,
-            true,
+            false,
             f.alerts,
             alerts_detail(f),
         ),
@@ -349,5 +356,31 @@ mod tests {
                 .all(|st| st.by == By::Human)
         );
         assert!(s.done < s.total);
+    }
+
+    /// #857: the required steps come in the order things happen (the
+    /// person's app address, then the agent's steps as it does them), and
+    /// an alert channel is optional: the setup is complete without one.
+    #[test]
+    fn required_steps_follow_the_wiring_order_and_alerts_are_optional() {
+        let s = checklist("a", "Shop", &Facts::default());
+        let at = |key: &str| s.steps.iter().position(|st| st.key == key);
+        let req: Vec<&ProjectStep> = s.steps.iter().filter(|st| st.required).collect();
+        assert_eq!(req.first().map(|st| st.key), Some("app_url"));
+        assert_eq!(req.last().map(|st| st.key), Some("release"));
+        assert!(at("map") < at("events") && at("events") < at("roles"));
+        // The required ones come first, the alert channel leads the rest.
+        let first_optional = s.steps.iter().position(|st| !st.required);
+        assert!(first_optional == Some(req.len()) && first_optional == at("alerts"));
+        let wired = Facts {
+            events: true,
+            app_url: Some("https://shop.example.com".into()),
+            roles: true,
+            map_version: Some(1),
+            release: true,
+            ..Facts::default()
+        };
+        let s = checklist("a", "Shop", &wired);
+        assert!(s.complete() && s.steps.iter().any(|st| st.key == "alerts" && !st.done));
     }
 }

@@ -20,14 +20,12 @@ pub struct ProjectSummary {
 
 /// All projects, busiest first.
 /// `setup`: *Get started* while it is not done, for admins (#777).
-/// `new_zone`: the time zone preselected for a new project, the admin's
-/// own zone from My profile, else `UTC` (#799: a page without script
-/// cannot read the browser's).
+/// *New project* opens *Connect an app* (#857): the same form, result
+/// and next page as onboarding.
 pub fn projects(
     list: &[ProjectSummary],
     admin: bool,
     setup: Option<&openlens_engine::commands::setup::Status>,
-    new_zone: &str,
 ) -> Markup {
     layout(
         "Projects",
@@ -39,14 +37,9 @@ pub fn projects(
             }
             @if let Some(s) = setup { (crate::get_started_line(s)) }
             @if admin {
-                details.card.wide.new-project {
-                    summary { (icon("plus")) "New project" }
-                    form.invite method="post" action="/projects" {
-                        label { "Name " input type="text" name="name" required maxlength="80" placeholder="My app"; }
-                        label { "Time zone " (zone_select("timezone", new_zone, None)) }
-                        button type="submit" { "Create" }
-                    }
-                    p.muted.small { "Agents do the same with " code { "openlens-cli init --name <app>" } ". The time zone starts at yours (My profile), else UTC." }
+                div.actions.new-project {
+                    a.btn.primary href="/setup/app" { (icon("plus")) "New project" }
+                    span.muted.small { "Name the app and its addresses, then give the prompt to your coding agent. Agents do the same with " code { "openlens-cli init --name <app>" } "." }
                 }
             }
             ul.project-list {

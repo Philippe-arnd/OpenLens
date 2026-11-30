@@ -222,8 +222,18 @@ struct Wiring {
     f: checklist::Facts,
 }
 
-/// The wiring steps of a project, in order, with what each one asks.
+/// The wiring steps of a project, in the order the agent does them and
+/// the checklist lists them (#857): it pushes the map before the first
+/// page load is confirmed, and the roles come with the events.
 const PROJECT_STEPS: [(&str, How, &str); 4] = [
+    (
+        "map",
+        How {
+            tool: "feature_map_push",
+            section: "4. Feature map",
+        },
+        "Write openlens.features.yaml (features, entry points, success events, roles), lint it and push it.",
+    ),
     (
         "events",
         How {
@@ -239,14 +249,6 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
             section: "3. Identify",
         },
         "Call openlens.identify(user.id, { role }) with the app's real role field.",
-    ),
-    (
-        "map",
-        How {
-            tool: "feature_map_push",
-            section: "4. Feature map",
-        },
-        "Write openlens.features.yaml (features, entry points, success events, roles), lint it and push it.",
     ),
     (
         "release",

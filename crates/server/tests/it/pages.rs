@@ -711,6 +711,9 @@ async fn several_projects_open_on_the_project_switcher() {
     .unwrap();
     assert!(html.contains("/p/journal") && html.contains("/p/default"));
     assert!(!html.contains(" style="));
+    // #857: *New project* is onboarding's *Connect an app*, not a form of
+    // its own.
+    assert!(html.contains("href=\"/setup/app\"") && !html.contains("action=\"/projects\""));
     assert_eq!(
         get(&h, "/projects", None, false).await.status(),
         StatusCode::SEE_OTHER

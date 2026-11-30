@@ -239,7 +239,7 @@ pub(crate) fn progress_bar(done: usize, total: usize, label: &str) -> Markup {
 /// it stands when known, and either "Done" or its action.
 pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
     html! {
-        div class={ "step " (if st.done { "done" } else { "todo" }) (if next && !st.done { " next" } else { "" }) } {
+        div class={ "step " (if st.done { "done" } else { "todo" }) (if next && !st.done { " next" } else { "" }) (if !st.done && st.by == Some(openlens_engine::commands::setup::By::Human) { " you" } else { "" }) } {
             span.state {
                 @if st.done { (icon("task")) span.sr-only { "Done:" } } @else { (n) }
             }
