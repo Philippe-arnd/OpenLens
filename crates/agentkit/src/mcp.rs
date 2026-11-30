@@ -446,38 +446,23 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
+            // Map health and its views (`featuremap.overview`,
+            // `featuremap.suggestions`, #690): the engine trims them.
             "map_health" | "map_overview" | "suggest_map_changes" => {
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/feature-map/health", project(args)),
-                    None,
-                )?;
-                let v = ok_or(st, v)?;
-                Ok(match name {
-                    "map_overview" => json!({
-                        "score": v["score"],
-                        "coverage": v["coverage"],
-                        "features": v["features"],
-                        "areas": v["areas"],
-                        "ladder": v["ladder"],
-                    }),
+                let p = project(args);
+                let path = match name {
+                    "map_overview" => format!("/api/projects/{p}/feature-map/overview"),
                     "suggest_map_changes" => {
-                        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10);
-                        let limit = usize::try_from(limit.clamp(1, 50)).unwrap_or(10);
-                        let picks: Vec<Value> = v["findings"]
-                            .as_array()
-                            .map(|a| {
-                                a.iter()
-                                    .filter(|f| !f["fix"].is_null())
-                                    .take(limit)
-                                    .map(|f| json!({ "change": f["message"], "evidence": f["evidence"], "patch": f["fix"], "feature": f["feature"], "impact": f["impact"] }))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        json!({ "score": v["score"], "suggestions": picks, "apply": "edit openlens.features.yaml, then feature_map_push" })
+                        let mut path = format!("/api/projects/{p}/feature-map/suggestions");
+                        if let Some(l) = args.get("limit").and_then(Value::as_u64) {
+                            path.push_str(&format!("?limit={l}"));
+                        }
+                        path
                     }
-                    _ => v,
-                })
+                    _ => format!("/api/projects/{p}/feature-map/health"),
+                };
+                let (st, v) = c.call("GET", &path, None)?;
+                ok_or(st, v)
             }
             "feature_context" => {
                 let key = s(args, "key").ok_or("key is required")?;
@@ -499,16 +484,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 {
                     return Err(format!("`{k}` is not a feature key"));
                 }
+                // `featuremap.relations` keeps one feature's (#690).
+                let q = feature
+                    .map(|k| format!("?feature={}", enc(&k)))
+                    .unwrap_or_default();
                 let (st, v) = c.call(
                     "GET",
-                    &format!("/api/projects/{}/feature-map/relations", project(args)),
+                    &format!("/api/projects/{}/feature-map/relations{q}", project(args)),
                     None,
                 )?;
-                let mut v = ok_or(st, v)?;
-                if let (Some(k), Some(list)) = (feature, v["relations"].as_array_mut()) {
-                    list.retain(|r| r["first"] == k.as_str() || r["then"] == k.as_str());
-                }
-                Ok(v)
+                ok_or(st, v)
             }
             "goals" => {
                 let (st, v) = c.call(
@@ -684,62 +669,21 @@ impl<A: Api> Tools for OpenLensTools<A> {
                         q.push(format!("{k}={}", enc(&v)));
                     }
                 }
-                let path = format!("/api/projects/{}/board?{}", project(args), q.join("&"));
+                // `board.insights` and `board.kpi_report` (#690): the
+                // engine trims the board.
+                if name == "kpi_report"
+                    && let Some(by) = s(args, "by")
+                {
+                    q.push(format!("by={}", enc(&by)));
+                }
+                let (p, q) = (project(args), q.join("&"));
+                let path = match name {
+                    "insights" => format!("/api/projects/{p}/insights?{q}"),
+                    "kpi_report" => format!("/api/projects/{p}/kpi-report?{q}"),
+                    _ => format!("/api/projects/{p}/board?{q}"),
+                };
                 let (st, v) = c.call("GET", &path, None)?;
-                let v = ok_or(st, v)?;
-                Ok(match name {
-                    "insights" => json!({
-                        "insights": v["insights"],
-                        "paths_to_value": v["journeys"],
-                        "readiness": v["readiness"],
-                        "role_gaps": v["role_gaps"],
-                        "feature_map_version": v["map_version"],
-                    }),
-                    "kpi_report" => {
-                        let top = |k: &str, n: usize| {
-                            json!(
-                                v[k].as_array().map(|a| a
-                                    .iter()
-                                    .take(n)
-                                    .cloned()
-                                    .collect::<Vec<_>>())
-                            )
-                        };
-                        let breakdown = match s(args, "by") {
-                            Some(by) => {
-                                let mut bq = q.clone();
-                                bq.push(format!("by={}", enc(&by)));
-                                let path = format!(
-                                    "/api/projects/{}/breakdown?{}",
-                                    project(args),
-                                    bq.join("&")
-                                );
-                                let (st, b) = c.call("GET", &path, None)?;
-                                ok_or(st, b)?
-                            }
-                            None => Value::Null,
-                        };
-                        let mut report = json!({
-                            "role_rule": "role at event time",
-                            "breakdown": breakdown,
-                            "filters": v["filters"],
-                            "users": v["users"],
-                            "sessions": v["sessions"],
-                            "vitals": v["vitals"],
-                            "features": top("features", 8),
-                            "roles": top("roles", 8),
-                            "releases": top("releases", 2),
-                            "total_events": v["total_events"],
-                        });
-                        // Plans (#712, D-113): only when the map declares them.
-                        if !v["plans"].is_null() {
-                            report["plans"] = v["plans"].clone();
-                            report["plan_rule"] = json!("plan at event time");
-                        }
-                        report
-                    }
-                    _ => v,
-                })
+                ok_or(st, v)
             }
             "board_job" => {
                 let base = format!("/api/projects/{}/board/jobs", project(args));
