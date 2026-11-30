@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **The agent tools' views in the API and the CLI** (#690): what `map_overview`, `suggest_map_changes`, `feature_relations`, `insights` and `kpi_report` answer is now computed by engine commands, served at `GET /api/projects/{id}/feature-map/overview`, `…/feature-map/suggestions?limit=`, `…/feature-map/relations?feature=`, `…/insights` and `…/kpi-report?by=`, and printed by `openlens-cli features overview|suggestions|relations`, `openlens-cli insights` and `openlens-cli kpi-report`. The MCP tools answer exactly as before.
+
 ### Changed
 
 - **Event-loop delay without the sampling interval** (#862): the Node SDK sent the event-loop delay with its 20 ms sampling interval included, so an idle app showed p50 ≈ 20 ms. It now sends the delay above that interval (never negative). *Releases › Runtime* shows a one-off drop of about 20 ms on the first release with the new SDK; loop delay is shown, never judged, so no verdict changes.
