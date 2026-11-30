@@ -649,6 +649,9 @@ pub(crate) async fn nav_layer(
         "/settings/tokens",
         "/settings/ai",
         "/settings/storage",
+        "/settings/alerts",
+        "/settings/status-page",
+        "/audit",
         "/users",
         "/me",
     ]
