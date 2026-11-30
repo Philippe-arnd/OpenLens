@@ -52,13 +52,11 @@ fn view(u: &openlens_meta::User, status: StatusCode, errors: &openlens_ui::FormE
     r
 }
 
-/// Where the person goes once their sign-in exists: their *Get started*
-/// (admins and App maintainers), the board for the others.
-fn next_page(role: &str) -> &'static str {
-    match role {
-        "admin" | "maintainer" => "/setup",
-        _ => "/",
-    }
+/// The member `id` has their sign-in (a password or an OIDC identity);
+/// also true when it cannot be read, so *Get started* never sends a
+/// member with one back to this page.
+pub(crate) async fn has_sign_in(state: &AppState, id: &str) -> bool {
+    needs_account(state, id).await.is_none()
 }
 
 /// `GET /welcome/account`.
@@ -139,7 +137,8 @@ pub(super) async fn create(
     match set {
         Ok(()) => {
             crate::privacy::audit_as(&state, &u.id, None, "user.account_created", "password");
-            crate::users::signed_in_as(&state, &headers, &u.id, next_page(&u.role))
+            // Their *Get started*, whatever their role (#860 B, C).
+            crate::users::signed_in_as(&state, &headers, &u.id, "/setup")
         }
         Err(m) if m.is_empty() => Redirect::to("/").into_response(),
         Err(m) => failed("password", &m),

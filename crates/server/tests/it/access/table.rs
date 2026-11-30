@@ -235,7 +235,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/login/email", Public),
     ("POST", "/login/password", Public),
     ("GET", "/projects", Signed),
-    ("POST", "/projects", Admin),
+    ("POST", "/projects", Signed),
     ("GET", "/welcome", Signed),
     ("POST", "/welcome", Admin),
     ("GET", "/welcome/account", Signed),
