@@ -24,31 +24,31 @@ pub enum Profile {
 
 /// The product profile's tools. The release verdict and its inputs
 /// (`release_report`, `releases`, `routes`, `runtime`, `delivery`,
-/// `record_release`, `deploy_hook`) are the method's Control step.
+/// `record_release`, `rotate_deploy_hook`) are the method's Control step.
 pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "accounts",
     "acquisition",
-    "approval_list",
-    "approval_request",
+    "list_approvals",
+    "request_approval",
     "audience",
     "board",
-    "board_job",
+    "run_board_job",
     "churn",
     "create_ticket",
     "delete_goal",
     "delete_objective",
     "delivery",
-    "deploy_hook",
+    "rotate_deploy_hook",
     "digest",
-    "environments",
+    "manage_environments",
     "errors",
     "feature_context",
-    "feature_map_lint",
-    "feature_map_push",
+    "lint_feature_map",
+    "push_feature_map",
     "feature_relations",
     "feedback",
-    "flag_set",
-    "flag_update",
+    "set_flag",
+    "update_flag",
     "flags",
     "flows",
     "forms",
@@ -59,7 +59,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "kpi_report",
     "lifecycle",
     "live",
-    "login_link",
+    "create_login_link",
     "map_health",
     "map_overview",
     "next_actions",
@@ -79,52 +79,110 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "stale_flags",
     "suggest_map_changes",
     "suggested_features",
-    "survey_set",
+    "set_survey",
     "surveys",
-    "ticket_target",
+    "set_ticket_target",
     "tickets",
     "user_timeline",
     "verify",
     "vitals",
-    "winback_flag",
+    "create_winback_flag",
 ];
 
 /// Tools every profile serves: the entry point (#779) and the agent's
 /// status line on Setup progress (#805).
-pub(crate) const EVERY_PROFILE: &[&str] = &["onboarding", "onboarding_note"];
+pub(crate) const EVERY_PROFILE: &[&str] = &["onboarding", "post_onboarding_note"];
 
 /// The operations profile's tools. Their scope is frozen (fixes only)
 /// until the product batches land (D-115).
 pub(crate) const OPS_TOOLS: &[&str] = &[
-    "alert_set",
+    "set_alerts",
     "alerts",
     "announce",
-    "announcement_close",
-    "announcement_delete",
-    "announcement_edit",
-    "announcement_send",
-    "announcement_update",
+    "close_announcement",
+    "delete_announcement",
+    "edit_announcement",
+    "set_announcement_sending",
+    "post_announcement_note",
     "announcements",
     "availability",
-    "availability_target",
+    "set_availability_target",
     "capacity",
     "check_in",
     "incidents",
     "instance_status_page",
-    "instance_status_page_set",
-    "job_set",
+    "set_instance_status_page",
+    "set_jobs",
     "jobs",
     "maintenance",
-    "maintenance_set",
+    "set_maintenance",
     "status",
     "status_page",
-    "status_page_set",
-    "token_create",
-    "token_owner",
-    "token_revoke",
+    "set_status_page",
+    "create_token",
+    "set_token_owner",
+    "revoke_token",
     "tokens",
     "uptime_days",
 ];
+
+/// Tool names before #689, with the tool's name now. Every tool that
+/// changes something is named verb first (`set_flag`, not `flag_set`);
+/// a tool that only reads is named by what it returns (`flags`). A former
+/// name still runs its tool, and `tools/list` shows only the new name,
+/// its description saying the old one is deprecated. Removed in
+/// [`RENAMED_UNTIL`].
+pub(crate) const RENAMED: &[(&str, &str)] = &[
+    ("alert_set", "set_alerts"),
+    ("announcement_close", "close_announcement"),
+    ("announcement_delete", "delete_announcement"),
+    ("announcement_edit", "edit_announcement"),
+    ("announcement_send", "set_announcement_sending"),
+    ("announcement_update", "post_announcement_note"),
+    ("approval_list", "list_approvals"),
+    ("approval_request", "request_approval"),
+    ("availability_target", "set_availability_target"),
+    ("board_job", "run_board_job"),
+    ("deploy_hook", "rotate_deploy_hook"),
+    ("environments", "manage_environments"),
+    ("feature_map_lint", "lint_feature_map"),
+    ("feature_map_push", "push_feature_map"),
+    ("flag_set", "set_flag"),
+    ("flag_update", "update_flag"),
+    ("instance_status_page_set", "set_instance_status_page"),
+    ("job_set", "set_jobs"),
+    ("login_link", "create_login_link"),
+    ("maintenance_set", "set_maintenance"),
+    ("onboarding_note", "post_onboarding_note"),
+    ("status_page_set", "set_status_page"),
+    ("survey_set", "set_survey"),
+    ("ticket_target", "set_ticket_target"),
+    ("token_create", "create_token"),
+    ("token_owner", "set_token_owner"),
+    ("token_revoke", "revoke_token"),
+    ("winback_flag", "create_winback_flag"),
+];
+
+/// The version that drops the names of [`RENAMED`], one minor version
+/// after they were renamed.
+pub(crate) const RENAMED_UNTIL: &str = "0.13.0";
+
+/// The tool a former name became, when `name` is one.
+pub(crate) fn current(name: &str) -> Option<&'static str> {
+    RENAMED
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map(|(_, new)| *new)
+}
+
+/// What `tools/list` adds to `tool`'s description when it has a former
+/// name.
+pub(crate) fn former_name(tool: &str) -> Option<String> {
+    let (old, _) = RENAMED.iter().find(|(_, new)| *new == tool)?;
+    Some(format!(
+        "Formerly `{old}`: that name still works until {RENAMED_UNTIL} but is deprecated."
+    ))
+}
 
 impl Profile {
     /// The name given to `--profile`.

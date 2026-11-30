@@ -513,7 +513,7 @@ async fn flag_rules_target_plan_and_custom_properties() {
 }
 
 /// #665: changing an existing flag through `PATCH` (what the MCP
-/// `flag_set` tool sends) keeps what it was not given, including the
+/// `set_flag` tool sends) keeps what it was not given, including the
 /// fields it cannot send: an experiment's users and holdout.
 #[tokio::test]
 async fn patching_a_flag_keeps_its_users_and_holdout() {

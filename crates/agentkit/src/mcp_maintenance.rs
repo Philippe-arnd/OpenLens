@@ -44,7 +44,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":{"project":{"type":"string","description":"Project id (default: default)"}}}),
         },
         ToolSpec {
-            name: "maintenance_set",
+            name: "set_maintenance",
             effect: Effect::Destructive,
             description: "Change planned maintenance. action=schedule: text (required), start (now by default, RFC 3339, or YYYY-MM-DD HH:MM in the project's zone), end or minutes (at most 4320), components (production by default, or environment names), announce (once on the alert channels). Open one right before a deploy and end it after. action=extend: id and minutes (added to its end) or end. action=end: id, ends a running window now; incidents still failing are announced from then. action=cancel: id, removes a window that has not started.",
             input_schema: json!({"type":"object","properties":{
@@ -62,7 +62,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-fn maintenance_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
+fn set_maintenance(c: &dyn Api, args: &Value) -> Result<Value, String> {
     let action = args.get("action").and_then(Value::as_str).unwrap_or("");
     let id = || {
         args.get("id")
@@ -100,7 +100,7 @@ fn maintenance_set(c: &dyn Api, args: &Value) -> Result<Value, String> {
 pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value, String>> {
     Some(match name {
         "maintenance" => call_api(c, "GET", &path(args, ""), None),
-        "maintenance_set" => maintenance_set(c, args),
+        "set_maintenance" => set_maintenance(c, args),
         _ => return None,
     })
 }
