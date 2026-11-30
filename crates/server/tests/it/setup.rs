@@ -399,7 +399,7 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
             next["project"].as_str(),
             next["tool"].as_str()
         ),
-        (Some("map"), Some("default"), Some("feature_map_push")),
+        (Some("map"), Some("default"), Some("push_feature_map")),
         "{v}"
     );
     meta.save_feature_map(

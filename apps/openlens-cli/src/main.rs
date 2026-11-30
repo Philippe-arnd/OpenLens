@@ -21,6 +21,7 @@ mod maintenance;
 mod release;
 mod status_page;
 mod verify;
+mod views;
 mod voice;
 use commands::*;
 pub(crate) use verify::*;
@@ -347,6 +348,50 @@ fn run(cli: Cli) -> Result<bool, String> {
             )?;
             out(&v);
             Ok(status == 200)
+        }
+        Command::Features {
+            action: FeaturesCmd::Overview { project },
+        } => views::get(&client()?, project, "feature-map/overview", &[]),
+        Command::Features {
+            action: FeaturesCmd::Suggestions { project, limit },
+        } => {
+            let limit = limit.map(|l| l.to_string());
+            let q = [("limit", limit.as_deref())];
+            views::get(&client()?, project, "feature-map/suggestions", &q)
+        }
+        Command::Features {
+            action: FeaturesCmd::Relations { project, feature },
+        } => {
+            let q = [("feature", feature.as_deref())];
+            views::get(&client()?, project, "feature-map/relations", &q)
+        }
+        Command::Insights {
+            project,
+            env,
+            role,
+            release,
+        } => {
+            let q = [
+                ("env", env.as_deref()),
+                ("role", role.as_deref()),
+                ("release", release.as_deref()),
+            ];
+            views::get(&client()?, project, "insights", &q)
+        }
+        Command::KpiReport {
+            project,
+            env,
+            role,
+            release,
+            by,
+        } => {
+            let q = [
+                ("env", env.as_deref()),
+                ("role", role.as_deref()),
+                ("release", release.as_deref()),
+                ("by", by.as_deref()),
+            ];
+            views::get(&client()?, project, "kpi-report", &q)
         }
         Command::Verify { project } => verify(&client()?, project),
         Command::Sourcemaps {

@@ -10,10 +10,10 @@ use openlens_engine::Filters;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::board_query::BoardQuery;
 use crate::{AppState, auth};
 
 mod actions;
+mod board;
 mod tokens;
 mod transfer;
 mod uptime;
@@ -36,7 +36,6 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/projects/{project}/environments/allow",
             post(crate::allowlist::api_allow),
         )
-        .route("/api/projects/{project}/board", get(board))
         .route(
             "/api/projects/{project}/board/estimate",
             get(crate::board_query::api_estimate),
@@ -61,6 +60,14 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/projects/{project}/feature-map/relations",
             get(crate::features::api_relations),
+        )
+        .route(
+            "/api/projects/{project}/feature-map/overview",
+            get(crate::features::api_overview),
+        )
+        .route(
+            "/api/projects/{project}/feature-map/suggestions",
+            get(crate::features::api_suggestions),
         )
         .route(
             "/api/projects/{project}/feature-map/versions",
@@ -132,6 +139,7 @@ pub(crate) fn routes() -> Router<AppState> {
             axum::routing::delete(delete_user).patch(update_user),
         )
         .merge(actions::routes())
+        .merge(board::routes())
         .merge(uptime::routes())
 }
 
@@ -407,7 +415,7 @@ async fn sql(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    // Free-form SQL is a cold query: one at a time (#326).
+    // Free-form SQL is a cold query: one at a time, the next waits (#326, #677).
     match state.query.cold().sql(&p.id, &body.sql).await {
         Ok(res) => Json(res).into_response(),
         Err(e @ openlens_query::QueryError::Busy) => {
@@ -453,37 +461,6 @@ impl FilterQuery {
                 .unwrap_or_else(|| tz.to_owned()),
             window: openlens_engine::Window::Fixed,
         }
-    }
-}
-
-async fn board(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(project): Path<String>,
-    axum::extract::Query(q): axum::extract::Query<BoardQuery>,
-) -> Response {
-    if let Some(r) = guard(&state, &headers) {
-        return r;
-    }
-    let p = match known_project(&state, &project).await {
-        Ok(p) => p,
-        Err(r) => return *r,
-    };
-    let f = match q.filters(&p.timezone) {
-        Ok(f) => f,
-        Err(e) => return err(StatusCode::BAD_REQUEST, &e.to_string()),
-    };
-    let map = crate::load_map(&state, &p.id).await;
-    let map = map.as_ref().map(|(m, v)| (m, *v));
-    // A long date range or past release runs once confirmed (D-061).
-    match crate::board_query::unconfirmed(&state, &p.id, &q, &f, map).await {
-        Ok(None) => {}
-        Ok(Some(e)) => return crate::board_query::conflict(&e),
-        Err(e) => return err(StatusCode::BAD_REQUEST, &e),
-    }
-    match crate::boards::board(&state, &p.id, &f, map).await {
-        Ok(b) => Json(b).into_response(),
-        Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
 
@@ -879,13 +856,7 @@ async fn breakdown(
         by: q.by.clone(),
     };
     match explore::Breakdown::run(&state, &Caller::default(), input).await {
-        Ok(rows) => Json(json!({
-            "by": q.by,
-            "window_days": 30,
-            "role_rule": "role at event time: each event keeps the role the user had when it was sent",
-            "rows": rows,
-        }))
-        .into_response(),
+        Ok(rows) => Json(explore::breakdown_report(&q.by, &rows)).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }

@@ -4,10 +4,23 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Added
+
+- **The agent tools' views in the API and the CLI** (#690): what `map_overview`, `suggest_map_changes`, `feature_relations`, `insights` and `kpi_report` answer is now computed by engine commands, served at `GET /api/projects/{id}/feature-map/overview`, `…/feature-map/suggestions?limit=`, `…/feature-map/relations?feature=`, `…/insights` and `…/kpi-report?by=`, and printed by `openlens-cli features overview|suggestions|relations`, `openlens-cli insights` and `openlens-cli kpi-report`. The MCP tools answer exactly as before.
+
 ### Changed
 
 - Times and days follow **your browser's time zone** (#858, D-137): a small first-party script tells the server your zone in a `tz` cookie, and every page shows times and cuts days ("today", days on the charts) in it. *My profile*'s zone counts when the browser does not say (JavaScript off), then UTC. The project's zone no longer decides how a page reads. Storage and API timestamps stay UTC.
+- **Event-loop delay without the sampling interval** (#862): the Node SDK sent the event-loop delay with its 20 ms sampling interval included, so an idle app showed p50 ≈ 20 ms. It now sends the delay above that interval (never negative). *Releases › Runtime* shows a one-off drop of about 20 ms on the first release with the new SDK; loop delay is shown, never judged, so no verdict changes.
+
+- **Monitors' probes are not route stats** (#861): the Node SDK skips requests from OpenLens's own uptime probe and from well-known monitors (Uptime Kuma, kube-probe, UptimeRobot, Better Uptime, ELB and Google health checkers, Pingdom, StatusCake, Coolify) by user agent, whatever the path; their errors are still captured. A file served by `express.static` is counted as `(static)` instead of `(unmatched)`. `(static)`, `(unmatched)` and `(regex)` are no longer judged in release verdicts. `verify` warns when one sessionless route holds most of a day's requests, which looks like a probe.
+- **Uptime: a 4xx is down** (#863, D-139). Only a 2xx or 3xx answer counts as up. Behind Traefik/Coolify, Caddy or nginx a stopped app answers 404 from the proxy, which showed as up. A project whose probe saw a 4xx turns down after the upgrade, and its incident says to check the health path in *Settings › Alerts*.
+- **The health path finds itself** (#863, D-139): while it is `/` (the default), OpenLens tries the usual health routes (`/health`, `/api/health`, `/healthz`, `/readyz`...) when the app address is set and once a day, and probes the first that answers 2xx with something other than an HTML page. If none does, it keeps `/`. *Settings › Alerts* shows the route found; a path set there is the override.
 - Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
+
+### Deprecated
+
+- **MCP tool names, verb first** (#689): every tool that changes something is now named verb first, and `tools/list` shows only the new names. The old names still work until 0.13.0, and each new tool's description names the old one as deprecated. Update agent prompts and allow-lists that name a tool: `feature_map_lint` → `lint_feature_map`, `feature_map_push` → `push_feature_map`, `flag_set` → `set_flag`, `flag_update` → `update_flag`, `survey_set` → `set_survey`, `deploy_hook` → `rotate_deploy_hook`, `environments` → `manage_environments`, `board_job` → `run_board_job`, `login_link` → `create_login_link`, `ticket_target` → `set_ticket_target`, `winback_flag` → `create_winback_flag`, `approval_request` → `request_approval`, `approval_list` → `list_approvals`, `onboarding_note` → `post_onboarding_note`; *ops*: `alert_set` → `set_alerts`, `availability_target` → `set_availability_target`, `job_set` → `set_jobs`, `maintenance_set` → `set_maintenance`, `status_page_set` → `set_status_page`, `instance_status_page_set` → `set_instance_status_page`, `announcement_update` → `post_announcement_note`, `announcement_edit` → `edit_announcement`, `announcement_close` → `close_announcement`, `announcement_delete` → `delete_announcement`, `announcement_send` → `set_announcement_sending`, `token_create` → `create_token`, `token_owner` → `set_token_owner`, `token_revoke` → `revoke_token`.
 
 ## [0.11.0] - 2026-11-29
 

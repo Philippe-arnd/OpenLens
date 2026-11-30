@@ -101,13 +101,13 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
         "map" => (
             "The feature map names the app's features, their pages and their success events. Every number on the board is read through it.",
             prompt(format!(
-                "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `feature_map_push`, then read `map_health` and fix what it finds."
+                "Write openlens.features.yaml for {name} (OpenLens project `{id}`): features, entry points, success events and roles. Lint it, push it with `push_feature_map`, then read `map_health` and fix what it finds."
             )),
         ),
         "release" => (
             "Each deploy is recorded with its version, so each release gets a verdict: healthy or regressed.",
             prompt(format!(
-                "Record each release of {name} (OpenLens project `{id}`) from the deploy step: `openlens-cli release <version> --project {id}` or the deploy hook (MCP tool `deploy_hook`), with the same version the SDK sends."
+                "Record each release of {name} (OpenLens project `{id}`) from the deploy step: `openlens-cli release <version> --project {id}` or the deploy hook (MCP tool `rotate_deploy_hook`), with the same version the SDK sends."
             )),
         ),
         "alerts" => (
@@ -397,7 +397,7 @@ mod tests {
         assert!(!html.contains("http-equiv=\"refresh\""));
         assert!(html.contains("refresh it"));
         assert!(html.contains("Your agent is on it") && html.contains("Waiting for you"));
-        assert!(html.contains("feature_map_push") && html.contains("project `shop`"));
+        assert!(html.contains("push_feature_map") && html.contains("project `shop`"));
         assert!(html.contains("action=\"/p/shop/setup/app-url\""));
         assert!(
             html.contains("<select name=\"env\"") && html.contains("name=\"back\" value=\"setup\"")
