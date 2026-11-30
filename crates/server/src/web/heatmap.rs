@@ -42,7 +42,7 @@ pub(super) async fn heatmap_page(
         );
     };
     let f = openlens_engine::Filters {
-        tz: auth::tz_for(&state, &headers, &p.timezone),
+        tz: auth::tz_for(&state, &headers),
         ..openlens_engine::Filters::default()
     };
     // The Heatmap tab (#592) names no page: open the most viewed one, or

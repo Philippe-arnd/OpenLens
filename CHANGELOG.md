@@ -10,6 +10,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- Times and days follow **your browser's time zone** (#858, D-137): a small first-party script tells the server your zone in a `tz` cookie, and every page shows times and cuts days ("today", days on the charts) in it. *My profile*'s zone counts when the browser does not say (JavaScript off), then UTC. The project's zone no longer decides how a page reads. Storage and API timestamps stay UTC.
 - *Setup progress* lists its 5 required steps in the order things happen: the app address, then the coding agent's steps as it does them (feature map pushed, first event received, users identified with their role, releases recorded). An alert channel is now optional: a project is set up without one. `onboarding` (MCP) proposes the agent's steps in the same order (#857).
 - *Setup progress* shows what the agent does (*Now* and *What your agent did*) to the right of the steps on a wide screen, under them on a phone; once the required steps are done it stops refreshing and offers *Go to the Focus board*. Bigger step badges (a waiting-for-you step is tinted) and choice cards (#857).
 - *Get started*'s second choice reads *Create a team member* (#857).

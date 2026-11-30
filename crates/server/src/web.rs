@@ -276,6 +276,7 @@ pub(crate) fn routes() -> Router<AppState> {
             get(password_toggle::password_toggle_js),
         )
         .route("/assets/copy/{file}", get(password_toggle::copy_js))
+        .route("/assets/tz/{file}", get(password_toggle::tz_js))
         .route("/assets/favicon.svg", get(favicon))
         .route("/favicon.ico", get(favicon))
         .route("/theme/{mode}", get(set_theme))
@@ -289,7 +290,8 @@ pub(crate) fn html_page(status: StatusCode, m: Markup) -> Response {
 }
 
 fn html(status: StatusCode, m: Markup) -> Response {
-    let page = m.into_string();
+    // Every dashboard page reports the browser's zone (#858, D-136).
+    let page = openlens_ui::with_tz_script(m.into_string());
     let csp = password_toggle::csp(&page);
     let mut r = (status, axum::response::Html(page)).into_response();
     let h = r.headers_mut();
@@ -477,7 +479,7 @@ async fn events(
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
-    let f = q.f.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.f.filters(&auth::tz_for(&state, &headers));
     let eq = openlens_engine::EventQuery {
         event: some(&q.f.event),
         family: some(&q.family),
@@ -705,9 +707,7 @@ async fn errors_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q
-        .filters
-        .filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters.filters(&auth::tz_for(&state, &headers));
     let origin = q.origin();
     let shell = openlens_ui::waiting_shell(
         "Errors",
@@ -799,7 +799,7 @@ async fn pages_page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
     let info = openlens_ui::ProjectInfo {

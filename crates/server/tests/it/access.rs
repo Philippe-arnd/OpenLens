@@ -673,7 +673,9 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
         assert!(form.contains(shown), "{shown}: {form}");
     }
     for page in [&page, &after] {
-        assert!(!page.contains(" style=") && !page.contains("<script"));
+        // No script but the browser-zone one every dashboard page loads (#858).
+        let rest = page.replace(openlens_ui::tz_tag(), "");
+        assert!(!page.contains(" style=") && !rest.contains("<script"));
     }
 }
 

@@ -314,7 +314,7 @@ pub(crate) async fn page_edit(
             openlens_ui::message("Not found", "No such announcement."),
         );
     };
-    let tz = crate::auth::tz_for(&state, &headers, &p.timezone);
+    let tz = crate::auth::tz_for(&state, &headers);
     let now = chrono::Utc::now().timestamp();
     let incident = a
         .fields

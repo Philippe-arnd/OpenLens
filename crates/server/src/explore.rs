@@ -109,7 +109,7 @@ pub(crate) async fn person(
         Err(Error::NotFound) => return not_found("No such project."),
         Err(e) => return not_found(&e.to_string()),
     };
-    let tz = auth::tz_for(&state, &headers, &p.timezone);
+    let tz = auth::tz_for(&state, &headers);
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -155,7 +155,7 @@ pub(crate) async fn breakdown(
         return not_found("Unreadable filters.");
     };
     let by = q.by.unwrap_or_else(|| "role".into());
-    let f = q.f.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.f.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let input = cmd::BreakdownInput {
         project: p.id.clone(),
@@ -317,7 +317,7 @@ pub(crate) async fn acquisition(
     let Ok(q) = serde_urlencoded::from_str::<AcqParams>(&raw.unwrap_or_default()) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.f.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.f.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let input = cmd::AcquisitionInput {
         project: p.id.clone(),
@@ -359,7 +359,7 @@ pub(crate) async fn forms(
     let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let caller = Caller::default();
     let (b, list) = tokio::join!(
@@ -392,7 +392,7 @@ pub(crate) async fn revenue(
     let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let found =
         crate::boards::with_revenue(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))).await;
@@ -430,7 +430,7 @@ pub(crate) async fn churn(
     let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
     let input = cmd::ChurnInput {
         project: p.id.clone(),
@@ -479,7 +479,7 @@ pub(crate) async fn retention(
     let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let shell = waiting(&p, "Retention", "Computing the cohorts…");
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
@@ -740,7 +740,7 @@ pub(crate) async fn audience(
         return not_found("Unreadable filters.");
     };
     crate::audience::init(&state.data_dir);
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let shell = waiting(&p, "Audience", "Computing the audience…");
     // Streamed when slow (#686, D-073).
     crate::streamed::page(shell, async move {
@@ -811,7 +811,7 @@ pub(crate) async fn flows(
     let Ok(q) = serde_urlencoded::from_str::<FlowParams>(&raw.unwrap_or_default()) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.f.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.f.filters(&auth::tz_for(&state, &headers));
     let fq = cmd::flow_query(q.from.as_deref(), q.to.as_deref());
     let shell = waiting(&p, "Feature flow", "Computing the flow…");
     // Streamed when slow (#686, D-073).
@@ -896,7 +896,7 @@ pub(crate) async fn live(
     let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw) else {
         return not_found("Unreadable filters.");
     };
-    let f = q.filters(&auth::tz_for(&state, &headers, &p.timezone));
+    let f = q.filters(&auth::tz_for(&state, &headers));
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,

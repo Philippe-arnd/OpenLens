@@ -135,7 +135,7 @@ pub(crate) async fn create(
     let Some(p) = state.project(&id).await else {
         return oops("No such project.");
     };
-    let tz = auth::tz_for(&state, &headers, &p.timezone);
+    let tz = auth::tz_for(&state, &headers);
     let Ok(ev) = cmd::evaluate(&state, &p, &tz).await else {
         return oops("The board is unavailable.");
     };
