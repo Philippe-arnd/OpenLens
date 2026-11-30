@@ -2,10 +2,10 @@ name: Screenshots
 
 # README and site images regenerated from the released UI (#246): after
 # each stable release (and on demand), demo data, a real browser, first
-# screen at 1440×900 ×2 plus a phone; optimised with oxipng. A PR with the
-# new images and their stamped references is opened, CI runs on it and it
-# merges; Pages is rebuilt last (#439), so the README and the site show
-# what was released.
+# screen at 1440×900 ×2 plus a phone; optimised with oxipng. The images are
+# attached to the release (no commit, no PR on main: #808), then Pages is
+# rebuilt (#439): it serves the latest release's images, which the README
+# shows. Run by hand without a tag, it only keeps them as an artifact.
 on:
   release:
     types: [published]
@@ -18,7 +18,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
   actions: write
 
 concurrency:
@@ -46,6 +45,8 @@ jobs:
           done
           echo "::error::$TAG was not published within an hour"; exit 1
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -67,24 +68,22 @@ jobs:
           for i in $(seq 1 30); do curl -fs localhost:8687/healthz && break; sleep 1; done
           node scripts/e2e/readme-shots.mjs http://localhost:8687 adm_ci $RUNNER_TEMP/shots
           if command -v oxipng > /dev/null; then oxipng -q -o 3 --strip safe $RUNNER_TEMP/shots/*.png; fi
-          cp $RUNNER_TEMP/shots/*.png docs/img/
       - name: visual diff
-        id: diff
         run: |
           set -euo pipefail
-          # Changed images against main (#258): ImageMagick counts the
-          # pixels that differ beyond a 2% colour fuzz; above 0.5% of the
-          # image, it is listed (dates and counts on demo data move a few
-          # pixels every run).
+          # Changed images against the ones the site serves now (#258), for
+          # the run summary: ImageMagick counts the pixels that differ beyond
+          # a 2% colour fuzz; above 0.5% of the image, it is listed (dates and
+          # counts on demo data move a few pixels every run).
           sudo apt-get install -y -qq imagemagick > /dev/null 2>&1 || true
+          site="https://philippe-arnd.github.io/OpenLens/img"
           table="$RUNNER_TEMP/diff.md"
           : > "$table"
-          for f in docs/img/*.png; do
+          for f in "$RUNNER_TEMP"/shots/*.png; do
             name=$(basename "$f")
-            if ! git cat-file -e "HEAD:$f" 2>/dev/null; then
-              echo "| \`$name\` | new" >> "$table"; continue
+            if ! curl -fsSL --max-time 20 -o "$RUNNER_TEMP/old-$name" "$site/$name"; then
+              echo "| \`$name\` | not on the site" >> "$table"; continue
             fi
-            git show "HEAD:$f" > "$RUNNER_TEMP/old-$name"
             px=$(identify -format '%[fx:w*h]' "$f")
             ae=$(compare -metric AE -fuzz 2% "$RUNNER_TEMP/old-$name" "$f" null: 2>&1 || true)
             ae=${ae%% *}
@@ -92,58 +91,24 @@ jobs:
             share=$(awk -v a="$ae" -v p="$px" 'BEGIN { printf "%.2f", 100 * a / (p > 0 ? p : 1) }')
             if awk -v s="$share" 'BEGIN { exit !(s > 0.5) }'; then
               echo "| \`$name\` | $share% of pixels" >> "$table"
-            else
-              git checkout -q -- "$f"   # noise only: keep the old image
             fi
           done
-          echo "rows=$(wc -l < "$table")" >> "$GITHUB_OUTPUT"
-          # The references follow the kept images (?v=<hash>, #439).
-          python3 scripts/site/stamp.py
           { echo "### Screenshots that changed"; echo; echo "| Image | Changed |"; echo "|---|---|"; sed 's/$/ |/' "$table"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: readme-shots
           path: ${{ runner.temp }}/shots
           retention-days: 30
-      - name: open a PR with the new images
+      - name: attach the images to the release
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          # A PR opened with the owner's token starts its checks (#431).
-          PR_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           set -euo pipefail
-          TAG=${TAG:-main}
-          if git diff --quiet -- docs/img; then echo "::notice::screenshots unchanged"; exit 0; fi
-          git config user.name "openlens-release-train"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          branch="docs/screenshots-$TAG-$(date -u +%y%m%d%H%M)"
-          git checkout -q -b "$branch"
-          git add docs/img README.md site/index.html
-          git commit -qm "Screenshots of $TAG"
-          git push -q origin "$branch"
-          repo="https://github.com/$GITHUB_REPOSITORY"
-          old=$(git rev-parse HEAD~1); new=$(git rev-parse HEAD)
-          body="README and site images regenerated from $TAG on demo data (\`scripts/e2e/readme-shots.mjs\`). The full set is the \`readme-shots\` artifact.
-
-          | Image | Changed | Before → after |
-          |---|---|---|"
-          while IFS= read -r row; do
-            name=$(sed -E 's/^\| `([^`]+)`.*/\1/' <<< "$row")
-            body="$body
-          $row | [before]($repo/blob/$old/docs/img/$name?raw=1) → [after]($repo/blob/$new/docs/img/$name?raw=1) |"
-          done < "$RUNNER_TEMP/diff.md"
-          body=$(sed 's/^          //' <<< "$body")
-          # As the release train does: start CI on the branch, wait, merge.
-          if ! url=$(GH_TOKEN="$PR_TOKEN" gh pr create --base main --head "$branch" --title "Screenshots of $TAG" --body "$body"); then
-            echo "::error::could not open the PR; the images are on $branch and in the artifact"; exit 1
-          fi
-          gh workflow run ci.yml --ref "$branch"
-          sleep 20
-          run=$(gh run list --workflow ci.yml --branch "$branch" --event workflow_dispatch --limit 1 --json databaseId -q '.[0].databaseId')
-          if [ -z "$run" ] || ! gh run watch "$run" --exit-status --interval 60 > /dev/null; then
-            echo "::error::CI did not pass on $url; it waits for a merge"; exit 1
-          fi
-          GH_TOKEN="$PR_TOKEN" gh pr merge "$url" --merge --delete-branch
+          # No commit and no PR on main (#808): the release carries its own
+          # screenshots, and Pages serves the latest release's (pages.yml).
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP"/shots/*.png
+          echo "::notice::screenshots attached to $TAG"
       # Last, whatever happened above: the site names the new version even
       # when the images did not change (a merge made with the workflow token
       # starts no workflow, so Pages is started here).

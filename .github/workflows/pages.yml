@@ -40,6 +40,18 @@ jobs:
           gh api repos/${{ github.repository }}/releases/latest --jq '.tag_name, .published_at[0:10], .html_url' > rel.txt
           { echo "tag=$(sed -n 1p rel.txt)"; echo "date=$(sed -n 2p rel.txt)"; echo "url=$(sed -n 3p rel.txt)"; } >> "$GITHUB_OUTPUT"
           gh api repos/${{ github.repository }}/releases/latest --jq .body > release-body.md
+      - name: the latest release's screenshots (#808)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          # screenshots.yml attaches them to the release; a release without
+          # them (before #808, or while they are taken) keeps docs/img.
+          if gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.png' -D docs/img --clobber; then
+            echo "screenshots of $TAG"
+          else
+            echo "no screenshots attached to $TAG: docs/img as committed"
+          fi
       - name: build
         run: |
           notes="docs/releases/${{ steps.rel.outputs.tag }}.md"

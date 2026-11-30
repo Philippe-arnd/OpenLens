@@ -17,8 +17,8 @@ open issue is labelled `release-blocker` or `release-hold`. It tags
 `main`, starts `publish.yml`, `release.yml` and `k8s.yml`, then opens and
 merges a PR that names the version in the CHANGELOG and moves `main` to
 the next minor. After the release is published, `screenshots.yml`
-regenerates the README and site images in a PR, and `pages.yml` rebuilds
-the product page.
+attaches the README and site images to the release (no PR), and
+`pages.yml` rebuilds the product page with them.
 
 ## Ask: "release now" / "what would be released?"
 1. `gh workflow run release-train.yml -f dry_run=true`, then read its notice: it says why it would or would not release.
@@ -44,7 +44,7 @@ Open (or label) an issue with `release-hold` and say why. Remove the label to le
 - the release has `openlens-k8s.yaml`, `openlens-coolify.yaml` and `openlens-swarm.yaml`, generated at publication on that tag (`scripts/release/deploy-files.sh`); the chart's `appVersion` and the Kustomize pins on `main` are no longer moved;
 - the "Release vX.Y.Z, develop …" PR merged (opened by the workflow token, it needs a close/reopen to start its checks and the code owner's approval);
 - the Pages site shows `vX.Y.Z`;
-- the screenshots PR merged (or says the images did not change);
+- the release has its screenshots (`*.png` assets, `screenshots.yml`) and the site serves them;
 - `main` is on the next minor (`Cargo.toml`) and the CHANGELOG names the version.
 Check with `scripts/release/summary.sh vX.Y.Z` (the train also runs it an hour after tagging, as `release-summary.yml`): every row ✅, or say which is not. Report what is missing instead of calling it done.
 
