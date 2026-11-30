@@ -121,6 +121,16 @@ async fn get_started_ticks_each_step_from_what_the_server_sees() {
             1_700_000_000,
         )
         .unwrap();
+    // #864: a recorded deploy is optional; the SDK's release tag wires it.
+    assert_eq!(done_of(&h, &owner).await, "2");
+    h.state
+        .meta
+        .set_project_setting(
+            "default",
+            openlens_engine::commands::setup::RELEASE_SEEN,
+            "1700000000 v1",
+        )
+        .unwrap();
     assert_eq!(done_of(&h, &owner).await, "3");
 
     // The board carries the compact line while the setup is not done.
@@ -420,6 +430,15 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
         1_700_000_000,
     )
     .unwrap();
+    // #864: a recorded deploy does not tag the release; the SDK does.
+    let v = api_setup(&h, &read).await;
+    assert_eq!(v["next"]["key"], "release", "{v}");
+    meta.set_project_setting(
+        "default",
+        openlens_engine::commands::setup::RELEASE_SEEN,
+        "1700000000 v1",
+    )
+    .unwrap();
     let keys = |v: &serde_json::Value| -> Vec<String> {
         v["suggestions"]
             .as_array()
@@ -605,9 +624,9 @@ async fn setup_progress_shows_what_the_agent_did_and_its_status_line() {
     assert!(kept.iter().all(|(_, t)| !t.contains("identify()")));
 }
 
-/// A release the SDK sends in its events wires the app like a recorded
-/// deploy (#834); without either it stays unwired. (A deploy alone is
-/// covered by the tests above.)
+/// A release the SDK sends in its events wires the app (#834), with no
+/// deploy recorded (optional since #864); without it the app stays
+/// unwired.
 #[tokio::test]
 async fn a_release_seen_in_events_wires_the_app_without_a_deploy() {
     let h = harness();

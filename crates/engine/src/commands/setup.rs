@@ -253,10 +253,10 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
     (
         "release",
         How {
-            tool: "record_release",
-            section: "5d. Record each release from the deploy step",
+            tool: "verify",
+            section: "2. SDK",
         },
-        "Record each release from the deploy step (openlens-cli release, or the deploy hook).",
+        "Pass the app's release (git SHA or version, from the build) to the SDK, deploy and load a page: each event then carries it, and the verdicts come from that.",
     ),
 ];
 
@@ -295,7 +295,7 @@ impl Wiring {
             left.push("a feature map");
         }
         if !self.done("release") {
-            left.push("a recorded release");
+            left.push("a release tagged by the SDK");
         }
         left.join(", ")
     }
@@ -505,10 +505,10 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
     };
     [
         (
-            w.f.release,
+            w.f.deploys,
             s(
                 "release_step",
-                "Each deploy gets a verdict (healthy or regressed) within a day.",
+                "Optional: each deploy recorded with its time and commit range, for release notes and the GitHub write-back (verdicts already come from the SDK's release).",
                 Some("deploy_hook"),
                 None,
                 false,

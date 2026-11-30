@@ -9,6 +9,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - *Setup progress* lists its 5 required steps in the order things happen: the app address, then the coding agent's steps as it does them (feature map pushed, first event received, users identified with their role, releases recorded). An alert channel is now optional: a project is set up without one. `onboarding` (MCP) proposes the agent's steps in the same order (#857).
 - *Setup progress* shows what the agent does (*Now* and *What your agent did*) to the right of the steps on a wide screen, under them on a phone; once the required steps are done it stops refreshing and offers *Go to the Focus board*. Bigger step badges (a waiting-for-you step is tinted) and choice cards (#857).
 - *Get started*'s second choice reads *Create a team member* (#857).
+- The required step *Releases recorded* is now *Release tagged*: done when the SDK sends a release, which is what the verdicts use. A recorded deploy (deploy hook, `openlens-cli release`, `record_release`) is the new optional step *Deploys recorded*, and no longer ticks the required one. `verify` marks `deploy hook configured` and `releases recorded` as `optional`; without deploys, `releases` and `release_report` say recording them is optional and adds release notes. The wiring guide says why the `openlens-release` action never runs behind a merge pushed with `GITHUB_TOKEN` (#864).
 
 ## [0.11.0] - 2026-11-29
 
