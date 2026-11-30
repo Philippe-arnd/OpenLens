@@ -449,19 +449,19 @@ impl<A: Api> Tools for OpenLensTools<A> {
             // Map health and its views (`featuremap.overview`,
             // `featuremap.suggestions`, #690): the engine trims them.
             "map_health" | "map_overview" | "suggest_map_changes" => {
-                let tail = match name {
-                    "map_overview" => "overview".to_owned(),
-                    "suggest_map_changes" => match args.get("limit").and_then(Value::as_u64) {
-                        Some(l) => format!("suggestions?limit={l}"),
-                        None => "suggestions".to_owned(),
-                    },
-                    _ => "health".to_owned(),
+                let p = project(args);
+                let path = match name {
+                    "map_overview" => format!("/api/projects/{p}/feature-map/overview"),
+                    "suggest_map_changes" => {
+                        let mut path = format!("/api/projects/{p}/feature-map/suggestions");
+                        if let Some(l) = args.get("limit").and_then(Value::as_u64) {
+                            path.push_str(&format!("?limit={l}"));
+                        }
+                        path
+                    }
+                    _ => format!("/api/projects/{p}/feature-map/health"),
                 };
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/feature-map/{tail}", project(args)),
-                    None,
-                )?;
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "feature_context" => {
@@ -671,17 +671,17 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 }
                 // `board.insights` and `board.kpi_report` (#690): the
                 // engine trims the board.
-                let route = match name {
-                    "insights" => "insights",
-                    "kpi_report" => {
-                        if let Some(by) = s(args, "by") {
-                            q.push(format!("by={}", enc(&by)));
-                        }
-                        "kpi-report"
-                    }
-                    _ => "board",
+                if name == "kpi_report"
+                    && let Some(by) = s(args, "by")
+                {
+                    q.push(format!("by={}", enc(&by)));
+                }
+                let (p, q) = (project(args), q.join("&"));
+                let path = match name {
+                    "insights" => format!("/api/projects/{p}/insights?{q}"),
+                    "kpi_report" => format!("/api/projects/{p}/kpi-report?{q}"),
+                    _ => format!("/api/projects/{p}/board?{q}"),
                 };
-                let path = format!("/api/projects/{}/{route}?{}", project(args), q.join("&"));
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
