@@ -5,7 +5,7 @@ run-name: Release ${{ inputs.tag || github.ref_name }}
 
 # Builds the release assets and the GitHub release:
 # - on every push to main (code changes): a build release vX.Y.Z-YYMMDD-sha,
-#   where X.Y.Z is the version being developed (Cargo.toml), YYMMDD the UTC
+#   where X.Y.Z is the next release (scripts/release/next-version.sh), YYMMDD the UTC
 #   date and sha the commit. SemVer-valid (a pre-release of X.Y.Z), marked
 #   pre-release until X.Y.Z itself is tagged. A newer push cancels an older
 #   build. The image and chart workflows are started for that tag too;
@@ -61,7 +61,8 @@ jobs:
             tag="${{ inputs.tag }}"
           elif [ "${{ inputs.snapshot }}" = "true" ] || [ "$GITHUB_REF" = refs/heads/main ]; then
             # A build release: the tag is created with the release, at the end.
-            v=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+            # Named after the next release (#808: main's Cargo.toml no longer moves).
+            v=$(scripts/release/next-version.sh)
             tag="v$v-$(date -u +%y%m%d)-$(git rev-parse --short=7 HEAD)"
             ref=$(git rev-parse HEAD); new=true
           else

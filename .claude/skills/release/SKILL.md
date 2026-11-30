@@ -11,12 +11,14 @@ PRs only on `main`, no deploy of a production instance without the owner.
 
 ## How a release happens by itself
 Every Tuesday at 06:17 UTC, `.github/workflows/release-train.yml` releases
-the version in `Cargo.toml` when `[Unreleased]` in `CHANGELOG.md` has
-entries, the last nightly CI and image runs on `main` are green, and no
-open issue is labelled `release-blocker` or `release-hold`. It tags
-`main`, starts `publish.yml`, `release.yml` and `k8s.yml`, then opens and
-merges a PR that names the version in the CHANGELOG and moves `main` to
-the next minor. After the release is published, `screenshots.yml`
+the next version (`scripts/release/next-version.sh`: the next minor after
+the last stable tag, or a higher `Cargo.toml` version set by a PR) when
+`[Unreleased]` in `CHANGELOG.md` has entries the last release did not have,
+the last nightly CI and image runs on `main` are green, and no open issue
+is labelled `release-blocker` or `release-hold`. It only tags `main` and
+starts `publish.yml`, `release.yml`, `k8s.yml` and `npm.yml`: no commit
+and no PR on `main` (#808, D-140). The builds take their version from the
+tag. After the release is published, `screenshots.yml`
 attaches the README and site images to the release (no PR), and
 `pages.yml` rebuilds the product page with them.
 
@@ -28,24 +30,24 @@ attaches the README and site images to the release (no PR), and
 Open (or label) an issue with `release-hold` and say why. Remove the label to let the next Tuesday go. Use `release-blocker` for a bug that must be fixed first.
 
 ## Notes
-- Patch release: the CHANGELOG section is the notes. Nothing to write.
+- Patch release: the `[Unreleased]` entries added since the last release are the notes. Nothing to write.
 - Minor or major: add `docs/releases/vX.Y.Z.md` in a PR before Tuesday, in the house style of the existing files there: a one-sentence promise in bold, *Upgrade now if…* when a bug fix matters, Highlights (bullets, one idea each), *Changes in behaviour*, *Install or upgrade*, *Known limitations*. Plain words, short sentences, no marketing superlatives, no analytics vendor names (clean room).
 - Every merged change already adds its line under `[Unreleased]`; the notes regroup those lines, they do not invent new claims.
-- A draft arrives by itself on Monday (`release-notes.yml`, PR "Release notes for vX.Y.Z (draft)"): edit that PR rather than starting from nothing. `scripts/release/draft-notes.sh X.Y.Z` prints the same draft locally.
+- A draft arrives by itself on Monday (`release-notes.yml`, issue "Release notes for vX.Y.Z (draft)"): start from it, and add the file in a PR. `scripts/release/draft-notes.sh X.Y.Z` prints the same draft locally.
 
 ## Hotfix on an older minor
-1. `git checkout -b release/X.Y vX.Y.Z` (the last tag of that minor), cherry-pick the fix, set the version to `X.Y.(Z+1)` in `Cargo.toml` and the SDK manifests, add a CHANGELOG section.
-2. Push the branch, tag `vX.Y.(Z+1)` on it, then run *Release* (`publish.yml`) with `tag` set, `release.yml` and `k8s.yml` on the tag (a tag pushed with a workflow token starts nothing).
+1. `git checkout -b release/X.Y vX.Y.Z` (the last tag of that minor), cherry-pick the fix, add a `## [X.Y.(Z+1)] - date` CHANGELOG section (the notes use it). No version to edit: the builds take it from the tag.
+2. Push the branch and tag `vX.Y.(Z+1)` on it. A tag pushed by a person starts the workflows; one pushed with a workflow token starts nothing, then run *Release* (`publish.yml`) with `tag` set, and `release.yml`, `k8s.yml` and `npm.yml` on the tag.
 
 ## A release is done when
 - the GitHub release `vX.Y.Z` exists, not a pre-release, with binaries, SDK bundles, chart and `SHA256SUMS`;
 - `ghcr.io/philippe-arnd/openlens:vX.Y.Z` and `:X.Y` exist, and the `Image` run (with the upgrade and rollback check) is green;
 - the chart `oci://ghcr.io/philippe-arnd/charts/openlens --version X.Y.Z` is published (`k8s.yml` green);
-- the release has `openlens-k8s.yaml`, `openlens-coolify.yaml` and `openlens-swarm.yaml`, generated at publication on that tag (`scripts/release/deploy-files.sh`); the chart's `appVersion` and the Kustomize pins on `main` are no longer moved;
-- the "Release vX.Y.Z, develop …" PR merged (opened by the workflow token, it needs a close/reopen to start its checks and the code owner's approval);
+- the release has `openlens-k8s.yaml`, `openlens-coolify.yaml` and `openlens-swarm.yaml`, generated at publication on that tag (`scripts/release/deploy-files.sh`);
 - the Pages site shows `vX.Y.Z`;
 - the release has its screenshots (`*.png` assets, `screenshots.yml`) and the site serves them;
-- `main` is on the next minor (`Cargo.toml`) and the CHANGELOG names the version.
+- `openlens-cli --version`, `GET /version`, the image label, the chart `appVersion` and the npm packages say `X.Y.Z` (the release builds check the first two);
+- nothing was committed to `main` by the release.
 Check with `scripts/release/summary.sh vX.Y.Z` (the train also runs it an hour after tagging, as `release-summary.yml`): every row ✅, or say which is not. Report what is missing instead of calling it done.
 
 ## Roll back

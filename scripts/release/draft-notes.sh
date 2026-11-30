@@ -9,18 +9,18 @@ set -euo pipefail
 v="$1"
 changelog="${2:-CHANGELOG.md}"
 prs="${3:-}"   # optional: lines "title<TAB>author", else read with gh
+last=$(git tag --list 'v*' --sort=-v:refname | grep -v -e - | head -1 || true)
+# The entries since the last release (#808: main keeps one [Unreleased]).
+entries=$(CHANGELOG="$changelog" "$(dirname "$0")/unreleased.sh" "" "$last")
 section() { # the [Unreleased] subsection $1 (Added, Changed...)
   awk -v want="### $1" '
-    /^## \[Unreleased\]/ {u=1; next}
-    u && /^## \[/ {exit}
-    u && /^### / {on = ($0 == want); next}
-    u && on {print}' "$changelog" | sed '/^[[:space:]]*$/d'
+    /^### / {on = ($0 == want); next}
+    on {print}' <<< "$entries" | sed '/^[[:space:]]*$/d'
 }
 added=$(section Added)
 changed=$(section Changed; section Removed)
 fixed=$(section Fixed)
 if [ -z "$prs" ] && command -v gh > /dev/null; then
-  last=$(git tag --list 'v*' --sort=-v:refname | grep -v -- - | head -1 || true)
   since=$(git log -1 --format=%cI "$last" 2>/dev/null || echo 1970-01-01)
   prs=$(mktemp)
   gh pr list --state merged --base main --limit 200 --search "merged:>$since" \
