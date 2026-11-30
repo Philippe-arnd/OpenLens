@@ -334,6 +334,7 @@
   section.danger { border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); }
   .qr svg { display: block; width: 200px; height: 200px; margin: 8px 0; border-radius: var(--r-s); }
   .new-project { align-items: center; margin-bottom: 16px; }
+  .shared-projects li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 0; }
   .project-list h2 img.picon { margin-right: 2px; }
 
   /* Surveys */

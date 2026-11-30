@@ -21,10 +21,12 @@ pub struct ProjectSummary {
 /// All projects, busiest first.
 /// `setup`: *Get started* while it is not done, for admins (#777).
 /// *New project* opens *Connect an app* (#857): the same form, result
-/// and next page as onboarding.
+/// and next page as onboarding, for admins and App maintainers
+/// (`can_create`, #860), whose new project joins theirs.
 pub fn projects(
     list: &[ProjectSummary],
     admin: bool,
+    can_create: bool,
     setup: Option<&openlens_engine::commands::setup::Status>,
 ) -> Markup {
     layout(
@@ -36,7 +38,7 @@ pub fn projects(
                 @if admin { a.btn href="/settings" { (icon("gear")) "Administration" } }
             }
             @if let Some(s) = setup { (crate::get_started_line(s)) }
-            @if admin {
+            @if can_create {
                 div.actions.new-project {
                     a.btn.primary href="/setup/app" { (icon("plus")) "New project" }
                     span.muted.small { "Name the app and its addresses, then give the prompt to your coding agent. Agents do the same with " code { "openlens-cli init --name <app>" } "." }

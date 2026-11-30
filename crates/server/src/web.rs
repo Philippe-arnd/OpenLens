@@ -29,6 +29,7 @@ use heatmap::*;
 use login::*;
 use replays::*;
 pub(crate) use second_factor::totp_card;
+pub(crate) use welcome_account::has_sign_in;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -423,13 +424,12 @@ async fn home(
                     openlens_ui::message("Oops", "The metadata store is unavailable."),
                 ),
             },
-            None => html(
-                StatusCode::OK,
-                openlens_ui::message(
-                    "No project yet",
-                    "Your coding agent creates one for each app and wires it in: give it this server's guide, /agents.md (it starts with openlens-cli init --name <your app>).",
-                ),
-            ),
+            // #860 C: a maintainer or a viewer gets their *Get started*,
+            // which says no project was shared with them yet.
+            None => match auth::viewer(&state, &headers) {
+                Some(v) => crate::maintainers::page(&state, &v).await,
+                None => to_login(),
+            },
         },
         _ => html(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -862,7 +862,7 @@ async fn projects_page(
     let setup = crate::setup::pending_for(&state, Some(&viewer)).await;
     html(
         StatusCode::OK,
-        openlens_ui::projects(&list, viewer.admin, setup.as_ref()),
+        openlens_ui::projects(&list, viewer.admin, viewer.can_wire(), setup.as_ref()),
     )
 }
 
