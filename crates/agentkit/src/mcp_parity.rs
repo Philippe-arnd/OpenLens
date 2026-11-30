@@ -106,7 +106,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // Status announcements (#562).
     ("announcements.list", "announcements"),
     ("announcements.create", "announce"),
-    ("announcements.add_update", "post_announcement_update"),
+    ("announcements.add_update", "post_announcement_note"),
     ("announcements.update", "edit_announcement"),
     ("announcements.close", "close_announcement"),
     ("announcements.delete", "delete_announcement"),

@@ -106,7 +106,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":with(create),"required":["title"]}),
         },
         ToolSpec {
-            name: "post_announcement_update",
+            name: "post_announcement_note",
             effect: Effect::Additive,
             description: "Post a dated update on an announcement: state investigating, identified, monitoring or resolved, and what is happening. A resolved update also resolves and ends it.",
             input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The announcement id, from `announcements`","type":"integer"},"state":states,"body":{"description":"What is happening, in plain text","type":"string","maxLength":4000}})),"required":["id","state","body"]}),
@@ -153,7 +153,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             keys.push("state");
             send(c, "POST", &base(args), Some(only(args, &keys)))
         }
-        "post_announcement_update" => id(args).and_then(|i| {
+        "post_announcement_note" => id(args).and_then(|i| {
             let path = format!("{}/{i}/updates", base(args));
             send(c, "POST", &path, Some(only(args, &["state", "body"])))
         }),
