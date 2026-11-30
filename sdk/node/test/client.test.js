@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { OpenLens, detectRelease, requestContext, BOUNDS_S, isHealthRoute } from "../src/index.js";
+import { OpenLens, detectRelease, requestContext, BOUNDS_S, isHealthRoute, isMonitorAgent } from "../src/index.js";
 
 function server(handler) {
   return new Promise((resolve) => {
@@ -146,6 +146,57 @@ test("health checks are not route stats (#726): nothing is sent for them, a real
   const routes = got.filter((e) => e.event === "$request_stats").map((e) => e.properties["http.route"]);
   assert.ok(routes.includes("/api/items") && routes.includes("/healthy"), "real routes are kept");
   assert.ok(!routes.some((r) => isHealthRoute(r)), `no health route sent: ${routes}`);
+});
+
+test("monitors' probes are not route stats whatever their path, their errors still are captured (#861)", async () => {
+  const { s, got, host } = await collector();
+  const ol = new OpenLens({ host, key: "k", flushInterval: 60000 });
+  const mw = ol.express();
+  const hit = (ua, req = {}) => {
+    const h = {};
+    const res = { statusCode: 200, on: (ev, f) => (h[ev] = f), getHeader: () => "text/html" };
+    const r = { method: "GET", route: { path: "/" }, headers: ua ? { "user-agent": ua } : {}, ...req };
+    mw(r, res, () => {});
+    h.finish();
+    return r;
+  };
+  for (const ua of ["OpenLens uptime probe", "Uptime-Kuma/2.0.0", "kube-probe/1.29", "uptimerobot/2.0"]) hit(ua);
+  const probe = hit("OpenLens uptime probe", { route: { path: "/api/items" } });
+  ol.expressErrors()(new Error("db down"), probe, { statusCode: 500 }, () => {});
+  hit("Mozilla/5.0 (X11; Linux x86_64)");
+  await ol.shutdown();
+  s.close();
+  const stats = got.filter((e) => e.event === "$request_stats");
+  assert.equal(stats.length, 1, `only the browser's request: ${stats.map((e) => e.properties["http.route"])}`);
+  assert.equal(stats[0].properties.count, 1);
+  assert.ok(got.some((e) => e.event === "$error"), "a probe's error is still captured");
+  assert.ok(!JSON.stringify(got).includes("Uptime-Kuma") && !JSON.stringify(got).includes("Mozilla"), "the user agent is never sent");
+  assert.ok(isMonitorAgent("ELB-HealthChecker/2.0") && !isMonitorAgent("Mozilla/5.0") && !isMonitorAgent(undefined));
+});
+
+test("a file served by express.static is (static), a 404 with no route stays (unmatched), and `route` still wins (#861)", async () => {
+  const { s, got, host } = await collector();
+  const ol = new OpenLens({ host, key: "k", flushInterval: 60000 });
+  const hit = (mw, method, status, type) => {
+    const h = {};
+    const res = { statusCode: status, on: (ev, f) => (h[ev] = f), getHeader: (n) => (n === "content-type" ? type : undefined) };
+    mw({ method, originalUrl: "/app.js", headers: {} }, res, () => {});
+    h.finish();
+  };
+  const plain = ol.express();
+  hit(plain, "GET", 200, "text/javascript");
+  hit(plain, "HEAD", 304, undefined);
+  hit(plain, "GET", 404, "text/html");
+  hit(plain, "POST", 200, "application/json");
+  hit(ol.express({ route: () => "/assets/*" }), "GET", 200, "text/javascript");
+  await ol.shutdown();
+  s.close();
+  const keys = got
+    .filter((e) => e.event === "$request_stats")
+    .map((e) => `${e.properties["http.request.method"]} ${e.properties["http.route"]} ${e.properties["http.response.status_code"]}`);
+  for (const k of ["GET (static) 200", "HEAD (static) 304", "GET (unmatched) 404", "POST (unmatched) 200", "GET /assets/* 200"]) {
+    assert.ok(keys.includes(k), `${k} in ${keys}`);
+  }
 });
 
 test("the Express middleware records the route template and reads, never writes, trace context", async () => {
