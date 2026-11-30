@@ -855,7 +855,6 @@ async fn projects_page(
             last_event,
             id: p.id,
             name: p.name,
-            timezone: p.timezone,
         });
     }
     list.sort_by_key(|p| std::cmp::Reverse(p.recent_events));

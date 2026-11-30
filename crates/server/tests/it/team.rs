@@ -566,10 +566,10 @@ async fn project_settings_do_what_the_cli_does() {
         StatusCode::SEE_OTHER
     );
     let p = h.state.meta.project("default").unwrap().unwrap();
-    assert_eq!(
-        (p.name.as_str(), p.timezone.as_str()),
-        ("Journal", "Europe/Paris")
-    );
+    assert_eq!(p.name, "Journal");
+    // The zone an older form sends is ignored (D-137): the page names none.
+    let general = body_text(get(&h, "/p/default/settings", Some(&owner), false).await).await;
+    assert!(!general.contains("Europe/Paris"), "{general}");
     assert_eq!(
         h.state
             .meta
@@ -578,8 +578,13 @@ async fn project_settings_do_what_the_cli_does() {
             .as_deref(),
         Some("https://journal.example")
     );
+    // A bad zone no longer fails the save: the field is not read.
     assert_eq!(
         post_form(&h, "/p/default/settings", &owner, "name=J&timezone=Nowhere").await,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(
+        post_form(&h, "/p/default/settings", &owner, "name=&timezone=UTC").await,
         StatusCode::BAD_REQUEST
     );
 

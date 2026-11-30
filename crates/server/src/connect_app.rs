@@ -17,16 +17,6 @@ use serde::Deserialize;
 use crate::AppState;
 use crate::web::html_page;
 
-/// The zone a new project starts in: the person's, else UTC (#799).
-fn zone_of(viewer: &crate::auth::Viewer) -> String {
-    viewer
-        .tz
-        .as_deref()
-        .filter(|t| t.parse::<chrono_tz::Tz>().is_ok())
-        .unwrap_or("UTC")
-        .to_owned()
-}
-
 #[derive(Deserialize, Default)]
 pub(crate) struct RowsQuery {
     #[serde(default)]
@@ -55,25 +45,23 @@ pub(crate) async fn page(
     if let Some(r) = may_connect(&viewer) {
         return r;
     }
-    let zone = zone_of(&viewer);
     let v = openlens_ui::ConnectApp {
         rows: q.rows.unwrap_or(FIRST_ROWS),
-        zone: &zone,
         ..openlens_ui::ConnectApp::default()
     };
     html_page(StatusCode::OK, openlens_ui::connect_app_page(&v))
 }
 
-/// What the form sent, checked: the name, the zone, and each address's
-/// origin with its environment, in the order typed.
+/// What the form sent, checked: the name and each address's origin with
+/// its environment, in the order typed. A `timezone` field (an older
+/// form) is ignored: projects own no zone (D-137).
 struct Sent {
     name: String,
-    zone: String,
     hosts: Vec<(String, String)>,
 }
 
 /// Reads the form. `Err`: the message for the person.
-fn read(f: &HashMap<String, String>, zone: &str) -> (Vec<(String, String)>, Result<Sent, String>) {
+fn read(f: &HashMap<String, String>) -> (Vec<(String, String)>, Result<Sent, String>) {
     let field = |k: &str| f.get(k).map_or("", |v| v.trim());
     let mut typed = Vec::new();
     let mut error = None;
@@ -107,15 +95,10 @@ fn read(f: &HashMap<String, String>, zone: &str) -> (Vec<(String, String)>, Resu
             "Give the production address: where your users open the app.".to_owned()
         });
     }
-    let zone = match field("timezone") {
-        "" => Ok(zone.to_owned()),
-        t => crate::api::check_timezone(t).map_err(str::to_owned),
-    };
-    let sent = match (error, zone) {
-        (Some(e), _) | (None, Err(e)) => Err(e),
-        (None, Ok(zone)) => Ok(Sent {
+    let sent = match error {
+        Some(e) => Err(e),
+        None => Ok(Sent {
             name,
-            zone,
             hosts: typed.clone(),
         }),
     };
@@ -133,19 +116,17 @@ pub(crate) async fn create(
     if let Some(r) = may_connect(&viewer) {
         return r;
     }
-    let zone = zone_of(&viewer);
     let rows: usize = f
         .get("rows")
         .and_then(|r| r.parse().ok())
         .unwrap_or(FIRST_ROWS);
-    let (typed, sent) = read(&f, &zone);
+    let (typed, sent) = read(&f);
     let name = f.get("name").map_or("", |n| n.trim());
     let again = |rows: usize, error: Option<&str>, status: StatusCode| {
         let v = openlens_ui::ConnectApp {
             rows,
             name,
             hosts: &typed,
-            zone: &zone,
             error,
         };
         html_page(status, openlens_ui::connect_app_page(&v))
@@ -163,16 +144,10 @@ pub(crate) async fn create(
         .find(|(_, e)| e == "production")
         .map(|(o, _)| o.clone())
         .unwrap_or_default();
-    let (meta, n, z, u) = (
-        state.meta.clone(),
-        s.name.clone(),
-        s.zone.clone(),
-        app_url.clone(),
-    );
+    let (meta, n, u) = (state.meta.clone(), s.name.clone(), app_url.clone());
     let maintainer = viewer.maintainer.then(|| viewer.id.clone());
     let made = tokio::task::spawn_blocking(move || {
         let p = meta.create_project(&n, None)?;
-        meta.set_project_timezone(&p.id, &z)?;
         meta.set_project_setting(&p.id, "app_url", &u)?;
         if let Some(m) = maintainer {
             meta.grant_project_to_user(&m, &p.id)?;

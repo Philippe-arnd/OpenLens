@@ -1,5 +1,6 @@
 //! The project settings page (#219): every action of `openlens-cli init`,
-//! `timezone`, `delete-project`, `verify` and `export`, from the browser.
+//! `delete-project`, `verify` and `export`, from the browser. A project
+//! has no time zone (D-137): each reader's browser picks theirs.
 //! Changes are admin-only (the access layer refuses other POSTs under /p/).
 
 use axum::extract::{Form, Path, Query, State};
@@ -174,6 +175,8 @@ async fn page_at(
             openlens_ui::message("Not found", "No such project."),
         );
     };
+    // Times on the page follow the reader (D-137), not the project.
+    let zone = crate::auth::tz_for(&state, &headers);
     let app_url = state.meta.project_setting(&p.id, "app_url").ok().flatten();
     let detected = crate::icon::detected_origin(&state, &p.id).await;
     let counts = openlens_engine::reads::day_counts(&state.query, &p.id).await;
@@ -204,7 +207,7 @@ async fn page_at(
     let releases: Vec<String> = openlens_engine::filter_options(
         &state.query,
         &p.id,
-        &crate::api::FilterQuery::default().filters(&p.timezone),
+        &crate::api::FilterQuery::default().filters(&zone),
         None,
     )
     .await
@@ -309,7 +312,7 @@ async fn page_at(
             &info,
             &openlens_ui::SettingsView {
                 tab,
-                timezone: &p.timezone,
+                timezone: &zone,
                 app_url: app_url.as_deref(),
                 detected_url: detected.as_deref(),
                 host: &host,
@@ -392,10 +395,10 @@ pub(crate) struct SaveForm {
     name: String,
     #[serde(default)]
     app_url: String,
-    timezone: String,
 }
 
-/// `POST /p/{id}/settings`: name, app address, time zone.
+/// `POST /p/{id}/settings`: name and app address. A `timezone` field (an
+/// older form) is ignored: projects own no zone (D-137).
 pub(crate) async fn save(
     _: crate::access::ProjectWrite,
     viewer: crate::access::Signed,
@@ -408,19 +411,8 @@ pub(crate) async fn save(
     // what was typed (#683); both field checks run, so both show at once.
     let typed = openlens_ui::FormErrors::new()
         .keep("project-name", &f.name)
-        .keep("project-url", &f.app_url)
-        .keep("project-tz", &f.timezone);
+        .keep("project-url", &f.app_url);
     let mut errors = typed.clone();
-    let tz = match crate::api::check_timezone(&f.timezone) {
-        Ok(tz) => tz,
-        Err(_) => {
-            errors = errors.with_field(
-                "project-tz",
-                "The time zone must be an IANA name like Europe/Paris.",
-            );
-            String::new()
-        }
-    };
     let url = f.app_url.trim().to_owned();
     let app_url = if url.is_empty() {
         String::new()
@@ -457,7 +449,6 @@ pub(crate) async fn save(
         if !m.rename_project(&id, &name)? {
             return Ok(None);
         }
-        m.set_project_timezone(&id, &tz)?;
         let before = m.project_setting(&id, "app_url")?.unwrap_or_default();
         let changed = before != app_url;
         if changed {
@@ -477,7 +468,7 @@ pub(crate) async fn save(
                 &headers,
                 Some(&id),
                 "project.update",
-                "name, app address, time zone",
+                "name, app address",
             );
             Redirect::to(&format!("/p/{id}/settings?done=saved")).into_response()
         }
@@ -588,25 +579,16 @@ pub(crate) async fn export(
 #[derive(Deserialize)]
 pub(crate) struct NewForm {
     name: String,
-    #[serde(default)]
-    timezone: String,
 }
 
-/// `POST /projects`: a new project (admins), then its settings page.
+/// `POST /projects`: a new project (admins), then its settings page. A
+/// `timezone` field (an older form) is ignored (D-137).
 pub(crate) async fn create(
     _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Form(f): Form<NewForm>,
 ) -> Response {
-    let tz = if f.timezone.trim().is_empty() {
-        None
-    } else {
-        match crate::api::check_timezone(&f.timezone) {
-            Ok(t) => Some(t),
-            Err(e) => return oops(e),
-        }
-    };
     let name = f.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > 80 {
         return oops("The name must be 1-80 characters.");
@@ -614,9 +596,6 @@ pub(crate) async fn create(
     let meta = state.meta.clone();
     match tokio::task::spawn_blocking(move || {
         let p = meta.create_project(&name, None)?;
-        if let Some(tz) = tz {
-            meta.set_project_timezone(&p.id, &tz)?;
-        }
         Ok::<_, openlens_meta::MetaError>(p.id)
     })
     .await
