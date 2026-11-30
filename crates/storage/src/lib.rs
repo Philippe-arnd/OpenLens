@@ -190,49 +190,6 @@ impl Recent {
     }
 }
 
-#[cfg(test)]
-mod recent_tests {
-    use super::{RECENT_UUIDS, Recent, uuid_key};
-
-    #[test]
-    fn a_repeated_uuid_is_dropped_until_it_is_the_oldest_forgotten() {
-        let mut r = Recent::default();
-        let first = uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2d");
-        let second = uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2e");
-        assert!(r.insert(first));
-        assert!(!r.insert(first), "a repeated uuid is dropped");
-        assert!(r.insert(second));
-        // Fill the window: the next new key pushes `first` out, not `second`.
-        for n in 0..RECENT_UUIDS - 1 {
-            assert!(r.insert(u128::MAX - n as u128));
-        }
-        assert!(!r.contains(first), "the oldest is forgotten");
-        assert!(r.contains(second), "the others are kept");
-        assert!(r.insert(first), "a forgotten uuid is stored again");
-        assert!(r.set.len() <= RECENT_UUIDS && r.order.len() <= RECENT_UUIDS);
-    }
-
-    #[test]
-    fn spellings_of_one_uuid_are_one_event() {
-        let a = uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2d");
-        assert_eq!(a, uuid_key("0192D6A4-8F3E-7C2A-9B1D-3E5F7A9C1B2D"));
-        assert_eq!(a, uuid_key("0192d6a48f3e7c2a9b1d3e5f7a9c1b2d"));
-        assert_ne!(a, uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2e"));
-    }
-
-    /// Hostile input (rule 8): an id that is not a uuid is still dropped
-    /// when repeated, and never taken for another id.
-    #[test]
-    fn an_id_that_is_not_a_uuid_is_keyed_by_its_text() {
-        let mut r = Recent::default();
-        let long = "x".repeat(1 << 16);
-        for id in ["not-a-uuid", "not-a-uuid ", "", long.as_str()] {
-            assert!(r.insert(uuid_key(id)), "{id:.12} is new");
-            assert!(!r.insert(uuid_key(id)), "{id:.12} repeated is dropped");
-        }
-    }
-}
-
 /// Group commit for the WAL (#333). Appends write under the writer's lock
 /// and return a ticket; [`Durable::wait`] then makes the ticket durable
 /// *outside* the lock. One `fsync` covers every write made before it
@@ -1026,4 +983,47 @@ pub fn prune(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
         }
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::{RECENT_UUIDS, Recent, uuid_key};
+
+    #[test]
+    fn a_repeated_uuid_is_dropped_until_it_is_the_oldest_forgotten() {
+        let mut r = Recent::default();
+        let first = uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2d");
+        let second = uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2e");
+        assert!(r.insert(first));
+        assert!(!r.insert(first), "a repeated uuid is dropped");
+        assert!(r.insert(second));
+        // Fill the window: the next new key pushes `first` out, not `second`.
+        for n in 0..RECENT_UUIDS - 1 {
+            assert!(r.insert(u128::MAX - n as u128));
+        }
+        assert!(!r.contains(first), "the oldest is forgotten");
+        assert!(r.contains(second), "the others are kept");
+        assert!(r.insert(first), "a forgotten uuid is stored again");
+        assert!(r.set.len() <= RECENT_UUIDS && r.order.len() <= RECENT_UUIDS);
+    }
+
+    #[test]
+    fn spellings_of_one_uuid_are_one_event() {
+        let a = uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2d");
+        assert_eq!(a, uuid_key("0192D6A4-8F3E-7C2A-9B1D-3E5F7A9C1B2D"));
+        assert_eq!(a, uuid_key("0192d6a48f3e7c2a9b1d3e5f7a9c1b2d"));
+        assert_ne!(a, uuid_key("0192d6a4-8f3e-7c2a-9b1d-3e5f7a9c1b2e"));
+    }
+
+    /// Hostile input (rule 8): an id that is not a uuid is still dropped
+    /// when repeated, and never taken for another id.
+    #[test]
+    fn an_id_that_is_not_a_uuid_is_keyed_by_its_text() {
+        let mut r = Recent::default();
+        let long = "x".repeat(1 << 16);
+        for id in ["not-a-uuid", "not-a-uuid ", "", long.as_str()] {
+            assert!(r.insert(uuid_key(id)), "{id:.12} is new");
+            assert!(!r.insert(uuid_key(id)), "{id:.12} repeated is dropped");
+        }
+    }
 }
