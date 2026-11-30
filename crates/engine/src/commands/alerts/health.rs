@@ -1,4 +1,4 @@
-//! What the uptime probe asks for and what counts as up (#863, D-136).
+//! What the uptime probe asks for and what counts as up (#863, D-139).
 //!
 //! Behind a reverse proxy (Traefik, Caddy, nginx, a PaaS edge) a stopped
 //! app does not answer 5xx: the proxy answers 404 or a parking page. So

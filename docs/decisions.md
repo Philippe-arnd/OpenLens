@@ -1305,7 +1305,7 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 **Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 and D-132 in this PR. Any other script, or this one on another page, needs a new decision.
 
 
-## D-136 (2026-11-30, agent for #863) Uptime: only 2xx and 3xx are up, and the health path finds itself
+## D-139 (2026-11-30, agent for #863) Uptime: only 2xx and 3xx are up, and the health path finds itself
 
 **Decision:** the uptime probe (production and monitored environments) counts an answer as up only when its final status, after at most 3 redirects, is 2xx or 3xx. Any 4xx or 5xx is down, with `HTTP <code>` as the cause; a 4xx also names the setting to check (*app stopped behind its proxy, or a wrong health path: Settings › Alerts*). While the project's health path is `/` (the default, so "unset"), the server tries the fixed `HEALTH_ROUTES` (wildcards left out) when the app address is set or changes, and once a day after that, in the background. The first that answers 2xx with a body that is not an HTML page (an HTML type with no tag at all, a bare `ok`, still counts) becomes the probe's path; if none qualifies, the probe keeps `/`. A detection that cannot reach the app keeps the route found before. Monitored environments use the route detected on production. Any other health path is the override and is never replaced. Stored as the project setting `health_detected` (address, route, time).
 
