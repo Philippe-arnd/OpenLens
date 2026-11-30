@@ -81,41 +81,36 @@ Agents: the [`release` skill](../.claude/skills/release/SKILL.md) is the checkli
 
 OpenLens follows [SemVer](https://semver.org) and keeps a [CHANGELOG](../CHANGELOG.md) in the Keep a Changelog format. Every merged change adds its line under `Unreleased`. A change that asks the operator or an app to act starts with **Breaking:** and links [the stability policy](stability.md).
 
-**The release train** (`.github/workflows/release-train.yml`, #197) cuts stable releases by itself every Tuesday at 06:17 UTC. It releases the version in `Cargo.toml` when:
-- `[Unreleased]` has entries;
+**The release train** (`.github/workflows/release-train.yml`, #197) cuts stable releases by itself every Tuesday at 06:17 UTC. It only tags: nothing is committed to `main` and no PR is opened (#808, D-140). It releases the next version (`scripts/release/next-version.sh`: the next minor after the last stable tag, or a higher version that a PR set in the `Cargo.toml` workspace, for a major release for example) when:
+- `[Unreleased]` has entries that the last release did not have;
 - the last nightly CI and image runs on `main` are green;
-- no open issue is labelled `release-blocker` or `release-hold`.
+- no open issue is labelled `release-blocker` or `release-hold` (`release-hold` is the brake).
 
-It then:
-1. tags `main` as it is (branch protection only takes PRs on `main`; tags are free), so the notes come from `[Unreleased]`;
-2. starts the publish, image and chart workflows;
-3. opens a PR that moves `[Unreleased]` under the version and the date and sets `main` to the next minor version, and merges it. If the workflow token may not open PRs (Settings → Actions → *Allow GitHub Actions to create pull requests*) and no `RELEASE_TOKEN` secret is set (a fine-grained token with contents and pull requests: write), it opens a `release-hold` issue instead, and the branch waits to be merged by hand: open its PR, let CI pass, merge, close the issue. A PR opened with the workflow token starts no `pull_request` checks (close and reopen it to start them), and since it touches `deploy/` and `Cargo.toml` it needs the code owner's approval (CODEOWNERS); a `RELEASE_TOKEN` of the owner avoids both.
+It then tags `main` as it is (branch protection only takes PRs on `main`; tags are free) and starts the publish, image, chart, npm and screenshots workflows. Everything that names the version is made from the tag at publication:
+- the builds set their version from the tag (`scripts/release/set-version.sh`: the Cargo workspace and the npm SDKs) and check that `openlens-cli --version` and `GET /version` say it;
+- the chart is packaged with the tag's version, and the plain Kubernetes manifests, the Coolify template and the Swarm stack of the release are attached to it (`scripts/release/deploy-files.sh`);
+- the notes are the `[Unreleased]` entries added since the previous release (`scripts/release/unreleased.sh`), or `docs/releases/vX.Y.Z.md` when a PR added it, and the GitHub release names the version. `CHANGELOG.md` on `main` keeps a single `[Unreleased]` section for everything after v0.11.0: the GitHub releases are the per-version record.
 
 Run it by hand from the Actions tab: `dry_run` (on by default) only reports what it would do. After a stable release, **`screenshots.yml`** retakes the README and site images on demo data (`scripts/e2e/readme-shots.mjs`, 1440×900 ×2 and a phone, optimised with oxipng) and attaches them to the release, then rebuilds Pages, which serves the latest release's images (the README shows them from the site): no commit and no PR on `main` (#808). Run by hand with a tag, it refreshes that release's images; without one, it only keeps them as the `readme-shots` artifact. Each view waits for its content, the fonts and the icons, and the run fails on a page that is missing, still loading or shows an alert; a new view is one line in `VIEWS`. The site references them as `name.png?v=<hash>` (`scripts/site/stamp.py`, at build time), so browsers and the Pages CDN fetch a new picture under a new URL. `docs/img` on `main` is only the fallback for a release without attached images. The release summary's *Images* row compares what the site serves with the release's images. The run summary lists the images that changed against the site (more than 0.5% of pixels beyond a 2% colour fuzz, so moving dates and counts on demo data are ignored).
 
-**Notes draft** (`release-notes.yml`, Mondays 15:43 UTC): when the next version has no `docs/releases/vX.Y.Z.md` and `[Unreleased]` has entries, a PR adds a draft in the house template, made from the CHANGELOG (`scripts/release/draft-notes.sh`, no LLM). It does not merge itself: reword the highlights, then merge before Tuesday and the train publishes it as the notes. Without it, the notes come from the CHANGELOG.
+**Notes draft** (`release-notes.yml`, Mondays 15:43 UTC): when the next version has no `docs/releases/vX.Y.Z.md` and `[Unreleased]` has new entries, an issue *Release notes for vX.Y.Z (draft)* holds a draft in the house template, made from the CHANGELOG (`scripts/release/draft-notes.sh`, no LLM). To publish your own notes, reword it and add it as `docs/releases/vX.Y.Z.md` in a PR before Tuesday. Without it, the notes come from the CHANGELOG.
 
-**Release summary** (`release-summary.yml`): an hour after tagging, the train starts a check of every part of the release (`scripts/release/summary.sh`): the GitHub release and its assets, the publish, image and chart runs, the image on GHCR, the site naming the version, and the reference instance's `GET /version` when the `OPENLENS_PROD_URL` repository variable is set. It is the run summary, and a comment on the release PR. Run it by hand with any tag.
+**Release summary** (`release-summary.yml`): an hour after tagging, the train starts a check of every part of the release (`scripts/release/summary.sh`): the GitHub release and its assets, the publish, image and chart runs, the image on GHCR, the site naming the version, and the reference instance's `GET /version` when the `OPENLENS_PROD_URL` repository variable is set. It is the run summary, and an issue when a part is missing. Run it by hand with any tag.
 
-**A release (vX.Y.Z):** (by hand, for a hotfix or when the train is held)
-1. In a PR:
-   - move the `Unreleased` entries of `CHANGELOG.md` under the new version and date;
-   - set the version in the `Cargo.toml` workspace, `sdk/js/package.json`, `sdk/node/package.json` and `sdk/python`;
-   - add `docs/releases/vX.Y.Z.md` (highlights, install, breaking changes, known limits, thanks) for a minor or major release.
-2. Merge it, then tag `main`: `git tag -a vX.Y.Z -m "OpenLens vX.Y.Z" && git push origin vX.Y.Z`.
-3. The tag starts, with nothing more to do:
+**A release by hand (vX.Y.Z)**, for a hotfix or when the train is held:
+1. For a minor or major release, add `docs/releases/vX.Y.Z.md` (highlights, install, breaking changes, known limits, thanks) in a PR. For a hotfix of an older minor, branch `release/X.Y` from its last tag, cherry-pick the fix, and add a `## [X.Y.Z] - date` section to that branch's CHANGELOG (the notes use it).
+2. Tag the commit: `git tag -a vX.Y.Z -m "OpenLens vX.Y.Z" && git push origin vX.Y.Z`. No version to edit: the builds take it from the tag.
+3. A tag pushed by a person starts, with nothing more to do:
    - `release.yml`: the image `ghcr.io/philippe-arnd/openlens:vX.Y.Z` (also `X.Y.Z` and `X.Y`), built and smoke-tested;
    - `k8s.yml`: the chart, installed on kind, then pushed to `oci://ghcr.io/philippe-arnd/charts/openlens`;
-   - `publish.yml`: the GitHub release, with the notes (`docs/releases/vX.Y.Z.md`, or the CHANGELOG section, plus a *Full changelog* link), the Linux binaries, the SDK bundles, the chart and `SHA256SUMS`;
-   - `npm.yml`: `@openlens-obs/web` and `@openlens-obs/node` (public repository only). A tag is published only when both `package.json` versions match it; the release train moves them with `Cargo.toml`.
+   - `publish.yml`: the GitHub release, with the notes (plus a *Full changelog* link), the Linux binaries, the SDK bundles, the chart, the deploy files and `SHA256SUMS`;
+   - `npm.yml`: `@openlens-obs/web` and `@openlens-obs/node` at the tag's version (public repository only).
 
 **Upgrades are checked** before any image is published: `scripts/upgrade-check.sh <last release image> <new image>` (run by `release.yml`) writes data with the last release, reads it back with the new image, then goes back to the last release (a rollback) and reads it again. A change that has to rewrite stored data needs its own migration and a CHANGELOG *Changed* entry.
 
-**Right after a release**, set the `Cargo.toml` workspace version to the next one being developed (after `v0.1.0`: `0.2.0`), so build releases are named after it (`v0.2.0-…` sorts after `v0.1.0`).
-
-**Build releases.** Every push to `main` that changes code publishes a build release named **`vX.Y.Z-YYMMDD-sha`**: `X.Y.Z` is the version being developed (`Cargo.toml`), `YYMMDD` the UTC date, `sha` the commit (for example `v0.2.0-261122-a1b2c3d`). It is a valid SemVer pre-release of `X.Y.Z`, so npm, Helm and image tags accept it.
+**Build releases.** Every push to `main` that changes code publishes a build release named **`vX.Y.Z-YYMMDD-sha`**: `X.Y.Z` is the next release (`scripts/release/next-version.sh`), `YYMMDD` the UTC date, `sha` the commit (for example `v0.2.0-261122-a1b2c3d`). It is a valid SemVer pre-release of `X.Y.Z`, so npm, Helm and image tags accept it.
 - It is marked *pre-release* until `vX.Y.Z` itself is tagged, and it is not published to npm.
-- It has the same assets as a release, with the `Unreleased` notes and a *Full changelog* link to the previous build.
+- It has the same assets as a release, with the `Unreleased` entries since the previous build as notes and a *Full changelog* link to the previous build.
 - The image `ghcr.io/philippe-arnd/openlens:vX.Y.Z-YYMMDD-sha` and the chart are published for it too.
 - A newer push cancels an older build that is still running. Docs-only pushes make no build.
 - *Release* → *Run workflow* with `snapshot` ticked makes one now.

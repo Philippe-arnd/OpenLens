@@ -10,6 +10,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- **Releases are only a tag** (#808, D-140): the version of a release comes from its tag, and nothing is committed to `main` when one is cut. The plain Kubernetes manifests (`openlens-k8s.yaml`), the Coolify template and the Swarm stack of each release are attached to it, on its minor channel: take them from the [latest release](https://github.com/Philippe-arnd/OpenLens/releases/latest) (the deploy guides link there) rather than from `main`, where they are no longer moved. The README and site screenshots are attached to the release too.
 - **Administration** (#883): *Instance settings* is renamed *Administration*, the audit log is one of its tabs (it was reachable only from a button on Projects), and the Projects page has one *Administration* button instead of five shortcuts. URLs are unchanged.
 - **Event-loop delay without the sampling interval** (#862): the Node SDK sent the event-loop delay with its 20 ms sampling interval included, so an idle app showed p50 ≈ 20 ms. It now sends the delay above that interval (never negative). *Releases › Runtime* shows a one-off drop of about 20 ms on the first release with the new SDK; loop delay is shown, never judged, so no verdict changes.
 

@@ -1,11 +1,12 @@
 name: Release notes draft
 
 # Monday afternoon (#258), after the morning's dependency updates: when the
-# next release (the version in Cargo.toml) has no docs/releases/vX.Y.Z.md
-# yet and [Unreleased] has entries, open a PR with a draft in the house
-# template (scripts/release/draft-notes.sh). It does not merge itself:
-# edit it, merge it before Tuesday's train, and its text is the release
-# notes. Unmerged, the train uses the CHANGELOG as before.
+# next release (scripts/release/next-version.sh) has no
+# docs/releases/vX.Y.Z.md yet and [Unreleased] has new entries, put a draft
+# in the house template (scripts/release/draft-notes.sh) in an issue,
+# "Release notes for vX.Y.Z (draft)", updated each Monday. No branch and no
+# PR on main (#808). To publish hand-written notes, a person adds the file
+# in a PR before Tuesday's train; otherwise the train uses the CHANGELOG.
 on:
   schedule:
     - cron: "43 15 * * 1"
@@ -17,8 +18,8 @@ on:
         default: true
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  issues: write
 
 concurrency:
   group: release-notes
@@ -30,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: draft
         env:
@@ -37,22 +39,23 @@ jobs:
           DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           set -euo pipefail
-          v=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          v=$(scripts/release/next-version.sh)
           file="docs/releases/v$v.md"
           skip() { echo "::notice::no draft: $1"; exit 0; }
           [ -f "$file" ] && skip "$file exists"
-          awk '/^## \[Unreleased\]/{f=1;next} /^## \[/{f=0} f' CHANGELOG.md | grep -q '^- ' || skip "nothing under [Unreleased]"
-          branch="release/notes-v$v"
-          git ls-remote --exit-code --heads origin "$branch" > /dev/null && skip "$branch is already open"
-          scripts/release/draft-notes.sh "$v" > "$file"
-          { echo "### Draft of $file"; echo; cat "$file"; } >> "$GITHUB_STEP_SUMMARY"
+          prev=$(git tag --list 'v*' --sort=-v:refname | grep -v -- - | head -1)
+          n=$(scripts/release/unreleased.sh "" "$prev" | grep -c '^- ' || true)
+          [ "$n" -gt 0 ] || skip "nothing new under [Unreleased]"
+          draft="$RUNNER_TEMP/draft.md"
+          scripts/release/draft-notes.sh "$v" > "$draft"
+          { echo "### Draft of $file"; echo; cat "$draft"; } >> "$GITHUB_STEP_SUMMARY"
           [ "$DRY" = true ] && skip "dry run"
-          git config user.name "openlens-release-train"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -q -b "$branch"
-          git add "$file"
-          git commit -qm "Release notes draft for v$v"
-          git push -q origin "$branch"
-          gh pr create --base main --head "$branch" --title "Release notes for v$v (draft)" \
-            --body "A draft of the notes of v$v from the CHANGELOG. Edit the highlights in your words, add what users must know before upgrading, then merge before Tuesday 06:17 UTC: the release train publishes this file as the notes." \
-            || echo "::warning::could not open the PR (Settings → Actions → allow GitHub Actions to create pull requests); the draft is on $branch"
+          title="Release notes for v$v (draft)"
+          body=$(printf 'A draft of the notes of v%s from the CHANGELOG, updated each Monday. To publish your own notes, add them as `%s` in a PR before Tuesday 06:17 UTC (reword the highlights, add what users must know before upgrading); otherwise the release train uses the CHANGELOG. Close this issue once v%s is out.\n\n---\n\n%s\n' "$v" "$file" "$v" "$(cat "$draft")")
+          n=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            -q "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$n" ]; then
+            gh issue edit "$n" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

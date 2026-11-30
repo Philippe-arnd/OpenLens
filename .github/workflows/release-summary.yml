@@ -5,7 +5,8 @@ name: Release summary
 # image on GHCR, the site naming the version, and the reference instance on
 # the version (`/version`; set the OPENLENS_PROD_URL repository variable,
 # skipped without it). Started by the release train an hour after it tags,
-# or by hand. Posted as the run summary and on the release's PR.
+# or by hand. Posted as the run summary; when a part is missing, also as an
+# issue (there is no release PR since #808).
 on:
   workflow_dispatch:
     inputs:
@@ -19,7 +20,7 @@ on:
 permissions:
   contents: read
   actions: read
-  pull-requests: write
+  issues: write
 
 jobs:
   summary:
@@ -39,8 +40,8 @@ jobs:
           set -uo pipefail
           scripts/release/summary.sh "$TAG" > summary.md; status=$?
           { echo "## Release $TAG"; echo; cat summary.md; } | tee -a "$GITHUB_STEP_SUMMARY"
-          pr=$(gh pr list --state all --search "Release $TAG in:title" --json number -q '.[0].number' || true)
-          if [ -n "$pr" ]; then
-            gh pr comment "$pr" --body-file <(echo "**Release summary for $TAG**"; echo; cat summary.md) || true
+          if [ "$status" != 0 ]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --title "Release $TAG is incomplete" \
+              --body-file <(echo "**Release summary for $TAG**"; echo; cat summary.md) || true
           fi
           exit $status

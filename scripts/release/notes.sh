@@ -14,13 +14,17 @@ if [ -f "docs/releases/$tag.md" ]; then
 else
   section="$version"
   case "$version" in *-*) section="Unreleased" ;; esac
-  body=$(awk -v s="## [$section]" 'index($0, s) == 1 {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md \
-    | sed -e "s#](docs/#]($repo/blob/$tag/docs/#g" -e "s#](sdk/#]($repo/blob/$tag/sdk/#g")
-  # The release train tags main before the CHANGELOG names the version.
-  if [ -z "${body//[[:space:]]/}" ] && [ "$section" != Unreleased ]; then
-    body=$(awk 'index($0, "## [Unreleased]") == 1 {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md \
-      | sed -e "s#](docs/#]($repo/blob/$tag/docs/#g" -e "s#](sdk/#]($repo/blob/$tag/sdk/#g")
+  body=""
+  # Releases before #808 have their own section (named by the bump PR).
+  if [ "$section" != Unreleased ]; then
+    body=$(awk -v s="## [$section]" 'index($0, s) == 1 {on=1; next} on && /^## \[/ {exit} on {print}' CHANGELOG.md)
   fi
+  # Since #808 main keeps one [Unreleased] section: this release's entries
+  # are those added since the previous release (scripts/release/unreleased.sh).
+  if [ -z "${body//[[:space:]]/}" ]; then
+    body=$("$(dirname "$0")/unreleased.sh" "$ref" "$prev")
+  fi
+  body=$(sed -e "s#](docs/#]($repo/blob/$tag/docs/#g" -e "s#](sdk/#]($repo/blob/$tag/sdk/#g" <<< "$body")
   [ -n "${body//[[:space:]]/}" ] || body="See the [CHANGELOG]($repo/blob/$tag/CHANGELOG.md)."
 fi
 printf '%s\n' "$body"
