@@ -70,6 +70,7 @@ mod rollup_write;
 mod routes_api;
 mod s3;
 mod scopes;
+mod sdk_bundles;
 pub mod secrets;
 mod serve;
 mod settings;
@@ -174,9 +175,11 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(metrics::readyz))
         .route("/metrics", get(metrics::metrics))
         .route("/version", get(version))
-        .route("/c.js", get(sdk))
-        .route("/r.js", get(recorder))
-        .route("/s.js", get(survey_widget))
+        .route("/c.js", get(sdk_bundles::sdk))
+        .route("/r.js", get(sdk_bundles::recorder))
+        .route("/s.js", get(sdk_bundles::survey_widget))
+        .route("/sdk/r/{file}", get(sdk_bundles::recorder_hashed))
+        .route("/sdk/s/{file}", get(sdk_bundles::survey_hashed))
         .route("/agents.md", get(agents_guide))
         .route("/api/projects/{project}/digest", get(digest::api))
         .route("/api/digest", get(digest::api_all))
@@ -267,55 +270,6 @@ pub fn router(state: AppState) -> Router {
         req
     });
     app.nest_service("/api/v1", v1)
-}
-
-/// The browser SDK, embedded at build time (`sdk/js/dist`, committed).
-const SDK_JS: &str = include_str!("../../../sdk/js/dist/openlens.min.js");
-
-/// `GET /c.js`: the SDK for script-tag installs. Cached for an hour so that
-/// SDK updates roll out quickly without hammering the server.
-async fn sdk() -> impl axum::response::IntoResponse {
-    (
-        [
-            ("content-type", "application/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=3600"),
-            ("access-control-allow-origin", "*"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        SDK_JS,
-    )
-}
-
-/// The replay recorder (rrweb, MIT), loaded lazily by the SDK.
-const RECORDER_JS: &str = include_str!("../../../sdk/js/dist/openlens-replay.min.js");
-
-/// `GET /r.js`: the replay recorder bundle.
-async fn recorder() -> impl axum::response::IntoResponse {
-    (
-        [
-            ("content-type", "application/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=3600"),
-            ("access-control-allow-origin", "*"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        RECORDER_JS,
-    )
-}
-
-/// The micro-survey widget, loaded by the SDK only when a survey is due.
-const SURVEY_JS: &str = include_str!("../../../sdk/js/dist/openlens-survey.min.js");
-
-/// `GET /s.js`: the survey widget bundle.
-async fn survey_widget() -> impl axum::response::IntoResponse {
-    (
-        [
-            ("content-type", "application/javascript; charset=utf-8"),
-            ("cache-control", "public, max-age=3600"),
-            ("access-control-allow-origin", "*"),
-            ("x-content-type-options", "nosniff"),
-        ],
-        SURVEY_JS,
-    )
 }
 
 /// The agent wiring guide, served so an agent can fetch it from the server

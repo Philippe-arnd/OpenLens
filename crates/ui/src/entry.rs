@@ -175,6 +175,81 @@ pub fn welcome(sso: bool, password: bool, errors: &FormErrors) -> Markup {
     )
 }
 
+/// What `/welcome/account` shows (#860): an invited person's first
+/// sign-in.
+#[derive(Debug, Default)]
+pub struct WelcomeAccount<'a> {
+    /// Their email, read-only.
+    pub email: &'a str,
+    /// Their name from the invitation, prefilled.
+    pub name: &'a str,
+    /// Password sign-in is on for the instance.
+    pub password: bool,
+    /// OIDC is on: the company account button.
+    pub sso: bool,
+    /// Another way back in exists (email links or OIDC), so the step may
+    /// be skipped; without one it is required.
+    pub skip: bool,
+}
+
+/// `/welcome/account`: the invited person creates their sign-in, like the
+/// owner's `/welcome`: name, email read-only, password twice (with the
+/// show/hide toggle), the company account when OIDC is on.
+pub fn welcome_account(v: &WelcomeAccount<'_>, errors: &FormErrors) -> Markup {
+    auth_page(
+        "Create your sign-in",
+        html! {
+            h1 #auth-h { "Welcome to OpenLens" }
+            p { "You were invited. Create your sign-in now: this link works once, and you come back with it." }
+            (errors.summary())
+            @if v.password {
+                form.auth-form method="post" action="/welcome/account" {
+                    label.field for="name" {
+                        "Your name"
+                        (errors.message("name"))
+                        input #name name="name" type="text" autocomplete="name" maxlength="80"
+                            value=(errors.value("name", Some(v.name)).unwrap_or_default())
+                            aria-invalid=[errors.invalid("name")] aria-describedby=[errors.described_by("name")];
+                    }
+                    label.field for="email" {
+                        "Your email"
+                        input #email type="email" autocomplete="username" value=(v.email) readonly;
+                    }
+                    label.field for="password" {
+                        "Password"
+                        (errors.message("password"))
+                        input #password name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="200" autofocus[errors.is_empty()]
+                            aria-invalid=[errors.invalid("password")] aria-describedby=[errors.described_by("password")];
+                        small { "At least 12 characters; a few words work well." }
+                    }
+                    label.field for="again" {
+                        "Again"
+                        (errors.message("again"))
+                        input #again name="again" type="password" autocomplete="new-password" required minlength="12" maxlength="200"
+                            aria-invalid=[errors.invalid("again")] aria-describedby=[errors.described_by("again")];
+                    }
+                    (crate::password_toggle::toggle("password again"))
+                    (crate::password_toggle::script())
+                    button.btn.primary type="submit" { "Create my sign-in" }
+                }
+            }
+            @if v.sso {
+                a.btn href="/oidc/start" { (icon("shield")) "Use your company account" }
+            }
+            @if !v.password && !v.sso {
+                p { "Password sign-in is off on this server: you sign in with a link sent to " b { (v.email) } " from the sign-in page." }
+            }
+            @if !v.password && !v.sso {
+                a.btn href="/" { "Continue" }
+            } @else if v.skip {
+                a.btn.ghost href="/" { "Skip, I'll sign in with an email link" }
+            } @else if v.password {
+                p.small { "Required: without a password you could not sign in again once this link is used." }
+            }
+        },
+    )
+}
+
 /// The generic empty-state card of a message page (#551): the drawing,
 /// the title, the reason, and what follows it.
 fn message_card(title: &str, body: Markup, after: Markup) -> Markup {

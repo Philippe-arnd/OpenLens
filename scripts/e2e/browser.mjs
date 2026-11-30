@@ -188,7 +188,7 @@ if (admin) {
     await t.waitForTimeout(3000);
     const stored = await t.evaluate(() => localStorage.length);
     const cookies = (await ctx.cookies()).length;
-    const replay = urls.some((u) => u.includes("/r.js") || u.includes("/r?"));
+    const replay = urls.some((u) => u.includes("/r.js") || u.includes("/sdk/r/") || u.includes("/r?"));
     const ids = bodies.flatMap((x) => { try { return JSON.parse(x).batch.map((e) => e.distinct_id); } catch { return []; } });
     const problems = [];
     if (cookies) problems.push(`${cookies} cookie(s)`);

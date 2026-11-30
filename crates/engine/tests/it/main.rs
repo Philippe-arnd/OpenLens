@@ -905,10 +905,10 @@ async fn internal_users_are_left_out_unless_included() {
     assert_eq!(b.users.mau, 2);
 }
 
-/// Days are the project's days (D-017): an event at 00:30 UTC belongs to the
+/// Days are the reader's days (D-137): an event at 00:30 UTC belongs to the
 /// day before in Los Angeles.
 #[tokio::test]
-async fn days_follow_the_project_time_zone() {
+async fn days_follow_the_readers_time_zone() {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     let now = Utc::now();

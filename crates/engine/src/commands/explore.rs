@@ -337,22 +337,19 @@ impl Command for Forms {
 pub struct ChurnInput {
     /// Project id.
     pub project: String,
-    /// The board filters; the defaults in the project's time zone when
+    /// The board filters; the defaults (UTC days, D-137) when
     /// absent.
     #[serde(default)]
     pub filters: Option<Filters>,
 }
 
-/// The churn report of `p`, with `f` or the defaults in its time zone.
+/// The churn report of `p`, with `f` or the defaults (UTC days).
 async fn churn_report<H: Host>(
     host: &H,
     p: &Project,
     f: Option<Filters>,
 ) -> crate::Result<ChurnReport> {
-    let f = f.unwrap_or_else(|| Filters {
-        tz: p.timezone.clone(),
-        ..Filters::default()
-    });
+    let f = f.unwrap_or_default();
     let map = map(host, &p.id).await;
     crate::churn(host.query(), &p.id, map.as_ref(), &f).await
 }

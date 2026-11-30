@@ -79,7 +79,7 @@ pub async fn with_releases<H: Host>(
 ) -> Result<Delivery, Error> {
     let days = check_days(&input)?;
     let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-    let tz = caller.tz.clone().unwrap_or_else(|| p.timezone.clone());
+    let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
     let env = input
         .environment
         .as_deref()

@@ -22,8 +22,9 @@ pub enum By {
 /// One step of a project's setup.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectStep {
-    /// Stable key: `events`, `app_url`, `roles`, `map`, `release`,
-    /// `alerts` (required), `source_maps`, `s3`, `smtp`, `ai` (optional).
+    /// Stable key: `app_url`, `map`, `events`, `roles`, `release`
+    /// (required, in this order, #857), `alerts`, `deploys` (#864),
+    /// `source_maps`, `s3`, `smtp`, `ai` (optional).
     pub key: &'static str,
     /// What it is, for a person.
     pub label: &'static str,
@@ -99,7 +100,12 @@ pub(super) struct Facts {
     pub(super) app_url: Option<String>,
     pub(super) roles: bool,
     pub(super) map_version: Option<i64>,
+    /// The SDK sends a release (#834, #864): what the verdicts need.
     pub(super) release: bool,
+    /// A deploy is recorded (deploy hook, `openlens-cli release`,
+    /// `record_release`): optional, it adds deploy times and release
+    /// notes (#864).
+    pub(super) deploys: bool,
     pub(super) alerts: bool,
     pub(super) alerts_inherited: bool,
     /// Alert channels serving the project that failed their last 5
@@ -137,9 +143,10 @@ pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
             .filter(|u| !u.is_empty()),
         roles,
         map_version: meta.feature_map(project).ok().flatten().map(|(v, _)| v),
-        // A recorded deploy, or a release seen in the events (#834).
-        release: meta.deploys(project, 0).is_ok_and(|d| !d.is_empty())
-            || release_seen(meta, project).is_some(),
+        // #864: the required step is the SDK's release tag (#834); a
+        // recorded deploy is its own, optional step.
+        release: release_seen(meta, project).is_some(),
+        deploys: meta.deploys(project, 0).is_ok_and(|d| !d.is_empty()),
         alerts: (a.email && instance.smtp) || served,
         alerts_inherited: served && !own,
         alerts_failing: crate::commands::alert_channels::routing::failing(meta, project),
@@ -153,7 +160,7 @@ fn how(key: &str, done: bool) -> Option<How> {
     if done {
         return None;
     }
-    if key == "source_maps" {
+    if key == "source_maps" || key == "deploys" {
         return Some(How {
             tool: "record_release",
             section: "5d. Record each release from the deploy step",
@@ -197,15 +204,13 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             None
         },
     };
+    // #857: the required steps in the order things happen: the person
+    // gives the app address (*Connect an app*), then the agent's steps in
+    // the order it does them. It pushes the map before the first page
+    // load is confirmed; the roles come from `identify` in the events, so
+    // they are only seen after the first event. An alert channel is
+    // optional, first of the optional ones.
     let steps = vec![
-        step(
-            "events",
-            "First event received",
-            By::Agent,
-            true,
-            f.events,
-            None,
-        ),
         step(
             "app_url",
             "App address (your production site)",
@@ -213,14 +218,6 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             true,
             f.app_url.is_some(),
             f.app_url.clone(),
-        ),
-        step(
-            "roles",
-            "Users identified, with their role",
-            By::Agent,
-            true,
-            f.roles,
-            None,
         ),
         step(
             "map",
@@ -231,8 +228,24 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             f.map_version.map(|v| format!("Version {v}")),
         ),
         step(
+            "events",
+            "First event received",
+            By::Agent,
+            true,
+            f.events,
+            None,
+        ),
+        step(
+            "roles",
+            "Users identified, with their role",
+            By::Agent,
+            true,
+            f.roles,
+            None,
+        ),
+        step(
             "release",
-            "Releases recorded",
+            "Release tagged",
             By::Agent,
             true,
             f.release,
@@ -242,9 +255,17 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             "alerts",
             "An alert channel (email, webhook or ntfy)",
             By::Human,
-            true,
+            false,
             f.alerts,
             alerts_detail(f),
+        ),
+        step(
+            "deploys",
+            "Deploys recorded",
+            By::Agent,
+            false,
+            f.deploys,
+            None,
         ),
         step(
             "source_maps",
@@ -349,5 +370,71 @@ mod tests {
                 .all(|st| st.by == By::Human)
         );
         assert!(s.done < s.total);
+    }
+
+    /// #857: the required steps come in the order things happen (the
+    /// person's app address, then the agent's steps as it does them), and
+    /// an alert channel is optional: the setup is complete without one.
+    #[test]
+    fn required_steps_follow_the_wiring_order_and_alerts_are_optional() {
+        let s = checklist("a", "Shop", &Facts::default());
+        let at = |key: &str| s.steps.iter().position(|st| st.key == key);
+        let req: Vec<&ProjectStep> = s.steps.iter().filter(|st| st.required).collect();
+        assert_eq!(req.first().map(|st| st.key), Some("app_url"));
+        assert_eq!(req.last().map(|st| st.key), Some("release"));
+        assert!(at("map") < at("events") && at("events") < at("roles"));
+        // The required ones come first, the alert channel leads the rest.
+        let first_optional = s.steps.iter().position(|st| !st.required);
+        assert!(first_optional == Some(req.len()) && first_optional == at("alerts"));
+        let wired = Facts {
+            events: true,
+            app_url: Some("https://shop.example.com".into()),
+            roles: true,
+            map_version: Some(1),
+            release: true,
+            ..Facts::default()
+        };
+        let s = checklist("a", "Shop", &wired);
+        assert!(s.complete() && s.steps.iter().any(|st| st.key == "alerts" && !st.done));
+    }
+
+    /// #864: the SDK's release tag is the required step; a recorded
+    /// deploy is optional and never changes `done/total`, so a project
+    /// whose deploys are never recorded is still set up.
+    #[test]
+    fn a_release_tag_is_required_and_recorded_deploys_are_optional() {
+        let tagged = Facts {
+            events: true,
+            app_url: Some("https://shop.example.com".into()),
+            roles: true,
+            map_version: Some(1),
+            release: true,
+            ..Facts::default()
+        };
+        let s = checklist("a", "Shop", &tagged);
+        let of = |s: &ProjectSetup, key: &str| s.steps.iter().find(|st| st.key == key).cloned();
+        assert!(of(&s, "release").is_some_and(|st| st.required && st.done));
+        assert!(of(&s, "deploys").is_some_and(|st| !st.required && !st.done && st.how.is_some()));
+        assert!(s.complete());
+        let deployed = checklist(
+            "a",
+            "Shop",
+            &Facts {
+                deploys: true,
+                ..tagged.clone()
+            },
+        );
+        assert_eq!((deployed.done, deployed.total), (s.done, s.total));
+        // A deploy recorded without the SDK's tag does not tick the tag.
+        let untagged = checklist(
+            "a",
+            "Shop",
+            &Facts {
+                release: false,
+                deploys: true,
+                ..tagged
+            },
+        );
+        assert!(!untagged.complete() && untagged.done < s.done);
     }
 }

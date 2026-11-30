@@ -18,10 +18,7 @@ pub(super) async fn click_map_for(
 ) -> Result<(openlens_engine::ClickMap, String), openlens_engine::EngineError> {
     let map = crate::load_map(state, &p.id).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-    let f = openlens_engine::Filters {
-        tz: p.timezone.clone(),
-        ..openlens_engine::Filters::default()
-    };
+    let f = openlens_engine::Filters::default();
     Ok((
         openlens_engine::click_map(&state.query, &p.id, &src, &f, path).await?,
         src,
@@ -42,7 +39,7 @@ pub(super) async fn heatmap_page(
         );
     };
     let f = openlens_engine::Filters {
-        tz: auth::tz_for(&state, &headers, &p.timezone),
+        tz: auth::tz_for(&state, &headers),
         ..openlens_engine::Filters::default()
     };
     // The Heatmap tab (#592) names no page: open the most viewed one, or

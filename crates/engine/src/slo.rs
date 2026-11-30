@@ -52,7 +52,7 @@ const DAY: i64 = 86_400;
 #[derive(Debug, Clone, Serialize)]
 pub struct WindowFigure {
     /// `24h`, `7d`, `30d`, `90d`, `month` (this calendar month so far, in
-    /// the project's zone), `last_month` or `365d`.
+    /// the caller's zone, else UTC), `last_month` or `365d`.
     pub label: &'static str,
     /// Time up over time measured (0 to 1); `None` when nothing was
     /// measured.
@@ -459,7 +459,7 @@ fn months(tz: &str, now: DateTime<Utc>) -> (i64, i64) {
 }
 
 /// An environment's figures over every window, and its SLO when a target
-/// is set. Months are calendar months in `tz` (the project's zone).
+/// is set. Months are calendar months in `tz` (the reader's zone).
 ///
 /// # Errors
 /// An odd environment name, or the store.

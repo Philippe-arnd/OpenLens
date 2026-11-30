@@ -25,8 +25,6 @@ pub struct ConnectApp<'a> {
     pub name: &'a str,
     /// The addresses typed with their environment, kept likewise.
     pub hosts: &'a [(String, String)],
-    /// The zone a new project starts in (the person's, else UTC).
-    pub zone: &'a str,
     /// What is wrong with what was sent.
     pub error: Option<&'a str>,
 }
@@ -59,9 +57,6 @@ pub fn connect_app_page(v: &ConnectApp<'_>) -> Markup {
                     label.field { "Name"
                         input type="text" name="name" required maxlength="80" value=(v.name) placeholder="My app";
                         small { "As your team calls it. One project per app." }
-                    }
-                    label.field { "Time zone" (crate::components::zone_select("timezone", v.zone, None))
-                        small { "Days and weeks of every number start in it." }
                     }
                 }
                 div.section-head { h2 { "Its addresses" } }
@@ -147,7 +142,6 @@ mod tests {
             rows: 3,
             name: "Shop",
             hosts: &hosts,
-            zone: "Europe/Paris",
             error: Some("The second address must start with https://."),
         };
         let html = connect_app_page(&v).into_string();
@@ -165,6 +159,8 @@ mod tests {
         assert_eq!(html.matches("name=\"url").count(), MAX_ROWS);
         assert!(!html.contains("name=\"more\""), "no row past the last");
         assert!(!html.contains("<script"));
+        // Projects own no time zone (D-137): each reader's browser picks it.
+        assert!(!html.contains("name=\"timezone\""));
     }
 
     #[test]

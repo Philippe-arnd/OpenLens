@@ -471,7 +471,7 @@ impl Command for List {
         input: ProjectInput,
     ) -> Result<Evaluated, Error> {
         let p = project(host, &input.project).await?;
-        let tz = caller.tz.clone().unwrap_or_else(|| p.timezone.clone());
+        let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
         evaluate(host, &p, &tz).await
     }
 }
@@ -497,7 +497,7 @@ impl Command for Set {
 
     async fn run<H: Host>(host: &H, caller: &Caller, input: SetGoalInput) -> Result<Goal, Error> {
         let p = project(host, &input.project).await?;
-        let tz = caller.tz.clone().unwrap_or_else(|| p.timezone.clone());
+        let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
         let ev = Box::pin(evaluate(host, &p, &tz)).await?;
         set_evaluated(host.meta(), &p.id, &ev, input.goal)
     }

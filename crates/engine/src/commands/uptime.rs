@@ -297,7 +297,7 @@ impl Command for GetReport {
     ) -> Result<crate::slo::Report, Error> {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let env = input.environment.as_deref().unwrap_or(PRODUCTION);
-        crate::slo::report(host.meta(), &p.id, env, &p.timezone, Utc::now())
+        crate::slo::report(host.meta(), &p.id, env, "UTC", Utc::now())
     }
 }
 

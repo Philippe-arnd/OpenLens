@@ -74,7 +74,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             "body": {"type": "string", "maxLength": 4000, "description": "Plain text; markup is shown as text"},
             "level": {"type": "string", "enum": ["information", "degraded", "outage", "resolved"], "description": "How bad it is (default: information)"},
             "components": {"type": "array", "items": {"type": "string"}, "description": "production or environment names"},
-            "start": {"type": "string", "description": "RFC 3339, Unix seconds or YYYY-MM-DD HH:MM in the project's zone"},
+            "start": {"type": "string", "description": "RFC 3339, Unix seconds or YYYY-MM-DD HH:MM in UTC"},
             "end": {"type": "string", "description": "When it ends, in the same forms as start (none: open-ended)"},
             "pinned": {"type": "boolean", "description": "Pin at the top (information only; unpins the others)"},
             "incident": {"type": "integer", "description": "The incident it follows (id from `announcements` offers)"}

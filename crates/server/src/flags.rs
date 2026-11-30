@@ -165,7 +165,7 @@ pub(crate) async fn public(
     // The share of sessions to record from their start (#327, D-035), and
     // of those that send the distribution-only events (#702, D-107): one
     // daily count for both.
-    let replay = crate::replay::rate(&state, &project.id, &project.timezone).await;
+    let replay = crate::replay::rate(&state, &project.id, "UTC").await;
     // The project's other hosts in this page's environment (#710, D-112).
     let sisters = crate::environments::sister_hosts(&state, &project.id, &headers);
     (
