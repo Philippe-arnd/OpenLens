@@ -1,4 +1,6 @@
 # An example overlay: own namespace, pinned image, Ingress on your host.
+# Set newTag to the latest release (github.com/Philippe-arnd/OpenLens/releases/latest):
+# this copy is not moved at each release (#808).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: openlens

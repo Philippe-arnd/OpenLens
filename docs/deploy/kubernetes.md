@@ -33,7 +33,7 @@ No value is required. The common ones:
 | `adminToken.existingSecret` | generated | to bring your own token Secret |
 | `extraEnvFrom` | none | optional features (step 5) |
 
-**Kustomize / plain manifests** (no Helm): `kubectl apply -k deploy/k8s/base -n openlens`. The base is rendered from the chart, so it behaves the same. `deploy/k8s/example` shows an overlay with a namespace, a pinned image and an Ingress on your host (the `components/ingress` component).
+**Plain manifests** (no Helm): every release attaches them, rendered from its chart and pinned to its image: `kubectl apply -n openlens -f https://github.com/Philippe-arnd/OpenLens/releases/latest/download/openlens-k8s.yaml` (or `releases/download/vX.Y.Z/openlens-k8s.yaml` for a given release). **Kustomize:** `deploy/k8s/base` is the same base, and `deploy/k8s/example` shows an overlay with a namespace, a pinned image and an Ingress on your host (the `components/ingress` component). Set its `newTag` to the [latest release](https://github.com/Philippe-arnd/OpenLens/releases/latest): the copy on `main` is not moved at each release.
 
 **Check:** `kubectl -n openlens rollout status statefulset/openlens` succeeds. With Helm, `helm test openlens -n openlens` passes; it probes `/healthz` through the Service.
 

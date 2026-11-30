@@ -7,7 +7,8 @@ OpenLens keeps its data on one local volume and is its only writer, so the stack
 ## Run
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/Philippe-arnd/OpenLens/main/deploy/swarm/openlens.yaml
+# The stack of the newest release, on its minor channel (attached to every release).
+curl -fsSL -o openlens.yaml https://github.com/Philippe-arnd/OpenLens/releases/latest/download/openlens-swarm.yaml
 # Edit OPENLENS_PUBLIC_URL. The 1 GiB memory limit covers about 4 M events in 90 days.
 docker node update --label-add openlens=data <node>
 docker stack deploy -c openlens.yaml openlens
