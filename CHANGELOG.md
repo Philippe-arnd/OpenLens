@@ -4,6 +4,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+### Changed
+
+- Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
+
 ## [0.11.0] - 2026-11-29
 
 ### Added
