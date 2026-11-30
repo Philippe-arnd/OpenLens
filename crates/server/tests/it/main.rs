@@ -50,6 +50,7 @@ mod time_zone;
 mod token_owners;
 mod totp;
 mod voice;
+mod welcome_account;
 
 struct Harness {
     _dir: tempfile::TempDir,

@@ -483,7 +483,7 @@ pub fn users(
             @if let Some((email, link)) = new_link {
                 section.card.wide {
                     h2.mint { (icon("task")) "Login link for " (email) }
-                    p { "Send this one-time link (valid 7 days, 24 hours after a password reset):" }
+                    p { "Send them this one-time link, with: “Open this link to create your sign-in (valid 7 days).” After a password reset it is valid 24 hours." }
                     pre.snippet { code { (link) } }
                 }
             }

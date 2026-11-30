@@ -6,6 +6,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Added
 
+- An invited person's login link opens *Create your sign-in* (`/welcome/account`) while they have no password and no company (OIDC) identity: name prefilled, email read-only, password twice, the company account when OIDC is on. It can be skipped only when another way back in exists (email sign-in links or OIDC). Then they continue on their *Get started* (admins and App maintainers). Later links go to the board as before, and once the sign-in exists the page is never reachable again, so a link cannot replace a password. Audited as `user.account_created` (#860).
 - **The agent tools' views in the API and the CLI** (#690): what `map_overview`, `suggest_map_changes`, `feature_relations`, `insights` and `kpi_report` answer is now computed by engine commands, served at `GET /api/projects/{id}/feature-map/overview`, `…/feature-map/suggestions?limit=`, `…/feature-map/relations?feature=`, `…/insights` and `…/kpi-report?by=`, and printed by `openlens-cli features overview|suggestions|relations`, `openlens-cli insights` and `openlens-cli kpi-report`. The MCP tools answer exactly as before.
 
 ### Changed
