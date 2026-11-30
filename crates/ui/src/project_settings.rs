@@ -418,7 +418,7 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                     (alert_row("budget_spent", a.budget_spent, "Error budget spent", "With an availability target (Uptime): once, when its 30-day budget is used up.", html! {}))
                     (alert_row("budget_burn", a.budget_burn, "Error budget burning fast", "At the last day's rate, what is left of the budget is gone within 2 days.", html! {}))
                 }
-                datalist id="health-paths" { option value="/" {} option value="/healthz" {} option value="/readyz" {} option value="/health" {} }
+                datalist id="health-paths" { option value="/api/health" {} option value="/health" {} option value="/healthz" {} option value="/readyz" {} option value="/" {} }
                 fieldset {
                     legend { "Quiet hours" }
                     div.form-grid {

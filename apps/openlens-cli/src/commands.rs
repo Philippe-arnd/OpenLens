@@ -307,6 +307,43 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
+    /// The board's insights, paths to value, readiness and role gaps
+    /// (JSON).
+    Insights {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Environment (default production).
+        #[arg(long)]
+        env: Option<String>,
+        /// Only this role.
+        #[arg(long)]
+        role: Option<String>,
+        /// Only this release.
+        #[arg(long)]
+        release: Option<String>,
+    },
+    /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
+    /// top features, roles and releases, plans when the map declares
+    /// them, and with --by a breakdown (JSON).
+    KpiReport {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Environment (default production).
+        #[arg(long)]
+        env: Option<String>,
+        /// Only this role.
+        #[arg(long)]
+        role: Option<String>,
+        /// Only this release.
+        #[arg(long)]
+        release: Option<String>,
+        /// Break down by role, plan, account, environment, release, page
+        /// or feature.
+        #[arg(long)]
+        by: Option<String>,
+    },
     /// Where this server's setup stands (#779): the Get started steps, each
     /// project's wiring, the next step and what to propose to the user.
     Onboarding,
@@ -704,5 +741,32 @@ pub(super) enum FeaturesCmd {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
+    },
+    /// Map health without its findings: score, coverage, features, areas,
+    /// adoption ladder (JSON).
+    Overview {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
+    /// The map changes map health suggests, each with its evidence and
+    /// patch (JSON).
+    Suggestions {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Suggestions listed, 1 to 50 (default 10).
+        #[arg(long)]
+        limit: Option<u64>,
+    },
+    /// Relations inferred between features from 30 days of sessions
+    /// (JSON).
+    Relations {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Only the relations of this feature key.
+        #[arg(long)]
+        feature: Option<String>,
     },
 }

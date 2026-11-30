@@ -141,6 +141,52 @@ fn verify_lists_every_release_layer_as_active_on_a_wired_app() {
 }
 
 #[test]
+fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic() {
+    fn probe_check(sql: fn(&str) -> Vec<Value>) -> Value {
+        let mut fake = wired();
+        fake.sql = sql;
+        let report = verify_report(&fake, "app").unwrap();
+        assert_eq!(report["ok"], true, "a probe is not a wiring failure");
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["check"] == "route stats are app traffic")
+            .cloned()
+            .unwrap()
+    }
+    let probed = probe_check(|q| {
+        if q.contains("$request_stats") {
+            vec![
+                json!({ "route": "GET (unmatched)", "n": 960, "sessions": 0 }),
+                json!({ "route": "GET /api/items", "n": 14, "sessions": 3 }),
+            ]
+        } else if q.contains("GROUP BY") {
+            Vec::new()
+        } else {
+            n(5)
+        }
+    });
+    assert_eq!(probed["ok"], false);
+    assert_eq!(probed["detail"]["route"], "GET (unmatched)");
+    assert!(probed["fix"].as_str().unwrap().contains("/api/health"));
+    // The same volume, but people behind it (sessions): app traffic.
+    let real = probe_check(|q| {
+        if q.contains("$request_stats") {
+            vec![
+                json!({ "route": "GET /", "n": 960, "sessions": 40 }),
+                json!({ "route": "GET /api/items", "n": 14, "sessions": 3 }),
+            ]
+        } else if q.contains("GROUP BY") {
+            Vec::new()
+        } else {
+            n(5)
+        }
+    });
+    assert_eq!(real["ok"], true);
+}
+
+#[test]
 fn verify_says_what_is_missing_without_failing_the_wiring() {
     // A server that predates verdicts: no `verdict` on its releases.
     let older = Fake::new(

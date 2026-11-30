@@ -16,7 +16,8 @@
 //! - a route the verdict judged slower between two releases of the span
 //!   is left out ([`regressed`]): that release explains it, and the
 //!   release finding already says so;
-//! - health checks (D-110) and the SDKs' `(unmatched)` / `(regex)` names
+//! - health checks (D-110) and the SDKs' `(unmatched)`, `(static)` and
+//!   `(regex)` names
 //!   are never judged.
 //!
 //! What was ruled out comes with it, from data already stored: the
@@ -141,18 +142,13 @@ pub struct Drift {
     pub runtime: RuntimeMove,
 }
 
-/// A route name the SDKs give when no template is known: never judged.
-fn unnamed(route: &str) -> bool {
-    route.starts_with('(')
-}
-
 /// The routes of `recent` slowing down against `before`, by this module's
 /// rule, most requests first (pure).
 #[must_use]
 pub fn slowing(recent: &[RouteStat], before: &[RouteStat]) -> Vec<(RouteStat, RouteStat)> {
     let mut out: Vec<(RouteStat, RouteStat)> = recent
         .iter()
-        .filter(|r| !unnamed(&r.route) && !super::health::is_health_check(&r.route, None))
+        .filter(|r| !super::unnamed(&r.route) && !super::health::is_health_check(&r.route, None))
         .filter_map(|r| {
             let b = before
                 .iter()
