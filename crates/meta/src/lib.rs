@@ -39,9 +39,6 @@ pub struct Project {
     pub name: String,
     /// Public capture key (safe to ship in the browser).
     pub api_key: String,
-    /// IANA time zone the team works in (`Europe/Paris`); days and weeks of
-    /// every KPI are counted in it (D-017). `UTC` until set.
-    pub timezone: String,
 }
 
 /// A known user, with the dimensions OpenLens slices by.
@@ -130,6 +127,8 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   api_key TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,
+  -- Read by nothing since D-137 (#858): projects own no time zone. Kept
+  -- so older databases need no destructive migration.
   timezone TEXT NOT NULL DEFAULT 'UTC'
 );
 CREATE TABLE IF NOT EXISTS persons (

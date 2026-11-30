@@ -260,7 +260,7 @@ pub async fn board_reusing(
     };
     let w30 = clause(30)?;
     let w14 = clause(14)?;
-    // Days are the project's days (D-017).
+    // Days are the reader's days (D-017).
     let day = f.day()?;
     let w7 = f.clause(7)?;
 

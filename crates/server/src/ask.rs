@@ -193,10 +193,7 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
     {
         return b;
     }
-    let mut s = format!(
-        "# Project {} (id {}), time zone {}\n",
-        p.name, p.id, p.timezone
-    );
+    let mut s = format!("# Project {} (id {}), days in UTC\n", p.name, p.id);
     if let Some((m, v)) = &map {
         s.push_str(&format!(
             "\n## Feature map v{v}\nkey\tname\tarea\tsuccess event\n"
@@ -290,7 +287,7 @@ async fn run_tool(
     admin: bool,
     c: &Call,
 ) -> (String, Option<(String, String)>) {
-    // Ask counts in the project's time zone (D-020), whoever asks.
+    // Ask counts days in UTC (D-137), whoever asks.
     let caller = Caller::default();
     let arg = |k: &str| c.args.get(k).and_then(Value::as_str).map(str::to_owned);
     let project = ask_cmd::ProjectInput {

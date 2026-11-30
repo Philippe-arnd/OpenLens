@@ -20,7 +20,7 @@ use crate::api::FilterQuery;
 
 /// The board's query: the filters, and `window=fixed` for the fixed 7-,
 /// 14- and 30-day windows instead of the release window (D-055), or
-/// `since=<release>` or `from=&to=` (`YYYY-MM-DD`, the project's days) for
+/// `since=<release>` or `from=&to=` (`YYYY-MM-DD`, the reader's days) for
 /// a past release or a date range (D-060). The board page reads the same.
 #[derive(Deserialize, Default)]
 pub(crate) struct BoardQuery {
@@ -171,7 +171,7 @@ pub(crate) async fn api_estimate(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let f = match q.filters(&p.timezone) {
+    let f = match q.filters("UTC") {
         Ok(f) => f,
         Err(e) => return crate::apierr::json(StatusCode::BAD_REQUEST, e),
     };

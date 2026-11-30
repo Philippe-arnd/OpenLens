@@ -438,7 +438,7 @@ pub(crate) async fn capture(
     let st = state.clone();
     let pid = project.id.clone();
     let mut events = normalized.events;
-    let tz = project.timezone.clone();
+    let tz = "UTC".to_owned();
     let stored = tokio::task::spawn_blocking(move || -> Result<usize, String> {
         // Forgotten people stay forgotten (#230): a metadata read, so off
         // the async workers (#676).

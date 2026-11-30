@@ -4,7 +4,7 @@
 //! `min(1, budget / yesterday's active users)`. The budget is
 //! [`DAILY_BUDGET`] on a small disk and grows with a larger one
 //! ([`crate::capacity`], #606, D-088). Active users are the distinct
-//! people with events yesterday, in the project's time zone (D-017), in
+//! people with events yesterday, in UTC (D-137), in
 //! production. With no data yet every session is recorded. Sessions left
 //! out still keep the last minute or two in the browser's memory and send
 //! it when an error or a rage click happens (see `sdk/js/src/replay.ts`).

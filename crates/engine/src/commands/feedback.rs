@@ -73,7 +73,6 @@ impl Command for List {
                 .filter(|e| !e.is_empty())
                 .unwrap_or(crate::releases::PRODUCTION)
                 .to_owned(),
-            tz: p.timezone.clone(),
             ..crate::Filters::default()
         };
         feedback::feedback(

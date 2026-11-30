@@ -717,7 +717,7 @@ pub(crate) async fn api_vitals(
     let Some(p) = project(&state, &id).await else {
         return crate::apierr::json(StatusCode::NOT_FOUND, "unknown project");
     };
-    let f = q.filters(&p.timezone);
+    let f = q.filters("UTC");
     match cmd::Vitals::run(&state, &Caller::default(), filtered(&p, &f)).await {
         Ok(v) => axum::Json(serde_json::json!({ "filters": f, "vitals": v })).into_response(),
         Err(Error::NotFound) => crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
@@ -873,7 +873,7 @@ pub(crate) async fn api_flows(
     let Ok(q) = serde_urlencoded::from_str::<FlowParams>(&raw.unwrap_or_default()) else {
         return crate::apierr::json(StatusCode::BAD_REQUEST, "bad query");
     };
-    let f = q.f.filters(&p.timezone);
+    let f = q.f.filters("UTC");
     match cmd::Flows::run(&state, &Caller::default(), flows_input(&p, &f, &q)).await {
         Ok(flow) => axum::Json(flow).into_response(),
         Err(Error::NotFound) => crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),

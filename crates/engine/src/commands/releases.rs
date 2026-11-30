@@ -51,7 +51,7 @@ async fn list<H: Host>(
     input: &ListInput,
 ) -> Result<(Releases, openlens_meta::Project), Error> {
     let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-    let tz = caller.tz.clone().unwrap_or_else(|| p.timezone.clone());
+    let tz = caller.tz.clone().unwrap_or_else(|| "UTC".to_owned());
     let builds = host
         .meta()
         .release_builds(&p.id)
