@@ -1,5 +1,5 @@
 //! Who wires the apps (#841 A): on the admin's *Get started*, two actions
-//! (wire an app yourself, or give the apps' maintainers access); the page
+//! (*Wire an app*, or *Create a team member*, #857); the page
 //! that invites App maintainers (#844); and a maintainer's own *Get
 //! started*, their coding agent then, optional, an app.
 
@@ -16,12 +16,12 @@ pub(crate) fn who_wires() -> Markup {
                 a.choice href="/setup/agent" {
                     span.choice-icon aria-hidden="true" { (icon("code")) }
                     b { "Wire an app" }
-                    span.small.muted { "You have maintainer access to the app's repository: connect your coding agent, it does the wiring." }
+                    span.small.muted { "You can open the app's code: connect your coding agent, it does the wiring." }
                 }
                 a.choice href="/setup/maintainers" {
                     span.choice-icon aria-hidden="true" { (icon("users")) }
-                    b { "Give app maintainers access to OpenLens" }
-                    span.small.muted { "Invite the people who own the apps' code as App maintainers: each connects their own agent with their own token." }
+                    b { "Create a team member" }
+                    span.small.muted { "Invite the people who own the apps' code: each connects their own agent." }
                 }
             }
         }
@@ -32,11 +32,11 @@ pub(crate) fn who_wires() -> Markup {
 /// Team's invite (`/users`) with the role set.
 pub fn invite_maintainers_page(projects: &[String]) -> Markup {
     layout(
-        "Give app maintainers access",
+        "Create a team member",
         None,
         html! {
             div.heading { div {
-                h1 { (icon("users")) "Give app maintainers access to OpenLens" }
+                h1 { (icon("users")) "Create a team member" }
                 p.muted { "An App maintainer wires their apps: the app address, host rules, feature map, releases, flags and surveys, with their own coding agent and token. They cannot change alerts, the status page or the team." }
             } }
             form.card.wide.form-card method="post" action="/users" aria-labelledby="invite-m-h" {
@@ -121,10 +121,10 @@ mod tests {
         let invite = invite_maintainers_page(&["shop".to_owned()]).into_string();
         assert!(invite.contains("name=\"role\" value=\"maintainer\""));
         assert!(invite.contains("action=\"/users\""));
+        let choices = who_wires().into_string();
         assert!(
-            who_wires()
-                .into_string()
-                .contains("href=\"/setup/maintainers\"")
+            choices.contains("href=\"/setup/maintainers\"")
+                && choices.contains("Create a team member")
         );
     }
 }

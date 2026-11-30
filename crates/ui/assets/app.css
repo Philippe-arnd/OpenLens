@@ -333,8 +333,7 @@
   .notice { background: color-mix(in oklab, var(--mint) var(--tint), transparent); color: var(--good); padding: 8px 12px; border-radius: var(--r-s); font-size: 13px; }
   section.danger { border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); }
   .qr svg { display: block; width: 200px; height: 200px; margin: 8px 0; border-radius: var(--r-s); }
-  details.new-project summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13.5px; }
-  details.new-project[open] summary { margin-bottom: 12px; }
+  .new-project { align-items: center; margin-bottom: 16px; }
   .project-list h2 img.picon { margin-right: 2px; }
 
   /* Surveys */
@@ -820,18 +819,28 @@
   svg.progress .track { fill: var(--line-2); }
   svg.progress .bar { fill: var(--accent); }
   .steps { display: flex; flex-direction: column; border-top: 1px solid var(--line-2); }
-  .steps .step { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; padding: 14px 22px;
+  .steps .step { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 16px 22px;
     background: none; border: 0; border-radius: 0; font-size: var(--step-0); font-weight: 400; color: var(--ink); }
   .steps .step + .step { border-top: 1px solid var(--line-2); }
-  .steps .state { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 1.5px dashed var(--line);
-    color: var(--muted); font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .steps .state .icon { width: 14px; height: 14px; vertical-align: 0; }
+  .steps .state { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; border: 1.5px dashed var(--line);
+    color: var(--muted); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .steps .state .icon { width: 18px; height: 18px; vertical-align: 0; }
   .steps .step.done .state { border: 0; background: color-mix(in oklab, var(--good) 14%, transparent); color: var(--good); }
   .steps .step.todo .state { border: 1.5px solid var(--accent); color: var(--accent); }
   .steps .step.next { background: color-mix(in oklab, var(--accent) 5%, transparent); }
+  .steps .step.next .state { background: color-mix(in oklab, var(--accent) 14%, transparent); }
+  .steps .step.you .state { border-color: var(--sun); color: var(--sun); background: color-mix(in oklab, var(--sun) 12%, transparent); }
+  /* #857: the steps, and what the agent does beside them (under on a phone). */
+  .setup-grid { display: grid; gap: 16px; align-items: start; margin-bottom: 16px; }
+  .setup-grid > .card { grid-column: auto; margin: 0; }
+  @media (min-width: 900px) { .setup-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+  .setup-done { padding: 16px 22px; border-top: 1px solid var(--line-2); }
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
-  .choice { display: grid; gap: 4px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r); color: inherit; }
-  .choice:hover { text-decoration: none; border-color: var(--accent); } .choice-icon .icon { width: 22px; height: 22px; color: var(--accent); }
+  .choice { display: grid; gap: 6px; padding: 18px; border: 1px solid var(--line); border-radius: var(--r); color: inherit; }
+  .choice:is(:hover, :focus-visible) { text-decoration: none; border-color: var(--accent); }
+  .choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .choice-icon { width: 40px; height: 40px; border-radius: var(--r); display: grid; place-items: center; background: color-mix(in oklab, var(--accent) 12%, transparent); }
+  .choice-icon .icon { width: 24px; height: 24px; color: var(--accent); }
   .steps .step b { font-weight: 550; }
   .steps .step p { margin: 2px 0 0; color: var(--muted); font-size: var(--step--1); }
   .steps .step.done b { color: var(--muted); font-weight: 500; text-decoration: line-through; text-decoration-color: var(--line); }
@@ -841,7 +850,7 @@
   .steps details > summary span { color: var(--muted); font-weight: 400; }
   @media (max-width: 640px) {
     .setup-head, .steps .step, .steps details > summary { padding-inline: 16px; }
-    .steps .step { grid-template-columns: 28px minmax(0, 1fr); }
+    .steps .step { grid-template-columns: 36px minmax(0, 1fr); }
     .steps .step > :last-child { grid-column: 2; justify-self: start; }
   }
 

@@ -8,8 +8,10 @@
 //! JavaScript: while the agent works, the page refreshes itself every 5 s
 //! (`<meta http-equiv="refresh">`) and stops once the app is wired or the
 //! agent stopped, and while a form on it waits for the person (#842: a
-//! reload would wipe what they type). Under the checklist, the *Now* line and what the agent
-//! did (#805, `setup_activity`).
+//! reload would wipe what they type). Beside the checklist (under it on
+//! a phone, #857), the *Now* line and what the agent did (#805,
+//! `setup_activity`). Once the required steps are done, the page stops
+//! refreshing and leads to the Focus board (#857).
 
 use openlens_engine::commands::setup::{Activity, By, ProjectSetup, ProjectStep};
 
@@ -199,7 +201,7 @@ fn step(
         (false, By::Agent) => "Waiting for your agent",
     };
     html! {
-        div class={ "step " (if st.done { "done" } else { "todo" }) } id={ "step-" (st.key) } {
+        div class={ "step " (if st.done { "done" } else { "todo" }) (if !st.done && current { " next" } else { "" }) (if !st.done && st.by == By::Human { " you" } else { "" }) } id={ "step-" (st.key) } {
             span.state {
                 @if st.done { (icon("task")) span.sr-only { "Done:" } } @else { (n) }
             }
@@ -279,7 +281,8 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
         .iter()
         .any(|st| !st.done && matches!(explain(s, st.key).1, Action::Prompt(_)));
     let held = v.refresh && waits_for_input(s, v);
-    let refresh = v.refresh && !held;
+    // #857: once the required steps are done there is nothing to follow.
+    let refresh = v.refresh && !held && !s.complete();
     layout(
         "Setup progress",
         Some(p),
@@ -291,36 +294,47 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
             } }
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
             @if !v.approvals.is_empty() { (crate::approvals_card(p.id, v.approvals)) }
-            section.card.wide.setup aria-label="Setup progress" {
-                div.setup-head {
-                    div.section-head {
-                        h2 { (icon("task")) (if s.complete() { "Set up" } else { "Required steps" }) }
-                        span.muted.num { (s.done) " of " (s.total) " done" }
+            // #857: what the agent does sits to the right of the steps on a
+            // wide screen, under them on a phone (CSS only).
+            div.setup-grid {
+                section.card.wide.setup aria-label="Setup progress" {
+                    div.setup-head {
+                        div.section-head {
+                            h2 { (icon("task")) (if s.complete() { "Set up" } else { "Required steps" }) }
+                            span.muted.num { (s.done) " of " (s.total) " done" }
+                        }
+                        (progress_bar(s.done, s.total, &format!("{} of {} required steps done", s.done, s.total)))
+                        p.small {
+                            @match v.agent {
+                                Some(a) => { "Your agent: " (a) "." }
+                                None => { "No coding agent has called yet: " a href="/setup/agent" { "connect it" } "." }
+                            }
+                            @if human_left > 0 { " " (human_left) " step(s) wait for you." }
+                            @if refresh {
+                                " This page refreshes itself while your agent works ("
+                                a href={ "/p/" (url_enc(p.id)) "/setup?still=1" } { "stop refreshing" } ")."
+                            }
+                            @if held {
+                                " This page waits while you fill in the form below: "
+                                a href={ "/p/" (url_enc(p.id)) "/setup" } { "refresh it" } " to see what your agent did."
+                            }
+                        }
                     }
-                    (progress_bar(s.done, s.total, &format!("{} of {} required steps done", s.done, s.total)))
-                    p.small {
-                        @match v.agent {
-                            Some(a) => { "Your agent: " (a) "." }
-                            None => { "No coding agent has called yet: " a href="/setup/agent" { "connect it" } "." }
-                        }
-                        @if human_left > 0 { " " (human_left) " step(s) wait for you." }
-                        @if refresh {
-                            " This page refreshes itself while your agent works ("
-                            a href={ "/p/" (url_enc(p.id)) "/setup?still=1" } { "stop refreshing" } ")."
-                        }
-                        @if held {
-                            " This page waits while you fill in the form below: "
-                            a href={ "/p/" (url_enc(p.id)) "/setup" } { "refresh it" } " to see what your agent did."
+                    div.steps {
+                        @for (i, st) in req.iter().enumerate() { (step(s, i + 1, st, v, current == Some(i))) }
+                    }
+                    @if s.complete() {
+                        div.actions.setup-done {
+                            a.btn.primary href={ "/p/" (url_enc(p.id)) } { (icon("board")) "Go to the Focus board" }
                         }
                     }
                 }
-                div.steps {
-                    @for (i, st) in req.iter().enumerate() { (step(s, i + 1, st, v, current == Some(i))) }
+                @if let Some(a) = v.activity {
+                    div.setup-side {
+                        (crate::setup_activity::now_card(p.id, a))
+                        (crate::setup_activity::timeline_card(a))
+                    }
                 }
-            }
-            @if let Some(a) = v.activity {
-                (crate::setup_activity::now_card(p.id, a))
-                (crate::setup_activity::timeline_card(a))
             }
             @if !v.hosts.is_empty() { (hosts_card(p.id, v)) }
             section.card.wide.setup aria-labelledby="optional-h" {
@@ -425,5 +439,48 @@ mod tests {
         let card = project_setup_steps(&setup(false));
         assert!(card.iter().all(|c| !c.href.contains("/settings/tokens")));
         assert!(card.iter().any(|c| c.href == "/p/shop/setup#step-s3"));
+    }
+
+    /// #857: what the agent does comes after the steps in the page (so a
+    /// phone shows the steps first), and once the required steps are done
+    /// the page leads to the Focus board and stops refreshing.
+    #[test]
+    fn a_set_up_project_leads_to_the_focus_board_and_holds_still() {
+        use openlens_engine::commands::setup::activity::{Now, NowState};
+        let a = Activity {
+            project: "shop".into(),
+            entries: Vec::new(),
+            now: Now {
+                state: NowState::Working,
+                note: None,
+                minutes: None,
+                for_you: Vec::new(),
+                agent_step: Some("map"),
+            },
+            active: true,
+            refresh: true,
+        };
+        let v = SetupProgress {
+            refresh: true,
+            activity: Some(&a),
+            ..SetupProgress::default()
+        };
+        let p = ProjectInfo {
+            id: "shop",
+            name: "Shop",
+            key: "pk",
+        };
+        let mut s = setup(true);
+        let html = setup_progress_page(&p, &s, &v).into_string();
+        let steps = html.find("aria-label=\"Setup progress\"");
+        assert!(steps.is_some() && steps < html.find("id=\"now-h\""));
+        assert!(!html.contains("Go to the Focus board"));
+        for st in &mut s.steps {
+            st.done = true;
+        }
+        s.done = s.total;
+        let html = setup_progress_page(&p, &s, &v).into_string();
+        assert!(html.contains("href=\"/p/shop\"") && html.contains("Go to the Focus board"));
+        assert!(!html.contains("http-equiv=\"refresh\""));
     }
 }
