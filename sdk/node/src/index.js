@@ -71,7 +71,8 @@ export const MONITOR_AGENTS = [
 const MAX_STATS_KEYS = 500;
 /** Same error message sent at most this many times per minute. */
 const MAX_SAME_ERROR = 5;
-/** Sampling resolution of the event-loop delay histogram, ms (#610). */
+/** Sampling resolution of the event-loop delay histogram, ms (#610): every
+ * sample includes it, so it is taken off what is sent (#862). */
 const LOOP_RESOLUTION_MS = 20;
 /** Largest event-loop delay sent, seconds: a bound, not a measure. */
 const MAX_LOOP_DELAY_S = 3600;
@@ -703,8 +704,8 @@ export class OpenLens {
     // in bytes, here the largest sample of the window.
     const props = { ...memoryProps(r), $window_s: r.len / 1000 };
     if (r.loop && r.loop.count > 0) {
-      props["nodejs.eventloop.delay.p50"] = delaySeconds(r.loop.percentile(50));
-      props["nodejs.eventloop.delay.p99"] = delaySeconds(r.loop.percentile(99));
+      props["nodejs.eventloop.delay.p50"] = loopDelaySeconds(r.loop.percentile(50));
+      props["nodejs.eventloop.delay.p99"] = loopDelaySeconds(r.loop.percentile(99));
     }
     r.loop?.reset();
     this.push("$runtime_stats", SERVER_ID, props, undefined, new Date(r.start));
@@ -1056,9 +1057,12 @@ function memoryProps(r) {
   return p;
 }
 
-/** A histogram value (nanoseconds) in seconds, bounded. */
-function delaySeconds(ns) {
-  const s = Math.max(0, Number(ns) || 0) / 1e9;
+/** An event-loop delay histogram value (nanoseconds) in seconds, bounded.
+ * Node samples with a timer every `LOOP_RESOLUTION_MS` and records the
+ * time elapsed, interval included: the delay is what is above it (#862),
+ * never below 0. */
+function loopDelaySeconds(ns) {
+  const s = Math.max(0, (Number(ns) || 0) / 1e6 - LOOP_RESOLUTION_MS) / 1000;
   return round6(Math.min(s, MAX_LOOP_DELAY_S));
 }
 
