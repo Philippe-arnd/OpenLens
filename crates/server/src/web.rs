@@ -269,6 +269,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/p/{project}/heatmap/overlay", get(heatmap_overlay))
         .route("/assets/player.js", get(player_js))
         .route("/assets/player.css", get(player_css))
+        .route("/assets/player/{file}", get(replays::player_hashed))
         .route("/assets/app.css", get(css))
         .route("/assets/app/{file}", get(css_hashed))
         .route(

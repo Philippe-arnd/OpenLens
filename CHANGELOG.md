@@ -6,6 +6,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- The replay player and the recorder and survey bundles that `/c.js` loads come from content-hashed URLs cached for a year (`/assets/player/<hash>.js`, `/sdk/r/<hash>.js`, `/sdk/s/<hash>.js`), so a new release reaches browsers at once (#675). `/c.js` keeps its address and one-hour cache, so snippets already pasted keep working; `/r.js`, `/s.js` and `/assets/player.js` still answer. A proxy or WAF in front of OpenLens must let `/sdk/*` through like `/c.js`.
 - Times and days follow **your browser's time zone** (#858, D-137): a small first-party script tells the server your zone in a `tz` cookie, and every page shows times and cuts days ("today", days on the charts) in it. *My profile*'s zone counts when the browser does not say (JavaScript off), then UTC. The project's zone no longer decides how a page reads. Storage and API timestamps stay UTC.
 - Small first-party scripts in the dashboard follow one general rule instead of one decision each (#859, D-136): same origin, hashed URL, no inline code, no framework, within a size budget, and every page works without them. Every dashboard page now sends `script-src 'self'` (still no `unsafe-inline` nor `unsafe-eval`), and every response carries `X-Content-Type-Options: nosniff`.
 

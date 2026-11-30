@@ -553,7 +553,27 @@ async fn replay_pages_list_play_and_lock_down() {
         .to_owned();
     assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"));
     let html = text(page).await;
-    assert!(html.contains("/assets/player.js") && html.contains("events.json"));
+    assert!(html.contains("events.json"));
+    // #675: the player and its stylesheet load from hashed, immutable URLs;
+    // the old addresses still answer, with the same content.
+    for (src, old) in [
+        (openlens_ui::player_js_src(), "/assets/player.js"),
+        (openlens_ui::player_css_href(), "/assets/player.css"),
+    ] {
+        assert!(html.contains(src) && !html.contains(old), "{src}");
+        let hashed = get(&h, src, None, false).await;
+        assert_eq!(hashed.status(), StatusCode::OK, "{src}");
+        assert!(
+            hashed.headers()["cache-control"]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        let stable = get(&h, old, None, false).await;
+        assert_eq!(text(hashed).await, text(stable).await, "{src}");
+    }
+    let gone = get(&h, "/assets/player/0000000000000000.js", None, false).await;
+    assert_eq!(gone.status(), StatusCode::NOT_FOUND);
     // Other dashboard pages allow their own scripts only (D-136): the
     // player's wider styles and images stay on the player page.
     let ev = get(&h, &format!("/p/{project}/events"), Some(&cookie), false).await;

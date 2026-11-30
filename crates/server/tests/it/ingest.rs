@@ -297,6 +297,46 @@ async fn identity_is_backfilled_from_existing_events_with_the_same_results() {
     assert_eq!(h.state.meta.identities("default").unwrap().unwrap(), kept);
 }
 
+/// #675: `/c.js` stays at its pasted address with a short cache, and
+/// points the recorder and the survey widget to content-hashed URLs that
+/// browsers keep for a year. The stable `/r.js` and `/s.js` still answer
+/// (the npm package, and a `/c.js` cached before an upgrade, load them).
+#[tokio::test]
+async fn the_sdk_loads_its_bundles_from_hashed_immutable_urls() {
+    let h = harness();
+    let text = |r: axum::response::Response| async move {
+        let body = axum::body::to_bytes(r.into_body(), 1 << 22).await.unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    };
+    let c = get(&h, "/c.js", None, false).await;
+    let cache = c.headers()["cache-control"].to_str().unwrap().to_owned();
+    assert!(cache.contains("max-age") && !cache.contains("immutable"));
+    let sdk = text(c).await;
+    for (prefix, stable) in [("/sdk/r/", "/r.js"), ("/sdk/s/", "/s.js")] {
+        assert!(!sdk.contains(stable), "{stable} left in /c.js");
+        let at = sdk.find(prefix).unwrap();
+        let path = &sdk[at..at + sdk[at..].find(".js").unwrap() + 3];
+        let hashed = get(&h, path, None, false).await;
+        assert_eq!(hashed.status(), StatusCode::OK, "{path}");
+        let cache = hashed.headers()["cache-control"].to_str().unwrap();
+        assert!(cache.contains("immutable"), "{path}: {cache}");
+        assert_eq!(hashed.headers()["access-control-allow-origin"], "*");
+        let old = get(&h, stable, None, false).await;
+        assert_eq!(old.status(), StatusCode::OK, "{stable}");
+        assert!(
+            !old.headers()["cache-control"]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+        assert_eq!(text(hashed).await, text(old).await, "{path} is {stable}");
+        // A name from before an upgrade goes to the stable URL.
+        let stale = get(&h, &format!("{prefix}0000000000000000.js"), None, false).await;
+        assert!(stale.status().is_redirection(), "{prefix}");
+        assert_eq!(stale.headers()["location"], stable);
+    }
+}
+
 /// The response to `uri` with `accept-encoding` set: its encoding and body.
 async fn fetch_encoded(h: &Harness, uri: &str, encoding: &str) -> (Option<String>, Vec<u8>) {
     let resp = router(h.state.clone())
