@@ -1,6 +1,6 @@
-//! Show or hide a password field (#827, D-132): the one script the
-//! dashboard pages may load besides the replay player (D-011), and only on
-//! the pages that hold a password field.
+//! Show or hide a password field (#827, D-132): a first-party enhancement
+//! script under the rule of D-136, loaded only on the pages that hold a
+//! password field.
 //!
 //! Progressive enhancement: [`toggle`] renders its button `hidden`, and the
 //! script reveals it. Without the script, the form works as before.
@@ -23,9 +23,7 @@ pub fn password_toggle_src() -> &'static str {
     SRC.get_or_init(|| format!("/assets/password-toggle/{}", password_toggle_file()))
 }
 
-/// The exact `<script>` element a password page holds. The server allows
-/// `script-src 'self'` on a page only when it holds this element; escaped
-/// text can never produce it.
+/// The exact `<script>` element a password page holds.
 pub fn password_toggle_tag() -> &'static str {
     static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     TAG.get_or_init(|| format!("<script src=\"{}\" defer></script>", password_toggle_src()))

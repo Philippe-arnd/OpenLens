@@ -51,11 +51,28 @@ export const HEALTH_ROUTES = [
   "/ping",
   "/status",
 ];
+/** User agents of uptime monitors and load-balancer probes whose requests
+ * are not route stats (#861): OpenLens's own uptime probe first. Compared
+ * by prefix, without case. Only read, never stored or sent; a `$error` on
+ * such a request is still captured. */
+export const MONITOR_AGENTS = [
+  "OpenLens uptime probe",
+  "Uptime-Kuma/",
+  "kube-probe/",
+  "UptimeRobot/",
+  "Better Uptime",
+  "ELB-HealthChecker/",
+  "GoogleHC/",
+  "Pingdom",
+  "StatusCake",
+  "Coolify",
+];
 /** Distinct (method, route, status code) keys kept per window: a bound on memory. */
 const MAX_STATS_KEYS = 500;
 /** Same error message sent at most this many times per minute. */
 const MAX_SAME_ERROR = 5;
-/** Sampling resolution of the event-loop delay histogram, ms (#610). */
+/** Sampling resolution of the event-loop delay histogram, ms (#610): every
+ * sample includes it, so it is taken off what is sent (#862). */
 const LOOP_RESOLUTION_MS = 20;
 /** Largest event-loop delay sent, seconds: a bound, not a measure. */
 const MAX_LOOP_DELAY_S = 3600;
@@ -245,15 +262,19 @@ export class OpenLens {
    * ({@link HEALTH_ROUTES}) are not counted. `traceId` and
    * `sessionId` describe the request if it becomes an exemplar (#607): the
    * slowest of its key's window, or the first answered 5xx. An exemplar
-   * keeps the session, never the user (D-089).
+   * keeps the session, never the user (D-089). `userAgent`, when given,
+   * only says whether the request is a monitor's probe
+   * ({@link MONITOR_AGENTS}), which is not counted; it is never kept.
    * @param {{ method: string, route: string, status: number, ms: number,
-   *   traceId?: string, sessionId?: string }} r
+   *   traceId?: string, sessionId?: string, userAgent?: string }} r
    */
   recordRequest(r) {
     try {
       if (!r || !r.route) return;
       // Health checks are not route stats (#726, D-110).
       if (isHealthRoute(r.route)) return;
+      // Nor are uptime monitors' probes, whatever their path (#861).
+      if (isMonitorAgent(r.userAgent)) return;
       const now = Date.now();
       const len = this.statsWindowMs;
       const start = windowStart(now, len);
@@ -307,7 +328,10 @@ export class OpenLens {
    * SDK sends in `x-openlens-session`. Mount it first; mount
    * `expressErrors()` last. `opts.route(req)` may name a request that no
    * route template covers (static files, a middleware that answered), as
-   * `"/assets/*"` or `"(static)"`; it is not called when a template exists.
+   * `"/assets/*"`; it is not called when a template exists. Otherwise a
+   * GET or HEAD that no route answered with a 2xx or 3xx and a
+   * `Content-Type` (or a 304), as `express.static` does, is `(static)`;
+   * anything else is `(unmatched)` (#861).
    */
   express(opts = {}) {
     // Runtime health comes with the middleware (#610).
@@ -330,11 +354,12 @@ export class OpenLens {
         const ctx = req.openlens || {};
         this.recordRequest({
           method: req.method,
-          route: routeOf(req, opts.route),
+          route: routeOf(req, opts.route, res),
           status: res.statusCode,
           ms,
           traceId: ctx.traceId,
           sessionId: ctx.sessionId,
+          userAgent: (req.headers || {})["user-agent"],
           stores,
         });
       });
@@ -679,8 +704,8 @@ export class OpenLens {
     // in bytes, here the largest sample of the window.
     const props = { ...memoryProps(r), $window_s: r.len / 1000 };
     if (r.loop && r.loop.count > 0) {
-      props["nodejs.eventloop.delay.p50"] = delaySeconds(r.loop.percentile(50));
-      props["nodejs.eventloop.delay.p99"] = delaySeconds(r.loop.percentile(99));
+      props["nodejs.eventloop.delay.p50"] = loopDelaySeconds(r.loop.percentile(50));
+      props["nodejs.eventloop.delay.p99"] = loopDelaySeconds(r.loop.percentile(99));
     }
     r.loop?.reset();
     this.push("$runtime_stats", SERVER_ID, props, undefined, new Date(r.start));
@@ -853,11 +878,28 @@ function regexRoute(re) {
  * `(unmatched)`: never the raw URL, which would make one key per id. When
  * no template is found at all (static files, a middleware that answered),
  * `fallback(req)` may name it (`express({ route })`). */
-function routeOf(req, fallback) {
+function routeOf(req, fallback, res) {
   const p = req.route && req.route.path;
   if (typeof p === "string") return `${req.baseUrl || ""}${p}` || "/";
   if (p instanceof RegExp) return `${req.baseUrl || ""}${regexRoute(p)}`;
-  return (typeof fallback === "function" && safeCall(fallback, req)) || "(unmatched)";
+  return (typeof fallback === "function" && safeCall(fallback, req)) || (servedStatic(req, res) ? "(static)" : "(unmatched)");
+}
+
+/** Did a middleware with no route serve this request as a file
+ * (`express.static`): a GET or HEAD answered 2xx or 3xx with a
+ * `Content-Type`, or 304 (#861)? A 404 of the final handler is not. */
+function servedStatic(req, res) {
+  try {
+    const method = String(req.method || "").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") return false;
+    const status = Number(res && res.statusCode) || 0;
+    if (status === 304) return true;
+    if (status < 200 || status >= 400) return false;
+    const type = res && typeof res.getHeader === "function" ? res.getHeader("content-type") : undefined;
+    return Boolean(type);
+  } catch {
+    return false;
+  }
 }
 
 /** The trace id of a W3C `traceparent` (version 00 layout; `ff` and
@@ -980,6 +1022,14 @@ function errorType(err) {
   return pick(err.code) || pick(err.cause && err.cause.code) || pick(err.name) || "_OTHER";
 }
 
+/** Is `ua` an uptime monitor's or a load balancer's probe
+ * ({@link MONITOR_AGENTS}, by prefix, without case)? */
+export function isMonitorAgent(ua) {
+  if (typeof ua !== "string" || !ua) return false;
+  const u = ua.trim().toLowerCase();
+  return MONITOR_AGENTS.some((m) => u.startsWith(m.toLowerCase()));
+}
+
 /** Is `route` a health check (#726, D-110): one of HEALTH_ROUTES, without
  * case, query or trailing slash? */
 export function isHealthRoute(route) {
@@ -1007,9 +1057,12 @@ function memoryProps(r) {
   return p;
 }
 
-/** A histogram value (nanoseconds) in seconds, bounded. */
-function delaySeconds(ns) {
-  const s = Math.max(0, Number(ns) || 0) / 1e9;
+/** An event-loop delay histogram value (nanoseconds) in seconds, bounded.
+ * Node samples with a timer every `LOOP_RESOLUTION_MS` and records the
+ * time elapsed, interval included: the delay is what is above it (#862),
+ * never below 0. */
+function loopDelaySeconds(ns) {
+  const s = Math.max(0, (Number(ns) || 0) / 1e6 - LOOP_RESOLUTION_MS) / 1000;
   return round6(Math.min(s, MAX_LOOP_DELAY_S));
 }
 

@@ -486,23 +486,93 @@ pub(crate) async fn api_health(
     }
 }
 
-/// `GET /api/projects/{id}/feature-map/relations`: the relations inferred
-/// between features from 30 days of sessions (#483), on their own.
+#[derive(Deserialize, Default)]
+pub(crate) struct RelationsQuery {
+    /// Only the relations of this feature key (#690).
+    feature: Option<String>,
+}
+
+/// `GET /api/projects/{id}/feature-map/relations[?feature=]`: the
+/// relations inferred between features from 30 days of sessions (#483),
+/// on their own, or those of one feature (`featuremap.relations`).
 pub(crate) async fn api_relations(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<crate::api::FilterQuery>,
+    Query(only): Query<RelationsQuery>,
 ) -> Response {
-    let (p, m, version) = match api_guard(&state, &headers, &id).await {
+    use openlens_engine::commands::{Caller, Command, views};
+    let (p, _, _) = match api_guard(&state, &headers, &id).await {
         Ok(x) => x,
         Err(r) => return *r,
     };
-    let f = q.filters(&p.timezone);
-    match openlens_engine::feature_relations(&state.query, &p.id, &m, Some(version), &f).await {
-        Ok(r) => axum::Json(serde_json::json!({ "relations": r })).into_response(),
+    let input = views::RelationsInput {
+        filters: q.filters(&p.timezone),
+        project: p.id,
+        feature: only.feature,
+    };
+    view_answer(views::MapRelations::run(&state, &Caller::default(), input).await)
+}
+
+/// The answer of a map view command (#690): its JSON, else 400 with the
+/// reason, as map health answers.
+fn view_answer(r: Result<serde_json::Value, openlens_engine::commands::Error>) -> Response {
+    match r {
+        Ok(v) => axum::Json(v).into_response(),
+        Err(openlens_engine::commands::Error::NotFound) => {
+            crate::apierr::json(StatusCode::NOT_FOUND, "unknown project")
+        }
         Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
     }
+}
+
+/// `GET /api/projects/{id}/feature-map/overview`: `featuremap.overview`,
+/// map health's score, coverage, features, areas and ladder (#690).
+pub(crate) async fn api_overview(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<crate::api::FilterQuery>,
+) -> Response {
+    use openlens_engine::commands::{Caller, Command, views};
+    let (p, _, _) = match api_guard(&state, &headers, &id).await {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let input = views::FilteredInput {
+        filters: q.filters(&p.timezone),
+        project: p.id,
+    };
+    view_answer(views::MapOverview::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize, Default)]
+pub(crate) struct SuggestionsQuery {
+    /// Suggestions listed, 1 to 50 (default 10).
+    limit: Option<u64>,
+}
+
+/// `GET /api/projects/{id}/feature-map/suggestions[?limit=]`:
+/// `featuremap.suggestions`, the map changes map health suggests (#690).
+pub(crate) async fn api_suggestions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<crate::api::FilterQuery>,
+    Query(s): Query<SuggestionsQuery>,
+) -> Response {
+    use openlens_engine::commands::{Caller, Command, views};
+    let (p, _, _) = match api_guard(&state, &headers, &id).await {
+        Ok(x) => x,
+        Err(r) => return *r,
+    };
+    let input = views::SuggestionsInput {
+        filters: q.filters(&p.timezone),
+        project: p.id,
+        limit: s.limit,
+    };
+    view_answer(views::MapSuggestions::run(&state, &Caller::default(), input).await)
 }
 
 /// `GET /api/projects/{id}/feature-map/features/{key}`: one feature in

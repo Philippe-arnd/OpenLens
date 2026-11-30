@@ -33,7 +33,7 @@ Append-only. Each entry: id, date, decision, why, consequences.
 **Why:** Phil's key KPIs cover users (DAU/MAU, churn, session duration, tasks), performance (errors, CWV) and features (most/least used, longest tasks), all split by role. **Consequences:** `docs/kpis.md` is the contract for the UI, MCP and exports. A "task" is formally a feature entry → success event. Basic error capture and CWV ship in the M1 SDK, while M7 keeps deep grouping and source maps.
 
 ## D-011 (2026-11-21) UI is server-rendered HTML (maud), not Leptos/WASM
-**Why:** it is leaner still: there is no wasm toolchain, no client bundle, the binary is smaller, it works without JS, and it is trivially accessible. The dashboard is read-mostly (KPI strips, ranked cards, tables), which server rendering handles well. Charts are SVG generated in Rust. **Consequences:** `crates/ui` renders HTML with `maud` (MIT/Apache). Interactivity uses links and forms, and live tail uses periodic refresh. The only JS shown in the dashboard will be the vendored rrweb player on the replay page (M6), plus OpenLens's own SDK for dogfooding. This supersedes the Leptos part of D-003.
+**Why:** it is leaner still: there is no wasm toolchain, no client bundle, the binary is smaller, it works without JS, and it is trivially accessible. The dashboard is read-mostly (KPI strips, ranked cards, tables), which server rendering handles well. Charts are SVG generated in Rust. **Consequences:** `crates/ui` renders HTML with `maud` (MIT/Apache). Interactivity uses links and forms, and live tail uses periodic refresh. The only JS shown in the dashboard will be the vendored rrweb player on the replay page (M6), plus OpenLens's own SDK for dogfooding. This supersedes the Leptos part of D-003. *Amended by D-136:* the dashboard may also load first-party enhancement scripts under a general rule.
 
 ## D-012 (2026-11-21) Environment and release are first-class dimensions
 **Why:** PMs compare releases to know whether a change moved a KPI, and they keep staging and preview traffic away from production numbers. **Consequences:** every event carries `environment` and `release` columns. The SDK detects them automatically (`localhost`/`127.*`/preview hosts → `development`, hosts starting with `staging.` → `staging`, otherwise `production`; release from `init({release})`, `<meta name="openlens-release">` or the script tag's `data-release`). The dashboard defaults to production and compares the current release with the previous one. Environments are a column, not separate projects, so one key serves all of them.
@@ -1264,7 +1264,7 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Why:** a person setting or typing a long password wants to check what they typed. CSS cannot change an input's `type`, and the CSS-only tricks (`-webkit-text-security` with `:has`) break password managers and screen readers. The owner accepted this exception on 2026-11-29 (#799 point 1, #827).
 
-**Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 in its own PR. Any other script, or this one on another page, needs a new decision.
+**Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 in its own PR. Any other script, or this one on another page, needs a new decision. *Amended by D-136:* this script now stands under the general rule for first-party enhancement scripts, and every dashboard page allows `script-src 'self'`.
 
 ## D-133 (2026-11-29, agent for #748, owner-confirmed) The query pool is 45 % of the memory limit, 768 MiB with none
 
@@ -1302,7 +1302,36 @@ The weekly digest across projects: the Monday email goes to `OPENLENS_DIGEST_TO`
 
 **Why:** copying a long block with the keyboard after a click-to-select is the step people miss on the first run (owner feedback, #841). The Clipboard API has no CSS or HTML equivalent. The owner accepted this exception on 2026-11-29 (#841, decision 1).
 
-**Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 and D-132 in this PR. Any other script, or this one on another page, needs a new decision.
+**Consequences:** no new setting. AGENTS.md rule 12 names this exception next to D-011 and D-132 in this PR. Any other script, or this one on another page, needs a new decision. *Amended by D-136:* this script now stands under the general rule for first-party enhancement scripts, and every dashboard page allows `script-src 'self'`.
+
+## D-136 (2026-11-30, agent for #859, owner-decided) First-party enhancement scripts: one general rule instead of one decision per script
+
+**Decision:** the dashboard's "no client-side JavaScript, one decision per exception" (D-011's UI part, D-132, D-135) becomes a general rule. A **first-party enhancement script** needs no decision of its own when it meets all of these:
+- **First-party file** in `crates/ui/assets/`, served from the same origin at a content-hashed, immutable URL (the start of its SHA-256, cached a year, only the current name answers), like the stylesheet (#579).
+- **No inline script, no `on*=` attribute, no `eval` or `new Function`, no third-party or CDN script**, and no `'unsafe-inline'` or `'unsafe-eval'` in the policy.
+- **No framework, no bundler, no build step:** hand-written, dependency-free JavaScript. The vendored players of D-011 stay the only vendored code.
+- **Progressive enhancement:** every page works without it; the script adds comfort and never carries a function. A control it adds is rendered `hidden` and revealed by it (as in D-132).
+- **Size budget:** each file under 2 kB gzipped, all first-party scripts together under 8 kB gzipped, checked by a test like the stylesheet's.
+- **No network call** except to the same origin, and **no storage** beyond a first-party cookie or `localStorage` for a viewer preference.
+- The same checks as every page: axe 0 violations, `prefers-reduced-motion` respected, works with JavaScript off.
+
+Still **forbidden** without a new decision: a single-page app, React, Vue, htmx or any other framework, a bundler, client-side rendering of data, and a script a page cannot work without.
+
+**Policy:** every dashboard page (the pages the server renders through its one HTML helper) sends `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`, instead of `script-src 'self'` only on the pages that held one exact `<script>` element. The replay player page keeps its own wider policy (D-011: the recorded page's styles and images). Public pages (share links D-124, the status pages D-079/D-129) keep their own policy with no script at all. Every response now carries `X-Content-Type-Options: nosniff` (before, only `/api` and the scripts), so a same-origin response that is not JavaScript (JSON, CSV, text) can never be loaded as a script under `script-src 'self'`.
+
+**Loading:** one file per behaviour (`password-toggle.js`, `copy.js`, and those to come), each at its own hashed URL and linked only by the pages that use it, rather than one `ui.js` for all: a page downloads only what it uses, and the budget test sums them anyway.
+
+**Why:** the owner asked what the zero-JS rule is for (#859, 2026-11-29). Its value, in order: XSS containment (the dashboard renders data sent by the tracked apps' visitors; `default-src 'none'` and no inline script make a missed escape non-exploitable), no front-end toolchain, robustness and accessibility (links and forms work everywhere), one language to review. None of these needs *zero* JavaScript; they need no inline or foreign script, no framework, no build and no function that depends on JavaScript. Each small comfort (the password toggle, the copy button, the browser's time zone #858) otherwise cost a decision and its own PR.
+
+**Consequences:** amends D-011 (its UI part: the dashboard may now load first-party enhancement scripts besides the vendored player), D-132 and D-135 (both scripts now stand under this rule; their scope and behaviour are unchanged, and the policy no longer depends on their `<script>` element). AGENTS.md rule 12 states this rule. Tests: the size budget, no inline `<script>` and no `on*=` attribute on the rendered pages, and the dashboard policy has no `unsafe-*` nor any foreign origin. No new setting.
+
+## D-139 (2026-11-30, agent for #863) Uptime: only 2xx and 3xx are up, and the health path finds itself
+
+**Decision:** the uptime probe (production and monitored environments) counts an answer as up only when its final status, after at most 3 redirects, is 2xx or 3xx. Any 4xx or 5xx is down, with `HTTP <code>` as the cause; a 4xx also names the setting to check (*app stopped behind its proxy, or a wrong health path: Settings › Alerts*). While the project's health path is `/` (the default, so "unset"), the server tries the fixed `HEALTH_ROUTES` (wildcards left out) when the app address is set or changes, and once a day after that, in the background. The first that answers 2xx with a body that is not an HTML page (an HTML type with no tag at all, a bare `ok`, still counts) becomes the probe's path; if none qualifies, the probe keeps `/`. A detection that cannot reach the app keeps the route found before. Monitored environments use the route detected on production. Any other health path is the override and is never replaced. Stored as the project setting `health_detected` (address, route, time).
+
+**Why:** behind Traefik/Coolify, Caddy, nginx or a PaaS edge a stopped app answers 404 from the proxy, never 5xx, so "below 500 is up" kept a stopped app green (#863). A home page served by an SPA answers 200 on every path, so an HTML answer proves nothing about a health route.
+
+**Consequences:** no new setting (D-014). A project whose probe saw a 4xx turns down after upgrade unless detection finds a health route first; its incident says which setting to fix, instead of a silent switch. The Settings › Alerts form shows the route found (*Auto: /api/health*). A detected route is in `HEALTH_ROUTES`, so its traffic was already left out of route stats (D-110).
 
 ## D-138 (2026-11-30, agent for #677) Free-form queries wait for their turn
 

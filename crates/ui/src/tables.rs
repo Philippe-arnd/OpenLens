@@ -302,6 +302,16 @@ mod tests {
     }
 
     #[test]
+    fn an_event_pill_in_a_table_never_breaks_inside_a_word() {
+        // `overflow-wrap: anywhere` shrinks a cell's min-content width to
+        // one character, so on a phone the table squeezed the Event column
+        // until each name broke letter by letter.
+        assert!(crate::CSS.contains(".table-card td .ev { overflow-wrap: break-word; }"));
+        // A path breaks anywhere by design, so its cell keeps a floor.
+        assert!(crate::CSS.contains("td.path { min-width: 12ch; }"));
+    }
+
+    #[test]
     fn every_event_family_maps_to_a_pill_class() {
         let coloured = ["page", "click", "error", "vital", "identify"];
         let mut seen = std::collections::BTreeSet::new();
