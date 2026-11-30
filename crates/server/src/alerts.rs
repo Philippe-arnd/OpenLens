@@ -11,28 +11,73 @@
 //! level; at `log` they are recorded on Uptime and never sent.
 
 use openlens_engine::commands::alert_channels::{Message, Pass};
-use openlens_engine::commands::alerts::{self as cmd, Settings};
+use openlens_engine::commands::alerts::{self as cmd, Settings, health};
 use openlens_engine::commands::uptime;
 
 use crate::AppState;
 
-/// One probe: `(ok, status, ms, error)`. Up = any answer below 500.
+/// The user agent of every request the uptime check sends: the SDKs drop
+/// these requests from route stats (#861).
+const PROBE_AGENT: &str = "OpenLens uptime probe";
+
+/// One probe: `(ok, status, ms, error)`. Up = a 2xx or 3xx answer after at
+/// most 3 redirects; a 4xx is down too, since a proxy answers 404 for a
+/// stopped app (#863, [`health::verdict`]).
 fn probe(url: &str) -> (bool, Option<u16>, Option<i64>, Option<String>) {
-    let agent = crate::icon::public_agent("OpenLens uptime probe", 10, false);
+    let agent = crate::icon::public_agent(PROBE_AGENT, 10, false);
     let t = std::time::Instant::now();
     match agent.get(url).call() {
         Ok(r) => {
             let code = r.status().as_u16();
             let ms = i64::try_from(t.elapsed().as_millis()).unwrap_or(i64::MAX);
-            (
-                code < 500,
-                Some(code),
-                Some(ms),
-                (code >= 500).then(|| format!("HTTP {code}")),
-            )
+            let (up, cause) = health::verdict(code);
+            (up, Some(code), Some(ms), cause)
         }
         Err(e) => (false, None, None, Some(e.to_string())),
     }
+}
+
+/// Find the app's health route among the fixed ones (#863): each asked
+/// once, 5 seconds at most, the first 4 KiB of its body read. Returns what
+/// was found and whether the app answered at all.
+fn detect_health(origin: &str) -> (Option<&'static str>, bool) {
+    use std::io::Read as _;
+    let agent = crate::icon::public_agent(PROBE_AGENT, 5, false);
+    let mut answered = false;
+    let found = health::detect(|path| {
+        let mut r = agent.get(format!("{origin}{path}")).call().ok()?;
+        answered = true;
+        let code = r.status().as_u16();
+        let content_type = r
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let mut body = Vec::new();
+        let _ = r.body_mut().as_reader().take(4096).read_to_end(&mut body);
+        Some((code, content_type, body))
+    });
+    (found, answered)
+}
+
+/// Start a detection of the health route when one is due, in the
+/// background: the minute pass never waits on it, and the probe uses its
+/// result from the next minute on.
+fn detect_if_due(state: &AppState, project: &str, s: &Settings, origin: &str) {
+    let now = chrono::Utc::now().timestamp();
+    if !health::detection_due(&state.meta, project, s, origin, now) {
+        return;
+    }
+    // Marked first, so the next minutes do not start it again.
+    health::mark_detection(&state.meta, project, origin, now);
+    let (meta, project, origin) = (state.meta.clone(), project.to_owned(), origin.to_owned());
+    drop(tokio::task::spawn_blocking(move || {
+        let (found, answered) = detect_health(&origin);
+        let now = chrono::Utc::now().timestamp();
+        if found.is_some() || answered {
+            health::record_detection(&meta, &project, &origin, found, now);
+        }
+    }));
 }
 
 /// Send one message on every channel that serves the project and whose
@@ -109,7 +154,9 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
         if s.down
             && let Some(origin) = state.meta.project_setting(&p.id, "app_url").ok().flatten()
         {
-            let url = format!("{origin}{}", s.health_path);
+            detect_if_due(state, &p.id, &s, &origin);
+            let path = health::probe_path(&state.meta, &p.id, &s);
+            let url = format!("{origin}{path}");
             let (ok, code, ms, err) = tokio::task::spawn_blocking(move || probe(&url))
                 .await
                 .unwrap_or((false, None, None, Some("probe crashed".into())));
@@ -122,7 +169,7 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
                     &p.name,
                     "down",
                     failing,
-                    &format!("{origin}{}: {cause}", s.health_path),
+                    &format!("{origin}{path}: {cause}"),
                     i64::from(s.down_wait) * 60,
                 )
                 .await;
@@ -219,9 +266,12 @@ async fn environments(state: &AppState, p: &openlens_meta::Project, s: &Settings
         .rules
         .monitors
         .clone();
+    // The app's health route, detected on production (#863): the same
+    // code runs in every environment.
+    let path = health::probe_path(&state.meta, &p.id, s);
     for m in monitors {
         if s.down {
-            let url = format!("{}{}", m.url, s.health_path);
+            let url = format!("{}{path}", m.url);
             let target = url.clone();
             let (ok, code, ms, err) = tokio::task::spawn_blocking(move || probe(&target))
                 .await
