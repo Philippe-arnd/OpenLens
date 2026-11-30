@@ -28,12 +28,24 @@ pub(crate) fn error(status: StatusCode, msg: &str) -> Response {
 /// The request body, gunzipped when needed (by header or magic bytes) and
 /// bounded by [`MAX_INFLATED`].
 pub(crate) fn inflate(headers: &HeaderMap, body: &Bytes) -> Result<Vec<u8>, Box<Response>> {
-    let gzip = headers
+    inflate_body(gzip_encoded(headers), body).map(std::borrow::Cow::into_owned)
+}
+
+/// Whether the request says its body is gzipped.
+fn gzip_encoded(headers: &HeaderMap) -> bool {
+    headers
         .get("content-encoding")
         .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"gzip"))
-        || body.starts_with(&[0x1f, 0x8b]);
-    if !gzip {
-        return Ok(body.to_vec());
+}
+
+/// Like [`inflate`], given whether the headers say gzip: a plain body is
+/// borrowed, not copied.
+fn inflate_body(
+    gzip_header: bool,
+    body: &Bytes,
+) -> Result<std::borrow::Cow<'_, [u8]>, Box<Response>> {
+    if !(gzip_header || body.starts_with(&[0x1f, 0x8b])) {
+        return Ok(std::borrow::Cow::Borrowed(&body[..]));
     }
     let mut out = Vec::new();
     let mut dec = flate2::read::GzDecoder::new(&body[..]).take(MAX_INFLATED + 1);
@@ -49,7 +61,7 @@ pub(crate) fn inflate(headers: &HeaderMap, body: &Bytes) -> Result<Vec<u8>, Box<
             "body too large once decompressed",
         )));
     }
-    Ok(out)
+    Ok(std::borrow::Cow::Owned(out))
 }
 
 /// The project a capture key names, or the error response to send.
@@ -57,24 +69,44 @@ pub(crate) async fn project_for_key(
     state: &AppState,
     key: Option<String>,
 ) -> Result<openlens_meta::Project, Box<Response>> {
-    let Some(key) = key else {
-        return Err(Box::new(error(
-            StatusCode::UNAUTHORIZED,
-            "missing project key",
-        )));
-    };
+    if key.is_none() {
+        return Err(missing_key());
+    }
     let meta = state.meta.clone();
-    match tokio::task::spawn_blocking(move || meta.project_by_key(&key)).await {
-        Ok(Ok(Some(p))) => Ok(p),
-        Ok(Ok(None)) => Err(Box::new(error(
+    match tokio::task::spawn_blocking(move || project_by_key(&meta, key.as_deref())).await {
+        Ok(r) => r,
+        Err(_) => Err(meta_unavailable()),
+    }
+}
+
+/// [`project_for_key`], on the calling thread (a metadata read: call it
+/// off the async workers).
+fn project_by_key(
+    meta: &openlens_meta::Meta,
+    key: Option<&str>,
+) -> Result<openlens_meta::Project, Box<Response>> {
+    let Some(key) = key else {
+        return Err(missing_key());
+    };
+    match meta.project_by_key(key) {
+        Ok(Some(p)) => Ok(p),
+        Ok(None) => Err(Box::new(error(
             StatusCode::UNAUTHORIZED,
             "unknown project key",
         ))),
-        _ => Err(Box::new(error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "metadata store unavailable",
-        ))),
+        Err(_) => Err(meta_unavailable()),
     }
+}
+
+fn missing_key() -> Box<Response> {
+    Box::new(error(StatusCode::UNAUTHORIZED, "missing project key"))
+}
+
+fn meta_unavailable() -> Box<Response> {
+    Box::new(error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "metadata store unavailable",
+    ))
 }
 
 /// Token buckets: `rate` tokens a second, up to `burst`.
@@ -336,41 +368,35 @@ pub(crate) async fn capture(
         Metrics::add(&m.disk_refused, 1);
         return r;
     }
-    // Up to 8 MB to gunzip and parse: off the async threads (#295).
-    let h = headers.clone();
-    let parsed = tokio::task::spawn_blocking(move || -> Result<CaptureBatch, Box<Response>> {
-        let raw = inflate(&h, &body)?;
-        serde_json::from_slice(&raw).map_err(|_| {
-            Box::new(error(
-                StatusCode::BAD_REQUEST,
-                "body is not a valid capture batch",
-            ))
-        })
-    })
-    .await;
-    let batch = match parsed {
-        Ok(Ok(b)) => b,
-        Ok(Err(resp)) => return *resp,
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "capture task failed"),
-    };
-
+    // Up to 8 MB to gunzip and parse, the key's project to read and the
+    // batch to normalise: one hop off the async threads (#295, #677). Only
+    // what it needs from the headers goes along, not a copy of them.
+    let gzip = gzip_encoded(&headers);
     let key = headers
         .get("x-openlens-key")
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
-        .or_else(|| query.get("key").cloned())
-        .or_else(|| batch.key.clone());
-    let project = match project_for_key(&state, key).await {
-        Ok(p) => p,
-        Err(resp) => return *resp,
-    };
-
-    let pid = project.id.clone();
-    let normalized =
-        tokio::task::spawn_blocking(move || normalize_batch(&pid, batch, Utc::now())).await;
-    let mut normalized = match normalized {
-        Ok(Ok(n)) => n,
-        Ok(Err(e)) => return error(StatusCode::PAYLOAD_TOO_LARGE, &e.to_string()),
+        .or_else(|| query.get("key").cloned());
+    let meta = state.meta.clone();
+    let prepared = tokio::task::spawn_blocking(move || {
+        let mut batch: CaptureBatch =
+            serde_json::from_slice(&inflate_body(gzip, &body)?).map_err(|_| {
+                Box::new(error(
+                    StatusCode::BAD_REQUEST,
+                    "body is not a valid capture batch",
+                ))
+            })?;
+        drop(body);
+        let key = key.or_else(|| batch.key.take());
+        let project = project_by_key(&meta, key.as_deref())?;
+        let normalized = normalize_batch(&project.id, batch, Utc::now())
+            .map_err(|e| Box::new(error(StatusCode::PAYLOAD_TOO_LARGE, &e.to_string())))?;
+        Ok::<_, Box<Response>>((project, normalized))
+    })
+    .await;
+    let (project, mut normalized) = match prepared {
+        Ok(Ok(p)) => p,
+        Ok(Err(resp)) => return *resp,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "capture task failed"),
     };
     // Direct local traffic (server SDKs on the host, benchmarks) has no

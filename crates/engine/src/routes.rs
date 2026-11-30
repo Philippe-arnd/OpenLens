@@ -784,14 +784,23 @@ fn label(s: &RouteStat) -> String {
     }
 }
 
-/// The verdict's backend checks: each route with enough requests on both
-/// releases, its 5xx share and its p95. The 5xx tests of all the routes
-/// compared are one family, held to its Benjamini–Hochberg cutoff at a 5%
-/// false discovery rate (D-109).
+/// A route name the SDKs give when no template is known, `(unmatched)`,
+/// `(static)` or `(regex)` (#861): shown, never judged. Monitor probes and
+/// static files land there.
+#[must_use]
+pub fn unnamed(route: &str) -> bool {
+    route.starts_with('(')
+}
+
+/// The verdict's backend checks: each named route with enough requests on
+/// both releases, its 5xx share and its p95. The 5xx tests of all the
+/// routes compared are one family, held to its Benjamini–Hochberg cutoff
+/// at a 5% false discovery rate (D-109).
 #[must_use]
 pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
     let pairs: Vec<(&RouteStat, &RouteStat)> = current
         .iter()
+        .filter(|c| !unnamed(&c.route))
         .filter_map(|c| {
             let p = previous
                 .iter()

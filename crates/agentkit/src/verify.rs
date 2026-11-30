@@ -82,6 +82,9 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
         json!([])
     };
     let linked = linkage(c, project, &rules, LINK_WAIT)?;
+    // A monitor's probe counted as app traffic (#861): reported, not
+    // required for `ok`.
+    let probe = probe_dominated(&c.sql(project, &route_share_sql(recent))?);
     let checks = json!([
         { "check": "events arrive", "ok": events > 0, "detail": events, "fix": "add the SDK snippet and load a page" },
         { "check": "users are identified", "ok": identified > 0, "detail": identified, "fix": "call openlens.identify(user.id, { role }) after login" },
@@ -90,6 +93,8 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
         { "check": "feature map pushed", "ok": map_status == 200, "detail": map["version"], "fix": "openlens-cli features push" },
         { "check": "hosts are classified", "ok": classified, "detail": unclassified, "fix": "openlens-cli env rule <host> <production|staging|preview|ignore>" },
         linked,
+        { "check": "route stats are app traffic", "ok": probe.is_none(), "detail": probe,
+          "fix": "looks like a monitoring probe: point it at /api/health or a HEALTH_ROUTES path (the SDK skips known monitors by user agent)" },
     ]);
     let ok = checks
         .as_array()
@@ -104,6 +109,33 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
         "human_todo": human_todo,
         "robots_last_day": bots,
         "note": "features with 0 events have not been exercised yet; click through them once to confirm they fire" }))
+}
+
+/// Requests a day's route stats need before one route's share is read as
+/// a probe: below that, a quiet app's few real requests say nothing.
+const PROBE_MIN_REQUESTS: i64 = 100;
+
+/// The route stats of the last day per method and route: requests, and
+/// how many points carried a session in an exemplar.
+fn route_share_sql(recent: &str) -> String {
+    format!(
+        r#"SELECT concat(regexp_match(properties, '"http\.request\.method":"([A-Z]{{1,10}})"')[1], ' ', regexp_match(properties, '"http\.route":"([^"]{{1,300}})"')[1]) AS route, sum(COALESCE(CAST(regexp_match(properties, '"count":([0-9]{{1,18}})')[1] AS BIGINT), 0)) AS n, sum(CASE WHEN properties LIKE '%"session.id"%' THEN 1 ELSE 0 END) AS sessions FROM raw_events WHERE {recent} AND event = '$request_stats' GROUP BY 1"#
+    )
+}
+
+/// The route that holds more than half of a day's requests (at least
+/// [`PROBE_MIN_REQUESTS`]) with no session on any of them: most likely a
+/// monitoring probe, not people (#861). `{route, share}` when found.
+fn probe_dominated(rows: &[Value]) -> Option<Value> {
+    let total: i64 = rows.iter().filter_map(|r| r["n"].as_i64()).sum();
+    if total < PROBE_MIN_REQUESTS {
+        return None;
+    }
+    rows.iter()
+        .filter(|r| r["sessions"].as_i64() == Some(0))
+        .filter_map(|r| Some((r["route"].as_str()?, r["n"].as_i64()?)))
+        .find(|(_, n)| n * 2 > total)
+        .map(|(route, n)| json!({ "route": route, "share": (n * 100 / total) }))
 }
 
 /// The project's one checklist (#799), as `setup.status` has it (with the

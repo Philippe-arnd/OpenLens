@@ -53,3 +53,24 @@ test("runtime stats: one process start per process, then sane, bounded values pe
   assert.ok(p99 < 60, "seconds, not nanoseconds");
   assert.equal(a.ol.runtime, undefined, "stopped at shutdown");
 });
+
+test("the event-loop delay leaves out the 20 ms sampling interval and is never negative (#862)", async () => {
+  const sent = async (p50ms, p99ms) => {
+    const c = client();
+    c.ol.captureRuntime();
+    c.ol.runtime.loop?.disable();
+    const ms = { 50: p50ms, 99: p99ms };
+    c.ol.runtime.loop = { count: 10, percentile: (q) => ms[q] * 1e6, reset() {}, disable() {} };
+    await c.ol.shutdown();
+    const w = c.got.find((e) => e.event === "$runtime_stats" && e.properties["nodejs.eventloop.delay.p50"] !== undefined);
+    return [w.properties["nodejs.eventloop.delay.p50"], w.properties["nodejs.eventloop.delay.p99"]];
+  };
+  const [p50, p99] = await sent(20.1, 21.5);
+  assert.ok(p50 > 0 && p50 < 0.001, `sub-millisecond on an idle loop: ${p50}`);
+  assert.ok(Math.abs(p99 - 0.0015) < 1e-6 && p99 > p50, `the delay above the interval: ${p99}`);
+  const [low, lowP99] = await sent(15, 19.9);
+  assert.equal(low, 0, "never negative");
+  assert.equal(lowP99, 0);
+  const [, busy] = await sent(20.1, 220);
+  assert.ok(Math.abs(busy - 0.2) < 1e-6, `a real 200 ms stall still shows: ${busy}`);
+});

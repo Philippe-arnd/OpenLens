@@ -48,6 +48,7 @@ pub mod status_page;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
+pub mod views;
 
 /// Who may run a command, in the terms of the server's access policy
 /// (`crates/server/src/access.rs`, #294).
@@ -233,6 +234,12 @@ pub const REGISTRY: &[Spec] = &[
     spec::<approvals::File>(),
     spec::<approvals::List>(),
     spec::<approvals::Decide>(),
+    // The trimmed reads the agent tools return (#690).
+    spec::<views::MapOverview>(),
+    spec::<views::MapSuggestions>(),
+    spec::<views::MapRelations>(),
+    spec::<views::Insights>(),
+    spec::<views::KpiReport>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).
