@@ -8,7 +8,7 @@
 //! 2. *Connect your coding agent*: an API token has been used.
 //! 3. *First app connected*: a project has received an event.
 //! 4. *App wired*: one project has persons with a role, a feature map and
-//!    a recorded release. The project's own setup card (#403) takes over
+//!    a release tagged by the SDK (#864). The project's own setup card (#403) takes over
 //!    from there, so the two never list the same step.
 //!
 //! Each project's checklist (#799, [`checklist`]) is the single source of
@@ -693,7 +693,7 @@ mod tests {
     fn a_wired_project_has_roles_a_map_and_a_release() {
         let mut w = wiring(true, true, false, false);
         assert!(!w.wired());
-        assert_eq!(w.missing(), "a feature map, a recorded release");
+        assert_eq!(w.missing(), "a feature map, a release tagged by the SDK");
         w.f.map_version = Some(1);
         w.f.release = true;
         assert!(w.wired() && w.missing().is_empty());
