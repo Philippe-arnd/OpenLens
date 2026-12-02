@@ -2,20 +2,25 @@
 
 <h1 align="center">OpenLens</h1>
 
-<p align="center"><b>Product analytics as a method, not a toolbox.<br>Your agents wire it in. Your PM opens a board that already says where the value is.</b></p>
+<p align="center"><b>The missing <i>Measure</i> and <i>Control</i><br>for self-improving apps.</b></p>
+
+<p align="center">Your coding agents already <b>Improve</b> your app. OpenLens closes the DMAIC loop around them:<br>it <b>measures</b> what users really do, and <b>controls</b> that every release moved the number.<br>And it is <b>deployed and configured by an agent</b>, in one conversation.</p>
 
 <p align="center">
   <a href="https://philippe-arnd.github.io/OpenLens/demo/"><b>See the demo</b></a> (read-only, nothing to install) ·
-  <a href="#-try-it-in-two-minutes"><b>Try it</b></a> ·
+  <a href="#-dmaic-closed-by-software"><b>The DMAIC loop</b></a> ·
+  <a href="#-configured-by-an-agent-not-a-console"><b>Agent-native</b></a> ·
   <a href="#-what-the-board-answers">The board</a> ·
-  <a href="#-zero-human-setup">Agents</a> ·
   <a href="#-wire-an-app">Wire an app</a> ·
+  <a href="#-try-it-in-two-minutes">Try it</a> ·
   <a href="#-deploy">Deploy</a> ·
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-performance">Performance</a> ·
   <a href="#-known-limits">Known limits</a> ·
   <a href="#-releases">Releases</a>
 </p>
+
+<p align="center"><img alt="The DMAIC loop: Define and Improve belong to your agents; Measure, Analyze and Control are OpenLens. Every release starts the next cycle." src="docs/img/dmaic.svg" width="900"></p>
 
 <p align="center">
   <a href="https://github.com/Philippe-arnd/OpenLens/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Philippe-arnd/OpenLens/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -28,17 +33,35 @@
   <a href="docs/deploy/README.md#optional-settings-d-016"><img alt="No setting required" src="https://img.shields.io/badge/settings-none%20required-d99400"></a>
 </p>
 
-OpenLens is self-hosted product analytics in **one Rust binary**: ingestion, storage, queries, dashboard and an MCP server for agents. It follows one method, **map → measure → focus → act → compare** ([the method](docs/method.md)), so there is nothing to configure.
+OpenLens is self-hosted product analytics in **one Rust binary**: ingestion, storage, queries, dashboard and an MCP server for agents. It follows one method, **map → measure → focus → act → compare** ([the method](docs/method.md)), which is [DMAIC](#-dmaic-closed-by-software) applied to a web app, so there is nothing to configure.
 
-Your coding agent wires an app in a few minutes:
-1. it declares the app's features, their success moments and its roles in a small feature map;
-2. it adds one script;
-3. it backfills history from the app's database.
+## 🔁 DMAIC, closed by software
 
-On the first login, the product manager sees KPIs **by role and by release**, and a handful of ranked insights:
-- what makes users stick, and where they churn;
-- which journeys lead to value;
-- what the last release broke.
+DMAIC (**D**efine, **M**easure, **A**nalyze, **I**mprove, **C**ontrol) is the Six Sigma loop for improving a process with data instead of opinions. Software teams are good at *Improve*, and with coding agents they are getting very fast at it. What they rarely have is the rest of the loop: **a reliable Measure, and a Control that says whether the change held**. A self-improving app needs both, because an agent that ships without them is guessing faster.
+
+| Phase | The question | Who | In OpenLens |
+| --- | --- | --- | --- |
+| **Define** | What is value in this app? | your agents | The **feature map** (`openlens.features.yaml`): features, success moments, roles. Agents draft it from the code and keep it current. |
+| **Measure** | What really happens? | **OpenLens** | One script, `identify(user, { role })`, and a backfill from the app's database: usage, sessions, errors, Web Vitals and server routes, each event tagged with its **release** and **environment**. Fixed [KPI definitions](docs/kpis.md). |
+| **Analyze** | Why, and where to look first? | **OpenLens** | 3 to 7 **ranked insight cards**, each with its evidence and cohort size, corrected for multiple comparisons: what makes users stick, where they churn, which journeys lead to value. Replays of the sessions behind them. |
+| **Improve** | What do we change? | your agents | `propose_action` turns a card into a drafted ticket; a human approves; the agent ships it as a release, optionally behind a flag. |
+| **Control** | Did it work, and does it hold? | **OpenLens** | A **verdict on every release** (healthy or regressed, written back to GitHub as the `openlens/release` commit status), **control charts** that judge each ticket on its metric's weekly series (outside mean ± 3σ, or *inconclusive*), **goals** with trend and projection, **alerts**, and a learning log of what past changes did. |
+
+The loop never ends, by design: what Control measures on this release is what the next cycle defines. That is the whole product, and every screen belongs to one of the five phases.
+
+## 🤖 Configured by an agent, not a console
+
+Most services are installed by a human who reads a manual, then configured through a settings page. OpenLens inverts that: **the agent is the operator, and the product is built for it.**
+
+<p align="center"><img alt="A coding agent connects to OpenLens over MCP with one line, then creates the project, adds the SDK, writes the feature map, backfills history, verifies, and hands the product manager a login link" src="docs/img/agent-setup.svg" width="780"></p>
+
+- **One line to connect.** *Get started* shows `claude mcp add --transport http openlens https://<server>/mcp …`, a token that is never the admin one, and the prompt to paste. Nothing to install.
+- **The server explains itself.** `/agents.md` is its own wiring guide, and the `onboarding` tool says what is done, what comes next and what to propose to you.
+- **No settings to find.** No required variable: keys and the admin token generate themselves, and every optional feature stays off until your agent proposes it and you say yes. Anything that sends messages outside, goes public or needs a secret is flagged `needs_operator`: **the agent asks, you decide.**
+- **Configuration is a verified result, not a checklist.** `openlens-cli verify` sends test events and checks the round trip, the roles and the feature entry points; `features lint` checks the map against the code. The agent knows it is wired when `verify` is green, and CI re-proves it on two reference apps every night.
+- **Deploying is a one-liner too.** One container, one volume, no database to provision, so an agent can stand it up on [Docker, Kubernetes, Coolify and the rest](#-deploy) without a runbook.
+
+The PM never sees any of this. They get a login link and open a board that already holds history.
 
 <p align="center">
   <img alt="Apps send events through the browser or server SDKs to /capture; a write-ahead log becomes daily Parquet files next to a SQLite metadata store; DataFusion and the method turn them into the Focus board, the MCP server and CLI, and the weekly digest, all in one binary" src="docs/img/architecture.svg" width="860">
@@ -74,9 +97,9 @@ On the first login, the product manager sees KPIs **by role and by release**, an
   - errors grouped by cause, with source maps;
   - scroll depth, rage clicks and click heatmaps.
 
-## 🤖 Zero human setup
+## 🧭 What the agent does, step by step
 
-OpenLens is built for apps that agents write and maintain. Every server serves its own wiring guide at `/agents.md` ([docs/agents/wire.md](docs/agents/wire.md)). Open the server, create your account, follow **Get started**: it makes your coding agent's token and gives you the prompt. Then the agent:
+Every server serves its own wiring guide at `/agents.md` ([docs/agents/wire.md](docs/agents/wire.md)). Open the server, create your account, follow **Get started**: it makes your coding agent's token and gives you the prompt. Then the agent:
 
 1. `openlens-cli init` creates the project.
 2. The agent adds the SDK and `identify(user.id, { role })`, using the app's real role field.
@@ -84,9 +107,9 @@ OpenLens is built for apps that agents write and maintain. Every server serves i
 4. `openlens-cli import` backfills history, so day one already shows months of signal.
 5. `openlens-cli verify` goes green, and *Get started* shows the app wired.
 
-From then on, agents keep the map current. Over **MCP** (`openlens-cli mcp`) they can ask:
+From then on, agents keep the map current. Over **MCP** (`openlens-cli mcp`, or `/mcp` over HTTP) they can ask:
 - `insights`, `kpi_report` (by role, account, plan, page or feature), `user_timeline`;
-- `errors`, `vitals`, `releases`, `digest`, read-only `sql`, `flags`, `surveys`.
+- `errors`, `vitals`, `releases`, `release_report`, `digest`, read-only `sql`, `flags`, `surveys`, `goals`, `next_actions`.
 
 That is the default product profile. Operations agents (uptime, status page, announcements, maintenance, job check-ins) start it with `openlens-cli mcp --profile ops`, or `--profile all` for every tool.
 
