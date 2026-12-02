@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 70 960 330" role="img" aria-label="The DMAIC loop: Define, Measure, Analyze, Improve, Control. OpenLens is the Measure and the Control of the loop; it also ranks the insights that Analyze needs, while your coding agents keep the feature map (Define) and ship the changes (Improve). Every release starts the next cycle.">
+<style>
+:root{--fg:#1b1b2f;--muted:#55557a;--line:#c9c9e4;--card:#ffffff;--soft:#f1f0ff;--a:#6d5efc;--b:#2f8cf0;--g:#0e9f6e}
+@media (prefers-color-scheme:dark){:root{--fg:#ececfa;--muted:#a9a9cc;--line:#3a3b5e;--card:#17182c;--soft:#1d1c38;--a:#8e85ff;--b:#5aa9ff;--g:#35c291}}
+text{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:var(--fg)}
+.track{fill:none;stroke:var(--line);stroke-width:3;stroke-dasharray:3 11;stroke-linecap:round;animation:flow 1.2s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-14}}
+.n{fill:var(--card);stroke:var(--line);stroke-width:2.5}
+.core .n{fill:url(#g);stroke:none}
+.soft .n{stroke:var(--a);stroke-width:2.5}
+.ltr{font-size:34px;font-weight:800;text-anchor:middle}
+.core .ltr{fill:#fff}
+.nm{font-size:17px;font-weight:700;text-anchor:middle}
+.ds{font-size:12.5px;text-anchor:middle;fill:var(--muted)}
+.pill{font-size:11.5px;font-weight:700;text-anchor:middle;letter-spacing:.04em;text-transform:uppercase}
+.ring{fill:none;stroke:var(--a);stroke-width:3;opacity:0;transform-box:fill-box;transform-origin:center;animation:ping 14.0s ease-out infinite}
+.core .ring{stroke:var(--b)}
+@keyframes ping{0%{opacity:0;transform:scale(1)}1%{opacity:.9;transform:scale(1)}9%{opacity:0;transform:scale(1.55)}100%{opacity:0;transform:scale(1.55)}}
+.cap{font-size:13px;text-anchor:middle;fill:var(--muted);font-style:italic}
+@media (prefers-reduced-motion:reduce){.track,.ring{animation:none}}
+</style>
+<defs>
+<linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6d5efc"/><stop offset="1" stop-color="#2f8cf0"/></linearGradient>
+<path id="lp" d="M110,150 H830 A85,85 0 0 1 830,320 H110 A85,85 0 0 1 110,150"/>
+</defs>
+<use href="#lp" class="track"/>
+<text x="480" y="325" class="cap" dy="26">every release starts the next cycle: what Control measures becomes the next thing to Define</text>
+<g class="">
+<circle class="ring" cx="110" cy="150" r="42" style="animation-delay:0.00s"/>
+<circle class="n" cx="110" cy="150" r="42"/>
+<text class="ltr" x="110" y="162">D</text>
+<text class="pill" x="110" y="94" style="fill:var(--muted)">your agents</text>
+<text class="nm" x="110" y="218">Define</text>
+<text class="ds" x="110" y="238">Feature map: features,</text>
+<text class="ds" x="110" y="254">success moments, roles</text>
+</g>
+<g class="core">
+<circle class="ring" cx="290" cy="150" r="42" style="animation-delay:1.28s"/>
+<circle class="n" cx="290" cy="150" r="42"/>
+<text class="ltr" x="290" y="162">M</text>
+<text class="pill" x="290" y="94" style="fill:var(--a)">OpenLens</text>
+<text class="nm" x="290" y="218">Measure</text>
+<text class="ds" x="290" y="238">Usage, sessions, errors,</text>
+<text class="ds" x="290" y="254">Web Vitals, every release</text>
+</g>
+<g class="soft">
+<circle class="ring" cx="470" cy="150" r="42" style="animation-delay:2.55s"/>
+<circle class="n" cx="470" cy="150" r="42"/>
+<text class="ltr" x="470" y="162">A</text>
+<text class="pill" x="470" y="94" style="fill:var(--a)">OpenLens</text>
+<text class="nm" x="470" y="218">Analyze</text>
+<text class="ds" x="470" y="238">Ranked insights, with the</text>
+<text class="ds" x="470" y="254">evidence and cohort size</text>
+</g>
+<g class="">
+<circle class="ring" cx="650" cy="150" r="42" style="animation-delay:3.83s"/>
+<circle class="n" cx="650" cy="150" r="42"/>
+<text class="ltr" x="650" y="162">I</text>
+<text class="pill" x="650" y="94" style="fill:var(--muted)">your agents</text>
+<text class="nm" x="650" y="218">Improve</text>
+<text class="ds" x="650" y="238">The coding agent ships</text>
+<text class="ds" x="650" y="254">the change as a release</text>
+</g>
+<g class="core">
+<circle class="ring" cx="830" cy="150" r="42" style="animation-delay:5.11s"/>
+<circle class="n" cx="830" cy="150" r="42"/>
+<text class="ltr" x="830" y="162">C</text>
+<text class="pill" x="830" y="94" style="fill:var(--a)">OpenLens</text>
+<text class="nm" x="830" y="218">Control</text>
+<text class="ds" x="830" y="238">Verdict per release, goals,</text>
+<text class="ds" x="830" y="254">control charts, alerts</text>
+</g>
+<circle r="7" fill="url(#g)"><animateMotion dur="14.0s" repeatCount="indefinite" rotate="auto"><mpath href="#lp"/></animateMotion></circle>
+<circle r="14" fill="#6d5efc" opacity=".18"><animateMotion dur="14.0s" repeatCount="indefinite"><mpath href="#lp"/></animateMotion></circle>
+</svg>

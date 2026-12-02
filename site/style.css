@@ -41,3 +41,30 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:12px;paddi
 .new li{margin:.35rem 0}
 footer{max-width:1100px;margin:5rem auto 0;padding:2rem 1.5rem;border-top:1px solid var(--line);color:var(--muted);font-size:.9rem}
 @media (max-width:640px){.top nav a:not(.gh){display:none}main section{padding-top:3rem}}
+
+/* DMAIC and agent-native */
+.grad{background:linear-gradient(100deg,#6d5efc,#2f8cf0 50%,#0e9f6e);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shift 6s ease-in-out infinite alternate}
+@keyframes shift{to{background-position:100% 0}}
+.hero .logo{animation:float 6s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-8px)}}
+.js .reveal{opacity:0;transform:translateY(24px);transition:opacity .7s ease,transform .7s ease}
+.js .reveal.in{opacity:1;transform:none}
+.loop{display:block;width:100%;height:auto;margin:1.5rem 0 .5rem}
+.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1rem;margin-top:1.2rem}
+.phases article{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem 1.1rem;transition:transform .2s ease,box-shadow .2s ease}
+.phases article:hover{transform:translateY(-4px);box-shadow:0 12px 30px rgba(40,30,120,.15)}
+.phases .k{display:block;font-size:.8rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.phases h3{margin:.3rem 0;font-size:1.05rem}
+.phases p{margin:0;color:var(--muted);font-size:.93rem}
+.phases .core{background:linear-gradient(135deg,#6d5efc,#2f8cf0);border-color:transparent}
+.phases .core .k,.phases .core h3,.phases .core p{color:#fff}
+.phases .lens{border-color:var(--accent);border-width:2px}
+.phases .lens .k{color:var(--accent)}
+.native-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:2rem;align-items:center;margin-top:1.5rem}
+.term{width:100%;height:auto;border-radius:14px;box-shadow:0 20px 60px rgba(40,30,120,.25)}
+.why{list-style:none;padding:0;margin:0;display:grid;gap:.9rem}
+.why li{padding-left:1.4rem;position:relative;color:var(--muted);font-size:.97rem}
+.why li::before{content:"";position:absolute;left:0;top:.55em;width:.6rem;height:.6rem;border-radius:50%;background:linear-gradient(135deg,#6d5efc,#2f8cf0)}
+.why b{color:var(--fg)}
+@media (max-width:860px){.native-grid{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.grad,.hero .logo{animation:none}.phases article{transition:none}}

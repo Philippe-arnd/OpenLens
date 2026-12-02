@@ -2,6 +2,20 @@
 
 OpenLens is a **method for product managers to monitor and improve a web app**. The software is how the method is carried out. Agents do all the setup, so the PM's first contact is a dashboard that already holds data and insights.
 
+## It is DMAIC
+
+The loop below is [DMAIC](https://en.wikipedia.org/wiki/DMAIC), the Six Sigma method for improving a process with data, applied to a web app. Software teams, and now their coding agents, are good at *Improve*. OpenLens exists for the two phases that are usually missing, **Measure** and **Control**, so that a self-improving app knows where it stands and whether a change held.
+
+| DMAIC | Step here | Carried by |
+| --- | --- | --- |
+| **Define** | 1. Map | the app's agents, in `openlens.features.yaml` |
+| **Measure** | 2. Measure | OpenLens: the SDK, the backfill, release and environment on every event |
+| **Analyze** | 3. Focus | OpenLens: ranked insights with their evidence |
+| **Improve** | 4. Act | the app's agents, from a card to a ticket to a release |
+| **Control** | 5. Compare | OpenLens: the release verdict, control charts on each ticket's metric, goals, alerts |
+
+Control is meant in the Six Sigma sense. A change is judged against the normal variation of its metric (the mean ± 3σ of the 8 full weeks before the release), so noise is not mistaken for an effect, and a gain that does not hold is seen on the next cycle ([D-108](decisions/D-108.md)).
+
 ## The loop
 
 ```

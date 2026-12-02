@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>OpenLens — product analytics as a method, not a toolbox</title>
-<meta name="description" content="Product analytics as a method, not a toolbox. Self-hosted, one binary: your agents wire it in, your PM opens a board that already says where the value is.">
-<meta property="og:title" content="OpenLens — product analytics as a method, not a toolbox">
-<meta property="og:description" content="Product analytics as a method, not a toolbox. Self-hosted, one binary: your agents wire it in, your PM opens a board that already says where the value is.">
+<title>OpenLens — the missing Measure and Control for self-improving apps</title>
+<meta name="description" content="DMAIC for software: your coding agents Improve, OpenLens Measures and Controls. Self-hosted in one binary, deployed and configured by an agent in one conversation.">
+<meta property="og:title" content="OpenLens — the missing Measure and Control for self-improving apps">
+<meta property="og:description" content="DMAIC for software: your coding agents Improve, OpenLens Measures and Controls. Self-hosted in one binary, deployed and configured by an agent in one conversation.">
 <meta property="og:image" content="https://philippe-arnd.github.io/OpenLens/img/social-preview.png?v=c89f0d7ce6">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
@@ -17,8 +17,9 @@
 <header class="top">
   <a class="brand" href="#"><img src="img/logo.svg" alt="" width="32" height="32"> OpenLens</a>
   <nav aria-label="Main">
+    <a href="#dmaic">DMAIC</a>
+    <a href="#agent-native">Agent-native</a>
     <a href="#board">The board</a>
-    <a href="#agents">Agents</a>
     <a href="#features">Features</a>
     <a href="#deploy">Self-host</a>
     <a href="#new">What's new</a>
@@ -29,8 +30,8 @@
 <main>
 <section class="hero">
   <img class="logo" src="img/logo.svg" alt="" width="120" height="120">
-  <h1>Product analytics as a method,<br>not a toolbox.</h1>
-  <p class="lead">Your agents wire it in. Your PM opens a board that already says <strong>where the value is</strong>: what makes users stick, where they churn, and what the last release broke.</p>
+  <h1>The missing <span class="grad">Measure</span> and <span class="grad">Control</span><br>for self-improving apps.</h1>
+  <p class="lead">Your coding agents already <strong>Improve</strong> your app. OpenLens closes the DMAIC loop around them: it measures what users really do, and controls that every release moved the number. And an agent deploys and configures it, in <strong>one conversation</strong>.</p>
   <p class="cta">
     <a class="button" href="https://philippe-arnd.github.io/OpenLens/demo/">See the demo</a>
     <a class="button ghost" href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md">Self-host it</a>
@@ -39,7 +40,36 @@
   <p class="release">Latest release <a href="{{RELEASE_URL}}"><strong>{{VERSION}}</strong></a> · {{DATE}} · open source, AGPL-3.0</p>
 </section>
 
-<section id="board" class="shot">
+<section id="dmaic" class="dmaic reveal">
+  <h2>DMAIC, closed by software</h2>
+  <p class="sub">The Six Sigma loop for improving with data instead of opinions. Teams, and now their agents, are fast at <em>Improve</em>. What they lack is a reliable <em>Measure</em> and a <em>Control</em> that says whether the change held. A self-improving app needs both: an agent that ships without them is just guessing faster.</p>
+  <img class="loop" src="img/dmaic.svg" alt="The DMAIC loop: Define and Improve belong to your agents; Measure, Analyze and Control are OpenLens. Every release starts the next cycle." width="960" height="330">
+  <div class="phases">
+    <article class="agent"><span class="k">D · Define</span><h3>What is value here?</h3><p>The <b>feature map</b>: features, success moments, roles. Your agents draft it from the code and keep it current.</p></article>
+    <article class="core"><span class="k">M · Measure</span><h3>What really happens?</h3><p>One script, a backfill from your database, and every event tagged with its <b>release</b> and <b>environment</b>. Fixed KPI definitions.</p></article>
+    <article class="lens"><span class="k">A · Analyze</span><h3>Why, and where first?</h3><p>3 to 7 <b>ranked insights</b> with their evidence and cohort size, corrected for multiple comparisons. Replays behind each one.</p></article>
+    <article class="agent"><span class="k">I · Improve</span><h3>What do we change?</h3><p>A card becomes a drafted ticket, a human approves, your agent ships it as a release, optionally behind a flag.</p></article>
+    <article class="core"><span class="k">C · Control</span><h3>Did it work? Does it hold?</h3><p>A <b>verdict on every release</b> written back to GitHub, <b>control charts</b> (mean ± 3σ) on each ticket's metric, goals with projection, alerts.</p></article>
+  </div>
+  <p class="note">The loop never ends, by design: what Control measures on this release is what the next cycle defines.</p>
+</section>
+
+<section id="agent-native" class="native reveal">
+  <h2>Configured by an agent, not a console</h2>
+  <p class="sub">Most services are installed by a human who reads a manual, then configured through a settings page. OpenLens inverts that: the agent is the operator, and the product is built for it.</p>
+  <div class="native-grid">
+    <img class="term" src="img/agent-setup.svg" alt="A coding agent connects to OpenLens over MCP with one line, then creates the project, adds the SDK, writes the feature map, backfills history, verifies, and hands the product manager a login link" width="860" height="400">
+    <ul class="why">
+      <li><b>One line to connect.</b> <code>claude mcp add --transport http openlens …/mcp</code>. Nothing to install.</li>
+      <li><b>The server explains itself.</b> <code>/agents.md</code> is its own manual, and the <code>onboarding</code> tool names the next step.</li>
+      <li><b>No settings to find.</b> No required variable. Anything that messages the outside, goes public or needs a secret is flagged: <b>the agent asks, you decide.</b></li>
+      <li><b>Configured means verified.</b> <code>verify</code> checks the round trip, the roles and the entry points. CI re-proves it on two reference apps every night.</li>
+      <li><b>Deploying is a one-liner too:</b> one container, one volume.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="board" class="shot reveal">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="img/board-dark.png?v=b1aa887b4d">
     <img src="img/board-light.png?v=a021746821" alt="The OpenLens Focus board: ranked insight cards, KPIs by role, feature pulse, retention cohorts and release comparison" loading="lazy">
@@ -58,7 +88,7 @@
 </section>
 
 <section id="agents" class="steps">
-  <h2>Zero human setup</h2>
+  <h2>What your agent does</h2>
   <p class="sub">Built for apps that agents write and maintain. Every server serves its own wiring guide at <code>/agents.md</code>.</p>
   <ol>
     <li><b>Deploy</b> one binary or one container. No setting required: the admin token and keys generate themselves, and every optional feature is off until you set it.</li>
@@ -119,6 +149,15 @@
   <p><a class="button ghost" href="{{RELEASE_URL}}">Release notes</a> <a class="button ghost" href="https://github.com/Philippe-arnd/OpenLens/blob/main/CHANGELOG.md">Changelog</a></p>
 </section>
 </main>
+<script>
+// Progressive enhancement: sections fade in as they scroll into view.
+if ("IntersectionObserver" in window && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  document.documentElement.classList.add("js");
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.12 });
+  document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+}
+</script>
+
 
 <footer>
   <p>OpenLens {{VERSION}} · <a href="https://github.com/Philippe-arnd/OpenLens">GitHub</a> · <a href="https://github.com/Philippe-arnd/OpenLens/blob/main/LICENSE">AGPL-3.0</a> · a clean-room implementation</p>
