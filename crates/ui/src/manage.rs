@@ -464,7 +464,7 @@ pub fn errors(
                             } }
                         }
                     } },
-                    foot: html! { div.pager { span { (groups.len()) " groups · most users first · times in " (f.tz) } } },
+                    foot: html! { div.pager { span { (groups.len()) (if groups.len() == 1 { " group" } else { " groups" }) " · most users first · times in " (f.tz) } } },
                 }
                 .render())
             }

@@ -41,11 +41,12 @@ fn row(x: &Dependency, previous: Option<&str>) -> Markup {
     }
 }
 
-/// The empty state: how to send outgoing call stats.
+/// The empty state: one line, the how folded (it is the same every visit
+/// until the backend sends them).
 fn empty() -> Markup {
     html! {
-        section.card aria-labelledby="no-deps" {
-            h2 id="no-deps" { "No outgoing calls yet" }
+        details.card.empty-fold aria-labelledby="no-deps" {
+            summary { h2 id="no-deps" { "No outgoing calls yet" } span.muted.small { "How to send them" } }
             p {
                 "This table lists the external services your backend calls, by host: how many calls, the share that failed "
                 "(a 5xx or no response) and their p95. Call " code { "ol.captureOutgoing()" } " once at start-up with "

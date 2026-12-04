@@ -61,8 +61,9 @@ pub fn events(
     if let Some(n) = next {
         links.push((n, if sort == "time" { "Older" } else { "Next 100" }));
     }
+    // The page size is in the intro: say only what this page holds.
     let shown = format!(
-        "{} {} on this page · 100 per page",
+        "{} {} on this page",
         rows.len(),
         if rows.len() == 1 { "event" } else { "events" }
     );

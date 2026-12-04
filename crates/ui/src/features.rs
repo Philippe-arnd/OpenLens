@@ -125,6 +125,16 @@ fn finding_ticket(pid: &str, f: &openlens_engine::maphealth::Finding) -> String 
     )
 }
 
+/// A finding's message, its `backticked` words as code (the engine
+/// writes them for agents, in Markdown).
+fn ticks(text: &str) -> Markup {
+    html! {
+        @for (i, part) in text.split('`').enumerate() {
+            @if i % 2 == 1 { code { (part) } } @else { (part) }
+        }
+    }
+}
+
 /// The anchor of a map health finding on the feature map page, so other
 /// screens link to the finding itself (#612). Only letters, digits, `-`
 /// and `_` are kept from the feature key.
@@ -186,7 +196,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                                 li.row id=[f.feature.as_deref().map(|k| finding_anchor(f.kind, Some(k)))] {
                                     span.rank aria-hidden="true" { (format!("{:02}", i + 1)) }
                                     div {
-                                        h3 { span.sr-only { "Finding " (i + 1) ": " } (f.message) }
+                                        h3 { span.sr-only { "Finding " (i + 1) ": " } (ticks(&f.message)) }
                                         div.meta {
                                             span class={ "tag tone-" (if f.level == "error" { "bad" } else { "warn" }) } title=(f.level) {
                                                 (icon("alert")) span.sr-only { (f.level) ": " } (f.kind.replace('_', " "))
@@ -373,7 +383,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
             @if !v.issues.is_empty() {
                 section.card.wide {
-                    h2.coral { (icon("alert")) (errors) " errors · " (v.issues.len() - errors) " warnings" }
+                    h2.coral { (icon("alert")) (errors) (if errors == 1 { " error · " } else { " errors · " }) (v.issues.len() - errors) (if v.issues.len() - errors == 1 { " warning" } else { " warnings" }) }
                     ul.plain-list { @for i in v.issues {
                         li { span class={ "status " (if i.level == "error" { "bad" } else { "warn" }) } { (i.level) } " " code { (i.path) } " " (i.message) }
                     } }
