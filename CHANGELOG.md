@@ -39,6 +39,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
+- **Tokens no longer reach the log** (GHSA-cw55-f4wj-33cv, low; D-144): the first start's single-use owner link is written to `<data>/owner-link.txt` (mode 0600) instead of the log, and `openlens owner-link` prints it (`docker exec <container> openlens owner-link`); the file goes once the link is used. The request log no longer shows the token of a sign-in link (`/l/…`) or a share link (`/s/…`).
 - The Docker image pins its base images by digest, and the build fails when the GeoIP database does not match the checksum its publisher lists (#669).
 - The npm packages `@openlens-obs/web` and `@openlens-obs/node` are published by the CI alone, with trusted publishing and provenance; no npm token is stored. CI checkouts no longer keep their credentials, and the auto-merge workflow only merges Renovate's pull requests (#670).
 
