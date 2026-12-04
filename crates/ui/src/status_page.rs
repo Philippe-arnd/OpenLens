@@ -81,6 +81,7 @@ fn pct(a: Option<f64>) -> String {
 fn day_title(d: &PublicDay) -> String {
     match d.availability {
         Some(a) => format!("{} (UTC): {:.2}% available", d.day, a * 100.0),
+        None if d.state != "none" => format!("{} (UTC): still measuring", d.day),
         None => format!("{} (UTC): not checked", d.day),
     }
 }

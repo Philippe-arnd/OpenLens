@@ -476,6 +476,34 @@ impl Meta {
         })
     }
 
+    /// The *missed* and *failed* incidents of the project's job check-ins
+    /// that overlap `[from, to)` (Unix seconds): `(start, end)`, the end
+    /// `None` while open; oldest first, at most [`MAX_SPANS`] (D-145).
+    ///
+    /// # Errors
+    /// The store.
+    pub fn job_down_spans(
+        &self,
+        project: &str,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<(i64, Option<i64>)>> {
+        self.read(|c| {
+            let mut st = c.prepare(
+                "SELECT started_at, ended_at FROM incidents WHERE project = ?1 \
+                 AND rule LIKE 'job:%' AND (rule LIKE '%:missed' OR rule LIKE '%:failed') \
+                 AND started_at < ?2 AND (ended_at IS NULL OR ended_at > ?3) \
+                 ORDER BY started_at LIMIT ?4",
+            )?;
+            let rows = st
+                .query_map(params![project, to, from, MAX_SPANS], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
     /// The stored days of `env` from `from` to `to` (inclusive), oldest
     /// first. A day with no check has no row.
     ///

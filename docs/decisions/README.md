@@ -146,5 +146,6 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |
 | [D-143](D-143.md) | 2026-12-04 | The replay player loads nothing from another host | accepted |
 | [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |
+| [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | accepted |
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
 | [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | accepted |

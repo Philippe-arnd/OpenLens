@@ -207,16 +207,27 @@ async fn ending_a_window_early_announces_from_then() {
     );
 }
 
+/// The Uptime page's figures.
+async fn uptime(h: &TestHost, project: &str) -> alerts::Uptime {
+    let input = alerts::ProjectInput {
+        project: project.to_owned(),
+    };
+    alerts::GetUptime::run(h, &Caller::default(), input)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn availability_leaves_maintenance_out_and_says_how_much() {
     let (h, p) = TestHost::new();
     let now = chrono::Utc::now().timestamp();
-    // Two hours of checks a minute apart; down for the first half hour of
-    // the second hour, inside a window.
-    let start = now - 7200;
-    for i in 0..120 {
-        let at = start + i * 60;
-        let ok = !(60..90).contains(&i);
+    // A day of checks a minute apart; down for half an hour, an hour
+    // ago, inside a window.
+    let start = now - 86_400;
+    let (s, e) = (now - 5400, now - 3600);
+    let mut at = start;
+    while at <= now {
+        let ok = !(s..e).contains(&at);
         h.meta
             .record_check(
                 &p.id,
@@ -227,15 +238,18 @@ async fn availability_leaves_maintenance_out_and_says_how_much() {
                 None,
             )
             .unwrap();
+        at += 60;
     }
-    let raw = 90.0 / 120.0;
+    let id = h.meta.start_incident(&p.id, "down", s, "HTTP 503").unwrap();
+    h.meta.end_incident(id, e).unwrap();
+    let without = uptime(&h, &p.id).await.avail.0.unwrap();
     let comps = vec!["production".to_owned()];
     h.meta
         .add_maintenance(
             &p.id,
             &NewWindow {
-                starts_at: start + 60 * 60 - 30,
-                ends_at: start + 90 * 60,
+                starts_at: s - 30,
+                ends_at: e,
                 components: &comps,
                 text: "Database migration",
                 created_by: "test",
@@ -243,18 +257,10 @@ async fn availability_leaves_maintenance_out_and_says_how_much() {
             },
         )
         .unwrap();
-    let u = alerts::GetUptime::run(
-        &h,
-        &Caller::default(),
-        alerts::ProjectInput {
-            project: p.id.clone(),
-        },
-    )
-    .await
-    .unwrap();
+    let u = uptime(&h, &p.id).await;
     let day = u.avail.0.unwrap();
-    assert!(day > raw, "the failed checks in the window are not counted");
-    assert!(day >= 1.0, "every check outside the window succeeded");
+    assert!(day > without, "the down time in the window is not counted");
+    assert!(day >= 1.0, "no down time outside the window");
     assert!(u.maintenance_left_out.0 > 0 && u.maintenance_left_out.1 >= u.maintenance_left_out.0);
     assert_eq!(u.maintenance.len(), 1);
     assert_eq!(u.maintenance[0].state, "ended");

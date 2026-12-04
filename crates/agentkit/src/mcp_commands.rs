@@ -200,7 +200,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "alerts",
             effect: Effect::ReadOnly,
-            description: "Uptime and alerting: the status, availability over a day and a week (planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, the alert settings (what raises an alert, quiet hours, the probe's path, email) and the alert channels: the project's own webhooks and ntfy topics and the instance's it inherits (`inherited`, `active`), each with its id, kind, masked target, label, format (and whether it was detected), Telegram chat id, header names, whether a key is set (never its value) and delivery log. With instance true: only the instance's channels and every project's own.",
+            description: "Uptime and alerting: the status, availability over a day and a week (time up over time measured, null until half the window is measured; `windows` holds the two figures; planned maintenance left out, `maintenance_left_out` in seconds), the maintenance windows, response times over a day (median, p95), incidents of 30 days, the last 15 checks, the alert settings (what raises an alert, quiet hours, the probe's path, email) and the alert channels: the project's own webhooks and ntfy topics and the instance's it inherits (`inherited`, `active`), each with its id, kind, masked target, label, format (and whether it was detected), Telegram chat id, header names, whether a key is set (never its value) and delivery log. With instance true: only the instance's channels and every project's own.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "instance":{"description":"List the instance's alert channels and every project's own, instead of one project's alerting (default: false)","type":"boolean","default":false}
             }))}),
@@ -208,7 +208,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "uptime_days",
             effect: Effect::ReadOnly,
-            description: "Uptime history, one row per UTC day: from and to (YYYY-MM-DD, at most 400 days; default the last 90), env (default production). Per day: state (up, partial: down under an hour, down: an hour or more, none: not checked), availability (share of good checks), up_seconds, and stats (checks, failed, down_seconds, measured_seconds, incidents, p50/p95/max ms); plus the range's availability, seconds up and measured. Read it for an SLO or a monthly report.",
+            description: "Uptime history, one row per UTC day: from and to (YYYY-MM-DD, at most 400 days; default the last 90), env (default production). Per day: state (up, partial: down under an hour, down: an hour or more, none: not checked), availability (time up over time measured, null until half the day is measured), up_seconds, and stats (checks, failed, down_seconds, measured_seconds, incidents, p50/p95/max ms); plus the range's availability (over the days checked, the same rule), seconds up and measured. Read it for an SLO or a monthly report.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "from":{"description":"First day, YYYY-MM-DD UTC (default: 90 days ago)","type":"string"},
                 "to":{"description":"Last day, YYYY-MM-DD UTC, at most 400 days after from (default: today)","type":"string"},
@@ -218,7 +218,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "availability",
             effect: Effect::ReadOnly,
-            description: "Availability of an environment (env, default production) over 24h, 7d, 30d, 90d, this month, last month (UTC) and 365d: time up over time measured, seconds not measured (no check: neither up nor down), seconds of planned maintenance left out, incidents, p95 ms; and slo when a target is set: target, 30-day availability, error budget, spent and left (seconds), burn rate over the last hour and day (1 = the budget lasts 30 days). The figures of an SLA or a monthly report.",
+            description: "Availability of an environment (env, default production) over 24h, 7d, 30d, 90d, this month, last month (UTC) and 365d: time up over time measured (null until half the window is measured; fully_measured once 99.9% is), seconds not measured (no check: neither up nor down), seconds of planned maintenance left out, incidents, p95 ms; and slo when a target is set: target, 30-day availability, error budget, spent and left (seconds), burn rate over the last hour and day (1 = the budget lasts 30 days). The figures of an SLA or a monthly report.",
             input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"}}))}),
         },
         ToolSpec {
@@ -259,9 +259,9 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_jobs",
             effect: Effect::Destructive,
-            description: "Change the jobs of a project: in_availability (true or false: count check-ins and missed runs in the Uptime page's 24-hour and 7-day availability; off by default), and/or remove (a job's slug: forget it and its check-ins, its open incidents close without a message).",
+            description: "Change the jobs of a project: in_availability (true or false: count the time of a missed or failed run as down time in production's availability; off by default), and/or remove (a job's slug: forget it and its check-ins, its open incidents close without a message).",
             input_schema: json!({"type":"object","properties":with(json!({
-                "in_availability":{"description":"Count check-ins and missed runs in availability (off by default)","type":"boolean"},
+                "in_availability":{"description":"Count missed and failed runs as down time in availability (off by default)","type":"boolean"},
                 "remove":{"description":"A job's slug: forget it and its check-ins","type":"string"}
             }))}),
         },

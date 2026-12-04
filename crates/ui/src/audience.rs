@@ -210,8 +210,9 @@ pub struct UptimeView<'a> {
     pub since: Option<String>,
     /// The probed URL, when the probe is on.
     pub url: Option<String>,
-    /// Availability over 24 h and 7 days (share of good checks).
-    pub avail: (Option<f64>, Option<f64>),
+    /// The figures of the last 24 h and 7 days (`24h`, `7d`): the
+    /// Availability block's definition (D-145).
+    pub windows: Vec<openlens_engine::slo::WindowFigure>,
     /// Planned maintenance left out of each figure, in words (#563).
     pub left_out: (Option<String>, Option<String>),
     /// The planned maintenance card (#563).
@@ -229,8 +230,11 @@ pub struct UptimeView<'a> {
     pub last: Vec<CheckRow>,
     /// The last 90 UTC days, oldest first (#559).
     pub days: Vec<openlens_engine::commands::uptime::Day>,
-    /// Availability over those days (share of good checks).
+    /// Availability over the days checked: time up over time measured,
+    /// `None` until half of them is measured (D-145).
     pub days_avail: Option<f64>,
+    /// Seconds measured over those days.
+    pub days_measured: i64,
     /// The announcements section (#562), from [`notices`].
     pub notices: Option<Markup>,
     /// The availability card (#560), from [`availability_card`].
@@ -254,8 +258,33 @@ fn day_title(d: &openlens_engine::commands::uptime::Day) -> String {
             }
             t
         }
+        (Some(s), None) => format!(
+            "{} (UTC): measuring, {} checked so far",
+            d.day,
+            openlens_engine::maintenance::length(s.measured_seconds)
+        ),
         _ => format!("{} (UTC): not checked", d.day),
     }
+}
+
+/// An availability tile's value and foot, for the last 24 hours or 7
+/// days: the figure as the Availability block shows it, "—" with
+/// "measuring, X of …" while too little is measured (D-145).
+fn avail_texts(
+    w: Option<&openlens_engine::slo::WindowFigure>,
+    left_out: Option<&String>,
+) -> (String, String) {
+    let value = w
+        .and_then(crate::slo::figure_number)
+        .map_or_else(|| "—".to_owned(), |a| format!("{a}%"));
+    let head = w
+        .and_then(crate::slo::measuring)
+        .unwrap_or_else(|| "available".to_owned());
+    let foot = match left_out {
+        Some(m) => format!("{head} · {m} of planned maintenance not counted"),
+        None => head,
+    };
+    (value, foot)
 }
 
 /// The Uptime page.
@@ -276,19 +305,22 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             } @else {
                 // no_detail (#409): this page is the uptime detail already.
                 section.tiles aria-label="Availability" {
-                    (tile("mint", "task", "Last 24 hours", &v.avail.0.map_or_else(|| "—".into(), |a| format!("{:.2}%", a * 100.0)), &v.left_out.0.as_ref().map_or_else(|| "available".into(), |m| format!("available · {m} of planned maintenance not counted"))))
-                    (tile("sky", "clock", "Last 7 days", &v.avail.1.map_or_else(|| "—".into(), |a| format!("{:.2}%", a * 100.0)), &v.left_out.1.as_ref().map_or_else(|| "available".into(), |m| format!("available · {m} of planned maintenance not counted"))))
+                    @let (day_value, day_foot) = avail_texts(v.windows.iter().find(|w| w.label == "24h"), v.left_out.0.as_ref());
+                    @let (week_value, week_foot) = avail_texts(v.windows.iter().find(|w| w.label == "7d"), v.left_out.1.as_ref());
+                    (tile("mint", "task", "Last 24 hours", &day_value, &day_foot))
+                    (tile("sky", "clock", "Last 7 days", &week_value, &week_foot))
                     (tile("violet", "bolt", "Response time", &v.ms.0.map_or_else(|| "—".into(), |m| format!("{m} ms")), &v.ms.1.map_or_else(|| "p50, last 24 hours".into(), |m| format!("p50 · p95 {m} ms"))))
                 }
             }
             @if !v.days.is_empty() {
                 section.card.wide {
                     h2 { (icon("pulse")) "Last 90 days" }
-                    div.uptime-days role="img" aria-label=(format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| "not checked yet".to_owned(), |a| format!("{:.2}% available", a * 100.0)))) {
+                    div.uptime-days role="img" aria-label=(format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| if v.days_measured > 0 { "measuring".to_owned() } else { "not checked yet".to_owned() }, |a| format!("{:.2}% available", a * 100.0)))) {
                         @for d in &v.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
                     }
                     p.muted.small {
                         @if let Some(a) = v.days_avail { strong { (format!("{:.2}%", a * 100.0)) } " available over the days checked. " }
+                        @else if v.days_measured > 0 { "Measuring: " (openlens_engine::maintenance::length(v.days_measured)) " checked so far, too little for a figure. " }
                         "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC; hover a day for its numbers."
                     }
                 }
