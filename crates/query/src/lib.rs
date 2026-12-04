@@ -209,12 +209,12 @@ pub struct QueryEngine {
     /// of the engine: one per process in the server. Not a process-wide
     /// static, so engines in the same test binary do not take turns (#458).
     cold_turn: Arc<tokio::sync::Semaphore>,
-    /// Hot queries running at once, at most the query threads (#748): a
-    /// board starts some thirty, and beyond the threads more of them at
-    /// once only split the memory pool thinner and add their memory
-    /// outside it (Parquet decoding, results), which took the process over
-    /// 1 GiB at 4 M events. Shared by every copy of the engine, not by
-    /// engines (#458).
+    /// Hot queries running at once (#748): one per 128 MiB of the memory
+    /// pool, at most the query threads, at least two (`host::query_slots`).
+    /// A board starts some thirty, and more of them at once only split the
+    /// memory pool thinner and add their memory outside it (Parquet
+    /// decoding, results), which took the process over 1 GiB at 4 M
+    /// events. Shared by every copy of the engine, not by engines (#458).
     slots: Arc<tokio::sync::Semaphore>,
     /// Queries stopped at the time limit, shared by every copy (#346).
     timeouts: Arc<std::sync::atomic::AtomicU64>,
@@ -240,7 +240,10 @@ impl QueryEngine {
             identity_scans: Arc::default(),
             identity_gen: Arc::default(),
             cold_turn: Arc::new(tokio::sync::Semaphore::new(COLD_TURNS)),
-            slots: Arc::new(tokio::sync::Semaphore::new(host::query_threads())),
+            slots: Arc::new(tokio::sync::Semaphore::new(host::query_slots(
+                u64::try_from(limits.memory).unwrap_or(u64::MAX),
+                host::query_threads(),
+            ))),
             timeouts: Arc::default(),
             params: Arc::default(),
             cold: false,
