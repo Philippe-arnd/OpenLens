@@ -9,6 +9,7 @@ Thin clients for events that happen on the server: a payment confirmed, an expor
 | Go ≥ 1.21 | `sdk/go` | `go get github.com/Philippe-arnd/OpenLens/sdk/go` |
 | Ruby ≥ 3.0 | `sdk/ruby` | `gem install openlens-obs` |
 | PHP ≥ 8.1 | `sdk/php` | `composer require openlens/openlens` |
+| Java ≥ 11 | no SDK | the OpenTelemetry Java agent and the HTTP API, see [Java](#java-spring-boot-quarkus-micronaut) |
 
 The Python and Ruby packages are named `openlens-obs`, like the npm ones (D-146); the code still imports `openlens` (`from openlens import OpenLens`, `require "openlens"`). Do not run `pip install openlens`: that name on PyPI belongs to an unrelated project. The Python package is published to PyPI from the next release on; the Ruby gem is not published yet.
 
@@ -16,16 +17,16 @@ Until they are published, copy the single source file: `sdk/node/src/index.js`, 
 
 What each SDK covers:
 
-| | Node | Python | Go | Ruby | PHP |
-| --- | --- | --- | --- | --- | --- |
-| Events, identify, flags, job check-ins | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Release read from the host's commit | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Server errors, with the session and trace | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Route stats and their exemplars | ✅ | over OTLP | over OTLP | over OTLP | over OTLP |
-| Outgoing calls per host | opt-in | over OTLP | over OTLP | over OTLP | over OTLP |
-| Runtime health (restarts, memory, loop delay) | ✅ | — | — | — | — |
+| | Node | Python | Go | Ruby | PHP | Java |
+| --- | --- | --- | --- | --- | --- | --- |
+| Events, identify, flags, job check-ins | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
+| Release read from the host's commit | ✅ | ✅ | ✅ | ✅ | ✅ | you pass it |
+| Server errors, with the session and trace | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
+| Route stats and their exemplars | ✅ | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
+| Outgoing calls per host | opt-in | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
+| Runtime health (restarts, memory, loop delay) | ✅ | — | — | — | — | — |
 
-*Over OTLP* means the SDK does not count it itself: an app whose OpenTelemetry exports `http.server.request.duration` (and `http.client.request.duration`) sends them to OpenLens as described in [Already on OpenTelemetry](#already-on-opentelemetry), and gets the same routes, verdicts and alerts. Route stats need one process that lives across requests to fill a stats window, which PHP under PHP-FPM does not have; for the other languages each web framework would need its own middleware, which OpenTelemetry's instrumentation already provides.
+*Over OTLP* means the SDK does not count it itself: an app whose OpenTelemetry exports `http.server.request.duration` (and `http.client.request.duration`) sends them to OpenLens as described in [Already on OpenTelemetry](#already-on-opentelemetry), and gets the same routes, verdicts and alerts. Route stats need one process that lives across requests to fill a stats window, which PHP under PHP-FPM does not have; for the other languages each web framework would need its own middleware, which OpenTelemetry's instrumentation already provides. *HTTP API* means there is no SDK: the app calls `POST /capture` and `GET /flags` itself, as shown in [Java](#java-spring-boot-quarkus-micronaut).
 
 ```js
 import { OpenLens } from "@openlens-obs/node";
@@ -224,3 +225,195 @@ OTEL_SEMCONV_STABILITY_OPT_IN=http   # HTTP instrumentations that still emit the
 - **Outgoing calls:** `http.client.request.duration` is read too, as outgoing dependencies per host (#608); its data points need a host in `server.address`.
 - **Everything else is dropped and counted:** other metrics come back in the response's `partialSuccess.rejectedDataPoints`. A data point of `http.server.request.duration` needs `http.route`.
 - **Limits:** 4 MB per request and 10,000 data points; the capture rate limits apply (one data point counts as one event). OTLP over gRPC is not served: let the Collector convert.
+
+### Java (Spring Boot, Quarkus, Micronaut…)
+
+There is no Java SDK. Route stats come from the OpenTelemetry Java agent, with no code change; events, flags and server errors go through the HTTP API in a few lines. A Java SDK waits for a real Java app to track (#905).
+
+**Route stats with the OpenTelemetry Java agent.** Download the agent jar from the OpenTelemetry Java instrumentation releases and start the app with it:
+
+```sh
+curl -fsSLo opentelemetry-javaagent.jar \
+  https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/latest/download/opentelemetry-javaagent.jar
+
+OTEL_METRICS_EXPORTER=otlp \
+OTEL_TRACES_EXPORTER=none \
+OTEL_LOGS_EXPORTER=none \
+OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=https://lens.example.com/v1/metrics \
+OTEL_EXPORTER_OTLP_METRICS_HEADERS=x-openlens-key=pk_your_project_key \
+OTEL_EXPORTER_OTLP_METRICS_PROTOCOL=http/protobuf \
+OTEL_RESOURCE_ATTRIBUTES=service.version=$GIT_SHA,deployment.environment.name=production \
+OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_ENABLED=false \
+java -javaagent:./opentelemetry-javaagent.jar -jar app.jar
+```
+
+In a container, put `-javaagent:/path/to/opentelemetry-javaagent.jar` in `JAVA_TOOL_OPTIONS` and set the same variables.
+
+- **Endpoint:** give the full URL, `/v1/metrics` included: with `http/protobuf`, this variable is used as is. OTLP over gRPC is not served, so set the protocol explicitly.
+- **Key:** the project's public key (`pk_…`) in the `x-openlens-key` header; `Authorization: Bearer pk_…` works too.
+- **Metrics only:** traces and logs are turned off. OpenLens reads `http.server.request.duration` (route stats) and `http.client.request.duration` (outgoing calls per host). Every other metric is dropped, counted in `partialSuccess.rejectedDataPoints`, and still counts against the capture rate limits, one event per data point. `OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_ENABLED=false` turns off the agent's JVM runtime metrics. Other instrumentations that emit metrics are turned off the same way (`OTEL_INSTRUMENTATION_<NAME>_ENABLED=false`), or send the agent to a Collector that keeps only the two metrics OpenLens reads.
+- **Release and environment:** `service.version` is the release (keep the same name as the browser SDK's) and `deployment.environment.name` the environment.
+- **Routes:** a data point needs `http.route`, the route template (`/entries/{id}`). The agent sets it when the framework exposes the template; a point without it is rejected. Check that your routes show on *Quality › Routes* after the first export.
+- **Delay:** the Java exporter sends every 60 seconds by default (`OTEL_METRIC_EXPORT_INTERVAL`, in milliseconds), so routes show up about a minute late. Its default temporality, cumulative, is read as is.
+- **Metric name:** HTTP instrumentations built before the stable conventions emit the old `http.server.duration` in milliseconds, which OpenLens does not read. If no route shows up and `rejectedDataPoints` grows, check with your agent version, or set `OTEL_SEMCONV_STABILITY_OPT_IN=http`.
+- **Session link:** the agent does not put the OpenLens session in `session.id` on exemplars, so a slow route does not open its replay. That is optional; the server errors below do carry the session.
+
+**Events, identify and flags over the HTTP API** (Java ≥ 11, `java.net.http`, and any JSON library; Jackson is shown):
+
+```java
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class OpenLensClient {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final String host = System.getenv("OPENLENS_HOST"); // https://lens.example.com
+    private final String key = System.getenv("OPENLENS_KEY");   // pk_…
+    private final String release = System.getenv("GIT_SHA");
+
+    /** Sends one event in the background. Never throws. */
+    public void capture(String distinctId, String event, Map<String, Object> properties, String sessionId) {
+        try {
+            Map<String, Object> props = new HashMap<>(properties);
+            props.put("$lib", "java");
+            props.put("$environment", "production");
+            if (release != null) props.put("$release", release);
+            Map<String, Object> e = new HashMap<>();
+            e.put("event", event);
+            e.put("distinct_id", distinctId);
+            e.put("timestamp", Instant.now().toString());
+            e.put("properties", props);
+            if (sessionId != null) e.put("session_id", sessionId);
+            byte[] body = JSON.writeValueAsBytes(Map.of("sent_at", Instant.now().toString(), "batch", List.of(e)));
+            HttpRequest req = HttpRequest.newBuilder(URI.create(host + "/capture"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("content-type", "application/json")
+                    .header("x-openlens-key", key)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body))
+                    .build();
+            http.sendAsync(req, HttpResponse.BodyHandlers.discarding());
+        } catch (Exception ignored) {
+            // analytics never breaks the app
+        }
+    }
+
+    /** The user's role and account: what OpenLens slices every KPI by. */
+    public void identify(String distinctId, String role, String account) {
+        Map<String, Object> p = new HashMap<>();
+        if (role != null) p.put("$role", role);
+        if (account != null) p.put("$account", account);
+        capture(distinctId, "$identify", p, null);
+    }
+
+    /** Is a flag on for this user? False on any error. */
+    public boolean isEnabled(String flag, String distinctId, String role) {
+        try {
+            String q = "key=" + enc(key) + "&distinct_id=" + enc(distinctId) + (role == null ? "" : "&role=" + enc(role));
+            HttpRequest req = HttpRequest.newBuilder(URI.create(host + "/flags?" + q)).timeout(Duration.ofSeconds(5)).GET().build();
+            HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() != 200) return false;
+            for (var f : JSON.readTree(r.body()).path("flags")) {
+                if (flag.equals(f.asText())) return true;
+            }
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String enc(String s) {
+        return URLEncoder.encode(s, StandardCharsets.UTF_8);
+    }
+}
+```
+
+`GET /flags` answers `{"flags": [...]}`, the names of the flags that are on for that user. It also takes `account`, `plan` and `p.<name>` (a property for the flag's rules, never stored). Use the same `distinct_id` as the browser SDK's `identify()`. This client sends one request per event: an app that sends many queues them and posts one `batch` every few seconds, as the server SDKs do (every 5 s). A job check-in is one call, `POST /check-in/<slug>` with the key in `X-OpenLens-Key` (see [Job check-ins](#job-check-ins)).
+
+**Server errors with Spring MVC:** one `@ControllerAdvice` sends the same `$error` of kind *server* as the other SDKs, with the route template, the trace id and the session:
+
+```java
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.bind.annotation.ControllerAdvice;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.servlet.HandlerMapping;
+
+@ControllerAdvice
+class OpenLensErrors {
+    private static final String APP_PACKAGE = "com.example."; // your own code, for $source
+    private static final Pattern TRACEPARENT = Pattern.compile("^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$");
+    private static final Pattern SESSION = Pattern.compile("^[A-Za-z0-9_-]{1,100}$");
+    private final OpenLensClient ol;
+
+    OpenLensErrors(OpenLensClient ol) { this.ol = ol; } // OpenLensClient registered as a bean
+
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<ProblemDetail> onError(Exception e, HttpServletRequest req) {
+        if (e instanceof ErrorResponse r) { // a 404, a bad request…: Spring's own answer, not reported
+            return ResponseEntity.status(r.getStatusCode()).body(r.getBody());
+        }
+        try {
+            report(e, req);
+        } catch (RuntimeException ignored) {
+            // reporting never changes the answer
+        }
+        return ResponseEntity.internalServerError().body(ProblemDetail.forStatus(500));
+    }
+
+    private void report(Exception e, HttpServletRequest req) {
+        Map<String, Object> p = new HashMap<>();
+        p.put("$kind", "server");
+        p.put("$message", cut(e.getClass().getSimpleName() + ": " + Objects.toString(e.getMessage(), ""), 500));
+        p.put("exception.type", cut(e.getClass().getName(), 200));
+        StringWriter stack = new StringWriter();
+        e.printStackTrace(new PrintWriter(stack));
+        p.put("$stack", cut(stack.toString(), 4000));
+        for (StackTraceElement f : e.getStackTrace()) {
+            if (f.getClassName().startsWith(APP_PACKAGE) && f.getFileName() != null) {
+                p.put("$source", f.getFileName() + ":" + f.getLineNumber() + ":0");
+                break;
+            }
+        }
+        // The route template (/entries/{id}), never the raw URL: a URL can carry ids and tokens.
+        Object route = req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (route != null) p.put("http.route", cut(route.toString(), 300));
+        p.put("http.request.method", req.getMethod());
+        Matcher t = TRACEPARENT.matcher(Objects.toString(req.getHeader("traceparent"), ""));
+        if (t.matches() && !t.group(1).equals("ff") && !t.group(2).matches("0+") && !t.group(3).matches("0+")) {
+            p.put("trace_id", t.group(2));
+        }
+        String sid = req.getHeader("x-openlens-session");
+        ol.capture("$server", "$error", p, sid != null && SESSION.matcher(sid).matches() ? sid : null);
+    }
+
+    private static String cut(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+}
+```
+
+- **Fields:** the same as the other server SDKs (see [Server errors in Python, Go, Ruby and PHP](#server-errors-in-python-go-ruby-and-php)): `$kind: "server"`, `$message`, `$stack`, `$source` (the first frame of your own code, as `File.java:line:0`; the error's group is its message @ this file), `exception.type`, `http.route`, `http.request.method`, `trace_id`, and the event's `session_id`. Send the user's id instead of `$server` when you have it.
+- **What it does not do:** the SDKs send one message at most 5 times a minute; this snippet sends every error, and each counts against the capture rate limits. Exceptions outside a request (a scheduled task, a thread) are not seen: report them from your scheduler's error handler or `Thread.setDefaultUncaughtExceptionHandler` with the same payload.
+- **Other frameworks:** build the same payload in the framework's own error hook (a JAX-RS `ExceptionMapper` in Quarkus, an `ExceptionHandler` in Micronaut), with the route template it gives.
