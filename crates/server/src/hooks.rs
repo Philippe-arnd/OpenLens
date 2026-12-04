@@ -8,7 +8,7 @@
 //! - a wrong secret answers 404, like a route that does not exist, so a
 //!   scan cannot tell a hook from nothing;
 //! - only its hash is stored; the request log shows the path as
-//!   `/hooks/deploy/<secret>` ([`log_path`]);
+//!   `/hooks/deploy/<secret>` ([`crate::log_path`]);
 //! - requests per client address are limited before the secret is looked
 //!   up, and deploys per project after, with the capture limiter's token
 //!   buckets; the body is at most [`MAX_HOOK_BODY`].
@@ -52,15 +52,6 @@ pub(crate) fn routes() -> Router<AppState> {
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(10),
         ))
-}
-
-/// The path as logged: the secret of a deploy hook is never written.
-pub(crate) fn log_path(path: &str) -> &str {
-    if path.starts_with(PREFIX) {
-        "/hooks/deploy/<secret>"
-    } else {
-        path
-    }
 }
 
 /// The hook's URL for a secret, on this server.
@@ -181,15 +172,5 @@ pub(crate) async fn deploy(
                 "the deploy could not be recorded",
             )
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_secret_is_never_in_the_logged_path() {
-        let p = super::log_path("/hooks/deploy/dh_abcdef");
-        assert!(!p.contains("dh_abcdef"));
-        assert_eq!(super::log_path("/p/demo"), "/p/demo");
     }
 }
