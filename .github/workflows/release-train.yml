@@ -75,8 +75,19 @@ jobs:
           # 1. main is protected (PRs only); tags are not. Tag the tested
           #    commit as it is: the notes are the [Unreleased] entries added
           #    since the previous release (notes.sh), the version is the tag's.
+          #    The Go SDK is a subdirectory module (sdk/go/go.mod), so Go
+          #    only sees a version through a path-prefixed tag (#904). Both
+          #    tags go in one atomic push: no half-tagged release. The
+          #    `v*` triggers do not match `sdk/go/v*`, and a token push
+          #    starts nothing anyway.
           git tag -a "$TAG" -m "OpenLens $TAG"
-          git push origin "$TAG"
+          git tag -a "sdk/go/$TAG" -m "OpenLens Go SDK $TAG"
+          git push --atomic origin "$TAG" "sdk/go/$TAG"
+          # Warm the Go proxy so `go get …@$TAG` resolves at once. Best
+          # effort: the release is already out, a miss only warns.
+          curl -fsS --retry 3 --retry-delay 10 \
+            "https://proxy.golang.org/github.com/!philippe-arnd/!open!lens/sdk/go/@v/$TAG.info" \
+            || echo "::warning::Go proxy warm-up failed for sdk/go/$TAG; it will fetch on first use"
           # 2. A tag pushed with this token starts no workflow: start them.
           gh workflow run publish.yml -f tag="$TAG"
           gh workflow run release.yml --ref "$TAG"
