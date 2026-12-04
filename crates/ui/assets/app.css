@@ -189,6 +189,7 @@
   .spark { width: 100%; height: 76px; display: block; }
   .spark .bar { fill: color-mix(in oklab, var(--violet) 22%, transparent); }
   .spark .bar.now, .spark .bar:hover { fill: var(--violet); }
+  .spark.cohorts { height: 40px; max-width: 420px; }
 
   .bars .meter { width: 46%; }
   .fill { display: block; width: 100%; height: 6px; overflow: visible; }
