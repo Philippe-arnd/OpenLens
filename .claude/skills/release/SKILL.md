@@ -37,9 +37,10 @@ Open (or label) an issue with `release-hold` and say why. Remove the label to le
 
 ## Hotfix on an older minor
 1. `git checkout -b release/X.Y vX.Y.Z` (the last tag of that minor), cherry-pick the fix, add a `## [X.Y.(Z+1)] - date` CHANGELOG section (the notes use it). No version to edit: the builds take it from the tag.
-2. Push the branch and tag `vX.Y.(Z+1)` on it. A tag pushed by a person starts the workflows; one pushed with a workflow token starts nothing, then run *Release* (`publish.yml`) with `tag` set, and `release.yml`, `k8s.yml` and `npm.yml` on the tag.
+2. Push the branch and tag `vX.Y.(Z+1)` on it, with the Go SDK tag `sdk/go/vX.Y.(Z+1)` on the same commit, both in one push (`git push --atomic origin vX.Y.(Z+1) sdk/go/vX.Y.(Z+1)`). The same goes for a pre-release tag pushed by hand. The train does this by itself. A tag pushed by a person starts the workflows; one pushed with a workflow token starts nothing, then run *Release* (`publish.yml`) with `tag` set, and `release.yml`, `k8s.yml` and `npm.yml` on the tag.
 
 ## A release is done when
+- the tag `sdk/go/vX.Y.Z` points at the same commit as `vX.Y.Z`, and `go list -m github.com/Philippe-arnd/OpenLens/sdk/go@vX.Y.Z` resolves it;
 - the GitHub release `vX.Y.Z` exists, not a pre-release, with binaries, SDK bundles, chart and `SHA256SUMS`;
 - `ghcr.io/philippe-arnd/openlens:vX.Y.Z` and `:X.Y` exist, and the `Image` run (with the upgrade and rollback check) is green;
 - the chart `oci://ghcr.io/philippe-arnd/charts/openlens --version X.Y.Z` is published (`k8s.yml` green);
@@ -53,3 +54,4 @@ Check with `scripts/release/summary.sh vX.Y.Z` (the train also runs it an hour a
 ## Roll back
 - Running installs follow `:X.Y` or `:latest`: point them back at the previous tag (`vX.Y.(Z-1)`); the data is compatible both ways within a minor (the upgrade check proves it), and the first start of a new version left a copy in `backups/upgrade/`.
 - Never delete a published tag or image. Fix forward with a patch release.
+- The Go proxy keeps a version forever once fetched, so `sdk/go/vX.Y.Z` cannot be moved. To withdraw a bad Go SDK version, add `retract vX.Y.Z // reason` to `sdk/go/go.mod` in the patch release.
