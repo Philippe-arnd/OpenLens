@@ -71,13 +71,14 @@ async fn engines_take_cold_turns_on_their_own() {
     );
 }
 
-/// #748: hot queries wait for a slot when the query threads are all
-/// taken, and run once one is free; cold ones keep their own turn.
+/// #748: hot queries wait for a slot when the slots (from the pool and the
+/// query threads) are all taken, and run once one is free; cold ones keep
+/// their own turn.
 #[tokio::test]
 async fn hot_queries_wait_for_a_free_slot() {
     let dir = tempfile::tempdir().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
-    let all = u32::try_from(host::query_threads()).unwrap();
+    let all = u32::try_from(q.slots.available_permits()).unwrap();
     let held = q.slots.clone().acquire_many_owned(all).await.unwrap();
     let waiting = {
         let q = q.clone();
