@@ -41,6 +41,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 - The Docker image pins its base images by digest, and the build fails when the GeoIP database does not match the checksum its publisher lists (#669).
 - The npm packages `@openlens-obs/web` and `@openlens-obs/node` are published by the CI alone, with trusted publishing and provenance; no npm token is stored. CI checkouts no longer keep their credentials, and the auto-merge workflow only merges Renovate's pull requests (#670).
+- The replay player loads nothing from another host, so a forged recording cannot reveal the analyst's address or viewing time; recorded pages now show without their remote images and web fonts (D-143). The stdio MCP tools open a file under the read root once, never through a final symlink, and refuse files over 4 MiB (GHSA-cw55-f4wj-33cv, low).
+- MCP tool errors now come inside the `<untrusted-data>` envelope too, as `{"error": "…"}` JSON: an error that echoed a value a visitor sent reached the agent outside it (follow-up to GHSA-r2hp-g88h-4pf2). A client that read error text raw strips the envelope first (`openlens_mcp::unwrap_envelope`).
 
 ### Deprecated
 
