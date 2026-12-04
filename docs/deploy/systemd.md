@@ -53,7 +53,7 @@ sudo install -d -m 700 /etc/openlens
 echo 'OPENLENS_PUBLIC_URL=https://analytics.example.com' | sudo tee /etc/openlens/openlens.env
 sudo chmod 600 /etc/openlens/openlens.env
 sudo systemctl daemon-reload && sudo systemctl enable --now openlens
-journalctl -u openlens | grep -i owner    # first start: a single-use owner link, valid 1 hour
+sudo cat /var/lib/openlens/owner-link.txt   # first start: a single-use owner link, valid 1 hour
 ```
 
 OpenLens listens on `127.0.0.1:8686`. Put a reverse proxy with HTTPS in front: recipes in [docker.md](docker.md#https-and-reverse-proxy).

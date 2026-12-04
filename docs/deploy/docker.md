@@ -9,7 +9,7 @@ docker run -d --name openlens --restart unless-stopped \
   -p 127.0.0.1:8686:8686 -v openlens-data:/data \
   -e OPENLENS_PUBLIC_URL=https://analytics.example.com \
   ghcr.io/philippe-arnd/openlens:0.6
-docker logs openlens   # first start: a single-use owner link, valid 1 hour
+docker exec openlens openlens owner-link   # first start: a single-use owner link, valid 1 hour
 ```
 
 Or with Compose (`compose.yaml`):
@@ -22,7 +22,7 @@ services:
     ports: ["127.0.0.1:8686:8686"]
     environment:
       OPENLENS_PUBLIC_URL: https://analytics.example.com
-      # OPENLENS_ADMIN_TOKEN: pin it here, or read it from the first start's log
+      # OPENLENS_ADMIN_TOKEN: pin it here, or open the owner link: docker compose exec openlens openlens owner-link
     volumes: [openlens-data:/data]
     healthcheck:
       test: ["CMD", "/usr/local/bin/openlens", "healthcheck"]

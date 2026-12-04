@@ -52,7 +52,7 @@ services.caddy.virtualHosts."analytics.example.com".extraConfig = "reverse_proxy
 
 ```sh
 sudo nixos-rebuild switch
-journalctl -u openlens | grep -i owner    # first start: a single-use owner link, valid 1 hour
+sudo cat /var/lib/openlens/owner-link.txt   # first start: a single-use owner link, valid 1 hour
 ```
 
 | Option | Default | What it sets |
