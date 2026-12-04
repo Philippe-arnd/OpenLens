@@ -72,6 +72,13 @@ pub(crate) fn read_file(root: Option<&Path>, path: &str) -> Result<String, Strin
     if !same_file(&meta, &canon).map_err(|e| format!("{path}: {e}"))? {
         return Err(format!("{path} changed while it was read"));
     }
+    // A directory on the way swapped for a link would fool both checks
+    // above (they follow it alike): where the opened file really is decides.
+    if let (Some(root), Some(real)) = (root, opened_path(&file))
+        && !real.starts_with(root)
+    {
+        return Err(format!("{path} is outside the read root"));
+    }
     if meta.len() > MAX_FILE {
         return Err(format!("{path} is over 4 MiB"));
     }
@@ -94,6 +101,19 @@ fn open_no_follow(path: &Path) -> std::io::Result<File> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let fd = rustix::fs::open(path, flags, Mode::empty())?;
     Ok(File::from(fd))
+}
+
+/// Where an opened file really is (Linux: `/proc/self/fd`); `None` where
+/// that cannot be read.
+#[cfg(target_os = "linux")]
+fn opened_path(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn opened_path(_: &File) -> Option<PathBuf> {
+    None
 }
 
 /// Open for reading (no `O_NOFOLLOW` here: [`same_file`] refuses a link).
