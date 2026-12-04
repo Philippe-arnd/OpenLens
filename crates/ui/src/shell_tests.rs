@@ -415,3 +415,27 @@ fn the_account_button_shows_the_name_and_its_initial() {
     // A blank name is no name.
     assert_eq!(me_button(Some("  ")).into_string(), anon);
 }
+
+/// A project card says what the board's strip says first: down, in
+/// maintenance, open incidents; nothing when there is no probe.
+#[test]
+fn a_project_card_shows_the_app_state_and_its_open_incidents() {
+    let card = |app_state, incidents| crate::team::projects(
+        &[crate::ProjectSummary {
+            id: "p1".into(),
+            name: "Shop".into(),
+            recent_events: 10,
+            last_event: None,
+            app_state,
+            incidents,
+        }],
+        false,
+        false,
+        None,
+    )
+    .into_string();
+    let down = card("down", 2);
+    assert!(down.contains(">Down<") && down.contains("2 open incidents"));
+    assert!(card("up", 1).contains("1 open incident<"));
+    assert!(!card("off", 0).contains("project-state"));
+}

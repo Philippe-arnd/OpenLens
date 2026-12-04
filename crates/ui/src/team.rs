@@ -14,6 +14,11 @@ pub struct ProjectSummary {
     pub recent_events: i64,
     /// Latest event (UTC), if any.
     pub last_event: Option<String>,
+    /// The app's state from its probe (#614): `up`, `down`,
+    /// `maintenance`, `unknown` or `off` (no address).
+    pub app_state: &'static str,
+    /// Open incidents.
+    pub incidents: usize,
 }
 
 /// All projects, busiest first.
@@ -39,7 +44,7 @@ pub fn projects(
             @if can_create {
                 div.actions.new-project {
                     a.btn.primary href="/setup/app" { (icon("plus")) "New project" }
-                    span.muted.small { "Name the app and its addresses, then give the prompt to your coding agent. Agents do the same with " code { "openlens-cli init --name <app>" } "." }
+                    span.muted.small { "Agents: " code { "openlens-cli init --name <app>" } }
                 }
             }
             ul.project-list {
@@ -53,6 +58,23 @@ pub fn projects(
                                 p.muted { "No events in the last 7 days" }
                             }
                             @if let Some(t) = &p.last_event { p.muted.small { "Last event " (t.get(..16).unwrap_or(t)) " UTC" } }
+                            // What the Focus board's strip says first, from
+                            // the metadata only (no query): is it up, is
+                            // anything open.
+                            @let (tone, word) = match p.app_state {
+                                "up" => ("good", "Up"),
+                                "down" => ("bad", "Down"),
+                                "maintenance" => ("warn", "Maintenance"),
+                                _ => ("muted", ""),
+                            };
+                            @if !word.is_empty() || p.incidents > 0 {
+                                p.project-state {
+                                    @if !word.is_empty() { span class={ "tag tone-" (tone) } { (word) } }
+                                    @if p.incidents > 0 {
+                                        span.tag.tone-bad { (p.incidents) (if p.incidents == 1 { " open incident" } else { " open incidents" }) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
