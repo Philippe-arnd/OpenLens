@@ -17,7 +17,7 @@ The template follows the minor channel of the current release (for example `:0.5
 
 **New Resource → Public Repository (or your fork through the GitHub App) → openlens → Build pack: Docker Compose → `/docker-compose.yml`**.
 
-The root compose file already carries the healthcheck (Coolify reads healthchecks from the compose file, not from the Dockerfile). To pin the admin token, set `OPENLENS_ADMIN_TOKEN` in Coolify. If you don't, it is generated on first start and printed in the logs.
+The root compose file already carries the healthcheck (Coolify reads healthchecks from the compose file, not from the Dockerfile). To pin the admin token, set `OPENLENS_ADMIN_TOKEN` in Coolify. If you don't, it is generated on first start, and a single-use owner link, valid one hour, is written to `/data/owner-link.txt`: print it from the container's host with `docker exec <container> openlens owner-link`.
 
 ## Updates
 

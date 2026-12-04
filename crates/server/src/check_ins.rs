@@ -12,7 +12,7 @@
 //! - no body is read.
 //!
 //! The key may be in the path, so the request log shows the path as
-//! `/check-in/<key>/<slug>` ([`log_path`]) and no answer or log line names
+//! `/check-in/<key>/<slug>` ([`crate::log_path`]) and no answer or log line names
 //! the key or the path.
 
 use std::time::Duration;
@@ -34,8 +34,6 @@ use crate::AppState;
 use crate::capture::{Peer, error, ip_limited, project_for_key};
 use crate::web::html_page;
 
-/// The path prefix of the endpoint.
-const PREFIX: &str = "/check-in/";
 /// Check-ins a second per job (one every 10 seconds), with no burst.
 const JOB_RATE: f64 = 0.1;
 const JOB_BURST: f64 = 1.0;
@@ -65,14 +63,6 @@ pub(crate) fn routes() -> Router<AppState> {
             post(page_availability),
         )
         .route("/p/{project}/uptime/jobs/{slug}/remove", post(page_remove))
-}
-
-/// The path as logged: a project key in the path is never written.
-pub(crate) fn log_path(path: &str) -> &str {
-    match path.strip_prefix(PREFIX) {
-        Some(rest) if rest.contains('/') => "/check-in/<key>/<slug>",
-        _ => path,
-    }
 }
 
 /// The endpoint's options, in the query string.
@@ -453,20 +443,5 @@ pub(crate) async fn section(
         admin: crate::auth::viewer(state, headers).is_some_and(|v| v.admin),
         base: crate::public_url(headers),
         pending,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_key_is_never_in_the_logged_path() {
-        let p = super::log_path("/check-in/olk_secretkey/nightly-export");
-        assert!(!p.contains("olk_secretkey"));
-        // The SDK form has no key in its path: logged as it is.
-        assert_eq!(
-            super::log_path("/check-in/nightly-export"),
-            "/check-in/nightly-export"
-        );
-        assert_eq!(super::log_path("/p/demo/uptime"), "/p/demo/uptime");
     }
 }

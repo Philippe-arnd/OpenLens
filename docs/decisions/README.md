@@ -145,3 +145,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | accepted |
 | [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |
 | [D-143](D-143.md) | 2026-12-04 | The replay player loads nothing from another host | accepted |
+| [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |

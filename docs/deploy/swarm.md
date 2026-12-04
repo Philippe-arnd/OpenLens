@@ -12,7 +12,7 @@ curl -fsSL -o openlens.yaml https://github.com/Philippe-arnd/OpenLens/releases/l
 # Edit OPENLENS_PUBLIC_URL. The 1 GiB memory limit covers about 4 M events in 90 days.
 docker node update --label-add openlens=data <node>
 docker stack deploy -c openlens.yaml openlens
-docker service logs openlens_openlens | grep -i owner   # first start: a single-use owner link, valid 1 hour
+docker exec $(docker ps -q -f name=openlens_openlens) openlens owner-link   # on the labelled node, first start: a single-use owner link, valid 1 hour
 ```
 
 The stack publishes port 8686 on the labelled node itself (`mode: host`), not through the routing mesh, so OpenLens sees the client's address: put your reverse proxy with HTTPS in front, pointed at that node ([docker.md](docker.md#https-and-reverse-proxy)) and keep the port closed to the outside. The image runs on `linux/amd64` and `linux/arm64` nodes.

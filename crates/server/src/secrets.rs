@@ -4,13 +4,14 @@
 //! (mode 0600). Backups copy neither, so a restored store asks for its S3
 //! secret again instead of carrying it to wherever the backup goes.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ring::aead::{CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 
 const FILE: &str = ".secret.key";
 const SESSION_FILE: &str = ".session.key";
+const OWNER_LINK_FILE: &str = "owner-link.txt";
 
 fn key(data_dir: &Path) -> Result<LessSafeKey, String> {
     let bytes = match std::env::var("OPENLENS_SECRET_KEY")
@@ -72,6 +73,37 @@ pub fn session_key(data_dir: &Path) -> Result<String, String> {
         .map_err(|_| "no randomness")?;
     write_private(&path, &b)?;
     Ok(hex::encode(b))
+}
+
+/// Write the first start's owner link to `<data>/owner-link.txt`, readable
+/// by the server's user only (mode 0600), and return the file's path
+/// (GHSA-cw55-f4wj-33cv, D-144). The link is full admin for an hour, so it
+/// never goes to the log, which is often shipped elsewhere. A file left by
+/// an earlier start is replaced, never written through.
+pub fn write_owner_link(data_dir: &Path, link: &str) -> Result<PathBuf, String> {
+    let path = owner_link_path(data_dir);
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.to_string()),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut file, format!("{link}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Where [`write_owner_link`] writes. The file goes once an owner link is
+/// used.
+pub fn owner_link_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(OWNER_LINK_FILE)
 }
 
 /// Seal `plain`: `hex(nonce || ciphertext || tag)`.
