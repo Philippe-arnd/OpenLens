@@ -19,7 +19,11 @@ You are credited in the advisory unless you ask not to be.
 
 ## Passwords
 
-Dashboard passwords (#428) are stored only as Argon2id hashes (a random salt each) in `meta.db`, and never logged. Failures never lock an account (no one can lock someone else out): after 3 failed tries in 15 minutes, each new try for that email waits 1 s, then 2 s, 4 s… up to 30 s, one try at a time; one client address gets at most 30 failures per 15 minutes, whatever the emails. Wrong *current* passwords on *My profile* count the same way. Every failure gets the same answer, whether the account exists or not, and goes to the audit log. These counters live in memory, so a restart clears them. Changing a password signs out that user's other sessions. An admin can reset a member's password from *Team*: the old password stops working, their sessions end, and the admin gets a one-time link (24 h) for them to set a new one; no password is ever shown or sent. The admin token stays the recovery path.
+Dashboard passwords (#428) are stored only as Argon2id hashes (a random salt each) in `meta.db`, and never logged. Failures never lock an account (no one can lock someone else out): after 3 failed tries in 15 minutes, each new try for that email waits 1 s, then 2 s, 4 s… up to 30 s; tries for one email run one at a time, in turn (they queue, none is refused because another is running, so flooding someone's email does not shut them out). One client address gets at most 30 failures per 15 minutes, whatever the emails; wrong admin tokens and wrong API bearer tokens count against the same budget (D-141). Wrong *current* passwords on *My profile* count the same way. Every failure gets the same answer after the same work, whether the account exists, has no password or is disabled (one Argon2 check each time), and goes to the audit log. At most four Argon2 computations run at once. A chosen `OPENLENS_ADMIN_TOKEN` has at least 32 characters, or the server does not start. These counters live in memory, so a restart clears them. Changing a password signs out that user's other sessions. An admin can reset a member's password from *Team*: the old password stops working, their sessions end, and the admin gets a one-time link (24 h) for them to set a new one; no password is ever shown or sent. The admin token stays the recovery path.
+
+## Sessions
+
+A dashboard session is a signed cookie (HMAC-SHA256, `HttpOnly`, `SameSite=Lax`, `__Host-` over HTTPS) valid 30 days, with no idle timeout. *Sign out* ends every session of that person on the server, on every device (D-142); a copied cookie stops working at once. Changing or resetting a password does the same. An admin's *Sign out everywhere* ends every session of every person.
 
 ## Second factor
 
@@ -33,7 +37,7 @@ Each account with a password can turn on an authenticator app (#440) on *My prof
 
 ## Knowing you are affected
 
-Fixed vulnerabilities are published as advisories on the repository's **Security** tab (affected and patched versions). The release that fixes one carries a **Security** section in its notes and in `CHANGELOG.md`, and a running OpenLens that sees such a release shows *Security update available* in every page's footer instead of the plain update notice (turn the daily check off with `OPENLENS_UPDATE_CHECK=off`).
+Fixed vulnerabilities are recorded in a private advisory (affected and patched versions), which is closed once the fix ships; its id (`GHSA-…`) is cited in the release notes. The release that fixes one carries a **Security** section in its notes and in `CHANGELOG.md`, and a running OpenLens that sees such a release shows *Security update available* in every page's footer instead of the plain update notice (turn the daily check off with `OPENLENS_UPDATE_CHECK=off`).
 
 ## Supported versions
 

@@ -44,6 +44,7 @@ mod privacy;
 mod releases;
 mod replay_csp;
 mod routes;
+mod sessions;
 mod setup;
 mod slo;
 mod status_page;

@@ -52,21 +52,17 @@ pub(super) async fn login_password(
         return fail(&state);
     }
     let ip = crate::capture::client_ip(&peer, &headers);
-    let attempt = crate::password::Attempt::begin(&email, ip.as_deref());
+    let attempt = crate::password::Attempt::begin(&email, ip.as_deref()).await;
     let user = match &attempt {
         None => None,
-        Some(a) => {
-            tokio::time::sleep(a.wait).await;
+        Some(_) => {
             let meta = state.meta.clone();
             let (e2, pw) = (email.clone(), f.password.clone());
-            tokio::task::spawn_blocking(move || {
-                let u = meta.user_by_email(&e2).ok()??;
-                let (hash, _) = meta.password_of(&u.id).ok()??;
-                (!u.disabled && crate::password::verify(&hash, &pw)).then_some(u)
-            })
-            .await
-            .ok()
-            .flatten()
+            // One Argon2 run whatever the account (SEC-F).
+            tokio::task::spawn_blocking(move || crate::password::check_account(&meta, &e2, &pw))
+                .await
+                .ok()
+                .flatten()
         }
     };
     let Some(u) = user else {
@@ -97,12 +93,18 @@ pub(super) struct LoginForm {
     token: String,
 }
 
+/// `POST /login`, the admin token. A wrong one counts against the client
+/// address's failure budget, the passwords' (D-141), and is audited; once
+/// the address used it up, the token is not even checked.
 pub(super) async fn login(
     State(state): State<AppState>,
+    peer: crate::capture::Peer,
     headers: HeaderMap,
     Form(f): Form<LoginForm>,
 ) -> Response {
-    if crate::admin_token_matches(&state, f.token.trim()) {
+    let ip = crate::capture::client_ip(&peer, &headers);
+    let blocked = crate::password::address_blocked(ip.as_deref());
+    if !blocked && crate::admin_token_matches(&state, f.token.trim()) {
         let c = auth::set_cookie(
             &auth::new_session(&state, auth::OWNER),
             &headers,
@@ -110,6 +112,10 @@ pub(super) async fn login(
         );
         let to = after_owner_login(&state).await;
         return with_cookie(Redirect::to(to).into_response(), &c);
+    }
+    if !blocked {
+        crate::password::address_failed(ip.as_deref());
+        crate::privacy::audit_as(&state, "anonymous", None, "auth.admin_token_failed", "");
     }
     // Slow down guessing.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -222,7 +228,19 @@ pub(super) async fn login_email(
     done
 }
 
-pub(super) async fn logout() -> Response {
+/// `POST /logout`: ends every session of the signed-in person on the
+/// server (SEC-G), not only this browser's cookie, then clears it.
+pub(super) async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(id) = auth::session_id(&state, &headers) {
+        let st = state.clone();
+        let who = id.clone();
+        let done = tokio::task::spawn_blocking(move || auth::sign_out(&st, &who))
+            .await
+            .unwrap_or(false);
+        if done {
+            crate::privacy::audit_as(&state, &id, None, "auth.signed_out", "");
+        }
+    }
     let mut r = Redirect::to("/login").into_response();
     for c in auth::clear_cookies() {
         if let Ok(v) = HeaderValue::from_str(&c) {

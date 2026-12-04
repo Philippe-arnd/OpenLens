@@ -47,7 +47,7 @@ jobs:
           - { runner: ubuntu-24.04-arm, platform: linux/arm64, arch: arm64 }
     runs-on: ${{ matrix.runner }}
     env:
-      OPENLENS_ADMIN_TOKEN: adm_ci_smoke
+      OPENLENS_ADMIN_TOKEN: adm_ci_smoke_token_of_at_least_32_chars
       OPENLENS_PROJECT_KEY: pk_ci_smoke
     steps:
       - run: echo "GEOIP_MONTH=$(date -u +%Y-%m)" >> "$GITHUB_ENV"

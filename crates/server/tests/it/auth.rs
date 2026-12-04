@@ -675,3 +675,68 @@ async fn first_owner_login_creates_the_admin_account() {
         "viewer"
     );
 }
+
+/// One request from a client address (as a trusted proxy reports it).
+async fn from(h: &Harness, ip: &str, req: axum::http::request::Builder, body: &str) -> StatusCode {
+    router(h.state.clone())
+        .oneshot(
+            req.header("x-forwarded-for", ip)
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn bearer_from(h: &Harness, ip: &str, token: &str) -> StatusCode {
+    let req = Request::get("/api/projects").header("authorization", format!("Bearer {token}"));
+    from(h, ip, req, "").await
+}
+
+async fn login_from(h: &Harness, ip: &str, token: &str) -> StatusCode {
+    let req = Request::post("/login").header("content-type", "application/x-www-form-urlencoded");
+    from(h, ip, req, &format!("token={token}")).await
+}
+
+#[tokio::test]
+async fn wrong_admin_tokens_use_up_the_address_failure_budget() {
+    let h = harness();
+    // Wrong bearer tokens from one address: refused once its budget is used.
+    let a = "198.51.100.40";
+    let mut fails = 0;
+    while bearer_from(&h, a, "wrong-token").await != StatusCode::TOO_MANY_REQUESTS {
+        fails += 1;
+        assert!(fails < 1000, "wrong bearer tokens are never limited");
+    }
+    assert_eq!(
+        bearer_from(&h, a, "adm_test").await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "not even the right token from there"
+    );
+    assert_eq!(
+        bearer_from(&h, "198.51.100.41", "adm_test").await,
+        StatusCode::OK
+    );
+    // Another address, one failure short; a wrong admin token on the login
+    // page counts too, and is audited.
+    let b = "198.51.100.42";
+    for _ in 1..fails {
+        assert_eq!(
+            bearer_from(&h, b, "wrong-token").await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(login_from(&h, b, "nope").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        bearer_from(&h, b, "adm_test").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        login_from(&h, b, "adm_test").await,
+        StatusCode::UNAUTHORIZED,
+        "the login page refuses that address too"
+    );
+    let audit = h.state.meta.audit_log(50).unwrap();
+    assert!(audit.iter().any(|e| e.3 == "auth.admin_token_failed"));
+}
