@@ -1,10 +1,19 @@
 [project]
-name = "openlens"
+# Published as openlens-obs (D-146): `openlens` on PyPI is an unrelated
+# project. The import name stays `openlens`.
+name = "openlens-obs"
 version = "0.1.0"
 description = "OpenLens server SDK: capture server-side events, identify users, check flags. Standard library only."
-license = { text = "AGPL-3.0-only" }
+license = "AGPL-3.0-only"
 requires-python = ">=3.9"
 
+[project.urls]
+Homepage = "https://github.com/Philippe-arnd/OpenLens"
+
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+# The distribution name no longer matches the package directory: name it.
+[tool.setuptools]
+packages = ["openlens"]

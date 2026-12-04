@@ -6,7 +6,10 @@
 # - the Cargo workspace version, and the workspace crates in Cargo.lock (so a
 #   `--locked` build still passes);
 # - the version of @openlens-obs/web (and its package-lock.json) and
-#   @openlens-obs/node.
+#   @openlens-obs/node;
+# - the version of the Python SDK (pyproject.toml and `__version__`) and of the
+#   Ruby SDK (`OpenLens::VERSION`, which its gemspec reads), both published as
+#   openlens-obs (D-146).
 # Prints the version it set. A build release (vX.Y.Z-YYMMDD-sha) gets X.Y.Z:
 # a short sha is not always a valid SemVer identifier (a leading zero).
 # usage: scripts/release/set-version.sh vX.Y.Z
@@ -45,6 +48,15 @@ edit("sdk/js/package.json", (j) => { j.version = v; });
 edit("sdk/node/package.json", (j) => { j.version = v; });
 edit("sdk/js/package-lock.json", (j) => { j.version = v; j.packages[""].version = v; });
 EOF
+
+# Python and Ruby SDKs: one version line each, rewritten in place.
+setline() { # file, line pattern, replacement line
+  sed "s/$2.*/$3/" "$1" > "$1.new" && mv "$1.new" "$1"
+  grep -q "^$3\$" "$1" || { echo "$1 version not set" >&2; exit 1; }
+}
+setline sdk/python/pyproject.toml '^version = ' "version = \"$v\""
+setline sdk/python/openlens/__init__.py '^__version__ = ' "__version__ = \"$v\""
+setline sdk/ruby/lib/openlens.rb '^  VERSION = ' "  VERSION = \"$v\""
 
 grep -q "^version = \"$v\"" Cargo.toml || { echo "Cargo.toml version not set" >&2; exit 1; }
 echo "$v"
