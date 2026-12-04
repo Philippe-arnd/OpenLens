@@ -145,13 +145,16 @@ jobs:
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - id: digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: digest-*
           merge-multiple: true
           path: digests
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      - id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - id: login
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -184,8 +187,16 @@ jobs:
           tags=$(jq -r '.tags | map("--tag=" + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON")
           sources=$(for d in *; do printf '%s@sha256:%s ' "$IMAGE" "$d"; done)
           [ "$(echo "$sources" | wc -w)" -eq 2 ] || { echo "::error::expected two platform digests, got: $sources"; exit 1; }
-          # shellcheck disable=SC2086 # word splitting on purpose: one argument per tag and source
-          docker buildx imagetools create $tags $sources
+          # GHCR is eventually consistent: a digest pushed by the image job
+          # seconds ago can still answer "not found" (#927). Retry with
+          # backoff before failing the release.
+          for wait in 10 20 40 0; do
+            # shellcheck disable=SC2086 # word splitting on purpose: one argument per tag and source
+            if docker buildx imagetools create $tags $sources; then break; fi
+            [ "$wait" -gt 0 ] || { echo "::error::imagetools create failed after 4 attempts"; exit 1; }
+            echo "::warning::imagetools create failed, retrying in ${wait}s"
+            sleep "$wait"
+          done
           first=$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
           docker buildx imagetools inspect "$first"
           digest=$(docker buildx imagetools inspect "$first" --format '{{json .Manifest}}' | jq -r .digest)
@@ -193,12 +204,37 @@ jobs:
       # The index digest is signed, and each platform's image with it
       # (--recursive): one signature covers edge, latest, the minor channel
       # and the version (#349). See docs/deploy/README.md#verify-what-you-run.
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - id: cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: sign the image (cosign keyless)
+        id: sign
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes --recursive "ghcr.io/philippe-arnd/openlens@${DIGEST}"
+        run: |
+          for wait in 10 20 40 0; do
+            if cosign sign --yes --recursive "ghcr.io/philippe-arnd/openlens@${DIGEST}"; then break; fi
+            [ "$wait" -gt 0 ] || { echo "::error::cosign sign failed after 4 attempts"; exit 1; }
+            echo "::warning::cosign sign failed, retrying in ${wait}s"
+            sleep "$wait"
+          done
+      # An action cannot loop: a failed first attempt is retried once after
+      # a pause, and only the second attempt can fail the job.
       - name: build provenance of the image
+        id: attest
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/philippe-arnd/openlens
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: wait before retrying the build provenance
+        if: steps.attest.outcome == 'failure'
+        run: |
+          echo "::warning::build provenance failed, retrying in 30s"
+          sleep 30
+      - name: build provenance of the image (second attempt)
+        id: attest-retry
+        if: steps.attest.outcome == 'failure'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/philippe-arnd/openlens
@@ -207,6 +243,7 @@ jobs:
       # Automatic deploy of the maintainer's own instance after a stable
       # release (#198). Skipped when the secrets are absent (forks, others).
       - name: deploy to Coolify (stable releases only)
+        id: deploy
         if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
         env:
           URL: ${{ secrets.COOLIFY_DEPLOY_URL }}
@@ -218,9 +255,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # One line per step: its outcome, then its name. The first
+          # provenance attempt is left out: only its retry can fail the job.
+          OUTCOMES: |
+            ${{ steps.digests.outcome }} download the platform digests
+            ${{ steps.buildx.outcome }} set up buildx
+            ${{ steps.login.outcome }} log in to ghcr.io
+            ${{ steps.meta.outcome }} compute the tags
+            ${{ steps.push.outcome }} one multi-platform image under every tag
+            ${{ steps.cosign.outcome }} install cosign
+            ${{ steps.sign.outcome }} sign the image (cosign keyless)
+            ${{ steps.attest-retry.outcome }} build provenance of the image (second attempt)
+            ${{ steps.deploy.outcome }} deploy to Coolify (stable releases only)
         run: |
+          failed=$(awk '$1 == "failure" { $1 = ""; sub(/^ /, ""); print }' <<< "$OUTCOMES" | paste -sd ',' - | sed 's/,/, /g')
           gh issue create -R "$GITHUB_REPOSITORY" --title "Docker image broken on ${GITHUB_SHA::7}" \
-            --body "Publishing the multi-platform image failed. Run: $RUN"
+            --body "Publishing the multi-platform image failed at: ${failed:-an unnamed step, see the run}. Run: $RUN"
 
   # SLSA Build level 3 provenance of the published image (#473): made by
   # slsa-github-generator's reusable workflow, which runs isolated from this
