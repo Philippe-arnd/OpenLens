@@ -2,9 +2,11 @@
 //! follows the project page's rules (no shell, no script, no form, no
 //! inline style, a refresh every minute, the system's theme) and prints
 //! only what [`InstancePublic`] holds: sections under their public names,
-//! never a project id.
+//! never a project id. Each section shows its app's icon, addressed by
+//! the section's place, and links to the app only when the admin chose to
+//! (D-147).
 
-use openlens_engine::commands::instance_status_page::InstancePublic;
+use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic};
 
 use super::status_page::{announcement, art, at, component, span, tone};
 use super::*;
@@ -33,6 +35,7 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                 meta http-equiv="refresh" content="60";
                 title { (v.name) }
                 link rel="stylesheet" href=(crate::css_href());
+                link rel="icon" type="image/svg+xml" href="/assets/favicon.svg";
                 link rel="alternate" type="application/atom+xml" title={ (v.name) " announcements" } href={ (base) "/feed.atom" };
             }
             body.status-page {
@@ -77,10 +80,16 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                             ul { @for a in &current { (announcement(&a.item, Some(&a.project))) } }
                         }
                     }
-                    @for s in &v.sections {
+                    @for (k, s) in v.sections.iter().enumerate() {
                         section.card.status-now {
                             div.status-line {
-                                h2 { (s.name) }
+                                h2.status-app {
+                                    img.status-icon src={ (ICON_PATH) "?n=" (k + 1) } alt="" width="20" height="20";
+                                    @match &s.url {
+                                        Some(u) => { a href=(u) rel="noopener noreferrer" { (s.name) } }
+                                        None => { (s.name) }
+                                    }
+                                }
                                 span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
                             }
                         }
@@ -141,6 +150,10 @@ pub struct InstanceStatusRow {
     pub public_name: String,
     /// Its own page's slug; `None` when that page is off.
     pub slug: Option<String>,
+    /// Its app address, when one is set.
+    pub address: Option<String>,
+    /// Its section name links to the app (D-147).
+    pub link: bool,
     /// Shown on the instance page.
     pub shown: bool,
     /// Its place on the page, from 1.
@@ -205,7 +218,7 @@ pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
                         p.muted { "No project has its own status page on yet. Turn one on in its Settings → Sharing, then come back to list it here." }
                     } @else {
                         div.table-scroll { table {
-                            thead { tr { th { "Show" } th { "Project" } th { "Public name" } th { "Order" } } }
+                            thead { tr { th { "Show" } th { "Project" } th { "Public name" } th { "Link to the app" } th { "Order" } } }
                             tbody { @for r in &v.rows {
                                 tr {
                                     td { input type="checkbox" name={ "show:" (r.project) } checked[r.shown] aria-label={ "Show " (r.name) }; }
@@ -217,12 +230,21 @@ pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
                                         }
                                     }
                                     td { input type="text" name={ "name:" (r.project) } value=(r.public_name) placeholder=(r.name) maxlength="60" aria-label={ "Public name of " (r.name) }; }
+                                    td {
+                                        label.check {
+                                            input type="checkbox" name={ "link:" (r.project) } checked[r.link] aria-label={ "Link " (r.name) " to its app" };
+                                            @match &r.address {
+                                                Some(a) => { " " span.muted.small.mono { (a) } }
+                                                None => { " " span.muted.small { "No app address: set one in its Settings" } }
+                                            }
+                                        }
+                                    }
                                     td { input type="number" name={ "order:" (r.project) } value=[r.order] min="1" max=(v.max) aria-label={ "Place of " (r.name) }; }
                                 }
                             } }
                         } }
                     }
-                    small.muted { (v.max) " projects at most. A dedicated host name (status.example.com) is a reverse-proxy rule: see the deploy guide." }
+                    small.muted { (v.max) " projects at most. Link to the app makes that project's app address public on this page and in its JSON (off by default). A dedicated host name (status.example.com) is a reverse-proxy rule: see the deploy guide." }
                     div.form-foot {
                         button.btn.primary type="submit" { "Save" }
                         p { "Saving replaces the published page at once." }

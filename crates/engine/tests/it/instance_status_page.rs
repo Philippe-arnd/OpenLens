@@ -32,6 +32,7 @@ fn entry(project: &str, name: &str) -> Entry {
     Entry {
         project: project.into(),
         name: name.into(),
+        link: false,
     }
 }
 
@@ -156,6 +157,8 @@ async fn sections_follow_the_order_the_worst_state_wins_and_nothing_else_appears
 fn section(state: &'static str, since: Option<i64>) -> Section {
     Section {
         name: state.into(),
+        project: String::new(),
+        url: None,
         state,
         since,
         components: Vec::new(),
