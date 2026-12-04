@@ -118,12 +118,17 @@ pub(super) async fn replays_page(
 
 /// The player page is the only dashboard page that runs a script: its own
 /// (`script-src 'self'`). Recorded pages are rebuilt in rrweb's sandboxed
-/// iframe (no scripts) and may reference their own images, styles and fonts.
+/// iframe (no scripts). A recording comes from the browser with the public
+/// project key, so anyone can forge one: its images, styles, fonts and media
+/// load only from this server or inline (`data:`, `blob:`), never from
+/// another host, so a replay cannot reveal the analyst's address or viewing
+/// time to a stranger (D-143). Recorded pages show without their remote
+/// images and web fonts.
 pub(super) fn player_csp(mut r: Response) -> Response {
     r.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' https:; img-src * data: blob:; font-src https: data:; media-src https: blob:; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         ),
     );
     r

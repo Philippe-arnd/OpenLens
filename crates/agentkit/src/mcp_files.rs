@@ -3,6 +3,8 @@
 //! (AGENTS.md rule 15): the map's text comes as `content`, and the lint
 //! checks the map only, and says so.
 
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -13,6 +15,9 @@ const NO_FILES: &str =
 
 /// The largest map accepted as `content` (the server's limit for a map).
 const MAX_CONTENT: usize = 1024 * 1024;
+
+/// The largest file read under the read root (4 MiB).
+pub(crate) const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 fn arg(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(str::to_owned)
@@ -50,8 +55,85 @@ pub(crate) fn map_text(root: Option<&Path>, args: &Value) -> Result<String, Stri
             NO_FILES.into()
         });
     };
-    let file = readable(root, &file)?;
-    std::fs::read_to_string(&file).map_err(|e| e.to_string())
+    read_file(root, &file)
+}
+
+/// The text of the file `path` under the read root, at most [`MAX_FILE`].
+/// The file is opened once, without following a symlink at its end, and the
+/// opened file must be the one checked under the root: a link swapped in
+/// between the check and the read cannot lead out of it.
+pub(crate) fn read_file(root: Option<&Path>, path: &str) -> Result<String, String> {
+    let canon = readable(root, path)?;
+    let file = open_no_follow(&canon).map_err(|e| format!("{path}: {e}"))?;
+    let meta = file.metadata().map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path} is not a file"));
+    }
+    if !same_file(&meta, &canon).map_err(|e| format!("{path}: {e}"))? {
+        return Err(format!("{path} changed while it was read"));
+    }
+    // A directory on the way swapped for a link would fool both checks
+    // above (they follow it alike): where the opened file really is decides.
+    if let (Some(root), Some(real)) = (root, opened_path(&file))
+        && !real.starts_with(root)
+    {
+        return Err(format!("{path} is outside the read root"));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(format!("{path} is over 4 MiB"));
+    }
+    let mut text = String::new();
+    file.take(MAX_FILE + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("{path}: {e}"))?;
+    if text.len() as u64 > MAX_FILE {
+        return Err(format!("{path} is over 4 MiB"));
+    }
+    Ok(text)
+}
+
+/// Open for reading. On unix, a symlink as the last component fails
+/// (`O_NOFOLLOW`), and a FIFO does not block the open (`O_NONBLOCK`; it is
+/// then refused as not a file).
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> std::io::Result<File> {
+    use rustix::fs::{Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let fd = rustix::fs::open(path, flags, Mode::empty())?;
+    Ok(File::from(fd))
+}
+
+/// Where an opened file really is (Linux: `/proc/self/fd`); `None` where
+/// that cannot be read.
+#[cfg(target_os = "linux")]
+fn opened_path(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn opened_path(_: &File) -> Option<PathBuf> {
+    None
+}
+
+/// Open for reading (no `O_NOFOLLOW` here: [`same_file`] refuses a link).
+#[cfg(not(unix))]
+fn open_no_follow(path: &Path) -> std::io::Result<File> {
+    File::open(path)
+}
+
+/// Whether the opened file is the one now named `canon` (not a link to it).
+#[cfg(unix)]
+fn same_file(opened: &std::fs::Metadata, canon: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let named = std::fs::symlink_metadata(canon)?;
+    Ok(opened.dev() == named.dev() && opened.ino() == named.ino())
+}
+
+/// Without inode numbers, at least refuse a name that is now a link.
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::Metadata, canon: &Path) -> std::io::Result<bool> {
+    Ok(!std::fs::symlink_metadata(canon)?.file_type().is_symlink())
 }
 
 /// `lint_feature_map`: the map, and the code under `src` when there is a

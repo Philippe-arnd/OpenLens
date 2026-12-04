@@ -2508,6 +2508,7 @@ dependencies = [
  "openlens-featuremap",
  "openlens-flags",
  "openlens-mcp",
+ "rustix",
  "serde_json",
  "tempfile",
 ]

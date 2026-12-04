@@ -42,6 +42,7 @@ mod pages;
 mod portfolio;
 mod privacy;
 mod releases;
+mod replay_csp;
 mod routes;
 mod sessions;
 mod setup;

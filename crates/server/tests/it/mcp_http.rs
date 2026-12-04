@@ -42,6 +42,13 @@ fn tool_names(v: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
+/// The JSON of a tool result, error or not, out of its untrusted-data
+/// envelope (SEC-E).
+fn result_json(v: &serde_json::Value) -> serde_json::Value {
+    let text = v["result"]["content"][0]["text"].as_str().unwrap();
+    serde_json::from_str(openlens_mcp::unwrap_envelope(text).unwrap()).unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_uses_the_tools_over_http_with_its_token() {
     let h = harness();
@@ -130,10 +137,7 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
     .await;
     assert_eq!(v["result"]["isError"], true, "{v}");
     assert!(
-        v["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("403"),
+        result_json(&v)["error"].as_str().unwrap().contains("403"),
         "{v}"
     );
 
@@ -151,6 +155,13 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
     )
     .await;
     assert_eq!(v["result"]["isError"], true, "{v}");
+    assert!(
+        result_json(&v)["error"]
+            .as_str()
+            .unwrap()
+            .contains("`content`"),
+        "{v}"
+    );
     let map = "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n";
     let (_, v) = rpc(
         &h,

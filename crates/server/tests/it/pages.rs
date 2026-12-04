@@ -509,6 +509,7 @@ async fn replay_pages_list_play_and_lock_down() {
         .unwrap()
         .to_owned();
     assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"));
+    super::replay_csp::stays_on_this_server(&csp);
     let html = text(page).await;
     assert!(html.contains("events.json"));
     // #675: the page links the player at its hashed URLs, not the old ones.
