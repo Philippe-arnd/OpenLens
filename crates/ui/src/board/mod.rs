@@ -101,7 +101,7 @@ pub fn board(
                 (charts::retention_line(p.id, f, b))
                 p.muted.small.center {
                     @match b.map_version {
-                        Some(v) => { "Feature map v" (v) " in use. Cards compare users who stayed with users who churned; each shows the cohort sizes behind it." }
+                        Some(v) => { "Feature map v" (v) "." }
                         None => { "No feature map yet: roles are raw and features come only from data-feature. Ask your agent to push openlens.features.yaml for sharper insights." }
                     }
                 }
