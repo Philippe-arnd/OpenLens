@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const KEY: &str = "crash-key";
-const TOKEN: &str = "crash-admin-token";
+const TOKEN: &str = "crash-admin-token-long-enough-for-d141";
 const BATCH: usize = 10;
 /// Concurrent writers: more requests in flight when a kill lands.
 const WRITERS: u64 = 4;

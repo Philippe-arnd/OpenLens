@@ -4,7 +4,8 @@
 //! - `OPENLENS_ADDR`: listen address (default `0.0.0.0:8686`).
 //! - `OPENLENS_DATA_DIR`: data root (default `./data`).
 //! - `OPENLENS_ADMIN_TOKEN`: admin token; generated and stored on first start
-//!   when unset.
+//!   when unset. A chosen one has at least [`MIN_ADMIN_TOKEN`] characters,
+//!   or the server does not start (D-141).
 //! - `OPENLENS_PROJECT_KEY`: when set and there is no project yet, a project
 //!   `default` is created with this capture key (CI, demos, templates that
 //!   want a key at once). Otherwise agents create projects (`init`).
@@ -28,6 +29,22 @@ use std::process::ExitCode;
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 const DEFAULT_ADDR: &str = "0.0.0.0:8686";
+
+/// The shortest admin token the server starts with (D-141).
+const MIN_ADMIN_TOKEN: usize = 32;
+
+/// Refuse a chosen admin token that is too short to resist guessing.
+/// Unset or empty: a long one is generated.
+fn check_admin_token(token: Option<&str>) -> Result<(), String> {
+    match token {
+        Some(t) if !t.is_empty() && t.chars().count() < MIN_ADMIN_TOKEN => Err(format!(
+            "OPENLENS_ADMIN_TOKEN is too short ({} characters): use at least {MIN_ADMIN_TOKEN} \
+             (for example `openssl rand -hex 24`), or unset it to have one generated (D-141)",
+            t.chars().count()
+        )),
+        _ => Ok(()),
+    }
+}
 
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
@@ -138,6 +155,10 @@ async fn serve() -> ExitCode {
         )
         .init();
 
+    if let Err(err) = check_admin_token(std::env::var("OPENLENS_ADMIN_TOKEN").ok().as_deref()) {
+        tracing::error!("{err}");
+        return ExitCode::FAILURE;
+    }
     let state = match build_state() {
         Ok(s) => s,
         Err(err) => {
@@ -293,4 +314,21 @@ fn build_state() -> Result<openlens_server::AppState, String> {
         session_gen: Arc::new(std::sync::atomic::AtomicU64::new(session_gen)),
         caches: Default::default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_chosen_admin_token_stops_the_start() {
+        assert!(check_admin_token(Some("adm_test")).is_err());
+        let err = check_admin_token(Some("adm_test"))
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("OPENLENS_ADMIN_TOKEN"), "{err}");
+        assert!(check_admin_token(Some(&"a".repeat(MIN_ADMIN_TOKEN))).is_ok());
+        assert!(check_admin_token(None).is_ok(), "unset: generated");
+        assert!(check_admin_token(Some("")).is_ok(), "empty: generated");
+    }
 }

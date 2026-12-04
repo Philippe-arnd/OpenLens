@@ -39,6 +39,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
+- **Sign-in hardening** (GHSA-5w4h-3f7p-4mjp, medium; D-141): every password sign-in runs one Argon2 check, so an unknown, password-less or disabled account answers in the same time as a real one; attempts for one email queue instead of being refused, so flooding someone's email no longer shuts them out; at most four Argon2 computations run at once; wrong admin tokens (login page) and wrong API bearer tokens count against the address's 30-failure budget and wrong admin tokens are audited. **Breaking:** a chosen `OPENLENS_ADMIN_TOKEN` shorter than 32 characters stops the server at start; pick a longer one (`openssl rand -hex 24`) before upgrading.
 - The Docker image pins its base images by digest, and the build fails when the GeoIP database does not match the checksum its publisher lists (#669).
 - The npm packages `@openlens-obs/web` and `@openlens-obs/node` are published by the CI alone, with trusted publishing and provenance; no npm token is stored. CI checkouts no longer keep their credentials, and the auto-merge workflow only merges Renovate's pull requests (#670).
 

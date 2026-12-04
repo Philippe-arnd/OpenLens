@@ -217,6 +217,40 @@ fn admin_token_used(meta: &openlens_meta::Meta, client: &str) {
     let _ = meta.set_setting(ADMIN_USED, &now.to_rfc3339());
 }
 
+/// A bearer token that is neither the admin token nor a live API token
+/// counts against the client address's failure budget, the passwords'
+/// (D-141); once it is used up, that address's bearer requests are
+/// refused with 429 before any token is looked up. `Ok` carries the
+/// client address of a request with a bearer token.
+fn budget(state: &AppState, req: &Request) -> Result<Option<String>, Box<Response>> {
+    let Some(given) = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+    else {
+        return Ok(None);
+    };
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .cloned()
+        .map(axum::Extension);
+    let ip = crate::capture::client_ip(&peer, req.headers());
+    if crate::password::address_blocked(ip.as_deref()) {
+        return Err(Box::new(crate::capture::error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many wrong tokens from this address; wait 15 minutes",
+        )));
+    }
+    // An API token is looked up below; it counts there when unknown.
+    if !given.starts_with("olt_") && !crate::admin_token_matches(state, given) {
+        crate::password::address_failed(ip.as_deref());
+    }
+    Ok(ip)
+}
+
 /// The middleware.
 pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     req.headers_mut().remove(MARK);
@@ -227,6 +261,10 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
     if !path.starts_with("/api/") && path != "/metrics" {
         return next.run(req).await;
     }
+    let ip = match budget(&state, &req) {
+        Ok(ip) => ip,
+        Err(r) => return *r,
+    };
     let bearer = req
         .headers()
         .get("authorization")
@@ -254,6 +292,7 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
         .flatten();
     let Some(token) = found else {
         // Unknown or revoked: the handler answers 401.
+        crate::password::address_failed(ip.as_deref());
         return next.run(req).await;
     };
     let Some(has) = Scope::parse(&token.scope) else {
