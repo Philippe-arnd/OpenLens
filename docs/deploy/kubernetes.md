@@ -52,7 +52,7 @@ No value is required. The common ones:
   kubectl -n openlens create secret generic openlens-admin --from-literal=admin-token="adm_$(openssl rand -hex 24)"
   ```
 
-  If you don't, OpenLens generates a token and stores only its hash in its volume. The token itself is never shown: the log prints a single-use owner link valid 1 hour (`generated admin token … owner_link=`). Open it, then create API tokens for the CLI and agents in *Settings → API tokens*. Missed the hour, or lost access: set `OPENLENS_ADMIN_TOKEN` to choose a token, and restart.
+  If you don't, OpenLens generates a token and stores only its hash in its volume. The token itself is never shown: a single-use owner link valid 1 hour is written to `/data/owner-link.txt` (mode 0600), never to the log; print it with `kubectl -n openlens exec statefulset/openlens -- openlens owner-link`. Open it, then create API tokens for the CLI and agents in *Settings → API tokens*. Missed the hour, or lost access: set `OPENLENS_ADMIN_TOKEN` to choose a token, and restart.
 
 **Never** put the token in values files, manifests or the app's repository. It belongs in a Secret, and in the agent's own secret store.
 

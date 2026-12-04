@@ -96,6 +96,28 @@ async fn login_links_open_the_board_exactly_once() {
     assert_eq!(second.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// GHSA-cw55-f4wj-33cv (D-144): the first start's owner link goes to a file
+/// only the server's user can read, not to the log, and the file goes once
+/// the link is used.
+#[tokio::test]
+async fn the_owner_link_file_is_private_and_goes_once_used() {
+    let h = harness();
+    let t = h.state.meta.create_login_link_for(None, 3600).unwrap();
+    let file =
+        openlens_server::secrets::write_owner_link(&h.state.data_dir, &format!("/l/{t}")).unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().contains(&t));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "group and others cannot read it");
+    }
+    let (status, session) = post_cookie(&h, &format!("/l/{t}"), "", "").await;
+    assert!(status.is_redirection());
+    assert!(session.is_some());
+    assert!(!file.exists());
+}
+
 /// SEC-06: a public URL derived from request headers trusted a header any
 /// client could send. `X-Forwarded-Host`/`-Proto` must only count from a
 /// trusted proxy, and the public scheme must drive HSTS; `/api` responses
