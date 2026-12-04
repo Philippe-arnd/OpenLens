@@ -63,7 +63,7 @@ pub(crate) fn delivery_card(d: &Delivery) -> Markup {
     html! {
         section.card.wide {
             h2 { "Delivery, last " (d.days) " days" }
-            p.muted.small { "From the deploy hook's deploys when it reports them, else from releases reaching live. A change fails when its deploy fails, it is rolled back, or its verdict is regressed; it is restored by the rollback or the next good change. Each ⓘ gives the definition." }
+            p.muted.small { "From the deploy hook's deploys, else from releases reaching live. Each ⓘ gives the definition." }
             @if shipped.is_empty() {
                 p.small.muted { "Nothing shipped in this period yet." }
             }

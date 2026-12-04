@@ -114,15 +114,17 @@ pub(crate) fn latest(pid: &str, l: &LatestVerdict, tz: &str) -> Markup {
             }
             (layers(&l.layers))
             // Runtime (#631): its line, or how to get one.
-            @match &l.runtime {
-                Some(rt) => (crate::release_runtime::line(rt, previous)),
-                None => (crate::release_runtime::missing()),
+            // No server stats at all: one line for both, not two.
+            @match (&l.runtime, l.backend) {
+                (Some(rt), _) => (crate::release_runtime::line(rt, previous)),
+                (None, true) => (crate::release_runtime::missing()),
+                (None, false) => {}
             }
             @if !l.backend {
                 @if l.runtime.is_some() {
                     p.muted.small { "No server route stats for this release: its routes are not judged. The Node SDK sends them (Quality › Routes)." }
                 } @else {
-                    p.muted.small { "No server route stats for this release: its backend is not judged. The Node SDK sends them (Quality › Routes)." }
+                    p.muted.small { "No server stats for this release: its backend is not judged. The Node SDK sends them (Quality › Routes); a server without its middleware calls " code { "ol.captureRuntime()" } " once at start-up." }
                 }
             }
             @if let Some(n) = &l.note { p.muted.small { (n) } }
