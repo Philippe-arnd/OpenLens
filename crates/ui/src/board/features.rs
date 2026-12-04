@@ -220,11 +220,9 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                         }
                     }
                 }
+                // The how is in each column's ⓘ; the foot keeps the base.
                 p.muted.small {
-                    "Adoption is the share of the " (compact(active)) " people active " (super::period(b, "in the last 30 days"))
-                    " who used the feature at least once"
-                    @if !roles.is_empty() { "; each role bar, the same share among that role's users" }
-                    ". Signals repeat what the cards above found about a feature. A column that reads the same on every row is left out."
+                    "Of the " (compact(active)) " people active " (super::period(b, "in the last 30 days")) "."
                 }
             }
         }
