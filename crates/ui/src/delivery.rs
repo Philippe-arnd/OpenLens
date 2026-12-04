@@ -29,7 +29,9 @@ fn from(m: &Metrics, days: i64) -> String {
 fn tiles(m: &Metrics, days: i64) -> Markup {
     let lead = m.lead_time_secs.map_or_else(|| "unknown".to_owned(), span);
     let lead_hint = match (&m.lead_time_note, m.lead_time_samples) {
-        (Some(n), _) => n.clone(),
+        // The tile already says "unknown"; its foot says why, without the
+        // Markdown backticks the engine writes for agents.
+        (Some(n), _) => n.strip_prefix("unknown: ").unwrap_or(n).replace('`', ""),
         (None, n) => format!("median of {n} releases, first commit to live"),
     };
     let cfr = m.change_failure_rate.map_or_else(|| "—".to_owned(), pct);
@@ -113,7 +115,18 @@ mod tests {
             !html.contains("preview"),
             "an environment with nothing shipped is left out"
         );
-        assert!(html.contains("unknown: no commit range recorded"));
+        assert!(html.contains(">no commit range recorded<"), "{html}");
+        assert!(
+            !html.contains("unknown: no commit"),
+            "said once, by the value"
+        );
+        let mut bare = metrics("production", Source::Deploys);
+        bare.lead_time_note = Some(openlens_engine::delivery::NO_COMMITS.into());
+        let foot = tiles(&bare, 14).into_string();
+        assert!(
+            foot.contains(">no first commit recorded; set it with openlens-cli release --commit"),
+            "{foot}"
+        );
         assert!(html.contains("1 not restored yet"));
         let none = Delivery {
             environments: Vec::new(),
