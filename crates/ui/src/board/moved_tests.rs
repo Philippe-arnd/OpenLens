@@ -2,7 +2,8 @@
 //! holds it is one click away. Split from `tests.rs` to keep each file
 //! under 1000 lines (#307).
 
-use super::tests::{full, judged, project, used};
+use super::features_tests::used;
+use super::tests::{full, judged, project};
 use super::*;
 
 /// Each block the board shed (#620): what marked it on the board.
