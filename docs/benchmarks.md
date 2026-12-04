@@ -183,8 +183,8 @@ Measured on 2026-11-29, `main` at `b8af3ae` (v0.9.0 code), [run 46270121945](htt
 
 ```sh
 cargo build --profile perf -p openlens -p xtask
-OPENLENS_DATA_DIR=/tmp/olb OPENLENS_ADDR=127.0.0.1:18740 OPENLENS_ADMIN_TOKEN=demo taskset -c 0 ./target/perf/openlens &
-KEY=$(curl -s -H "authorization: Bearer demo" localhost:18740/api/projects | jq -r '.projects[0].key')
+OPENLENS_DATA_DIR=/tmp/olb OPENLENS_ADDR=127.0.0.1:18740 OPENLENS_ADMIN_TOKEN=demo-admin-token-for-local-use-only taskset -c 0 ./target/perf/openlens &
+KEY=$(curl -s -H "authorization: Bearer demo-admin-token-for-local-use-only" localhost:18740/api/projects | jq -r '.projects[0].key')
 taskset -c 1-3 ./target/perf/xtask bench http://127.0.0.1:18740 "$KEY" 10 4 50   # secs, connections, batch
 ```
 

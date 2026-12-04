@@ -606,14 +606,11 @@ pub(crate) async fn me_password(
         None
     } else {
         let ip = crate::capture::client_ip(&peer, &headers);
-        match crate::password::Attempt::begin(&mine, ip.as_deref()) {
+        match crate::password::Attempt::begin(&mine, ip.as_deref()).await {
             Some(a) => Some(a),
             None => return err("Too many attempts; wait a moment and try again."),
         }
     };
-    if let Some(a) = &attempt {
-        tokio::time::sleep(a.wait).await;
-    }
     let (id, email, current, pw) = (
         v.id.clone(),
         f.email.trim().to_lowercase(),

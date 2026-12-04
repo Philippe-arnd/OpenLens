@@ -116,7 +116,7 @@ impl Server {
         std::fs::create_dir_all(&data.0).map_err(|e| format!("{}: {e}", data.0.display()))?;
         crate::write_demo(&data.0.join("data"))?;
         let addr = free_addr()?;
-        let token = format!("demo-site-{nanos:x}");
+        let token = format!("demo-site-{nanos:032x}");
         let log_path = data.0.join("server.log");
         let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
         let err = log.try_clone().map_err(|e| e.to_string())?;

@@ -52,7 +52,7 @@ services.caddy.virtualHosts."analytics.example.com".extraConfig = "reverse_proxy
 
 ```sh
 sudo nixos-rebuild switch
-journalctl -u openlens | grep -i owner    # first start: a single-use owner link, valid 1 hour
+sudo cat /var/lib/openlens/owner-link.txt   # first start: a single-use owner link, valid 1 hour
 ```
 
 | Option | Default | What it sets |
@@ -64,6 +64,14 @@ journalctl -u openlens | grep -i owner    # first start: a single-use owner link
 | `environmentFile` | none | a file of `OPENLENS_*` variables, read by systemd |
 
 Other settings ([the list](README.md#optional-settings-d-016)) go in `systemd.services.openlens.environment`, or in the environment file when they are secret. The service is the unit of [systemd.md](systemd.md#what-the-unit-sets): data in `/var/lib/openlens`, its own user, the same sandbox, and `MemoryMax=1G`, which covers about 4 M events in 90 days.
+
+**Trusted proxies.** OpenLens reads the client's address and the public URL from forwarded headers sent by loopback and, by default, by any address on the networks this host is attached to (D-125). On a bare-metal host that is often the whole LAN, so any machine on it could pose as a proxy. With the reverse proxy on the same host, as with the Caddy above, trust loopback only:
+
+```nix
+systemd.services.openlens.environment.OPENLENS_TRUSTED_PROXIES = "127.0.0.1";
+```
+
+Loopback (`127.0.0.0/8` and `::1`) is always trusted, so this adds nothing beyond it. A proxy on another machine goes in the list instead, as addresses or CIDR ranges separated by commas.
 
 ## Updates
 

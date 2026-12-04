@@ -53,10 +53,19 @@ sudo install -d -m 700 /etc/openlens
 echo 'OPENLENS_PUBLIC_URL=https://analytics.example.com' | sudo tee /etc/openlens/openlens.env
 sudo chmod 600 /etc/openlens/openlens.env
 sudo systemctl daemon-reload && sudo systemctl enable --now openlens
-journalctl -u openlens | grep -i owner    # first start: a single-use owner link, valid 1 hour
+sudo cat /var/lib/openlens/owner-link.txt   # first start: a single-use owner link, valid 1 hour
 ```
 
 OpenLens listens on `127.0.0.1:8686`. Put a reverse proxy with HTTPS in front: recipes in [docker.md](docker.md#https-and-reverse-proxy).
+
+**Trusted proxies.** OpenLens reads the client's address and the public URL from forwarded headers sent by loopback and, by default, by any address on the networks this host is attached to (D-125). On a bare-metal host that is often the whole LAN, so any machine on it could pose as a proxy. With the reverse proxy on the same host, trust loopback only:
+
+```sh
+echo 'OPENLENS_TRUSTED_PROXIES=127.0.0.1' | sudo tee -a /etc/openlens/openlens.env
+sudo systemctl restart openlens
+```
+
+Loopback (`127.0.0.0/8` and `::1`) is always trusted, so this adds nothing beyond it. A proxy on another machine goes in the list instead, as addresses or CIDR ranges separated by commas.
 
 **Coming from the older install of this guide** (binaries in `/usr/local/bin`, user `openlens`, data in `/var/lib/openlens`): keep the user and the data, replace the unit with the one above, run `sudo openlens-update 0.6`, then `sudo systemctl daemon-reload && sudo systemctl restart openlens`. `/usr/local/bin/openlens` and `openlens-cli` become links to the release in use.
 

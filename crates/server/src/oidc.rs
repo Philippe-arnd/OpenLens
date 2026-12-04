@@ -58,6 +58,23 @@ pub(crate) struct Discovery {
     token_endpoint: String,
 }
 
+/// The HTTP client for the identity provider: a hung provider must not
+/// hold a blocking thread forever (SEC-I).
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into()
+}
+
+/// Does the discovery document's `issuer` name the configured issuer?
+/// OpenID Connect Discovery 4.3 requires them to be identical; one
+/// trailing `/` on either side is forgiven.
+fn issuer_matches(configured: &str, discovered: &str) -> bool {
+    let trim = |s: &str| s.strip_suffix('/').unwrap_or(s).to_owned();
+    trim(configured) == trim(discovered)
+}
+
 /// The provider's endpoints, cached for an hour.
 async fn discovery(state: &AppState, cfg: &Config) -> Result<Discovery, String> {
     if let Some(d) = state.caches.oidc.get(&cfg.issuer) {
@@ -65,7 +82,8 @@ async fn discovery(state: &AppState, cfg: &Config) -> Result<Discovery, String> 
     }
     let url = format!("{}/.well-known/openid-configuration", cfg.issuer);
     let d: Discovery = tokio::task::spawn_blocking(move || -> Result<Discovery, String> {
-        ureq::get(&url)
+        agent()
+            .get(&url)
             .call()
             .map_err(|e| e.to_string())?
             .body_mut()
@@ -74,6 +92,9 @@ async fn discovery(state: &AppState, cfg: &Config) -> Result<Discovery, String> 
     })
     .await
     .map_err(|e| e.to_string())??;
+    if !issuer_matches(&cfg.issuer, &d.issuer) {
+        return Err("the discovery document names another issuer".into());
+    }
     if !d.authorization_endpoint.starts_with("https://")
         || !d.token_endpoint.starts_with("https://")
     {
@@ -305,7 +326,8 @@ pub(crate) async fn callback(
     ];
     let endpoint = d.token_endpoint.clone();
     let token = tokio::task::spawn_blocking(move || -> Result<TokenResponse, String> {
-        ureq::post(&endpoint)
+        agent()
+            .post(&endpoint)
             .send_form(form.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .map_err(|e| e.to_string())?
             .body_mut()
@@ -439,5 +461,30 @@ mod tests {
             "email not verified"
         );
         assert!(verified_email("garbage", "x", "cid", "n1", now).is_err());
+    }
+
+    #[test]
+    fn discovery_must_name_the_configured_issuer() {
+        // SEC-I, OpenID Connect Discovery 4.3.
+        assert!(issuer_matches(
+            "https://id.example.com",
+            "https://id.example.com"
+        ));
+        assert!(issuer_matches(
+            "https://id.example.com",
+            "https://id.example.com/"
+        ));
+        assert!(issuer_matches(
+            "https://id.example.com/realms/a/",
+            "https://id.example.com/realms/a"
+        ));
+        assert!(!issuer_matches(
+            "https://id.example.com",
+            "https://evil.example.com"
+        ));
+        assert!(!issuer_matches(
+            "https://id.example.com/realms/a",
+            "https://id.example.com/realms/b"
+        ));
     }
 }

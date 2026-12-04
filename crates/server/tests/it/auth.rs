@@ -96,6 +96,28 @@ async fn login_links_open_the_board_exactly_once() {
     assert_eq!(second.status(), StatusCode::UNAUTHORIZED);
 }
 
+/// GHSA-cw55-f4wj-33cv (D-144): the first start's owner link goes to a file
+/// only the server's user can read, not to the log, and the file goes once
+/// the link is used.
+#[tokio::test]
+async fn the_owner_link_file_is_private_and_goes_once_used() {
+    let h = harness();
+    let t = h.state.meta.create_login_link_for(None, 3600).unwrap();
+    let file =
+        openlens_server::secrets::write_owner_link(&h.state.data_dir, &format!("/l/{t}")).unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().contains(&t));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "group and others cannot read it");
+    }
+    let (status, session) = post_cookie(&h, &format!("/l/{t}"), "", "").await;
+    assert!(status.is_redirection());
+    assert!(session.is_some());
+    assert!(!file.exists());
+}
+
 /// SEC-06: a public URL derived from request headers trusted a header any
 /// client could send. `X-Forwarded-Host`/`-Proto` must only count from a
 /// trusted proxy, and the public scheme must drive HSTS; `/api` responses
@@ -674,4 +696,69 @@ async fn first_owner_login_creates_the_admin_account() {
             .role,
         "viewer"
     );
+}
+
+/// One request from a client address (as a trusted proxy reports it).
+async fn from(h: &Harness, ip: &str, req: axum::http::request::Builder, body: &str) -> StatusCode {
+    router(h.state.clone())
+        .oneshot(
+            req.header("x-forwarded-for", ip)
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn bearer_from(h: &Harness, ip: &str, token: &str) -> StatusCode {
+    let req = Request::get("/api/projects").header("authorization", format!("Bearer {token}"));
+    from(h, ip, req, "").await
+}
+
+async fn login_from(h: &Harness, ip: &str, token: &str) -> StatusCode {
+    let req = Request::post("/login").header("content-type", "application/x-www-form-urlencoded");
+    from(h, ip, req, &format!("token={token}")).await
+}
+
+#[tokio::test]
+async fn wrong_admin_tokens_use_up_the_address_failure_budget() {
+    let h = harness();
+    // Wrong bearer tokens from one address: refused once its budget is used.
+    let a = "198.51.100.40";
+    let mut fails = 0;
+    while bearer_from(&h, a, "wrong-token").await != StatusCode::TOO_MANY_REQUESTS {
+        fails += 1;
+        assert!(fails < 1000, "wrong bearer tokens are never limited");
+    }
+    assert_eq!(
+        bearer_from(&h, a, "adm_test").await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "not even the right token from there"
+    );
+    assert_eq!(
+        bearer_from(&h, "198.51.100.41", "adm_test").await,
+        StatusCode::OK
+    );
+    // Another address, one failure short; a wrong admin token on the login
+    // page counts too, and is audited.
+    let b = "198.51.100.42";
+    for _ in 1..fails {
+        assert_eq!(
+            bearer_from(&h, b, "wrong-token").await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(login_from(&h, b, "nope").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        bearer_from(&h, b, "adm_test").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        login_from(&h, b, "adm_test").await,
+        StatusCode::UNAUTHORIZED,
+        "the login page refuses that address too"
+    );
+    let audit = h.state.meta.audit_log(50).unwrap();
+    assert!(audit.iter().any(|e| e.3 == "auth.admin_token_failed"));
 }

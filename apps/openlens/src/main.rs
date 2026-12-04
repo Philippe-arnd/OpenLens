@@ -4,7 +4,10 @@
 //! - `OPENLENS_ADDR`: listen address (default `0.0.0.0:8686`).
 //! - `OPENLENS_DATA_DIR`: data root (default `./data`).
 //! - `OPENLENS_ADMIN_TOKEN`: admin token; generated and stored on first start
-//!   when unset.
+//!   when unset, with a single-use owner link in `<data>/owner-link.txt`
+//!   (mode 0600) that `openlens owner-link` prints (D-144). A chosen one has
+//!   at least [`MIN_ADMIN_TOKEN`] characters, or the server does not start
+//!   (D-141).
 //! - `OPENLENS_PROJECT_KEY`: when set and there is no project yet, a project
 //!   `default` is created with this capture key (CI, demos, templates that
 //!   want a key at once). Otherwise agents create projects (`init`).
@@ -29,9 +32,26 @@ static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 const DEFAULT_ADDR: &str = "0.0.0.0:8686";
 
+/// The shortest admin token the server starts with (D-141).
+const MIN_ADMIN_TOKEN: usize = 32;
+
+/// Refuse a chosen admin token that is too short to resist guessing.
+/// Unset or empty: a long one is generated.
+fn check_admin_token(token: Option<&str>) -> Result<(), String> {
+    match token {
+        Some(t) if !t.is_empty() && t.chars().count() < MIN_ADMIN_TOKEN => Err(format!(
+            "OPENLENS_ADMIN_TOKEN is too short ({} characters): use at least {MIN_ADMIN_TOKEN} \
+             (for example `openssl rand -hex 24`), or unset it to have one generated (D-141)",
+            t.chars().count()
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
         Some("healthcheck") => return healthcheck(),
+        Some("owner-link") => return owner_link(),
         Some("backup") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
             let data = std::env::var("OPENLENS_DATA_DIR").unwrap_or_else(|_| "./data".into());
@@ -130,6 +150,27 @@ fn healthcheck() -> ExitCode {
     }
 }
 
+/// `openlens owner-link`: print the first start's owner link from
+/// `<data>/owner-link.txt` (D-144). The image has no shell or `cat`, so
+/// `docker exec <c> openlens owner-link` is how a container reads it.
+fn owner_link() -> ExitCode {
+    let data = std::env::var("OPENLENS_DATA_DIR").unwrap_or_else(|_| "./data".into());
+    let path = openlens_server::secrets::owner_link_path(std::path::Path::new(&data));
+    match std::fs::read_to_string(&path) {
+        Ok(link) => {
+            println!("{}", link.trim_end());
+            ExitCode::SUCCESS
+        }
+        Err(_) => {
+            eprintln!(
+                "no owner link in {}: it was used, or this server never made one. Set OPENLENS_ADMIN_TOKEN and restart to sign in with a token you choose.",
+                path.display()
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
 async fn serve() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -138,6 +179,10 @@ async fn serve() -> ExitCode {
         )
         .init();
 
+    if let Err(err) = check_admin_token(std::env::var("OPENLENS_ADMIN_TOKEN").ok().as_deref()) {
+        tracing::error!("{err}");
+        return ExitCode::FAILURE;
+    }
     let state = match build_state() {
         Ok(s) => s,
         Err(err) => {
@@ -246,8 +291,10 @@ fn build_state() -> Result<openlens_server::AppState, String> {
         None => {
             let (hash, generated) = meta.admin_token_hash().map_err(|e| e.to_string())?;
             if generated.is_some() {
-                // The token itself never reaches the log (#342): a one-hour,
-                // single-use owner link does.
+                // The token itself never reaches the log (#342), nor does
+                // the one-hour, single-use owner link: it goes to a file
+                // only the server's user can read (D-144), and to the
+                // terminal when there is one (a log collector is none).
                 match meta.create_login_link_for(None, 3600) {
                     Ok(link) => {
                         // Same fallback as email sign-in: Coolify sets
@@ -256,7 +303,18 @@ fn build_state() -> Result<openlens_server::AppState, String> {
                             .or_else(|_| std::env::var("SERVICE_URL_OPENLENS"))
                             .unwrap_or_default();
                         let owner_link = format!("{}/l/{link}", base.trim_end_matches('/'));
-                        tracing::info!(%owner_link, "generated admin token, stored hashed and never shown. Open this single-use owner link within 1 hour, then create API tokens in Settings → API tokens (or set OPENLENS_ADMIN_TOKEN to choose your own token)");
+                        match openlens_server::secrets::write_owner_link(&data_dir, &owner_link) {
+                            Ok(file) => {
+                                let file = file.display();
+                                tracing::info!(%file, "generated admin token, stored hashed and never shown. A single-use owner link, valid 1 hour, is in this file, readable by the server's user only: print it with `openlens owner-link` (in a container: docker exec <container> openlens owner-link), open it, then create API tokens in Settings → API tokens (or set OPENLENS_ADMIN_TOKEN to choose your own token)");
+                            }
+                            Err(err) => {
+                                tracing::error!(%err, "generated admin token, but the owner link file could not be written: set OPENLENS_ADMIN_TOKEN and restart");
+                            }
+                        }
+                        if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                            eprintln!("Owner link (single use, expires in 1 hour): {owner_link}");
+                        }
                     }
                     Err(err) => {
                         tracing::error!(%err, "generated admin token, but no owner link could be made: set OPENLENS_ADMIN_TOKEN and restart")
@@ -293,4 +351,21 @@ fn build_state() -> Result<openlens_server::AppState, String> {
         session_gen: Arc::new(std::sync::atomic::AtomicU64::new(session_gen)),
         caches: Default::default(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_chosen_admin_token_stops_the_start() {
+        assert!(check_admin_token(Some("adm_test")).is_err());
+        let err = check_admin_token(Some("adm_test"))
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("OPENLENS_ADMIN_TOKEN"), "{err}");
+        assert!(check_admin_token(Some(&"a".repeat(MIN_ADMIN_TOKEN))).is_ok());
+        assert!(check_admin_token(None).is_ok(), "unset: generated");
+        assert!(check_admin_token(Some("")).is_ok(), "empty: generated");
+    }
 }

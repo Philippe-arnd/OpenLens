@@ -38,7 +38,7 @@ start() {
   (
     # $BASHPID read before the pipe: inside it, it names the pipe's own subshell.
     if [ -n "$MEMORY" ]; then self=$BASHPID; echo "$self" | sudo tee "$CG/cgroup.procs" > /dev/null; fi
-    exec env RUST_LOG=info,openlens_query=debug OPENLENS_DATA_DIR="$D" OPENLENS_ADDR=127.0.0.1:18741 OPENLENS_ADMIN_TOKEN=perf "$BIN/openlens"
+    exec env RUST_LOG=info,openlens_query=debug OPENLENS_DATA_DIR="$D" OPENLENS_ADDR=127.0.0.1:18741 OPENLENS_ADMIN_TOKEN=perf_admin_token_of_at_least_32_chars "$BIN/openlens"
   ) >> server.log 2>&1 &
   PID=$!
   for _ in $(seq 120); do curl -sf 127.0.0.1:18741/healthz > /dev/null && break; sleep 1; done
@@ -60,7 +60,7 @@ idle() {
 start
 # Diagnostic (#452): which rollups exist and which map version the board
 # will compare them with, before and after the push.
-api() { curl -s -H "authorization: Bearer perf" "127.0.0.1:18741$1"; }
+api() { curl -s -H "authorization: Bearer perf_admin_token_of_at_least_32_chars" "127.0.0.1:18741$1"; }
 {
   echo "map version before push: $(api /api/projects/default/feature-map | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version"))')"
   R="$D/rollups/v1/project=default"
@@ -70,7 +70,7 @@ api() { curl -s -H "authorization: Bearer perf" "127.0.0.1:18741$1"; }
   done
   echo "one day: $(ls "$R/$(ls "$R" | sort | tail -3 | head -1)" | tr '\n' ' ')"
 } > diag.txt
-OPENLENS_SERVER=http://127.0.0.1:18741 OPENLENS_TOKEN=perf "$BIN/openlens-cli" features push --project default --file "$GEN/map.yaml" > /dev/null
+OPENLENS_SERVER=http://127.0.0.1:18741 OPENLENS_TOKEN=perf_admin_token_of_at_least_32_chars "$BIN/openlens-cli" features push --project default --file "$GEN/map.yaml" > /dev/null
 echo "map version after push: $(api /api/projects/default/feature-map | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version"))')" >> diag.txt
 idle
 # Days read from rollups vs events for the 30 closed days before
@@ -81,7 +81,7 @@ cat diag.txt
 runs=()
 for run in 1 2 3; do
   [ "$run" -gt 1 ] && { kill "$PID"; wait "$PID" || true; start; idle; }
-  C=$(curl -si -XPOST 127.0.0.1:18741/login -d token=perf | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(ol_session=[^;]*\).*/\1/p')
+  C=$(curl -si -XPOST 127.0.0.1:18741/login -d token=perf_admin_token_of_at_least_32_chars | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(ol_session=[^;]*\).*/\1/p')
   cpu0=$(awk '{print $14+$15}' "/proc/$PID/stat")
   cold=$(curl -s -o cold.html -w '%{http_code} %{time_total}' -H "cookie: $C" 127.0.0.1:18741/p/default)
   cpu1=$(awk '{print $14+$15}' "/proc/$PID/stat")

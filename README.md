@@ -148,15 +148,15 @@ openlens.identify(user.id, { role: user.role, account: user.orgId, plan: user.pl
 
 ```sh
 cargo xtask demo ./data          # 300 synthetic users with planted patterns
-OPENLENS_DATA_DIR=./data OPENLENS_ADMIN_TOKEN=demo cargo run -p openlens
-# → http://localhost:8686, token "demo"
+OPENLENS_DATA_DIR=./data OPENLENS_ADMIN_TOKEN=demo-admin-token-for-local-use-only cargo run -p openlens
+# → http://localhost:8686, token "demo-admin-token-for-local-use-only"
 ```
 
 Or with Docker, which doesn't need a Rust toolchain:
 
 ```sh
 docker run -p 8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:latest
-# the log prints a one-hour owner link on first start (or pass -e OPENLENS_ADMIN_TOKEN=…)
+# first start: docker exec <container> openlens owner-link prints a one-hour owner link (or pass -e OPENLENS_ADMIN_TOKEN=…)
 ```
 
 ## 🚀 Deploy

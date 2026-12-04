@@ -88,6 +88,31 @@ fn files_outside_the_read_root_are_refused_even_when_they_exist() {
     );
 }
 
+/// GHSA-cw55-f4wj-33cv: a file under the read root is read once, bounded,
+/// and never through a link that leads out of the root.
+#[test]
+fn files_under_the_read_root_are_bounded_and_never_read_through_a_link_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    std::fs::create_dir(&root).unwrap();
+    let map = "features:\n  - key: home\n    name: Home\n    entry: { routes: ['/'] }\n";
+    std::fs::write(root.join("openlens.features.yaml"), map).unwrap();
+    let limit = usize::try_from(crate::mcp_files::MAX_FILE).unwrap();
+    std::fs::write(root.join("big.yaml"), "x".repeat(limit + 1)).unwrap();
+    std::fs::write(dir.path().join("secret.txt"), "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link.yaml")).unwrap();
+    let tools = OpenLensTools::new(crate::Offline, &root, &root, Profile::All).unwrap();
+    let read = |file: &str| {
+        crate::mcp_files::map_text(tools.read_root.as_deref(), &json!({ "file": file }))
+    };
+    assert_eq!(read("openlens.features.yaml").unwrap(), map);
+    let err = read("big.yaml").unwrap_err();
+    assert!(err.contains("4 MiB"), "{err}");
+    #[cfg(unix)]
+    assert!(read("link.yaml").is_err(), "a link leads out of the root");
+}
+
 #[test]
 fn sql_returns_at_most_the_row_cap_and_says_it_cut() {
     let rows = |n: usize| (0..n).map(|i| json!({ "n": i })).collect::<Vec<_>>();

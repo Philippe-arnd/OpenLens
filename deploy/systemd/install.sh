@@ -126,7 +126,7 @@ first_start() {
     sleep 2
   done
   log "OpenLens is running on 127.0.0.1:8686; put your HTTPS reverse proxy in front (docs/deploy/docker.md#https-and-reverse-proxy)"
-  log "owner link of a new install (single use, valid 1 hour): journalctl -u openlens | grep -i owner"
+  log "owner link of a new install (single use, valid 1 hour): sudo cat /var/lib/openlens/owner-link.txt"
 }
 
 main() {
