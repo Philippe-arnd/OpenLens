@@ -70,7 +70,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "instance_status_page",
             effect: Effect::ReadOnly,
-            description: "The instance status page (one public page for the whole instance at `/status`). Without `public`: its settings (admin token: enabled, title, projects [{project, name}] in order, path `/status`, the candidates that may be listed — projects whose own status page is on — and the selected projects hidden because their own page is off). With `public: true`: the page as anyone reads it (`/status.json`): overall state (the worst section's), one section per project with its components, and the announcements, maintenance and incidents of all sections, each labelled with its section's public name.",
+            description: "The instance status page (one public page for the whole instance at `/status`). Without `public`: its settings (admin token: enabled, title, projects [{project, name, link}] in order, path `/status`, the candidates that may be listed — projects whose own status page is on — and the selected projects hidden because their own page is off). With `public: true`: the page as anyone reads it (`/status.json`): overall state (the worst section's), one section per project with its components, and the announcements, maintenance and incidents of all sections, each labelled with its section's public name.",
             input_schema: json!({"type":"object","properties":{
                 "public": {"type": "boolean", "description": "Read the public page instead of the settings"}
             }}),
@@ -78,13 +78,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_instance_status_page",
             effect: Effect::Destructive,
-            description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; the list replaces the current one). Off by default.",
+            description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name, link}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; `link: true` makes the section's name a link to the project's app address, public on the page and in its JSON, off by default; the list replaces the current one). Off by default.",
             input_schema: json!({"type":"object","properties":{
                 "enabled": {"description": "Publish the page at /status", "type": "boolean"},
                 "title": {"description": "The page's title", "type": "string", "maxLength": 60},
-                "projects": {"description": "The projects shown, in order, [{project, name}]", "type": "array", "maxItems": 20, "items": {"type": "object", "properties": {
+                "projects": {"description": "The projects shown, in order, [{project, name, link}]", "type": "array", "maxItems": 20, "items": {"type": "object", "properties": {
                     "project": {"type": "string"},
-                    "name": {"type": "string", "maxLength": 60}
+                    "name": {"type": "string", "maxLength": 60},
+                    "link": {"type": "boolean", "description": "Link the section's name to the project's app address (public; off by default)"}
                 }, "required": ["project"]}}
             }}),
         },

@@ -99,3 +99,45 @@ async fn the_kept_verdict_is_the_one_judged_now() {
     assert_eq!(json(&next), json(&next_now));
     assert!(new_errors(&next) > new_errors(&kept));
 }
+
+/// The board's verdict of production at `now`, from the releases stored.
+async fn latest_of(q: &QueryEngine, now: DateTime<Utc>) -> Option<Report> {
+    let r = crate::releases::releases(q, "p", "UTC", Some("production"), &[], &[])
+        .await
+        .unwrap();
+    let touched = HashMap::new();
+    let scope = Scope {
+        environment: "production",
+        tz: &r.timezone,
+        map: None,
+        goals: &[],
+        touched: &touched,
+    };
+    judge_latest(q, "p", scope, &r.releases, now).await.unwrap()
+}
+
+/// A new release is another key (#748): the board judges it at once,
+/// within the same day, instead of showing the verdict kept for the
+/// release before.
+#[tokio::test]
+async fn a_new_release_is_judged_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut first = events("v1", 72, None, "a");
+    first.extend(events("v2", 30, None, "a"));
+    w.append(&first).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let now = Utc::now();
+    let kept = latest_of(&q, now).await;
+    assert_eq!(kept.as_ref().map(|k| k.release.as_str()), Some("v2"));
+
+    w.append(&events("v3", 2, None, "b")).unwrap();
+    w.flush().unwrap();
+    let next = latest_of(&q, now).await;
+    assert_eq!(next.as_ref().map(|k| k.release.as_str()), Some("v3"));
+    assert_eq!(
+        next.as_ref().and_then(|k| k.previous_release.as_deref()),
+        Some("v2")
+    );
+}

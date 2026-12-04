@@ -19,6 +19,11 @@
 //! selected, so turning it back on brings it back). The page never shows
 //! a project id: sections, announcements, maintenance and incidents carry
 //! the section's public name only.
+//!
+//! Each section shows its app's icon (served by position, never by id)
+//! and, only when the admin ticks "Link to the app" for it (off by
+//! default, D-147) and the project has an app address, a link to that
+//! address.
 
 use chrono::{DateTime, Utc};
 use openlens_meta::{Meta, MetaError};
@@ -39,6 +44,9 @@ pub const SETTING: &str = "instance_status_page";
 pub const DEFAULT_TITLE: &str = "Status";
 /// The page's address.
 pub const PATH: &str = "/status";
+/// A section's icon: `?n=` its place on the page, from 1. One path
+/// segment with a dot, which no project page's slug may hold.
+pub const ICON_PATH: &str = "/status/app.icon";
 /// Projects whose own page is on, listed at most as candidates.
 const MAX_CANDIDATES: usize = 1_000;
 
@@ -57,6 +65,10 @@ pub struct Entry {
     /// Its public name; empty: the project's name.
     #[serde(default)]
     pub name: String,
+    /// Its section name links to the app's address (D-147). Off by
+    /// default: the address becomes public only by the admin's choice.
+    #[serde(default)]
+    pub link: bool,
 }
 
 /// The instance status page's settings.
@@ -121,6 +133,29 @@ pub struct Candidate {
     pub name: String,
     /// Its own page's slug.
     pub slug: String,
+    /// Its app address (Settings → Project), when one is set: what
+    /// "Link to the app" would publish.
+    pub address: Option<String>,
+}
+
+/// The project's app address as a link may show it: the `app_url`
+/// setting, reduced to `http(s)://host[:port]`, or `None` when there is
+/// none or it is not one.
+#[must_use]
+pub fn app_address(meta: &Meta, project: &str) -> Option<String> {
+    let raw = meta.project_setting(project, "app_url").ok().flatten()?;
+    let raw = raw.trim();
+    let (scheme, rest) = raw.split_once("://")?;
+    if scheme != "https" && scheme != "http" {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?;
+    let fine = !host.is_empty()
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b));
+    fine.then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
 /// What `instance_status_page.get` and `.set` return.
@@ -151,6 +186,7 @@ pub(crate) fn candidates(meta: &Meta) -> Result<Vec<Candidate>, Error> {
             .filter(|r| r.enabled)
         {
             out.push(Candidate {
+                address: app_address(meta, &p.id),
                 project: p.id,
                 name: p.name,
                 slug: row.slug,
@@ -204,8 +240,8 @@ pub struct SetInput {
     /// The page's title; empty: [`DEFAULT_TITLE`].
     #[serde(default)]
     pub title: Option<String>,
-    /// The projects shown, in order, with their public names. Given, the
-    /// list replaces the current one.
+    /// The projects shown, in order, with their public names and whether
+    /// each links to its app. Given, the list replaces the current one.
     #[serde(default)]
     pub projects: Option<Vec<Entry>>,
 }
@@ -264,6 +300,7 @@ pub fn changed(current: &Settings, i: &SetInput, on: &[String]) -> Result<Settin
             out.push(Entry {
                 project: id.to_owned(),
                 name,
+                link: e.link,
             });
         }
         s.projects = out;
@@ -297,6 +334,12 @@ impl Command for Set {
 pub struct Section {
     /// Its public name.
     pub name: String,
+    /// Project id, for the icon route only: never serialized nor shown.
+    #[serde(skip)]
+    pub project: String,
+    /// The app's address, only when the admin chose to link it (D-147).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// `operational`, `degraded`, `down`, `maintenance` or `unknown`.
     pub state: &'static str,
     /// Since when (Unix seconds), when known.
@@ -369,6 +412,8 @@ pub struct Shown {
     pub name: String,
     /// Its own page's components.
     pub components: Vec<status_page::Component>,
+    /// The app's address, when the section links to it.
+    pub url: Option<String>,
 }
 
 fn tagged<T>(label: &str, items: Vec<T>) -> Vec<Labelled<T>> {
@@ -403,6 +448,8 @@ pub fn public(
         incidents.extend(tagged(&s.label, p.incidents));
         sections.push(Section {
             name: s.label.clone(),
+            project: s.project.clone(),
+            url: s.url.clone(),
             state: p.state,
             since: p.since,
             components: p.components,
@@ -479,7 +526,13 @@ impl Command for GetPublic {
                 continue;
             };
             let own = status_page::settings_of(&row, &status_page::monitored(meta, &p.id));
+            let url = if e.link {
+                app_address(meta, &p.id)
+            } else {
+                None
+            };
             shown.push(Shown {
+                url,
                 label: section_name(e, &p.name),
                 project: p.id,
                 name: p.name,

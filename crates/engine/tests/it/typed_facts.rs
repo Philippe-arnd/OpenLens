@@ -217,3 +217,67 @@ async fn the_board_churn_line_is_reused_until_it_is_an_hour_old() {
         .unwrap();
     assert_eq!(fresh.churned_recent, page.churned_recent);
 }
+
+/// The boards filtered by role share the churn line of their snapshot
+/// (#748): one query for every role, and each role's line is the one the
+/// Churn page gives with that role's filter.
+#[tokio::test]
+async fn boards_filtered_by_role_share_one_churn_line() {
+    let (d, q) = seed();
+    let (mut w, _) = Writer::open(d.path(), FlushPolicy::default()).unwrap();
+    let event = |user: &str, mins_ago: i64, n: usize| {
+        let e = E {
+            user,
+            role: "admin",
+            session: user,
+            event: "$pageview",
+            mins_ago,
+            feature: None,
+            release: "v1",
+            props: "{}",
+        };
+        mk(&e, n)
+    };
+    // An admin who stays: in the board's line and the admin one, not the
+    // members' one.
+    w.append(&[event("a0", 30 * 24 * 60, 8000), event("a0", 60, 8001)])
+        .unwrap();
+    w.flush().unwrap();
+    let by = |role: Option<&str>| Filters {
+        role: role.map(str::to_owned),
+        ..Filters::default()
+    };
+    let line =
+        |l: &openlens_engine::ChurnLine| (l.active_at_start, l.churned_recent, l.median_days);
+    let mut pages = Vec::new();
+    for role in [None, Some("member"), Some("admin"), Some("nobody")] {
+        let page = openlens_engine::churn(&q, "p", None, &by(role))
+            .await
+            .unwrap();
+        pages.push((
+            role,
+            (page.active_at_start, page.churned_recent, page.median_days),
+        ));
+    }
+    let all = openlens_engine::board(&q, "p", &by(None), None)
+        .await
+        .unwrap()
+        .churn
+        .unwrap();
+    // c0 comes back after the board: the filtered boards read the
+    // snapshot already computed, not the new events.
+    w.append(&[event("c0", 30, 8002)]).unwrap();
+    w.flush().unwrap();
+    for (role, page) in &pages {
+        let b = openlens_engine::board(&q, "p", &by(*role), None)
+            .await
+            .unwrap()
+            .churn
+            .unwrap();
+        assert_eq!(line(&b), *page, "{role:?}");
+    }
+    assert_eq!(line(&all), pages[0].1);
+    let (member, admin) = (pages[1].1, pages[2].1);
+    assert!(member.0 > admin.0 && admin.0 > 0, "{member:?} {admin:?}");
+    assert_eq!(pages[3].1, (0, 0, None), "nobody has this role");
+}

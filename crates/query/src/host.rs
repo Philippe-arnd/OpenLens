@@ -95,6 +95,24 @@ pub(crate) fn query_threads() -> usize {
     std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 8))
 }
 
+/// Pool per hot query slot: a board query that runs beside others gets
+/// about this much of the pool before it spills (#748).
+const POOL_PER_SLOT: u64 = 128 * MIB;
+/// Fewest hot queries at once, whatever the pool: one board block must
+/// never wait for another to finish (#748).
+const MIN_SLOTS: usize = 2;
+
+/// Hot queries that run at once over a pool of `pool` bytes with `threads`
+/// query threads (#748): one per [`POOL_PER_SLOT`] of the pool, at most
+/// the threads, at least [`MIN_SLOTS`]. A board starts some thirty
+/// queries; beyond this they only split the pool thinner, so each spills
+/// or fails (*a query ran out of memory beside others*), and add their
+/// memory outside it. No setting (D-014): it follows the pool (D-133).
+pub(crate) fn query_slots(pool: u64, threads: usize) -> usize {
+    let by_pool = usize::try_from(pool / POOL_PER_SLOT).unwrap_or(usize::MAX);
+    by_pool.min(threads).max(MIN_SLOTS)
+}
+
 fn read_limit(path: &Path) -> Option<u64> {
     std::fs::read_to_string(path)
         .ok()
@@ -161,6 +179,7 @@ impl Limits {
             query_memory_mib = mib(pool),
             memory_limit_mib = limit.map(mib),
             query_threads = query_threads(),
+            query_slots = query_slots(pool, query_threads()),
             "query limits from the host"
         );
         Self {
@@ -235,6 +254,32 @@ mod tests {
         assert_eq!(pool_for(Some(256 * MIB)), FLOOR);
         assert_eq!(pool_for(Some(128 * MIB)), FLOOR);
         assert_eq!(pool_for(Some(1)), FLOOR);
+    }
+
+    #[test]
+    fn hot_queries_at_once_follow_the_pool_and_never_fall_under_two() {
+        let gib = 1024 * MIB;
+        // Never under two, however small the pool or few the threads.
+        for pool in [
+            0,
+            1,
+            FLOOR,
+            pool_for(Some(256 * MIB)),
+            pool_for(Some(512 * MIB)),
+        ] {
+            for threads in [0, 1, 2, 8] {
+                assert!(query_slots(pool, threads) >= 2, "{pool} {threads}");
+            }
+        }
+        // A bigger pool lets more run at once, up to the threads.
+        let small = query_slots(pool_for(Some(gib)), 8);
+        let large = query_slots(pool_for(Some(2 * gib)), 8);
+        assert!(large > small, "{small} {large}");
+        assert!(query_slots(CEILING, 4) <= 4);
+        // Each slot keeps about its share of the pool: under a 1 GiB cap,
+        // fewer at once than the threads of an 8-CPU host.
+        assert!(small < 8);
+        assert!(pool_for(Some(gib)) / small as u64 >= POOL_PER_SLOT);
     }
 
     #[test]

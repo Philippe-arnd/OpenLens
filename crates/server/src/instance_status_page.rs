@@ -1,6 +1,7 @@
 //! The instance status page (#803, D-129): `/status` (HTML),
-//! `/status.json`, `/status/badge.svg` and `/status/feed.atom`, for
-//! anyone; and its settings, on Administration → Status page and
+//! `/status.json`, `/status/badge.svg`, `/status/feed.atom` and
+//! `/status/app.icon?n=<place>` (a section's app icon), for anyone; and
+//! its settings, on Administration → Status page and
 //! through the API.
 //!
 //! The same bounds as a project's page (D-079): a token from the
@@ -10,7 +11,8 @@
 //! every route answers 404 with no body.
 //!
 //! The routes cannot meet a project's page: `/status` and `/status.json`
-//! have no slug segment, and `badge.svg` and `feed.atom` hold a dot, which
+//! have no slug segment, and `badge.svg`, `feed.atom` and `app.icon` hold
+//! a dot, which
 //! no slug may (`a-z`, `0-9` and `-`); the router also prefers these fixed
 //! paths to `/status/{slug}`.
 
@@ -43,6 +45,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/status.json", get(json))
         .route("/status/badge.svg", get(badge))
         .route("/status/feed.atom", get(feed))
+        .route(cmd::ICON_PATH, get(icon))
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(10),
@@ -201,6 +204,37 @@ async fn feed(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> 
     r
 }
 
+#[derive(Deserialize, Default)]
+pub(crate) struct IconQuery {
+    #[serde(default)]
+    n: Option<String>,
+}
+
+/// `GET /status/app.icon?n=<place>`: the app icon of the page's section
+/// at that place (from 1), stored or its initial; never fetched. Only
+/// sections the page shows answer: an id, a hidden project or a place
+/// past the last section is a 404 with no body.
+async fn icon(
+    State(state): State<AppState>,
+    peer: Peer,
+    headers: HeaderMap,
+    Query(q): Query<IconQuery>,
+) -> Response {
+    let v = match gate(&state, &peer, &headers).await {
+        Ok(v) => v,
+        Err(s) => return refused(s),
+    };
+    let section =
+        q.n.as_deref()
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|k| v.sections.get(k));
+    match section {
+        Some(s) => crate::icon::stored_or_initial(&state, &s.project, &s.name),
+        None => absent(),
+    }
+}
+
 // Settings: the page's form and the API.
 
 fn detail(v: &View) -> String {
@@ -218,8 +252,8 @@ fn saved(state: &AppState, headers: &HeaderMap, v: &View) {
 }
 
 /// The settings form as `instance_status_page.set`'s input: `enabled`,
-/// `title`, and per listed project `show:<id>`, `name:<id>` and
-/// `order:<id>`. Only the projects the form offers (`offered`) are read,
+/// `title`, and per listed project `show:<id>`, `name:<id>`, `link:<id>`
+/// and `order:<id>`. Only the projects the form offers (`offered`) are read,
 /// so the form's size bounds nothing but itself.
 fn form_input(offered: &[String], f: &HashMap<String, String>) -> SetInput {
     let field = |k: String| f.get(&k).map(|v| v.trim().to_owned()).unwrap_or_default();
@@ -232,6 +266,7 @@ fn form_input(offered: &[String], f: &HashMap<String, String>) -> SetInput {
             let entry = Entry {
                 project: id.clone(),
                 name: field(format!("name:{id}")),
+                link: f.contains_key(&format!("link:{id}")),
             };
             (order, k, entry)
         })
@@ -274,6 +309,10 @@ fn rows(v: &View) -> Vec<openlens_ui::InstanceStatusRow> {
                     .map(|e| e.name.clone())
                     .unwrap_or_default(),
                 slug: candidate.map(|c| c.slug.clone()),
+                address: candidate.and_then(|c| c.address.clone()),
+                link: selected
+                    .and_then(|k| v.settings.projects.get(k))
+                    .is_some_and(|e| e.link),
                 shown: selected.is_some(),
                 order: selected.map(|k| k + 1),
                 project: id,
