@@ -143,3 +143,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | accepted |
 | [D-140](D-140.md) | 2026-11-30 | The release version comes from the tag; release files are made at publication | accepted |
 | [D-141](D-141.md) | 2026-11-28 | A chosen admin token has at least 32 characters, and failed tokens share the address's failure budget | accepted |
+| [D-142](D-142.md) | 2026-12-04 | Signing out ends every session of that person; sessions keep a fixed 30 days | accepted |

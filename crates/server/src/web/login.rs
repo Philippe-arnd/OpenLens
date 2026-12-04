@@ -228,7 +228,19 @@ pub(super) async fn login_email(
     done
 }
 
-pub(super) async fn logout() -> Response {
+/// `POST /logout`: ends every session of the signed-in person on the
+/// server (SEC-G), not only this browser's cookie, then clears it.
+pub(super) async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(id) = auth::session_id(&state, &headers) {
+        let st = state.clone();
+        let who = id.clone();
+        let done = tokio::task::spawn_blocking(move || auth::sign_out(&st, &who))
+            .await
+            .unwrap_or(false);
+        if done {
+            crate::privacy::audit_as(&state, &id, None, "auth.signed_out", "");
+        }
+    }
     let mut r = Redirect::to("/login").into_response();
     for c in auth::clear_cookies() {
         if let Ok(v) = HeaderValue::from_str(&c) {

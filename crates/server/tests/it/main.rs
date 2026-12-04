@@ -43,6 +43,7 @@ mod portfolio;
 mod privacy;
 mod releases;
 mod routes;
+mod sessions;
 mod setup;
 mod slo;
 mod status_page;

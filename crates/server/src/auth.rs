@@ -6,6 +6,9 @@
 //!   or a user id (D-016); a removed user's sessions stop working at once.
 //!   The signature covers the session generation: *Sign out everywhere*
 //!   (#342) bumps it, and every cookie issued before stops working.
+//!   Signing out ends every session of that person (SEC-G): the time is
+//!   stored (`users.signed_out_at`, the setting `owner_signed_out_at` for
+//!   the owner) and cookies issued until then are refused.
 //!   Stateless otherwise, and survives restarts.
 //! - One-time login links (`/l/<token>`) for handing the board to a PM.
 
@@ -69,9 +72,43 @@ impl Viewer {
     }
 }
 
-/// A fresh session cookie value for `user` (`OWNER` or a user id).
+/// The setting holding when the owner last signed out (SEC-G).
+const OWNER_SIGNED_OUT: &str = "owner_signed_out_at";
+
+/// When `user` (`OWNER` or a user id) last signed out, if ever.
+fn signed_out_at(state: &AppState, user: &str) -> Option<i64> {
+    if user == OWNER {
+        state
+            .meta
+            .setting(OWNER_SIGNED_OUT)
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse().ok())
+    } else {
+        state.meta.signed_out_at(user).ok().flatten()
+    }
+}
+
+/// Sign `user` out of every session issued until now (SEC-G; blocking).
+pub(crate) fn sign_out(state: &AppState, user: &str) -> bool {
+    let now = chrono::Utc::now().timestamp();
+    if user == OWNER {
+        state
+            .meta
+            .set_setting(OWNER_SIGNED_OUT, &now.to_string())
+            .is_ok()
+    } else {
+        state.meta.set_signed_out_at(user, now).unwrap_or(false)
+    }
+}
+
+/// A fresh session cookie value for `user` (`OWNER` or a user id). A
+/// session started in the second its user signed out is dated one second
+/// later, so the sign-out does not refuse it.
 pub(crate) fn new_session(state: &AppState, user: &str) -> String {
-    let exp = chrono::Utc::now().timestamp() + SESSION_SECS;
+    let now = chrono::Utc::now().timestamp();
+    let issued = signed_out_at(state, user).map_or(now, |at| now.max(at + 1));
+    let exp = issued + SESSION_SECS;
     format!(
         "{exp}.{user}.{}",
         sign(&state.session_key, &session_msg(state, exp, user))
@@ -102,7 +139,9 @@ fn session_user(state: &AppState, value: &str) -> Option<String> {
             sig,
             &sign(&state.session_key, &session_msg(state, exp_n, user)),
         );
-    ok.then(|| user.to_owned())
+    // Issued at or before the person's last sign-out (SEC-G): ended.
+    let ended = || signed_out_at(state, user).is_some_and(|at| exp_n - SESSION_SECS <= at);
+    (ok && !ended()).then(|| user.to_owned())
 }
 
 /// The session cookie's value, under either name (SEC-06): `__Host-…` when
