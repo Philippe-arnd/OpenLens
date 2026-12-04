@@ -42,7 +42,8 @@ fn seed(h: &Harness) {
     m.set_project_setting("default", "alerts", r#"{"health_path":"/secret-health"}"#)
         .unwrap();
     let now = chrono::Utc::now().timestamp();
-    for k in 0..20 {
+    // A day of checks: enough for the 24-hour figure (D-145).
+    for k in 0..1440 {
         let ok = k % 7 != 2;
         let err = (!ok).then_some("connect to 10.1.2.3:8080 refused");
         m.record_check(

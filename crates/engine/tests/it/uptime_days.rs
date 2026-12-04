@@ -81,19 +81,18 @@ fn days_before_the_first_check_are_not_green_and_down_time_colours_a_day() {
     assert_eq!(d.days[10].state, "down");
     let day_avail = d.days[10].availability.unwrap();
     assert!(day_avail < d.days[9].availability.unwrap());
-    let raw: Vec<_> = m
-        .checks("p", t0 + DAY)
-        .unwrap()
-        .into_iter()
-        .filter(|c| c.0 < t0 + 2 * DAY)
-        .collect();
-    let ok = raw.iter().filter(|c| c.1).count() as f64;
+    let stats = d.days[10].stats.as_ref().unwrap();
     assert_eq!(
         Some(day_avail),
-        Some(ok / raw.len() as f64),
-        "a day's availability is its raw checks'"
+        Some(d.days[10].up_seconds as f64 / stats.measured_seconds as f64),
+        "a day's availability is its time up over time measured (D-145)"
     );
     assert!(d.up_seconds < d.measured_seconds);
+    assert_eq!(
+        d.availability,
+        Some(d.up_seconds as f64 / d.measured_seconds as f64),
+        "and so is the range's"
+    );
 }
 
 #[test]

@@ -380,7 +380,8 @@ pub struct PublicDay {
     pub day: String,
     /// `up`, `partial`, `down` or `none` (not checked).
     pub state: &'static str,
-    /// Share of the day's checks that succeeded.
+    /// Time up over time measured, `None` until half the day is
+    /// measured (D-145).
     pub availability: Option<f64>,
 }
 
@@ -601,7 +602,10 @@ fn component(
     let availability = WINDOWS
         .iter()
         .map(|&w| {
-            let from_report = figure(w).and_then(|f| f.availability);
+            // The report's figure when there is one, "—" included while
+            // too little is measured (D-145); the checks only when the
+            // report could not be read.
+            let from_report = figure(w).map(|f| f.availability);
             let fallback = || match w {
                 "24h" => share(
                     counted.iter().filter(|c| c.1).count() as i64,
@@ -613,7 +617,7 @@ fn component(
             };
             Figure {
                 window: w,
-                availability: from_report.or_else(fallback),
+                availability: from_report.unwrap_or_else(fallback),
             }
         })
         .collect();

@@ -2,8 +2,10 @@
 
 require_relative "lib/openlens"
 
+# Published as openlens-obs (D-146), like the npm and PyPI packages; the
+# require path stays `require "openlens"`.
 Gem::Specification.new do |s|
-  s.name = "openlens"
+  s.name = "openlens-obs"
   s.version = OpenLens::VERSION
   s.summary = "OpenLens server SDK: send events and check feature flags from Ruby"
   s.authors = ["OpenLens contributors"]

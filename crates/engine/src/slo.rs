@@ -20,6 +20,15 @@
 //! `1 − target` (1 spends the budget in exactly 30 days). Two alert rules
 //! read it: *budget spent* and *budget burning fast* (at the last day's
 //! rate, what is left is gone within [`FAST_BURN_SECS`]).
+//!
+//! **One definition (D-145).** The Uptime page's tiles, its day bars and
+//! its Availability block all read this time-based figure. A window's
+//! availability is `None` (shown "—") until at least [`MIN_MEASURED`] of
+//! it (planned maintenance left out) is measured, and it takes three
+//! decimals only once the window is fully measured
+//! ([`FULLY_MEASURED`]). With the project's job switch on (D-086), the
+//! time a job's *missed* or *failed* incident overlaps measured time of
+//! production counts as down too.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -47,6 +56,28 @@ pub const MAX_TARGETS: usize = 20;
 /// The project setting that keeps the targets.
 const SETTING: &str = "uptime_targets";
 const DAY: i64 = 86_400;
+/// An availability is given once at least this share of its window
+/// (planned maintenance left out) is measured (D-145).
+pub const MIN_MEASURED: f64 = 0.5;
+/// A window is fully measured from this share of it on (a few probe
+/// seconds lost to the window's edges or a late probe do not count):
+/// its availability then takes three decimals (D-145).
+pub const FULLY_MEASURED: f64 = 0.999;
+
+/// Time up over time measured, once `measured` reaches
+/// [`MIN_MEASURED`] of the `span` seconds that could be measured;
+/// `None` before (D-145).
+#[must_use]
+pub fn availability(measured: i64, down: i64, span: i64) -> Option<f64> {
+    (measured > 0 && span > 0 && measured as f64 >= MIN_MEASURED * span as f64)
+        .then(|| (measured - down.clamp(0, measured)) as f64 / measured as f64)
+}
+
+/// `measured` covers [`FULLY_MEASURED`] of `span` (D-145).
+#[must_use]
+pub fn fully_measured(measured: i64, span: i64) -> bool {
+    measured > 0 && span > 0 && measured as f64 >= FULLY_MEASURED * span as f64
+}
 
 /// Availability over one window.
 #[derive(Debug, Clone, Serialize)]
@@ -54,18 +85,25 @@ pub struct WindowFigure {
     /// `24h`, `7d`, `30d`, `90d`, `month` (this calendar month so far, in
     /// the caller's zone, else UTC), `last_month` or `365d`.
     pub label: &'static str,
-    /// Time up over time measured (0 to 1); `None` when nothing was
-    /// measured.
+    /// Time up over time measured (0 to 1); `None` until
+    /// [`MIN_MEASURED`] of the window is measured (D-145).
     pub availability: Option<f64>,
     /// Seconds measured, planned maintenance left out.
     pub measured_seconds: i64,
+    /// Seconds of the window that could be measured: its length,
+    /// planned maintenance left out.
+    pub window_seconds: i64,
+    /// At least [`FULLY_MEASURED`] of the window is measured: the
+    /// availability is shown with three decimals, else two (D-145).
+    pub fully_measured: bool,
     /// Seconds of the window with no check and no maintenance: neither up
     /// nor down.
     pub unmeasured_seconds: i64,
     /// Seconds of planned maintenance left out.
     pub maintenance_seconds: i64,
-    /// *Down* incidents overlapping the window, those that started during
-    /// planned maintenance left out.
+    /// *Down* incidents overlapping the window (with the job switch on,
+    /// the jobs' *missed* and *failed* ones too, D-145), those that
+    /// started during planned maintenance left out.
     pub incidents: u32,
     /// 95th percentile response time, ms.
     pub p95_ms: Option<i64>,
@@ -261,10 +299,17 @@ struct Data {
     checks: Vec<(i64, Option<i64>)>,
     /// Daily rows before `raw_from`.
     rows: HashMap<NaiveDate, UptimeDay>,
-    /// *Down* incidents (start, end so far).
+    /// *Down* incidents (start, end so far), and with the job switch on
+    /// the jobs' *missed* and *failed* ones (D-145).
     incidents: Vec<Span>,
     /// The same, merged.
     down: Vec<Span>,
+    /// The probe's *down* incidents alone, merged: what the daily rows
+    /// hold.
+    probe_down: Vec<Span>,
+    /// The jobs' down time outside [`Self::probe_down`], merged: what the
+    /// daily rows do not hold.
+    job_down: Vec<Span>,
     /// Planned maintenance of the environment, merged.
     maintenance: Vec<Span>,
 }
@@ -311,6 +356,21 @@ impl Data {
             .into_iter()
             .map(|(a, b)| (a, b.unwrap_or(now).min(now)))
             .collect();
+        // Job check-ins count only for production, and only when the
+        // project says so (D-086, D-145).
+        let jobs: Vec<Span> =
+            if env == PRODUCTION && crate::commands::jobs::in_availability(meta, project) {
+                meta.job_down_spans(project, from, now)
+                    .map_err(storage)?
+                    .into_iter()
+                    .map(|(a, b)| (a, b.unwrap_or(now).min(now)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let probe_down = merge(incidents.clone());
+        let job_down = subtract(&merge(jobs.clone()), &probe_down);
+        let incidents: Vec<Span> = incidents.into_iter().chain(jobs).collect();
         let maintenance = merge(
             meta.maintenance_windows(project, from, now)
                 .map_err(storage)?
@@ -325,6 +385,8 @@ impl Data {
             rows,
             down: merge(incidents.clone()),
             incidents,
+            probe_down,
+            job_down,
             maintenance,
         })
     }
@@ -367,8 +429,11 @@ impl Data {
                 let share = (b - a) as f64 / DAY as f64;
                 let maint = clip(&self.maintenance, a, b);
                 let m = ((row.measured_seconds as f64 * share) as i64 - total(&maint)).max(0);
-                let d_in_maint = total(&intersect(&clip(&self.down, a, b), &maint));
-                let d = ((row.down_seconds as f64 * share) as i64 - d_in_maint).clamp(0, m);
+                let d_in_maint = total(&intersect(&clip(&self.probe_down, a, b), &maint));
+                // The jobs' down time is not in the row: added, outside
+                // planned maintenance.
+                let jobs = total(&subtract(&clip(&self.job_down, a, b), &maint));
+                let d = ((row.down_seconds as f64 * share) as i64 - d_in_maint + jobs).clamp(0, m);
                 measured += m;
                 down += d;
                 if let Some(p) = row.p95_ms {
@@ -388,11 +453,14 @@ impl Data {
             .filter(|(a, b)| *a < to && *b > from)
             .filter(|(a, _)| !self.maintenance.iter().any(|(c, d)| c <= a && a < d))
             .count();
+        let span = (to - from - maintenance).max(0);
         let fig = WindowFigure {
             label,
-            availability: (measured > 0).then(|| (measured - down) as f64 / measured as f64),
+            availability: availability(measured, down, span),
             measured_seconds: measured,
-            unmeasured_seconds: (to - from - measured - maintenance).max(0),
+            window_seconds: span,
+            fully_measured: fully_measured(measured, span),
+            unmeasured_seconds: (span - measured).max(0),
             maintenance_seconds: maintenance,
             incidents: u32::try_from(incidents).unwrap_or(u32::MAX),
             p95_ms: weighted_p95(&mut ms),
@@ -492,6 +560,26 @@ pub fn report(
         windows,
         slo: target(meta, project, environment).map(|target| data.slo(target, t)),
     })
+}
+
+/// The figures of the last 24 hours and the last 7 days of `env` at
+/// `now`: the Uptime page's tiles (D-145), without the longer windows.
+///
+/// # Errors
+/// An odd environment name, or the store.
+pub fn day_and_week(
+    meta: &Meta,
+    project: &str,
+    env: &str,
+    now: DateTime<Utc>,
+) -> Result<(WindowFigure, WindowFigure), Error> {
+    crate::commands::uptime::valid_env(env)?;
+    let t = now.timestamp();
+    let data = Data::load(meta, project, env, t - 7 * DAY, t)?;
+    Ok((
+        data.figure("24h", t - DAY, t).0,
+        data.figure("7d", t - 7 * DAY, t).0,
+    ))
 }
 
 /// The SLO of `env` for `target` at `now` (what the alerts read).
@@ -607,5 +695,17 @@ mod tests {
         assert!(s(10.0, 1000).burning_fast());
         assert!(!s(10.0, 2000).burning_fast());
         assert!(!s(0.0, 0).burning_fast(), "spent, not burning");
+    }
+
+    #[test]
+    fn availability_is_given_from_half_the_window_measured() {
+        let half = DAY / 2;
+        assert_eq!(availability(half - 1, 0, DAY), None, "just under half");
+        assert_eq!(availability(half, 0, DAY), Some(1.0), "half");
+        assert!(availability(half, 600, DAY) < availability(half, 0, DAY));
+        assert_eq!(availability(0, 0, 0), None, "nothing to measure");
+        assert!(!fully_measured(half, DAY));
+        assert!(fully_measured(DAY - 60, DAY), "a probe's edge is not a gap");
+        assert!(!fully_measured(DAY - 3600, DAY), "an hour is");
     }
 }

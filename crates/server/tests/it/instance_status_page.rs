@@ -217,6 +217,92 @@ async fn two_selected_projects_are_sections_merged_labelled_and_the_worst_state(
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
 }
 
+/// D-147: each section's icon is served by its place on the page, never
+/// for a project that is not shown; a section name links to the app only
+/// when "Link to the app" is on and the project has an app address.
+#[tokio::test]
+async fn icons_only_for_shown_sections_and_links_only_when_chosen() {
+    let h = harness();
+    let (billing, hidden) = three(&h).await;
+    let m = &h.state.meta;
+    m.set_project_setting("default", "app_url", "https://shop.example.com")
+        .unwrap();
+    m.set_project_setting(&hidden, "app_url", "https://secret.example.com")
+        .unwrap();
+    let (s, v) = send(
+        &h,
+        "PUT",
+        "/api/status-page",
+        serde_json::json!({"enabled": true, "projects": [
+            {"project": "default", "name": "Shop"},
+            {"project": billing, "name": "Billing", "link": true}
+        ]}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    // Off by default; billing asks for a link but has no address.
+    let html = body_text(anonymous(&h, "/status", None).await).await;
+    assert!(html.contains("/status/app.icon?n=1") && html.contains("/status/app.icon?n=2"));
+    assert!(html.contains("/assets/favicon.svg"), "the page's own icon");
+    assert!(!html.contains("shop.example.com"), "not linked: {html}");
+    let json = body_text(anonymous(&h, "/status.json", None).await).await;
+    assert!(!json.contains("\"url\""), "{json}");
+
+    for ok in ["/status/app.icon?n=1", "/status/app.icon?n=2"] {
+        let r = anonymous(&h, ok, None).await;
+        assert_eq!(r.status(), StatusCode::OK, "{ok}");
+        assert!(r.headers().get("content-type").is_some(), "{ok}");
+    }
+    let by_hidden = format!("/status/app.icon?n={hidden}");
+    let by_billing = format!("/status/app.icon?n={billing}");
+    for refused in [
+        "/status/app.icon?n=3",
+        "/status/app.icon?n=0",
+        "/status/app.icon?n=-1",
+        "/status/app.icon",
+        by_hidden.as_str(),
+        by_billing.as_str(),
+    ] {
+        let r = anonymous(&h, refused, None).await;
+        assert_eq!(r.status(), StatusCode::NOT_FOUND, "{refused}");
+        assert!(body_text(r).await.is_empty(), "{refused}: no body");
+    }
+    // A project's own page and icon are untouched by the fixed path.
+    let r = anonymous(&h, "/status/acme/icon", None).await;
+    assert_eq!(r.status(), StatusCode::OK);
+
+    // Linked with an address: the page and the JSON carry it, at once.
+    send(
+        &h,
+        "PUT",
+        "/api/status-page",
+        serde_json::json!({"projects": [
+            {"project": "default", "name": "Shop", "link": true},
+            {"project": billing, "name": "Billing", "link": true}
+        ]}),
+    )
+    .await;
+    let html = body_text(anonymous(&h, "/status", None).await).await;
+    assert!(html.contains("href=\"https://shop.example.com\""), "{html}");
+    assert!(!html.contains("secret.example.com"));
+    let json = body_text(anonymous(&h, "/status.json", None).await).await;
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["sections"][0]["url"], "https://shop.example.com");
+    assert!(v["sections"][1].get("url").is_none(), "no address: {json}");
+
+    // The instance page off: its icons go too.
+    send(
+        &h,
+        "PUT",
+        "/api/status-page",
+        serde_json::json!({"enabled": false}),
+    )
+    .await;
+    let r = anonymous(&h, "/status/app.icon?n=1", None).await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn a_flood_from_one_address_is_limited() {
     let h = harness();
