@@ -336,6 +336,7 @@
   .new-project { align-items: center; margin-bottom: 16px; }
   .shared-projects li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 0; }
   .project-list h2 img.picon { margin-right: 2px; }
+  .project-list .project-state { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
 
   /* Surveys */
   form.inline input[type=number] { width: 64px; padding: 4px 6px; }
