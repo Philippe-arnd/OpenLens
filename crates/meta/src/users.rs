@@ -80,6 +80,30 @@ impl Meta {
         })
     }
 
+    /// Record that the user signed out at `at` (unix seconds, SEC-G): every
+    /// session issued until then stops working.
+    pub fn set_signed_out_at(&self, id: &str, at: i64) -> Result<bool> {
+        self.with(|c| {
+            Ok(c.execute(
+                "UPDATE users SET signed_out_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )? == 1)
+        })
+    }
+
+    /// When the user last signed out (SEC-G), if ever.
+    pub fn signed_out_at(&self, id: &str) -> Result<Option<i64>> {
+        self.with(|c| {
+            Ok(
+                c.query_row("SELECT signed_out_at FROM users WHERE id = ?1", [id], |r| {
+                    r.get::<_, Option<i64>>(0)
+                })
+                .optional()?
+                .flatten(),
+            )
+        })
+    }
+
     /// When the user's password last changed or was reset (sessions issued
     /// before that are refused), with or without a password now.
     pub fn password_changed_at(&self, id: &str) -> Result<Option<i64>> {

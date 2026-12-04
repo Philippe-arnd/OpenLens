@@ -107,11 +107,10 @@ pub(super) async fn login_totp(
         return start_over();
     };
     let ip = crate::capture::client_ip(&peer, &headers);
-    let Some(attempt) = crate::password::Attempt::begin(&u.email, ip.as_deref()) else {
+    let Some(attempt) = crate::password::Attempt::begin(&u.email, ip.as_deref()).await else {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         return code_form(&state, &u.id, StatusCode::UNAUTHORIZED);
     };
-    tokio::time::sleep(attempt.wait).await;
     let st = state.clone();
     let (uid, code) = (u.id.clone(), f.code.clone());
     let ok = tokio::task::spawn_blocking(move || totp::verify(&st, &uid, &code, now))
@@ -149,10 +148,9 @@ async fn check_current(
     what: &str,
 ) -> Result<crate::password::Attempt, &'static str> {
     let ip = crate::capture::client_ip(peer, headers);
-    let Some(attempt) = crate::password::Attempt::begin(&u.email, ip.as_deref()) else {
+    let Some(attempt) = crate::password::Attempt::begin(&u.email, ip.as_deref()).await else {
         return Err("Too many attempts; wait a moment and try again.");
     };
-    tokio::time::sleep(attempt.wait).await;
     let meta = state.meta.clone();
     let (id, pw) = (u.id.clone(), current.to_owned());
     let ok = current.len() <= 200

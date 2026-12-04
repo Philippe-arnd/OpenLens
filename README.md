@@ -148,8 +148,8 @@ openlens.identify(user.id, { role: user.role, account: user.orgId, plan: user.pl
 
 ```sh
 cargo xtask demo ./data          # 300 synthetic users with planted patterns
-OPENLENS_DATA_DIR=./data OPENLENS_ADMIN_TOKEN=demo cargo run -p openlens
-# → http://localhost:8686, token "demo"
+OPENLENS_DATA_DIR=./data OPENLENS_ADMIN_TOKEN=demo-admin-token-for-local-use-only cargo run -p openlens
+# → http://localhost:8686, token "demo-admin-token-for-local-use-only"
 ```
 
 Or with Docker, which doesn't need a Rust toolchain:

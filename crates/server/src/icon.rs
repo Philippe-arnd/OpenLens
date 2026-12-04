@@ -231,8 +231,9 @@ pub(crate) fn origin(u: &str) -> Option<String> {
     Some(format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
-/// Only public addresses: no loopback, private, link-local, shared or
-/// unique-local ranges (the server's own network stays out of reach).
+/// Only public addresses: no loopback, private, link-local, shared,
+/// benchmarking, protocol-assignment, documentation, Teredo or unique-local
+/// ranges (the server's own network stays out of reach).
 pub(crate) fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v) => {
@@ -245,6 +246,10 @@ pub(crate) fn public(ip: IpAddr) -> bool {
                 || v.is_documentation()
                 || o[0] == 0
                 || (o[0] == 100 && (64..128).contains(&o[1]))
+                // SEC-I: 198.18.0.0/15 (benchmarking) and 192.0.0.0/24
+                // (IETF protocol assignments).
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
                 || o[0] >= 224)
         }
         IpAddr::V6(v) => {
@@ -270,7 +275,9 @@ pub(crate) fn public(ip: IpAddr) -> bool {
                 || v.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00
                 || (s[0] & 0xffc0) == 0xfe80
-                || (s[0] & 0xffc0) == 0xfec0)
+                || (s[0] & 0xffc0) == 0xfec0
+                // SEC-I: Teredo 2001::/32 and documentation 2001:db8::/32.
+                || (s[0] == 0x2001 && (s[1] == 0 || s[1] == 0x0db8)))
         }
     }
 }
@@ -305,13 +312,26 @@ fn agent() -> ureq::Agent {
 /// on every redirect): for the icon fetcher, the uptime probe and alert
 /// webhooks, whose addresses come from settings or events.
 pub(crate) fn public_agent(ua: &str, secs: u64, status_as_error: bool) -> ureq::Agent {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(secs)))
+    let config = public_config(ureq::Agent::config_builder(), ua, secs, status_as_error);
+    ureq::Agent::with_parts(config, DefaultConnector::new(), PublicOnly::default())
+}
+
+/// The settings of [`public_agent`]. No proxy, even when `HTTP_PROXY`,
+/// `HTTPS_PROXY` or `ALL_PROXY` is set (ureq reads them by default): through
+/// a proxy, `PublicOnly` would vet the proxy's address, not the target's
+/// (SEC-I).
+fn public_config(
+    base: ureq::config::ConfigBuilder<ureq::typestate::AgentScope>,
+    ua: &str,
+    secs: u64,
+    status_as_error: bool,
+) -> ureq::config::Config {
+    base.timeout_global(Some(Duration::from_secs(secs)))
         .max_redirects(3)
         .user_agent(ua)
         .http_status_as_error(status_as_error)
-        .build();
-    ureq::Agent::with_parts(config, DefaultConnector::new(), PublicOnly::default())
+        .proxy(None)
+        .build()
 }
 
 fn get(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
@@ -480,10 +500,26 @@ mod tests {
             "fd00::1",
             "fe80::1",
             "::ffff:127.0.0.1",
+            // SEC-I: benchmarking, IETF protocol assignments, Teredo and
+            // IPv6 documentation.
+            "198.18.0.1",
+            "198.19.255.254",
+            "192.0.0.8",
+            "2001::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001:db8::1",
         ] {
             assert!(!public(bad.parse().unwrap()), "{bad}");
         }
-        for ok in ["1.1.1.1", "2606:4700::1111"] {
+        // Their neighbours stay public.
+        for ok in [
+            "1.1.1.1",
+            "2606:4700::1111",
+            "198.17.255.1",
+            "198.20.0.1",
+            "192.0.1.1",
+            "2001:4860:4860::8888",
+        ] {
             assert!(public(ok.parse().unwrap()), "{ok}");
         }
         assert_eq!(
@@ -492,6 +528,16 @@ mod tests {
         );
         assert_eq!(origin("file:///etc/passwd"), None);
         assert_eq!(origin("https://user@evil.example/"), None);
+    }
+
+    #[test]
+    fn the_public_agent_ignores_proxies() {
+        // SEC-I: a proxy from the environment would make `PublicOnly` vet
+        // the proxy's address instead of the target's.
+        let proxy = ureq::Proxy::new("http://proxy.example:3128").unwrap();
+        let base = ureq::config::Config::builder().proxy(Some(proxy));
+        assert!(public_config(base, "test", 5, true).proxy().is_none());
+        assert!(public_agent("test", 5, true).config().proxy().is_none());
     }
 
     #[test]

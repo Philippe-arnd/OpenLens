@@ -412,6 +412,12 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
             "password_at",
             "ALTER TABLE users ADD COLUMN password_at INTEGER",
         ),
+        // SEC-G: when the user last signed out (unix seconds): the
+        // sessions issued until then stop working.
+        (
+            "signed_out_at",
+            "ALTER TABLE users ADD COLUMN signed_out_at INTEGER",
+        ),
         // #438: the user's theme (`light`, `dark`; NULL follows the
         // system) and whether the sidebar starts folded, across browsers.
         ("theme", "ALTER TABLE users ADD COLUMN theme TEXT"),

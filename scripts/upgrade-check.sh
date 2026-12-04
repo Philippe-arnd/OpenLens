@@ -12,7 +12,7 @@
 set -euo pipefail
 OLD=$1 NEW=$2
 VOL=openlens-upgrade-$$ NAME=openlens-upgrade-$$ PORT=18686
-TOKEN=adm_upgrade KEY=pk_upgrade
+TOKEN=adm_upgrade_check_token_long_enough_d141 KEY=pk_upgrade
 B="http://localhost:$PORT"
 fail() { echo "UPGRADE FAIL: $*" >&2; docker logs "$NAME" 2>&1 | tail -30 >&2 || true; exit 1; }
 cleanup() { docker rm -f "$NAME" > /dev/null 2>&1 || true; docker volume rm "$VOL" > /dev/null 2>&1 || true; }
