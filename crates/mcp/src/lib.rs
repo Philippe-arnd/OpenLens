@@ -176,7 +176,7 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
                 .unwrap_or_else(|| json!({}));
             let (text, is_error) = match tools.call(tool, &args) {
                 Ok(v) => (envelope(&bounded_text(v)), false),
-                Err(e) => (e, true),
+                Err(e) => (envelope(&bounded_error(&e)), true),
             };
             response(
                 &id,
@@ -215,6 +215,20 @@ pub fn unwrap_envelope(text: &str) -> Option<&str> {
     text.strip_prefix(DATA_OPEN)?
         .strip_suffix(DATA_CLOSE)
         .map(str::trim)
+}
+
+/// The longest tool error kept, in bytes: escaped as JSON it stays well
+/// under [`MAX_RESULT_BYTES`].
+const MAX_ERROR_BYTES: usize = MAX_RESULT_BYTES / 8;
+
+/// A tool error as `{"error": "…"}`, cut to [`MAX_ERROR_BYTES`]. An error
+/// may echo a value a visitor sent, so it goes in the envelope too (SEC-E).
+fn bounded_error(e: &str) -> String {
+    let mut end = e.len().min(MAX_ERROR_BYTES);
+    while !e.is_char_boundary(end) {
+        end -= 1;
+    }
+    bounded_text(json!({ "error": e.get(..end).unwrap_or_default() }))
 }
 
 /// A tool's description as listed: a tool that adds, changes or removes
@@ -398,8 +412,8 @@ mod tests {
             }]
         }
         fn call(&self, _: &str, args: &Value) -> Result<Value, String> {
-            if args.get("fail").is_some() {
-                Err("nope".into())
+            if let Some(fail) = args.get("fail") {
+                Err(fail.as_str().unwrap_or("nope").to_owned())
             } else {
                 Ok(args.clone())
             }
@@ -519,6 +533,29 @@ mod tests {
         assert!(!unwrap_envelope(text).unwrap().contains('<'), "{text}");
         let inner: Value = serde_json::from_str(unwrap_envelope(text).unwrap()).unwrap();
         assert_eq!(inner, args);
+        // A tool error that echoes the value is enveloped the same way.
+        let failed = handle(&Echo, "t", "0", &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{"fail": evil}}})).unwrap();
+        assert_eq!(failed["result"]["isError"], true);
+        let text = failed["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with(DATA_OPEN) && text.ends_with(DATA_CLOSE),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches(DATA_CLOSE).count(),
+            1,
+            "only the real end: {text}"
+        );
+        let inner: Value = serde_json::from_str(unwrap_envelope(text).unwrap()).unwrap();
+        assert_eq!(inner["error"], evil);
+        // And bounded: a huge error is cut.
+        let huge = "é".repeat(MAX_RESULT_BYTES);
+        let failed = handle(&Echo, "t", "0", &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{"fail": huge}}})).unwrap();
+        let text = failed["result"]["content"][0]["text"].as_str().unwrap();
+        let inner = unwrap_envelope(text).unwrap();
+        assert!(inner.len() <= MAX_RESULT_BYTES, "{}", inner.len());
+        let inner: Value = serde_json::from_str(inner).unwrap();
+        assert!(huge.starts_with(inner["error"].as_str().unwrap()));
         let init = handle(
             &Echo,
             "t",
