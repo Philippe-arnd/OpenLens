@@ -15,6 +15,7 @@ mod announcements;
 mod board_cohorts;
 mod board_people;
 mod board_window;
+mod churn_rollup;
 mod commands;
 mod dependencies;
 mod instance_status_page;

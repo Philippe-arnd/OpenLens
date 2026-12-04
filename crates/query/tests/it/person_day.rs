@@ -141,6 +141,22 @@ async fn assert_matches_events(q: &QueryEngine) {
              FROM person_day ORDER BY 1, 2, 3, 4, 5"
                 .to_owned(),
         ),
+        // Interactions only (#937): a row of `$error` events alone has
+        // none, and no first or last interaction.
+        (
+            format!(
+                "SELECT date, distinct_id AS person, release, role, {FEATURE} AS feature, \
+                 sum(CASE WHEN {i} THEN 1 ELSE 0 END) AS interactions, \
+                 min(CASE WHEN {i} THEN timestamp END) AS first_interaction_ts, \
+                 max(CASE WHEN {i} THEN timestamp END) AS last_interaction_ts \
+                 FROM events GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5",
+                i = openlens_query::INTERACTION
+            ),
+            "SELECT date, person, release, role, feature, interactions, \
+             first_interaction_ts, last_interaction_ts \
+             FROM person_day ORDER BY 1, 2, 3, 4, 5"
+                .to_owned(),
+        ),
     ];
     for (raw, rolled) in pairs {
         let expected = rows(q, &raw).await;

@@ -119,6 +119,32 @@ pub(crate) async fn rolled_days_back(
     Ok(days)
 }
 
+/// The `days` whose `person_day` rows all carry the interaction columns
+/// (#937, D-148). A day rolled up before they existed is read from its
+/// events until the background pass rolls it up again.
+pub(crate) async fn with_interactions(
+    q: &QueryEngine,
+    project: &str,
+    days: &[NaiveDate],
+) -> Result<Vec<NaiveDate>> {
+    let (Some(first), Some(last)) = (days.iter().min(), days.iter().max()) else {
+        return Ok(Vec::new());
+    };
+    let sql = format!(
+        "SELECT date, count(*) AS n, count(interactions) AS counted FROM person_day \
+         WHERE date >= '{first}' AND date <= '{last}' GROUP BY date"
+    );
+    let full: std::collections::HashSet<NaiveDate> = q
+        .sql(project, &sql)
+        .await?
+        .rows
+        .iter()
+        .filter(|r| int(r, "counted") == int(r, "n"))
+        .filter_map(|r| NaiveDate::parse_from_str(&text(r, "date")?, "%Y-%m-%d").ok())
+        .collect();
+    Ok(days.iter().copied().filter(|d| full.contains(d)).collect())
+}
+
 /// How a window of `days` days at `now`, with the filters `f`, splits
 /// between the `rolled` days and the events: the condition that keeps the
 /// events to the days not read from the rollup (empty when every day is

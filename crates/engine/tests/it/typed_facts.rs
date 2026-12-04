@@ -20,7 +20,7 @@ const COLUMNS: [&str; 10] = [
 
 /// Ten users who left 20 days ago after rage clicks, slow pages and
 /// errors, and ten still here; each landed from a campaign or not.
-fn seed() -> (tempfile::TempDir, QueryEngine) {
+pub(crate) fn seed() -> (tempfile::TempDir, QueryEngine) {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     let mut evs = Vec::new();

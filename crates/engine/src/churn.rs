@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 use crate::{Filters, INTERACTION, Result, any_person, identified, int, source, text};
 
 mod line;
-pub(crate) use line::line;
+pub(crate) use line::{Reads, line};
 
 /// A user at risk: active within the window, quiet for over half of it,
 /// and less active than in the window before.

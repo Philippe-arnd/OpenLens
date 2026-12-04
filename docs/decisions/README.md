@@ -52,7 +52,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-035](D-035.md) | 2026-11-26 | Replay sampling: about 300 recordings a day, no setting | amended by [D-088](D-088.md) |
 | [D-036](D-036.md) | 2026-11-26 | Identity is kept at ingestion, with dense integer person ids | accepted |
 | [D-037](D-037.md) | 2026-11-26 | Web Vitals facts are stored as typed columns; old files are read through the text | accepted |
-| [D-038](D-038.md) | 2026-11-26 | A daily per-person rollup, keyed by the person's id as text, features resolved when the day closes | accepted |
+| [D-038](D-038.md) | 2026-11-26 | A daily per-person rollup, keyed by the person's id as text, features resolved when the day closes | amended by [D-148](D-148.md) |
 | [D-039](D-039.md) | 2026-11-26 | Error, acquisition and friction facts are typed columns too, with a version on every row | accepted |
 | [D-040](D-040.md) | 2026-11-27 | The board's people blocks combine `person_day` for closed days with the events for the rest | accepted |
 | [D-041](D-041.md) | 2026-11-26 | A daily per-session rollup, re-assembled across midnight on reading | accepted |
@@ -149,3 +149,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | accepted |
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
 | [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | accepted |
+| [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
