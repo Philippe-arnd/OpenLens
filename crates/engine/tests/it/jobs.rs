@@ -1,7 +1,8 @@
 //! Job check-ins (#609, D-086): the schedule learned from hourly, daily
 //! and irregular jobs; a missed run alerts once and closes on the next
 //! check-in; failed and slower runs; `expectEvery` instead of learning; a
-//! removed job's incident closes quietly; the availability switch.
+//! removed job's incident closes quietly; the availability switch
+//! (a failed run's time counts as down, D-145).
 
 use openlens_engine::commands::alerts::{self, ProjectInput};
 use openlens_engine::commands::jobs::{
@@ -187,7 +188,7 @@ async fn a_removed_job_closes_its_incident_without_a_message() {
     );
 }
 
-/// The Uptime page's availability over the last 24 hours.
+/// The Uptime page's availability over the last 24 hours (the tile).
 async fn day_share(h: &TestHost, project: &str) -> Option<f64> {
     let input = ProjectInput {
         project: project.to_owned(),
@@ -200,17 +201,30 @@ async fn day_share(h: &TestHost, project: &str) -> Option<f64> {
 }
 
 #[tokio::test]
-async fn jobs_count_in_availability_only_when_switched_on() {
+async fn jobs_count_as_down_time_only_when_switched_on() {
     let (h, p) = TestHost::new();
+    let m = h.meta();
     let now = chrono::Utc::now().timestamp();
-    for k in 0..4 {
-        let i = CheckInInput {
-            status: Some(if k == 0 { "error" } else { "ok" }.into()),
-            ..input("hourly")
-        };
-        record(h.meta(), &p.id, &i, now - 3600 * (k + 1)).unwrap();
+    // The probe saw the app up all day.
+    let mut t = now - 86_400;
+    while t <= now {
+        m.record_check(&p.id, t, true, Some(200), Some(40), None)
+            .unwrap();
+        t += 60;
     }
-    assert!(day_share(&h, &p.id).await.is_none(), "off by default");
+    // A run failed two hours ago; the next one, an hour later, was good.
+    let failed = CheckInInput {
+        status: Some("error".into()),
+        ..input("backup")
+    };
+    let start = now - 2 * 3600;
+    record(m, &p.id, &failed, start).unwrap();
+    alert_pass_at(&h, &p, start + 10).await;
+    record(m, &p.id, &input("backup"), start + 3600).unwrap();
+    alert_pass_at(&h, &p, start + 3610).await;
+    assert!(!open(&h, &p.id, "job:backup:failed"));
+    let off = day_share(&h, &p.id).await.unwrap();
+    assert!(off >= 1.0, "off by default: {off}");
     let on = AvailabilityInput {
         project: p.id.clone(),
         on: true,
@@ -219,5 +233,6 @@ async fn jobs_count_in_availability_only_when_switched_on() {
         .await
         .unwrap();
     let a = day_share(&h, &p.id).await.unwrap();
-    assert!(a < 1.0 && a > 0.5, "one failed run of four: {a}");
+    assert!(a < off, "the failed hour counts as down: {a}");
+    assert!(a > 0.9, "one hour of a day: {a}");
 }

@@ -33,13 +33,14 @@ async fn the_page_the_status_and_the_report_agree_and_a_target_needs_write() {
     let h = harness();
     let m = &h.state.meta;
     let now = chrono::Utc::now().timestamp() / 60 * 60;
-    // Ninety minutes of checks ending an hour and a half ago, ten down.
-    let (from, to) = (now - 3 * 3600, now - 90 * 60);
+    // A whole day of checks, ten minutes down: enough for a figure, and
+    // fully measured for three decimals (D-145).
+    let (from, to) = (now - 86_400, now);
     let (s, e) = (from + 1800, from + 2400);
     let id = m.start_incident("default", "down", s, "HTTP 503").unwrap();
     m.end_incident(id, e).unwrap();
     let mut t = from;
-    while t < to {
+    while t <= to {
         let ok = !(s..e).contains(&t);
         let p = openlens_meta::Probe {
             ok,

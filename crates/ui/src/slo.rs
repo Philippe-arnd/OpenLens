@@ -1,7 +1,8 @@
 //! The availability card of the Uptime page (#560, D-078), in the v2
 //! style: one KPI tile per window and environment (what the figure
 //! leaves out in its foot), the error budget card with its meter when a
-//! target is set, and for admins the target form card.
+//! target is set, and for admins the target form card. The Uptime
+//! page's top tiles show the same figures with the helpers here (D-145).
 
 use openlens_engine::maintenance::length;
 use openlens_engine::slo::{Report, Slo, WindowFigure};
@@ -30,8 +31,42 @@ fn window_name(label: &str) -> &'static str {
     }
 }
 
-fn percent(a: Option<f64>) -> String {
-    a.map_or_else(|| "—".into(), |a| format!("{:.3}%", a * 100.0))
+/// A window's length in words, for "measuring, X of …".
+fn span_words(label: &str) -> &'static str {
+    match label {
+        "24h" => "24 h",
+        "7d" => "7 days",
+        "30d" => "30 days",
+        "90d" => "90 days",
+        "month" => "this month so far",
+        "last_month" => "last month",
+        "365d" => "365 days",
+        _ => "the window",
+    }
+}
+
+/// The availability in percent without its sign: three decimals once
+/// the window is fully measured, else two (D-145); `None` while too
+/// little is measured.
+pub(crate) fn figure_number(w: &WindowFigure) -> Option<String> {
+    let digits: usize = if w.fully_measured { 3 } else { 2 };
+    w.availability.map(|a| format!("{:.digits$}", a * 100.0))
+}
+
+/// "measuring, X of 24 h" while the window has some measured time but
+/// too little for a figure (D-145).
+pub(crate) fn measuring(w: &WindowFigure) -> Option<String> {
+    (w.availability.is_none() && w.measured_seconds > 0).then(|| {
+        format!(
+            "measuring, {} of {}",
+            length(w.measured_seconds),
+            span_words(w.label)
+        )
+    })
+}
+
+fn percent(a: Option<f64>, digits: usize) -> String {
+    a.map_or_else(|| "—".into(), |a| format!("{:.digits$}%", a * 100.0))
 }
 
 fn burn(b: Option<f64>) -> String {
@@ -41,7 +76,9 @@ fn burn(b: Option<f64>) -> String {
 /// What a figure covers, for the tile's foot.
 fn covers(w: &WindowFigure) -> String {
     let mut parts = Vec::new();
-    if w.unmeasured_seconds > 0 {
+    if let Some(m) = measuring(w) {
+        parts.push(m);
+    } else if w.unmeasured_seconds > 0 {
         parts.push(format!("not measured: {}", length(w.unmeasured_seconds)));
     }
     if w.maintenance_seconds > 0 {
@@ -67,8 +104,8 @@ fn tile(w: &WindowFigure) -> Markup {
         div.card.kpi {
             div.kpi-head { span { (window_name(w.label)) } }
             div.kpi-value {
-                @match w.availability {
-                    Some(a) => { (format!("{:.3}", a * 100.0)) small { "%" } }
+                @match figure_number(w) {
+                    Some(a) => { (a) small { "%" } }
                     None => { "—" }
                 }
             }
@@ -83,7 +120,8 @@ fn tile(w: &WindowFigure) -> Markup {
     }
 }
 
-fn budget_card(env: &str, s: &Slo) -> Markup {
+/// `digits`: of the 30-day availability (D-145).
+fn budget_card(env: &str, s: &Slo, digits: usize) -> Markup {
     let (tone, word) = if s.spent() {
         ("bad", "Budget spent")
     } else if s.burning_fast() {
@@ -105,7 +143,7 @@ fn budget_card(env: &str, s: &Slo) -> Markup {
                 span class={ "tag tone-" (tone) } { (word) }
             }
             p {
-                "Now " strong { (percent(s.availability)) } ". The target allows " strong { (length(s.budget_seconds)) } " of downtime: "
+                "Now " strong { (percent(s.availability, digits)) } ". The target allows " strong { (length(s.budget_seconds)) } " of downtime: "
                 (length(s.spent_seconds)) " spent, " strong { (length(s.left_seconds)) } " left."
             }
             svg.budget-meter viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label=(format!("{width}% of the error budget spent")) {
@@ -150,12 +188,15 @@ pub fn availability_card(project: &str, v: &AvailabilityView) -> Markup {
         section.availability id="availability" aria-labelledby="availability-h" {
             div.section-head {
                 h2 id="availability-h" { (icon("task")) "Availability" }
-                p.muted.small { "Time up over time measured. Time with no check (OpenLens stopped, no probe yet) counts neither way; planned maintenance is left out." }
+                p.muted.small { "Time up over time measured. Time with no check (OpenLens stopped, no probe yet) counts neither way; planned maintenance is left out. A figure shows once half the window is measured, with three decimals once all of it is." }
             }
             @for r in &v.reports {
                 h3 { (r.environment) }
                 div.kpis { @for w in &r.windows { (tile(w)) } }
-                @if let Some(s) = &r.slo { (budget_card(&r.environment, s)) }
+                @if let Some(s) = &r.slo {
+                    @let full = r.windows.iter().any(|w| w.label == "30d" && w.fully_measured);
+                    (budget_card(&r.environment, s, if full { 3 } else { 2 }))
+                }
             }
             @if v.admin {
                 (target_form(project, v))

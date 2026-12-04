@@ -14,8 +14,9 @@
 //! - **Incidents:** `job:<slug>:missed|failed|slower`, announced once (no
 //!   hourly reminder), closed by the next check-in that clears them.
 //! - **Availability:** off by default; with the project's one switch
-//!   ([`SetAvailability`]), the Uptime page's 24-hour and 7-day shares
-//!   count each check-in as a check and each missed run as a failed one.
+//!   ([`SetAvailability`]), the time of a job's *missed* or *failed*
+//!   incident counts as down time in production's availability, the
+//!   Uptime page's tiles and Availability block alike (D-145).
 
 use chrono::DateTime;
 use openlens_meta::jobs::{Job, JobRun};
@@ -266,27 +267,6 @@ pub fn in_availability(meta: &Meta, project: &str) -> bool {
         .is_some_and(|v| v == "on")
 }
 
-/// What the jobs add to availability since `since` (Unix seconds):
-/// `(good, total)`, each check-in one check (good when it said ok) and
-/// each missed run one failed check.
-#[must_use]
-pub fn availability_counts(meta: &Meta, project: &str, since: i64) -> (usize, usize) {
-    let (mut good, mut total) = (0, 0);
-    for j in meta.jobs(project).unwrap_or_default() {
-        for r in j.runs.iter().filter(|r| r.at >= since) {
-            total += 1;
-            good += usize::from(r.ok);
-        }
-    }
-    total += meta
-        .incidents(project, since)
-        .unwrap_or_default()
-        .iter()
-        .filter(|i| i.1 >= since && i.0.starts_with("job:") && i.0.ends_with(":missed"))
-        .count();
-    (good, total)
-}
-
 /// Close the open incidents of a job without a message (a removed job).
 fn close_quietly(meta: &Meta, project: &str, slug: &str, now: i64) {
     for kind in ["missed", "failed", "slower"] {
@@ -517,8 +497,9 @@ pub struct AvailabilityInput {
 }
 
 /// `jobs.set_availability` (D-086): the project's one switch that counts
-/// its jobs in the Uptime page's availability (off by default). The
-/// adapters write the audit entry.
+/// its jobs' missed and failed runs as down time in production's
+/// availability (off by default, D-145). The adapters write the audit
+/// entry.
 pub struct SetAvailability;
 
 impl Command for SetAvailability {

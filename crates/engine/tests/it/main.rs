@@ -38,6 +38,7 @@ mod status_page;
 mod stored_totals;
 mod typed_facts;
 mod uptime_days;
+mod uptime_one_definition;
 mod visitors;
 mod vitals;
 

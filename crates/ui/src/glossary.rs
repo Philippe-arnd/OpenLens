@@ -82,11 +82,11 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Last 24 hours",
-        "Share of uptime checks of the app address that succeeded in the last 24 hours.",
+        "Time up over time measured in the last 24 hours, as in the Availability section. Shown once half the window is measured.",
     ),
     (
         "Last 7 days",
-        "Share of uptime checks of the app address that succeeded in the last 7 days.",
+        "Time up over time measured in the last 7 days, as in the Availability section. Shown once half the window is measured.",
     ),
     (
         "Response time",

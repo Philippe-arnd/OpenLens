@@ -235,10 +235,16 @@ pub struct Uptime {
     pub status: Status,
     /// The address the probe asks for, when the probe is on.
     pub url: Option<String>,
-    /// Share of successful checks over the last day and week, the checks
-    /// during planned maintenance of production left out (#563, D-076);
-    /// with the project's switch on, job check-ins counted too (#609).
+    /// Availability of production over the last day and week: time up
+    /// over time measured, the figure of the Availability block (D-145),
+    /// planned maintenance left out (#563, D-076); with the project's
+    /// switch on, a job's missed or failed run counts as down time (#609).
+    /// `None` until half the window is measured.
     pub avail: (Option<f64>, Option<f64>),
+    /// The figures behind [`Self::avail`] (`24h`, then `7d`): time
+    /// measured, whether the window is fully measured. Empty when the
+    /// store could not be read.
+    pub windows: Vec<crate::slo::WindowFigure>,
     /// Seconds of planned maintenance of production left out of the
     /// availability of the last day and week.
     pub maintenance_left_out: (i64, i64),
@@ -266,7 +272,8 @@ impl Command for GetUptime {
     async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<Uptime, Error> {
         let p = project(host, &input.project).await?;
         let meta = host.meta();
-        let now = chrono::Utc::now().timestamp();
+        let at = chrono::Utc::now();
+        let now = at.timestamp();
         let st = status(meta, &p.id);
         let settings = Settings::load(meta, &p.id);
         let url = meta
@@ -293,17 +300,20 @@ impl Command for GetUptime {
         let incident_windows = meta
             .maintenance_windows(&p.id, now - 30 * 86400, now)
             .unwrap_or_default();
-        // Job check-ins count only when the project says so (#609, D-086).
-        let jobs_on = super::jobs::in_availability(meta, &p.id);
-        let share = |v: &[&Check], since: i64| {
-            let (mut good, mut total) = (v.iter().filter(|c| c.1).count(), v.len());
-            if jobs_on {
-                let (g, t) = super::jobs::availability_counts(meta, &p.id, since);
-                good += g;
-                total += t;
-            }
-            (total > 0).then(|| good as f64 / total as f64)
+        // One definition on the page (D-145): the tiles read the
+        // Availability block's figures (job check-ins in them when the
+        // project says so, #609, D-086).
+        let figures: Vec<crate::slo::WindowFigure> =
+            crate::slo::day_and_week(meta, &p.id, PRODUCTION, at)
+                .map(|(d, w)| vec![d, w])
+                .unwrap_or_default();
+        let of = |label: &str| {
+            figures
+                .iter()
+                .find(|w| w.label == label)
+                .and_then(|w| w.availability)
         };
+        let avail = (of("24h"), of("7d"));
         let mut ms: Vec<i64> = day.iter().filter_map(|c| c.3).collect();
         ms.sort_unstable();
         let pct = |q: f64| {
@@ -317,7 +327,8 @@ impl Command for GetUptime {
         Ok(Uptime {
             status: st,
             url,
-            avail: (share(&day, now - 86400), share(&week_refs, now - 7 * 86400)),
+            avail,
+            windows: figures,
             maintenance_left_out: (
                 overlap_seconds(&windows, PRODUCTION, now - 86400, now),
                 overlap_seconds(&windows, PRODUCTION, now - 7 * 86400, now),

@@ -800,7 +800,7 @@ pub(crate) async fn uptime(
         state: u.status.state,
         since: u.status.since.map(|t| when(t, &tz)),
         url: u.url,
-        avail: u.avail,
+        windows: u.windows,
         left_out: (
             left(u.maintenance_left_out.0),
             left(u.maintenance_left_out.1),
@@ -828,6 +828,7 @@ pub(crate) async fn uptime(
             .map(|c| (when(c.0, &tz), c.1, c.2, c.3, c.4))
             .collect(),
         days_avail: days.availability,
+        days_measured: days.measured_seconds,
         days: days.days,
         notices: crate::announcements::section(&state, &p, &tz).await,
         availability: crate::slo::section(&state, &headers, &p).await,

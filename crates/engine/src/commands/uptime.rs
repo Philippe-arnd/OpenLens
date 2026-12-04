@@ -24,6 +24,7 @@ pub const DEFAULT_DAYS: i64 = 90;
 pub const DOWN_DAY_SECS: i64 = 3600;
 /// Incidents per page when the caller gives no limit.
 pub const PAGE: u32 = 50;
+const DAY: i64 = 86_400;
 
 /// One day of the range.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -33,7 +34,8 @@ pub struct Day {
     /// `up` (no down time), `partial` (down less than an hour), `down`
     /// (an hour or more) or `none` (no check that day: not measured).
     pub state: &'static str,
-    /// Share of the day's checks that succeeded.
+    /// Time up over time measured (D-145), `None` until half the day
+    /// (so far, for today) is measured.
     pub availability: Option<f64>,
     /// Seconds measured and not down.
     pub up_seconds: i64,
@@ -50,7 +52,8 @@ pub struct Days {
     pub from: String,
     /// Last day.
     pub to: String,
-    /// Share of the range's checks that succeeded.
+    /// Time up over time measured over the days checked (D-145), `None`
+    /// until half of those days (so far) is measured.
     pub availability: Option<f64>,
     /// Seconds measured and not down over the range.
     pub up_seconds: i64,
@@ -159,32 +162,42 @@ pub fn days(
         }
     }
     let n = usize::try_from((to - from).num_days() + 1).unwrap_or(0);
+    // The seconds of a day that could be measured: all of it, or for
+    // today what has passed.
+    let span = |d: NaiveDate| {
+        let start = d.and_time(chrono::NaiveTime::MIN).and_utc().timestamp();
+        (now.timestamp().min(start + DAY) - start).clamp(0, DAY)
+    };
+    let mut spans = 0i64;
     let days: Vec<Day> = from
         .iter_days()
         .take(n)
         .map(|d| {
             let key = d.format("%Y-%m-%d").to_string();
             let stats = rows.remove(&key);
+            let availability = stats.as_ref().and_then(|s| {
+                spans += span(d);
+                crate::slo::availability(s.measured_seconds, s.down_seconds, span(d))
+            });
             Day {
                 state: state(stats.as_ref()),
-                availability: stats.as_ref().and_then(UptimeDay::availability),
+                availability,
                 up_seconds: stats.as_ref().map_or(0, UptimeDay::up_seconds),
                 day: key,
                 stats,
             }
         })
         .collect();
-    let (mut checks, mut failed, mut measured) = (0i64, 0i64, 0i64);
+    let (mut measured, mut down) = (0i64, 0i64);
     for s in days.iter().filter_map(|d| d.stats.as_ref()) {
-        checks += s.checks;
-        failed += s.failed;
         measured += s.measured_seconds;
+        down += s.down_seconds.clamp(0, s.measured_seconds);
     }
     Ok(Days {
         environment: env.to_owned(),
         from: from.format("%Y-%m-%d").to_string(),
         to: to.format("%Y-%m-%d").to_string(),
-        availability: (checks > 0).then(|| (checks - failed) as f64 / checks as f64),
+        availability: crate::slo::availability(measured, down, spans),
         up_seconds: days.iter().map(|d| d.up_seconds).sum(),
         measured_seconds: measured,
         days,
