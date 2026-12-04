@@ -385,3 +385,10 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
         .into_string();
     assert!(none.contains("No identified user") && !none.contains("<table"));
 }
+
+#[test]
+fn a_findings_backticked_words_show_as_code_not_backticks() {
+    let html = crate::features::ticks("`/home` is used but `x` is not").into_string();
+    assert!(!html.contains('`'), "{html}");
+    assert!(html.contains("<code>/home</code>") && html.contains("<code>x</code>"));
+}
