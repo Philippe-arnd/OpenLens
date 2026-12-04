@@ -165,6 +165,8 @@ pub(crate) fn window_users(w: &openlens_engine::BoardWindow) -> String {
 }
 
 #[cfg(test)]
+mod features_tests;
+#[cfg(test)]
 mod moved_tests;
 #[cfg(test)]
 mod outcomes_tests;
