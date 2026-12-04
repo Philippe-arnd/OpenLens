@@ -284,7 +284,10 @@ pub(super) async fn login_link(
     let Some(who) = who else {
         return link_expired().await;
     };
-    if who != auth::OWNER {
+    if who == auth::OWNER {
+        // The first start's owner link is used or stale now (D-144).
+        let _ = tokio::fs::remove_file(crate::secrets::owner_link_path(&state.data_dir)).await;
+    } else {
         let _ = state.meta.touch_sign_in(&who);
     }
     let c = auth::set_cookie(
