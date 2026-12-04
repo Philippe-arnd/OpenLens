@@ -153,24 +153,24 @@ jobs:
           npx playwright install --with-deps chromium
       - name: run
         run: |
-          OPENLENS_DATA_DIR=$RUNNER_TEMP/ol OPENLENS_ADMIN_TOKEN=adm_ci OPENLENS_PROJECT_KEY=pk_ci \
+          OPENLENS_DATA_DIR=$RUNNER_TEMP/ol OPENLENS_ADMIN_TOKEN=adm_ci_token_of_at_least_32_characters OPENLENS_PROJECT_KEY=pk_ci \
             ./target/debug/openlens > $RUNNER_TEMP/ol.log 2>&1 &
           for i in $(seq 1 30); do curl -fs localhost:8686/healthz && break; sleep 1; done
-          node scripts/e2e/browser.mjs http://localhost:8686 pk_ci adm_ci
+          node scripts/e2e/browser.mjs http://localhost:8686 pk_ci adm_ci_token_of_at_least_32_characters
       - name: dashboard under the real CSP, light and dark, WCAG 2.2 AA and keyboard (nightly, on demand, and PRs that touch the UI)
         if: github.event_name != 'pull_request' || needs.changes.outputs.ui == 'true'
         run: |
           cargo build -p xtask
           ./target/debug/xtask demo $RUNNER_TEMP/demo
-          OPENLENS_DATA_DIR=$RUNNER_TEMP/demo OPENLENS_ADDR=127.0.0.1:8687 OPENLENS_ADMIN_TOKEN=adm_ci \
+          OPENLENS_DATA_DIR=$RUNNER_TEMP/demo OPENLENS_ADDR=127.0.0.1:8687 OPENLENS_ADMIN_TOKEN=adm_ci_token_of_at_least_32_characters \
             ./target/debug/openlens > $RUNNER_TEMP/demo.log 2>&1 &
           for i in $(seq 1 30); do curl -fs localhost:8687/healthz && break; sleep 1; done
-          node scripts/e2e/screens.mjs http://localhost:8687 adm_ci $RUNNER_TEMP/screens
+          node scripts/e2e/screens.mjs http://localhost:8687 adm_ci_token_of_at_least_32_characters $RUNNER_TEMP/screens
       - name: reference apps wired by the agent guide reach a green verify (M2 exit; nightly / on demand)
         if: github.event_name != 'pull_request'
         env:
           OPENLENS_SERVER: http://localhost:8686
-          OPENLENS_TOKEN: adm_ci
+          OPENLENS_TOKEN: adm_ci_token_of_at_least_32_characters
         run: |
           cargo build -p openlens-cli
           scripts/e2e/reference.sh

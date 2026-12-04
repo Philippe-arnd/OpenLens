@@ -87,11 +87,11 @@ jobs:
         run: |
           set -euo pipefail
           D="$RUNNER_TEMP/data"; ./bin/xtask demo "$D"
-          OPENLENS_DATA_DIR="$D" OPENLENS_ADDR=127.0.0.1:18740 OPENLENS_ADMIN_TOKEN=perf ./bin/openlens > server.log 2>&1 &
+          OPENLENS_DATA_DIR="$D" OPENLENS_ADDR=127.0.0.1:18740 OPENLENS_ADMIN_TOKEN=perf_admin_token_of_at_least_32_chars ./bin/openlens > server.log 2>&1 &
           for _ in $(seq 60); do curl -sf 127.0.0.1:18740/healthz > /dev/null && break; sleep 1; done
-          KEY=$(curl -sf -H "authorization: Bearer perf" 127.0.0.1:18740/api/projects | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d.get("projects", d); print(next(p for p in d if p["id"]=="default")["key"])')
+          KEY=$(curl -sf -H "authorization: Bearer perf_admin_token_of_at_least_32_chars" 127.0.0.1:18740/api/projects | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d.get("projects", d); print(next(p for p in d if p["id"]=="default")["key"])')
           ./bin/xtask bench http://127.0.0.1:18740 "$KEY" 60 4 50 > ingest.json
-          export OPENLENS_BENCH_COOKIE=$(curl -si -XPOST 127.0.0.1:18740/login -d token=perf | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(ol_session=[^;]*\).*/\1/p')
+          export OPENLENS_BENCH_COOKIE=$(curl -si -XPOST 127.0.0.1:18740/login -d token=perf_admin_token_of_at_least_32_chars | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(ol_session=[^;]*\).*/\1/p')
           ./bin/xtask bench http://127.0.0.1:18740 "$KEY" 60 4 50 --with-board default > with_board.json
           python3 -c 'import json; print(json.dumps({"sha": "'"$GITHUB_SHA"'", "ingest": json.load(open("ingest.json")), "with_board": json.load(open("with_board.json"))}))' > perf.json
           cat perf.json
