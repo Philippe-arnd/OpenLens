@@ -6,11 +6,11 @@ Thin clients for events that happen on the server: a payment confirmed, an expor
 | --- | --- | --- |
 | Node ≥ 18 | `sdk/node` | `npm install @openlens-obs/node` |
 | Python ≥ 3.9 | `sdk/python` | `pip install openlens` |
-| Go ≥ 1.21 | `sdk/go` | `go get github.com/Philippe-arnd/OpenLens/sdk/go` |
+| Go ≥ 1.21 | `sdk/go` | `go get github.com/Philippe-arnd/OpenLens/sdk/go@v0.12.0` |
 | Ruby ≥ 3.0 | `sdk/ruby` | `gem install openlens` |
 | PHP ≥ 8.1 | `sdk/php` | `composer require openlens/openlens` |
 
-Until they are published, copy the single source file: `sdk/node/src/index.js`, `sdk/python/openlens/__init__.py`, `sdk/go/openlens.go`, `sdk/ruby/lib/openlens.rb` or `sdk/php/src/OpenLens.php`. The Go module can already be fetched from the repository.
+Until they are published, copy the single source file: `sdk/node/src/index.js`, `sdk/python/openlens/__init__.py`, `sdk/go/openlens.go`, `sdk/ruby/lib/openlens.rb` or `sdk/php/src/OpenLens.php`. The Go module is published already: each release also tags it as `sdk/go/vX.Y.Z`, so `go get github.com/Philippe-arnd/OpenLens/sdk/go@vX.Y.Z` (or `@latest`) gets that release.
 
 What each SDK covers:
 

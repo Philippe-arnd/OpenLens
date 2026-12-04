@@ -46,6 +46,8 @@ ${added:-- (nothing under Added)}
 - **Image:** \`ghcr.io/philippe-arnd/openlens:v$v\` (also \`$v\` and \`${v%.*}\`); a running install upgrades in place and takes a backup first.
 - **Binaries:** attached to the release (Linux x86_64 and aarch64), with \`SHA256SUMS\`.
 - **Helm:** \`helm upgrade --install openlens oci://ghcr.io/philippe-arnd/charts/openlens --version $v\`
+- **npm:** \`@openlens-obs/web@$v\` and \`@openlens-obs/node@$v\`
+- **Go:** \`go get github.com/Philippe-arnd/OpenLens/sdk/go@v$v\`
 
 MD
 if [ -n "$changed" ]; then

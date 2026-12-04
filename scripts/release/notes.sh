@@ -35,6 +35,8 @@ cat <<EOF
 - **Image:** \`ghcr.io/philippe-arnd/openlens:$tag\`
 - **Binaries:** attached below (Linux x86_64 and aarch64), with \`SHA256SUMS\`. Check them with \`sha256sum -c SHA256SUMS\`.
 EOF
+# A stable release also tags the Go module as sdk/go/<tag> (#904).
+case "$tag" in *-*) ;; *) printf -- '- **Go SDK:** `go get github.com/Philippe-arnd/OpenLens/sdk/go@%s`\n' "$tag" ;; esac
 if git cat-file -e "$ref:deploy/helm/openlens/Chart.yaml" 2>/dev/null; then
   printf -- '- **Helm:** `helm install openlens oci://ghcr.io/philippe-arnd/charts/openlens --version %s`\n' "$version"
 fi
