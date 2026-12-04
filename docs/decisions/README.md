@@ -142,3 +142,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
 | [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | accepted |
 | [D-140](D-140.md) | 2026-11-30 | The release version comes from the tag; release files are made at publication | accepted |
+| [D-143](D-143.md) | 2026-12-04 | The replay player loads nothing from another host | accepted |
