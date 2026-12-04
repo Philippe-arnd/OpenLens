@@ -509,21 +509,7 @@ async fn replay_pages_list_play_and_lock_down() {
         .unwrap()
         .to_owned();
     assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"));
-    // D-143: anyone with the public key can forge a recording, so what it
-    // loads stays on this server: no remote host may see the analyst.
-    for name in ["style-src", "img-src", "font-src", "media-src"] {
-        let directive = csp
-            .split(';')
-            .map(str::trim)
-            .find(|d| d.starts_with(name))
-            .unwrap_or_else(|| panic!("{name} missing: {csp}"));
-        assert!(
-            !directive.contains("https:")
-                && !directive.contains("http:")
-                && !directive.split_whitespace().any(|w| w == "*"),
-            "{directive}"
-        );
-    }
+    super::replay_csp::stays_on_this_server(&csp);
     let html = text(page).await;
     assert!(html.contains("events.json"));
     // #675: the page links the player at its hashed URLs, not the old ones.
