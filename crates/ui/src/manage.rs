@@ -289,6 +289,26 @@ pub fn pages(
             .filter(|v| v.path == path)
             .collect()
     };
+    // A column empty on every row is left out (no scroll or click
+    // tracking received yet), and one line under the table says why.
+    let scroll = list.iter().any(|pg| pg.median_scroll >= 0.0);
+    let clicks = list.iter().any(|pg| !pg.hotspots.is_empty());
+    let measured = list.iter().any(|pg| !page_vitals(&pg.path).is_empty());
+    let mut cols = vec![Col::Shown("Page"), Col::Shown("Views"), Col::Num("Users")];
+    if scroll {
+        cols.extend([Col::Num("Reach half"), Col::Num("Reach the end")]);
+    }
+    if clicks {
+        cols.extend([Col::Shown("Most clicked"), Col::Num("Rage clicks")]);
+    }
+    if measured {
+        cols.push(Col::Shown("Web Vitals"));
+    }
+    cols.push(Col::Hidden("Heatmap"));
+    let missing: Vec<&str> = [(scroll, "scroll depth"), (clicks, "clicks")]
+        .into_iter()
+        .filter_map(|(seen, what)| (!seen).then_some(what))
+        .collect();
     layout_in(
         "Pages",
         Some(p),
@@ -302,29 +322,28 @@ pub fn pages(
                 (crate::tables::TableCard {
                     label: "Pages",
                     head: html! {},
-                    cols: &[
-                        Col::Shown("Page"), Col::Shown("Views"), Col::Num("Users"), Col::Num("Reach half"),
-                        Col::Num("Reach the end"), Col::Shown("Most clicked"), Col::Num("Rage clicks"),
-                        Col::Shown("Web Vitals"), Col::Hidden("Heatmap"),
-                    ],
+                    cols: &cols,
                     body: html! { @for pg in list {
                         @let rage: i64 = pg.hotspots.iter().map(|h| h.rage).sum();
                         tr {
                             (crate::tables::path_cell(Some(&pg.path)))
                             td.views { (crate::board::bar_with(pg.views as f64 / max, &compact(pg.views))) }
                             td.num { (compact(pg.users)) }
-                            @if pg.median_scroll >= 0.0 {
+                            @if scroll && pg.median_scroll >= 0.0 {
                                 td.num { (pct(pg.reach_half)) }
                                 td.num { (pct(pg.reach_end)) }
-                            } @else {
+                            } @else if scroll {
                                 td.num.muted { "—" }
                                 td.num.muted { "—" }
                             }
+                            @if clicks {
                             td { @match pg.hotspots.first() {
                                 Some(h) => { (h.label) " " span.muted { "(" (compact(h.clicks)) ")" } },
                                 None => span.muted { "—" },
                             } }
                             td.num { @if rage > 0 { span.status.bad { (icon("alert")) (compact(rage)) } } @else { span.muted { "0" } } }
+                            }
+                            @if measured {
                             td.vitals { @let vs = page_vitals(&pg.path);
                                 @if vs.is_empty() { span.muted { "—" } }
                                 @for v in vs {
@@ -334,10 +353,16 @@ pub fn pages(
                                     " "
                                 }
                             }
+                            }
                             td { a.btn.sm href=(heatmap_href(p.id, &pg.path)) { (icon("spark")) "Heatmap" } }
                         }
                     } },
-                    foot: html! {},
+                    foot: html! {
+                        @if !missing.is_empty() {
+                            // The pager's bar: a muted line under the table.
+                            p.pager { "No " (missing.join(" or ")) " received yet; the browser SDK's auto-capture sends them." }
+                        }
+                    },
                 }
                 .render())
             }

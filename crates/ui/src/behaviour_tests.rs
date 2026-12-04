@@ -356,3 +356,44 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
     let html = pages(&demo(), &Board::default(), &[], &[], &Filters::default()).into_string();
     assert!(part(&html, r#"id="wv-h""#, "</section>").contains("No measurements yet"));
 }
+
+/// A column empty on every row is left out, and the line under the table
+/// says what has not arrived; one row with data brings the column back.
+#[test]
+fn pages_leave_out_the_columns_no_row_fills() {
+    let mut bare = page("/pricing", 10, vec![]);
+    bare.median_scroll = -1.0;
+    let html = pages(
+        &demo(),
+        &Board::default(),
+        &[bare.clone()],
+        &[],
+        &Filters::default(),
+    )
+    .into_string();
+    clean(&html);
+    for gone in [
+        "Reach half",
+        "Reach the end",
+        "Most clicked",
+        "Rage clicks",
+        "Web Vitals",
+    ] {
+        let head = part(&html, "<thead>", "</thead>");
+        assert!(!head.contains(gone), "{gone}: {head}");
+    }
+    assert!(
+        html.contains("No scroll depth or clicks received yet"),
+        "{html}"
+    );
+    let row = part(&html, "<tbody>", "</tbody>");
+    assert_eq!(row.matches("<td").count(), 4, "{row}");
+    let full = [bare, page("/docs", 5, vec![hot("Buy", 3, 1)])];
+    let html = pages(&demo(), &Board::default(), &full, &[], &Filters::default()).into_string();
+    for back in ["Reach half", "Most clicked", "Rage clicks"] {
+        assert!(html.contains(back), "{back}");
+    }
+    assert!(!html.contains("received yet"), "{html}");
+    let body = part(&html, "<tbody>", "</tbody>");
+    assert_eq!(body.matches("<td").count(), 2 * 8, "{body}");
+}
