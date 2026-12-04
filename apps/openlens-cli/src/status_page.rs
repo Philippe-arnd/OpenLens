@@ -66,6 +66,10 @@ pub(crate) enum StatusPageCmd {
         /// replaces the current one.
         #[arg(long = "project")]
         projects: Vec<String>,
+        /// Link this project's section name to its app address (public;
+        /// off by default); repeat for several. Read with `--project`.
+        #[arg(long = "link")]
+        links: Vec<String>,
     },
     /// The instance status page as JSON, what anyone reads at
     /// `/status.json`.
@@ -78,6 +82,7 @@ pub(crate) fn instance_body(
     off: bool,
     title: Option<&str>,
     projects: &[String],
+    links: &[String],
 ) -> Result<Value, String> {
     let mut body = serde_json::Map::new();
     if on || off {
@@ -95,7 +100,8 @@ pub(crate) fn instance_body(
                 if id.is_empty() {
                     return Err(format!("--project {raw:?}: project-id=Public name"));
                 }
-                Ok(json!({ "project": id, "name": name.trim() }))
+                let link = links.iter().any(|l| l.trim() == id);
+                Ok(json!({ "project": id, "name": name.trim(), "link": link }))
             })
             .collect::<Result<Vec<_>, _>>()?;
         body.insert("projects".into(), Value::Array(list));
@@ -165,8 +171,9 @@ pub(crate) fn run(c: &Client, cmd: &StatusPageCmd) -> Result<bool, String> {
             off,
             title,
             projects,
+            links,
         } => {
-            let body = instance_body(*on, *off, title.as_deref(), projects)?;
+            let body = instance_body(*on, *off, title.as_deref(), projects, links)?;
             c.call("PUT", "/api/status-page", Some(Body::Json(body)))?
         }
         StatusPageCmd::InstancePublic => c.call("GET", "/status.json", None)?,

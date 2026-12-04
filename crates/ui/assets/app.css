@@ -566,6 +566,7 @@
   .status-now p { margin: 0; }
   .status-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; }
   .status-line h2 { margin: 0; }
+  .status-app { display: flex; align-items: center; gap: 8px; }
   .status-component .uptime-days { margin: 14px 0 12px; }
   .status-figures { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
   .status-figures div { display: flex; flex-direction: column; gap: 2px; }
