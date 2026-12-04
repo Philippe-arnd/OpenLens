@@ -244,7 +244,9 @@ pub(crate) fn me_button(name: Option<&str>) -> Markup {
             }
             @match name {
                 Some(n) => span.label { span.sr-only { "Account: " } (n) },
-                None => span.label { "Account" small { "Settings, profile, log out" } },
+                // One word: beside the collapse toggle a second line was cut off
+                // ("Settings, profi"); the menu says the rest.
+                None => span.label { "Account" },
             }
             span.chev aria-hidden="true" { (icon("down")) }
         }

@@ -661,7 +661,8 @@
   .now .tone-bad .v { color: var(--bad); }
   .now .s { font-size: 12.5px; color: var(--muted); }
   .now .state-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--tone, var(--muted)); }
-  @media (max-width: 760px) { .now > * + * { border-left: 0; border-top: 1px solid var(--line-2); } }
+  /* Phone: two cells a row, so the strip stays about one screen tall. */
+  @media (max-width: 760px) { .now { grid-template-columns: repeat(2, minmax(0, 1fr)); } .now > * { padding: 10px 12px; } .now > * + * { border-left: 0; } .now > :nth-child(even) { border-left: 1px solid var(--line-2); } .now > :nth-child(n+3) { border-top: 1px solid var(--line-2); } }
 
   /* Phones (#801): one line; the logo opens a drawer, Filters a sheet. */
   .logo-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; }

@@ -857,11 +857,13 @@ fn the_status_strip_says_each_state_in_a_word_and_stays_when_all_is_fine() {
         all.iter()
             .all(|c| !c.contains("Setup") && !c.contains("href="))
     );
-    // The cells stack on a phone: as many columns as 190 px allow.
+    // As many columns as 190 px allow, and two a row on a phone (five
+    // stacked cells were about three phone screens).
     assert!(
         crate::CSS
             .contains("grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr))")
     );
+    assert!(crate::CSS.contains(".now { grid-template-columns: repeat(2, minmax(0, 1fr)); }"));
 }
 
 #[test]
