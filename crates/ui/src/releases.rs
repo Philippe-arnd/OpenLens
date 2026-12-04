@@ -78,11 +78,14 @@ fn hook_card(p: &ProjectInfo<'_>, r: &Releases, h: &HookView<'_>) -> Markup {
     html! {
         section.card.wide {
             h2 { "Deploy hook" }
-            p.muted.small { "One URL to paste in the platform's deploy notifications: Coolify, Vercel, Netlify, Render, GitHub Deployments, Argo CD, Flux, or any step that posts "
-                code { (PLAIN) }
-                ". Deploys then show here with their time, before the first user arrives, and failed ones too. Add "
-                code { "?env=staging" } " when the platform does not say the environment. See "
-                a href="/agents.md" { "the wiring guide" } "." }
+            // The how-to is for making it; once it runs, one line is enough.
+            @if !made || h.new_url.is_some() {
+                p.muted.small { "One URL to paste in the platform's deploy notifications: Coolify, Vercel, Netlify, Render, GitHub Deployments, Argo CD, Flux, or any step that posts "
+                    code { (PLAIN) }
+                    ". Deploys then show here with their time, before the first user arrives, and failed ones too. Add "
+                    code { "?env=staging" } " when the platform does not say the environment. See "
+                    a href="/agents.md" { "the wiring guide" } "." }
+            }
             @if let Some(url) = h.new_url {
                 p { strong { "Copy it now: it is not shown again." } }
                 pre.snippet { code { (url) } }

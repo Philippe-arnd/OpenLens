@@ -852,9 +852,17 @@ async fn projects_page(
     for p in ps.into_iter().filter(|p| viewer.can_see(&p.id)) {
         let (recent_events, last_event) =
             openlens_engine::reads::recent_activity(&state.query, &p.id).await;
+        let (meta, id) = (state.meta.clone(), p.id.clone());
+        let app = tokio::task::spawn_blocking(move || {
+            openlens_engine::commands::alerts::status(&meta, &id)
+        })
+        .await
+        .ok();
         list.push(openlens_ui::ProjectSummary {
             recent_events,
             last_event,
+            app_state: app.as_ref().map_or("unknown", |a| a.state),
+            incidents: app.as_ref().map_or(0, |a| a.open.len()),
             id: p.id,
             name: p.name,
         });

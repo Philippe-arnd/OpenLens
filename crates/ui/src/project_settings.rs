@@ -184,38 +184,54 @@ pub(crate) fn form_foot(button: &str, line: Markup) -> Markup {
 /// The setup of a project (#403, #546) as numbered steps: the required
 /// ones with a progress bar, the optional ones folded below. A done step
 /// is ticked; a step to do keeps its one action. `watch`: the project's
-/// *Setup progress* page (#799).
+/// *Setup progress* page (#799). Once every required step is done the
+/// whole card folds to its one-line head: the list says the same every
+/// visit, and stays one click away.
 pub(crate) fn setup_progress(steps: &[SetupStep], watch: Option<&str>) -> Markup {
     let req: Vec<&SetupStep> = steps.iter().filter(|s| s.required).collect();
     let opt: Vec<&SetupStep> = steps.iter().filter(|s| !s.required).collect();
     let done = req.iter().filter(|s| s.done).count();
     let opt_done = opt.iter().filter(|s| s.done).count();
     let first_todo = req.iter().position(|s| !s.done);
-    html! {
-        section.card.wide.setup aria-label="Setup" {
-            div.setup-head {
-                div.section-head {
-                    h2 { (if done == req.len() { "Set up" } else { "Finish the setup" }) }
-                    span.muted.num { (done) " of " (req.len()) " required · " (opt_done) " of " (opt.len()) " optional" }
-                }
-                (progress_bar(done, req.len(), &format!("{done} of {} required steps done", req.len())))
-                @if let Some(w) = watch {
-                    p.small { "What your coding agent does and what waits for you: " a href=(w) { "Setup progress" } "." }
-                }
-            }
-            div.steps {
-                @for (i, st) in req.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
-                @if !opt.is_empty() {
-                    details {
-                        summary {
-                            (opt.len()) " optional steps"
-                            span { @for (i, st) in opt.iter().enumerate() { @if i > 0 { " · " } (st.label) } }
-                        }
-                        div.steps {
-                            @for (i, st) in opt.iter().enumerate() { (setup_step(req.len() + i + 1, st, false)) }
-                        }
+    let complete = !req.is_empty() && done == req.len();
+    let head = html! {
+        div.section-head {
+            h2 { (if complete { "Set up" } else { "Finish the setup" }) }
+            span.muted.num { (done) " of " (req.len()) " required · " (opt_done) " of " (opt.len()) " optional" }
+        }
+        (progress_bar(done, req.len(), &format!("{done} of {} required steps done", req.len())))
+    };
+    let body = html! {
+        div.steps {
+            @for (i, st) in req.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
+            @if !opt.is_empty() {
+                details {
+                    summary {
+                        (opt.len()) " optional steps"
+                        span { @for (i, st) in opt.iter().enumerate() { @if i > 0 { " · " } (st.label) } }
+                    }
+                    div.steps {
+                        @for (i, st) in opt.iter().enumerate() { (setup_step(req.len() + i + 1, st, false)) }
                     }
                 }
+            }
+        }
+    };
+    html! {
+        @if complete {
+            details.card.wide.setup.setup-done aria-label="Setup" {
+                summary.setup-head { (head) }
+                (body)
+            }
+        } @else {
+            section.card.wide.setup aria-label="Setup" {
+                div.setup-head {
+                    (head)
+                    @if let Some(w) = watch {
+                        p.small { "What your coding agent does and what waits for you: " a href=(w) { "Setup progress" } "." }
+                    }
+                }
+                (body)
             }
         }
     }
@@ -314,7 +330,10 @@ fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
         v.host, p.key
     );
     let server = format!("OPENLENS_HOST={}\nOPENLENS_KEY={}", v.host, p.key);
-    html! {
+    // Events arriving: the snippets are done with; the check leads and
+    // the snippets fold under one line, for the next app.
+    let receiving = v.checks.iter().any(|(_, n, _)| *n > 0);
+    let snippets = html! {
         section.card.wide #install {
             h2.sky { (icon("code")) "Script tag" }
             p.small { "In every page's " code { "<head>" } ". Capture key " code.mono { (p.key) } " (public: it only sends events)." }
@@ -324,13 +343,13 @@ fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
         section.card.wide {
             h2.sky { (icon("code")) "npm" }
             pre.snippet { code { (npm) } }
-            p.muted.small { "One click selects the whole snippet." }
         }
         section.card.wide {
             h2.sky { (icon("code")) "Server SDKs (Node, Python, Go, Ruby, PHP)" }
             pre.snippet { code { (server) } }
-            p.muted.small { "One click selects the whole snippet." }
         }
+    };
+    let check = html! {
         section.card.wide {
             h2.mint { (icon("task")) "Wiring check" }
             p.muted.small { "Last 24 hours, all environments (what " code { "openlens-cli verify" } " checks)." }
@@ -348,6 +367,18 @@ fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                     @if v.map_version.is_none() { span.muted.small { " · push one with " code { "openlens-cli map push" } } }
                 }
             }
+        }
+    };
+    html! {
+        @if receiving {
+            (check)
+            details.install-more {
+                summary { "Install snippets · script tag, npm, server SDKs · capture key " code.mono { (p.key) } }
+                (snippets)
+            }
+        } @else {
+            (snippets)
+            (check)
         }
         @if v.admin {
             // Rotating is confirmed in the same dialog as every destructive
@@ -400,7 +431,9 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
         @if v.admin {
             form.card.wide.form-card #alerts method="post" action={ (base) "/alerts" } aria-labelledby="alerts-h" {
                 div.section-head { h2 #alerts-h { (icon("bolt")) "Alerts" } }
-                (intro)
+                // Each row says what it watches, and the foot how often
+                // it speaks: the reader's intro would say both again.
+                p.small { "OpenLens checks the app address every minute (" a href={ "/p/" (p.id) "/uptime" } { "Uptime" } ") and reads the board every hour." }
                 ul.alert-rows {
                     (alert_row("down", a.down, "App down", "Checked every minute at the app address (needed).", html! {
                         label.field { "Announce after (min)" input type="number" name="down_wait" min="1" max="60" value=(a.down_wait); small { "A shorter outage stays quiet." } }
@@ -434,7 +467,10 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             @if let Some(c) = &a.channels { (c) }
             section.card.wide {
                 form.inline method="post" action={ (base) "/alerts/test" } { button.soft type="submit" { "Send a test alert on every channel" } }
-                p.muted.small { "Emails go to " code { "OPENLENS_ALERT_TO" } " (or the digest list, or the admins). ntfy: a topic on ntfy.sh, or a full https:// topic URL of your own server; install the ntfy app to get pushes on a phone. Quiet hours (UTC) hold non-urgent alerts until they end; " em { "down" } " and an expired certificate always go out. An incident that lasts is repeated at most once an hour." }
+                details {
+                    summary.muted.small { "Where alerts go, and when they wait" }
+                    p.muted.small { "Emails go to " code { "OPENLENS_ALERT_TO" } " (or the digest list, or the admins). ntfy: a topic on ntfy.sh, or a full https:// topic URL of your own server; install the ntfy app to get pushes on a phone. Quiet hours (UTC) hold non-urgent alerts until they end; " em { "down" } " and an expired certificate always go out. An incident that lasts is repeated at most once an hour." }
+                }
             }
         }
     }
@@ -701,7 +737,22 @@ pub(crate) mod tests {
             // The optional steps are folded.
             let fold = html.find("<details").unwrap();
             assert!(html.find("<b>SMTP for emails</b>").unwrap() > fold);
+            // Once every required step is done, the whole card folds.
+            assert_eq!(html.contains("setup-done"), done == 3, "{done} done");
         }
+    }
+
+    #[test]
+    fn install_snippets_fold_under_the_check_once_events_arrive() {
+        let waiting = project_settings(&P, &view(SettingsTab::Install)).into_string();
+        assert!(!waiting.contains("install-more"));
+        assert!(waiting.find("Script tag") < waiting.find("Wiring check"));
+        let mut v = view(SettingsTab::Install);
+        v.checks = &[("Pageviews", 12, "add the script tag")];
+        let live = project_settings(&P, &v).into_string();
+        let fold = live.find("<details class=\"install-more\"").unwrap();
+        assert!(live.find("Wiring check").unwrap() < fold);
+        assert!(live.find("Script tag").unwrap() > fold);
     }
 
     #[test]

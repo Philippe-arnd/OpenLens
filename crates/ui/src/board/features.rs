@@ -97,8 +97,10 @@ fn completion(pid: &str, b: &Board, x: &FeatureUse) -> (Markup, String) {
         };
         return (cell, "on entry".into());
     }
-    if x.declared && x.completed_users > 0 {
-        let share = pct((x.completed_users as f64 / x.users.max(1) as f64).min(1.0));
+    // No user, no share: success events seen without an entry once read
+    // as 100 % (completed / max(users, 1), capped).
+    if x.declared && x.users > 0 && x.completed_users > 0 {
+        let share = pct((x.completed_users as f64 / x.users as f64).min(1.0));
         let cell = html! {
             td.num title=[b.task_time(&x.key).map(|t| format!("Task time: median {}, p90 {}", duration(t.median_secs), duration(t.p90_secs)))] {
                 (share)
@@ -220,11 +222,9 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                         }
                     }
                 }
+                // The how is in each column's ⓘ; the foot keeps the base.
                 p.muted.small {
-                    "Adoption is the share of the " (compact(active)) " people active " (super::period(b, "in the last 30 days"))
-                    " who used the feature at least once"
-                    @if !roles.is_empty() { "; each role bar, the same share among that role's users" }
-                    ". Signals repeat what the cards above found about a feature. A column that reads the same on every row is left out."
+                    "Of the " (compact(active)) " people active " (super::period(b, "in the last 30 days")) "."
                 }
             }
         }

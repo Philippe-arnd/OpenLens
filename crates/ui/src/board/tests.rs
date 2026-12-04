@@ -515,6 +515,19 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
 }
 
 #[test]
+fn a_feature_nobody_used_shows_no_completion_even_with_successes() {
+    // Its success event fires elsewhere in the app, without the entry.
+    let b = Board {
+        features: vec![used("export", 40, 10), used("billing", 0, 12)],
+        ..full()
+    };
+    let html = features::features("p1", &Filters::default(), &b).into_string();
+    let billing = column_cell(&html, "billing", "Completion");
+    assert!(!billing.contains('%'), "{billing}");
+    assert!(column_cell(&html, "export", "Completion").contains('%'));
+}
+
+#[test]
 fn a_success_that_fires_on_entry_shows_no_task_time_but_its_finding() {
     let task = |feature: &str, median_secs: f64| openlens_engine::TaskTime {
         feature: feature.into(),
@@ -801,7 +814,7 @@ fn a_failing_alert_channel_is_flagged_but_never_on_a_share() {
 }
 
 #[test]
-fn the_status_strip_says_each_state_in_a_word_and_stays_when_all_is_fine() {
+fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     let fine = Board {
         alerts: Some(status("up", &[])),
         latest_release: Some(judged(8)),
@@ -813,11 +826,10 @@ fn the_status_strip_says_each_state_in_a_word_and_stays_when_all_is_fine() {
     // Before what to focus on, after the page head.
     assert!(html.find(r#"class="card now""#) < html.find(r#"class="card lead""#));
     let all = cells(&html);
-    assert_eq!(
-        all.len(),
-        4,
-        "App, Latest release, Incidents, Setup: {html}"
-    );
+    // Setup done and every role mapped: no Setup cell, it would say the
+    // same every day.
+    assert_eq!(all.len(), 3, "App, Latest release, Incidents: {html}");
+    assert!(all.iter().all(|c| !c.contains("Setup")), "{html}");
     for c in &all {
         // Fine is shown too: every cell green, with its dot, a word, a
         // line and a link.
@@ -857,11 +869,13 @@ fn the_status_strip_says_each_state_in_a_word_and_stays_when_all_is_fine() {
         all.iter()
             .all(|c| !c.contains("Setup") && !c.contains("href="))
     );
-    // The cells stack on a phone: as many columns as 190 px allow.
+    // As many columns as 190 px allow, and two a row on a phone (five
+    // stacked cells were about three phone screens).
     assert!(
         crate::CSS
             .contains("grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr))")
     );
+    assert!(crate::CSS.contains(".now { grid-template-columns: repeat(2, minmax(0, 1fr)); }"));
 }
 
 #[test]

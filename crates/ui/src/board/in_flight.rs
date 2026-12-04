@@ -3,7 +3,8 @@
 //! Goals page's suggested target), the tickets filed from findings with
 //! the release that shipped them and the effect measured 14 days later,
 //! and the flags running with their cohort result. An empty row says how
-//! the loop works in one sentence and offers one action. On a share link
+//! the loop works in one sentence and offers one action; when all three
+//! are empty, one row says it for the three. On a share link
 //! the actions and the issue links, which need a login, are left out.
 
 use crate::*;
@@ -19,9 +20,39 @@ pub(super) fn in_flight(pid: &str, b: &Board) -> Markup {
                 span.muted.small { "Act, then compare" }
             }
             div.loop {
-                (goals(pid, d))
-                (tickets(pid, b))
-                (flags(pid, d))
+                @if d.goals.is_empty() && d.suggestion.is_none() && d.tickets.is_empty() && d.flags.is_empty() {
+                    (nothing_yet(pid, b))
+                } @else {
+                    (goals(pid, d))
+                    (tickets(pid, b))
+                    (flags(pid, d))
+                }
+            }
+        }
+    }
+}
+
+/// Nothing in flight at all: one row, one sentence, the three actions,
+/// instead of three empty rows each explaining itself (~60 words that
+/// read the same every visit).
+fn nothing_yet(pid: &str, b: &Board) -> Markup {
+    let ticket = match b.insights.first() {
+        Some(c) => (super::focus::ticket(pid, c), "Ticket from card 1"),
+        None => (format!("/p/{pid}/tickets"), "Tickets"),
+    };
+    html! {
+        div.loop-item {
+            span.chip-icon { (icon("flag")) }
+            div {
+                b { "Nothing in flight yet" }
+                p.muted.small { "Set a goal, file a card as a ticket or run a flag: each shows here with its effect." }
+                @if !shared() {
+                    div.actions {
+                        a.btn.sm href={ "/p/" (pid) "/goals#set-goal-h" } { "Set goal" }
+                        a.btn.sm href=(ticket.0) { (ticket.1) }
+                        a.btn.sm href={ "/p/" (pid) "/flags" } { "Flags" }
+                    }
+                }
             }
         }
     }
@@ -236,23 +267,18 @@ mod tests {
     }
 
     #[test]
-    fn each_empty_row_says_the_loop_in_one_sentence_with_one_action() {
+    fn nothing_in_flight_is_one_row_one_sentence_and_the_three_actions() {
         let b = Board::default();
         let html = card(&b);
         let rs = rows(&html);
-        assert_eq!(rs.len(), 3, "{html}");
-        for (r, (title, href)) in rs.iter().zip([
-            ("No goal yet", "/p/p1/goals#set-goal-h"),
-            ("No ticket being measured", "/p/p1/tickets"),
-            ("No flag running", "/p/p1/flags"),
-        ]) {
-            assert!(r.contains(title), "{r}");
-            assert_eq!(r.matches("<p ").count(), 1, "one sentence: {r}");
-            assert_eq!(r.matches(r#"class="btn sm""#).count(), 1, "one action: {r}");
-            assert!(r.contains(&format!(r#"href="{href}""#)), "{r}");
-            // An explained empty state, not zeros.
-            assert!(!r.contains('%') && !r.contains("<ul"), "{r}");
+        assert_eq!(rs.len(), 1, "{html}");
+        let r = &rs[0];
+        assert_eq!(r.matches("<p ").count(), 1, "one sentence: {r}");
+        for href in ["/p/p1/goals#set-goal-h", "/p/p1/tickets", "/p/p1/flags"] {
+            assert!(r.contains(&format!(r#"href="{href}""#)), "{href}: {r}");
         }
+        assert_eq!(r.matches(r#"class="btn sm""#).count(), 3, "{r}");
+        assert!(!r.contains('%') && !r.contains("<ul"), "{r}");
         // With a card on the board, the ticket action drafts it.
         let b = Board {
             insights: vec![Insight {
@@ -268,14 +294,14 @@ mod tests {
         };
         let html = card(&b);
         let rs = rows(&html);
-        let r = &rs[1];
+        let r = &rs[0];
         assert!(
             r.contains("/p/p1/tickets/new?kind=insight&amp;subject=churn_point%3Abilling"),
             "{r}"
         );
-        // A share link keeps the sentences and drops the actions.
+        // A share link keeps the sentence and drops the actions.
         let shared = render_shared(|| in_flight("p1", &b)).into_string();
-        assert_eq!(rows(&shared).len(), 3);
+        assert_eq!(rows(&shared).len(), 1);
         assert!(!shared.contains("btn"), "{shared}");
         assert!(!shared.contains("/p/p1/"), "{shared}");
     }

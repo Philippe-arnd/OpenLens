@@ -100,9 +100,13 @@ pub(crate) fn notes_card(n: &ListedNotes) -> Markup {
     html! {
         section.card.wide aria-labelledby="rel-notes-h" {
             h2 #rel-notes-h { "Release notes" }
-            p.muted.small { "Written from the merged pull requests of each release's commit range, read from GitHub once an hour. No author is kept. A production release's healthy or regressed verdict is written back to GitHub: a commit status, a note in its GitHub release, a comment on each pull request, and an issue when regressed." }
+            @let how = "Written from the merged pull requests of each release's commit range, read from GitHub once an hour. No author is kept. A production release's healthy or regressed verdict is written back to GitHub: a commit status, a note in its GitHub release, a comment on each pull request, and an issue when regressed.";
+            // Not set up: the reason leads, the how is one click away.
             @if let Some(why) = &n.unavailable {
                 p.small { "Not available: " (why) }
+                details { summary.muted.small { "How release notes work" } p.muted.small { (how) } }
+            } @else {
+                p.muted.small { (how) }
             }
             @for r in &n.releases { (one(r)) }
         }
