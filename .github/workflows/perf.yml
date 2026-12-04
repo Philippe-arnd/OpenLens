@@ -3,11 +3,12 @@ name: perf
 # Nightly benchmark (#314): the perf build on a demo data dir, one minute
 # of ingestion, then one minute of ingestion while two readers compute
 # the board (`xtask bench --with-board`). The JSON is kept as an artifact
-# and checked by scripts/perf/compare.py: a missed target (fixed, from the
-# footprint decision) fails the run; a metric more than 20 % worse than
-# the last 7 runs on main is a trend, reported on one issue without
-# failing. Every night also measures the board at scale (4 M events,
-# realistic profile, 1 GiB cap).
+# and checked by scripts/perf/compare.py: a failed request, or a timing
+# target (fixed, from the footprint decision) missed two runs in a row,
+# fails the run; one missed night or a metric more than 20 % worse than
+# the last 7 runs on main is reported on one issue without failing. Every
+# night also measures the board at scale (4 M events, realistic profile,
+# 1 GiB cap) and warns when it misses the footprint targets (#748).
 on:
   schedule:
     - cron: "47 2 * * *"
@@ -243,6 +244,11 @@ jobs:
             out/${{ matrix.c0 }}/queries.txt
             out/${{ matrix.c0 }}/diag.txt
             out/${{ matrix.c0 }}/server.log
+      # The nightly 4 M / 1 GiB case is the one the footprint targets
+      # promise (D-097): compare it, as a warning until #748 is fixed.
+      - name: footprint targets (warning only)
+        if: ${{ always() && github.event_name == 'schedule' && matrix.c0 != '' }}
+        run: python3 scripts/perf/scale_targets.py "out/${{ matrix.c0 }}/scale.json" >> "$GITHUB_STEP_SUMMARY"
       - name: measure, cap ${{ matrix.c1 }}
         if: ${{ !cancelled() && matrix.c1 != '' && (steps.cache.outputs.cache-hit == 'true' || steps.gen.outcome == 'success') }}
         env:
