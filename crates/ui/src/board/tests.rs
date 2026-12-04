@@ -515,6 +515,19 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
 }
 
 #[test]
+fn a_feature_nobody_used_shows_no_completion_even_with_successes() {
+    // Its success event fires elsewhere in the app, without the entry.
+    let b = Board {
+        features: vec![used("export", 40, 10), used("billing", 0, 12)],
+        ..full()
+    };
+    let html = features::features("p1", &Filters::default(), &b).into_string();
+    let billing = column_cell(&html, "billing", "Completion");
+    assert!(!billing.contains('%'), "{billing}");
+    assert!(column_cell(&html, "export", "Completion").contains('%'));
+}
+
+#[test]
 fn a_success_that_fires_on_entry_shows_no_task_time_but_its_finding() {
     let task = |feature: &str, median_secs: f64| openlens_engine::TaskTime {
         feature: feature.into(),
