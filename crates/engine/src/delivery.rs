@@ -34,7 +34,7 @@ pub const DEFAULT_DAYS: i64 = WINDOW_DAYS;
 /// (environment, release, day) rows read at most (latest days first).
 const MAX_DAILY: usize = 20_000;
 /// Why lead time is unknown when no commit range was recorded.
-pub const NO_COMMITS: &str = "unknown: no release recorded when its first commit was made (`openlens-cli release --commit` reads it from the git history; with a GitHub link, the hourly read of each recorded range finds it too)";
+pub const NO_COMMITS: &str = "unknown: no first commit recorded; set it with `openlens-cli release --commit` or a GitHub link";
 
 /// Where an environment's changes come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -296,7 +296,7 @@ pub fn metrics(
     } else if known.first_commit.is_empty() {
         Some(NO_COMMITS.to_owned())
     } else {
-        Some("unknown: no release with a recorded commit range shipped in the period".to_owned())
+        Some("unknown: no release with a first commit shipped in this period".to_owned())
     };
     let (n, failed) = (counted.len(), failures.len());
     Metrics {
