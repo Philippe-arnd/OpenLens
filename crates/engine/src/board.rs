@@ -615,7 +615,14 @@ pub async fn board_reusing(
         })
         .unwrap_or_default();
     // The Retention tile's churn rate and median lifetime (#616): the
-    // Churn page's users query, beside the other blocks.
+    // Churn page's users query, beside the other blocks, with the closed
+    // days from `person_day` (#937).
+    let churn_reads = crate::churn::Reads {
+        src: &src,
+        ident,
+        role: &people.role,
+        rolled: &people.rolled,
+    };
     let (
         (mut cards, readiness),
         journeys,
@@ -635,7 +642,7 @@ pub async fn board_reusing(
         tasks::task_times(q, project, map.map(|(m, _)| m), f, &successes),
         tasks::resurrected(q, project, &p90, f, churn),
         tasks::retention(q, project, &p90, f, ident),
-        crate::churn::line(q, project, map.map(|(m, _)| m), f, &src, ident),
+        crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
         // Plans (#712, #713, D-113): nothing without `plans:` in the map.
         crate::plans::read(

@@ -3,16 +3,33 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
+use chrono::{DateTime, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
 use super::{ChurnLine, median_days};
 use crate::{Filters, INTERACTION, Result, int, text};
 
+/// Where the board's churn line reads its users (#937): the board's event
+/// source and identified-user condition, and `person_day` for the closed
+/// days rolled up with the map in force.
+pub(crate) struct Reads<'a> {
+    /// The board's event source.
+    pub src: &'a str,
+    /// The identified-user condition, on `distinct_id`.
+    pub ident: &'a str,
+    /// The canonical role of `person_day`'s raw `role`.
+    pub role: &'a str,
+    /// Closed days whose `person_day` was rolled with the map in force.
+    pub rolled: &'a [NaiveDate],
+}
+
 /// The board's [`ChurnLine`] (#616): the users query of [`super::churn`] and the
-/// cancellations, on the board's engine `q`, source `src` and
-/// identified-user condition `ident`.
+/// cancellations, on the board's engine `q`, read as `r` says.
+///
+/// A closed day rolled up with the interaction columns (D-148) gives its
+/// users' first and last interactions from `person_day`; every other day,
+/// and every cancellation, from the events (#937).
 ///
 /// One query answers every role of a snapshot (#748): it groups each user
 /// once over all roles and once per role, so the board and its boards
@@ -31,9 +48,9 @@ pub(crate) async fn line(
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
-    src: &str,
-    ident: &str,
+    r: &Reads<'_>,
 ) -> Result<ChurnLine> {
+    let (src, ident) = (r.src, r.ident);
     let c = map.map_or(14, |m| i64::from(m.churn_days()));
     let event = map.and_then(|m| m.churn_event.as_deref());
     let every = Filters {
@@ -59,7 +76,7 @@ pub(crate) async fn line(
     let lines = match fresh {
         Some(l) => l,
         None => {
-            let l = std::sync::Arc::new(lines_now(q, project, event, &every, src, ident, c).await?);
+            let l = std::sync::Arc::new(lines_now(q, project, event, &every, r, c).await?);
             *kept = Some((std::time::Instant::now(), l.clone()));
             l
         }
@@ -73,7 +90,7 @@ pub(crate) async fn line(
         return Ok(none());
     }
     // More roles than one answer holds: this role on its own.
-    let own = lines_now(q, project, event, f, src, ident, c).await?;
+    let own = lines_now(q, project, event, f, r, c).await?;
     Ok(own
         .by_role
         .get(&None::<String>)
@@ -139,23 +156,18 @@ fn line_slot(key: &str) -> LineSlot {
 }
 
 /// One row per (role or every role, lifetime in days, churned) over the
-/// window `w`: the users in it (`n`), and those of them active at the
-/// start of the last churn window `c` (`at_start`), with `today` in days
-/// since 1970. A user's first and last days are those of their
-/// interactions (UTC days, as [`super::users_sql`] reads them); `cancel` marks
-/// the events of a user who cancelled. A row with no `rk` is every role
+/// users of `rows` ([`user_rows`]): the users in it (`n`), and those of
+/// them active at the start of the last churn window `c` (`at_start`),
+/// with `today` in days since 1970. A row with no `rk` is every role
 /// together; the others carry `=` and the role.
-fn lines_sql(src: &str, w: &str, ident: &str, cancel: &str, today: i64, c: i64) -> String {
+fn lines_sql(rows: &str, today: i64, c: i64) -> String {
     let start = today - c;
     let back = start - c;
     format!(
-        "WITH u AS (SELECT rk, \
-           CAST(floor(date_part('epoch', min(CASE WHEN {INTERACTION} THEN timestamp END)) / 86400) AS BIGINT) AS fd, \
-           CAST(floor(date_part('epoch', max(CASE WHEN {INTERACTION} THEN timestamp END)) / 86400) AS BIGINT) AS ld, \
-           max(CASE WHEN {cancel} THEN 1 ELSE 0 END) AS cancelled \
-           FROM (SELECT distinct_id, timestamp, event, \
-                 CASE WHEN role IS NULL THEN '' ELSE '=' || role END AS rk \
-                 FROM {src} WHERE {w} AND {ident} AND ({INTERACTION} OR {cancel})) e \
+        "WITH d AS ({rows}), \
+         u AS (SELECT rk, min(fd) AS fd, max(ld) AS ld, max(cancelled) AS cancelled \
+           FROM (SELECT distinct_id, fd, ld, cancelled, \
+                 CASE WHEN role IS NULL THEN '' ELSE '=' || role END AS rk FROM d) e \
            GROUP BY GROUPING SETS ((distinct_id), (distinct_id, rk))) \
          SELECT rk, ld - fd AS life, \
            CASE WHEN {today} - ld > {c} OR cancelled > 0 THEN 1 ELSE 0 END AS gone, \
@@ -166,6 +178,61 @@ fn lines_sql(src: &str, w: &str, ident: &str, cancel: &str, today: i64, c: i64) 
     )
 }
 
+/// The UTC day (days since 1970) of the timestamp `t`.
+fn epoch_day(t: &str) -> String {
+    format!("CAST(floor(date_part('epoch', {t}) / 86400) AS BIGINT)")
+}
+
+/// One row per user and role over the last 90 days at `now`, with the
+/// filters `f`: `distinct_id`, `role`, the days of their first and last
+/// interactions (`fd`, `ld`; UTC days, as [`super::users_sql`] reads
+/// them) and whether they cancelled (`cancelled`, an event matching
+/// `cancel`). The first of a user's rows is the earliest `fd`, the last
+/// the latest `ld`.
+///
+/// The closed days of `rolled` entirely inside the window come from
+/// `person_day`'s interaction columns, every other day from the events
+/// (D-040, D-148). Cancellations always come from the events: a narrow
+/// scan of the one event.
+fn user_rows(
+    r: &Reads<'_>,
+    rolled: &[NaiveDate],
+    f: &Filters,
+    now: DateTime<Utc>,
+    cancel: &str,
+) -> Result<String> {
+    let (src, ident) = (r.src, r.ident);
+    let w = f.clause_at(90, now)?;
+    let (skip, from_rollup) = crate::board_people::split(rolled, now, 90, f, r.role);
+    let mut sql = format!(
+        "SELECT distinct_id, role, {fd} AS fd, {ld} AS ld, \
+         max(CASE WHEN {cancel} THEN 1 ELSE 0 END) AS cancelled \
+         FROM {src} WHERE {w} AND {ident} AND ({INTERACTION} OR {cancel}){skip} \
+         GROUP BY distinct_id, role",
+        fd = epoch_day(&format!("min(CASE WHEN {INTERACTION} THEN timestamp END)")),
+        ld = epoch_day(&format!("max(CASE WHEN {INTERACTION} THEN timestamp END)")),
+    );
+    let Some(rw) = from_rollup else {
+        return Ok(sql);
+    };
+    sql.push_str(&format!(
+        " UNION ALL SELECT distinct_id, role, fd, ld, 0 AS cancelled FROM \
+         (SELECT person AS distinct_id, {role} AS role, {fd} AS fd, {ld} AS ld \
+          FROM person_day WHERE {rw} AND last_interaction_ts IS NOT NULL) p WHERE {ident}",
+        role = r.role,
+        fd = epoch_day("first_interaction_ts"),
+        ld = epoch_day("last_interaction_ts"),
+    ));
+    if cancel != "FALSE" {
+        sql.push_str(&format!(
+            " UNION ALL SELECT distinct_id, role, CAST(NULL AS BIGINT) AS fd, \
+             CAST(NULL AS BIGINT) AS ld, 1 AS cancelled \
+             FROM {src} WHERE {w} AND {ident} AND {cancel}"
+        ));
+    }
+    Ok(sql)
+}
+
 /// [`line`]'s lines, computed with the filters `f` (their role, if any,
 /// filters the events as on the Churn page).
 async fn lines_now(
@@ -173,20 +240,20 @@ async fn lines_now(
     project: &str,
     event: Option<&str>,
     f: &Filters,
-    src: &str,
-    ident: &str,
+    reads: &Reads<'_>,
     c: i64,
 ) -> Result<Lines> {
     let q = &q.with_params(&f.params()?);
-    let w = f.clause(90)?;
+    let now = Utc::now();
     let cancel = match event {
         Some(ev) => format!("event = {}", crate::lit(ev)?),
         None => "FALSE".to_owned(),
     };
-    let today = Utc::now().timestamp().div_euclid(86_400);
-    let res = q
-        .sql(project, &lines_sql(src, &w, ident, &cancel, today, c))
-        .await?;
+    // Only the days rolled up with the interaction columns (D-148).
+    let rolled = crate::board_people::with_interactions(q, project, reads.rolled).await?;
+    let rows = user_rows(reads, &rolled, f, now, &cancel)?;
+    let today = now.timestamp().div_euclid(86_400);
+    let res = q.sql(project, &lines_sql(&rows, today, c)).await?;
     let mut lives: HashMap<Option<String>, Vec<(i64, bool)>> = HashMap::new();
     let mut out = Lines {
         by_role: HashMap::new(),

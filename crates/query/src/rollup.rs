@@ -56,7 +56,10 @@ fn person_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
          sum(err) AS errors, \
          sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS successes, \
          min(timestamp) AS first_ts, max(timestamp) AS last_ts, \
-         CAST({version} AS BIGINT) AS map_version \
+         CAST({version} AS BIGINT) AS map_version, \
+         sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS interactions, \
+         min(CASE WHEN {INTERACTION} THEN timestamp END) AS first_interaction_ts, \
+         max(CASE WHEN {INTERACTION} THEN timestamp END) AS last_interaction_ts \
          FROM (SELECT distinct_id AS person, environment, release, role, \
                {feature} AS feature, event, session_id, timestamp, {ERROR_COUNT} AS err \
                FROM events WHERE date = '{day}') e \

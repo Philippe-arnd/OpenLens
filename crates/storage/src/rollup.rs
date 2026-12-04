@@ -96,7 +96,12 @@ pub fn metric_schema() -> SchemaRef {
 /// (task events: the map's success events, or any event with a feature
 /// when it declares none) add up over any rows; `sessions` counts the
 /// sessions with an event in the row, so it adds up across days for the
-/// same dimensions, not across features.
+/// same dimensions, not across features. `interactions` counts the events
+/// done on purpose (the board's bounce rule), and `first_interaction_ts`
+/// and `last_interaction_ts` bound them, null when the row has none: the
+/// churn line's activity (#937, D-148). They came after the table: a file
+/// rolled before has none of them, which reads as null, and a reader
+/// tells such a day by a null `interactions`.
 pub fn person_day_schema() -> SchemaRef {
     Arc::new(Schema::new(vec![
         Field::new("person", DataType::Utf8, true),
@@ -111,7 +116,32 @@ pub fn person_day_schema() -> SchemaRef {
         Field::new("first_ts", ts(), true),
         Field::new("last_ts", ts(), true),
         Field::new("map_version", DataType::Int64, true),
+        Field::new("interactions", DataType::Int64, true),
+        Field::new("first_interaction_ts", ts(), true),
+        Field::new("last_interaction_ts", ts(), true),
     ]))
+}
+
+/// The tables that gained columns after days were rolled up, with the
+/// last column each gained (#937, D-148): a day whose file lacks it is
+/// rolled up again, as if the table were missing, while it still has its
+/// events.
+const WIDENED: [(&str, &str); 1] = [("person_day", "last_interaction_ts")];
+
+/// Whether the file of table `name` in the day directory `dir` was
+/// written before the table gained columns ([`WIDENED`]). A file that
+/// cannot be read counts as such, so it is rolled up again.
+fn narrow(dir: &Path, name: &str) -> bool {
+    let Some((_, column)) = WIDENED.iter().find(|(n, _)| *n == name) else {
+        return false;
+    };
+    let Ok(file) = fs::File::open(dir.join(format!("{name}.parquet"))) else {
+        return true;
+    };
+    match ParquetRecordBatchReaderBuilder::try_new(file) {
+        Ok(b) => b.schema().field_with_name(column).is_err(),
+        Err(_) => true,
+    }
 }
 
 /// `session_day` (#493, D-041): one row per session, person, environment,
@@ -294,7 +324,8 @@ pub fn has(root: &Path, project: &str, day: NaiveDate) -> Result<bool> {
 
 /// The tables `day` lacks, in [`tables`] order: all of them for a day
 /// never rolled up, only the newer ones for a day rolled up by an older
-/// release (#451), so the pass computes just those.
+/// release (#451), so the pass computes just those. A table rolled up
+/// before it gained columns ([`WIDENED`]) is lacking too (D-148).
 pub fn lacking(root: &Path, project: &str, day: NaiveDate) -> Vec<&'static str> {
     let dir = day_dir(root, project, day).ok();
     tables()
@@ -302,7 +333,7 @@ pub fn lacking(root: &Path, project: &str, day: NaiveDate) -> Vec<&'static str> 
         .map(|(name, _)| name)
         .filter(|name| {
             dir.as_ref()
-                .is_none_or(|d| !d.join(format!("{name}.parquet")).is_file())
+                .is_none_or(|d| !d.join(format!("{name}.parquet")).is_file() || narrow(d, name))
         })
         .collect()
 }
@@ -321,7 +352,8 @@ pub fn last_closed(now: DateTime<Utc>) -> NaiveDate {
 }
 
 /// Closed days that still have their events and lack a rollup table
-/// (never rolled up, or rolled up before a table was added), oldest first.
+/// (never rolled up, or rolled up before a table was added or gained
+/// columns), oldest first.
 pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<NaiveDate>> {
     let pdir = project_dir(root, project)?;
     if !pdir.is_dir() {
@@ -339,7 +371,7 @@ pub fn missing(root: &Path, project: &str, now: DateTime<Utc>) -> Result<Vec<Nai
         else {
             continue;
         };
-        if path.is_dir() && day <= last_closed && !has(root, project, day)? {
+        if path.is_dir() && day <= last_closed && !lacking(root, project, day).is_empty() {
             days.push(day);
         }
     }
@@ -439,12 +471,16 @@ fn without(
     ids: &HashSet<String>,
 ) -> Result<Option<(&'static str, RecordBatch)>> {
     let file = day.join(format!("{name}.parquet"));
-    let Some(schema) = schema_of(name).filter(|_| file.is_file()) else {
+    if schema_of(name).is_none() || !file.is_file() {
         return Ok(None);
-    };
+    }
+    let reader = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file)?)?;
+    // The file's own columns: one written before its table gained
+    // columns (D-148) keeps the ones it has.
+    let schema = reader.schema().clone();
     let mut kept = Vec::new();
     let mut gone = 0;
-    for b in ParquetRecordBatchReaderBuilder::try_new(fs::File::open(&file)?)?.build()? {
+    for b in reader.build()? {
         let b = b?;
         let Some(col) = b
             .column_by_name("person")
@@ -566,5 +602,69 @@ mod tests {
         assert_eq!(erase(root, "p", &ids).unwrap(), 0);
         drop_project(root, "p").unwrap();
         assert!(!rollups_dir(root, "p").unwrap().exists());
+    }
+
+    /// A `person_day` written before its interaction columns (D-148): the
+    /// day is rolled up again while it has its events, and erasing someone
+    /// from it once they are gone keeps the columns it has.
+    #[test]
+    fn a_person_day_without_its_new_columns_is_rolled_again_and_still_erased() {
+        use arrow::array::{Int64Array, TimestampMicrosecondArray};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let full = person_day_schema();
+        let old: Vec<Field> = full
+            .fields()
+            .iter()
+            .take_while(|f| f.name() != "interactions")
+            .map(|f| f.as_ref().clone())
+            .collect();
+        let old = Arc::new(Schema::new(old));
+        let cols: Vec<arrow::array::ArrayRef> = old
+            .fields()
+            .iter()
+            .map(|f| -> arrow::array::ArrayRef {
+                match (f.name().as_str(), f.data_type()) {
+                    ("person", _) => Arc::new(StringArray::from(vec!["bob", "ann"])),
+                    (_, DataType::Utf8) => Arc::new(StringArray::from(vec![Some("production"); 2])),
+                    (_, DataType::Int64) => Arc::new(Int64Array::from(vec![1; 2])),
+                    _ => Arc::new(TimestampMicrosecondArray::from(vec![0; 2]).with_timezone("UTC")),
+                }
+            })
+            .collect();
+        let narrow_day = RecordBatch::try_new(old, cols).unwrap();
+        fs::create_dir_all(root.join("events/project=p/date=2026-01-02")).unwrap();
+        for d in ["2026-01-01", "2026-01-02"] {
+            let mut tables = all(None);
+            for t in &mut tables {
+                if t.0 == "person_day" {
+                    t.1 = narrow_day.clone();
+                }
+            }
+            assert!(write(root, "p", day(d), generation(), &tables).unwrap());
+        }
+        // Every table is there, but the stored day lacks the new columns.
+        assert!(has(root, "p", day("2026-01-02")).unwrap());
+        assert_eq!(lacking(root, "p", day("2026-01-02")), ["person_day"]);
+        let now = "2026-01-10T12:00:00Z".parse().unwrap();
+        assert_eq!(missing(root, "p", now).unwrap(), [day("2026-01-02")]);
+        // The 1st is past retention: erasing bob trims its old file.
+        let ids: HashSet<String> = ["bob".to_owned()].into();
+        assert_eq!(erase(root, "p", &ids).unwrap(), 2);
+        let file = rollups_dir(root, "p")
+            .unwrap()
+            .join("date=2026-01-01/person_day.parquet");
+        let rows: usize = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(file).unwrap())
+            .unwrap()
+            .build()
+            .unwrap()
+            .map(|b| b.unwrap().num_rows())
+            .sum();
+        assert_eq!(rows, 1);
+        // Rolled with the new columns, the day lacks nothing.
+        let tables = all(None);
+        assert!(write(root, "p", day("2026-01-02"), generation(), &tables).unwrap());
+        assert!(lacking(root, "p", day("2026-01-02")).is_empty());
+        assert!(missing(root, "p", now).unwrap().is_empty());
     }
 }
