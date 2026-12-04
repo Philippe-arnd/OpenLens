@@ -3,6 +3,7 @@
 
 use super::tests::{between, full, page, project};
 use super::*;
+use openlens_engine::RetentionRow;
 
 /// One tile of the outcomes (#616), found by its definition's label.
 fn outcome<'a>(html: &'a str, label: &str) -> &'a str {
@@ -188,4 +189,38 @@ fn quality_adds_the_share_of_server_requests_answered_5xx() {
         quality.contains("No server request stats") && !quality.contains("answered 5xx"),
         "{quality}"
     );
+}
+
+#[test]
+fn the_retention_line_draws_every_complete_cohort_once_there_are_three() {
+    let row = |week: &str, w1: f64| RetentionRow {
+        week: week.into(),
+        users: 20,
+        weeks: vec![w1, 0.1],
+    };
+    let mut rows = vec![
+        row("2026-10-05", 0.6),
+        row("2026-10-12", 0.5),
+        row("2026-10-19", 0.4),
+        row("2026-10-26", 0.3),
+    ];
+    // The newest cohort is still in its week 1: not drawn.
+    rows.push(RetentionRow {
+        week: "2026-11-02".into(),
+        users: 9,
+        weeks: vec![0.9],
+    });
+    let b = Board {
+        retention_trend: openlens_engine::retention_trend(&rows),
+        retention: rows,
+        ..full()
+    };
+    let html = page(&b);
+    let line = between(&html, r#"id="ret-h""#, "</section>");
+    let bars = between(line, r#"<svg class="spark cohorts""#, "</svg>");
+    assert_eq!(bars.matches("<rect").count(), 4, "{bars}");
+    assert!(!bars.contains(&pct(0.9)), "{bars}");
+    // Two cohorts: the line names both, no bars.
+    let two = between(&page(&full()), r#"id="ret-h""#, "</section>").to_owned();
+    assert!(!two.contains("spark cohorts"), "{two}");
 }
