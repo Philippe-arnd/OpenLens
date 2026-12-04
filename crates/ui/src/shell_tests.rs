@@ -412,6 +412,8 @@ fn the_account_button_shows_the_name_and_its_initial() {
     assert!(!named.contains("Settings, profile, log out"));
     let anon = me_button(None).into_string();
     assert!(anon.contains("Account") && !anon.contains("avatar initial"));
+    // One line, nothing to cut off beside the collapse toggle.
+    assert!(!anon.contains("<small>"));
     // A blank name is no name.
     assert_eq!(me_button(Some("  ")).into_string(), anon);
 }
