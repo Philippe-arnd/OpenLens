@@ -823,6 +823,12 @@
   :is(.setup, .form-card) .section-head h2 { margin: 0; font-size: var(--step-2); }
   :is(.setup, .form-card) .section-head p { margin: 0; color: var(--muted); font-size: 13px; }
   .setup .section-head .num { font-size: 13px; }
+  details.install-more { margin-bottom: 16px; }
+  details.install-more > summary { cursor: pointer; padding: 12px 4px; color: var(--muted); font-size: 13px; }
+  /* Setup done: the card folds to its head, one click to the list. */
+  details.setup-done > summary.setup-head { cursor: pointer; list-style: none; }
+  details.setup-done > summary.setup-head::-webkit-details-marker { display: none; }
+  details.setup-done:not([open]) > summary.setup-head { padding-bottom: 18px; }
   svg.progress { display: block; width: 100%; height: 6px; border-radius: var(--r-pill); overflow: hidden; }
   svg.progress .track { fill: var(--line-2); }
   svg.progress .bar { fill: var(--accent); }

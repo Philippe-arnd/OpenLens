@@ -227,8 +227,9 @@ fn incidents(pid: &str, s: &openlens_engine::commands::alerts::Status) -> Cell {
 }
 
 /// The setup: required steps left (admins only know them), raw roles the
-/// feature map does not name.
-fn setup(pid: &str, b: &Board) -> Cell {
+/// feature map does not name. Nothing once all is done: a cell that says
+/// the same every day does not belong on the board (ui-v2.1 §1).
+fn setup(pid: &str, b: &Board) -> Option<Cell> {
     let gaps = b.role_gaps.len();
     let roles = |n: usize| {
         if n == 1 {
@@ -262,26 +263,15 @@ fn setup(pid: &str, b: &Board) -> Cell {
             "Roles and features come raw: no feature map yet".to_owned(),
             map,
         ),
-        Some((_, total)) => (
-            "good",
-            "Done".to_owned(),
-            format!("All {total} required steps; every role mapped"),
-            settings,
-        ),
-        None => (
-            "good",
-            "Mapped".to_owned(),
-            "Every role is in the feature map".to_owned(),
-            map,
-        ),
+        _ => return None,
     };
-    Cell {
+    Some(Cell {
         tone,
         key: "Setup".into(),
         word,
         detail,
         href,
-    }
+    })
 }
 
 /// The strip; nothing when the server set none of its sources (the
@@ -305,7 +295,7 @@ pub(super) fn strip(pid: &str, f: &Filters, b: &Board) -> Markup {
         cells.push(incidents(pid, s));
     }
     if !shared() && (b.alerts.is_some() || b.latest_release.is_some()) {
-        cells.push(setup(pid, b));
+        cells.extend(setup(pid, b));
     }
     if cells.is_empty() {
         return html! {};
