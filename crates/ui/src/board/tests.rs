@@ -814,7 +814,7 @@ fn a_failing_alert_channel_is_flagged_but_never_on_a_share() {
 }
 
 #[test]
-fn the_status_strip_says_each_state_in_a_word_and_stays_when_all_is_fine() {
+fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     let fine = Board {
         alerts: Some(status("up", &[])),
         latest_release: Some(judged(8)),
@@ -826,11 +826,10 @@ fn the_status_strip_says_each_state_in_a_word_and_stays_when_all_is_fine() {
     // Before what to focus on, after the page head.
     assert!(html.find(r#"class="card now""#) < html.find(r#"class="card lead""#));
     let all = cells(&html);
-    assert_eq!(
-        all.len(),
-        4,
-        "App, Latest release, Incidents, Setup: {html}"
-    );
+    // Setup done and every role mapped: no Setup cell, it would say the
+    // same every day.
+    assert_eq!(all.len(), 3, "App, Latest release, Incidents: {html}");
+    assert!(all.iter().all(|c| !c.contains("Setup")), "{html}");
     for c in &all {
         // Fine is shown too: every cell green, with its dot, a word, a
         // line and a link.
