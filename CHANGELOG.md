@@ -41,6 +41,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 - The Docker image pins its base images by digest, and the build fails when the GeoIP database does not match the checksum its publisher lists (#669).
 - The npm packages `@openlens-obs/web` and `@openlens-obs/node` are published by the CI alone, with trusted publishing and provenance; no npm token is stored. CI checkouts no longer keep their credentials, and the auto-merge workflow only merges Renovate's pull requests (#670).
+- Single sign-on gives up on an identity provider that does not answer within 10 seconds and refuses a discovery document that names another issuer. The icon fetcher, uptime probe and alert webhooks also refuse benchmarking (198.18.0.0/15), IETF protocol (192.0.0.0/24), Teredo (2001::/32) and IPv6 documentation (2001:db8::/32) addresses, and never go through a proxy from `HTTP_PROXY`, `HTTPS_PROXY` or `ALL_PROXY` (GHSA-cw55-f4wj-33cv, low).
 
 ### Deprecated
 
