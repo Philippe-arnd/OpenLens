@@ -67,6 +67,9 @@ jobs:
             ./target/debug/openlens > $RUNNER_TEMP/demo.log 2>&1 &
           for i in $(seq 1 30); do curl -fs localhost:8687/healthz && break; sleep 1; done
           node scripts/e2e/readme-shots.mjs http://localhost:8687 adm_ci $RUNNER_TEMP/shots
+          # Every page, before and after setup, for UX reviews (artifact
+          # only); it never fails the release's images.
+          node scripts/e2e/audit-shots.mjs http://localhost:8687 adm_ci $RUNNER_TEMP/audit || echo "::warning::audit screenshots failed"
           if command -v oxipng > /dev/null; then oxipng -q -o 3 --strip safe $RUNNER_TEMP/shots/*.png; fi
       - name: visual diff
         run: |
@@ -98,6 +101,12 @@ jobs:
         with:
           name: readme-shots
           path: ${{ runner.temp }}/shots
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: audit-shots
+          path: ${{ runner.temp }}/audit
           retention-days: 30
       - name: attach the images to the release
         if: env.TAG != ''
