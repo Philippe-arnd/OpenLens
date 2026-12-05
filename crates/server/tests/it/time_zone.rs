@@ -100,11 +100,12 @@ async fn the_api_counts_days_in_utc_whatever_zone_the_project_had() {
     );
 }
 
-/// Projects own no time zone (D-137, #858): a zone sent by an older client
-/// (create, PATCH, `set_timezone`) is accepted, said to be deprecated and
-/// changes nothing visible. It used to be stored and checked (D-017).
+/// Projects own no time zone (D-137, #858), and since 0.13.0 (#947) the
+/// API no longer speaks of one: a `timezone` sent by an older client is
+/// ignored like any unknown field, and no answer carries `timezone` or a
+/// `deprecated` note. It used to be stored and checked (D-017).
 #[tokio::test]
-async fn a_project_time_zone_is_accepted_and_ignored() {
+async fn a_project_time_zone_is_no_longer_part_of_the_api() {
     let h = harness();
     let send = |method: &'static str, path: &'static str, body: &'static str| {
         router(h.state.clone()).oneshot(
@@ -138,8 +139,16 @@ async fn a_project_time_zone_is_accepted_and_ignored() {
         }
     };
     let before = projects().await;
+    assert!(
+        before["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p.get("timezone").is_none()),
+        "{before}"
+    );
     // Created with a zone, even one that is not a zone: no error, and the
-    // project reads like one created without.
+    // answer says nothing of it.
     for (body, id) in [
         (
             r#"{"name":"Paris app","timezone":"Europe/Paris"}"#,
@@ -151,23 +160,18 @@ async fn a_project_time_zone_is_accepted_and_ignored() {
         assert_eq!(created.status(), StatusCode::CREATED, "{body}");
         let v = json(created).await;
         assert_eq!(v["id"], id);
-        assert_eq!(v["timezone"], before["projects"][0]["timezone"], "{v}");
-        assert!(v["deprecated"].as_str().unwrap().contains("D-137"), "{v}");
+        assert!(v.get("timezone").is_none(), "{v}");
+        assert!(v.get("deprecated").is_none(), "{v}");
     }
-    let plain = send("POST", "/api/projects", r#"{"name":"Plain app"}"#)
-        .await
-        .unwrap();
-    assert!(json(plain).await.get("deprecated").is_none());
-    // PATCH with a zone: accepted, said deprecated, nothing changes.
-    let ok = send(
+    // PATCH with only a zone has nothing to change, and changes nothing.
+    let zone_only = send(
         "PATCH",
         "/api/projects/default",
         r#"{"timezone":"America/New_York"}"#,
     )
     .await
     .unwrap();
-    assert_eq!(ok.status(), StatusCode::OK);
-    assert!(json(ok).await["deprecated"].is_string());
+    assert_eq!(zone_only.status(), StatusCode::BAD_REQUEST);
     let after = projects().await;
     let default = |v: &serde_json::Value| {
         v["projects"]
@@ -179,11 +183,6 @@ async fn a_project_time_zone_is_accepted_and_ignored() {
             .unwrap()
     };
     assert_eq!(default(&after), default(&before));
-    // Still a known project, and still something to send.
-    let missing = send("PATCH", "/api/projects/nope", r#"{"timezone":"UTC"}"#)
-        .await
-        .unwrap();
-    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     let nothing = send("PATCH", "/api/projects/default", "{}").await.unwrap();
     assert_eq!(nothing.status(), StatusCode::BAD_REQUEST);
 }

@@ -50,6 +50,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - The replay player loads nothing from another host, so a forged recording cannot reveal the analyst's address or viewing time; recorded pages now show without their remote images and web fonts (D-143). The stdio MCP tools open a file under the read root once, never through a final symlink, and refuse files over 4 MiB (GHSA-cw55-f4wj-33cv, low).
 - MCP tool errors now come inside the `<untrusted-data>` envelope too, as `{"error": "…"}` JSON: an error that echoed a value a visitor sent reached the agent outside it (follow-up to GHSA-r2hp-g88h-4pf2). A client that read error text raw strips the envelope first (`openlens_mcp::unwrap_envelope`).
 
+### Removed
+
+- **A project's time zone** (#947, #858, D-137): the MCP tool `set_timezone`, `init`'s `timezone` argument, `openlens-cli timezone` and `init --timezone` are gone. `POST /api/projects` and `PATCH /api/projects/{id}` ignore a `timezone` field like any unknown field (a `PATCH` with nothing else answers 400 *nothing to change*), and project answers no longer carry `"timezone"` or a `deprecated` note.
+- **The old MCP tool names** (#947, #689): `feature_map_lint`, `flag_set` and the other names listed under *Deprecated* below are now unknown tools; call the verb-first names. Tool descriptions no longer mention them.
+
 ### Deprecated
 
 - **A project's time zone** (#858, D-137): `timezone` in `POST /api/projects` and `PATCH /api/projects/{id}`, the MCP tool `set_timezone` and `init`'s `timezone`, and `openlens-cli timezone` / `init --timezone` are accepted and do nothing (the answer says so in `deprecated`). `"timezone"` in project answers is always `UTC`. All are removed in 0.13.0.
