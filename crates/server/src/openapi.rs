@@ -20,13 +20,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects",
         "admin",
-        "Create a project; returns its key and snippet. `timezone` is deprecated (#858, D-137): accepted and ignored, projects have no time zone; the answer then says so in `deprecated`. Removed in 0.13.0.",
+        "Create a project; returns its key and snippet.",
     ),
     (
         "PATCH",
         "/api/projects/{project}",
         "admin",
-        "Change a project's environment settings (host rules, aliases, hidden environments, checks per environment). A new `environment_rule` also re-labels its host's events of the last 30 days (returned as `relabel`) unless `relabel` is false. `timezone` is deprecated (#858, D-137): accepted and ignored, projects have no time zone; the answer says so in `deprecated`. Removed in 0.13.0.",
+        "Change a project's environment settings (host rules, aliases, hidden environments, checks per environment). A new `environment_rule` also re-labels its host's events of the last 30 days (returned as `relabel`) unless `relabel` is false.",
     ),
     (
         "GET",

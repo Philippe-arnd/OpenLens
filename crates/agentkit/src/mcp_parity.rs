@@ -11,7 +11,7 @@ use openlens_mcp::Tools;
 use serde_json::json;
 
 use crate::mcp::OpenLensTools;
-use crate::mcp_profile::{EVERY_PROFILE, OPS_TOOLS, PRODUCT_TOOLS, Profile, RENAMED};
+use crate::mcp_profile::{EVERY_PROFILE, OPS_TOOLS, PRODUCT_TOOLS, Profile};
 
 fn served(profile: Profile) -> Vec<&'static str> {
     let dir = tempfile::tempdir().unwrap();
@@ -176,7 +176,6 @@ const NOT_COMMANDS: &[&str] = &[
     "guide",
     "projects",
     "init",
-    "set_timezone",
     "lint_feature_map",
     "push_feature_map",
     "map_health",
@@ -417,40 +416,66 @@ fn tool_names_put_the_verb_first() {
     }
 }
 
-/// #689: a former name still runs its tool for one minor version, is not
-/// listed, and the new name's description says it is deprecated.
+/// Tool names removed in 0.13.0 (#947): the names before #689 and
+/// `set_timezone` (#858, D-137). Each is an unknown tool in every profile,
+/// with the usual error, and no description still points to it.
+const REMOVED: &[&str] = &[
+    "alert_set",
+    "announcement_close",
+    "announcement_delete",
+    "announcement_edit",
+    "announcement_send",
+    "announcement_update",
+    "approval_list",
+    "approval_request",
+    "availability_target",
+    "board_job",
+    "deploy_hook",
+    "environments",
+    "feature_map_lint",
+    "feature_map_push",
+    "flag_set",
+    "flag_update",
+    "instance_status_page_set",
+    "job_set",
+    "login_link",
+    "maintenance_set",
+    "onboarding_note",
+    "status_page_set",
+    "survey_set",
+    "ticket_target",
+    "token_create",
+    "token_owner",
+    "token_revoke",
+    "winback_flag",
+    "set_timezone",
+];
+
 #[test]
-fn a_former_tool_name_still_runs_and_is_marked_deprecated() {
-    let all = served(Profile::All);
+fn a_removed_tool_name_is_an_unknown_tool() {
     let listed = listed_tools();
     let dir = tempfile::tempdir().unwrap();
-    let tools = OpenLensTools::new(crate::Offline, dir.path(), dir.path(), Profile::All).unwrap();
-    for (old, new) in RENAMED {
-        assert!(!all.contains(old), "`{old}` is renamed: list only `{new}`");
-        assert!(
-            all.contains(new),
-            "`{old}` became `{new}`, which is not a tool"
-        );
-        let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": old, "arguments": {}}});
-        let reply = openlens_mcp::handle(&tools, "openlens", "0", &req).unwrap();
-        assert!(
-            reply["error"].is_null() && reply["result"].is_object(),
-            "`{old}` still runs `{new}`: {reply}"
-        );
-        let text = listed
-            .iter()
-            .find(|t| t["name"] == *new)
-            .and_then(|t| t["description"].as_str())
-            .unwrap_or_default();
-        assert!(
-            text.contains(&format!("`{old}`")) && text.contains("deprecated"),
-            "`{new}` says `{old}` is deprecated: {text}"
-        );
+    for profile in [Profile::All, Profile::Product, Profile::Ops] {
+        let tools = OpenLensTools::new(crate::Offline, dir.path(), dir.path(), profile).unwrap();
+        for old in REMOVED {
+            let req = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": old, "arguments": {}}});
+            let reply = openlens_mcp::handle(&tools, "openlens", "0", &req).unwrap();
+            let message = reply["error"]["message"].as_str().unwrap_or_default();
+            assert!(
+                message.contains("unknown tool"),
+                "`{old}` was removed in 0.13.0: {reply}"
+            );
+        }
     }
-    // A former name of another profile's tool is refused with that profile.
-    let product =
-        OpenLensTools::new(crate::Offline, dir.path(), dir.path(), Profile::Product).unwrap();
-    let err = product.call("alert_set", &json!({})).unwrap_err();
-    assert!(err.contains("--profile ops"), "{err}");
+    for t in &listed {
+        let text = t["description"].as_str().unwrap_or_default();
+        for old in REMOVED {
+            assert!(
+                !text.contains(&format!("`{old}`")),
+                "`{}` still names the removed `{old}`: {text}",
+                t["name"]
+            );
+        }
+    }
 }

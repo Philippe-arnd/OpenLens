@@ -128,11 +128,7 @@ async fn an_agent_uses_the_tools_over_http_with_its_token() {
         "/mcp",
         &read,
         None,
-        call(
-            4,
-            "set_timezone",
-            serde_json::json!({"project": "default", "timezone": "Europe/Paris"}),
-        ),
+        call(4, "init", serde_json::json!({"name": "Read-only attempt"})),
     )
     .await;
     assert_eq!(v["result"]["isError"], true, "{v}");

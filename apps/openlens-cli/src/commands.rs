@@ -209,18 +209,6 @@ pub(super) enum Command {
         /// Project name (usually the app's name).
         #[arg(long)]
         name: String,
-        /// Deprecated and ignored (D-137): projects have no time zone.
-        /// Removed in 0.13.0.
-        #[arg(long)]
-        timezone: Option<String>,
-    },
-    /// Deprecated (D-137): projects have no time zone, so this changes
-    /// nothing. Removed in 0.13.0.
-    Timezone {
-        /// Project id.
-        project: String,
-        /// IANA time zone name.
-        timezone: String,
     },
     /// Delete a project and all its data (events, replays, people, flags,
     /// surveys, feature map). Irreversible: repeat the id with --confirm.
