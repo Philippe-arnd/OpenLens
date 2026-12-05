@@ -185,7 +185,7 @@ async fn list_projects(State(state): State<AppState>, headers: HeaderMap) -> Res
     let only = crate::scopes::limited_to(&state, &headers);
     match tokio::task::spawn_blocking(move || meta.projects()).await {
         Ok(Ok(ps)) => Json(json!({
-            "projects": ps.iter().filter(|p| only.as_ref().is_none_or(|l| l.contains(&p.id))).map(|p| json!({"id": p.id, "name": p.name, "key": p.api_key, "timezone": "UTC"})).collect::<Vec<_>>()
+            "projects": ps.iter().filter(|p| only.as_ref().is_none_or(|l| l.contains(&p.id))).map(|p| json!({"id": p.id, "name": p.name, "key": p.api_key})).collect::<Vec<_>>()
         }))
         .into_response(),
         _ => err(StatusCode::INTERNAL_SERVER_ERROR, "metadata store unavailable"),
@@ -195,14 +195,7 @@ async fn list_projects(State(state): State<AppState>, headers: HeaderMap) -> Res
 #[derive(Deserialize)]
 struct NewProject {
     name: String,
-    /// Deprecated (D-137): accepted and ignored, projects own no time zone.
-    #[serde(default)]
-    timezone: Option<Value>,
 }
-
-/// What a response says when a request still sends a project `timezone`
-/// (deprecated by D-137, #858).
-pub(crate) const ZONE_IGNORED: &str = "timezone is deprecated and ignored: projects have no time zone. Pages follow each reader's zone; the API counts days in UTC unless ?tz= is given (D-137).";
 
 /// A valid IANA time zone name (`Europe/Paris`, `UTC`), or an error message.
 pub(crate) fn check_timezone(tz: &str) -> Result<String, &'static str> {
@@ -214,18 +207,14 @@ pub(crate) fn check_timezone(tz: &str) -> Result<String, &'static str> {
 
 #[derive(Deserialize)]
 struct ProjectUpdate {
-    /// Deprecated (D-137): accepted and ignored.
-    #[serde(default)]
-    timezone: Option<Value>,
     /// Environment host rules (#410, D-034).
     #[serde(flatten)]
     rules: crate::environments::RuleChange,
 }
 
 /// `PATCH /api/projects/{id}` with the environment changes of
-/// [`crate::environments::RuleChange`] (D-034). A `timezone` (older
-/// clients, `set_timezone`) is accepted and changes nothing (D-137): the
-/// answer says so in `deprecated`.
+/// [`crate::environments::RuleChange`] (D-034). Projects have no time
+/// zone (D-137): like any unknown field, `timezone` is ignored.
 async fn update_project(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -235,8 +224,7 @@ async fn update_project(
     if let Some(r) = guard(&state, &headers) {
         return r;
     }
-    let zone_sent = body.timezone.is_some();
-    if !zone_sent && body.rules.is_empty() {
+    if body.rules.is_empty() {
         return err(
             StatusCode::BAD_REQUEST,
             "nothing to change: send an environment change (environment_rule, environment_alias, hide_environment, environment_monitor, ...)",
@@ -244,10 +232,6 @@ async fn update_project(
     }
     if let Err(r) = known_project(&state, &project).await {
         return *r;
-    }
-    if body.rules.is_empty() {
-        return Json(json!({ "id": project, "timezone": "UTC", "deprecated": ZONE_IGNORED }))
-            .into_response();
     }
     let (st, id) = (state.clone(), project.clone());
     let changed = tokio::task::spawn_blocking(move || {
@@ -273,9 +257,6 @@ async fn update_project(
     v["id"] = json!(project);
     if !relabel.is_null() {
         v["relabel"] = relabel;
-    }
-    if zone_sent {
-        v["deprecated"] = json!(ZONE_IGNORED);
     }
     Json(v).into_response()
 }
@@ -328,7 +309,6 @@ async fn create_project(
     if body.name.trim().is_empty() || body.name.len() > 80 {
         return err(StatusCode::BAD_REQUEST, "name must be 1-80 characters");
     }
-    let zone_sent = body.timezone.is_some();
     let meta = state.meta.clone();
     let host = crate::public_url(&headers);
     // A project-limited token got here only as an App maintainer's (#844,
@@ -347,16 +327,11 @@ async fn create_project(
         Ok(Ok(p)) => {
             // Credited to the token that created it (#668, #776).
             crate::privacy::audit(&state, &headers, Some(&p.id), "project.create", "(api)");
-            // `timezone` stays in the answer, always UTC, for older
-            // clients until it is removed (D-137).
-            let mut v = json!({
-                "id": p.id, "name": p.name, "key": p.api_key, "timezone": "UTC",
+            let v = json!({
+                "id": p.id, "name": p.name, "key": p.api_key,
                 "snippet": format!(r#"<script src="{host}/c.js" data-key="{}" defer></script>"#, p.api_key),
                 "guide": format!("{host}/agents.md"),
             });
-            if zone_sent {
-                v["deprecated"] = json!(ZONE_IGNORED);
-            }
             (StatusCode::CREATED, Json(v)).into_response()
         }
         Ok(Err(e)) => err(StatusCode::CONFLICT, &e.to_string()),

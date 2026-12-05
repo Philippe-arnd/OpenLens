@@ -261,11 +261,8 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
-        Command::Init { name, timezone } => {
-            let mut body = json!({ "name": name });
-            if let Some(tz) = timezone {
-                body["timezone"] = json!(tz);
-            }
+        Command::Init { name } => {
+            let body = json!({ "name": name });
             let c = client()?;
             let (status, mut v) = c.call("POST", "/api/projects", Some(Body::Json(body)))?;
             if status == 201 {
@@ -273,15 +270,6 @@ fn run(cli: Cli) -> Result<bool, String> {
             }
             out(&v);
             Ok(status == 201)
-        }
-        Command::Timezone { project, timezone } => {
-            let (status, v) = client()?.call(
-                "PATCH",
-                &format!("/api/projects/{project}"),
-                Some(Body::Json(json!({ "timezone": timezone }))),
-            )?;
-            out(&v);
-            Ok(status == 200)
         }
         Command::Features {
             action:

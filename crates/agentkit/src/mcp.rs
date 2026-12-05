@@ -137,13 +137,7 @@ impl<A: Api> OpenLensTools<A> {
                 name: "init",
                 effect: Effect::Additive,
                 description: "Create a project; returns the capture key, the snippet to add to the app and, under keep_it_running, the deploy hook URL (shown only here: store it as a secret at once) and the steps that measure every release. A project has no time zone: pages follow each reader's zone, the API counts days in UTC (D-137).",
-                input_schema: json!({"type":"object","properties":{"name":{"description":"The project's name, shown in the dashboard","type":"string"},"timezone":{"description":"Deprecated and ignored (D-137): projects have no time zone. Removed in 0.13.0.","type":"string"}},"required":["name"]}),
-            },
-            ToolSpec {
-                name: "set_timezone",
-                effect: Effect::Destructive,
-                description: "Deprecated (#858, D-137): projects have no time zone, so this is accepted and changes nothing; removed in 0.13.0. Pages follow each reader's zone and the API counts days in UTC.",
-                input_schema: json!({"type":"object","properties":{"project":{"description":"Project id, as `projects` lists them","type":"string"},"timezone":{"description":"IANA time zone name, e.g. Europe/Paris","type":"string"}},"required":["project","timezone"]}),
+                input_schema: json!({"type":"object","properties":{"name":{"description":"The project's name, shown in the dashboard","type":"string"}},"required":["name"]}),
             },
             ToolSpec {
                 name: "lint_feature_map",
@@ -388,7 +382,6 @@ impl<A: Api> Tools for OpenLensTools<A> {
     }
 
     fn unavailable(&self, name: &str) -> Option<String> {
-        let name = crate::mcp_profile::current(name).unwrap_or(name);
         self.profile.refusal(name)
     }
 
@@ -396,17 +389,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
         self.client.set_client(&client.name, &client.version);
     }
 
-    fn renamed(&self, name: &str) -> Option<&'static str> {
-        crate::mcp_profile::current(name)
-    }
-
-    fn former_name(&self, tool: &str) -> Option<String> {
-        crate::mcp_profile::former_name(tool)
-    }
-
     fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
-        // A former name runs its tool (#689).
-        let name = crate::mcp_profile::current(name).unwrap_or(name);
         if !self.profile.serves(name) {
             return Err(self
                 .profile
@@ -425,26 +408,13 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             "init" => {
                 let name = s(args, "name").ok_or("name is required")?;
-                let mut body = json!({ "name": name });
-                if let Some(tz) = s(args, "timezone") {
-                    body["timezone"] = json!(tz);
-                }
+                let body = json!({ "name": name });
                 let (st, mut v) = c.call("POST", "/api/projects", Some(Body::Json(body)))?;
                 // As `openlens-cli init` (#799): the deploy hook URL, shown
                 // only here, and the steps that keep the project running.
                 if st == 201 {
                     v["keep_it_running"] = crate::keep_it_running(c, &v);
                 }
-                ok_or(st, v)
-            }
-            "set_timezone" => {
-                let project = s(args, "project").ok_or("project is required")?;
-                let tz = s(args, "timezone").ok_or("timezone is required")?;
-                let (st, v) = c.call(
-                    "PATCH",
-                    &format!("/api/projects/{project}"),
-                    Some(Body::Json(json!({ "timezone": tz }))),
-                )?;
                 ok_or(st, v)
             }
             "lint_feature_map" => crate::mcp_files::lint(self.read_root.as_deref(), args),
