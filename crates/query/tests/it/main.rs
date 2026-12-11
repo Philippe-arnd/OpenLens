@@ -712,19 +712,28 @@ async fn audience_columns_group_page_views_by_device() {
     let devices: std::collections::BTreeSet<_> = r
         .rows
         .iter()
-        .filter_map(|row| row["device"].as_str())
+        .filter_map(|row| row.get("device").and_then(|v| v.as_str()))
         .collect();
     assert!(devices.contains("phone") && devices.contains("desktop"));
-    let phone = r.rows.iter().find(|row| row["device"] == "phone").unwrap();
+    let phone = r
+        .rows
+        .iter()
+        .find(|row| row.get("device").is_some_and(|v| v == "phone"))
+        .unwrap();
     let desktop = r
         .rows
         .iter()
-        .find(|row| row["device"] == "desktop")
+        .find(|row| row.get("device").is_some_and(|v| v == "desktop"))
         .unwrap();
     assert!(phone["n"].as_i64() > desktop["n"].as_i64());
     assert_ne!(phone["country"], desktop["country"]);
-    // Only page views carry the facts: the custom event reads NULL.
-    assert!(r.rows.iter().any(|row| row["device"].is_null()));
+    // Only page views carry the facts: the custom event reads NULL (a
+    // NULL is left out of its row).
+    assert!(
+        r.rows
+            .iter()
+            .any(|row| row.get("device").is_none_or(|v| v.is_null()))
+    );
 
     let r = q
         .sql(
