@@ -387,7 +387,8 @@ async fn the_session_digest_merges_events_and_recording_without_masked_text() {
     let moments = mcp["moments"].as_array().unwrap();
     let first = |kind: &str| moments.iter().find(|m| m["kind"] == kind).cloned();
     let rage = first("rage").expect("the burst on Save");
-    assert_eq!(rage["label"], "Save", "{mcp}");
+    // Labelled as `pages` labels it (D-154): the feature first, then the text.
+    assert_eq!(rage["label"], rage["feature"], "{mcp}");
     assert!(rage["count"].as_i64().unwrap() >= 3);
     let dead = first("dead_click").expect("the help link nothing answered");
     assert!(dead["label"].as_str().unwrap().contains("help"), "{dead}");
