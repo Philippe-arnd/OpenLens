@@ -12,9 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use openlens_engine::commands::{
-    Caller, Command, Error, alerts, explore, goals, pages, tickets,
-};
+use openlens_engine::commands::{Caller, Command, Error, alerts, explore, goals, pages, tickets};
 use openlens_meta::Project;
 use serde::Deserialize;
 use serde_json::{Value, json};

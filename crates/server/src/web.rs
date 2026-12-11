@@ -822,7 +822,10 @@ async fn pages_page(
     );
     // The vitals are a column: without them the page still shows the rest.
     let vitals = vitals.unwrap_or_default();
-    let (b, list) = (b.map_err(|e| e.to_string()), list.map_err(|e| e.to_string()));
+    let (b, list) = (
+        b.map_err(|e| e.to_string()),
+        list.map_err(|e| e.to_string()),
+    );
     match (b, list) {
         (Ok(mut b), Ok(l)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;

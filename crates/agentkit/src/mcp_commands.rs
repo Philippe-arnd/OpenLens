@@ -622,7 +622,10 @@ const AGENT_CELLS: i64 = 500;
 /// `pages`: `pages.list`; with `path`, `pages.click_map` (#961).
 fn pages(c: &dyn Api, args: &Value) -> Result<Value, String> {
     if s(args, "path").is_none_or(|p| p.trim().is_empty()) {
-        return get(c, &query(args, "/pages", &["env", "role", "release", "viewport"]));
+        return get(
+            c,
+            &query(args, "/pages", &["env", "role", "release", "viewport"]),
+        );
     }
     let keys = ["path", "env", "role", "release", "viewport"];
     let mut path = query(args, "/pages/map", &keys);

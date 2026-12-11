@@ -30,9 +30,9 @@ fn failed(e: EngineError) -> Error {
 fn viewport(v: Option<&str>) -> Result<Option<Viewport>, Error> {
     match v.map(str::trim) {
         None | Some("") => Ok(None),
-        Some(s) => Viewport::parse(s).map(Some).ok_or_else(|| {
-            Error::Invalid("viewport must be mobile, tablet or desktop".to_owned())
-        }),
+        Some(s) => Viewport::parse(s)
+            .map(Some)
+            .ok_or_else(|| Error::Invalid("viewport must be mobile, tablet or desktop".to_owned())),
     }
 }
 
