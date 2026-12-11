@@ -106,3 +106,70 @@ export function inpParts(start: number, procStart: number, procEnd: number, dura
 export function deviceClass(coarse: boolean, shortSide: number): string {
   return !coarse ? "desktop" : shortSide < 600 ? "phone" : "tablet";
 }
+
+/** The times of a navigation entry `ttfbParts` reads (a
+ * `PerformanceNavigationTiming` fits). */
+export interface NavTimes {
+  type?: string;
+  activationStart?: number;
+  domainLookupStart: number;
+  domainLookupEnd: number;
+  connectStart: number;
+  connectEnd: number;
+  secureConnectionStart: number;
+  requestStart: number;
+  responseStart: number;
+}
+
+/**
+ * TTFB in parts (#958; Navigation Timing), in ms from activation:
+ * `$wait` before the lookup (redirects, service worker, HTTP cache),
+ * `$dns`, `$connect` (TLS included; `$tls` alone when the connection was
+ * secure and new), `$server` (request sent to first byte: proxy and app)
+ * and `$nav_type` (navigate, reload, back_forward, or prerender).
+ */
+export function ttfbParts(n: NavTimes): Record<string, string | number> {
+  const a = n.activationStart || 0;
+  const t = (x: number) => Math.max(x - a, 0);
+  const d = (from: number, to: number) => Math.round(Math.max(t(to) - t(from), 0));
+  const f: Record<string, string | number> = {
+    $wait: Math.round(t(n.domainLookupStart)),
+    $dns: d(n.domainLookupStart, n.domainLookupEnd),
+    $connect: d(n.connectStart, n.connectEnd),
+    $server: d(n.requestStart, n.responseStart),
+    $nav_type: a > 0 ? "prerender" : n.type || "navigate",
+  };
+  if (n.secureConnectionStart > 0) f.$tls = d(n.secureConnectionStart, n.connectEnd);
+  return f;
+}
+
+/** A moment of a request: the time (ms) and how many times the page had
+ * been hidden; `hidden`, whether it is hidden now. */
+export interface At {
+  t: number;
+  h: number;
+  hidden?: boolean;
+}
+
+/** How a request failed (#958): `$ms` from send to failure, `$hidden` when
+ * the page was hidden at the failure or during the request (the app sent
+ * to the background, the OS stopping it), `$aborted` when the app or the
+ * browser aborted it (an `AbortError`, not a network failure). */
+export function failFacts(start: At, end: At, err?: unknown): { $ms: number; $hidden: boolean; $aborted: boolean } {
+  return {
+    $ms: Math.min(Math.max(Math.round(end.t - start.t), 0), 3_600_000),
+    $hidden: !!end.hidden || end.h !== start.h,
+    $aborted: (err as { name?: unknown } | undefined)?.name === "AbortError",
+  };
+}
+
+/** The visitor's network as the browser says it: `$network` (effective
+ * type) and `$rtt` only where the browser has them, and `$online`. */
+export function netFacts(nav: { onLine?: boolean; connection?: { effectiveType?: unknown; rtt?: unknown } }): Record<string, string | number | boolean> {
+  const f: Record<string, string | number | boolean> = {};
+  const c = nav.connection;
+  if (c && typeof c.effectiveType === "string" && /^[a-z0-9-]{1,12}$/.test(c.effectiveType)) f.$network = c.effectiveType;
+  if (c && typeof c.rtt === "number" && isFinite(c.rtt)) f.$rtt = c.rtt;
+  if (typeof nav.onLine === "boolean") f.$online = nav.onLine;
+  return f;
+}

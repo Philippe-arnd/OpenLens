@@ -64,20 +64,72 @@ fn fallback_449(column: &str) -> Option<String> {
     })
 }
 
-/// The view's expression for the stored column `column` (`r.<column>`
-/// for an untyped one).
+/// The view's column for the stored column `column` (`r.<column>` for
+/// an untyped one).
 pub(crate) fn select(column: &str) -> String {
-    if let Some((event, f)) = fallback_482(column) {
-        return format!(
-            "CASE WHEN r.facts_version IS NULL AND r.event = '{event}' THEN {f} \
-             ELSE r.{column} END AS {column}"
-        );
-    }
-    match fallback_449(column) {
-        Some(f) => format!(
-            "CASE WHEN r.event = '$vital' AND r.vital_name IS NULL THEN {f} \
-             ELSE r.{column} END AS {column}"
-        ),
+    match expr(column) {
+        Some(e) => format!("{e} AS {column}"),
         None => format!("r.{column}"),
     }
+}
+
+/// The view's expression for the typed column `column`, without its
+/// name, or `None` for an untyped one.
+fn expr(column: &str) -> Option<String> {
+    if let Some((event, f)) = fallback_482(column) {
+        return Some(format!(
+            "CASE WHEN r.facts_version IS NULL AND r.event = '{event}' THEN {f} \
+             ELSE r.{column} END"
+        ));
+    }
+    fallback_449(column).map(|f| {
+        format!(
+            "CASE WHEN r.event = '$vital' AND r.vital_name IS NULL THEN {f} \
+             ELSE r.{column} END"
+        )
+    })
+}
+
+/// The audience columns of the `events` view (#951, D-152), in order:
+/// the facts the browser SDK and the server put on page views
+/// (`$country`, `$device`, `$browser`, `$os`, `$lang`, `$sw`,
+/// `$channel`), so a query groups by `device` instead of parsing
+/// `properties`. Read on page views only (other events carry none and
+/// read NULL), and only when a query names them: a view's unused column
+/// is not computed. Nothing is stored.
+pub(crate) const AUDIENCE: [&str; 7] = [
+    "country",
+    "device",
+    "browser",
+    "os",
+    "lang",
+    "screen_width",
+    "channel",
+];
+
+/// The view's expressions for [`AUDIENCE`], each `… AS <name>`.
+pub(crate) fn audience() -> Vec<String> {
+    // `"$<key>":"<value>"`, the value's characters and length bounded.
+    let text = |k: &str, class: &str| {
+        format!("regexp_match(r.properties, '\"\\${k}\":\\s*\"({class})\"')[1]")
+    };
+    AUDIENCE
+        .iter()
+        .map(|name| {
+            let e = match *name {
+                "country" => text("country", "[A-Z]{2}"),
+                "device" => text("device", "[a-z]{1,12}"),
+                "browser" => text("browser", "[A-Za-z ]{1,40}"),
+                "os" => text("os", "[A-Za-z ]{1,40}"),
+                "lang" => text("lang", "[A-Za-z0-9-]{1,35}"),
+                "screen_width" => {
+                    "CAST(regexp_match(r.properties, '\"\\$sw\":\\s*([0-9]{1,6})')[1] AS BIGINT)"
+                        .to_owned()
+                }
+                // Stored since #482 as `acq_channel`: the same value.
+                _ => expr("acq_channel").unwrap_or_else(|| "r.acq_channel".to_owned()),
+            };
+            format!("CASE WHEN r.event = '$pageview' THEN {e} END AS {name}")
+        })
+        .collect()
 }

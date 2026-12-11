@@ -293,7 +293,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "vitals",
                 effect: Effect::ReadOnly,
-                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating, good/poor thresholds, the worst pages at p75, the p75 per device class and the elements most often behind slow measurements (LCP, INP, CLS), the dominant cause with the part of the vital that weighs most (likely_cause), and what to do, most likely cause first.",
+                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating, good/poor thresholds, the worst pages at p75, the p75 per device class and the elements most often behind slow measurements (LCP, INP, CLS), the dominant cause with the part of the vital that weighs most (likely_cause), and what to do, most likely cause first. For TTFB, `ttfb` says where its slow measurements went: the visitor's network, connection setup (DNS, TCP, TLS), redirects, or the server side, split into proxy or app with the server SDK's route stats; `unknown` when the browser SDK did not send the parts (never guessed), and `not_the_app` when no release caused it.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
             },
             ToolSpec {
@@ -305,7 +305,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "sql",
                 effect: Effect::ReadOnly,
-                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date. Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period.",
+                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period.",
                 input_schema: json!({"type":"object","properties":with(json!({"query":{"description":"One read-only SQL statement on the table `events`","type":"string"},"limit":{"description":"Rows returned at most (default 200)","type":"integer","minimum":1,"maximum":SQL_MAX_ROWS}})),"required":["query"]}),
             },
             ToolSpec {

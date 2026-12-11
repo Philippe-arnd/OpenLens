@@ -41,3 +41,49 @@ export declare function inpParts(start: number, procStart: number, procEnd: numb
 /** phone, tablet or desktop: a touch screen as primary pointer, split on its
  * short side (the same words the server uses for page views). */
 export declare function deviceClass(coarse: boolean, shortSide: number): string;
+/** The times of a navigation entry `ttfbParts` reads (a
+ * `PerformanceNavigationTiming` fits). */
+export interface NavTimes {
+    type?: string;
+    activationStart?: number;
+    domainLookupStart: number;
+    domainLookupEnd: number;
+    connectStart: number;
+    connectEnd: number;
+    secureConnectionStart: number;
+    requestStart: number;
+    responseStart: number;
+}
+/**
+ * TTFB in parts (#958; Navigation Timing), in ms from activation:
+ * `$wait` before the lookup (redirects, service worker, HTTP cache),
+ * `$dns`, `$connect` (TLS included; `$tls` alone when the connection was
+ * secure and new), `$server` (request sent to first byte: proxy and app)
+ * and `$nav_type` (navigate, reload, back_forward, or prerender).
+ */
+export declare function ttfbParts(n: NavTimes): Record<string, string | number>;
+/** A moment of a request: the time (ms) and how many times the page had
+ * been hidden; `hidden`, whether it is hidden now. */
+export interface At {
+    t: number;
+    h: number;
+    hidden?: boolean;
+}
+/** How a request failed (#958): `$ms` from send to failure, `$hidden` when
+ * the page was hidden at the failure or during the request (the app sent
+ * to the background, the OS stopping it), `$aborted` when the app or the
+ * browser aborted it (an `AbortError`, not a network failure). */
+export declare function failFacts(start: At, end: At, err?: unknown): {
+    $ms: number;
+    $hidden: boolean;
+    $aborted: boolean;
+};
+/** The visitor's network as the browser says it: `$network` (effective
+ * type) and `$rtt` only where the browser has them, and `$online`. */
+export declare function netFacts(nav: {
+    onLine?: boolean;
+    connection?: {
+        effectiveType?: unknown;
+        rtt?: unknown;
+    };
+}): Record<string, string | number | boolean>;

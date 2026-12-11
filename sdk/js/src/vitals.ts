@@ -8,16 +8,19 @@
  * `$load_delay`, `$load_time`, `$render_delay`; INP `$el`, `$input`
  * (pointer, keyboard) and the parts `$input_delay`, `$processing`,
  * `$presentation`; CLS `$el`, the element that moved most in the worst
- * burst. Selectors carry no text (see attribution.ts).
+ * burst. Selectors carry no text (see attribution.ts). TTFB's parts
+ * `$wait`, `$dns`, `$connect`, `$tls`, `$server` and `$nav_type` (#958);
+ * on every vital the network as the browser says it (`$network`, `$rtt`
+ * where it has them, `$online`).
  *
  * FCP and LCP are a visitor waiting only while the page is shown: a paint
  * after the first time the page was hidden (a tab opened in the
  * background) is not reported, and a prerendered page counts from its
  * activation (#956; Page Visibility and Prerendering specs).
  */
-import { deviceClass, hidden, inpParts, lcpParts, resourcePath, selector } from "./attribution";
+import { deviceClass, hidden, inpParts, lcpParts, netFacts, resourcePath, selector, ttfbParts } from "./attribution";
 
-export type Facts = Record<string, string | number>;
+export type Facts = Record<string, string | number | boolean>;
 type Report = (name: string, value: number, rating: string, facts: Facts) => void;
 
 const THRESHOLDS: Record<string, [number, number]> = {
@@ -91,7 +94,10 @@ export function trackVitals(report: Report): void {
   const act = nav?.activationStart || 0;
   const since = (t: number) => Math.max(t - act, 0);
   const ttfb = nav && nav.responseStart > 0 ? since(nav.responseStart) : 0;
-  if (ttfb) values.TTFB = ttfb;
+  if (ttfb) {
+    values.TTFB = ttfb;
+    facts.TTFB = ttfbParts(nav!);
+  }
 
   observe("paint", (es) => {
     for (const e of es) if (e.name === "first-contentful-paint" && shown(e)) values.FCP = since(e.startTime);
@@ -168,11 +174,12 @@ export function trackVitals(report: Report): void {
   const flush = (force: boolean) => {
     if (sent || (!force && document.visibilityState !== "hidden")) return;
     sent = true;
+    const net = netFacts(navigator as Navigator & { connection?: object });
     for (const name of Object.keys(values)) {
       const v = values[name];
       if (v === undefined) continue;
       const value = name === "CLS" ? Math.round(v * 1000) / 1000 : Math.round(v);
-      report(name, value, rate(name, value), { ...facts[name], ...(device ? { $device: device } : {}) });
+      report(name, value, rate(name, value), { ...facts[name], ...net, ...(device ? { $device: device } : {}) });
     }
   };
   // Registered before the SDK's own flush listeners, so vitals join the

@@ -493,6 +493,11 @@ pub(crate) fn slow_pages(vitals: &[crate::Vital], why: &[crate::VitalReport]) ->
             .and_then(|r| r.worst_pages.first())
             .map_or_else(String::new, |p| format!(" Start with {}.", p.path)),
     };
+    // A slow first byte spent on the connection or the visitor's network is
+    // not the app's code (#958): said so, and ranked lower.
+    let ttfb = report.and_then(|r| r.ttfb.as_ref());
+    let where_ = ttfb.map_or_else(String::new, |t| format!(". {}", t.sentence()));
+    let not_app = ttfb.is_some_and(|t| t.not_the_app);
     Some(Insight {
         kind: "slow_pages",
         title: format!(
@@ -500,9 +505,12 @@ pub(crate) fn slow_pages(vitals: &[crate::Vital], why: &[crate::VitalReport]) ->
             v.name,
             crate::vitals::show(&v.name, v.p75)
         ),
-        evidence: format!("{} measurements in the last 7 days, rated poor", v.samples),
+        evidence: format!(
+            "{} measurements in the last 7 days, rated poor{where_}",
+            v.samples
+        ),
         next_step: format!("{first}{worst}"),
-        score: (v.samples as f64).sqrt() * 0.5,
+        score: (v.samples as f64).sqrt() * if not_app { 0.2 } else { 0.5 },
         subject: v.name.clone(),
         figure: None,
     })

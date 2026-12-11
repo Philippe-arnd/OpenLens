@@ -63,6 +63,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "map_health",
     "map_overview",
     "next_actions",
+    "pages",
     "portfolio",
     "projects",
     "propose_action",

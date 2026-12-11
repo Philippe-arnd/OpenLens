@@ -80,6 +80,7 @@ pub mod runtime;
 pub mod slo;
 pub mod stats;
 mod tasks;
+pub mod ttfb;
 mod unavailable;
 mod variants;
 pub mod verdict;
@@ -112,8 +113,9 @@ pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Insight, Journey
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
-    ClickMap, Hotspot, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults, click_map, pages,
-    sessions_on_path, survey_results,
+    ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults,
+    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
+    survey_results,
 };
 pub use people::*;
 pub use reads::MapLive;
