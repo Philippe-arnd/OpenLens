@@ -136,7 +136,7 @@ function observe(type, cb, extra) {
   }
 }
 var el = (n) => selector(n instanceof Element ? n : null);
-function lcpFacts(e, lcp, ttfb) {
+function lcpFacts(e, lcp, ttfb, since) {
   var _a;
   const f = {};
   const s = el(e.element);
@@ -148,7 +148,7 @@ function lcpFacts(e, lcp, ttfb) {
     f.$res = resourcePath(e.url, location.href);
     res = performance.getEntriesByName(e.url, "resource")[0];
   }
-  const p = lcpParts(lcp, ttfb, res && (res.requestStart || res.startTime), res == null ? void 0 : res.responseEnd);
+  const p = lcpParts(lcp, ttfb, res && since(res.requestStart || res.startTime), res && since(res.responseEnd));
   ["$ttfb", "$load_delay", "$load_time", "$render_delay"].forEach((k, i) => f[k] = p[i]);
   return f;
 }
@@ -156,17 +156,30 @@ function trackVitals(report) {
   if (typeof PerformanceObserver === "undefined") return;
   const values = {};
   const facts = {};
+  const doc = document;
+  let hiddenAt = doc.visibilityState === "hidden" && !doc.prerendering ? 0 : Infinity;
+  addEventListener(
+    "visibilitychange",
+    (e) => {
+      if (doc.visibilityState === "hidden") hiddenAt = Math.min(hiddenAt, e.timeStamp);
+    },
+    true
+  );
+  const shown = (e) => e.startTime < hiddenAt;
   const nav = performance.getEntriesByType("navigation")[0];
-  const ttfb = nav && nav.responseStart > 0 ? nav.responseStart : 0;
+  const act = (nav == null ? void 0 : nav.activationStart) || 0;
+  const since = (t) => Math.max(t - act, 0);
+  const ttfb = nav && nav.responseStart > 0 ? since(nav.responseStart) : 0;
   if (ttfb) values.TTFB = ttfb;
   observe("paint", (es) => {
-    for (const e of es) if (e.name === "first-contentful-paint") values.FCP = e.startTime;
+    for (const e of es) if (e.name === "first-contentful-paint" && shown(e)) values.FCP = since(e.startTime);
   });
   observe("largest-contentful-paint", (es) => {
-    const last = es[es.length - 1];
+    const last = es.filter(shown).pop();
     if (!last) return;
-    values.LCP = last.startTime;
-    facts.LCP = lcpFacts(last, last.startTime, ttfb);
+    const lcp = since(last.startTime);
+    values.LCP = lcp;
+    facts.LCP = lcpFacts(last, lcp, ttfb, since);
   });
   let win = 0;
   let winStart = 0;

@@ -115,6 +115,44 @@ async fn a_late_hero_image_is_named_with_preload_first() {
     assert!(card.next_step.contains("img.cover"), "{}", card.next_step);
 }
 
+/// A tab opened in the background and painted only when shown, 14 minutes
+/// later (#956), sent by an SDK from before the fix: its FCP and LCP do not
+/// move the p75 of either, nor the release verdict's or the worst pages'.
+#[tokio::test]
+async fn a_page_painted_only_when_shown_does_not_move_the_p75() {
+    let lcp = r#","$el":"h1.title","$el_type":"text","$ttfb":300,"$load_delay":0,"$load_time":0,"$render_delay":900"#;
+    let late = r#","$el":"h1.title","$el_type":"text","$ttfb":1259,"$load_delay":0,"$load_time":0,"$render_delay":861345"#;
+    let seen: &[Sent<'_>] = &[("LCP", 1200.0, lcp), ("FCP", 1100.0, "")];
+    let (_a, alone) = seed(&[("/a", seen)]);
+    let (_b, with) = seed(&[
+        ("/a", seen),
+        (
+            "/b",
+            &[
+                ("LCP", 862_604.0, late),
+                ("FCP", 862_604.0, ""),
+                ("TTFB", 1259.0, ""),
+            ],
+        ),
+    ]);
+    let p75 = |v: &[openlens_engine::VitalReport], n: &str| {
+        v.iter().find(|r| r.name == n).and_then(|r| r.p75)
+    };
+    let f = Filters::default();
+    let before = openlens_engine::vitals(&alone, "p", &f, None)
+        .await
+        .unwrap();
+    let after = openlens_engine::vitals(&with, "p", &f, None).await.unwrap();
+    for n in ["LCP", "FCP"] {
+        assert!(p75(&before, n).is_some(), "{n} measured");
+        assert_eq!(p75(&before, n), p75(&after, n), "{n}");
+    }
+    let lcp = after.iter().find(|r| r.name == "LCP").unwrap();
+    assert!(lcp.worst_pages.iter().all(|p| p.path != "/b"), "{lcp:?}");
+    // The first byte of that load was a real wait: still counted.
+    assert!(p75(&after, "TTFB").is_some());
+}
+
 /// Rewrite every stored file of `dir` through `f`.
 pub(crate) fn rewrite(
     dir: &std::path::Path,
