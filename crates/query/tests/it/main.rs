@@ -668,3 +668,72 @@ async fn a_query_never_creates_a_project_directory() {
             .exists()
     );
 }
+
+/// The SDK's audience facts are columns of `events` (#951): the
+/// acceptance query groups two devices apart, and `json_get_str` reads a
+/// property the view has no column for.
+#[tokio::test]
+async fn audience_columns_group_page_views_by_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let with = |role: &str, event: &str, props: &str| Event {
+        event: event.into(),
+        properties: props.into(),
+        ..ev("a", role, 0)
+    };
+    w.append(&[
+        with(
+            "p",
+            "$pageview",
+            r#"{"$country":"FR","$device":"phone","$os":"iOS","$sw":390,"$plan_tier":"pro"}"#,
+        ),
+        with(
+            "p",
+            "$pageview",
+            r#"{"$country":"FR","$device":"phone","$os":"iOS"}"#,
+        ),
+        with(
+            "d",
+            "$pageview",
+            r#"{"$country":"DE","$device":"desktop","$os":"Windows","$sw":1920}"#,
+        ),
+        with("d", "signup", r#"{"$device":"desktop"}"#),
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let r = q
+        .sql(
+            "a",
+            "select device, os, country, count(*) AS n from events group by 1,2,3",
+        )
+        .await
+        .unwrap();
+    let devices: std::collections::BTreeSet<_> = r
+        .rows
+        .iter()
+        .filter_map(|row| row["device"].as_str())
+        .collect();
+    assert!(devices.contains("phone") && devices.contains("desktop"));
+    let phone = r.rows.iter().find(|row| row["device"] == "phone").unwrap();
+    let desktop = r
+        .rows
+        .iter()
+        .find(|row| row["device"] == "desktop")
+        .unwrap();
+    assert!(phone["n"].as_i64() > desktop["n"].as_i64());
+    assert_ne!(phone["country"], desktop["country"]);
+    // Only page views carry the facts: the custom event reads NULL.
+    assert!(r.rows.iter().any(|row| row["device"].is_null()));
+
+    let r = q
+        .sql(
+            "a",
+            "SELECT max(screen_width) AS wide, min(screen_width) AS narrow, \
+             count(json_get_str(properties, '$plan_tier')) AS tiers FROM events",
+        )
+        .await
+        .unwrap();
+    assert!(r.rows[0]["wide"].as_i64() > r.rows[0]["narrow"].as_i64());
+    assert_eq!(r.rows[0]["tiers"], 1);
+}
