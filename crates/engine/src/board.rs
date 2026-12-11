@@ -685,10 +685,9 @@ pub async fn board_reusing(
     b.journeys = journeys;
     cards.extend(insights::flag_cards(&cohorts));
     b.flag_cohorts = cohorts;
-    if b.vitals
-        .iter()
-        .any(|v| v.rating != "good" && vitals_guide(&v.name).is_some_and(|g| g.pages))
-    {
+    if b.vitals.iter().any(|v| {
+        v.rating != "good" && vitals_guide(&v.name).is_some_and(|g| g.pages || g.name == "TTFB")
+    }) {
         let (pages, attr) = futures::join!(
             vitals::pages(q, project, &src, f),
             vital_parts::attribution(q, project, &src, f)

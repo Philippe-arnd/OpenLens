@@ -114,6 +114,35 @@ function inpParts(start, procStart, procEnd, duration) {
 function deviceClass(coarse, shortSide) {
   return !coarse ? "desktop" : shortSide < 600 ? "phone" : "tablet";
 }
+function ttfbParts(n) {
+  const a = n.activationStart || 0;
+  const t = (x) => Math.max(x - a, 0);
+  const d = (from, to) => Math.round(Math.max(t(to) - t(from), 0));
+  const f = {
+    $wait: Math.round(t(n.domainLookupStart)),
+    $dns: d(n.domainLookupStart, n.domainLookupEnd),
+    $connect: d(n.connectStart, n.connectEnd),
+    $server: d(n.requestStart, n.responseStart),
+    $nav_type: a > 0 ? "prerender" : n.type || "navigate"
+  };
+  if (n.secureConnectionStart > 0) f.$tls = d(n.secureConnectionStart, n.connectEnd);
+  return f;
+}
+function failFacts(start, end, err) {
+  return {
+    $ms: Math.min(Math.max(Math.round(end.t - start.t), 0), 36e5),
+    $hidden: !!end.hidden || end.h !== start.h,
+    $aborted: (err == null ? void 0 : err.name) === "AbortError"
+  };
+}
+function netFacts(nav) {
+  const f = {};
+  const c = nav.connection;
+  if (c && typeof c.effectiveType === "string" && /^[a-z0-9-]{1,12}$/.test(c.effectiveType)) f.$network = c.effectiveType;
+  if (c && typeof c.rtt === "number" && isFinite(c.rtt)) f.$rtt = c.rtt;
+  if (typeof nav.onLine === "boolean") f.$online = nav.onLine;
+  return f;
+}
 
 // src/vitals.ts
 var THRESHOLDS = {
@@ -170,7 +199,10 @@ function trackVitals(report) {
   const act = (nav == null ? void 0 : nav.activationStart) || 0;
   const since = (t) => Math.max(t - act, 0);
   const ttfb = nav && nav.responseStart > 0 ? since(nav.responseStart) : 0;
-  if (ttfb) values.TTFB = ttfb;
+  if (ttfb) {
+    values.TTFB = ttfb;
+    facts.TTFB = ttfbParts(nav);
+  }
   observe("paint", (es) => {
     for (const e of es) if (e.name === "first-contentful-paint" && shown(e)) values.FCP = since(e.startTime);
   });
@@ -238,11 +270,12 @@ function trackVitals(report) {
   const flush2 = (force) => {
     if (sent || !force && document.visibilityState !== "hidden") return;
     sent = true;
+    const net = netFacts(navigator);
     for (const name of Object.keys(values)) {
       const v = values[name];
       if (v === void 0) continue;
       const value = name === "CLS" ? Math.round(v * 1e3) / 1e3 : Math.round(v);
-      report(name, value, rate(name, value), { ...facts[name], ...device ? { $device: device } : {} });
+      report(name, value, rate(name, value), { ...facts[name], ...net, ...device ? { $device: device } : {} });
     }
   };
   addEventListener("visibilitychange", () => flush2(false), true);
@@ -943,15 +976,20 @@ function autocapture() {
   });
   trackVitals((name, value, rating, facts) => track("$vital", { ...facts, $name: name, $value: value, $rating: rating }));
   const own = (u) => !!cfg && u.startsWith(cfg.host);
-  const failed = (method, rawUrl, status, trace) => {
+  let hides = 0;
+  addEventListener("visibilitychange", () => document.visibilityState === "hidden" && hides++, true);
+  const at = () => ({ t: Date.now(), h: hides, hidden: document.visibilityState === "hidden" });
+  const failed = (method, rawUrl, status, trace, start, err) => {
     let path = rawUrl;
     try {
       const u = new URL(rawUrl, location.href);
       path = u.host === location.host ? u.pathname : u.host + u.pathname;
     } catch {
     }
-    const props = { $method: method.toUpperCase(), $path: path.slice(0, 300), $status: status };
-    once("$request_failed", `${props.$method} ${props.$path} ${status}`, props, { trace_id: trace });
+    const { $ms, ...how } = failFacts(start, at(), err);
+    const props = { $method: method.toUpperCase(), $path: path.slice(0, 300), $status: status, ...how };
+    const key = `${props.$method} ${props.$path} ${status}${how.$hidden || how.$aborted ? " i" : ""}`;
+    once("$request_failed", key, props, { trace_id: trace, $ms, ...netFacts(navigator) });
   };
   if (origFetch) {
     const f = origFetch;
@@ -968,11 +1006,12 @@ function autocapture() {
         } catch {
         }
       }
+      const start = at();
       const p = f.call(window, input, init2);
       if (!own(url)) {
         p.then(
-          (r) => r.status >= 500 && failed(method, url, r.status, trace),
-          () => failed(method, url, 0, trace)
+          (r) => r.status >= 500 && failed(method, url, r.status, trace, start),
+          (e) => failed(method, url, 0, trace, start, e)
         );
       }
       return p;
@@ -990,8 +1029,11 @@ function autocapture() {
         } catch {
         }
       }
+      const start = at();
+      let aborted;
+      this.addEventListener("abort", () => aborted = { name: "AbortError" });
       this.addEventListener("loadend", () => {
-        if (this.status >= 500 || this.status === 0) failed(method, u, this.status, trace);
+        if (this.status >= 500 || this.status === 0) failed(method, u, this.status, trace, start, aborted);
       });
     }
     return r;

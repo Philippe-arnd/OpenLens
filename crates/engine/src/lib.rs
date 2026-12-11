@@ -80,6 +80,7 @@ pub mod runtime;
 pub mod slo;
 pub mod stats;
 mod tasks;
+pub mod ttfb;
 mod unavailable;
 mod variants;
 pub mod verdict;
