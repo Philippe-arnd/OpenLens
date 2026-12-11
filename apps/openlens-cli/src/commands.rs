@@ -316,30 +316,7 @@ pub(super) enum Command {
     /// Where people look and click (#961), last 30 days (JSON): the most
     /// viewed pages with scroll depth and hotspots; with --path, that
     /// page's click map and most clicked elements.
-    Pages {
-        /// Project id.
-        #[arg(long, default_value = "default")]
-        project: String,
-        /// One page's path: its click map and most clicked elements.
-        #[arg(long)]
-        path: Option<String>,
-        /// Only the clicks of one viewport class: mobile (< 768 px),
-        /// tablet (< 1024 px) or desktop.
-        #[arg(long)]
-        viewport: Option<String>,
-        /// With --path: click map cells, busiest first, 1 to 3000.
-        #[arg(long)]
-        cells: Option<u32>,
-        /// Environment (default production).
-        #[arg(long)]
-        env: Option<String>,
-        /// Only this role.
-        #[arg(long)]
-        role: Option<String>,
-        /// Only this release.
-        #[arg(long)]
-        release: Option<String>,
-    },
+    Pages(crate::pages::PagesArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

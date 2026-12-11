@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 mod commands;
 mod maintenance;
+mod pages;
 mod release;
 mod status_page;
 mod verify;
@@ -366,27 +367,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             ];
             views::get(&client()?, project, "insights", &q)
         }
-        Command::Pages {
-            project,
-            path,
-            viewport,
-            cells,
-            env,
-            role,
-            release,
-        } => {
-            let cells = cells.map(|n| n.to_string());
-            let q = [
-                ("path", path.as_deref()),
-                ("viewport", viewport.as_deref()),
-                ("cells", cells.as_deref()),
-                ("env", env.as_deref()),
-                ("role", role.as_deref()),
-                ("release", release.as_deref()),
-            ];
-            let tail = if path.is_some() { "pages/map" } else { "pages" };
-            views::get(&client()?, project, tail, &q)
-        }
+        Command::Pages(args) => pages::run(&client()?, args),
         Command::KpiReport {
             project,
             env,

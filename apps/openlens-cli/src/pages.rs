@@ -1,0 +1,52 @@
+//! `openlens-cli pages` (#961): the most viewed pages with scroll depth
+//! and hotspots (`pages.list`), or with `--path` one page's click map and
+//! most clicked elements (`pages.click_map`), through the REST API, as the
+//! MCP `pages` tool reads them.
+
+use crate::{Client, views};
+
+/// The arguments of `openlens-cli pages`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct PagesArgs {
+    /// Project id.
+    #[arg(long, default_value = "default")]
+    project: String,
+    /// One page's path: its click map and most clicked elements.
+    #[arg(long)]
+    path: Option<String>,
+    /// Only the clicks of one viewport class: mobile (< 768 px),
+    /// tablet (< 1024 px) or desktop.
+    #[arg(long)]
+    viewport: Option<String>,
+    /// With --path: click map cells, busiest first, 1 to 3000.
+    #[arg(long)]
+    cells: Option<u32>,
+    /// Environment (default production).
+    #[arg(long)]
+    env: Option<String>,
+    /// Only this role.
+    #[arg(long)]
+    role: Option<String>,
+    /// Only this release.
+    #[arg(long)]
+    release: Option<String>,
+}
+
+/// `GET /api/projects/{project}/pages` or `…/pages/map`, printed.
+pub(crate) fn run(c: &Client, a: &PagesArgs) -> Result<bool, String> {
+    let cells = a.cells.map(|n| n.to_string());
+    let q = [
+        ("path", a.path.as_deref()),
+        ("viewport", a.viewport.as_deref()),
+        ("cells", cells.as_deref()),
+        ("env", a.env.as_deref()),
+        ("role", a.role.as_deref()),
+        ("release", a.release.as_deref()),
+    ];
+    let tail = if a.path.is_some() {
+        "pages/map"
+    } else {
+        "pages"
+    };
+    views::get(c, &a.project, tail, &q)
+}
