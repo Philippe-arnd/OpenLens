@@ -137,6 +137,10 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Anonymous visitors in the window: people browsing without being logged in, counted once per browser.",
     ),
     (
+        "All visitors (30 d)",
+        "Everyone who came in the last 30 days, logged in or not: the identified users plus the anonymous visitors. Robots and the team are left out. Reach counts the identified users of the last 7 days.",
+    ),
+    (
         "All visitors",
         "Everyone who came in the last 30 days, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
     ),

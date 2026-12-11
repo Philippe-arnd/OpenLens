@@ -31,44 +31,80 @@ pub struct CachedBoard {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GetInput {}
 
-/// The board's Outcomes in compact form (#616): the same numbers as each
-/// board's tiles, none when there is nothing to count yet.
+/// The window of the portfolio's Outcomes (#953, D-149): the last 7 days,
+/// rolling, like the digest's week, whatever the board's own window.
+pub const OUTCOMES_WINDOW: &str = "last 7 days";
+
+/// Fewest sessions in [`OUTCOMES_WINDOW`] before the portfolio gives the
+/// rates per session (value, quality) (#953, D-149).
+pub const MIN_SESSIONS: i64 = 5;
+
+/// The board's Outcomes in compact form (#616), over the last 7 days
+/// whatever the board's window (#953, D-149): right after a deploy, the
+/// release window holds almost nothing, and the row read ~0 for an app in
+/// regular use.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Outcomes {
-    /// Reach: the window's users, else the last 30 days' (MAU). Users are
-    /// the people identified, unless the project never identified anyone
-    /// (#950, D-150).
+    /// The window the numbers cover: [`OUTCOMES_WINDOW`] (retention keeps
+    /// the churn window of the Churn page).
+    pub window: String,
+    /// Reach: the users of the last 7 days. Users are the people
+    /// identified, unless the project never identified anyone (#950,
+    /// D-150). 0 only when nobody came.
     pub reach: i64,
-    /// Everyone who came in the last 30 days, logged in or not: the
-    /// identified users (MAU) plus the anonymous visitors (#950, D-150).
+    /// All visitors: everyone who came in the last 30 days (not 7: the
+    /// board counts anonymous visitors over 30 days only), logged in or
+    /// not, the identified users (MAU) plus the anonymous visitors (#950,
+    /// D-150).
     pub visitors: i64,
-    /// Value: completed tasks per session.
+    /// Sessions of the last 7 days, what value and quality are rates of.
+    pub sessions: i64,
+    /// Value: completed tasks per session; none with fewer than
+    /// [`MIN_SESSIONS`] sessions (see `not_enough_data`).
     pub value: Option<f64>,
     /// Retention: the churn rate (share of users who left).
     pub retention: Option<f64>,
-    /// Quality: the share of sessions with an error.
+    /// Quality: the share of sessions with an error; none with fewer than
+    /// [`MIN_SESSIONS`] sessions (see `not_enough_data`).
     pub quality: Option<f64>,
-    /// Speed: LCP at p75, in milliseconds.
+    /// Speed: LCP at p75 over the last 7 days, in milliseconds; none
+    /// without a sample.
     pub speed_ms: Option<f64>,
+    /// Why value and quality are none: too few sessions in the window.
+    pub not_enough_data: Option<String>,
 }
 
 impl Outcomes {
-    /// The tiles' numbers from a board, as `ui::board::tiles` reads them.
+    /// The portfolio's numbers from a board: its fixed 7-day blocks (users
+    /// of the last 7 days, the 7-day sessions, Web Vitals), never the
+    /// release window's.
     #[must_use]
     pub fn of(b: &Board) -> Self {
-        let s = &b.sessions;
-        let counted = s.count > 0;
+        let s = b.sessions_7d.as_ref().unwrap_or(&b.sessions);
+        let enough = s.count >= MIN_SESSIONS;
+        let not_enough_data = (!enough).then(|| match s.count {
+            0 => format!("not enough data: no session in the {OUTCOMES_WINDOW}"),
+            1 => format!(
+                "not enough data: 1 session in the {OUTCOMES_WINDOW} ({MIN_SESSIONS} needed)"
+            ),
+            n => format!(
+                "not enough data: {n} sessions in the {OUTCOMES_WINDOW} ({MIN_SESSIONS} needed)"
+            ),
+        });
         Self {
-            reach: b.window.as_ref().map_or(b.users.mau, |w| w.current.users),
+            window: OUTCOMES_WINDOW.to_owned(),
+            reach: b.users.wau,
             visitors: b.users.mau + b.users.anonymous,
-            value: counted.then_some(s.tasks_per_session),
+            sessions: s.count,
+            value: enough.then_some(s.tasks_per_session),
             retention: b.churn.as_ref().and_then(crate::churn::ChurnLine::rate),
-            quality: counted.then_some(s.error_rate),
+            quality: enough.then_some(s.error_rate),
             speed_ms: b
                 .vitals
                 .iter()
                 .find(|v| v.name == "LCP" && v.samples > 0)
                 .map(|v| v.p75),
+            not_enough_data,
         }
     }
 }
@@ -130,7 +166,7 @@ pub struct Row {
     /// How long the board took to compute last time, in seconds (rounded
     /// up), when it was computed before.
     pub last_compute_secs: Option<u64>,
-    /// The Outcomes, when the board is kept.
+    /// The Outcomes over the last 7 days (#953), when the board is kept.
     pub outcomes: Option<Outcomes>,
     /// The newest production release, when the board is kept.
     pub latest_release: Option<ReleaseLine>,

@@ -133,8 +133,9 @@ async fn sides(
     let vitals_sql = format!(
         "SELECT release, vital_name AS name, approx_percentile_cont(vital_value, 0.75) AS p75, \
          count(*) AS samples FROM {src} WHERE {w} AND event = '$vital' AND release IS NOT NULL \
-         AND vital_name IN ('LCP', 'INP', 'CLS') AND vital_value IS NOT NULL \
-         GROUP BY release, vital_name LIMIT {MAX_ROWS}"
+         AND vital_name IN ('LCP', 'INP', 'CLS') AND vital_value IS NOT NULL AND {waited} \
+         GROUP BY release, vital_name LIMIT {MAX_ROWS}",
+        waited = crate::vitals::waited()
     );
     // Features with a success event: sessions that used each, and those
     // that reached it, per release.

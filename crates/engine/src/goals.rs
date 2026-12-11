@@ -528,7 +528,8 @@ pub async fn weekly(
         )
     });
     let vitals = format!(
-        "SELECT d, name, approx_percentile_cont(v, 0.75) AS p75 FROM (            SELECT {day} AS d, vital_name AS name, vital_value AS v            FROM {src} WHERE {w} AND event = '$vital') x          WHERE name IN ('LCP', 'INP', 'CLS') AND v IS NOT NULL GROUP BY d, name"
+        "SELECT d, name, approx_percentile_cont(v, 0.75) AS p75 FROM (            SELECT {day} AS d, vital_name AS name, vital_value AS v            FROM {src} WHERE {w} AND event = '$vital' AND {waited}) x          WHERE name IN ('LCP', 'INP', 'CLS') AND v IS NOT NULL GROUP BY d, name",
+        waited = crate::vitals::waited()
     );
     // Revenue per day and currency (#714), 16 weeks plus the 30 days the
     // oldest week looks back over; a few hundred rows.
