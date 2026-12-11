@@ -115,6 +115,117 @@ async fn a_late_hero_image_is_named_with_preload_first() {
     assert!(card.next_step.contains("img.cover"), "{}", card.next_step);
 }
 
+/// A tab opened in the background and painted only when shown, 14 minutes
+/// later (#956), sent by an SDK from before the fix: its FCP and LCP do not
+/// move the p75 of either, nor the release verdict's or the worst pages'.
+#[tokio::test]
+async fn a_page_painted_only_when_shown_does_not_move_the_p75() {
+    let lcp = r#","$el":"h1.title","$el_type":"text","$ttfb":300,"$load_delay":0,"$load_time":0,"$render_delay":900"#;
+    let late = r#","$el":"h1.title","$el_type":"text","$ttfb":1259,"$load_delay":0,"$load_time":0,"$render_delay":861345"#;
+    let seen: &[Sent<'_>] = &[("LCP", 1200.0, lcp), ("FCP", 1100.0, "")];
+    let (_a, alone) = seed(&[("/a", seen)]);
+    let (_b, with) = seed(&[
+        ("/a", seen),
+        (
+            "/b",
+            &[
+                ("LCP", 862_604.0, late),
+                ("FCP", 862_604.0, ""),
+                ("TTFB", 1259.0, ""),
+            ],
+        ),
+    ]);
+    let p75 = |v: &[openlens_engine::VitalReport], n: &str| {
+        v.iter().find(|r| r.name == n).and_then(|r| r.p75)
+    };
+    let f = Filters::default();
+    let before = openlens_engine::vitals(&alone, "p", &f, None)
+        .await
+        .unwrap();
+    let after = openlens_engine::vitals(&with, "p", &f, None).await.unwrap();
+    for n in ["LCP", "FCP"] {
+        assert!(p75(&before, n).is_some(), "{n} measured");
+        assert_eq!(p75(&before, n), p75(&after, n), "{n}");
+    }
+    let lcp = after.iter().find(|r| r.name == "LCP").unwrap();
+    assert!(lcp.worst_pages.iter().all(|p| p.path != "/b"), "{lcp:?}");
+    // The first byte of that load was a real wait: still counted.
+    assert!(p75(&after, "TTFB").is_some());
+}
+
+/// Slow first bytes spent setting up cold connections (#958): the cause is
+/// the connection, and the card and the alert say it is not the app. An
+/// older SDK without the parts gets no cause at all, only "unknown".
+#[tokio::test]
+async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
+    let cold = r#","$wait":5,"$dns":300,"$connect":2100,"$tls":900,"$server":20,"$nav_type":"navigate","$network":"4g","$rtt":50"#;
+    let (_d, q) = seed(&[("/", &[("TTFB", 2500.0, cold)])]);
+    let v = openlens_engine::vitals(&q, "p", &Filters::default(), None)
+        .await
+        .unwrap();
+    let ttfb = v.iter().find(|r| r.name == "TTFB").unwrap();
+    assert_eq!(ttfb.dominant_cause.as_ref().unwrap().cause, "connection");
+    assert!(ttfb.ttfb.as_ref().unwrap().not_the_app);
+    let b = board(&q, "p", &Filters::default(), None).await.unwrap();
+    let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
+    assert!(card.evidence.contains("not the app"), "{}", card.evidence);
+
+    let (_o, old) = seed(&[("/", &[("TTFB", 2500.0, "")])]);
+    let v = openlens_engine::vitals(&old, "p", &Filters::default(), None)
+        .await
+        .unwrap();
+    let ttfb = v.iter().find(|r| r.name == "TTFB").unwrap();
+    assert!(ttfb.dominant_cause.is_none());
+    assert!(
+        ttfb.likely_cause.as_deref().unwrap().contains("unknown"),
+        "{ttfb:?}"
+    );
+}
+
+/// Requests the visitor or the OS interrupted (#958) do not raise the
+/// failing-requests alert; the same number of real failures does.
+#[tokio::test]
+async fn interrupted_requests_do_not_raise_the_failing_alert() {
+    let spike = |props: &'static str| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+        let evs: Vec<_> = (0..6)
+            .map(|i| {
+                let user = format!("u{i}");
+                mk(
+                    &E {
+                        user: &user,
+                        role: "member",
+                        session: &user,
+                        event: "$request_failed",
+                        mins_ago: 2,
+                        feature: None,
+                        release: "v1",
+                        props,
+                    },
+                    i,
+                )
+            })
+            .collect();
+        w.append(&evs).unwrap();
+        w.flush().unwrap();
+        let q = QueryEngine::new(dir.path(), Limits::default());
+        openlens_engine::commands::alerts::failing_spike(&q, "p")
+            .await
+            .unwrap()
+            .0
+    };
+    let failed =
+        r#"{"$method":"GET","$path":"/api/tasks","$status":0,"$hidden":false,"$aborted":false}"#;
+    let hidden =
+        r#"{"$method":"GET","$path":"/api/tasks","$status":0,"$hidden":true,"$aborted":false}"#;
+    let aborted =
+        r#"{"$method":"GET","$path":"/api/tasks","$status":0,"$hidden":false,"$aborted":true}"#;
+    assert!(spike(failed).await);
+    assert!(!spike(hidden).await);
+    assert!(!spike(aborted).await);
+}
+
 /// Rewrite every stored file of `dir` through `f`.
 pub(crate) fn rewrite(
     dir: &std::path::Path,

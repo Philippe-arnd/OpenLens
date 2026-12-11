@@ -82,6 +82,33 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
 8c. **Feedback (optional).** Where the app lets users say what they think (a feedback button, a "Was this helpful?" box), send it: `openlens.feedback(text, { feature: "<feature key>", rating: 1-5 })` from the browser. From the server or a support tool (a ticket, a chat), send a plain event: `POST /capture` with `{"key": "<project key>", "batch": [{"event": "$feedback", "distinct_id": "<user id>", "properties": {"text": "...", "feature": "<feature key>", "rating": 4}}]}` (server SDKs: `capture({ event: "$feedback", distinctId, properties: { text, feature, rating } })`). The text is cut at 1,000 characters, a rating outside 1 to 5 is dropped, and a feedback with neither text nor rating is refused. The feature's page shows its feedback; `feedback` (MCP) reads it. The text is kept 90 days; do not put personal details in it beyond what the user wrote.
 9. **Hand over.** Tell the operator what was wired and anything you could not do; they follow it on the dashboard's *Get started* card. When the operator has no account yet and gave you the admin token, `openlens-cli login-link` returns a one-time link: send it to them with that note. Inviting people is an admin-token call, so ask the operator first; to invite people with limited access, use `openlens-cli login-link --email <email> --role viewer|maintainer|admin [--projects <id,id>]`. Viewers can look but not change anything; App maintainers wire their projects (app address, host rules, feature map, releases, flags, surveys) and hold their own `write` token, which may also create a project for them; admins also manage alerts, the status page and the team (`/users`).
 
+## Querying with SQL
+
+The `sql` tool (CLI `openlens-cli sql`, `POST /api/projects/<id>/sql`) runs one read-only SQL statement (DataFusion dialect) on the table **`events`**, one project only, with a row cap, a time limit and a memory cap. `events` merges each visitor's anonymous id into the user they logged in as and leaves out the server's own stats; `raw_events` is the stored rows as they are.
+
+Columns of `events`:
+
+- `uuid`, `event`, `distinct_id`, `session_id`, `timestamp` (UTC), `received_at`, `url`, `path`, `feature`, `role`, `account`, `plan`, `environment`, `release`, `flags` (JSON text), `properties` (JSON text), `date` (`YYYY-MM-DD`, the partition: filter on it first, it skips whole days).
+- On page views only (NULL on every other event), the audience the SDK and the server record: `country` (two letters, from the address), `device` (`desktop`, `phone`, `tablet`), `browser`, `os`, `lang` (the browser's language), `screen_width` (pixels, integer), `channel` (`direct`, `search`, `social`, `referral`, `email`, `paid`, `ai` or `internal`, on the first view of a page load).
+- Typed facts of other events: `vital_*` on `$vital`, `error_message`, `error_source`, `error_stack` on `$error`, `acq_utm_source`, `acq_utm_campaign`, `acq_ref_host` on page views, `click_rage` on `$click`.
+
+Any other property: `json_get_str(properties, '<key>')` returns it as text (a number or a boolean as its JSON text), NULL when it is missing. The key is the property's exact name, `$` included.
+
+```sql
+-- Visitors by device and country, last 30 days
+SELECT device, country, count(DISTINCT distinct_id) AS visitors
+FROM events
+WHERE event = '$pageview' AND environment = 'production' AND date >= '2026-11-11'
+GROUP BY device, country ORDER BY visitors DESC;
+
+SELECT os, count(*) AS views FROM events WHERE event = '$pageview' GROUP BY os;
+SELECT browser, count(DISTINCT session_id) AS visits FROM events WHERE event = '$pageview' GROUP BY browser;
+SELECT lang, count(DISTINCT distinct_id) AS visitors FROM events WHERE lang IS NOT NULL GROUP BY lang;
+SELECT CASE WHEN screen_width < 768 THEN 'narrow' ELSE 'wide' END AS screen, count(*) FROM events WHERE screen_width IS NOT NULL GROUP BY 1;
+SELECT channel, count(DISTINCT distinct_id) AS visitors FROM events WHERE channel IS NOT NULL GROUP BY channel;
+SELECT json_get_str(properties, '$utm_medium') AS medium, count(*) FROM events WHERE event = '$pageview' GROUP BY 1;
+```
+
 ## Landing page and app
 
 A marketing site on one host (`www.example.com`) and the app on another (`app.example.com`) are one product: wire them as one project, so a visitor who reads the landing page and then signs up is one person, with the landing's channel.

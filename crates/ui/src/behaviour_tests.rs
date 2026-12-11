@@ -57,6 +57,7 @@ fn page(path: &str, views: i64, hotspots: Vec<Hotspot>) -> PageStats {
 fn hot(label: &str, clicks: i64, rage: i64) -> Hotspot {
     Hotspot {
         label: label.into(),
+        feature: None,
         clicks,
         rage,
     }
@@ -331,6 +332,7 @@ fn vital(name: &'static str, p75: f64, rating: &'static str) -> openlens_engine:
         likely_cause: None,
         causes: vec![],
         actions: vec!["Make the hero image smaller"],
+        ttfb: None,
     }
 }
 

@@ -9,6 +9,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Value moment | The early behaviour that best predicts a user staying |
 | Stick drivers | Features ranked by how much they lift retention |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
+| All visitors | Everyone who came, logged in or not, shown beside the users in the digest and the portfolio (#950, D-150) |
 | Lifecycle | `lifecycle` and the board: visitor → account created → activated → paid → retained, only the stages the data shows, with the visitor → account rate as a lower bound |
 | Churn points | Last features and steps seen before users go inactive |
 | Role gap | A raw role value that the feature map does not match yet |
@@ -57,6 +58,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Job check-ins | On Uptime: cron and background jobs that report each run; OpenLens learns how often they run and alerts when one is missed, fails or gets slower |
 | What users say | On a feature's page and in `feedback`: the `$feedback` users send (a text, the feature it is about, a rating 1 to 5), counted per rating, the texts for admins; "N feedback this week" on the feature's insight cards |
 | Accounts | On People › Audience and in `accounts`, when the app sends `account`: each account's known and active users, weekly return, churned users, plan and state (healthy, at risk, inactive), at risk first; accounts under 3 users counted together as small accounts. For an internal tool, an account reads as a team |
+| Viewport class | In `pages` and `GET /api/projects/{id}/pages`: a click's device class from the viewport width it was made at, `mobile` (below 768 px), `tablet` (768 to 1023 px) or `desktop` (1024 px and wider), fixed (#961) |
 | Sister hosts | The project's other hosts in the same environment (a landing page and its app, from the host rules), between which a link carries the anonymous visitor |
 | App maintainer | The team role between viewer and admin (#844, D-134): wires their projects (app address, host rules, feature map, releases, flags, surveys) with their own write token, which may also create a project for them |
 | Connect an app | Step 3 of *Get started* (`/setup/app`, #841): the app's name and its addresses with their environment, then the prompt naming the new project and *I sent it to my agent* |

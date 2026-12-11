@@ -283,6 +283,18 @@ pub async fn board_reusing(
         now,
     };
     let sessions_sql = sessions.sessions_sql(f, span(7))?;
+    // The last 7 days whatever the window, for the portfolio (#953,
+    // D-149): only when the window is not those 7 days already.
+    let week_sql = match &win {
+        Some(_) => Some(sessions.sessions_sql(f, Span::days(7))?),
+        None => None,
+    };
+    let week = async {
+        match &week_sql {
+            Some(sql) => q.sql(project, sql).await.map(Some),
+            None => Ok(None),
+        }
+    };
     // The insight cards read the same rows as the blocks, over their own
     // fixed windows (#452, D-059).
     let card_rows = insights::CardRows {
@@ -416,6 +428,7 @@ pub async fn board_reusing(
         compared,
         life,
         anonymous_traffic,
+        week,
     ) = futures::join!(
         q.sql(project, &users_sql),
         board_kept::unless_kept(q, project, &sessions_sql, reuse),
@@ -432,6 +445,7 @@ pub async fn board_reusing(
         compared,
         life,
         anonymous_traffic,
+        week,
     );
 
     let mut b = Board {
@@ -459,6 +473,7 @@ pub async fn board_reusing(
     if let Some(r) = sessions?.rows.first() {
         b.sessions = sessions_of(r);
     }
+    b.sessions_7d = week?.map(|w| w.rows.first().map(sessions_of).unwrap_or_default());
     if let Some(w) = win {
         let estimate = match &costed {
             Some((rolled, first)) => {
@@ -670,10 +685,9 @@ pub async fn board_reusing(
     b.journeys = journeys;
     cards.extend(insights::flag_cards(&cohorts));
     b.flag_cohorts = cohorts;
-    if b.vitals
-        .iter()
-        .any(|v| v.rating != "good" && vitals_guide(&v.name).is_some_and(|g| g.pages))
-    {
+    if b.vitals.iter().any(|v| {
+        v.rating != "good" && vitals_guide(&v.name).is_some_and(|g| g.pages || g.name == "TTFB")
+    }) {
         let (pages, attr) = futures::join!(
             vitals::pages(q, project, &src, f),
             vital_parts::attribution(q, project, &src, f)

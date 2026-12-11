@@ -141,3 +141,26 @@ async fn a_new_release_is_judged_at_once() {
         Some("v2")
     );
 }
+
+/// A release's users are its identified people (#950, D-150): four ids
+/// on a release, one of them identified, make one user, and its sessions
+/// are all counted.
+#[tokio::test]
+async fn a_release_counts_identified_people_as_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut all = events("v1", 3, None, "a");
+    let mut identify = all[0].clone();
+    identify.uuid = "a-v1-0-identify".into();
+    identify.event = "$identify".into();
+    all.push(identify);
+    w.append(&all).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let s = sides(&q, "p", "production", None, Utc::now(), 2)
+        .await
+        .unwrap();
+    let v1 = s.get("v1").unwrap();
+    assert!(v1.sessions > v1.users, "{v1:?}");
+    assert_eq!(v1.users, 1, "{v1:?}");
+}

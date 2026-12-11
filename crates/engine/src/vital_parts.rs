@@ -129,6 +129,8 @@ pub struct Attribution {
     pub parts: Vec<(String, i64, PartSums)>,
     /// p75 per device class.
     pub devices: Vec<DeviceVital>,
+    /// Where the slow first bytes went (#958), when one was slow.
+    pub ttfb: Option<crate::ttfb::TtfbBreakdown>,
 }
 
 impl Attribution {
@@ -198,7 +200,8 @@ fn facts(src: &str, w7: &str) -> String {
     format!(
         "SELECT vital_name AS name, vital_value AS v, path, vital_device AS device, \
                 vital_el AS el, vital_kind AS kind, vital_res AS res{parts} \
-         FROM {src} WHERE {w7} AND event = '$vital'"
+         FROM {src} WHERE {w7} AND event = '$vital' AND {}",
+        crate::vitals::waited()
     )
 }
 
@@ -264,8 +267,15 @@ pub(crate) async fn attribution(
 ) -> Result<Attribution> {
     let w7 = f.clause(7)?;
     let (attr_sql, dev_sql) = (attribution_sql(src, &w7), devices_sql(src, &w7));
-    let (attr, dev) = futures::join!(q.sql(project, &attr_sql), q.sql(project, &dev_sql));
-    let mut out = Attribution::default();
+    let (attr, dev, ttfb) = futures::join!(
+        q.sql(project, &attr_sql),
+        q.sql(project, &dev_sql),
+        crate::ttfb::breakdown(q, project, src, f)
+    );
+    let mut out = Attribution {
+        ttfb: ttfb?,
+        ..Attribution::default()
+    };
     for r in &attr?.rows {
         let Some(name) = text(r, "name") else {
             continue;

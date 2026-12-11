@@ -313,6 +313,10 @@ pub(super) enum Command {
         #[arg(long)]
         release: Option<String>,
     },
+    /// Where people look and click (#961), last 30 days (JSON): the most
+    /// viewed pages with scroll depth and hotspots; with --path, that
+    /// page's click map and most clicked elements.
+    Pages(crate::pages::PagesArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

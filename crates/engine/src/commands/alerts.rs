@@ -832,6 +832,12 @@ pub async fn track_dependencies_at<H: Host>(
     }
 }
 
+/// A `$request_failed` the visitor or the OS interrupted (#958): the page
+/// was hidden during the request, or it was aborted. Not a failure of the
+/// app, so no alert counts it.
+pub(crate) const INTERRUPTED: &str = "(event = '$request_failed' AND (properties LIKE '%\"$hidden\":true%' \
+     OR properties LIKE '%\"$aborted\":true%'))";
+
 /// Many users hitting failing requests or errors in the last 15 minutes,
 /// against the same quarter-hour of the same weekday over four weeks.
 pub async fn failing_spike(query: &QueryEngine, project: &str) -> Option<(bool, String)> {
@@ -844,7 +850,9 @@ pub async fn failing_spike(query: &QueryEngine, project: &str) -> Option<(bool, 
         "SELECT count(DISTINCT CASE WHEN timestamp >= now() - INTERVAL '15 minutes' THEN distinct_id END) AS now_users, \
          count(DISTINCT CASE WHEN date < '{today}' AND date_part('hour', timestamp) = {h} AND date_part('dow', timestamp) = {dow} \
                THEN concat(distinct_id, '|', date) END) AS base \
-         FROM raw_events WHERE date >= '{since}' AND environment = 'production' AND event IN ('$request_failed', '$error')"
+         FROM raw_events WHERE date >= '{since}' AND environment = 'production' AND event IN ('$request_failed', '$error') \
+         AND NOT {interrupted}",
+        interrupted = INTERRUPTED
     );
     let r = query.sql(project, &sql).await.ok()?;
     let row = r.rows.first()?;

@@ -28,15 +28,34 @@ async fn call(
     (s, serde_json::from_slice(&b).unwrap_or_default())
 }
 
+/// Two availabilities read by two calls are the same figure: both absent,
+/// or equal at the precision shown (three decimals of a percent, D-145).
+/// The engine reads the clock on each call and the figure is time-based
+/// (measured time over the window up to now), so two calls a second apart
+/// differ in the 8th decimal (#945); a minute apart, by under 3e-6 with
+/// this test's data. The tolerance is half a shown step (5e-6): the page,
+/// the status and the report still have to show the same number.
+fn same_figure(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => (x - y).abs() < 5e-6,
+        (None, None) => a == b,
+        _ => false,
+    }
+}
+
 #[tokio::test]
 async fn the_page_the_status_and_the_report_agree_and_a_target_needs_write() {
     let h = harness();
     let m = &h.state.meta;
     let now = chrono::Utc::now().timestamp() / 60 * 60;
-    // A whole day of checks, ten minutes down: enough for a figure, and
-    // fully measured for three decimals (D-145).
+    // A whole day of checks, five minutes down: enough for a figure, and
+    // fully measured for three decimals (D-145). Each read measures up to
+    // its own instant, so the day's measured time moves by up to a minute
+    // while the test runs; five minutes down keeps the figure shown
+    // (99.653) the same over that minute, where ten minutes put it on the
+    // edge between 99.305 and 99.306 (#945).
     let (from, to) = (now - 86_400, now);
-    let (s, e) = (from + 1800, from + 2400);
+    let (s, e) = (from + 1800, from + 2100);
     let id = m.start_incident("default", "down", s, "HTTP 503").unwrap();
     m.end_incident(id, e).unwrap();
     let mut t = from;
@@ -115,7 +134,10 @@ async fn the_page_the_status_and_the_report_agree_and_a_target_needs_write() {
     for (i, w) in windows.iter().enumerate() {
         let s = &status["availability"]["windows"][i];
         assert_eq!(s["label"], w["label"]);
-        assert_eq!(s["availability"], w["availability"]);
+        assert!(
+            same_figure(&s["availability"], &w["availability"]),
+            "{s} vs {w}"
+        );
         assert_eq!(s["incidents"], w["incidents"]);
     }
     assert_eq!(status["availability"]["slo"]["target"], 0.999);

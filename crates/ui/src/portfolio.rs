@@ -25,6 +25,18 @@ fn share(v: Option<f64>) -> Markup {
     html! { @match v { Some(v) => (pct(v)), None => span.muted { "—" } } }
 }
 
+/// A rate per session, or a dash with why when the 7 days hold too few
+/// sessions for one (#953).
+fn rate(v: Option<Markup>, why: Option<&str>) -> Markup {
+    html! {
+        @match (v, why) {
+            (Some(v), _) => (v),
+            (None, Some(why)) => { span.muted { "—" } br; span.muted.small { (why) } }
+            (None, None) => span.muted { "—" },
+        }
+    }
+}
+
 /// A verdict's tag classes and icon, as on the Releases page.
 fn verdict_look(verdict: &str) -> (&'static str, Option<&'static str>) {
     match verdict {
@@ -71,12 +83,13 @@ fn row(r: &Row) -> Markup {
             @match &r.outcomes {
                 Some(o) => {
                     td.num { (compact(o.reach)) }
-                    td.num { @match o.value { Some(v) => (format!("{v:.2}")), None => span.muted { "—" } } }
+                    td.num { (compact(o.visitors)) }
+                    td.num { (rate(o.value.map(|v| html! { (format!("{v:.2}")) }), o.not_enough_data.as_deref())) }
                     td.num { (share(o.retention)) }
-                    td.num { (share(o.quality)) }
+                    td.num { (rate(o.quality.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
                     td.num { @match o.speed_ms { Some(ms) => { (format!("{:.1}", ms / 1000.0)) " s" }, None => span.muted { "—" } } }
                 }
-                None => td colspan="5" {
+                None => td colspan="6" {
                     span.tag { (icon("clock")) "Computing" }
                     " "
                     span.muted.small {
@@ -110,7 +123,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
         html! {
             div.heading { div {
                 h1 { "Portfolio" }
-                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals off track, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page." }
+                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals off track, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality and speed cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
             } }
             @if p.projects.is_empty() {
                 section.card.empty { div {
@@ -122,7 +135,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
                     label: "Projects",
                     head: html! {},
                     cols: &[
-                        Col::Shown("Project"), Col::Num("Reach"), Col::Num("Value"), Col::Num("Retention"),
+                        Col::Shown("Project"), Col::Num("Reach"), Col::Num("All visitors (30 d)"), Col::Num("Value"), Col::Num("Retention"),
                         Col::Num("Quality"), Col::Num("Speed"), Col::Shown("Latest release"), Col::Shown("Goals"),
                         Col::Num("Incidents"), Col::Shown("Top action"),
                     ],
@@ -158,6 +171,23 @@ mod tests {
             open_incidents: 0,
             top_insight: kept.then(|| "Exports keep people".to_owned()),
         }
+    }
+
+    #[test]
+    fn too_few_sessions_say_why_instead_of_a_zero() {
+        let mut quiet = r("quiet", true);
+        quiet.outcomes = Some(Outcomes {
+            reach: 1,
+            sessions: 2,
+            not_enough_data: Some("not enough data: 2 sessions in the last 7 days".into()),
+            ..Outcomes::default()
+        });
+        let html = portfolio(&Portfolio {
+            projects: vec![quiet],
+        })
+        .into_string();
+        assert!(html.contains("not enough data: 2 sessions"), "{html}");
+        assert!(!html.contains("0.00"), "no zero value is shown");
     }
 
     #[test]

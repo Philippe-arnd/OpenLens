@@ -685,10 +685,15 @@ async fn pages_show_scroll_depth_hotspots_and_rage_clicks() {
     w.append(&evs).unwrap();
     w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
-    let pages =
-        openlens_engine::pages(&q, "p", &openlens_engine::source(None), &Filters::default())
-            .await
-            .unwrap();
+    let pages = openlens_engine::pages(
+        &q,
+        "p",
+        &openlens_engine::source(None),
+        &Filters::default(),
+        None,
+    )
+    .await
+    .unwrap();
     let p = &pages[0];
     assert_eq!((p.path.as_str(), p.views, p.users), ("/checkout", 10, 10));
     assert_eq!(p.hotspots[0].label, "Save draft");

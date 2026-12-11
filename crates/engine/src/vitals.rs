@@ -11,6 +11,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::ttfb::TtfbBreakdown;
 use crate::vital_parts::{Attribution, Culprit, DeviceVital, PhaseShare};
 use crate::{Filters, Result, Vital, float, int, text};
 
@@ -216,6 +217,27 @@ pub const VITALS_GUIDE: &[VitalGuide] = &[
                     "Link straight to the final address (no http to https or trailing-slash hops).",
                 ],
             },
+            Cause {
+                key: "connection",
+                what: "Setting up the connection (DNS, TCP, TLS) takes long: visitors arrive on a cold connection.",
+                actions: &[
+                    "Keep connections and TLS sessions alive longer, give DNS records a longer lifetime, and serve over HTTP/3 or from a CDN near the visitors. Not the app's code.",
+                ],
+            },
+            Cause {
+                key: "network",
+                what: "The visitors' own network is slow (a mobile or weak connection).",
+                actions: &[
+                    "Nothing in the app to fix: make the first screen lighter so it shows fast on slow networks.",
+                ],
+            },
+            Cause {
+                key: "proxy",
+                what: "The time goes in front of the app (proxy, load balancer), while the app's own routes answer fast.",
+                actions: &[
+                    "Check the proxy's buffering, its TLS termination and its connection to the app (a cold upstream connection or a sleeping container).",
+                ],
+            },
         ],
     },
 ];
@@ -328,6 +350,9 @@ pub struct VitalReport {
     pub causes: Vec<&'static str>,
     /// What to do, in the order of the causes.
     pub actions: Vec<&'static str>,
+    /// TTFB: where the time of its slow measurements went (#958), `None`
+    /// for the other vitals or without a slow one.
+    pub ttfb: Option<TtfbBreakdown>,
 }
 
 impl VitalReport {
@@ -337,12 +362,31 @@ impl VitalReport {
     }
 }
 
+/// A first paint this long after the first byte is a page that loaded in a
+/// background tab and painted only when shown, not a visitor waiting
+/// (#956). SDKs from before the fix still send it: LCP whose render delay
+/// (else its value, for an SDK without the parts) is longer, and FCP (no
+/// parts) longer than this are left out of every p75.
+pub const PAINTED_WHEN_SHOWN_MS: f64 = 60_000.0;
+
+/// The `$vital` rows that count: not an FCP or LCP painted only when a
+/// background tab was shown ([`PAINTED_WHEN_SHOWN_MS`]). A condition on the
+/// typed columns of the events view.
+pub(crate) fn waited() -> String {
+    let ms = PAINTED_WHEN_SHOWN_MS;
+    format!(
+        "NOT coalesce((vital_name = 'LCP' AND coalesce(vital_render_delay, vital_value) > {ms}) \
+         OR (vital_name = 'FCP' AND vital_value > {ms}), false)"
+    )
+}
+
 /// The values of every `$vital` over the last 7 days: `name`, `v`, `path`,
 /// from the typed columns (#449).
 fn values(src: &str, w7: &str) -> String {
     format!(
         "SELECT vital_name AS name, vital_value AS v, path \
-         FROM {src} WHERE {w7} AND event = '$vital'"
+         FROM {src} WHERE {w7} AND event = '$vital' AND {}",
+        waited()
     )
 }
 
@@ -401,6 +445,19 @@ pub(crate) async fn pages(
 /// SDK sent the parts, else for LCP the share of TTFB on the pages where
 /// both were measured.
 fn dominant(g: &VitalGuide, pages: &[PageVital], attr: &Attribution) -> Option<Dominant> {
+    if g.name == "TTFB" {
+        // From the breakdown only: without the parts, no cause is claimed.
+        let key = attr.ttfb.as_ref()?.cause_key()?;
+        let cause = g.causes.iter().find(|c| c.key == key)?;
+        return Some(Dominant {
+            cause: cause.key,
+            what: cause.what,
+            phase: None,
+            ttfb_share: None,
+            pages: 0,
+            element: None,
+        });
+    }
     let element = attr.elements(g.name).first().map(|c| c.element.clone());
     if let Some((phase, share)) = attr.dominant_phase(g.name) {
         let cause = g.causes.iter().find(|c| c.key == phase.cause)?;
@@ -566,7 +623,16 @@ pub fn explain(
                 rating,
                 samples: measured.map_or(0, |v| v.samples),
                 worst_pages: worst,
-                likely_cause: likely(g, dominant.as_ref(), &elements),
+                likely_cause: if g.name == "TTFB" {
+                    attr.ttfb.as_ref().map(TtfbBreakdown::sentence)
+                } else {
+                    likely(g, dominant.as_ref(), &elements)
+                },
+                ttfb: if g.name == "TTFB" {
+                    attr.ttfb.clone()
+                } else {
+                    None
+                },
                 devices: if g.pages {
                     attr.devices(g.name)
                 } else {

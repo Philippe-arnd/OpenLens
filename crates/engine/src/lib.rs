@@ -80,6 +80,7 @@ pub mod runtime;
 pub mod slo;
 pub mod stats;
 mod tasks;
+pub mod ttfb;
 mod unavailable;
 mod variants;
 pub mod verdict;
@@ -112,8 +113,9 @@ pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Insight, Journey
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
-    ClickMap, Hotspot, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults, click_map, pages,
-    sessions_on_path, survey_results,
+    ClickMap, DESKTOP_FROM, Hotspot, MAP_CELLS, MAP_COLUMNS, MAP_ROW, PageStats, SurveyResults,
+    TABLET_FROM, Viewport, ViewportClicks, click_map, page_elements, pages, sessions_on_path,
+    survey_results,
 };
 pub use people::*;
 pub use reads::MapLive;
@@ -571,6 +573,11 @@ pub struct Board {
     /// The release window of the period blocks and its comparison, when
     /// the board was asked for it (D-055); none: the fixed windows.
     pub window: Option<BoardWindow>,
+    /// The sessions block over the last 7 days (rolling), whatever the
+    /// window, when the period blocks read another window: the portfolio's
+    /// Outcomes (#953, D-149). None: `sessions` already covers those 7 days.
+    #[serde(skip)]
+    pub sessions_7d: Option<Sessions>,
     /// The lifecycle of the window (#708, D-111), the same numbers as the
     /// `lifecycle` command for these filters; none when the window has no
     /// account created and no anonymous visitor.
