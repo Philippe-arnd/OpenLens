@@ -136,6 +136,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     // Approval requests (#804, D-130).
     ("approvals.request", "request_approval"),
     ("approvals.list", "list_approvals"),
+    // Pages and their heatmap (#961).
+    ("pages.list", "pages"),
+    ("pages.click_map", "pages"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

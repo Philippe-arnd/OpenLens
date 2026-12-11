@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 mod commands;
 mod maintenance;
+mod pages;
 mod release;
 mod status_page;
 mod verify;
@@ -366,6 +367,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             ];
             views::get(&client()?, project, "insights", &q)
         }
+        Command::Pages(args) => pages::run(&client()?, args),
         Command::KpiReport {
             project,
             env,
