@@ -295,8 +295,11 @@ pub(crate) fn disk_full(state: &AppState) -> Option<Response> {
 /// Environment given to events sent by robots.
 pub(crate) const BOT_ENVIRONMENT: &str = "bot";
 
-/// A user agent that names itself a crawler, a preview fetcher or an uptime
-/// monitor. Server SDKs, curl and headless browsers used for tests are not.
+/// A user agent that names itself a crawler, a link previewer, a page
+/// renderer or an uptime monitor: a word ending in `bot` (Googlebot,
+/// Slackbot, Twitterbot, LinkedInBot, Discordbot, TelegramBot…) or one of
+/// a fixed, small list of well-known markers (#950, D-150). Server SDKs,
+/// curl and headless browsers used for tests are not.
 pub(crate) fn is_bot(ua: &str) -> bool {
     let ua = ua.to_ascii_lowercase();
     ua.split(|c: char| !c.is_ascii_alphanumeric())
@@ -311,6 +314,19 @@ pub(crate) fn is_bot(ua: &str) -> bool {
             "pingdom",
             "uptimerobot",
             "statuscake",
+            // Link previewers and page renderers (#950).
+            "whatsapp/",
+            "embedly",
+            "iframely",
+            "skypeuripreview",
+            "vkshare",
+            "google-inspectiontool",
+            "google-pagerenderer",
+            "googleother",
+            "mediapartners-google",
+            "feedfetcher",
+            "prerender",
+            "ia_archiver",
         ]
         .iter()
         .any(|k| ua.contains(k))
@@ -553,12 +569,19 @@ mod tests {
             "Mozilla/5.0 (compatible; AhrefsBot/7.0)",
             "UptimeRobot/2.0",
             "Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 Chrome-Lighthouse",
+            "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
+            "WhatsApp/2.23.20.0",
+            "Mozilla/5.0 (compatible; Embedly/0.2; +http://support.embed.ly/)",
+            "Iframely/1.3.1 (+https://iframely.com/docs/about)",
+            "Mozilla/5.0 (Windows NT 6.1; WOW64) SkypeUriPreview Preview/0.5",
+            "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 (compatible; Google-InspectionTool/1.0)",
         ] {
             assert!(is_bot(bot), "{bot}");
         }
         for person in [
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 Version/17.5 Safari/605.1.15",
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0 Safari/537.36",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "openlens-node/0.1.0",
             "python-urllib/3.12",
             "curl/8.5.0",

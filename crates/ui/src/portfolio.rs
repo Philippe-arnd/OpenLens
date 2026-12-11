@@ -71,12 +71,13 @@ fn row(r: &Row) -> Markup {
             @match &r.outcomes {
                 Some(o) => {
                     td.num { (compact(o.reach)) }
+                    td.num { (compact(o.visitors)) }
                     td.num { @match o.value { Some(v) => (format!("{v:.2}")), None => span.muted { "—" } } }
                     td.num { (share(o.retention)) }
                     td.num { (share(o.quality)) }
                     td.num { @match o.speed_ms { Some(ms) => { (format!("{:.1}", ms / 1000.0)) " s" }, None => span.muted { "—" } } }
                 }
-                None => td colspan="5" {
+                None => td colspan="6" {
                     span.tag { (icon("clock")) "Computing" }
                     " "
                     span.muted.small {
@@ -122,7 +123,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
                     label: "Projects",
                     head: html! {},
                     cols: &[
-                        Col::Shown("Project"), Col::Num("Reach"), Col::Num("Value"), Col::Num("Retention"),
+                        Col::Shown("Project"), Col::Num("Reach"), Col::Num("All visitors"), Col::Num("Value"), Col::Num("Retention"),
                         Col::Num("Quality"), Col::Num("Speed"), Col::Shown("Latest release"), Col::Shown("Goals"),
                         Col::Num("Incidents"), Col::Shown("Top action"),
                     ],

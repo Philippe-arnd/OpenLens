@@ -35,8 +35,13 @@ pub struct GetInput {}
 /// board's tiles, none when there is nothing to count yet.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Outcomes {
-    /// Reach: the window's users, else the last 30 days' (MAU).
+    /// Reach: the window's users, else the last 30 days' (MAU). Users are
+    /// the people identified, unless the project never identified anyone
+    /// (#950, D-150).
     pub reach: i64,
+    /// Everyone who came in the last 30 days, logged in or not: the
+    /// identified users (MAU) plus the anonymous visitors (#950, D-150).
+    pub visitors: i64,
     /// Value: completed tasks per session.
     pub value: Option<f64>,
     /// Retention: the churn rate (share of users who left).
@@ -55,6 +60,7 @@ impl Outcomes {
         let counted = s.count > 0;
         Self {
             reach: b.window.as_ref().map_or(b.users.mau, |w| w.current.users),
+            visitors: b.users.mau + b.users.anonymous,
             value: counted.then_some(s.tasks_per_session),
             retention: b.churn.as_ref().and_then(crate::churn::ChurnLine::rate),
             quality: counted.then_some(s.error_rate),

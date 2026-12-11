@@ -19,7 +19,8 @@
 //! - **Outgoing dependencies** (#608): the `$client_stats` of each
 //!   release, summed per host ([`crate::dependencies`]), shown only.
 //!
-//! The team's own users are left out, as on the board.
+//! The team's own users are left out, as on the board, and a release's
+//! users are the people identified in it (#950, D-150).
 
 use std::collections::HashMap;
 
@@ -90,8 +91,22 @@ async fn sides(
         rolled: rolled_sessions,
         now,
     };
+    // Users are people (#950, D-150): the identified ones, as on the
+    // board, unless the project never identified anyone. The sessions are
+    // grouped first, so the join is one lookup per session, not per event.
+    let (users, people) = if crate::any_person(q, project).await? {
+        (
+            "count(DISTINCT p.person)",
+            " LEFT JOIN persons p ON p.person = s.uid",
+        )
+    } else {
+        (
+            "count(DISTINCT CASE WHEN s.uid <> '$server' THEN s.uid END)",
+            "",
+        )
+    };
     let kpis_sql = format!(
-        "SELECT release, count(DISTINCT uid) AS users, count(*) AS sessions, \
+        "SELECT s.release AS release, {users} AS users, count(*) AS sessions, \
          sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS bad, \
          sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task, sum(tasks) AS tasks, \
@@ -99,8 +114,8 @@ async fn sides(
          FROM (SELECT release, session_id, min(distinct_id) AS uid, sum(n) AS n, \
                date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
                sum(errors) AS errors, sum(tasks) AS tasks \
-               FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
-         GROUP BY release ORDER BY sessions DESC LIMIT {MAX_ROWS}",
+               FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s{people} \
+         GROUP BY s.release ORDER BY sessions DESC LIMIT {MAX_ROWS}",
         rows = sessions.rows(&f, Span::days(days))?
     );
     let w = f.clause_at(days, now)?;

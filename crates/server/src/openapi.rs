@@ -266,7 +266,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases/{release}/report",
         "read",
-        "One release (`env`: its environment, production by default) compared with the release before it: the verdict (healthy, regressed or inconclusive; none until 30 sessions and 8 users or 24 h) and its reasons, both releases' numbers, and every check (sessions with errors, bounce, tasks, new error groups, Web Vitals, features with a success event, goals and guardrails).",
+        "One release (`env`: its environment, production by default) compared with the release before it: the verdict (healthy, regressed or inconclusive; none until 30 sessions and 8 identified users or 24 h) and its reasons, both releases' numbers, and every check (sessions with errors, bounce, tasks, new error groups, Web Vitals, features with a success event, goals and guardrails).",
     ),
     (
         "POST",
