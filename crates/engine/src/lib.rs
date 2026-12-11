@@ -80,6 +80,7 @@ pub mod runtime;
 pub mod slo;
 pub mod stats;
 mod tasks;
+pub mod ttfb;
 mod unavailable;
 mod variants;
 pub mod verdict;
@@ -88,7 +89,6 @@ pub mod verdict_backend;
 mod verdict_read;
 /// The board's Visitors block (#709, D-111).
 pub mod visitors;
-pub mod ttfb;
 pub mod vital_parts;
 pub mod vitals;
 pub use acquisition::{AcquisitionRow, Touch, acquisition};
