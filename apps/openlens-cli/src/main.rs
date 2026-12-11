@@ -20,6 +20,7 @@ mod commands;
 mod maintenance;
 mod pages;
 mod release;
+mod session_digest;
 mod status_page;
 mod verify;
 mod views;
@@ -368,6 +369,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             views::get(&client()?, project, "insights", &q)
         }
         Command::Pages(args) => pages::run(&client()?, args),
+        Command::SessionDigest(args) => session_digest::run(&client()?, args),
         Command::KpiReport {
             project,
             env,

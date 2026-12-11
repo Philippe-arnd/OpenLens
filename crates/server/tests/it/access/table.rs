@@ -226,6 +226,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/oidc/callback", Public),
     ("GET", "/api/projects/{project}/replays", Api),
     ("GET", "/api/projects/{project}/replays/{session}", Api),
+    ("GET", "/api/projects/{project}/replays/{session}/digest", Api),
     ("GET", "/api/projects/{project}/surveys", Api),
     ("DELETE", "/api/projects/{project}/surveys/{key}", Api),
     ("PUT", "/api/projects/{project}/surveys/{key}", Api),

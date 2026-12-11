@@ -72,6 +72,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "releases",
     "routes",
     "runtime",
+    "session_digest",
     "set_feature",
     "set_goal",
     "set_objective",

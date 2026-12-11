@@ -139,6 +139,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     // Pages and their heatmap (#961).
     ("pages.list", "pages"),
     ("pages.click_map", "pages"),
+    // One recorded session as moments (#961).
+    ("replays.digest", "session_digest"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

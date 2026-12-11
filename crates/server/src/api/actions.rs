@@ -12,7 +12,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use openlens_engine::commands::{Caller, Command, Error, alerts, explore, goals, pages, tickets};
+use openlens_engine::commands::{
+    Caller, Command, Error, alerts, explore, goals, pages, replays, tickets,
+};
 use openlens_meta::Project;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -46,6 +48,10 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/live", get(live))
         .route("/api/projects/{project}/pages", get(pages_list))
         .route("/api/projects/{project}/pages/map", get(pages_map))
+        .route(
+            "/api/projects/{project}/replays/{session}/digest",
+            get(session_digest),
+        )
 }
 
 /// The bearer check, then the project.
@@ -554,6 +560,54 @@ async fn pages_map(
         cells,
     };
     answer(pages::GetClickMap::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct DigestQuery {
+    /// Seconds into the recording (strings: a query takes no numbers).
+    from: Option<String>,
+    to: Option<String>,
+}
+
+/// A whole number of seconds from a query, or why not.
+fn seconds(v: Option<&str>, name: &str) -> Result<Option<i64>, Box<Response>> {
+    match v.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(None),
+        Some(v) => v.parse::<i64>().map(Some).map_err(|_| {
+            Box::new(err(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                &format!("{name} must be a whole number of seconds"),
+            ))
+        }),
+    }
+}
+
+/// `GET /api/projects/{id}/replays/{session}/digest[?from=][&to=]`:
+/// `replays.digest` (#961).
+async fn session_digest(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, session)): Path<(String, String)>,
+    Query(q): Query<DigestQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let (from, to) = match (
+        seconds(q.from.as_deref(), "from"),
+        seconds(q.to.as_deref(), "to"),
+    ) {
+        (Ok(f), Ok(t)) => (f, t),
+        (Err(r), _) | (_, Err(r)) => return *r,
+    };
+    let input = replays::DigestInput {
+        project: p.id,
+        session,
+        from,
+        to,
+    };
+    answer(replays::Digest::run(&state, &Caller::default(), input).await)
 }
 
 #[cfg(test)]

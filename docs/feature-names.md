@@ -60,6 +60,9 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | What users say | On a feature's page and in `feedback`: the `$feedback` users send (a text, the feature it is about, a rating 1 to 5), counted per rating, the texts for admins; "N feedback this week" on the feature's insight cards |
 | Accounts | On People › Audience and in `accounts`, when the app sends `account`: each account's known and active users, weekly return, churned users, plan and state (healthy, at risk, inactive), at risk first; accounts under 3 users counted together as small accounts. For an internal tool, an account reads as a team |
 | Viewport class | In `pages` and `GET /api/projects/{id}/pages`: a click's device class from the viewport width it was made at, `mobile` (below 768 px), `tablet` (768 to 1023 px) or `desktop` (1024 px and wider), fixed (#961) |
+| Session digest | `session_digest`, `replays.digest`: one recorded session as a short timeline of moments (#961, D-154) |
+| Dead click | In the session digest: a click on something clickable after which nothing changes within 1 s (no DOM change, new page, scroll, field change, focus move or failed request), read from the recording |
+| U-turn | In the session digest: back to the page before within 10 s of leaving it |
 | Sister hosts | The project's other hosts in the same environment (a landing page and its app, from the host rules), between which a link carries the anonymous visitor |
 | App maintainer | The team role between viewer and admin (#844, D-134): wires their projects (app address, host rules, feature map, releases, flags, surveys) with their own write token, which may also create a project for them |
 | Connect an app | Step 3 of *Get started* (`/setup/app`, #841): the app's name and its addresses with their environment, then the prompt naming the new project and *I sent it to my agent* |

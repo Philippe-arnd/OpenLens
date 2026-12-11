@@ -75,6 +75,8 @@ pub mod replay_rate;
 mod revenue;
 pub mod rollups;
 pub mod routes;
+/// One recorded session as a short list of moments (#961, D-154).
+pub mod session_digest;
 /// Runtime health per release (#610, D-087).
 pub mod runtime;
 pub mod slo;

@@ -11,8 +11,9 @@
 //! <data>/replay/project=<p>/<session_id>/<seq>.zst      JSON array of events
 //! ```
 //!
-//! The content is opaque to the server: it is validated as a JSON array and
-//! never interpreted. Ids are restricted to a safe alphabet, so they can be
+//! The store treats the content as opaque: it is validated as a JSON array
+//! and never interpreted here. The engine reads times and structure out of
+//! it for active time and the session digest (#961), never its text. Ids are restricted to a safe alphabet, so they can be
 //! used as path components, and every size is bounded.
 
 use std::fs;

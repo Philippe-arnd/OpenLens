@@ -1,0 +1,337 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use serde_json::{Value, json};
+
+use super::*;
+
+const LINK: &str = "/p/app/replays/s1";
+
+/// A page with a few elements: two buttons, a link, a plain block, an
+/// email field and some (masked) text.
+fn snapshot(t: i64) -> Value {
+    let el = |id: i64, tag: &str, attrs: Value, kids: Vec<Value>| json!({"type": 2, "id": id, "tagName": tag, "attributes": attrs, "childNodes": kids});
+    let text = |id: i64, s: &str| json!({"type": 3, "id": id, "textContent": s});
+    let body = el(
+        3,
+        "body",
+        json!({}),
+        vec![
+            el(
+                10,
+                "button",
+                json!({"id": "save"}),
+                vec![text(11, "Jane Secret")],
+            ),
+            el(12, "button", json!({"id": "broken"}), vec![]),
+            el(13, "a", json!({"href": "/help", "id": "help"}), vec![]),
+            el(14, "div", json!({"class": "card"}), vec![]),
+            el(
+                15,
+                "input",
+                json!({"name": "email", "value": "hunter2", "placeholder": "Private note"}),
+                vec![],
+            ),
+        ],
+    );
+    json!({"type": 2, "timestamp": t, "data": {"node": {"type": 0, "id": 1, "childNodes": [
+        el(2, "html", json!({}), vec![body])
+    ]}, "initialOffset": {"left": 0, "top": 0}}})
+}
+
+fn meta(t: i64) -> Value {
+    json!({"type": 4, "timestamp": t, "data": {"href": "https://app.test/notes", "width": 1280, "height": 800}})
+}
+
+fn click(t: i64, id: i64) -> Value {
+    json!({"type": 3, "timestamp": t, "data": {"source": 2, "type": 2, "id": id, "x": 10, "y": 10}})
+}
+
+fn mutation(t: i64) -> Value {
+    json!({"type": 3, "timestamp": t, "data": {"source": 0, "texts": [{"id": 11, "value": "Leaked words"}],
+        "attributes": [], "removes": [], "adds": []}})
+}
+
+fn mouse_move(t: i64) -> Value {
+    json!({"type": 3, "timestamp": t, "data": {"source": 1, "positions": [{"x": 1, "y": 2, "id": 3, "timeOffset": 0}]}})
+}
+
+fn typed(t: i64, id: i64, masked: &str) -> Value {
+    json!({"type": 3, "timestamp": t, "data": {"source": 5, "id": id, "text": masked, "isChecked": false, "userTriggered": true}})
+}
+
+fn recording(events: Vec<Value>) -> Recording {
+    parse(&Value::Array(events).to_string())
+}
+
+fn tracked(event: &str, ms: i64, path: &str) -> Tracked {
+    Tracked {
+        event: event.into(),
+        ms,
+        path: Some(path.into()),
+        ..Tracked::default()
+    }
+}
+
+fn clicked(ms: i64, label: &str, rage: bool) -> Tracked {
+    Tracked {
+        label: Some(label.into()),
+        rage,
+        ..tracked("$click", ms, "/notes")
+    }
+}
+
+fn of(b: &Built, kind: Kind) -> Vec<&Moment> {
+    b.moments.iter().filter(|m| m.kind == kind).collect()
+}
+
+#[test]
+fn a_click_nothing_answers_is_dead_and_a_click_the_page_answers_is_not() {
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        // The save button changes the page; the broken one does not.
+        click(1_000, 11),
+        mutation(1_300),
+        click(5_000, 12),
+        // A click on a plain block is not a missed action.
+        click(7_000, 14),
+        mouse_move(9_000),
+    ]);
+    let b = build(&rec, &[], None, None, LINK);
+    let dead = of(&b, Kind::DeadClick);
+    assert_eq!(dead.len(), 1, "{:?}", b.moments);
+    let label = dead[0].label.as_deref().unwrap_or_default();
+    assert!(label.contains("broken"), "{label}");
+    assert!(dead[0].ms > 1_300, "the answered click is not the dead one");
+
+    // The same broken click, answered by a new page: no longer dead.
+    let rec = recording(vec![meta(0), snapshot(10), click(5_000, 12), meta(5_400)]);
+    assert!(of(&build(&rec, &[], None, None, LINK), Kind::DeadClick).is_empty());
+}
+
+#[test]
+fn a_dead_click_takes_the_label_the_sdk_sent_never_recorded_text() {
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        click(2_000, 11),
+        mouse_move(4_000),
+    ]);
+    let events = [clicked(2_050, "Save", false)];
+    let b = build(&rec, &events, None, None, LINK);
+    let dead = of(&b, Kind::DeadClick);
+    assert_eq!(dead.len(), 1, "{:?}", b.moments);
+    assert_eq!(dead[0].label.as_deref(), Some("Save"));
+    assert!(of(&b, Kind::Click).is_empty(), "one moment, not two");
+}
+
+#[test]
+fn back_to_the_page_before_within_seconds_is_a_u_turn_and_later_is_not() {
+    let fast = [
+        tracked("$pageview", 0, "/a"),
+        tracked("$pageview", 2_000, "/b"),
+        tracked("$pageview", 2_000 + UTURN_MS / 2, "/a"),
+    ];
+    let b = build(&Recording::default(), &fast, None, None, LINK);
+    let turns = of(&b, Kind::UTurn);
+    assert_eq!(turns.len(), 1, "{:?}", b.moments);
+    assert_eq!(turns[0].from.as_deref(), Some("/b"));
+    assert_eq!(turns[0].page.as_deref(), Some("/a"));
+
+    let slow = [
+        tracked("$pageview", 0, "/a"),
+        tracked("$pageview", 2_000, "/b"),
+        tracked("$pageview", 2_000 + UTURN_MS * 3, "/a"),
+    ];
+    let b = build(&Recording::default(), &slow, None, None, LINK);
+    assert!(of(&b, Kind::UTurn).is_empty());
+    assert!(of(&b, Kind::Page).len() > turns.len());
+}
+
+#[test]
+fn idle_counts_only_a_long_pause_followed_by_an_action() {
+    let pause = IDLE_MS * 2;
+    // Still, then a click.
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        mouse_move(500),
+        click(500 + pause, 10),
+        mutation(500 + pause + 100),
+    ]);
+    let b = build(&rec, &[], None, None, LINK);
+    let idle = of(&b, Kind::Idle);
+    assert_eq!(idle.len(), 1, "{:?}", b.moments);
+    assert!(idle[0].secs.unwrap_or(0) * 1000 >= IDLE_MS);
+
+    // Moving all along: no idle.
+    let mut busy = vec![meta(0), snapshot(10)];
+    busy.extend((0..10).map(|i| mouse_move(500 + i * IDLE_MS / 4)));
+    busy.push(click(500 + 10 * IDLE_MS / 4, 10));
+    busy.push(mutation(600 + 10 * IDLE_MS / 4));
+    assert!(of(&build(&recording(busy), &[], None, None, LINK), Kind::Idle).is_empty());
+
+    // A long pause followed only by a mouse move: no action, no idle.
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        mouse_move(500),
+        mouse_move(500 + pause),
+    ]);
+    assert!(of(&build(&rec, &[], None, None, LINK), Kind::Idle).is_empty());
+}
+
+#[test]
+fn rage_clicks_are_one_moment_counting_the_burst() {
+    let events = [
+        clicked(1_000, "Save", false),
+        clicked(1_200, "Save", false),
+        clicked(1_400, "Save", true),
+        clicked(1_600, "Save", true),
+        clicked(9_000, "Cancel", false),
+    ];
+    let b = build(&Recording::default(), &events, None, None, LINK);
+    let rage = of(&b, Kind::Rage);
+    assert_eq!(rage.len(), 1, "{:?}", b.moments);
+    assert!(rage[0].count.unwrap_or(0) >= 3);
+    assert_eq!(rage[0].label.as_deref(), Some("Save"));
+    let clicks = of(&b, Kind::Click);
+    assert!(clicks.iter().all(|c| c.label.as_deref() == Some("Cancel")));
+}
+
+#[test]
+fn the_digest_is_cut_to_its_bounds_and_says_so() {
+    // Many moments: more than the cap.
+    let events: Vec<Tracked> = (0..(MAX_MOMENTS as i64 * 2))
+        .map(|i| Tracked {
+            message: Some("TypeError: x is undefined".into()),
+            ..tracked("$error", i * 1_000, "/notes")
+        })
+        .collect();
+    let b = build(&Recording::default(), &events, None, None, LINK);
+    assert!(b.moments.len() <= MAX_MOMENTS);
+    assert!(b.cut > 0);
+    let from = b.next_from.unwrap();
+    assert!(b.moments.iter().all(|m| m.ms / 1000 <= from));
+    let total: usize = b.counts.values().sum();
+    assert_eq!(total, b.moments.len() + b.cut);
+
+    // Fat moments: the byte bound cuts before the count does.
+    let long = "x".repeat(rrweb::MAX_NAME);
+    let events: Vec<Tracked> = (0..(MAX_MOMENTS as i64))
+        .map(|i| Tracked {
+            feature: Some(format!("{long}{i}")),
+            ..clicked(i * 5_000, &format!("{long}{i}"), false)
+        })
+        .collect();
+    let link = format!(
+        "https://analytics.example.com/p/app/replays/{}",
+        "s".repeat(64)
+    );
+    let b = build(&Recording::default(), &events, None, None, &link);
+    let bytes = serde_json::to_string(&b.moments).unwrap().len();
+    assert!(bytes <= MAX_BYTES + 2, "{bytes}");
+    assert!(b.cut > 0 && b.moments.len() < MAX_MOMENTS);
+
+    // A window keeps only its stretch.
+    let events: Vec<Tracked> = (0..20)
+        .map(|i| tracked("$error", i * 1_000, "/a"))
+        .collect();
+    let b = build(&Recording::default(), &events, Some(5), Some(9), LINK);
+    assert!(!b.moments.is_empty());
+    assert!(b.moments.iter().all(|m| (5_000..10_000).contains(&m.ms)));
+}
+
+#[test]
+fn recorded_text_and_values_never_appear_and_a_shortened_field_is_a_correction() {
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        typed(1_000, 15, "*******"),
+        typed(1_500, 15, "****"),
+        mutation(1_600),
+        click(3_000, 11),
+        mutation(3_100),
+    ]);
+    let b = build(&rec, &[], None, None, LINK);
+    let fixed = of(&b, Kind::Correction);
+    assert_eq!(fixed.len(), 1, "{:?}", b.moments);
+    assert_eq!(fixed[0].field.as_deref(), Some("email"));
+    let out = serde_json::to_string(&b.moments).unwrap();
+    for secret in ["Jane", "Secret", "hunter2", "Private", "Leaked", "***"] {
+        assert!(!out.contains(secret), "{secret} in {out}");
+    }
+
+    // Typing on without deleting is only an input.
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        typed(1_000, 15, "**"),
+        typed(1_200, 15, "****"),
+    ]);
+    let b = build(&rec, &[], None, None, LINK);
+    assert!(of(&b, Kind::Correction).is_empty());
+    assert_eq!(of(&b, Kind::Input).len(), 1);
+}
+
+#[test]
+fn every_moment_links_to_the_player_at_its_time_in_order() {
+    let events = [
+        tracked("$pageview", 100, "/notes"),
+        clicked(2_000, "Save", false),
+        Tracked {
+            status: Some(0),
+            method: Some("POST".into()),
+            target: Some("/api/notes".into()),
+            interrupted: true,
+            ..tracked("$request_failed", 2_100, "/notes")
+        },
+    ];
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        click(2_000, 10),
+        mutation(2_050),
+        mouse_move(6_000),
+    ]);
+    let b = build(&rec, &events, None, None, LINK);
+    assert!(b.moments.windows(2).all(|w| w[0].ms <= w[1].ms));
+    for m in &b.moments {
+        assert!(
+            m.link.starts_with(LINK) && m.link.ends_with(&format!("t={}", m.ms)),
+            "{}",
+            m.link
+        );
+    }
+    assert_eq!(b.moments.last().map(|m| m.kind), Some(Kind::End));
+    assert!(of(&b, Kind::FailedRequest).iter().all(|m| m.interrupted));
+}
+
+#[test]
+fn hostile_recordings_read_as_little_as_they_can_without_failing() {
+    assert_eq!(parse("not json").clicks.len(), 0);
+    assert!(parse("{\"type\": 2}").unread > 0);
+    // A page nested deeper than the reader goes: counted, its click kept.
+    let mut node =
+        json!({"type": 2, "id": 999, "tagName": "button", "attributes": {}, "childNodes": []});
+    for i in 0..300 {
+        node =
+            json!({"type": 2, "id": i, "tagName": "div", "attributes": {}, "childNodes": [node]});
+    }
+    let deep = json!({"type": 2, "timestamp": 10, "data": {"node": node}});
+    let rec = recording(vec![
+        meta(0),
+        deep,
+        click(1_000, 999),
+        json!({"type": 3}),
+        json!(7),
+    ]);
+    assert!(rec.unread_pages > 0 && rec.unread > 0);
+    assert_eq!(rec.clicks.len(), 1);
+    assert!(
+        build(&rec, &[], None, None, LINK)
+            .moments
+            .iter()
+            .any(|m| m.kind == Kind::End)
+    );
+}

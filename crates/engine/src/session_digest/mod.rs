@@ -1,0 +1,531 @@
+//! The session digest (#961, part 2, D-154): one recorded session as a
+//! short list of *moments* an agent can read instead of watching it.
+//!
+//! Computed on read, deterministically and without any model, from two
+//! sources: the analytics events the SDK sent with the session (page
+//! views, clicks with their label and feature, rage clicks, errors,
+//! failed requests, scroll depth) and the recording itself (dead clicks,
+//! fields typed in or corrected, idle time). Labels come from the
+//! analytics events only, never from the recording: the recorder masks
+//! text and this module keeps it that way ([`rrweb`]).
+//!
+//! Fixed thresholds (D-014): a dead click is a click on something
+//! clickable that nothing answers within [`DEAD_MS`]; a U-turn is a
+//! return to the previous page within [`UTURN_MS`]; idle is
+//! [`IDLE_MS`] or more without input, followed by an action.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Duration, Utc};
+use openlens_query::QueryEngine;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::{EngineError, Result};
+
+pub(crate) mod rrweb;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use rrweb::{Recording, parse};
+
+/// A click nothing answers within this many ms is dead.
+pub const DEAD_MS: i64 = 1_000;
+/// Back to the previous page within this many ms is a U-turn.
+pub const UTURN_MS: i64 = 10_000;
+/// This many ms or more without input before an action is idle.
+pub const IDLE_MS: i64 = 10_000;
+/// The most moments returned.
+pub const MAX_MOMENTS: usize = 200;
+/// The most bytes of moments returned (as JSON), well under the MCP
+/// result bound (50 KiB) with the rest of the answer.
+pub const MAX_BYTES: usize = 40 * 1024;
+/// The most analytics events read for one session.
+pub const MAX_TRACKED: usize = 5_000;
+/// Clicks of the same element closer than this many ms are one moment.
+const REPEAT_MS: i64 = 2_000;
+/// The longest error message shown, in characters.
+const MESSAGE: usize = 120;
+
+/// What happened at a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A page was opened.
+    Page,
+    /// Back to the page before within [`UTURN_MS`] (`from`: the page left).
+    UTurn,
+    /// Idle for `secs` before an action.
+    Idle,
+    /// A click (`count` when repeated).
+    Click,
+    /// A click nothing answered within [`DEAD_MS`].
+    DeadClick,
+    /// Rage clicks: `count` fast clicks on the same element.
+    Rage,
+    /// A field typed in.
+    Input,
+    /// A field typed in and corrected (its value got shorter).
+    Correction,
+    /// An error in the page.
+    Error,
+    /// A request that failed (`interrupted`: the visitor hid the page or
+    /// the request was aborted).
+    FailedRequest,
+    /// The deepest scroll on a page, in %.
+    Scroll,
+    /// The session's last event.
+    End,
+}
+
+/// One moment of the session.
+#[derive(Debug, Clone, Serialize)]
+pub struct Moment {
+    /// Position in the recording, `m:ss` (or `h:mm:ss`).
+    pub at: String,
+    /// Position in the recording, in ms (the player's position).
+    pub ms: i64,
+    /// What happened.
+    pub kind: Kind,
+    /// The page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// U-turn: the page left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// A click's label (its feature, else its visible text as the SDK
+    /// sent it, else its tag), or the selector of a dead click no
+    /// analytics click names. Data from the app's pages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The feature of a click.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// A field's name or selector (never its value).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// Clicks in a repeated click or a rage burst.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// Idle: seconds without input. U-turn: seconds on the page left.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secs: Option<i64>,
+    /// Scroll: the deepest point reached, % of the page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<i64>,
+    /// A failed request's method.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// A failed request's path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    /// A failed request's HTTP status (0: no answer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<i64>,
+    /// A failed request the visitor interrupted (#971).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
+    /// An error's message, cut at 120 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The dashboard player at this moment.
+    pub link: String,
+}
+
+/// One analytics event of the session.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Tracked {
+    /// `$pageview`, `$click`, `$error`, `$request_failed` or `$scroll`.
+    pub event: String,
+    /// When (ms since the epoch).
+    pub ms: i64,
+    /// The page.
+    pub path: Option<String>,
+    /// The feature that claims it.
+    pub feature: Option<String>,
+    /// A click's label.
+    pub label: Option<String>,
+    /// A rage click.
+    pub rage: bool,
+    /// A scroll's depth, %.
+    pub depth: Option<i64>,
+    /// A failed request's status, method and path.
+    pub status: Option<i64>,
+    /// See `status`.
+    pub method: Option<String>,
+    /// See `status`.
+    pub target: Option<String>,
+    /// An error's message.
+    pub message: Option<String>,
+    /// A failed request the visitor interrupted.
+    pub interrupted: bool,
+}
+
+/// The moments of a session, cut to the bounds.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Built {
+    /// The moments kept, in time order.
+    pub moments: Vec<Moment>,
+    /// Moments of each kind in the window, before the cut.
+    pub counts: BTreeMap<Kind, usize>,
+    /// Moments left out by the cut.
+    pub cut: usize,
+    /// The first moment left out, in seconds (to call again `from` it).
+    pub next_from: Option<i64>,
+    /// The session's length, in seconds.
+    pub secs: i64,
+}
+
+/// `ms` as `m:ss`, or `h:mm:ss` from an hour.
+pub(crate) fn clock(ms: i64) -> String {
+    let s = ms.max(0) / 1000;
+    let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// A moment of `kind` at `t` (ms since the epoch); the rest empty.
+fn moment(kind: Kind, t: i64) -> Moment {
+    Moment {
+        at: String::new(),
+        ms: t,
+        kind,
+        page: None,
+        from: None,
+        label: None,
+        feature: None,
+        field: None,
+        count: None,
+        secs: None,
+        depth: None,
+        method: None,
+        request: None,
+        status: None,
+        interrupted: false,
+        message: None,
+        link: String::new(),
+    }
+}
+
+/// Is there a time of `sorted` in `(t, t + ms]`?
+fn any_within(sorted: &[i64], t: i64, ms: i64) -> bool {
+    let i = sorted.partition_point(|x| *x <= t);
+    sorted.get(i).is_some_and(|x| *x <= t + ms)
+}
+
+/// The recording's clicks nothing answered within [`DEAD_MS`]: no DOM
+/// change, scroll, field change, new page, focus moved elsewhere or
+/// failed request. Only clicks on something clickable count, or clicks
+/// the SDK reported (it reports only clickable elements).
+fn dead_clicks(rec: &Recording, events: &[Tracked]) -> Vec<usize> {
+    let mut answers: Vec<i64> = events
+        .iter()
+        .filter(|e| e.event == "$pageview" || e.event == "$request_failed")
+        .map(|e| e.ms)
+        .chain(rec.responses.iter().copied())
+        .collect();
+    answers.sort_unstable();
+    let reported: Vec<i64> = events
+        .iter()
+        .filter(|e| e.event == "$click")
+        .map(|e| e.ms)
+        .collect();
+    rec.clicks
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.clickable || reported.iter().any(|t| (t - c.t).abs() <= DEAD_MS))
+        .filter(|(_, c)| !any_within(&answers, c.t, DEAD_MS))
+        .filter(|(_, c)| {
+            // A focus moved to another element answers the click.
+            !rec.focuses
+                .iter()
+                .any(|(t, n)| *t > c.t && *t <= c.t + DEAD_MS && !c.chain.contains(n))
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Idle stretches: a gap of [`IDLE_MS`] or more in the person's input,
+/// kept when an action (a click or a field change) follows before the
+/// next gap. (time the gap ended, its length in ms).
+fn idles(rec: &Recording, events: &[Tracked]) -> Vec<(i64, i64)> {
+    let mut acts: Vec<(i64, bool)> = rec.activity.iter().map(|t| (*t, false)).collect();
+    acts.extend(rec.clicks.iter().map(|c| (c.t, true)));
+    acts.extend(rec.inputs.iter().map(|i| (i.t, true)));
+    acts.extend(
+        events
+            .iter()
+            .filter(|e| e.event == "$click")
+            .map(|e| (e.ms, true)),
+    );
+    acts.sort_unstable();
+    let mut out = Vec::new();
+    let mut pending: Option<(i64, i64)> = None;
+    let mut last: Option<i64> = None;
+    for (t, action) in acts {
+        if let Some(l) = last
+            && t - l >= IDLE_MS
+        {
+            pending = Some((t, t - l));
+        }
+        if action && let Some(p) = pending.take() {
+            out.push(p);
+        }
+        last = Some(t);
+    }
+    out
+}
+
+/// The moments of one session, in time order, from its recording and its
+/// analytics events, kept between `from` and `to` (seconds into the
+/// recording) and cut to [`MAX_MOMENTS`] and [`MAX_BYTES`]. `link` is the
+/// player's address; each moment links to it at its time.
+pub(crate) fn build(
+    rec: &Recording,
+    events: &[Tracked],
+    from: Option<i64>,
+    to: Option<i64>,
+    link: &str,
+) -> Built {
+    let first_event = events.iter().map(|e| e.ms).min();
+    let Some(origin) = rec.start.or(first_event) else {
+        return Built::default();
+    };
+    let end = rec
+        .end
+        .into_iter()
+        .chain(events.iter().map(|e| e.ms))
+        .max()
+        .unwrap_or(origin);
+    let mut all: Vec<Moment> = Vec::new();
+
+    // Pages and U-turns.
+    let views: Vec<&Tracked> = events.iter().filter(|e| e.event == "$pageview").collect();
+    for (i, v) in views.iter().enumerate() {
+        let mut m = moment(Kind::Page, v.ms);
+        m.page.clone_from(&v.path);
+        if i >= 2
+            && let (Some(a), Some(b)) = (views.get(i - 2), views.get(i - 1))
+            && a.path == v.path
+            && b.path != v.path
+            && v.ms - b.ms <= UTURN_MS
+        {
+            m.kind = Kind::UTurn;
+            m.from.clone_from(&b.path);
+            m.secs = Some((v.ms - b.ms) / 1000);
+        }
+        all.push(m);
+    }
+
+    // Clicks, rage bursts and dead clicks.
+    let dead = dead_clicks(rec, events);
+    let mut matched = vec![false; dead.len()];
+    let mut clicks: Vec<Moment> = Vec::new();
+    for e in events.iter().filter(|e| e.event == "$click") {
+        let same = |m: &Moment| {
+            m.label == e.label
+                && m.feature == e.feature
+                && m.page == e.path
+                && e.ms - m.ms <= REPEAT_MS * i64::from(m.count.unwrap_or(1))
+        };
+        if let Some(prev) = clicks.last_mut().filter(|m| same(m)) {
+            prev.count = Some(prev.count.unwrap_or(1) + 1);
+            if e.rage {
+                prev.kind = Kind::Rage;
+            }
+            continue;
+        }
+        let mut m = moment(if e.rage { Kind::Rage } else { Kind::Click }, e.ms);
+        m.page.clone_from(&e.path);
+        m.label.clone_from(&e.label);
+        m.feature.clone_from(&e.feature);
+        // The recording's click at the same time, when nothing answered it.
+        let hit = dead.iter().zip(matched.iter_mut()).find(|(i, used)| {
+            !**used
+                && rec
+                    .clicks
+                    .get(**i)
+                    .is_some_and(|c| (c.t - e.ms).abs() <= DEAD_MS)
+        });
+        if let Some((_, used)) = hit {
+            *used = true;
+            if m.kind == Kind::Click {
+                m.kind = Kind::DeadClick;
+            }
+        }
+        clicks.push(m);
+    }
+    for (i, used) in dead.iter().zip(&matched) {
+        if *used {
+            continue;
+        }
+        let Some(c) = rec.clicks.get(*i) else {
+            continue;
+        };
+        let mut m = moment(Kind::DeadClick, c.t);
+        m.label.clone_from(&c.selector);
+        clicks.push(m);
+    }
+    all.extend(clicks);
+
+    // Fields: one moment per stretch of changes to the same field, a
+    // correction when its value got shorter.
+    let mut stretch: Option<(usize, i64, usize)> = None; // (moment, node, length)
+    for input in &rec.inputs {
+        match stretch.as_mut() {
+            Some((at, node, len)) if *node == input.node => {
+                if input.len < *len
+                    && let Some(m) = all.get_mut(*at)
+                {
+                    m.kind = Kind::Correction;
+                }
+                *len = input.len;
+            }
+            _ => {
+                let mut m = moment(Kind::Input, input.t);
+                m.field.clone_from(&input.field);
+                all.push(m);
+                stretch = Some((all.len() - 1, input.node, input.len));
+            }
+        }
+    }
+
+    // Idle before an action.
+    for (t, gap) in idles(rec, events) {
+        let mut m = moment(Kind::Idle, t);
+        m.secs = Some(gap / 1000);
+        all.push(m);
+    }
+
+    // Errors, failed requests, scroll depth.
+    for e in events {
+        let mut m = match e.event.as_str() {
+            "$error" => {
+                let mut m = moment(Kind::Error, e.ms);
+                m.message = e
+                    .message
+                    .as_ref()
+                    .map(|s| s.chars().take(MESSAGE).collect());
+                m
+            }
+            "$request_failed" => {
+                let mut m = moment(Kind::FailedRequest, e.ms);
+                m.method.clone_from(&e.method);
+                m.request.clone_from(&e.target);
+                m.status = e.status;
+                m.interrupted = e.interrupted;
+                m
+            }
+            "$scroll" => {
+                let mut m = moment(Kind::Scroll, e.ms);
+                m.depth = e.depth;
+                m
+            }
+            _ => continue,
+        };
+        m.page.clone_from(&e.path);
+        all.push(m);
+    }
+
+    // The end, on the last page.
+    let mut m = moment(Kind::End, end);
+    m.page = views.last().and_then(|v| v.path.clone());
+    all.push(m);
+
+    // Positions, the window, then the cut.
+    for m in &mut all {
+        m.ms = (m.ms - origin).max(0);
+    }
+    all.sort_by_key(|m| (m.ms, m.kind == Kind::End));
+    let lo = from.map_or(i64::MIN, |s| s.saturating_mul(1000));
+    let hi = to.map_or(i64::MAX, |s| s.saturating_mul(1000).saturating_add(999));
+    all.retain(|m| m.ms >= lo && m.ms <= hi);
+    let mut counts = BTreeMap::new();
+    for m in &all {
+        *counts.entry(m.kind).or_insert(0) += 1;
+    }
+    let total = all.len();
+    let mut kept = Vec::new();
+    let mut bytes = 0usize;
+    let mut next_from = None;
+    for mut m in all {
+        m.at = clock(m.ms);
+        m.link = format!("{link}?t={}", m.ms);
+        let size = serde_json::to_string(&m).map_or(0, |s| s.len()) + 1;
+        if kept.len() >= MAX_MOMENTS || bytes + size > MAX_BYTES {
+            next_from = Some(m.ms / 1000);
+            break;
+        }
+        bytes += size;
+        kept.push(m);
+    }
+    Built {
+        cut: total - kept.len(),
+        moments: kept,
+        counts,
+        next_from,
+        secs: (end - origin).max(0) / 1000,
+    }
+}
+
+fn opt_text(r: &Map<String, Value>, k: &str) -> Option<String> {
+    r.get(k)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+/// The analytics events of `session` that make moments, oldest first, at
+/// most [`MAX_TRACKED`], read from `src` around `started` (the day before
+/// to two days after: a recording is at most about a day long).
+pub(crate) async fn tracked(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    session: &str,
+    started: DateTime<Utc>,
+) -> Result<Vec<Tracked>> {
+    let since = (started - Duration::days(1)).format("%Y-%m-%d");
+    let until = (started + Duration::days(2)).format("%Y-%m-%d");
+    let label = crate::pages::LABEL;
+    let interrupted = crate::errors::INTERRUPTED;
+    let sql = format!(
+        "SELECT event, CAST(date_part('epoch', timestamp) * 1000 AS BIGINT) AS ms, path, feature, \
+         CASE WHEN event = '$click' THEN {label} END AS label, \
+         properties LIKE '%\"$rage\":true%' AS rage, \
+         CAST(regexp_match(properties, '\"\\$depth\":([0-9]+)')[1] AS BIGINT) AS depth, \
+         CAST(regexp_match(properties, '\"\\$status\":([0-9]+)')[1] AS BIGINT) AS status, \
+         regexp_match(properties, '\"\\$method\":\"([A-Za-z]{{1,10}})\"')[1] AS method, \
+         regexp_match(properties, '\"\\$path\":\"([^\"]{{1,300}})\"')[1] AS target, \
+         regexp_match(properties, '\"\\$message\":\"([^\"]{{0,{MESSAGE}}})')[1] AS message, \
+         {interrupted} AS intr \
+         FROM {src} WHERE date >= '{since}' AND date <= '{until}' AND session_id = $session \
+         AND event IN ('$pageview', '$click', '$error', '$request_failed', '$scroll') \
+         ORDER BY timestamp LIMIT {MAX_TRACKED}"
+    );
+    let mut params = openlens_sqlgen::Params::new();
+    params
+        .set("session", session)
+        .map_err(|_| EngineError::InvalidFilter("session"))?;
+    let rows = q.with_params(&params).sql(project, &sql).await?.rows;
+    Ok(rows
+        .iter()
+        .map(|r| Tracked {
+            event: opt_text(r, "event").unwrap_or_default(),
+            ms: r.get("ms").and_then(Value::as_i64).unwrap_or(0),
+            path: opt_text(r, "path"),
+            feature: opt_text(r, "feature"),
+            label: opt_text(r, "label"),
+            rage: r.get("rage").and_then(Value::as_bool).unwrap_or(false),
+            depth: r.get("depth").and_then(Value::as_i64),
+            status: r.get("status").and_then(Value::as_i64),
+            method: opt_text(r, "method"),
+            target: opt_text(r, "target"),
+            message: opt_text(r, "message"),
+            interrupted: r.get("intr").and_then(Value::as_bool).unwrap_or(false),
+        })
+        .collect())
+}

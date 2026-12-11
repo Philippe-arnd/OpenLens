@@ -317,6 +317,9 @@ pub(super) enum Command {
     /// viewed pages with scroll depth and hotspots; with --path, that
     /// page's click map and most clicked elements.
     Pages(crate::pages::PagesArgs),
+    /// One recorded session as a short timeline of moments (#961, JSON):
+    /// pages, clicks, dead and rage clicks, fields, idle, errors, the end.
+    SessionDigest(crate::session_digest::SessionDigestArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).
