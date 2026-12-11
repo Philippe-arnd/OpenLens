@@ -20,6 +20,8 @@ pub struct ErrorsBackend<'a> {
     pub routes: Option<&'a Routes>,
     /// `dependencies.list`.
     pub dependencies: Option<&'a Dependencies>,
+    /// The browser's failed requests, the interrupted ones apart (#971).
+    pub failed: Option<&'a openlens_engine::FailedRequests>,
 }
 
 fn row(x: &Dependency, previous: Option<&str>) -> Markup {

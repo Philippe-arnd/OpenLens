@@ -1,6 +1,7 @@
 //! Every typed fact of one stored event, read from its `properties` once
 //! (#449 D-037 for Web Vitals, #482 D-039 for errors, acquisition and
-//! churn's friction).
+//! churn's friction, #971 D-153 for TTFB's parts, the visitor's network
+//! and interrupted requests).
 //!
 //! The engine used to pull these out of the `properties` text with one
 //! regular expression (or `LIKE`) per fact and per row. They are now
@@ -20,13 +21,19 @@
 use serde_json::{Map, Value};
 
 use crate::limits;
-use crate::names::{CLICK, ERROR, PAGEVIEW, VITAL};
+use crate::names::{CLICK, ERROR, PAGEVIEW, REQUEST_FAILED, VITAL};
 use crate::vital::{self, Vital};
 
 /// The version of the facts a row was written with, stored on every row
 /// written since #482 (`facts_version`). A row without it was written
-/// before, and readers take the #482 facts from its text.
-pub const VERSION: i32 = 2;
+/// before, and readers take the #482 facts from its text. Version 3
+/// (#971) adds TTFB's parts, the network and interrupted requests: a row
+/// of an older version takes those from its text.
+pub const VERSION: i32 = 3;
+
+/// The parts of TTFB the browser SDK sends on a `$vital` (#958), as
+/// `$<part>`. Each one is the column `ttfb_<part>` (#971).
+pub const TTFB_PARTS: [&str; 5] = ["wait", "dns", "connect", "tls", "server"];
 
 /// The acquisition keys a `$pageview` may carry, as `$<key>`.
 pub const ACQUISITION: [&str; 4] = ["channel", "utm_source", "utm_campaign", "ref_host"];
@@ -52,6 +59,17 @@ pub struct Facts {
     pub acquisition: [Option<String>; 4],
     /// `$click`: whether `$rage` is `true`.
     pub rage: Option<bool>,
+    /// `$vital`: each of [`TTFB_PARTS`], in that order, a JSON number.
+    pub ttfb: [Option<f64>; 5],
+    /// `$vital`: `$rtt`, the round trip the browser estimates, a JSON
+    /// number.
+    pub rtt: Option<f64>,
+    /// `$vital`: `$network`, the effective connection type
+    /// (`[a-z0-9-]{1,12}`).
+    pub network: Option<String>,
+    /// `$request_failed`: whether `$hidden` or `$aborted` is `true`: a
+    /// request the visitor or the OS interrupted (#958, #971).
+    pub interrupted: Option<bool>,
 }
 
 /// The typed facts of an event named `event` with these stored
@@ -68,7 +86,26 @@ pub fn facts(event: &str, properties: &str) -> Facts {
             if let Some(p) = parse() {
                 f.vital = vital::from_map(&p);
                 f.rating = vital::text(&p, "rating", 1, 12, |c| c.is_ascii_lowercase());
+                for (slot, part) in f.ttfb.iter_mut().zip(TTFB_PARTS) {
+                    *slot = vital::number(&p, part);
+                }
+                f.rtt = vital::number(&p, "rtt");
+                f.network = vital::text(&p, "network", 1, 12, |c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'
+                });
             }
+        }
+        REQUEST_FAILED => {
+            // `LIKE '%"$hidden":true%' OR LIKE '%"$aborted":true%'`: the
+            // text is checked first, so most failures are not parsed.
+            const KEYS: [&str; 2] = ["$hidden", "$aborted"];
+            f.interrupted = Some(
+                KEYS.iter()
+                    .any(|k| properties.contains(&format!("\"{k}\":true")))
+                    && parse().is_some_and(|p| {
+                        KEYS.iter().any(|k| p.get(*k) == Some(&Value::Bool(true)))
+                    }),
+            );
         }
         ERROR => {
             if let Some(p) = parse() {

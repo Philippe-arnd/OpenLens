@@ -1,6 +1,7 @@
 //! Typed columns derived from `properties` at write time: the Web Vitals
 //! facts of `$vital` events (#449, D-037), and the error, acquisition and
-//! friction facts (#482, D-039), so readers stop parsing the JSON text
+//! friction facts (#482, D-039), TTFB's parts, the visitor's network
+//! and interrupted requests (#971, D-153), so readers stop parsing the JSON text
 //! with a regular expression per row.
 //!
 //! They are added at the end of [`crate::event_schema`] and are nullable.
@@ -15,7 +16,8 @@ use arrow::array::{
     StringBuilder,
 };
 use arrow::datatypes::{DataType, Field};
-use openlens_event::{Facts, facts::VERSION, vital::PARTS};
+use openlens_event::facts::{TTFB_PARTS, VERSION};
+use openlens_event::{Facts, vital::PARTS};
 
 use crate::{Result, event_schema};
 
@@ -57,6 +59,18 @@ const RAGE: &str = "click_rage";
 /// The version of the facts, on every row written since #482.
 const VERSION_COLUMN: &str = "facts_version";
 
+/// The round trip of a `$vital` (#971).
+const RTT: &str = "net_rtt";
+
+/// The effective connection type of a `$vital` (#971).
+const NETWORK: &str = "net_type";
+
+/// Reads [`NETWORK`].
+const NETWORK_OF: Getter = |f| f.network.as_deref();
+
+/// Whether a `$request_failed` was interrupted by the visitor (#971).
+const INTERRUPTED: &str = "request_interrupted";
+
 /// The typed columns' names, in schema order.
 pub fn names() -> Vec<String> {
     fields().into_iter().map(|f| f.name().clone()).collect()
@@ -72,6 +86,10 @@ pub(crate) fn fields() -> Vec<Field> {
     v.extend(FACT_TEXT.iter().map(|(n, _)| text(n)));
     v.push(Field::new(RAGE, DataType::Boolean, true));
     v.push(Field::new(VERSION_COLUMN, DataType::Int32, true));
+    v.extend(TTFB_PARTS.iter().map(|p| number(&format!("ttfb_{p}"))));
+    v.push(number(RTT));
+    v.push(text(NETWORK));
+    v.push(Field::new(INTERRUPTED, DataType::Boolean, true));
     v
 }
 
@@ -83,7 +101,7 @@ pub(crate) fn columns<'a>(
     let facts: Vec<Facts> = rows.map(|(e, p)| openlens_event::facts(e, p)).collect();
     let n = facts.len();
     let mut out: Vec<ArrayRef> =
-        Vec::with_capacity(VITAL_TEXT.len() + 1 + PARTS.len() + FACT_TEXT.len() + 2);
+        Vec::with_capacity(VITAL_TEXT.len() + PARTS.len() + FACT_TEXT.len() + TTFB_PARTS.len() + 6);
     let text = |get: Getter| -> ArrayRef {
         let mut b = StringBuilder::with_capacity(n, 0);
         for f in &facts {
@@ -116,6 +134,16 @@ pub(crate) fn columns<'a>(
     }
     out.push(Arc::new(rage.finish()));
     out.push(Arc::new(version.finish()));
+    for i in 0..TTFB_PARTS.len() {
+        out.push(number(&|f| f.ttfb.get(i).copied().flatten()));
+    }
+    out.push(number(&|f| f.rtt));
+    out.push(text(NETWORK_OF));
+    let mut interrupted = BooleanBuilder::with_capacity(n);
+    for f in &facts {
+        interrupted.append_option(f.interrupted);
+    }
+    out.push(Arc::new(interrupted.finish()));
     out
 }
 

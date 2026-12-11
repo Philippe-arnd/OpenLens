@@ -196,3 +196,67 @@ async fn a_server_error_links_the_browser_sessions_that_made_the_request() {
     assert_eq!(through_trace.user.as_deref(), Some("u2"));
     assert!(linked.iter().all(|x| x.session != "b-3"));
 }
+
+/// The failed requests, the browser error groups and the server ones of
+/// `evs`, as the Errors page reads them.
+async fn errors_page(
+    evs: &[Event],
+) -> (
+    openlens_engine::FailedRequests,
+    usize,
+    Vec<openlens_engine::ErrorGroup>,
+) {
+    let (_d, q) = store(evs);
+    let src = openlens_engine::source(None);
+    let f = Filters::default();
+    let failed = openlens_engine::failed_requests(&q, "p", &src, &f)
+        .await
+        .unwrap();
+    let browser = error_groups_of(&q, "p", &src, &f, Origin::Browser)
+        .await
+        .unwrap();
+    let server = error_groups_of(&q, "p", &src, &f, Origin::Server)
+        .await
+        .unwrap();
+    (failed, browser.len(), server)
+}
+
+/// #971: a request the visitor aborted, or that failed while the page was
+/// hidden, is no error on the Errors page: it is counted apart as
+/// interrupted, and a server error it alone links to a session says so.
+#[tokio::test]
+async fn an_aborted_request_is_shown_as_interrupted_not_as_an_error() {
+    let trace = "0af7651916cd43dd8448eb211c80319c";
+    let failed = |n: usize, who: &str, hidden: bool, aborted: bool| {
+        let props = serde_json::json!({
+            "$method": "GET", "$path": "/api/tasks", "$status": 0,
+            "$hidden": hidden, "$aborted": aborted, "trace_id": trace,
+        });
+        ev(
+            n,
+            who,
+            Some(&format!("s-{who}")),
+            "$request_failed",
+            "v2",
+            props,
+        )
+    };
+    let only_real = vec![failed(0, "u1", false, false)];
+    let mut with_interrupted = only_real.clone();
+    with_interrupted.extend([
+        failed(1, "u2", false, true),
+        failed(2, "u3", true, false),
+        server_error(3, None, Some(trace)),
+    ]);
+    let (before, browser_before, _) = errors_page(&only_real).await;
+    let (after, browser_after, server) = errors_page(&with_interrupted).await;
+    assert_eq!(after.failed, before.failed, "not counted as failures");
+    assert_eq!(after.failed_users, before.failed_users);
+    assert!(after.interrupted > before.interrupted, "{after:?}");
+    assert!(after.interrupted_users > before.interrupted_users);
+    assert_eq!(browser_after, browser_before, "no error group either");
+    let linked = &server[0].linked;
+    let of = |s: &str| linked.iter().find(|x| x.session == s).unwrap();
+    assert!(of("s-u2").interrupted, "{linked:#?}");
+    assert!(!of("s-u1").interrupted, "a real failure links as before");
+}

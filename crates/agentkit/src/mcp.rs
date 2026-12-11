@@ -293,13 +293,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "vitals",
                 effect: Effect::ReadOnly,
-                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating, good/poor thresholds, the worst pages at p75, the p75 per device class and the elements most often behind slow measurements (LCP, INP, CLS), the dominant cause with the part of the vital that weighs most (likely_cause), and what to do, most likely cause first. For TTFB, `ttfb` says where its slow measurements went: the visitor's network, connection setup (DNS, TCP, TLS), redirects, or the server side, split into proxy or app with the server SDK's route stats; `unknown` when the browser SDK did not send the parts (never guessed), and `not_the_app` when no release caused it.",
+                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating, good/poor thresholds, the worst pages at p75, the p75 per device class and the elements most often behind slow measurements (LCP, INP, CLS), the dominant cause with the part of the vital that weighs most (likely_cause), and what to do, most likely cause first. For TTFB, `ttfb` says where its slow measurements went: the visitor's network, connection setup (DNS, TCP, TLS), redirects, or the server side, split into proxy or app with the server SDK's route stats; `unknown` when the browser SDK did not send the parts (never guessed), and `not_the_app` when no release caused it; `ttfb.pages` gives the same per page (most slow first bytes first), each compared with the GET route template that serves it, or with every GET route pooled when none matches (`pooled`).",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
             },
             ToolSpec {
                 name: "errors",
                 effect: Effect::ReadOnly,
-                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. Last 30 days.",
+                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. Last 30 days. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
             },
             ToolSpec {

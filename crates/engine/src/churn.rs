@@ -79,7 +79,8 @@ pub struct ChurnReport {
     /// adopters and non-adopters (correlation, not cause), biggest gap first.
     pub lift: Vec<Lift>,
     /// Friction on the last active day: (kind, share of churned users,
-    /// share of retained users).
+    /// share of retained users). Failed requests leave out those the
+    /// visitor interrupted, given apart as [`INTERRUPTED_KIND`] (#971).
     pub friction: Vec<(String, f64, f64)>,
     /// Churn by the release users arrived on: (release, users, churned share).
     pub by_release: Vec<(String, i64, f64)>,
@@ -139,6 +140,10 @@ pub struct WinBack {
 const MIN_SIDE: i64 = 8;
 /// Days of life in which adoption is measured.
 const EARLY_DAYS: i64 = 14;
+/// The friction of requests the visitor interrupted (#971): the page was
+/// hidden during the request, or it was aborted. Shown apart from failed
+/// requests, never a reason to churn.
+pub const INTERRUPTED_KIND: &str = "Requests interrupted by the visitor";
 
 /// Rank features by how much less their early adopters churn (pure).
 /// `first`: user → first day; `gone`: user → churned; `adopted`: (user,
@@ -218,7 +223,8 @@ pub fn reasons(r: &ChurnReport) -> Vec<Reason> {
         }
     }
     for (kind, c, k) in &r.friction {
-        if c - k >= 0.05 {
+        // Shown apart, never a reason: the visitor stopped those requests.
+        if c - k >= 0.05 && kind != INTERRUPTED_KIND {
             out.push(Reason {
                 kind: "friction",
                 title: format!("{kind} on their last day"),
@@ -437,10 +443,12 @@ pub async fn churn(
         "WITH l AS (SELECT distinct_id, max(date) AS d FROM {src} WHERE {w} AND {ident} AND {INTERACTION} GROUP BY distinct_id) \
          SELECT e.distinct_id, \
                 max(CASE WHEN e.event = '$click' AND e.click_rage THEN 1 ELSE 0 END) AS rage, \
-                max(CASE WHEN e.event = '$request_failed' THEN 1 ELSE 0 END) AS failed, \
-                max(CASE WHEN e.event = '$vital' AND e.vital_rating = 'poor' THEN 1 ELSE 0 END) AS slow \
-         FROM (SELECT distinct_id, event, click_rage, vital_rating, date FROM {src} WHERE {w}) e \
-         JOIN l ON e.distinct_id = l.distinct_id AND e.date = l.d GROUP BY e.distinct_id"
+                max(CASE WHEN e.event = '$request_failed' AND NOT e.intr THEN 1 ELSE 0 END) AS failed, \
+                max(CASE WHEN e.event = '$vital' AND e.vital_rating = 'poor' THEN 1 ELSE 0 END) AS slow, \
+                max(CASE WHEN e.event = '$request_failed' AND e.intr THEN 1 ELSE 0 END) AS interrupted \
+         FROM (SELECT distinct_id, event, click_rage, vital_rating, {interrupted} AS intr, date FROM {src} WHERE {w}) e \
+         JOIN l ON e.distinct_id = l.distinct_id AND e.date = l.d GROUP BY e.distinct_id",
+        interrupted = crate::errors::INTERRUPTED
     );
     let release_sql = format!(
         "SELECT distinct_id, first_value(release ORDER BY timestamp) AS rel FROM {src} \
@@ -616,14 +624,19 @@ pub async fn churn(
         })
         .collect();
     out.lift = lift(&firsts, &churned, &adopted, today);
-    let mut fc = [0i64; 3];
-    let mut fk = [0i64; 3];
+    let mut fc = [0i64; 4];
+    let mut fk = [0i64; 4];
     let (mut nc, mut nk) = (0i64, 0i64);
     for r in &fr?.rows {
         let Some(g) = text(r, "distinct_id").and_then(|id| churned.get(&id).copied()) else {
             continue;
         };
-        let hits = [int(r, "rage"), int(r, "failed"), int(r, "slow")];
+        let hits = [
+            int(r, "rage"),
+            int(r, "failed"),
+            int(r, "slow"),
+            int(r, "interrupted"),
+        ];
         let (cnt, n) = if g {
             (&mut fc, &mut nc)
         } else {
@@ -639,6 +652,7 @@ pub async fn churn(
             "Rage clicks",
             "Failed requests",
             "Slow pages (poor Web Vitals)",
+            INTERRUPTED_KIND,
         ]
         .iter()
         .enumerate()

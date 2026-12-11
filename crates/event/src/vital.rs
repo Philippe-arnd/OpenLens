@@ -104,7 +104,7 @@ pub(crate) fn text(
 }
 
 /// `"$<key>":([0-9.eE+-]+)` cast to a double: a JSON number.
-fn number(props: &Map<String, Value>, key: &str) -> Option<f64> {
+pub(crate) fn number(props: &Map<String, Value>, key: &str) -> Option<f64> {
     props
         .get(&format!("${key}"))?
         .as_f64()

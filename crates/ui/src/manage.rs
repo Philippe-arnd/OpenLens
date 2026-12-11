@@ -289,11 +289,21 @@ pub fn pages(
             .filter(|v| v.path == path)
             .collect()
     };
+    // Where the slow first bytes of each page went (#971).
+    let page_ttfb = |path: &str| -> Option<&openlens_engine::ttfb::PageTtfb> {
+        vitals
+            .iter()
+            .filter_map(|r| r.ttfb.as_ref())
+            .flat_map(|t| t.pages.iter())
+            .find(|t| t.path == path)
+    };
     // A column empty on every row is left out (no scroll or click
     // tracking received yet), and one line under the table says why.
     let scroll = list.iter().any(|pg| pg.median_scroll >= 0.0);
     let clicks = list.iter().any(|pg| !pg.hotspots.is_empty());
-    let measured = list.iter().any(|pg| !page_vitals(&pg.path).is_empty());
+    let measured = list
+        .iter()
+        .any(|pg| !page_vitals(&pg.path).is_empty() || page_ttfb(&pg.path).is_some());
     let mut cols = vec![Col::Shown("Page"), Col::Shown("Views"), Col::Num("Users")];
     if scroll {
         cols.extend([Col::Num("Reach half"), Col::Num("Reach the end")]);
@@ -345,12 +355,18 @@ pub fn pages(
                             }
                             @if measured {
                             td.vitals { @let vs = page_vitals(&pg.path);
-                                @if vs.is_empty() { span.muted { "—" } }
+                                @let slow_ttfb = page_ttfb(&pg.path);
+                                @if vs.is_empty() && slow_ttfb.is_none() { span.muted { "—" } }
                                 @for v in vs {
                                     span class={ "vital " (match v.rating { "good" => "good", "poor" => "bad", _ => "warn" }) } title={ (v.samples) " measurements" } {
                                         (v.name) " " (openlens_engine::vitals::show(&v.name, v.p75))
                                     }
                                     " "
+                                }
+                                @if let Some((t, side)) = slow_ttfb.and_then(|t| Some((t, t.breakdown.side()?))) {
+                                    span.small.muted title=(t.sentence()) {
+                                        "Slow first byte: " (openlens_engine::ttfb::short(side))
+                                    }
                                 }
                             }
                             }
@@ -397,6 +413,9 @@ fn linked_sessions(pid: &str, g: &openlens_engine::ErrorGroup) -> Markup {
                     }
                 } @else {
                     span.small.mono title="Not recorded" { (s.user.as_deref().unwrap_or(s.session.get(..8).unwrap_or(&s.session))) }
+                }
+                @if s.interrupted {
+                    span.small.muted title="Linked only through requests the visitor interrupted: the page was hidden or the request aborted" { " (interrupted by the visitor)" }
                 }
             }
         }
@@ -493,6 +512,9 @@ pub fn errors(
                 }
                 .render())
             }
+            @if let Some(r) = backend.failed.filter(|r| origin != Origin::Server && r.failed + r.interrupted > 0) {
+                (failed_requests(r))
+            }
             @if let Some(r) = backend.routes.filter(|r| !r.routes.is_empty()) {
                 (server_routes(p.id, r))
             }
@@ -501,6 +523,25 @@ pub fn errors(
             }
         },
     )
+}
+
+/// The browser's failed requests on the Errors page (#971): the real
+/// failures, and apart those the visitor interrupted, which are not errors.
+fn failed_requests(r: &openlens_engine::FailedRequests) -> Markup {
+    html! {
+        section.card { p {
+            (icon("globe")) " Browser: " strong { (compact(r.failed)) }
+            (if r.failed == 1 { " failed request" } else { " failed requests" })
+            " (" (compact(r.failed_users)) (if r.failed_users == 1 { " user" } else { " users" }) ") over the last 30 days."
+            @if r.interrupted > 0 {
+                " " span.muted {
+                    (compact(r.interrupted)) " more interrupted by the visitor ("
+                    (compact(r.interrupted_users)) (if r.interrupted_users == 1 { " user" } else { " users" })
+                    "): the page was hidden or the request aborted. Not counted as errors."
+                }
+            }
+        } }
+    }
 }
 
 /// The server routes on the Errors page (#594): one line and a link, the

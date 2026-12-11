@@ -754,8 +754,12 @@ async fn errors(
     let map = crate::load_map(&state, &p.id).await;
     let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
     let f = q.filters.filters("UTC");
-    match openlens_engine::error_groups_of(&state.query, &p.id, &src, &f, q.origin()).await {
-        Ok(g) => {
+    let (groups, failed) = tokio::join!(
+        openlens_engine::error_groups_of(&state.query, &p.id, &src, &f, q.origin()),
+        openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
+    );
+    match (groups, failed) {
+        (Ok(g), Ok(failed)) => {
             let g = crate::web::with_replays(&state, &p.id, g).await;
             let original = crate::resolve_frames(&state, &p.id, &g).await;
             let groups: Vec<Value> = g
@@ -767,9 +771,10 @@ async fn errors(
                     v
                 })
                 .collect();
-            Json(json!({ "groups": groups })).into_response()
+            // The browser's failed requests, the interrupted ones apart (#971).
+            Json(json!({ "groups": groups, "failed_requests": failed })).into_response()
         }
-        Err(e) => err(StatusCode::BAD_REQUEST, &e.to_string()),
+        (Err(e), _) | (_, Err(e)) => err(StatusCode::BAD_REQUEST, &e.to_string()),
     }
 }
 

@@ -226,6 +226,68 @@ async fn interrupted_requests_do_not_raise_the_failing_alert() {
     assert!(!spike(aborted).await);
 }
 
+/// Per page (#971): a page whose slow first bytes go setting up cold
+/// connections and one whose go in the server get different causes, read
+/// from the typed columns; files written before them say the same from
+/// their text.
+#[tokio::test]
+async fn each_page_gets_the_cause_of_its_own_slow_first_bytes() {
+    let cold = r#","$wait":5,"$dns":300,"$connect":2100,"$tls":900,"$server":20,"$network":"4g","$rtt":50"#;
+    let busy =
+        r#","$wait":5,"$dns":10,"$connect":30,"$tls":20,"$server":2400,"$network":"4g","$rtt":50"#;
+    let (d, q) = seed(&[
+        ("/docs", &[("TTFB", 2500.0, cold)]),
+        ("/report", &[("TTFB", 2500.0, busy)]),
+    ]);
+    let breakdown = |q: QueryEngine| async move {
+        let v = openlens_engine::vitals(&q, "p", &Filters::default(), None)
+            .await
+            .unwrap();
+        v.into_iter()
+            .find(|r| r.name == "TTFB")
+            .and_then(|r| r.ttfb)
+            .unwrap()
+    };
+    let new = breakdown(q).await;
+    let side = |path: &str| {
+        new.pages
+            .iter()
+            .find(|p| p.path == path)
+            .and_then(|p| p.breakdown.side())
+    };
+    assert_eq!(side("/docs"), Some("connection"), "{new:#?}");
+    assert_eq!(side("/report"), Some("server"), "{new:#?}");
+    assert!(
+        new.pages.iter().all(|p| !p.pooled),
+        "no route stats: no comparison"
+    );
+
+    // Old files: without the #971 columns nor `facts_version`.
+    let dropped = [
+        "ttfb_wait",
+        "ttfb_dns",
+        "ttfb_connect",
+        "ttfb_tls",
+        "ttfb_server",
+        "net_rtt",
+        "net_type",
+        "request_interrupted",
+        "facts_version",
+    ];
+    rewrite(d.path(), |b| {
+        let cols: Vec<usize> = (0..b.num_columns())
+            .filter(|&i| !dropped.contains(&b.schema().field(i).name().as_str()))
+            .collect();
+        b.project(&cols).unwrap()
+    });
+    let old = breakdown(QueryEngine::new(d.path(), Limits::default())).await;
+    assert_eq!(
+        serde_json::to_string(&old).unwrap(),
+        serde_json::to_string(&new).unwrap(),
+        "the text alone"
+    );
+}
+
 /// Rewrite every stored file of `dir` through `f`.
 pub(crate) fn rewrite(
     dir: &std::path::Path,

@@ -18,6 +18,13 @@
 //!
 //! A measurement without the parts (an older SDK) is **unknown**: never
 //! guessed. The keys are those of TTFB's causes in [`crate::vitals`].
+//!
+//! The same is given per page ([`pages`], #971): the pages with the most
+//! slow first bytes, each with its share per cause and median parts, its
+//! server side compared with the app's route that serves it (its GET
+//! route template) or, when none matches, with every GET route pooled,
+//! and said so. The parts are read from typed columns (`ttfb_*`,
+//! `net_rtt`, `net_type`, #971 D-153), not from the text.
 
 use std::collections::HashMap;
 
@@ -25,7 +32,12 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::routes::RouteStat;
 use crate::{Filters, Result};
+
+pub mod pages;
+
+pub use pages::PageTtfb;
 
 /// From this share of TTFB spent between the request leaving and the
 /// first byte, the server side (proxy and app) is the cause.
@@ -62,6 +74,8 @@ pub struct Sample {
     pub network: Option<String>,
     /// Round trip estimate when the browser says.
     pub rtt: Option<f64>,
+    /// The page it was measured on.
+    pub path: Option<String>,
 }
 
 impl Sample {
@@ -113,6 +127,19 @@ pub fn label(cause: &str) -> &'static str {
     }
 }
 
+/// In a few words, for a cause key: a table cell.
+pub fn short(cause: &str) -> &'static str {
+    match cause {
+        "network" => "visitor's network",
+        "connection" => "connection setup",
+        "server" => "server side",
+        "proxy" => "proxy",
+        "app" => "app",
+        "redirects" => "redirects",
+        _ => "unknown",
+    }
+}
+
 /// Share of the slow measurements put down to one cause.
 #[derive(Debug, Clone, Serialize)]
 pub struct CauseShare {
@@ -153,8 +180,17 @@ pub struct TtfbBreakdown {
     /// When the server side leads and the server SDK sends route stats:
     /// `proxy` or `app`. `None`: no route stats to tell them apart.
     pub server_side: Option<&'static str>,
-    /// The p95 of the app's GET routes over the same days, ms, when known.
+    /// The p95 of the app's GET routes over the same days, ms, when known:
+    /// of the page's own route when [`TtfbBreakdown::route`] is set.
     pub app_get_p95_ms: Option<f64>,
+    /// The GET route template the server side was compared with (a
+    /// page's, #971); `None`: every GET route of the app pooled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    /// Per page (#971), most slow measurements first, at most
+    /// [`pages::MAX_PAGES`]; empty inside a page's own breakdown.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<PageTtfb>,
     /// The leading cause is the connection or the visitor's network: not
     /// the app's code, so no release caused it.
     pub not_the_app: bool,
@@ -195,6 +231,8 @@ impl TtfbBreakdown {
             median_ms,
             server_side: None,
             app_get_p95_ms: None,
+            route: None,
+            pages: Vec::new(),
             not_the_app: false,
         };
         out.not_the_app = matches!(out.leading(), Some("connection" | "network"));
@@ -222,9 +260,25 @@ impl TtfbBreakdown {
         }
     }
 
+    /// The leading cause, the server side split into `proxy` or `app`
+    /// when the route stats say which: what a page's cell shows.
+    pub fn side(&self) -> Option<&'static str> {
+        match (self.leading()?, self.server_side) {
+            ("server", Some(side)) => Some(side),
+            (c, _) => Some(c),
+        }
+    }
+
     /// Split the server side with the p95 of the app's GET routes.
-    pub fn with_routes(mut self, app_get_p95: Option<f64>) -> Self {
+    pub fn with_routes(self, app_get_p95: Option<f64>) -> Self {
+        self.compared_with(app_get_p95, None)
+    }
+
+    /// Split the server side with the p95 of `route` (a GET route
+    /// template), or of every GET route pooled when `route` is `None`.
+    pub fn compared_with(mut self, app_get_p95: Option<f64>, route: Option<String>) -> Self {
         self.app_get_p95_ms = app_get_p95;
+        self.route = route;
         if let (Some("server"), Some(p95), Some(m)) =
             (self.leading(), app_get_p95, self.median_ms.as_ref())
         {
@@ -271,9 +325,14 @@ impl TtfbBreakdown {
             ));
         }
         if let (Some(p95), Some(_)) = (self.app_get_p95_ms, self.server_side) {
-            s.push_str(&format!(
-                " The app's GET routes answer in {p95:.0} ms at p95."
-            ));
+            match &self.route {
+                Some(r) => s.push_str(&format!(
+                    " Its route GET {r} answers in {p95:.0} ms at p95."
+                )),
+                None => s.push_str(&format!(
+                    " The app's GET routes answer in {p95:.0} ms at p95."
+                )),
+            }
         }
         if self.not_the_app {
             s.push_str(" This is not the app's code: no release caused it.");
@@ -290,25 +349,14 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-/// A part the SDK sends as `"$<key>":<number>` in the stored properties.
-fn number(key: &str) -> String {
-    format!("CAST(regexp_match(properties, '\"\\${key}\":([0-9.eE+]{{1,24}})')[1] AS DOUBLE)")
-}
-
-/// The slow TTFB measurements of the last 7 days and their parts (only
-/// TTFB rows read their properties), [`MAX_SAMPLES`] at most.
+/// The slow TTFB measurements of the last 7 days, their parts and page,
+/// from the typed columns (#971), [`MAX_SAMPLES`] at most.
 fn samples_sql(src: &str, w7: &str, good: f64) -> String {
     format!(
-        "SELECT vital_value AS v, {wait} AS wait, {dns} AS dns, {connect} AS connect, \
-         {server} AS server, {rtt} AS rtt, \
-         regexp_match(properties, '\"\\$network\":\"([a-z0-9-]{{1,12}})\"')[1] AS network \
+        "SELECT vital_value AS v, ttfb_wait AS wait, ttfb_dns AS dns, ttfb_connect AS connect, \
+         ttfb_server AS server, net_rtt AS rtt, net_type AS network, path \
          FROM {src} WHERE {w7} AND event = '$vital' AND vital_name = 'TTFB' AND vital_value > {good} \
-         LIMIT {MAX_SAMPLES}",
-        wait = number("wait"),
-        dns = number("dns"),
-        connect = number("connect"),
-        server = number("server"),
-        rtt = number("rtt"),
+         LIMIT {MAX_SAMPLES}"
     )
 }
 
@@ -318,48 +366,44 @@ fn part(r: &Map<String, Value>, k: &str) -> Option<f64> {
         .filter(|v| v.is_finite() && *v >= 0.0)
 }
 
-/// The p95 of the app's GET routes over the last 7 days in `environment`,
-/// from the server SDK's route stats; `None` without any.
-async fn app_get_p95(q: &QueryEngine, project: &str, environment: &str) -> Option<f64> {
-    use crate::routes::{RouteStat, row_stat, stats_sql};
+/// The app's GET routes over the last 7 days in `environment`, from the
+/// server SDK's route stats ([`crate::routes::MAX_ROUTES`] at most); empty
+/// without any.
+async fn get_routes(q: &QueryEngine, project: &str, environment: &str) -> Vec<RouteStat> {
+    use crate::routes::{row_stat, stats_sql};
     let mut params = openlens_sqlgen::Params::new();
-    let env = params.set("env", environment).ok()?;
+    let Ok(env) = params.set("env", environment) else {
+        return Vec::new();
+    };
     let since = (chrono::Utc::now() - chrono::Duration::days(7)).format("%Y-%m-%d");
     let w = format!(
         "date >= '{since}' AND timestamp >= now() - INTERVAL '7 days' AND environment = {env}"
     );
     let sql = stats_sql(&w, None, crate::routes::MAX_ROUTES);
-    let rows = q.with_params(&params).sql(project, &sql).await.ok()?.rows;
+    let Ok(r) = q.with_params(&params).sql(project, &sql).await else {
+        return Vec::new();
+    };
     let none = HashMap::new();
-    let gets: Vec<RouteStat> = rows
+    r.rows
         .iter()
         .filter_map(|r| row_stat(r, &none))
-        .filter(|s| s.method == "GET")
-        .collect();
-    if gets.is_empty() {
-        return None;
-    }
+        .filter(|s| s.method == "GET" && s.requests > 0)
+        .collect()
+}
+
+/// The p95 of every GET route pooled (their histograms merged), ms;
+/// `None` without any.
+fn pooled_p95(gets: &[RouteStat]) -> Option<f64> {
     let mut all = RouteStat {
         method: "GET".into(),
         route: "*".into(),
-        requests: 0,
-        errors: 0,
-        sum_ms: 0,
-        max_ms: 0,
         buckets: vec![0; crate::routes::BUCKETS],
-        key_of: None,
-        slowest: None,
-        first_5xx: None,
-        stores: Vec::new(),
+        ..RouteStat::default()
     };
-    for s in &gets {
-        all.requests += s.requests;
-        all.max_ms = all.max_ms.max(s.max_ms);
-        for (a, b) in all.buckets.iter_mut().zip(&s.buckets) {
-            *a += b;
-        }
+    for s in gets {
+        all.merge(s);
     }
-    (all.requests > 0).then(|| all.quantile(0.95))
+    (all.requests > 0).then(|| all.p95())
 }
 
 /// Where the slow first bytes of the last 7 days went, over a source
@@ -386,19 +430,29 @@ pub(crate) async fn breakdown(
                 server: part(r, "server"),
                 rtt: part(r, "rtt"),
                 network: r.get("network").and_then(Value::as_str).map(str::to_owned),
+                path: r.get("path").and_then(Value::as_str).map(str::to_owned),
             })
         })
         .collect();
     let Some(b) = TtfbBreakdown::of(&samples) else {
         return Ok(None);
     };
-    // Only a server-led breakdown is worth the route stats' read.
-    let p95 = if b.leading() == Some("server") {
-        app_get_p95(q, project, &f.environment).await
+    let by_page = pages::by_page(&samples);
+    // Only a server-led breakdown, of the project or of a page, is worth
+    // the route stats' read.
+    let server_led = |b: &TtfbBreakdown| b.leading() == Some("server");
+    let gets = if server_led(&b) || by_page.iter().any(|(_, p)| server_led(p)) {
+        get_routes(q, project, &f.environment).await
     } else {
-        None
+        Vec::new()
     };
-    Ok(Some(b.with_routes(p95)))
+    let pooled = pooled_p95(&gets);
+    let mut b = b.with_routes(pooled);
+    b.pages = by_page
+        .into_iter()
+        .map(|(path, page)| pages::compare(path, page, &gets, pooled))
+        .collect();
+    Ok(Some(b))
 }
 
 #[cfg(test)]
