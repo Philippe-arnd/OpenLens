@@ -36,7 +36,7 @@ const VW: &str = "CAST(regexp_match(properties, '\"\\$vw\":([0-9]+)')[1] AS DOUB
 
 /// What a click is called: its feature, else its visible text, else its
 /// tag.
-const LABEL: &str = "coalesce(feature, regexp_match(properties, '\"\\$text\":\"([^\"]{1,60})\"')[1], \
+pub(crate) const LABEL: &str = "coalesce(feature, regexp_match(properties, '\"\\$text\":\"([^\"]{1,60})\"')[1], \
      regexp_match(properties, '\"\\$tag\":\"([a-z0-9-]+)\"')[1], '?')";
 
 /// 1 for a rage click, else 0.

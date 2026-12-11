@@ -42,6 +42,7 @@ pub mod pages;
 pub mod portfolio;
 pub mod release_notes;
 pub mod releases;
+pub mod replays;
 pub mod routes;
 pub mod runtime;
 pub mod setup;
@@ -244,6 +245,8 @@ pub const REGISTRY: &[Spec] = &[
     // Pages and their heatmap (#961).
     spec::<pages::List>(),
     spec::<pages::GetClickMap>(),
+    // One recorded session as moments (#961).
+    spec::<replays::Digest>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

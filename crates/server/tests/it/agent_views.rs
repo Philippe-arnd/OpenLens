@@ -269,3 +269,177 @@ async fn the_pages_tool_shows_what_the_heatmap_shows_and_splits_by_viewport() {
     );
     assert!(phone["note"].is_string(), "the split says what it counts");
 }
+
+/// #961: the `session_digest` tool answers what `replays.digest` returns,
+/// merging the session's events with its recording: the click the SDK
+/// named, the rage burst, the button nothing answered, the corrected
+/// field, the error, and never what the recorder masked.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_session_digest_merges_events_and_recording_without_masked_text() {
+    let h = harness();
+    let t0 = chrono::Utc::now() - chrono::Duration::seconds(120);
+    let ms0 = t0.timestamp_millis();
+    let at = |ms: i64| {
+        (t0 + chrono::Duration::milliseconds(ms))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    };
+    let (who, session) = ("u1", "sd-1");
+    let ev = |name: &str, ms: i64, props: serde_json::Value| serde_json::json!({"event": name, "distinct_id": who, "session_id": session, "timestamp": at(ms), "properties": props});
+    let save = |ms: i64, rage: bool| {
+        ev(
+            "$click",
+            ms,
+            serde_json::json!({"$pathname": "/notes", "$tag": "button", "$text": "Save", "$feature": "notes.save", "$rage": rage}),
+        )
+    };
+    let events = vec![
+        ev("$pageview", 100, serde_json::json!({"$pathname": "/notes"})),
+        save(12_000, false),
+        ev(
+            "$error",
+            12_500,
+            serde_json::json!({"$pathname": "/notes", "$kind": "error", "$message": "Save failed 422"}),
+        ),
+        save(14_000, false),
+        save(14_200, true),
+        save(14_400, true),
+    ];
+    let (status, _) = post(
+        &h,
+        "/capture",
+        serde_json::json!({ "key": h.key, "batch": events })
+            .to_string()
+            .into_bytes(),
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+
+    // The recording: a page with a save button (masked text inside), a
+    // help link and a title field; the field typed then shortened, the
+    // button answered by the page, the link answered by nothing.
+    let el = |id: i64, tag: &str, attrs: serde_json::Value, kids: Vec<serde_json::Value>| serde_json::json!({"type": 2, "id": id, "tagName": tag, "attributes": attrs, "childNodes": kids});
+    let body = el(
+        3,
+        "body",
+        serde_json::json!({}),
+        vec![
+            el(
+                4,
+                "button",
+                serde_json::json!({"id": "save"}),
+                vec![serde_json::json!({"type": 3, "id": 5, "textContent": "Masked Words"})],
+            ),
+            el(
+                6,
+                "input",
+                serde_json::json!({"name": "title", "value": "SECRET-VALUE"}),
+                vec![],
+            ),
+            el(
+                7,
+                "a",
+                serde_json::json!({"href": "/help", "id": "help"}),
+                vec![],
+            ),
+        ],
+    );
+    let rec = serde_json::json!([
+        {"type": 4, "timestamp": ms0, "data": {"href": "https://app.test/notes", "width": 1280, "height": 800}},
+        {"type": 2, "timestamp": ms0 + 10, "data": {"node": {"type": 0, "id": 1, "childNodes": [el(2, "html", serde_json::json!({}), vec![body])]}, "initialOffset": {"left": 0, "top": 0}}},
+        {"type": 3, "timestamp": ms0 + 2_000, "data": {"source": 5, "id": 6, "text": "*****", "isChecked": false, "userTriggered": true}},
+        {"type": 3, "timestamp": ms0 + 2_500, "data": {"source": 5, "id": 6, "text": "***", "isChecked": false, "userTriggered": true}},
+        {"type": 3, "timestamp": ms0 + 12_000, "data": {"source": 2, "type": 2, "id": 5, "x": 5, "y": 5}},
+        {"type": 3, "timestamp": ms0 + 12_300, "data": {"source": 0, "texts": [{"id": 5, "value": "More Masked"}], "attributes": [], "removes": [], "adds": []}},
+        {"type": 3, "timestamp": ms0 + 30_000, "data": {"source": 2, "type": 2, "id": 7, "x": 5, "y": 50}},
+        {"type": 3, "timestamp": ms0 + 31_500, "data": {"source": 1, "positions": [{"x": 1, "y": 1, "id": 3, "timeOffset": 0}]}}
+    ]);
+    let chunk = serde_json::json!({"key": h.key, "session_id": session, "distinct_id": who, "seq": 0, "events": rec});
+    let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("read", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let input = openlens_engine::commands::replays::DigestInput {
+        project: "default".into(),
+        session: session.into(),
+        from: None,
+        to: None,
+    };
+    let engine =
+        openlens_engine::commands::replays::Digest::run(&h.state, &Caller::default(), input)
+            .await
+            .unwrap();
+    let engine = serde_json::to_value(engine).unwrap();
+    let mcp = over_mcp(
+        &h,
+        &token,
+        "session_digest",
+        serde_json::json!({"session": session}),
+    )
+    .await;
+    assert_eq!(mcp, engine, "session_digest");
+
+    let moments = mcp["moments"].as_array().unwrap();
+    let first = |kind: &str| moments.iter().find(|m| m["kind"] == kind).cloned();
+    let rage = first("rage").expect("the burst on Save");
+    // Labelled as `pages` labels it (D-154): the feature first, then the text.
+    assert_eq!(rage["label"], rage["feature"], "{mcp}");
+    assert!(rage["count"].as_i64().unwrap() >= 3);
+    let dead = first("dead_click").expect("the help link nothing answered");
+    assert!(dead["label"].as_str().unwrap().contains("help"), "{dead}");
+    assert!(dead["ms"].as_i64() > rage["ms"].as_i64());
+    let fixed = first("correction").expect("the shortened title");
+    assert_eq!(fixed["field"], "title");
+    assert!(first("error").is_some() && first("page").is_some(), "{mcp}");
+    assert!(
+        first("idle").is_some(),
+        "a long pause before the dead click: {mcp}"
+    );
+    assert_eq!(
+        moments.last().map(|m| m["kind"].clone()),
+        Some(serde_json::json!("end"))
+    );
+    for m in moments {
+        let link = m["link"].as_str().unwrap();
+        assert!(link.contains("/replays/sd-1?t="), "{link}");
+    }
+    let text = mcp.to_string();
+    for masked in ["Masked", "SECRET", "*****"] {
+        assert!(!text.contains(masked), "{masked} leaked: {text}");
+    }
+
+    // A stretch, and refusals: a bad id, an unknown session.
+    let part = over_mcp(
+        &h,
+        &token,
+        "session_digest",
+        serde_json::json!({"session": session, "from": 25, "to": 40}),
+    )
+    .await;
+    let part = part["moments"].as_array().unwrap();
+    assert!(!part.is_empty() && part.len() < moments.len());
+    assert!(
+        part.iter()
+            .all(|m| (25_000..41_000).contains(&m["ms"].as_i64().unwrap()))
+    );
+    for bad in ["../x", "nope"] {
+        let input = openlens_engine::commands::replays::DigestInput {
+            project: "default".into(),
+            session: bad.into(),
+            from: None,
+            to: None,
+        };
+        let r =
+            openlens_engine::commands::replays::Digest::run(&h.state, &Caller::default(), input)
+                .await;
+        assert!(
+            matches!(r, Err(openlens_engine::commands::Error::Invalid(_))),
+            "{bad}"
+        );
+    }
+}
