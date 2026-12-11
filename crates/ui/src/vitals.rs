@@ -79,6 +79,15 @@ pub(crate) fn vital_why(pid: &str, f: &Filters, r: &openlens_engine::VitalReport
             }
             @if let Some(t) = &r.ttfb {
                 p.small { "Where the slow first bytes went: " (t.sentence()) }
+                @if !t.pages.is_empty() {
+                    p.small { "Per page:" }
+                    ol.small { @for pg in &t.pages {
+                        li {
+                            (row_link(&detail_url(pid, &format!("/events?family=vital&path={}", url_enc(&pg.path)), f), &pg.path))
+                            " · " (pg.sentence())
+                        }
+                    } }
+                }
             }
             @if !r.elements.is_empty() {
                 p.small { "Elements most often behind slow measurements:" }

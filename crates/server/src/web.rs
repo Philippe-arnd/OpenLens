@@ -756,7 +756,7 @@ async fn errors_content(
         days: None,
     };
     let caller = openlens_engine::commands::Caller::default();
-    let (b, groups, routes, deps) = tokio::join!(
+    let (b, groups, routes, deps, failed) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         openlens_engine::error_groups_of(&state.query, &p.id, &src, &f, origin),
         <openlens_engine::commands::routes::List as openlens_engine::commands::Command>::run(
@@ -764,7 +764,8 @@ async fn errors_content(
         ),
         <openlens_engine::commands::dependencies::List as openlens_engine::commands::Command>::run(
             &state, &caller, deps_in
-        )
+        ),
+        openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
     );
     match (b, groups) {
         (Ok(mut b), Ok(g)) => {
@@ -783,6 +784,7 @@ async fn errors_content(
                     openlens_ui::ErrorsBackend {
                         routes: routes.ok().as_ref(),
                         dependencies: deps.ok().as_ref(),
+                        failed: failed.ok().as_ref(),
                     },
                 ),
             )

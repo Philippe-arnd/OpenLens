@@ -3,6 +3,11 @@
 //! file, with the users, roles, releases and places they hit, where they
 //! were raised (browser or server, #624) and, for a server group, the
 //! browser sessions whose requests raised it.
+//!
+//! Failed requests (`$request_failed`) are counted beside the groups
+//! ([`FailedRequests`]): those the visitor or the OS interrupted (the page
+//! was hidden during the request, or it was aborted, #958) apart, never as
+//! errors (#971).
 
 use serde::Serialize;
 
@@ -63,6 +68,27 @@ pub struct LinkedSession {
     pub last_seen: String,
     /// A recording of that session exists.
     pub replay: bool,
+    /// Linked only through requests the visitor interrupted (#971): the
+    /// page was hidden or the request aborted, so the visitor may not
+    /// have seen the failure.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted: bool,
+}
+
+/// The browser's failed requests of the last 30 days (#971): real
+/// failures, and those the visitor interrupted, counted apart.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct FailedRequests {
+    /// Requests that failed (5xx or no response), not interrupted:
+    /// occurrences, repeats included.
+    pub failed: i64,
+    /// Users who hit them.
+    pub failed_users: i64,
+    /// Requests the visitor or the OS interrupted: the page was hidden
+    /// during the request, or it was aborted. Not errors.
+    pub interrupted: i64,
+    /// Users whose requests were interrupted.
+    pub interrupted_users: i64,
 }
 
 /// Most browser sessions kept per server group.
@@ -114,6 +140,11 @@ pub(crate) const SERVER_ERROR: &str =
 /// the column `properties`.
 pub(crate) const TRACE_ID: &str = "regexp_match(properties, '\"trace_id\":\"([0-9a-f]{32})\"')[1]";
 
+/// A `$request_failed` the visitor or the OS interrupted (#958, #971):
+/// the page was hidden during the request, or it was aborted. A condition
+/// on the typed column of the `events` view, for `$request_failed` rows.
+pub(crate) const INTERRUPTED: &str = "coalesce(request_interrupted, false)";
+
 /// The pseudo user of server events tied to no user (#593): never a user.
 pub(crate) const SERVER_ID: &str = openlens_event::names::SERVER_ID;
 
@@ -129,17 +160,22 @@ pub(crate) const FINGERPRINT: &str = "concat( \
 /// session each was sent with, else the session of the failed request
 /// (`$request_failed`, read from `src` where `w` holds) with its trace id.
 /// `base` defines `g` with the columns `fp`, `session_id`, `uid`,
-/// `timestamp`, `trace` and `srv`. Rows `fp`, `sid`, `uid` and `seen`,
-/// the latest 1000 pairs at most.
+/// `timestamp`, `trace` and `srv`. Rows `fp`, `sid`, `uid`, `seen` and
+/// `intr` (1 when every request linking them was interrupted by the
+/// visitor, #971), the latest 1000 pairs at most. Both branches of `l`
+/// keep `intr` nullable, with the `coalesce` applied after the union:
+/// DataFusion rejects a union whose branches differ in nullability.
 pub(crate) fn linked_sql(base: &str, src: &str, w: &str) -> String {
     format!(
         "{base}, s AS (SELECT fp, session_id, uid, timestamp, trace FROM g WHERE srv = 1), \
-         b AS (SELECT session_id, nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, {TRACE_ID} AS trace \
+         b AS (SELECT session_id, nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, {TRACE_ID} AS trace, \
+               request_interrupted AS intr \
                FROM {src} WHERE {w} AND event = '$request_failed' AND session_id IS NOT NULL), \
-         l AS (SELECT fp, session_id, uid, timestamp FROM s WHERE session_id IS NOT NULL \
-               UNION ALL SELECT s.fp, b.session_id, b.uid, b.timestamp FROM s JOIN b ON s.trace = b.trace \
+         l AS (SELECT fp, session_id, uid, timestamp, CAST(NULL AS BOOLEAN) AS intr FROM s WHERE session_id IS NOT NULL \
+               UNION ALL SELECT s.fp, b.session_id, b.uid, b.timestamp, b.intr FROM s JOIN b ON s.trace = b.trace \
                WHERE s.session_id IS NULL AND b.trace IS NOT NULL) \
-         SELECT fp, session_id AS sid, max(uid) AS uid, CAST(max(timestamp) AS VARCHAR) AS seen \
+         SELECT fp, session_id AS sid, max(uid) AS uid, CAST(max(timestamp) AS VARCHAR) AS seen, \
+         min(CASE WHEN coalesce(intr, false) THEN 1 ELSE 0 END) AS intr \
          FROM l WHERE session_id <> '' GROUP BY fp, session_id ORDER BY seen DESC LIMIT 1000"
     )
 }
@@ -212,6 +248,7 @@ pub async fn error_groups_of(
                     user: text(r, "uid"),
                     last_seen: text(r, "seen").unwrap_or_default(),
                     replay: false,
+                    interrupted: int(r, "intr") > 0,
                 })
             })
             .take(LINKED_MAX)
@@ -256,6 +293,36 @@ pub async fn error_groups_of(
             }
         })
         .collect())
+}
+
+/// The browser's failed requests of the last 30 days over `src`, the
+/// interrupted ones apart (#971). Users are people: the `$server` pseudo
+/// user is none.
+pub async fn failed_requests(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+) -> Result<FailedRequests> {
+    let q = &q.with_params(&f.params()?);
+    let w = f.clause(30)?;
+    let sql = format!(
+        "SELECT sum(CASE WHEN NOT i THEN occ ELSE 0 END) AS failed, \
+                count(DISTINCT CASE WHEN NOT i THEN uid END) AS failed_users, \
+                sum(CASE WHEN i THEN occ ELSE 0 END) AS interrupted, \
+                count(DISTINCT CASE WHEN i THEN uid END) AS interrupted_users \
+         FROM (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, {INTERRUPTED} AS i, {OCCURRENCES} AS occ \
+               FROM {src} WHERE {w} AND event = '$request_failed') x"
+    );
+    let rows = q.sql(project, &sql).await?.rows;
+    Ok(rows
+        .first()
+        .map_or_else(FailedRequests::default, |r| FailedRequests {
+            failed: int(r, "failed"),
+            failed_users: int(r, "failed_users"),
+            interrupted: int(r, "interrupted"),
+            interrupted_users: int(r, "interrupted_users"),
+        }))
 }
 
 /// Mark the linked sessions that have a recording (#624): a file check

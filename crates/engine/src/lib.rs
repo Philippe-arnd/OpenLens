@@ -101,7 +101,8 @@ pub use digest::{
     Delta, Digest, DigestSection, digest, digest_markdown, digests_markdown, release_lines,
 };
 pub use errors::{
-    ErrorGroup, LINKED_MAX, LinkedSession, Origin, error_groups, error_groups_of, mark_replays,
+    ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, error_groups, error_groups_of,
+    failed_requests, mark_replays,
 };
 pub use events::*;
 pub use explore::*;
@@ -754,6 +755,8 @@ const VITAL_COLUMNS: &str = "vital_name, vital_value, vital_device, vital_el, vi
      vital_res, vital_ttfb, vital_load_delay, vital_load_time, vital_render_delay, \
      vital_input_delay, vital_processing, vital_presentation";
 
-/// The typed error, acquisition and friction facts (#482), written at ingestion.
+/// The typed error, acquisition and friction facts (#482), and TTFB's
+/// parts, the network and interrupted requests (#971), written at ingestion.
 const FACT_COLUMNS: &str = "vital_rating, error_message, error_source, error_stack, acq_channel, \
-     acq_utm_source, acq_utm_campaign, acq_ref_host, click_rage, facts_version";
+     acq_utm_source, acq_utm_campaign, acq_ref_host, click_rage, facts_version, ttfb_wait, \
+     ttfb_dns, ttfb_connect, ttfb_tls, ttfb_server, net_rtt, net_type, request_interrupted";

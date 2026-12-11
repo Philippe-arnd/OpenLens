@@ -14,6 +14,10 @@
 //! which the expressions find nothing either); for the #482 columns, a row
 //! without `facts_version`, which every row written since carries. A new
 //! row never runs a regular expression.
+//!
+//! The columns of #971 (TTFB's parts, the network, interrupted requests)
+//! came with `facts_version` 3: a row of its event with an older version,
+//! or none, reads them from the text.
 
 /// The event a #482 column belongs to, and the expression that recovers
 /// it from `properties` on a row written before it.
@@ -32,6 +36,33 @@ fn fallback_482(column: &str) -> Option<(&'static str, String)> {
         "acq_utm_campaign" => ("$pageview", acquisition("utm_campaign")),
         "acq_ref_host" => ("$pageview", acquisition("ref_host")),
         "click_rage" => ("$click", "r.properties LIKE '%\"$rage\":true%'".to_owned()),
+        _ => return None,
+    })
+}
+
+/// The version of the facts that brought the #971 columns.
+const V971: i32 = 3;
+
+/// The event a #971 column belongs to, and the expression that recovers
+/// it from `properties` on a row written before it.
+fn fallback_971(column: &str) -> Option<(&'static str, String)> {
+    let number = |k: &str| {
+        format!("CAST(regexp_match(r.properties, '\"\\${k}\":([0-9.eE+-]+)')[1] AS DOUBLE)")
+    };
+    Some(match column {
+        "ttfb_wait" | "ttfb_dns" | "ttfb_connect" | "ttfb_tls" | "ttfb_server" => {
+            ("$vital", number(column.strip_prefix("ttfb_")?))
+        }
+        "net_rtt" => ("$vital", number("rtt")),
+        "net_type" => (
+            "$vital",
+            "regexp_match(r.properties, '\"\\$network\":\"([a-z0-9-]{1,12})\"')[1]".to_owned(),
+        ),
+        "request_interrupted" => (
+            "$request_failed",
+            "(r.properties LIKE '%\"$hidden\":true%' OR r.properties LIKE '%\"$aborted\":true%')"
+                .to_owned(),
+        ),
         _ => return None,
     })
 }
@@ -76,6 +107,12 @@ pub(crate) fn select(column: &str) -> String {
 /// The view's expression for the typed column `column`, without its
 /// name, or `None` for an untyped one.
 fn expr(column: &str) -> Option<String> {
+    if let Some((event, f)) = fallback_971(column) {
+        return Some(format!(
+            "CASE WHEN coalesce(r.facts_version, 0) < {V971} AND r.event = '{event}' THEN {f} \
+             ELSE r.{column} END"
+        ));
+    }
     if let Some((event, f)) = fallback_482(column) {
         return Some(format!(
             "CASE WHEN r.facts_version IS NULL AND r.event = '{event}' THEN {f} \
