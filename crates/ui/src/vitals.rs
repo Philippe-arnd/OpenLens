@@ -77,6 +77,9 @@ pub(crate) fn vital_why(pid: &str, f: &Filters, r: &openlens_engine::VitalReport
                     }
                 }
             }
+            @if let Some(t) = &r.ttfb {
+                p.small { "Where the slow first bytes went: " (t.sentence()) }
+            }
             @if !r.elements.is_empty() {
                 p.small { "Elements most often behind slow measurements:" }
                 ol.small { @for c in &r.elements {

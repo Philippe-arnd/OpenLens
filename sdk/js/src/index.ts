@@ -8,6 +8,7 @@
  */
 
 import { buildFingerprint, detectEnvironment, detectRelease, fnv, pageAssets } from "./env";
+import { type At, failFacts, netFacts } from "./attribution";
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
 import { Repeats, errorKey } from "./repeats";
@@ -725,9 +726,14 @@ function autocapture(): void {
 
   trackVitals((name, value, rating, facts) => track("$vital", { ...facts, $name: name, $value: value, $rating: rating }));
 
-  // Failed requests: path and status only, never bodies. Our own calls are skipped.
+  // Failed requests: path and status only, never bodies. Our own calls are
+  // skipped. How they failed (#958): time to failure, hidden page, aborted,
+  // the network as the browser says it.
   const own = (u: string) => !!cfg && u.startsWith(cfg.host);
-  const failed = (method: string, rawUrl: string, status: number, trace?: string) => {
+  let hides = 0;
+  addEventListener("visibilitychange", () => document.visibilityState === "hidden" && hides++, true);
+  const at = (): At => ({ t: Date.now(), h: hides, hidden: document.visibilityState === "hidden" });
+  const failed = (method: string, rawUrl: string, status: number, trace: string | undefined, start: At, err?: unknown) => {
     let path = rawUrl;
     try {
       const u = new URL(rawUrl, location.href);
@@ -735,10 +741,12 @@ function autocapture(): void {
     } catch {
       // keep the raw value
     }
-    const props = { $method: method.toUpperCase(), $path: path.slice(0, 300), $status: status };
-    // One per session, method, path and status, then a count (#703). The
-    // repeats carry no trace id: they are not one request.
-    once("$request_failed", `${props.$method} ${props.$path} ${status}`, props, { trace_id: trace });
+    const { $ms, ...how } = failFacts(start, at(), err);
+    const props = { $method: method.toUpperCase(), $path: path.slice(0, 300), $status: status, ...how };
+    // One per session, method, path, status and interruption, then a count
+    // (#703). The repeats carry no trace id: they are not one request.
+    const key = `${props.$method} ${props.$path} ${status}${how.$hidden || how.$aborted ? " i" : ""}`;
+    once("$request_failed", key, props, { trace_id: trace, $ms, ...netFacts(navigator as Navigator & { connection?: object }) });
   };
   if (origFetch) {
     const f = origFetch;
@@ -755,11 +763,12 @@ function autocapture(): void {
           // leave the request as the app wrote it
         }
       }
+      const start = at();
       const p = f.call(window, input, init);
       if (!own(url)) {
         p.then(
-          (r) => r.status >= 500 && failed(method, url, r.status, trace),
-          () => failed(method, url, 0, trace),
+          (r) => r.status >= 500 && failed(method, url, r.status, trace, start),
+          (e) => failed(method, url, 0, trace, start, e),
         );
       }
       return p;
@@ -779,8 +788,11 @@ function autocapture(): void {
           // not opened, or a header the browser refuses
         }
       }
+      const start = at();
+      let aborted: unknown;
+      this.addEventListener("abort", () => (aborted = { name: "AbortError" }));
       this.addEventListener("loadend", () => {
-        if (this.status >= 500 || this.status === 0) failed(method, u, this.status, trace);
+        if (this.status >= 500 || this.status === 0) failed(method, u, this.status, trace, start, aborted);
       });
     }
     return r;
