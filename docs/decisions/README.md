@@ -150,4 +150,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
 | [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | accepted |
 | [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
+| [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-152](D-152.md) | 2026-12-11 | The `events` table names the page views' audience as columns, and SQL gets `json_get_str` | accepted |

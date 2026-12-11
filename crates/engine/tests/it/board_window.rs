@@ -215,3 +215,42 @@ async fn a_past_range_reuses_its_kept_period_blocks() {
     assert_eq!(reused.users.mau, fresh.users.mau);
     assert!(reused.users.mau > first.users.mau);
 }
+
+#[tokio::test]
+async fn the_portfolio_reads_the_last_7_days_right_after_a_release() {
+    // An app in regular use on v1 over the last days, then v2 deployed an
+    // hour ago with one visit so far (#953): the release window holds one
+    // user, the portfolio's Outcomes the week's users and sessions.
+    let (_d, q) = store(&[
+        (Some("v1"), 0..8, 3 * 24),
+        (Some("v1"), 0..4, 2 * 24),
+        (Some("v2"), 0..1, 1),
+    ]);
+    let b = board(&q, "p", &release_window(), None).await.unwrap();
+    let w = b.window.as_ref().unwrap();
+    assert_eq!(w.release.as_deref(), Some("v2"));
+    let o = openlens_engine::commands::portfolio::Outcomes::of(&b);
+    assert!(o.reach > w.current.users, "{o:?} vs {}", w.current.users);
+    assert!(o.sessions > b.sessions.count, "{o:?}");
+    assert!(o.value.is_some() && o.quality.is_some(), "{o:?}");
+    assert!(o.not_enough_data.is_none());
+    assert_eq!(
+        o.window,
+        openlens_engine::commands::portfolio::OUTCOMES_WINDOW
+    );
+}
+
+#[tokio::test]
+async fn too_few_sessions_in_7_days_say_not_enough_data_instead_of_zero() {
+    let (_d, q) = store(&[(Some("v1"), 0..2, 2 * 24)]);
+    let b = board(&q, "p", &release_window(), None).await.unwrap();
+    let o = openlens_engine::commands::portfolio::Outcomes::of(&b);
+    assert!(o.reach > 0, "{o:?}");
+    assert!(o.value.is_none() && o.quality.is_none(), "{o:?}");
+    assert!(
+        o.not_enough_data
+            .as_deref()
+            .is_some_and(|why| why.contains("not enough data")),
+        "{o:?}"
+    );
+}
