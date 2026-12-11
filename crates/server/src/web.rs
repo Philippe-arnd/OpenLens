@@ -809,19 +809,20 @@ async fn pages_page(
     };
     let f = q.filters(&auth::tz_for(&state, &headers));
     let map = crate::load_map(&state, &p.id).await;
-    let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
+    // The list runs `pages.list`, as the MCP `pages` tool does (#961).
     let (b, list, vitals) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        openlens_engine::pages(&state.query, &p.id, &src, &f),
+        pages_for(&state, &p, f.clone()),
         openlens_engine::vitals(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m))
     );
     // The vitals are a column: without them the page still shows the rest.
     let vitals = vitals.unwrap_or_default();
+    let (b, list) = (b.map_err(|e| e.to_string()), list.map_err(|e| e.to_string()));
     match (b, list) {
         (Ok(mut b), Ok(l)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
@@ -832,7 +833,7 @@ async fn pages_page(
         }
         (Err(e), _) | (_, Err(e)) => html(
             StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't show that", &e.to_string()),
+            openlens_ui::message("Can't show that", &e),
         ),
     }
 }

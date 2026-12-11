@@ -1,17 +1,107 @@
 //! Per-page hotspots: views, how far people scroll, what they click and
 //! where they rage-click (last 30 days). A lean heatmap: no screenshots,
-//! computed from events the SDK already sends.
+//! computed from events the SDK already sends. Read through the commands
+//! `pages.list` and `pages.click_map` (#961), which the Pages and Heatmap
+//! tabs, the REST API, the CLI and the MCP `pages` tool share.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::{Filters, Result, float, int, text};
 use openlens_query::QueryEngine;
+
+/// The device class of a click, from the viewport width the SDK sends
+/// with it (`$vw`, #961). Fixed thresholds (D-014): `mobile` below 768 px,
+/// `tablet` from 768 to 1023 px, `desktop` from 1024 px. A heatmap mixing
+/// them misleads: layouts reflow with the width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Viewport {
+    /// Below [`TABLET_FROM`] pixels.
+    Mobile,
+    /// From [`TABLET_FROM`] to below [`DESKTOP_FROM`] pixels.
+    Tablet,
+    /// From [`DESKTOP_FROM`] pixels.
+    Desktop,
+}
+
+/// The narrowest tablet viewport, in pixels.
+pub const TABLET_FROM: i64 = 768;
+/// The narrowest desktop viewport, in pixels.
+pub const DESKTOP_FROM: i64 = 1024;
+
+/// The viewport width of a `$click`, in pixels (`NULL` without one: a
+/// click from the keyboard, or an SDK older than heatmaps).
+const VW: &str = "CAST(regexp_match(properties, '\"\\$vw\":([0-9]+)')[1] AS DOUBLE)";
+
+/// What a click is called: its feature, else its visible text, else its
+/// tag.
+const LABEL: &str = "coalesce(feature, regexp_match(properties, '\"\\$text\":\"([^\"]{1,60})\"')[1], \
+     regexp_match(properties, '\"\\$tag\":\"([a-z0-9-]+)\"')[1], '?')";
+
+/// 1 for a rage click, else 0.
+const RAGE: &str = "CASE WHEN properties LIKE '%\"$rage\":true%' THEN 1 ELSE 0 END";
+
+impl Viewport {
+    /// Every class, narrowest first.
+    pub const ALL: [Self; 3] = [Self::Mobile, Self::Tablet, Self::Desktop];
+
+    /// The class named `s` (`mobile`, `tablet`, `desktop`); `None` for
+    /// anything else.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "mobile" => Some(Self::Mobile),
+            "tablet" => Some(Self::Tablet),
+            "desktop" => Some(Self::Desktop),
+            _ => None,
+        }
+    }
+
+    /// Its name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mobile => "mobile",
+            Self::Tablet => "tablet",
+            Self::Desktop => "desktop",
+        }
+    }
+
+    /// The class of a viewport `width`, in pixels.
+    #[must_use]
+    pub const fn of(width: i64) -> Self {
+        if width < TABLET_FROM {
+            Self::Mobile
+        } else if width < DESKTOP_FROM {
+            Self::Tablet
+        } else {
+            Self::Desktop
+        }
+    }
+
+    /// SQL keeping the rows whose width `expr` falls in this class.
+    fn clause(self, expr: &str) -> String {
+        match self {
+            Self::Mobile => format!("{expr} < {TABLET_FROM}"),
+            Self::Tablet => format!("{expr} >= {TABLET_FROM} AND {expr} < {DESKTOP_FROM}"),
+            Self::Desktop => format!("{expr} >= {DESKTOP_FROM}"),
+        }
+    }
+}
+
+/// ` AND <clause>` for `viewport` over the width `expr`, or nothing.
+fn only(viewport: Option<Viewport>, expr: &str) -> String {
+    viewport.map_or_else(String::new, |v| format!(" AND {}", v.clause(expr)))
+}
 
 /// A clicked element.
 #[derive(Debug, Clone, Serialize)]
 pub struct Hotspot {
     /// Feature, else visible text, else tag.
     pub label: String,
+    /// The feature of the map that claims the click, when one does.
+    pub feature: Option<String>,
     /// Clicks.
     pub clicks: i64,
     /// Rage clicks (3 fast clicks on the same element).
@@ -37,18 +127,27 @@ pub struct PageStats {
     pub hotspots: Vec<Hotspot>,
 }
 
+/// Pages [`pages`] lists.
+pub const PAGES: usize = 15;
+/// Hotspots per page in [`pages`].
+pub const PAGE_HOTSPOTS: usize = 5;
+
 /// The 15 most viewed pages with their scroll depth and click hotspots.
+/// With `viewport`, the hotspots count only the clicks of that class;
+/// views, users and scroll depth count every device (a scroll and most
+/// page views carry no viewport width).
 pub async fn pages(
     q: &QueryEngine,
     project: &str,
     src: &str,
     f: &Filters,
+    viewport: Option<Viewport>,
 ) -> Result<Vec<PageStats>> {
     let q = &q.with_params(&f.params()?);
     let w = f.clause(30)?;
     let views_sql = format!(
         "SELECT path, count(*) AS views, count(DISTINCT distinct_id) AS users FROM {src} \
-         WHERE {w} AND event = '$pageview' AND path IS NOT NULL GROUP BY path ORDER BY views DESC LIMIT 15"
+         WHERE {w} AND event = '$pageview' AND path IS NOT NULL GROUP BY path ORDER BY views DESC LIMIT {PAGES}"
     );
     let scroll_sql = format!(
         "SELECT path, approx_median(d) AS med, avg(CASE WHEN d >= 50 THEN 1.0 ELSE 0.0 END) AS half, \
@@ -57,13 +156,12 @@ pub async fn pages(
            FROM {src} WHERE {w} AND event = '$scroll' AND path IS NOT NULL GROUP BY path, session_id) s \
          WHERE d IS NOT NULL GROUP BY path"
     );
+    let vf = only(viewport, "vw");
     let clicks_sql = format!(
-        "SELECT path, label, count(*) AS clicks, sum(rage) AS rage FROM ( \
-           SELECT path, coalesce(feature, regexp_match(properties, '\"\\$text\":\"([^\"]{{1,60}})\"')[1], \
-                  regexp_match(properties, '\"\\$tag\":\"([a-z0-9-]+)\"')[1], '?') AS label, \
-                  CASE WHEN properties LIKE '%\"$rage\":true%' THEN 1 ELSE 0 END AS rage \
+        "SELECT path, label, feat, count(*) AS clicks, sum(rage) AS rage FROM ( \
+           SELECT path, {LABEL} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
            FROM {src} WHERE {w} AND event = '$click' AND path IS NOT NULL) c \
-         GROUP BY path, label ORDER BY clicks DESC LIMIT 400"
+         WHERE true{vf} GROUP BY path, label, feat ORDER BY clicks DESC LIMIT 400"
     );
     let (views, scroll, clicks) = futures::join!(
         q.sql(project, &views_sql),
@@ -82,12 +180,8 @@ pub async fn pages(
             let hotspots = clicks
                 .iter()
                 .filter(|x| text(x, "path").as_deref() == Some(path.as_str()))
-                .take(5)
-                .map(|x| Hotspot {
-                    label: text(x, "label").unwrap_or_default(),
-                    clicks: int(x, "clicks"),
-                    rage: int(x, "rage"),
-                })
+                .take(PAGE_HOTSPOTS)
+                .map(hotspot)
                 .collect();
             PageStats {
                 views: int(r, "views"),
@@ -100,6 +194,16 @@ pub async fn pages(
             }
         })
         .collect())
+}
+
+/// A hotspot from a row with `label`, `feat`, `clicks` and `rage`.
+fn hotspot(x: &Map<String, Value>) -> Hotspot {
+    Hotspot {
+        label: text(x, "label").unwrap_or_default(),
+        feature: text(x, "feat"),
+        clicks: int(x, "clicks"),
+        rage: int(x, "rage"),
+    }
 }
 
 /// Click positions on one page, bucketed for a heatmap: 50 columns (2% of
@@ -120,34 +224,41 @@ pub struct ClickMap {
 pub const MAP_COLUMNS: i64 = 50;
 /// Row height of a click map, in pixels.
 pub const MAP_ROW: i64 = 20;
+/// The most cells a click map holds.
+pub const MAP_CELLS: usize = 3000;
 
-/// The click map of `path`.
+/// The click map of `path`: at most `cells` cells, busiest first (never
+/// more than [`MAP_CELLS`]); with `viewport`, only the clicks of that
+/// class.
 pub async fn click_map(
     q: &QueryEngine,
     project: &str,
     src: &str,
     f: &Filters,
     path: &str,
+    viewport: Option<Viewport>,
+    cells: usize,
 ) -> Result<ClickMap> {
     let mut params = f.params()?;
     let w = f.clause(30)?;
     let p = crate::bind(&mut params, path)?;
     let q = &q.with_params(&params);
+    let limit = cells.min(MAP_CELLS);
+    let vf = only(viewport, "vw");
     let base = format!(
         "SELECT CAST(regexp_match(properties, '\"\\$x\":([0-9.]+)')[1] AS DOUBLE) AS x, \
                 CAST(regexp_match(properties, '\"\\$y\":([0-9]+)')[1] AS DOUBLE) AS y, \
-                CAST(regexp_match(properties, '\"\\$vw\":([0-9]+)')[1] AS DOUBLE) AS vw, \
-                CASE WHEN properties LIKE '%\"$rage\":true%' THEN 1 ELSE 0 END AS rage \
+                {VW} AS vw, {RAGE} AS rage \
          FROM {src} WHERE {w} AND event = '$click' AND path = {p}"
     );
     let cells_sql = format!(
         "SELECT CAST(least(floor(x * {MAP_COLUMNS}), {MAP_COLUMNS} - 1) AS BIGINT) AS cx, CAST(floor(y / {MAP_ROW}) AS BIGINT) AS cy, \
                 count(*) AS n, sum(rage) AS rage \
-         FROM ({base}) c WHERE x IS NOT NULL AND y IS NOT NULL AND x <= 1 AND y < 30000 \
-         GROUP BY 1, 2 ORDER BY n DESC LIMIT 3000"
+         FROM ({base}) c WHERE x IS NOT NULL AND y IS NOT NULL AND x <= 1 AND y < 30000{vf} \
+         GROUP BY 1, 2 ORDER BY n DESC LIMIT {limit}"
     );
     let totals_sql = format!(
-        "SELECT count(*) AS n, approx_median(vw) AS vw FROM ({base}) c WHERE x IS NOT NULL AND y IS NOT NULL"
+        "SELECT count(*) AS n, approx_median(vw) AS vw FROM ({base}) c WHERE x IS NOT NULL AND y IS NOT NULL{vf}"
     );
     let (cells, totals) = futures::join!(q.sql(project, &cells_sql), q.sql(project, &totals_sql));
     let t = totals?.rows;
@@ -161,6 +272,69 @@ pub async fn click_map(
         clicks: t.first().map_or(0, |r| int(r, "n")),
         viewport: t.first().map_or(0, |r| float(r, "vw") as i64),
     })
+}
+
+/// Clicks of one viewport class on a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ViewportClicks {
+    /// `mobile`, `tablet`, `desktop`, or `unknown` for clicks without a
+    /// viewport width (from the keyboard, or an older SDK).
+    pub viewport: String,
+    /// Clicks.
+    pub clicks: i64,
+}
+
+/// The most clicked elements [`page_elements`] lists.
+pub const PAGE_ELEMENTS: usize = 20;
+
+/// What is clicked on `path`: the 20 most clicked elements (by feature,
+/// else visible text, else tag; with `viewport`, only the clicks of that
+/// class), and every click of the page per viewport class.
+pub async fn page_elements(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    path: &str,
+    viewport: Option<Viewport>,
+) -> Result<(Vec<Hotspot>, Vec<ViewportClicks>)> {
+    let mut params = f.params()?;
+    let w = f.clause(30)?;
+    let p = crate::bind(&mut params, path)?;
+    let q = &q.with_params(&params);
+    let vf = only(viewport, "vw");
+    let base = format!(
+        "SELECT {LABEL} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
+         FROM {src} WHERE {w} AND event = '$click' AND path = {p}"
+    );
+    let elements_sql = format!(
+        "SELECT label, feat, count(*) AS clicks, sum(rage) AS rage FROM ({base}) c \
+         WHERE true{vf} GROUP BY label, feat ORDER BY clicks DESC LIMIT {PAGE_ELEMENTS}"
+    );
+    let classes_sql = format!(
+        "SELECT CASE WHEN vw IS NULL THEN 'unknown' WHEN vw < {TABLET_FROM} THEN 'mobile' \
+                WHEN vw < {DESKTOP_FROM} THEN 'tablet' ELSE 'desktop' END AS v, count(*) AS n \
+         FROM ({base}) c GROUP BY 1"
+    );
+    let (elements, classes) =
+        futures::join!(q.sql(project, &elements_sql), q.sql(project, &classes_sql));
+    let elements = elements?.rows.iter().map(hotspot).collect();
+    let classes = classes?.rows;
+    // Every class in a fixed order, the empty ones too: an agent reads
+    // "no mobile click" rather than a missing line.
+    let per_class = Viewport::ALL
+        .iter()
+        .map(|v| v.as_str())
+        .chain(["unknown"])
+        .map(|name| ViewportClicks {
+            viewport: name.to_owned(),
+            clicks: classes
+                .iter()
+                .find(|r| text(r, "v").as_deref() == Some(name))
+                .map_or(0, |r| int(r, "n")),
+        })
+        .collect();
+    Ok((elements, per_class))
 }
 
 /// Recent sessions that viewed `path` (newest first, at most 200), to find a

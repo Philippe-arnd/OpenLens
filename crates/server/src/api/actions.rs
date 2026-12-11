@@ -12,7 +12,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use openlens_engine::commands::{Caller, Command, Error, alerts, explore, goals, tickets};
+use openlens_engine::commands::{
+    Caller, Command, Error, alerts, explore, goals, pages, tickets,
+};
 use openlens_meta::Project;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -44,6 +46,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/audience", get(audience))
         .route("/api/projects/{project}/live", get(live))
+        .route("/api/projects/{project}/pages", get(pages_list))
+        .route("/api/projects/{project}/pages/map", get(pages_map))
 }
 
 /// The bearer check, then the project.
@@ -486,6 +490,72 @@ async fn live(
         Err(r) => return *r,
     };
     answer(explore::GetLive::run(&state, &Caller::default(), filtered(p, &q)).await)
+}
+
+#[derive(Deserialize)]
+struct PagesQuery {
+    #[serde(flatten)]
+    f: FilterQuery,
+    /// The page, for `/pages/map`.
+    path: Option<String>,
+    /// `mobile`, `tablet` or `desktop`.
+    viewport: Option<String>,
+    /// Cells of the click map, 1 to 3000 (a string: flattened queries
+    /// take no numbers).
+    cells: Option<String>,
+}
+
+/// `GET /api/projects/{id}/pages[?viewport=]`: `pages.list` (#961).
+async fn pages_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<PagesQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = pages::ListInput {
+        filters: q.f.filters("UTC"),
+        project: p.id,
+        viewport: q.viewport,
+    };
+    answer(pages::List::run(&state, &Caller::default(), input).await)
+}
+
+/// `GET /api/projects/{id}/pages/map?path=[&viewport=][&cells=]`:
+/// `pages.click_map` (#961).
+async fn pages_map(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<PagesQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let cells = match q.cells.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        None => None,
+        Some(c) => match c.parse::<usize>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "cells must be a whole number",
+                );
+            }
+        },
+    };
+    let input = pages::ClickMapInput {
+        filters: q.f.filters("UTC"),
+        project: p.id,
+        path: q.path.unwrap_or_default(),
+        viewport: q.viewport,
+        cells,
+    };
+    answer(pages::GetClickMap::run(&state, &Caller::default(), input).await)
 }
 
 #[cfg(test)]
