@@ -32,6 +32,7 @@ mod identity;
 use identity::{AliasCache, person_of_udf};
 pub use identity::{IdentityFn, IdentityRows, IdentitySource, PersonRow};
 mod internal;
+mod json;
 mod retry;
 mod rollup;
 pub use openlens_storage::DaySize;
@@ -62,7 +63,7 @@ const CLIENT_STATS: &str = "$client_stats";
 /// nothing is rewritten. The typed columns read the text on rows
 /// stored before they existed (#449, see `typed`).
 fn events_view_sql(merge: bool) -> String {
-    let cols: Vec<String> = openlens_storage::event_schema()
+    let mut cols: Vec<String> = openlens_storage::event_schema()
         .fields()
         .iter()
         .map(|f| {
@@ -73,6 +74,8 @@ fn events_view_sql(merge: bool) -> String {
             }
         })
         .collect();
+    // `country`, `device`, `os`… read from page views' properties (#951).
+    cols.extend(typed::audience());
     // Server request, runtime and client stats (#593, #610, #608) are aggregates, not
     // user activity: the board, the rollups and every KPI read `events`,
     // so they never see them. Their readers query `raw_events`.
@@ -321,6 +324,7 @@ impl QueryEngine {
     async fn context(&self, project: &str) -> Result<SessionContext, QueryError> {
         let ctx = self.session()?;
         functions::register(&ctx);
+        ctx.register_udf(json::json_get_str_udf());
         self.register_raw(&ctx, project)?;
         let identity = self.identity(project, &ctx).await?;
         ctx.register_table("persons", identity.persons)
