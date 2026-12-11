@@ -48,8 +48,15 @@ pub struct Outcomes {
     /// The window the numbers cover: [`OUTCOMES_WINDOW`] (retention keeps
     /// the churn window of the Churn page).
     pub window: String,
-    /// Reach: the users of the last 7 days. 0 only when nobody came.
+    /// Reach: the users of the last 7 days. Users are the people
+    /// identified, unless the project never identified anyone (#950,
+    /// D-150). 0 only when nobody came.
     pub reach: i64,
+    /// All visitors: everyone who came in the last 30 days (not 7: the
+    /// board counts anonymous visitors over 30 days only), logged in or
+    /// not, the identified users (MAU) plus the anonymous visitors (#950,
+    /// D-150).
+    pub visitors: i64,
     /// Sessions of the last 7 days, what value and quality are rates of.
     pub sessions: i64,
     /// Value: completed tasks per session; none with fewer than
@@ -87,6 +94,7 @@ impl Outcomes {
         Self {
             window: OUTCOMES_WINDOW.to_owned(),
             reach: b.users.wau,
+            visitors: b.users.mau + b.users.anonymous,
             sessions: s.count,
             value: enough.then_some(s.tasks_per_session),
             retention: b.churn.as_ref().and_then(crate::churn::ChurnLine::rate),

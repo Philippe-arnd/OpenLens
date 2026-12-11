@@ -83,12 +83,13 @@ fn row(r: &Row) -> Markup {
             @match &r.outcomes {
                 Some(o) => {
                     td.num { (compact(o.reach)) }
+                    td.num { (compact(o.visitors)) }
                     td.num { (rate(o.value.map(|v| html! { (format!("{v:.2}")) }), o.not_enough_data.as_deref())) }
                     td.num { (share(o.retention)) }
                     td.num { (rate(o.quality.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
                     td.num { @match o.speed_ms { Some(ms) => { (format!("{:.1}", ms / 1000.0)) " s" }, None => span.muted { "—" } } }
                 }
-                None => td colspan="5" {
+                None => td colspan="6" {
                     span.tag { (icon("clock")) "Computing" }
                     " "
                     span.muted.small {
@@ -122,7 +123,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
         html! {
             div.heading { div {
                 h1 { "Portfolio" }
-                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals off track, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality and speed cover the last 7 days, whatever the board's window, so a deploy does not empty them; retention is the churn rate of the Churn page." }
+                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals off track, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality and speed cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
             } }
             @if p.projects.is_empty() {
                 section.card.empty { div {
@@ -134,7 +135,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
                     label: "Projects",
                     head: html! {},
                     cols: &[
-                        Col::Shown("Project"), Col::Num("Reach"), Col::Num("Value"), Col::Num("Retention"),
+                        Col::Shown("Project"), Col::Num("Reach"), Col::Num("All visitors (30 d)"), Col::Num("Value"), Col::Num("Retention"),
                         Col::Num("Quality"), Col::Num("Speed"), Col::Shown("Latest release"), Col::Shown("Goals"),
                         Col::Num("Incidents"), Col::Shown("Top action"),
                     ],

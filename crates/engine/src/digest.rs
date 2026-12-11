@@ -5,7 +5,9 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{ERROR_COUNT, Filters, Result, int, lit, source, text};
+use crate::{
+    ERROR_COUNT, Filters, NOT_SERVER, Result, any_person, identified, int, lit, source, text,
+};
 
 /// One number, this week and last week.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -26,8 +28,13 @@ impl Delta {
 /// The digest of one project.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Digest {
-    /// Active users.
+    /// Active users: the people identified, as on the board (#950,
+    /// D-150), unless the project never identified anyone.
     pub users: Delta,
+    /// Visitors: everyone who came, logged in or not (#950, D-150). Users
+    /// are the identified ones among them; robots and the team are in
+    /// neither.
+    pub visitors: Delta,
     /// Sessions.
     pub sessions: Delta,
     /// Error events.
@@ -91,9 +98,17 @@ pub async fn digest(
     let src = source(map.map(|(m, _)| m));
     let w = f.clause(14)?;
     let now = "timestamp >= now() - INTERVAL '7 days'";
-    let sql = format!(
+    // Users are people (#950, D-150): the board's rule, in a query of
+    // their own (a `persons` lookup cannot sit in a CASE).
+    let ident = identified(any_person(q, project).await?);
+    let users_sql = format!(
         "SELECT count(DISTINCT CASE WHEN {now} THEN distinct_id END) AS u1, \
-                count(DISTINCT CASE WHEN NOT ({now}) THEN distinct_id END) AS u0, \
+                count(DISTINCT CASE WHEN NOT ({now}) THEN distinct_id END) AS u0 \
+         FROM {src} WHERE {w} AND {ident}"
+    );
+    let sql = format!(
+        "SELECT count(DISTINCT CASE WHEN {now} AND {NOT_SERVER} THEN distinct_id END) AS v1, \
+                count(DISTINCT CASE WHEN NOT ({now}) AND {NOT_SERVER} THEN distinct_id END) AS v0, \
                 count(DISTINCT CASE WHEN {now} THEN session_id END) AS s1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN session_id END) AS s0, \
                 sum(CASE WHEN {now} THEN {ERROR_COUNT} ELSE 0 END) AS e1, \
@@ -122,12 +137,18 @@ pub async fn digest(
              FROM {src} WHERE {w} AND event IN ({list}) GROUP BY event"
         ))
     };
-    let totals = q.sql(project, &sql).await?;
+    let (totals, users) = futures::try_join!(q.sql(project, &sql), q.sql(project, &users_sql))?;
     let mut d = Digest::default();
-    if let Some(r) = totals.rows.first() {
+    if let Some(r) = users.rows.first() {
         d.users = Delta {
             now: int(r, "u1"),
             before: int(r, "u0"),
+        };
+    }
+    if let Some(r) = totals.rows.first() {
+        d.visitors = Delta {
+            now: int(r, "v1"),
+            before: int(r, "v0"),
         };
         d.sessions = Delta {
             now: int(r, "s1"),
@@ -180,6 +201,11 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         "- **Active users:** {} {}\n",
         d.users.now,
         trend(&d.users)
+    ));
+    s.push_str(&format!(
+        "- **All visitors:** {} {}\n",
+        d.visitors.now,
+        trend(&d.visitors)
     ));
     s.push_str(&format!(
         "- **Sessions:** {} {}\n",

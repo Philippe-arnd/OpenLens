@@ -52,6 +52,7 @@ mod team;
 mod time_zone;
 mod token_owners;
 mod totp;
+mod users;
 mod voice;
 mod welcome_account;
 

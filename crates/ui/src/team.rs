@@ -368,6 +368,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                 } }
                 section.kpis aria-label="Key numbers" {
                     (digest_tile("Active users", &d.users, true))
+                    (digest_tile("All visitors", &d.visitors, true))
                     (digest_tile("Sessions", &d.sessions, true))
                     (digest_tile("Errors", &d.errors, false))
                 }
