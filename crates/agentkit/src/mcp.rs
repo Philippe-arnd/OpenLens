@@ -305,7 +305,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "sql",
                 effect: Effect::ReadOnly,
-                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date. Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period.",
+                description: "Read-only SQL (DataFusion) on table `events`: uuid, event, distinct_id, session_id, timestamp, url, path, feature, role, account, plan, environment, release, properties (JSON text), date, and on page views (NULL on other events) country, device, browser, os, lang, screen_width, channel. Read another property with json_get_str(properties, '$key'). Prune with `date >= 'YYYY-MM-DD'`. Returns at most `limit` rows (default 200, max 1000) and 50 KB; a cut result says `truncated: true` with `shown` and `total`: add LIMIT or narrow the period.",
                 input_schema: json!({"type":"object","properties":with(json!({"query":{"description":"One read-only SQL statement on the table `events`","type":"string"},"limit":{"description":"Rows returned at most (default 200)","type":"integer","minimum":1,"maximum":SQL_MAX_ROWS}})),"required":["query"]}),
             },
             ToolSpec {

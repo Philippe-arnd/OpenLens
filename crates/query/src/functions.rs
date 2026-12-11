@@ -58,7 +58,8 @@ pub(crate) fn register(ctx: &SessionContext) {
     }
 }
 
-fn udf(name: &str, arity: usize, f: TextFn) -> ScalarUDF {
+/// `name(arg1, …)` over `arity` text arguments, as a DataFusion function.
+pub(crate) fn udf(name: &str, arity: usize, f: TextFn) -> ScalarUDF {
     create_udf(
         name,
         vec![DataType::Utf8; arity],

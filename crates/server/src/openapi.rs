@@ -643,6 +643,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/pages",
+        "read",
+        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, users, median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/pages/map",
+        "read",
+        "One page's click map (`path`, required) over the last 30 days: cells of 1/50 of the viewport width by 20 page pixels as `[column, row, clicks, rage]`, busiest first (`cells` 1 to 3000, default 3000), the clicks with a position and their median viewport width, clicks per viewport class, and the 20 most clicked elements (label, feature, clicks, rage). `viewport` keeps one class.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/audience",
         "read",
         "Devices, browsers, countries and languages.",
