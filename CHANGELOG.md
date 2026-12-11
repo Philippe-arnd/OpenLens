@@ -41,6 +41,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **The portfolio no longer reads ~0 right after a deploy** (#953, D-149): its reach, value, quality and speed now cover the last 7 days (rolling, like the digest), not the board's *since the latest release* window, and the page and the `portfolio` tool say so. With fewer than 5 sessions in those 7 days, value and quality show a dash with *not enough data* (null with `not_enough_data` in the API and MCP) instead of 0.
 - On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
 
 ### Security
