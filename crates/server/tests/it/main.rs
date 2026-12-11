@@ -28,6 +28,7 @@ mod board_jobs;
 mod check_ins;
 mod environments;
 mod features;
+mod frictions;
 mod goto;
 mod hooks;
 mod ingest;

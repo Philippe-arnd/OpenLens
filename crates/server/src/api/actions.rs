@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use openlens_engine::commands::{
-    Caller, Command, Error, alerts, explore, goals, pages, replays, tickets,
+    Caller, Command, Error, alerts, explore, frictions, goals, pages, replays, tickets,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -52,6 +52,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/projects/{project}/replays/{session}/digest",
             get(session_digest),
         )
+        .route("/api/projects/{project}/frictions", get(frictions_list))
 }
 
 /// The bearer check, then the project.
@@ -608,6 +609,51 @@ async fn session_digest(
         to,
     };
     answer(replays::Digest::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct FrictionsQuery {
+    /// The window in days (a string: a query takes no numbers).
+    days: Option<String>,
+    feature: Option<String>,
+    path: Option<String>,
+    release: Option<String>,
+    segment: Option<String>,
+}
+
+/// `GET /api/projects/{id}/frictions[?days=][&feature=][&path=][&release=][&segment=errors]`:
+/// `frictions.list` (#961).
+async fn frictions_list(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<FrictionsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let days = match q.days.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        None => None,
+        Some(d) => match d.parse::<i64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "days must be a whole number",
+                );
+            }
+        },
+    };
+    let input = frictions::ListInput {
+        project: p.id,
+        days,
+        feature: q.feature,
+        path: q.path,
+        release: q.release,
+        segment: q.segment,
+    };
+    answer(frictions::List::run(&state, &Caller::default(), input).await)
 }
 
 #[cfg(test)]

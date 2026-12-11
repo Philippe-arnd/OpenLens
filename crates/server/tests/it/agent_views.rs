@@ -7,7 +7,7 @@ use openlens_engine::{Filters, Window};
 use super::*;
 
 /// What `tool` answers over `POST /mcp` with `args`, as JSON.
-async fn over_mcp(
+pub(super) async fn over_mcp(
     h: &Harness,
     token: &str,
     tool: &str,
