@@ -371,5 +371,8 @@ mod tests {
         assert!(!regressed(&staged));
         let old = verdict_of(&list, "v1", "production").unwrap();
         assert!(regressed(&old));
+        // A low-confidence regression (#952, D-151) is a lead, not a
+        // failed deploy.
+        assert!(!regressed(&serde_json::json!("regressed_low_confidence")));
     }
 }

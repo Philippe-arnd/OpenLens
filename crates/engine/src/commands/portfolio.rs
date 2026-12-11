@@ -78,8 +78,10 @@ impl Outcomes {
 pub struct ReleaseLine {
     /// Release name; none when there is no release with traffic lately.
     pub release: Option<String>,
-    /// `healthy`, `regressed`, `inconclusive`, `measuring` (no verdict
-    /// yet), `none` (no release) or `not judged` (it could not be judged).
+    /// `healthy`, `regressed`, `inconclusive`, `regressed_low_confidence`,
+    /// `no_regression_seen_low_confidence` (too few sessions to test,
+    /// #952), `measuring` (no verdict yet), `none` (no release) or `not
+    /// judged` (it could not be judged).
     pub verdict: String,
     /// The first reason, when there is one.
     pub reason: Option<String>,

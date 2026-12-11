@@ -100,6 +100,13 @@ fn release(pid: &str, env: &str, l: &LatestRelease) -> Cell {
                         .map_or(first, |p| format!("Nothing got worse than {p}")),
                 ),
                 Some(Verdict::Inconclusive) => ("muted", "Inconclusive", first),
+                // Too few sessions to test (#952, D-151).
+                Some(Verdict::RegressedLowConfidence) => {
+                    ("warn", "Regressed (low confidence)", first)
+                }
+                Some(Verdict::NoRegressionSeenLowConfidence) => {
+                    ("muted", "No regression seen (low confidence)", first)
+                }
                 None => ("muted", "Measuring", first),
             };
             (tone, format!("Release {}", r.release), word, detail)

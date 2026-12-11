@@ -151,3 +151,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | accepted |
 | [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | accepted |
+| [D-151](D-151.md) | 2026-12-11 | Small releases get a low-confidence verdict, not their own thresholds | accepted |

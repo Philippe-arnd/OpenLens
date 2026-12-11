@@ -77,7 +77,7 @@ pub fn release_lines(
     rows.into_iter()
         .take(5)
         .map(|(_, x)| {
-            let v = x.verdict.map_or("waiting", |v| v.label());
+            let v = x.verdict.map_or("waiting", |v| v.shown());
             let line = match x.reasons.first() {
                 Some(why) => format!("{v}: {why}"),
                 None => v.to_owned(),

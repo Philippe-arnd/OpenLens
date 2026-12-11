@@ -30,6 +30,7 @@ fn verdict_look(verdict: &str) -> (&'static str, Option<&'static str>) {
     match verdict {
         "healthy" => ("tag tone-good", Some("task")),
         "regressed" => ("tag tone-bad", Some("down")),
+        "regressed_low_confidence" => ("tag tone-warn", Some("down")),
         _ => ("tag", None),
     }
 }
@@ -41,7 +42,7 @@ fn release(pid: &str, r: Option<&ReleaseLine>) -> Markup {
     let (class, glyph) = verdict_look(&r.verdict);
     html! {
         @if let Some(name) = &r.release { a href={ "/p/" (pid) "/releases" } { code { (name) } } " " }
-        span class=(class) { @if let Some(g) = glyph { (icon(g)) } (r.verdict) }
+        span class=(class) { @if let Some(g) = glyph { (icon(g)) } (r.verdict.replace('_', " ")) }
         @if let Some(why) = &r.reason { br; span.muted.small { (why) } }
     }
 }
