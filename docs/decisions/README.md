@@ -153,3 +153,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-152](D-152.md) | 2026-12-11 | The `events` table names the page views' audience as columns, and SQL gets `json_get_str` | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | accepted |
+| [D-151](D-151.md) | 2026-12-11 | Small releases get a low-confidence verdict, not their own thresholds | accepted |

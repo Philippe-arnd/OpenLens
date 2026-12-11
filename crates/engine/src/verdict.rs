@@ -1,7 +1,10 @@
 //! The verdict of a release (#522, part 5 of #237, D-067): once a release
 //! has enough traffic, or is a day old, it is judged **healthy**,
 //! **regressed** or **inconclusive** against the release before it in the
-//! same environment.
+//! same environment. Below the traffic the tests need, it is judged with
+//! **low confidence** on what a handful of sessions can show (#952,
+//! D-151): new error groups, a Web Vital rating that drops and fewer
+//! sessions with a completed task ([`low_confidence`]).
 //!
 //! [`compare`] is the one release-versus-release comparison: the Releases
 //! page, `releases.list`, `releases.report`, the digest and the board's
@@ -45,6 +48,10 @@ use crate::insights::MIN_GROUP;
 use crate::stats::{self, ALPHA, MIN_SESSIONS};
 use crate::vitals;
 
+mod low_confidence;
+pub use low_confidence::low_confidence;
+use low_confidence::{few, low_reasons};
+
 /// Hours after which a release is judged whatever its traffic.
 pub const DUE_HOURS: i64 = 24;
 /// Users a release needs (with [`MIN_SESSIONS`] sessions) to be judged
@@ -58,6 +65,9 @@ pub const MIN_MOVE: f64 = 0.05;
 pub const MIN_FEATURE_DROP: f64 = 0.10;
 /// The vitals judged.
 pub const VITALS: [&str; 3] = ["LCP", "INP", "CLS"];
+/// Measurements per side a low-confidence verdict needs to compare a Web
+/// Vital or the share of sessions with a completed task (#952, D-151).
+pub const LOW_CONFIDENCE_MIN: i64 = 3;
 
 /// What a release is judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -70,6 +80,13 @@ pub enum Verdict {
     Regressed,
     /// Too little traffic, or no earlier release to compare with.
     Inconclusive,
+    /// Too little traffic for the tests, but a new error group, a Web
+    /// Vital rating that dropped or fewer sessions with a completed task
+    /// than on the release before (#952, D-151).
+    RegressedLowConfidence,
+    /// Too little traffic for the tests, and none of the low-confidence
+    /// signs (#952, D-151): not a claim that it is healthy.
+    NoRegressionSeenLowConfidence,
 }
 
 impl Verdict {
@@ -80,6 +97,18 @@ impl Verdict {
             Self::Healthy => "healthy",
             Self::Regressed => "regressed",
             Self::Inconclusive => "inconclusive",
+            Self::RegressedLowConfidence => "regressed_low_confidence",
+            Self::NoRegressionSeenLowConfidence => "no_regression_seen_low_confidence",
+        }
+    }
+
+    /// In plain words, for a page.
+    #[must_use]
+    pub fn shown(self) -> &'static str {
+        match self {
+            Self::RegressedLowConfidence => "regressed (low confidence)",
+            Self::NoRegressionSeenLowConfidence => "no regression seen (low confidence)",
+            v => v.label(),
         }
     }
 }
@@ -666,7 +695,16 @@ fn decide(
     checks: &[Check],
 ) -> (Option<Verdict>, Vec<String>) {
     let sampled = c.sessions >= MIN_SESSIONS && c.users >= MIN_USERS;
+    // Too few for the tests (#952, D-151): what a handful of sessions can
+    // show against the release before.
+    let low = previous
+        .filter(|p| !sampled || !p.enough())
+        .map(|p| low_confidence(c, p))
+        .unwrap_or_default();
     if !sampled && age_hours < DUE_HOURS {
+        if !low.is_empty() {
+            return (Some(Verdict::RegressedLowConfidence), low_reasons(c, low));
+        }
         return (
             None,
             vec![format!(
@@ -690,6 +728,22 @@ fn decide(
             vec!["No earlier release in this environment to compare with.".into()],
         );
     };
+    if (!sampled || !p.enough()) && c.sessions > 0 {
+        if !low.is_empty() {
+            return (Some(Verdict::RegressedLowConfidence), low_reasons(c, low));
+        }
+        return (
+            Some(Verdict::NoRegressionSeenLowConfidence),
+            vec![
+                format!(
+                    "No new error, no Web Vital rated worse and no fewer completed tasks than {}, \
+                     on too few sessions to be sure.",
+                    p.release
+                ),
+                few(c, p),
+            ],
+        );
+    }
     if !sampled || !p.enough() {
         return (
             Some(Verdict::Inconclusive),
@@ -874,11 +928,11 @@ mod tests {
     }
 
     #[test]
-    fn too_few_users_after_a_day_is_inconclusive_and_before_a_day_waits() {
+    fn too_few_users_after_a_day_is_low_confidence_and_before_a_day_waits() {
         let prev = side("v1", 150, 500, 10);
         let few = side("v2", 3, 6, 0);
         let r = compare("production", &few, Some(&prev), 30, &[]);
-        assert_eq!(r.verdict, Some(Verdict::Inconclusive));
+        assert_eq!(r.verdict, Some(Verdict::NoRegressionSeenLowConfidence));
         let r = compare("production", &few, Some(&prev), 2, &[]);
         assert_eq!(r.verdict, None, "not due yet");
         // No earlier release: nothing to compare with.

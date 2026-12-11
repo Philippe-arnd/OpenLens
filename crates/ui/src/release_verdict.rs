@@ -107,8 +107,8 @@ pub(crate) fn latest(pid: &str, l: &LatestVerdict, tz: &str) -> Markup {
             h2 id="ver-h" { "Verdict of " code { (l.release) } }
             p.muted.small {
                 @match (l.verdict, previous) {
-                    (Some(v), Some(p)) => { (v.label()) ", compared with " code { (p) } " in " (l.environment) }
-                    (Some(v), None) => { (v.label()) " in " (l.environment) }
+                    (Some(v), Some(p)) => { (v.shown()) ", compared with " code { (p) } " in " (l.environment) }
+                    (Some(v), None) => { (v.shown()) " in " (l.environment) }
                     (None, _) => { "Still measured in " (l.environment) }
                 }
             }

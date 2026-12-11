@@ -52,9 +52,10 @@ fn verdict_tag(v: Verdict) -> Markup {
     let (class, glyph) = match v {
         Verdict::Healthy => ("tag tone-good", Some("task")),
         Verdict::Regressed => ("tag tone-bad", Some("down")),
-        Verdict::Inconclusive => ("tag", None),
+        Verdict::Inconclusive | Verdict::NoRegressionSeenLowConfidence => ("tag", None),
+        Verdict::RegressedLowConfidence => ("tag tone-warn", Some("down")),
     };
-    html! { span class=(class) { @if let Some(g) = glyph { (icon(g)) } (v.label()) } }
+    html! { span class=(class) { @if let Some(g) = glyph { (icon(g)) } (v.shown()) } }
 }
 
 fn deploy_label(s: Status) -> &'static str {
@@ -232,7 +233,9 @@ pub fn releases(
                         strong { "Failed" } " and " strong { "deploying" } ": a deploy the hook reported, with no traffic. "
                         "Time in staging runs from the build's first event in staging to its first in production. " }
                     p.muted.small { strong { "Verdict" } ": once a release has 30 sessions and 8 users, or is a day old, it is compared with the release before it in the environment (errors, new error groups, bounce, tasks, Web Vitals, features with a success event, guardrails, the 5xx share and p95 of each server route with enough requests on both, and process restarts per day, where a sharp rise is a crash loop; memory and event-loop delay are shown, not judged): "
-                        strong { "healthy" } " when nothing got worse, " strong { "regressed" } " when something did, " strong { "inconclusive" } " with too little traffic or nothing to compare with. Production is judged unless one environment is picked. Users are compared with the release before it in the same environment." }
+                        strong { "healthy" } " when nothing got worse, " strong { "regressed" } " when something did, " strong { "inconclusive" } " with nothing to compare with. Below 30 sessions and 8 users, a release is judged with "
+                        strong { "low confidence" } ": " strong { "regressed (low confidence)" } " when it has a new error group, a Web Vital rated worse or fewer sessions with a completed task than the release before (on at least 3 sessions or samples each), else "
+                        strong { "no regression seen (low confidence)" } " once it is a day old. Production is judged unless one environment is picked. Users are compared with the release before it in the same environment." }
                 }
             }
             @if let Some(d) = delivery {

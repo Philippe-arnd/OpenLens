@@ -116,11 +116,14 @@ pub struct Judged {
 }
 
 impl Judged {
-    /// The final verdict of a report; `None` while it is not judged or
-    /// inconclusive.
+    /// The final verdict of a report; `None` while it is not judged,
+    /// inconclusive or of low confidence (#952, D-151: nothing is written
+    /// to GitHub on a handful of sessions).
     #[must_use]
     pub fn of(r: &Report) -> Option<Self> {
-        let verdict = r.verdict.filter(|v| *v != Verdict::Inconclusive)?;
+        let verdict = r
+            .verdict
+            .filter(|v| matches!(v, Verdict::Healthy | Verdict::Regressed))?;
         let metric = r
             .checks
             .iter()
