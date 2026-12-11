@@ -162,18 +162,20 @@ pub(crate) const FINGERPRINT: &str = "concat( \
 /// `base` defines `g` with the columns `fp`, `session_id`, `uid`,
 /// `timestamp`, `trace` and `srv`. Rows `fp`, `sid`, `uid`, `seen` and
 /// `intr` (1 when every request linking them was interrupted by the
-/// visitor, #971), the latest 1000 pairs at most.
+/// visitor, #971), the latest 1000 pairs at most. Both branches of `l`
+/// keep `intr` nullable, with the `coalesce` applied after the union:
+/// DataFusion rejects a union whose branches differ in nullability.
 pub(crate) fn linked_sql(base: &str, src: &str, w: &str) -> String {
     format!(
         "{base}, s AS (SELECT fp, session_id, uid, timestamp, trace FROM g WHERE srv = 1), \
          b AS (SELECT session_id, nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, {TRACE_ID} AS trace, \
-               {INTERRUPTED} AS intr \
+               request_interrupted AS intr \
                FROM {src} WHERE {w} AND event = '$request_failed' AND session_id IS NOT NULL), \
-         l AS (SELECT fp, session_id, uid, timestamp, false AS intr FROM s WHERE session_id IS NOT NULL \
+         l AS (SELECT fp, session_id, uid, timestamp, CAST(NULL AS BOOLEAN) AS intr FROM s WHERE session_id IS NOT NULL \
                UNION ALL SELECT s.fp, b.session_id, b.uid, b.timestamp, b.intr FROM s JOIN b ON s.trace = b.trace \
                WHERE s.session_id IS NULL AND b.trace IS NOT NULL) \
          SELECT fp, session_id AS sid, max(uid) AS uid, CAST(max(timestamp) AS VARCHAR) AS seen, \
-         min(CASE WHEN intr THEN 1 ELSE 0 END) AS intr \
+         min(CASE WHEN coalesce(intr, false) THEN 1 ELSE 0 END) AS intr \
          FROM l WHERE session_id <> '' GROUP BY fp, session_id ORDER BY seen DESC LIMIT 1000"
     )
 }
