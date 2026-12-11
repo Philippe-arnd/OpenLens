@@ -198,7 +198,8 @@ fn facts(src: &str, w7: &str) -> String {
     format!(
         "SELECT vital_name AS name, vital_value AS v, path, vital_device AS device, \
                 vital_el AS el, vital_kind AS kind, vital_res AS res{parts} \
-         FROM {src} WHERE {w7} AND event = '$vital'"
+         FROM {src} WHERE {w7} AND event = '$vital' AND {}",
+        crate::vitals::waited()
     )
 }
 

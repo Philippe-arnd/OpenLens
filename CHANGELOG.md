@@ -41,6 +41,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **A tab opened in the background no longer makes pages look slow** (#956): the browser SDK sends no FCP or LCP for a page hidden before its first paint, and counts a prerendered page from its activation. For SDKs already deployed, every Web Vitals p75 (board, `vitals`, the *Pages feel slow* card and alert, release verdict, goals) leaves out FCP and LCP samples painted more than a minute late (an LCP render delay, or an FCP, over 60 s).
 - On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
 
 ### Security

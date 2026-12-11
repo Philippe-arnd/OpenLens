@@ -9,6 +9,11 @@
  * (pointer, keyboard) and the parts `$input_delay`, `$processing`,
  * `$presentation`; CLS `$el`, the element that moved most in the worst
  * burst. Selectors carry no text (see attribution.ts).
+ *
+ * FCP and LCP are a visitor waiting only while the page is shown: a paint
+ * after the first time the page was hidden (a tab opened in the
+ * background) is not reported, and a prerendered page counts from its
+ * activation (#956; Page Visibility and Prerendering specs).
  */
 import { deviceClass, hidden, inpParts, lcpParts, resourcePath, selector } from "./attribution";
 
@@ -44,8 +49,9 @@ type Ev = PerformanceEntry & { interactionId?: number; target?: Node | null; pro
 
 const el = (n: Node | null | undefined) => selector(n instanceof Element ? n : null);
 
-/** LCP's facts: what the element is, its resource and the four parts. */
-function lcpFacts(e: Lcp, lcp: number, ttfb: number): Facts {
+/** LCP's facts: what the element is, its resource and the four parts.
+ * `since` turns a page time into time since activation. */
+function lcpFacts(e: Lcp, lcp: number, ttfb: number, since: (t: number) => number): Facts {
   const f: Facts = {};
   const s = el(e.element);
   if (s) f.$el = s;
@@ -58,7 +64,7 @@ function lcpFacts(e: Lcp, lcp: number, ttfb: number): Facts {
     res = (performance.getEntriesByName(e.url, "resource") as PerformanceResourceTiming[])[0];
   }
   // A cross-origin resource without Timing-Allow-Origin has no requestStart.
-  const p = lcpParts(lcp, ttfb, res && (res.requestStart || res.startTime), res?.responseEnd);
+  const p = lcpParts(lcp, ttfb, res && since(res.requestStart || res.startTime), res && since(res.responseEnd));
   ["$ttfb", "$load_delay", "$load_time", "$render_delay"].forEach((k, i) => (f[k] = p[i]!));
   return f;
 }
@@ -68,18 +74,34 @@ export function trackVitals(report: Report): void {
   const values: Record<string, number> = {};
   const facts: Record<string, Facts> = {};
 
-  const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-  const ttfb = nav && nav.responseStart > 0 ? nav.responseStart : 0;
+  // When the page was first hidden: at once if it loaded in a background
+  // tab (a prerendered page is hidden until shown, which is not that).
+  const doc = document as Document & { prerendering?: boolean };
+  let hiddenAt = doc.visibilityState === "hidden" && !doc.prerendering ? 0 : Infinity;
+  addEventListener(
+    "visibilitychange",
+    (e) => {
+      if (doc.visibilityState === "hidden") hiddenAt = Math.min(hiddenAt, e.timeStamp);
+    },
+    true,
+  );
+  const shown = (e: PerformanceEntry) => e.startTime < hiddenAt;
+
+  const nav = performance.getEntriesByType("navigation")[0] as (PerformanceNavigationTiming & { activationStart?: number }) | undefined;
+  const act = nav?.activationStart || 0;
+  const since = (t: number) => Math.max(t - act, 0);
+  const ttfb = nav && nav.responseStart > 0 ? since(nav.responseStart) : 0;
   if (ttfb) values.TTFB = ttfb;
 
   observe("paint", (es) => {
-    for (const e of es) if (e.name === "first-contentful-paint") values.FCP = e.startTime;
+    for (const e of es) if (e.name === "first-contentful-paint" && shown(e)) values.FCP = since(e.startTime);
   });
   observe("largest-contentful-paint", (es) => {
-    const last = es[es.length - 1] as Lcp | undefined;
+    const last = es.filter(shown).pop() as Lcp | undefined;
     if (!last) return;
-    values.LCP = last.startTime;
-    facts.LCP = lcpFacts(last, last.startTime, ttfb);
+    const lcp = since(last.startTime);
+    values.LCP = lcp;
+    facts.LCP = lcpFacts(last, lcp, ttfb, since);
   });
 
   // CLS: largest session window (gap < 1 s, window < 5 s), ignoring shifts
