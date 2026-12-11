@@ -38,6 +38,7 @@ pub mod in_flight;
 pub mod instance_status_page;
 pub mod jobs;
 pub mod maintenance;
+pub mod pages;
 pub mod portfolio;
 pub mod release_notes;
 pub mod releases;
@@ -240,6 +241,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<views::MapRelations>(),
     spec::<views::Insights>(),
     spec::<views::KpiReport>(),
+    // Pages and their heatmap (#961).
+    spec::<pages::List>(),
+    spec::<pages::GetClickMap>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

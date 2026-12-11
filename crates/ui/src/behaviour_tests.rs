@@ -57,6 +57,7 @@ fn page(path: &str, views: i64, hotspots: Vec<Hotspot>) -> PageStats {
 fn hot(label: &str, clicks: i64, rage: i64) -> Hotspot {
     Hotspot {
         label: label.into(),
+        feature: None,
         clicks,
         rage,
     }

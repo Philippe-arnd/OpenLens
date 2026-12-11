@@ -244,6 +244,14 @@ pub fn sql(
         ("flags", "JSON text"),
         ("properties", "JSON text"),
         ("date", "partition YYYY-MM-DD"),
+        // Page views' audience facts (#951, D-152), NULL on other events.
+        ("country", "text, page views"),
+        ("device", "text, page views"),
+        ("browser", "text, page views"),
+        ("os", "text, page views"),
+        ("lang", "text, page views"),
+        ("screen_width", "integer, page views"),
+        ("channel", "text, page views"),
     ];
     layout(
         "SQL",
@@ -258,6 +266,7 @@ pub fn sql(
                     summary { (icon("layers")) " events" }
                     ul.plain-list.small { @for (c, t) in cols { li { code { (c) } " " span.muted { (t) } } } }
                     p.muted.small { "Filter on " code { "date" } " first: it skips whole days of files." }
+                    p.muted.small { "Another property: " code { "json_get_str(properties, '$utm_medium')" } "." }
                 }
                 div {
                     form.sqlbox method="post" action={ "/p/" (p.id) "/sql" } {

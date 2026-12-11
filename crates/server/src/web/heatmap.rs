@@ -11,18 +11,40 @@ pub(super) struct HeatmapQuery {
     mode: Option<String>,
 }
 
+/// The click map of `path` through `pages.click_map` (#961): the UI and
+/// the MCP `pages` tool share one path.
 pub(super) async fn click_map_for(
     state: &AppState,
     p: &openlens_meta::Project,
     path: &str,
-) -> Result<(openlens_engine::ClickMap, String), openlens_engine::EngineError> {
-    let map = crate::load_map(state, &p.id).await;
-    let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-    let f = openlens_engine::Filters::default();
-    Ok((
-        openlens_engine::click_map(&state.query, &p.id, &src, &f, path).await?,
-        src,
-    ))
+    filters: openlens_engine::Filters,
+) -> Result<openlens_engine::commands::pages::PageMap, openlens_engine::commands::Error> {
+    use openlens_engine::commands::{Caller, Command, pages};
+    let input = pages::ClickMapInput {
+        project: p.id.clone(),
+        path: path.to_owned(),
+        filters,
+        viewport: None,
+        cells: None,
+    };
+    pages::GetClickMap::run(state, &Caller::default(), input).await
+}
+
+/// The most viewed pages through `pages.list` (#961), every device.
+pub(super) async fn pages_for(
+    state: &AppState,
+    p: &openlens_meta::Project,
+    filters: openlens_engine::Filters,
+) -> Result<Vec<openlens_engine::PageStats>, openlens_engine::commands::Error> {
+    use openlens_engine::commands::{Caller, Command, pages};
+    let input = pages::ListInput {
+        project: p.id.clone(),
+        filters,
+        viewport: None,
+    };
+    Ok(pages::List::run(state, &Caller::default(), input)
+        .await?
+        .pages)
 }
 
 pub(super) async fn heatmap_page(
@@ -47,11 +69,7 @@ pub(super) async fn heatmap_page(
     let (path, first_pages) = match q.path.filter(|s| !s.is_empty()) {
         Some(path) => (path, None),
         None => {
-            let map = crate::load_map(&state, &p.id).await;
-            let src = openlens_engine::source(map.as_ref().map(|(m, _)| m));
-            let pages = openlens_engine::pages(&state.query, &p.id, &src, &f)
-                .await
-                .unwrap_or_default();
+            let pages = pages_for(&state, &p, f.clone()).await.unwrap_or_default();
             let top = pages.first().map(|pg| pg.path.clone()).unwrap_or_default();
             (top, Some(pages))
         }
@@ -78,8 +96,8 @@ pub(super) async fn heatmap_page(
             openlens_ui::heatmap(&info, &none, None, &view),
         );
     }
-    let (map, src) = match click_map_for(&state, &p, &path).await {
-        Ok(m) => m,
+    let map = match click_map_for(&state, &p, &path, openlens_engine::Filters::default()).await {
+        Ok(m) => m.map,
         Err(e) => {
             return html(
                 StatusCode::BAD_REQUEST,
@@ -90,12 +108,14 @@ pub(super) async fn heatmap_page(
     // A recorded visit of this page, to draw the heatmap over the real page,
     // and the most viewed pages: the picker, and this page's labels and
     // scroll depth (#548). Without them the map still shows.
+    let loaded = crate::load_map(&state, &p.id).await;
+    let src = openlens_engine::source(loaded.as_ref().map(|(m, _)| m));
     let (sessions, pages) = tokio::join!(
         openlens_engine::sessions_on_path(&state.query, &p.id, &src, &f, &path),
         async {
             match first_pages {
                 Some(pages) => Ok(pages),
-                None => openlens_engine::pages(&state.query, &p.id, &src, &f).await,
+                None => pages_for(&state, &p, f.clone()).await,
             }
         }
     );
@@ -143,13 +163,13 @@ pub(super) async fn heatmap_json(
     let Some(path) = q.path else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    match click_map_for(&state, &p, &path).await {
-        Ok((m, _)) => (
+    match click_map_for(&state, &p, &path, openlens_engine::Filters::default()).await {
+        Ok(m) => (
             [(header::CACHE_CONTROL, "no-store")],
             axum::Json(serde_json::json!({
-                "columns": openlens_engine::MAP_COLUMNS,
-                "row": openlens_engine::MAP_ROW,
-                "map": m,
+                "columns": m.columns,
+                "row": m.row,
+                "map": m.map,
             })),
         )
             .into_response(),
