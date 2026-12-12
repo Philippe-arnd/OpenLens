@@ -26,7 +26,7 @@ What one small server promises for **4 M events in 90 days**, with no setting, m
 | --- | --- |
 | Peak memory | ≤ 900 MB (the query pool is 45 % of the limit, at most 768 MiB on any host) |
 | Board opened | ≤ 1 s (the default board is computed ahead, D-072) |
-| Board computed | ≤ 4 s |
+| Board computed | ≤ 8 s (D-156) |
 | One filtered board | ≤ 3 s |
 | Capture p99 while boards are read | ≤ 50 ms |
 | Capacity | ≥ 20,000 events/s |

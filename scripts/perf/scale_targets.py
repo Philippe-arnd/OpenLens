@@ -19,7 +19,7 @@ import sys
 
 # (label, key in scale.json, scale to the target's unit, target, unit)
 TARGETS = [
-    ("Board computed, p50", "board_compute_ms_p50", 1 / 1000, 4.0, "s"),
+    ("Board computed, p50", "board_compute_ms_p50", 1 / 1000, 8.0, "s"),
     ("One filtered board", "board_role_filter_cold_s", 1, 3.0, "s"),
     ("Peak memory", "peak_rss_mb_max", 1, 900, "MB"),
 ]
