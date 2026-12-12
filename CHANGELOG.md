@@ -22,6 +22,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Changed
 
+- **The board's compute target at 4 M events is 8 s** (#748, D-156): memory is back to about 500 MB under a 1 GiB cap; the board is computed ahead and opens at once, so the nightly now warns above 8 s p50 instead of 4 s.
 - **Users are people** (#950, D-150): the weekly digest's *Active users*, the portfolio's *Reach* and the users a release verdict waits for count identified people only, as the board does (every visitor still counts in an app that never calls `identify`), and the team stays out. The digest and the portfolio show **All visitors** beside them: everyone who came, logged in or not. Link previewers that do not call themselves bots (WhatsApp, Embedly, Iframely, Skype, Google's page renderers…) are filed under the `bot` environment like crawlers, out of every number.
 - **One availability on the Uptime page** (#914, D-145): the *Last 24 hours* and *Last 7 days* tiles and the day bars now show time up over time measured, like the Availability block, instead of the share of passed checks. A window less than half measured shows "—" with *measuring, X of 24 h*; three decimals only once a window is fully measured. With job check-ins counted in availability, the time a job stays missed or failed counts as down time, in the error budget and on the public status page too.
 - **The Python and Ruby SDKs are named `openlens-obs`** (#903, D-146), like the npm packages: `pip install openlens-obs`, `gem install openlens-obs`; code still imports `openlens`. `openlens` on PyPI is an unrelated project.
@@ -49,6 +50,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **The release train publishes the Python SDK** (#903): it now starts `pypi.yml` on the new tag, as it does for npm; v0.14.0 had to be published to PyPI by hand.
 - **A tab opened in the background no longer makes pages look slow** (#956): the browser SDK sends no FCP or LCP for a page hidden before its first paint, and counts a prerendered page from its activation. For SDKs already deployed, every Web Vitals p75 (board, `vitals`, the *Pages feel slow* card and alert, release verdict, goals) leaves out FCP and LCP samples painted more than a minute late (an LCP render delay, or an FCP, over 60 s).
 - **The portfolio no longer reads ~0 right after a deploy** (#953, D-149): its reach, value, quality and speed now cover the last 7 days (rolling, like the digest), not the board's *since the latest release* window, and the page and the `portfolio` tool say so. With fewer than 5 sessions in those 7 days, value and quality show a dash with *not enough data* (null with `not_enough_data` in the API and MCP) instead of 0.
 - On a phone, event names in the Events, Live, person and Errors tables no longer break letter by letter, and page paths keep a readable width (#871).
