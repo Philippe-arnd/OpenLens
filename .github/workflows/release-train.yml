@@ -93,6 +93,7 @@ jobs:
           gh workflow run release.yml --ref "$TAG"
           gh workflow run k8s.yml --ref "$TAG"
           gh workflow run npm.yml --ref "$TAG" -f dry_run=false || true
+          gh workflow run pypi.yml --ref "$TAG" -f dry_run=false || true
           # The site and its screenshots follow `release: published`, which a
           # release made with this token does not send either. The
           # screenshots job waits for the release, attaches its images, then
