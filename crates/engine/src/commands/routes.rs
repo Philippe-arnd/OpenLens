@@ -2,8 +2,9 @@
 //! durations per route over a period, from the server SDKs' route stats,
 //! each route with its p95 over the last ten days and how it moved since
 //! the release before (#622), and its exemplars: the slowest request of
-//! the period and the first answered 5xx, with their session (#607). The
-//! rules are in [`crate::routes`].
+//! the period and the first answered 5xx, with their session (#607), and
+//! the browser's failed requests on it by whether the server ever saw
+//! them (#959, [`crate::reach`]). The rules are in [`crate::routes`].
 
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +42,11 @@ pub struct Route {
     /// How it moved from `previous_release` to `release`, when both had
     /// enough requests to judge.
     pub change: Option<Change>,
+    /// The browser's failed requests with a trace id whose path matches
+    /// this route, by whether the server saw them (#959, D-157); absent
+    /// when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_failed: Option<crate::reach::read::RouteReach>,
 }
 
 /// The routes of one environment.
@@ -119,11 +125,15 @@ impl Command for List {
         let map = map.as_ref().map(|(m, _)| m);
         let trend_days = routes::trend_days(chrono::Utc::now());
         let q = host.query();
-        let (list, trend, pair) = futures::join!(
+        let (list, trend, pair, reach) = futures::join!(
             routes::list(q, &p.id, &environment, days, map),
             routes::trend(q, &p.id, &environment, &trend_days),
             routes::latest_releases(q, &p.id, &environment, map),
+            crate::reach::read::per_route(q, &p.id, &environment, days),
         );
+        // Whether the server saw the browser's failures: unknown (absent)
+        // when it cannot be read, never the routes without their numbers.
+        let reach = reach.unwrap_or_default();
         let failed = |e: crate::EngineError| match e {
             crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
             _ => Error::Unavailable(e.to_string()),
@@ -180,6 +190,7 @@ impl Command for List {
                         .cloned()
                         .unwrap_or_else(|| vec![None; trend_days.len()]),
                     change: changes.get(&name).cloned(),
+                    browser_failed: reach.get(&name).cloned(),
                     stat,
                 }
             })
@@ -233,6 +244,7 @@ mod tests {
             p50_ms: 0.0,
             p95_ms: 0.0,
             trend_p95_ms: Vec::new(),
+            browser_failed: None,
             change: change.map(|(worse, size)| Change {
                 worse,
                 size,

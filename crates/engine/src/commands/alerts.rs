@@ -835,25 +835,49 @@ pub async fn track_dependencies_at<H: Host>(
 /// Many users hitting failing requests or errors in the last 15 minutes,
 /// against the same quarter-hour of the same weekday over four weeks.
 pub async fn failing_spike(query: &QueryEngine, project: &str) -> Option<(bool, String)> {
+    failing_spike_at(query, project, chrono::Utc::now()).await
+}
+
+/// [`failing_spike`] at `now`. Users whose failures all never reached the
+/// server (the network or the device, #959, D-157) are left out and
+/// named apart: they never raise it.
+pub async fn failing_spike_at(
+    query: &QueryEngine,
+    project: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<(bool, String)> {
     use chrono::{Datelike, Timelike};
-    let now = chrono::Utc::now();
     let since = (now - chrono::Duration::days(29)).format("%Y-%m-%d");
     let today = now.format("%Y-%m-%d");
     let (h, dow) = (now.hour(), now.weekday().num_days_from_sunday());
+    let from = now - chrono::Duration::minutes(15);
+    let at = |t: chrono::DateTime<chrono::Utc>| {
+        format!(
+            "CAST('{}' AS TIMESTAMP)",
+            t.format("%Y-%m-%dT%H:%M:%S%.6fZ")
+        )
+    };
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN timestamp >= now() - INTERVAL '15 minutes' THEN distinct_id END) AS now_users, \
+        "SELECT count(DISTINCT CASE WHEN timestamp >= {from} AND timestamp <= {to} THEN distinct_id END) AS now_users, \
          count(DISTINCT CASE WHEN date < '{today}' AND date_part('hour', timestamp) = {h} AND date_part('dow', timestamp) = {dow} \
                THEN concat(distinct_id, '|', date) END) AS base \
          FROM events WHERE date >= '{since}' AND environment = 'production' AND event IN ('$request_failed', '$error') \
          AND NOT (event = '$request_failed' AND {interrupted})",
-        interrupted = crate::errors::INTERRUPTED
+        interrupted = crate::errors::INTERRUPTED,
+        from = at(from),
+        to = at(now),
     );
     let r = query.sql(project, &sql).await.ok()?;
     let row = r.rows.first()?;
-    let now_users = row
+    let unreached = crate::reach::read::unreached_users(query, project, from, now)
+        .await
+        .unwrap_or(0);
+    let now_users = (row
         .get("now_users")
         .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+        - unreached)
+        .max(0);
     // Users per hour on that weekday, over four weeks → per quarter-hour.
     let base = row
         .get("base")
@@ -861,10 +885,17 @@ pub async fn failing_spike(query: &QueryEngine, project: &str) -> Option<(bool, 
         .unwrap_or(0) as f64
         / 16.0;
     let spike = now_users >= 5 && now_users as f64 >= 3.0 * base + 1.0;
+    let apart = if unreached > 0 {
+        format!(
+            "; {unreached} more whose requests never reached the server (network or device), not counted"
+        )
+    } else {
+        String::new()
+    };
     Some((
         spike,
         format!(
-            "{now_users} users hit failing requests or errors in 15 minutes (usually about {base:.1})"
+            "{now_users} users hit failing requests or errors in 15 minutes (usually about {base:.1}){apart}"
         ),
     ))
 }
@@ -882,7 +913,7 @@ pub async fn traffic_stopped(query: &QueryEngine, project: &str) -> Option<(bool
         "SELECT min(date) AS first, \
          count(CASE WHEN date < '{today}' AND date_part('hour', timestamp) = {h} AND date_part('dow', timestamp) = {dow} THEN 1 END) AS same, \
          CAST(max(timestamp) AS VARCHAR) AS last \
-         FROM raw_events WHERE date >= '{since}' AND environment <> 'bot' AND event NOT IN ('$request_stats', '$runtime_stats', '$client_stats')"
+         FROM raw_events WHERE date >= '{since}' AND environment <> 'bot' AND event NOT IN ('$request_stats', '$runtime_stats', '$client_stats', '$trace_filter')"
     );
     let r = query.sql(project, &sql).await.ok()?;
     let row = r.rows.first()?;

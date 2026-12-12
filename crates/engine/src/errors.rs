@@ -7,7 +7,9 @@
 //! Failed requests (`$request_failed`) are counted beside the groups
 //! ([`FailedRequests`]): those the visitor or the OS interrupted (the page
 //! was hidden during the request, or it was aborted, #958) apart, never as
-//! errors (#971).
+//! errors (#971). The others are split by whether the server ever saw
+//! them (#959, D-157, [`crate::reach`]): received, never received (the
+//! network or the device), or unknown.
 
 use serde::Serialize;
 
@@ -77,7 +79,7 @@ pub struct LinkedSession {
 
 /// The browser's failed requests of the last 30 days (#971): real
 /// failures, and those the visitor interrupted, counted apart.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct FailedRequests {
     /// Requests that failed (5xx or no response), not interrupted:
     /// occurrences, repeats included.
@@ -89,6 +91,33 @@ pub struct FailedRequests {
     pub interrupted: i64,
     /// Users whose requests were interrupted.
     pub interrupted_users: i64,
+    /// Of `failed`, whether the server saw them (#959, D-157).
+    pub reach: ReachSplit,
+    /// The latest failed requests with a trace id, newest first, at most
+    /// [`crate::reach::read::RECENT_MAX`], each with whether the server
+    /// saw it and, when an exemplar has its trace id, the server's side.
+    pub recent: Vec<crate::reach::read::Classified>,
+}
+
+/// The browser's failed requests by whether the server saw them (#959,
+/// D-157). `received + not_received + unknown = failed`.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct ReachSplit {
+    /// In a server's trace filter: received (probably: a Bloom filter has
+    /// false positives, about 0.2 % per filter).
+    pub received: i64,
+    /// In no trace filter around them: they never reached the server (the
+    /// network or the device). Never a regression or an alert.
+    pub not_received: i64,
+    /// Users with a request that never reached the server.
+    pub not_received_users: i64,
+    /// Not known: no trace id (repeats included), no filter for that
+    /// time, a saturated filter, a route the server SDK does not count, a
+    /// restart, or too recent. Never guessed.
+    pub unknown: i64,
+    /// More traced requests than [`crate::reach::read::MAX_CLASSIFIED`]:
+    /// only the latest were classified, the rest are unknown.
+    pub capped: bool,
 }
 
 /// Most browser sessions kept per server group.
@@ -314,15 +343,71 @@ pub async fn failed_requests(
          FROM (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, {INTERRUPTED} AS i, {OCCURRENCES} AS occ \
                FROM {src} WHERE {w} AND event = '$request_failed') x"
     );
-    let rows = q.sql(project, &sql).await?.rows;
-    Ok(rows
+    let (rows, traced) = futures::join!(
+        q.sql(project, &sql),
+        crate::reach::read::traced(q, project, src, &w, crate::reach::read::MAX_CLASSIFIED)
+    );
+    let rows = rows?.rows;
+    let mut out = rows
         .first()
         .map_or_else(FailedRequests::default, |r| FailedRequests {
             failed: int(r, "failed"),
             failed_users: int(r, "failed_users"),
             interrupted: int(r, "interrupted"),
             interrupted_users: int(r, "interrupted_users"),
-        }))
+            ..FailedRequests::default()
+        });
+    // Whether the server saw them (#959): a failed read of the server's
+    // side leaves them unknown, never the page without its numbers.
+    let traced = traced.unwrap_or_default();
+    let (split, recent) = reach_of(q, project, &traced, out.failed).await;
+    out.reach = split;
+    out.recent = recent;
+    Ok(out)
+}
+
+/// The reach split of `failed` requests whose traced ones are `traced`
+/// (newest first), and the latest classified; on the parameters of `q`
+/// (`$env`). Unknown when the server's side cannot be read.
+async fn reach_of(
+    q: &QueryEngine,
+    project: &str,
+    traced: &[crate::reach::read::Failed],
+    failed: i64,
+) -> (ReachSplit, Vec<crate::reach::read::Classified>) {
+    use crate::reach::{Reach, read};
+    let mut split = ReachSplit {
+        unknown: failed,
+        capped: traced.len() >= read::MAX_CLASSIFIED,
+        ..ReachSplit::default()
+    };
+    if traced.is_empty() {
+        return (split, Vec::new());
+    }
+    let asked: Vec<crate::reach::Asked<'_>> = traced.iter().map(read::Failed::asked).collect();
+    let Ok(ev) = read::evidence(q, project, "$env", &asked).await else {
+        return (split, Vec::new());
+    };
+    let verdicts = read::classify_all(traced, &ev, chrono::Utc::now());
+    let mut users = std::collections::HashSet::new();
+    for (f, (reach, _)) in traced.iter().zip(&verdicts) {
+        match reach {
+            Reach::Received => split.received += 1,
+            Reach::NotReceived => {
+                split.not_received += 1;
+                if let Some(u) = &f.uid {
+                    users.insert(u.as_str());
+                }
+            }
+            Reach::Unknown => {}
+        }
+    }
+    split.not_received_users = users.len() as i64;
+    split.unknown = (failed - split.received - split.not_received).max(0);
+    let recent = read::recent(q, project, "$env", traced, &verdicts)
+        .await
+        .unwrap_or_default();
+    (split, recent)
 }
 
 /// Mark the linked sessions that have a recording (#624): a file check

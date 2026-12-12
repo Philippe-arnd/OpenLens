@@ -513,7 +513,7 @@ pub fn errors(
                 .render())
             }
             @if let Some(r) = backend.failed.filter(|r| origin != Origin::Server && r.failed + r.interrupted > 0) {
-                (failed_requests(r))
+                (failed_requests(r, &f.tz))
             }
             @if let Some(r) = backend.routes.filter(|r| !r.routes.is_empty()) {
                 (server_routes(p.id, r))
@@ -527,7 +527,9 @@ pub fn errors(
 
 /// The browser's failed requests on the Errors page (#971): the real
 /// failures, and apart those the visitor interrupted, which are not errors.
-fn failed_requests(r: &openlens_engine::FailedRequests) -> Markup {
+/// The real ones split by whether the server saw them (#959), with the
+/// latest traced ones.
+fn failed_requests(r: &openlens_engine::FailedRequests, tz: &str) -> Markup {
     html! {
         section.card { p {
             (icon("globe")) " Browser: " strong { (compact(r.failed)) }
@@ -540,7 +542,66 @@ fn failed_requests(r: &openlens_engine::FailedRequests) -> Markup {
                     "): the page was hidden or the request aborted. Not counted as errors."
                 }
             }
+        }
+        @if !r.recent.is_empty() {
+            (reach_split(&r.reach, &r.recent, tz))
         } }
+    }
+}
+
+/// Whether the server saw the browser's failed requests (#959, D-157):
+/// never received (the network or the device), received, unknown; then
+/// the latest traced ones with the server's side when it kept one.
+fn reach_split(
+    s: &openlens_engine::ReachSplit,
+    recent: &[openlens_engine::reach::read::Classified],
+    tz: &str,
+) -> Markup {
+    use openlens_engine::reach::{Reach, Why};
+    let why = |w: Option<Why>| match w {
+        Some(Why::NoTrace) => "unknown: no trace id",
+        Some(Why::NotARoute) => "unknown: not a route the server SDK counts",
+        Some(Why::NoFilter) => "unknown: no server filter for that time",
+        Some(Why::Saturated) => "unknown: the server's filter was full",
+        Some(Why::Restart) => "unknown: a server process restarted then",
+        Some(Why::TooRecent) => "unknown: too recent, check again in a few minutes",
+        None => "unknown",
+    };
+    html! {
+        p {
+            "Did the server see them? "
+            strong { (compact(s.not_received)) } " never reached it ("
+            (compact(s.not_received_users)) (if s.not_received_users == 1 { " user" } else { " users" })
+            "): the network or the device, not the app. "
+            strong { (compact(s.received)) } " reached it (probably). "
+            span.muted { (compact(s.unknown)) " unknown." }
+            @if s.capped { " " span.muted { "Only the latest traced requests were checked." } }
+        }
+        table.small {
+            thead { tr { th { "When" } th { "Request" } th { "Browser got" } th { "Server" } } }
+            tbody {
+                @for c in recent {
+                    tr {
+                        td.when.muted { (local_time(&c.time, tz, true)) }
+                        td.path { (c.method.as_deref().unwrap_or("")) " " (c.path.as_deref().unwrap_or("?")) }
+                        td.num { @if c.status == 0 { "no response" } @else { (c.status) } }
+                        td {
+                            @match c.reach {
+                                Reach::NotReceived => strong { "never reached the server" },
+                                Reach::Received => {
+                                    "received (probably)"
+                                    @if let Some(x) = &c.server {
+                                        span.muted { ": " (x.route) " answered " (x.status) " in " (format!("{:.0} ms", x.ms)) }
+                                    }
+                                },
+                                Reach::Unknown => span.muted { (why(c.why)) },
+                            }
+                            br; code.small title="Trace id: select it to copy" { (c.trace_id) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
