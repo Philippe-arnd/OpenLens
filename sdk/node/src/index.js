@@ -5,6 +5,7 @@
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import diagnostics from "node:diagnostics_channel";
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
+import { TraceFilters } from "./seen.js";
 
 /** @typedef {{ role?: string, account?: string, plan?: string }} Dimensions */
 
@@ -145,6 +146,8 @@ export class OpenLens {
     this.stats = new Map();
     /** @type {Map<string, any>} */
     this.clientStats = new Map();
+    // The trace ids received per 10-minute window (#959, D-157).
+    this.traceFilters = new TraceFilters();
     this.seenErrors = new Map();
     this.reported = new WeakSet();
     this.seenMinute = 0;
@@ -269,6 +272,12 @@ export class OpenLens {
    *   traceId?: string, sessionId?: string, userAgent?: string }} r
    */
   recordRequest(r) {
+    this.countRequest(r, true);
+  }
+
+  /** @private {@link recordRequest}; `note`: put its trace id in the
+   * window's trace filter now (`express()` noted it on arrival). */
+  countRequest(r, note) {
     try {
       if (!r || !r.route) return;
       // Health checks are not route stats (#726, D-110).
@@ -276,6 +285,9 @@ export class OpenLens {
       // Nor are uptime monitors' probes, whatever their path (#861).
       if (isMonitorAgent(r.userAgent)) return;
       const now = Date.now();
+      // Received: its trace id goes in the window's trace filter (#959),
+      // whatever happens to its stats below.
+      if (note) this.traceFilters.note(r.traceId, now);
       const len = this.statsWindowMs;
       const start = windowStart(now, len);
       const method = String(r.method || "GET").toUpperCase().slice(0, 10);
@@ -343,6 +355,14 @@ export class OpenLens {
       } catch {
         req.openlens = {};
       }
+      // Received now (#959, D-157): noted on arrival, so a request that
+      // hangs or never finishes still counts as seen. Monitors' probes
+      // are not app requests.
+      try {
+        if (!isMonitorAgent((req.headers || {})["user-agent"])) this.traceFilters.note(req.openlens.traceId, Date.now());
+      } catch (e) {
+        this.onError(e);
+      }
       // The signed-in user, when the app says how to read it (read when
       // the error happens: auth runs later). No user id travels in a header.
       if (typeof opts.user === "function") req.openlens.user = () => safeCall(opts.user, req);
@@ -352,7 +372,7 @@ export class OpenLens {
       res.on("finish", () => {
         const ms = Number(process.hrtime.bigint() - t0) / 1e6;
         const ctx = req.openlens || {};
-        this.recordRequest({
+        this.countRequest({
           method: req.method,
           route: routeOf(req, opts.route, res),
           status: res.statusCode,
@@ -361,7 +381,7 @@ export class OpenLens {
           sessionId: ctx.sessionId,
           userAgent: (req.headers || {})["user-agent"],
           stores,
-        });
+        }, false);
       });
       this.requests.run(stores, next);
     };
@@ -793,6 +813,10 @@ export class OpenLens {
         undefined,
         new Date(s.start),
       );
+    }
+    // The trace filters of closed windows (#959, D-157), with the stats.
+    for (const f of this.traceFilters.drain(now, all)) {
+      this.push("$trace_filter", SERVER_ID, f.props(), undefined, new Date(f.start));
     }
   }
 

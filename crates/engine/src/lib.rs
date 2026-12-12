@@ -64,6 +64,7 @@ pub mod mapshape;
 mod pages;
 mod people;
 pub mod plans;
+pub mod reach;
 pub mod reads;
 pub mod relations;
 /// The features each release touched, from its changed files and the map's
@@ -106,8 +107,8 @@ pub use digest::{
     Delta, Digest, DigestSection, digest, digest_markdown, digests_markdown, release_lines,
 };
 pub use errors::{
-    ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, error_groups, error_groups_of,
-    failed_requests, mark_replays,
+    ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
+    error_groups_of, failed_requests, mark_replays,
 };
 pub use events::*;
 pub use explore::*;

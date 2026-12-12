@@ -78,6 +78,13 @@ pub mod names {
     /// `bucket_counts`. Not user activity: the `events` view leaves them
     /// out.
     pub const CLIENT_STATS: &str = "$client_stats";
+    /// The trace ids one server process received in one 10-minute window,
+    /// as a Bloom filter (#959, D-157): `$filter` (the algorithm,
+    /// `ol-bloom-1`), `bits` (base64), `n` (ids added) and `saturated`.
+    /// Sent by the Node SDK with its route stats; checked and made
+    /// canonical at ingestion. Not user activity: the `events` view
+    /// leaves them out.
+    pub const TRACE_FILTER: &str = "$trace_filter";
     /// What a user says (#718, D-116): `$text`, and optionally `$about`
     /// (a feature key) and `$rating` (1 to 5). See [`crate::feedback`].
     pub const FEEDBACK: &str = "$feedback";

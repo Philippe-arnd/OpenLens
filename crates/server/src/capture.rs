@@ -428,6 +428,9 @@ pub(crate) async fn capture(
     // an unclassified host is `unknown`, not production.
     crate::environments::apply(&state, &project.id, &mut normalized.events);
     drop_health_checks(&state, &project.id, &mut normalized.events);
+    // Trace filters (#959, D-157): only well-formed ones of `$server`,
+    // bounded per batch, with nothing but the filter kept.
+    openlens_engine::reach::sanitize(&mut normalized.events);
     // Crawlers and monitors posting directly (the SDK already skips them in
     // browsers): kept, but in their own environment, out of every number.
     let ua = headers

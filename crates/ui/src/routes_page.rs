@@ -163,6 +163,15 @@ fn row(
                     @if let Some(e) = s.first_5xx.as_ref().filter(|_| s.errors > 0) {
                         br; span.muted.small { "first: " } (exemplar(pid, e, tz))
                     }
+                    // The browser's failures on this route, by whether
+                    // the server saw them (#959).
+                    @if let Some(b) = x.browser_failed.as_ref().filter(|b| b.received + b.not_received + b.unknown > 0) {
+                        br;
+                        span.muted.small title="The browser's failed requests on this route that carried a trace id, checked against the server's trace filters" {
+                            "browser failures: " (b.received) " received, " (b.not_received) " never reached the server"
+                            @if b.unknown > 0 { ", " (b.unknown) " unknown" }
+                        }
+                    }
                 }
                 td.num { (ms(x.p50_ms)) }
                 td.num { (moved(
@@ -344,6 +353,7 @@ mod tests {
             p95_ms: 50.0,
             trend_p95_ms: vec![Some(25.0), None, Some(50.0), Some(250.0)],
             change: None,
+            browser_failed: None,
         };
         let mut r = routes(vec![route]);
         r.trend_days = days;
@@ -369,6 +379,7 @@ mod tests {
             p95_ms: 50.0,
             trend_p95_ms: Vec::new(),
             change: None,
+            browser_failed: None,
         }
     }
 
@@ -478,5 +489,19 @@ mod tests {
             !bare.contains("<a") && !bare.contains("first:") && !bare.contains(" at "),
             "nothing made up: {bare}"
         );
+    }
+
+    #[test]
+    fn a_route_says_how_many_browser_failures_never_reached_the_server() {
+        let mut hit = route("/api/tasks/:id", 0, None, None);
+        hit.browser_failed = Some(openlens_engine::reach::read::RouteReach {
+            received: 1,
+            not_received: 3,
+            unknown: 0,
+        });
+        let quiet = route("/api/quiet", 0, None, None);
+        let html = page(vec![hit, quiet]);
+        assert!(row_of(&html, "/api/tasks/:id").contains("3 never reached the server"));
+        assert!(!row_of(&html, "/api/quiet").contains("never reached"));
     }
 }
