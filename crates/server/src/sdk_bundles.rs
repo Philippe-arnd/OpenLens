@@ -11,14 +11,21 @@ const SDK_JS: &str = include_str!("../../../sdk/js/dist/openlens.min.js");
 /// so a release reaches them as soon as `/c.js` is fetched again. The
 /// bundle names them in two places each (where it loads them, and the list
 /// of its own bundles left out of the build fingerprint), all replaced.
+/// Its `$lib_version` becomes the server's version.
 fn sdk_body() -> &'static str {
     static BODY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     BODY.get_or_init(|| {
         SDK_JS
             .replace("/r.js", &recorder_src())
             .replace("/s.js", &survey_src())
+            .replace(SDK_VERSION_TOKEN, env!("CARGO_PKG_VERSION"))
     })
 }
+
+/// The placeholder the browser SDK is built with for `$lib_version`
+/// (`sdk/js/src/index.ts`): `/c.js` carries the server's version instead,
+/// since the SDK it serves is the one it was released with.
+pub(crate) const SDK_VERSION_TOKEN: &str = "0.0.0-openlens-version";
 
 /// `GET /c.js`: the SDK for script-tag installs, at the stable URL pasted
 /// into apps. Cached for an hour so that SDK updates roll out quickly

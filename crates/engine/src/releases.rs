@@ -53,16 +53,19 @@ const MAX_DAILY: usize = 20_000;
 pub enum State {
     /// Below 95 % and not overtaken: still gaining (or a canary).
     RollingOut,
-    /// At least 95 % of the latest day's users.
+    /// At least 95 % of the latest day's users; or, with deploy records,
+    /// the release of the latest succeeded deploy (#986).
     Live,
-    /// A newer release took the majority.
+    /// A newer release took the majority; or, with deploy records, a newer
+    /// release was deployed (#986).
     Superseded,
     /// It had the majority, then an older release took it back; or, with
     /// no traffic, the deploy hook said it was rolled back.
     RolledBack,
     /// No traffic, and its last deploy failed (deploy hook).
     Failed,
-    /// No traffic yet, deploying or deployed (deploy hook).
+    /// No traffic yet, deploying or deployed and not replaced since
+    /// (deploy hook).
     Deploying,
 }
 
@@ -613,8 +616,77 @@ fn with_deploys(
             runtime: None,
         });
     }
+    by_deploys(releases, &ds, &tied, seen, tz);
     rows.reverse();
     rows
+}
+
+/// With deploy records, one release is live per environment (#986): the
+/// one of the latest succeeded deploy that names a release or a commit.
+/// Every release deployed or first seen before it, still shown live,
+/// rolling out or deploying, is superseded, with traffic or none: open
+/// tabs keep sending an old release's name until they reload, which is
+/// its share, not its state. The traffic's states stay when the records
+/// fall behind it (a release with no deploy first seen after the latest
+/// one), or when a later deploy was rolled back.
+fn by_deploys(
+    releases: &mut [Release],
+    ds: &[Deploy],
+    tied: &[Option<String>],
+    seen: &[Seen],
+    tz: &str,
+) {
+    type Key = (String, String);
+    // When each release came: its first event or its first deploy.
+    let mut came: HashMap<Key, i64> = HashMap::new();
+    for s in seen {
+        came.insert((s.environment.clone(), s.release.clone()), s.first);
+    }
+    let mut live: HashMap<String, (i64, String)> = HashMap::new();
+    for (d, t) in ds.iter().zip(tied) {
+        let key = t
+            .clone()
+            .unwrap_or_else(|| deploys::label(d, &local(d.at as f64, tz)));
+        let c = came
+            .entry((d.environment.clone(), key.clone()))
+            .or_insert(d.at);
+        *c = (*c).min(d.at);
+        let named = t.is_some() || d.release.is_some() || d.commit.is_some();
+        if named && Status::parse(&d.status) == Some(Status::Succeeded) {
+            let l = live
+                .entry(d.environment.clone())
+                .or_insert((d.at, key.clone()));
+            if d.at >= l.0 {
+                *l = (d.at, key);
+            }
+        }
+    }
+    for (env, (at, name)) in &live {
+        let when = |r: &Release| came.get(&(env.clone(), r.release.clone())).copied();
+        let behind = releases.iter().any(|r| {
+            r.environment == *env
+                && r.release != *name
+                && r.deploy.is_none()
+                && when(r).is_some_and(|t| t > *at)
+        });
+        let rolled_back = ds.iter().any(|d| {
+            d.environment == *env
+                && d.at > *at
+                && Status::parse(&d.status) == Some(Status::RolledBack)
+        });
+        if behind || rolled_back {
+            continue;
+        }
+        for r in releases.iter_mut().filter(|r| r.environment == *env) {
+            if r.release == *name {
+                r.state = State::Live;
+            } else if matches!(r.state, State::Live | State::RollingOut | State::Deploying)
+                && when(r).is_some_and(|t| t <= *at)
+            {
+                r.state = State::Superseded;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -770,6 +842,80 @@ mod tests {
             .collect();
         assert_eq!(unnamed.len(), 1);
         assert_eq!(unnamed[0].state, State::Deploying);
+    }
+
+    /// #986, as seen on Kanban: one container, so one live release. v1 ran
+    /// before the records, v2 and v3 were deployed and replaced minutes
+    /// later with no traffic, v4 is the latest deploy while a tab still
+    /// sends v1 the same day (50/50 by users).
+    #[test]
+    fn with_deploy_records_the_latest_succeeded_deploy_is_the_only_live_release() {
+        let row = |name: &str| Release {
+            release: name.into(),
+            environment: PRODUCTION.into(),
+            state: State::RollingOut,
+            share: 0.5,
+            first_seen: String::new(),
+            last_seen: String::new(),
+            users: 1,
+            events: 9,
+            staging_secs: None,
+            staged_as: None,
+            deployed_at: None,
+            deploy: None,
+            verdict: None,
+            reasons: Vec::new(),
+            runtime: None,
+        };
+        let dep = |release: &str, at: i64| Deploy {
+            environment: PRODUCTION.into(),
+            release: Some(release.to_owned()),
+            commit: None,
+            status: Status::Succeeded.as_str().into(),
+            at,
+            source: "cli".into(),
+        };
+        let seen = |release: &str, first: i64| Seen {
+            environment: PRODUCTION.into(),
+            release: release.into(),
+            first,
+        };
+        let state =
+            |rs: &[Release], name: &str| rs.iter().find(|r| r.release == name).map(|r| r.state);
+        let mut rs = vec![row("v1"), row("v4")];
+        let seen = [seen("v1", 100), seen("v4", 2_000)];
+        let deploys = [dep("v2", 1_000), dep("v3", 1_500), dep("v4", 1_800)];
+        with_deploys(&mut rs, &deploys, &seen, None, "UTC");
+        assert_eq!(state(&rs, "v4"), Some(State::Live));
+        for old in ["v1", "v2", "v3"] {
+            assert_eq!(state(&rs, old), Some(State::Superseded), "{old}");
+        }
+        let v1 = rs.iter().find(|r| r.release == "v1").unwrap();
+        assert!((v1.share - 0.5).abs() < f64::EPSILON, "its share stays");
+
+        // Records behind the traffic: a release first seen after the latest
+        // deploy, with none of its own, keeps the traffic's states.
+        let mut rs = vec![row("v1"), row("v4"), row("v5")];
+        let late = [
+            Seen {
+                environment: PRODUCTION.into(),
+                release: "v1".into(),
+                first: 100,
+            },
+            Seen {
+                environment: PRODUCTION.into(),
+                release: "v4".into(),
+                first: 2_000,
+            },
+            Seen {
+                environment: PRODUCTION.into(),
+                release: "v5".into(),
+                first: 3_000,
+            },
+        ];
+        with_deploys(&mut rs, &deploys, &late, None, "UTC");
+        assert_eq!(state(&rs, "v1"), Some(State::RollingOut));
+        assert_eq!(state(&rs, "v5"), Some(State::RollingOut));
     }
 
     #[test]
