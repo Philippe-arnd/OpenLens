@@ -297,6 +297,21 @@ async fn identity_is_backfilled_from_existing_events_with_the_same_results() {
     assert_eq!(h.state.meta.identities("default").unwrap().unwrap(), kept);
 }
 
+/// `/c.js` sends the server's version as `$lib_version`: the bundle is
+/// built with a placeholder, since `main`'s manifests lag the release.
+#[tokio::test]
+async fn the_sdk_reports_the_servers_version() {
+    let h = harness();
+    let c = get(&h, "/c.js", None, false).await;
+    let body = axum::body::to_bytes(c.into_body(), 1 << 22).await.unwrap();
+    let sdk = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!sdk.contains("0.0.0-openlens-version"), "placeholder left");
+    assert!(
+        sdk.contains(&format!("\"{}\"", env!("CARGO_PKG_VERSION"))),
+        "server version missing from /c.js"
+    );
+}
+
 /// #675: `/c.js` stays at its pasted address with a short cache, and
 /// points the recorder and the survey widget to content-hashed URLs that
 /// browsers keep for a year. The stable `/r.js` and `/s.js` still answer

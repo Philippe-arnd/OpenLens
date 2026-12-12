@@ -84,7 +84,14 @@ interface State {
   iday?: string;
 }
 
-const VERSION = "0.1.0";
+/** `$lib_version`. The bundles are built and committed on `main`, whose
+ * manifests lag the release (its version comes from the tag, #808), so the
+ * build keeps this token and the version is written in where it is known:
+ * the server replaces it in `/c.js` with its own version (the SDK it serves
+ * is the one it was released with), and the npm release replaces it in
+ * `dist/index.js` with the tag's. Kept in step with
+ * `sdk_bundles::SDK_VERSION_TOKEN` and `.github/workflows/npm.yml`. */
+const VERSION = "0.0.0-openlens-version";
 const SESSION_GAP = 30 * 60 * 1000;
 const MAX_QUEUE = 500;
 

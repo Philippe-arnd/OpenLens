@@ -231,6 +231,7 @@ pub fn releases(
                         strong { "Superseded" } ": a newer release took the majority. "
                         strong { "Rolled back" } ": it had the majority, then an older release took it back. "
                         strong { "Failed" } " and " strong { "deploying" } ": a deploy the hook reported, with no traffic. "
+                        "With deploy records, the release of the latest succeeded deploy is " strong { "live" } " and every release before it " strong { "superseded" } ", with traffic or not: an old release still seen is open tabs, shown in its share. "
                         "Time in staging runs from the build's first event in staging to its first in production. " }
                     p.muted.small { strong { "Verdict" } ": once a release has 30 sessions and 8 users, or is a day old, it is compared with the release before it in the environment (errors, new error groups, bounce, tasks, Web Vitals, features with a success event, guardrails, the 5xx share and p95 of each server route with enough requests on both, and process restarts per day, where a sharp rise is a crash loop; memory and event-loop delay are shown, not judged): "
                         strong { "healthy" } " when nothing got worse, " strong { "regressed" } " when something did, " strong { "inconclusive" } " with nothing to compare with. Below 30 sessions and 8 users, a release is judged with "

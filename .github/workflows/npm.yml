@@ -61,6 +61,15 @@ jobs:
         run: |
           # A tag cut before #808 has no script: its manifests already say its version.
           if [ -x scripts/release/set-version.sh ]; then scripts/release/set-version.sh "$GITHUB_REF_NAME"; fi
+      - name: version into the browser SDK bundle
+        # The committed bundle carries a placeholder for `$lib_version`
+        # (sdk/js/src/index.ts): main's manifests lag the tag.
+        if: github.ref_type == 'tag' && matrix.dir == 'sdk/js'
+        run: |
+          v=$(node -p 'require("./package.json").version')
+          grep -q '0\.0\.0-openlens-version' dist/index.js || { echo "placeholder missing from dist/index.js"; exit 1; }
+          sed -i "s/0\.0\.0-openlens-version/$v/g" dist/index.js
+          grep -q "\"$v\"" dist/index.js
       - name: tag matches package version
         if: github.ref_type == 'tag'
         run: |

@@ -296,7 +296,7 @@ impl TtfbBreakdown {
         let Some(lead) = self.leading() else {
             return if self.with_parts == 0 {
                 format!(
-                    "Where the time of the {} slow first bytes went is unknown: the browser SDK that sent them does not break TTFB down (a newer @openlens-obs/web does).",
+                    "Where the time of the {} slow first bytes went is unknown: they were sent by a browser SDK older than the breakdown (OpenLens 0.14). A `/c.js` install gets it with the server upgrade, an npm install with @openlens-obs/web 0.14 or later; the measurements sent since carry it.",
                     self.slow_samples
                 )
             } else {
