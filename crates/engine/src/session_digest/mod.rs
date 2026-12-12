@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, Utc};
 use openlens_query::QueryEngine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{EngineError, Result};
@@ -48,7 +48,7 @@ const REPEAT_MS: i64 = 2_000;
 const MESSAGE: usize = 120;
 
 /// What happened at a moment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// A page was opened.
@@ -159,6 +159,8 @@ pub(crate) struct Tracked {
     pub message: Option<String>,
     /// A failed request the visitor interrupted.
     pub interrupted: bool,
+    /// The release the event came from (read across sessions only).
+    pub release: Option<String>,
 }
 
 /// The moments of a session, cut to the bounds.
@@ -290,9 +292,49 @@ pub(crate) fn build(
     to: Option<i64>,
     link: &str,
 ) -> Built {
+    let (mut all, length) = moments(rec, events);
+    if all.is_empty() {
+        return Built::default();
+    }
+    let lo = from.map_or(i64::MIN, |s| s.saturating_mul(1000));
+    let hi = to.map_or(i64::MAX, |s| s.saturating_mul(1000).saturating_add(999));
+    all.retain(|m| m.ms >= lo && m.ms <= hi);
+    let mut counts = BTreeMap::new();
+    for m in &all {
+        *counts.entry(m.kind).or_insert(0) += 1;
+    }
+    let total = all.len();
+    let mut kept = Vec::new();
+    let mut bytes = 0usize;
+    let mut next_from = None;
+    for mut m in all {
+        m.at = clock(m.ms);
+        m.link = format!("{link}?t={}", m.ms);
+        let size = serde_json::to_string(&m).map_or(0, |s| s.len()) + 1;
+        if kept.len() >= MAX_MOMENTS || bytes + size > MAX_BYTES {
+            next_from = Some(m.ms / 1000);
+            break;
+        }
+        bytes += size;
+        kept.push(m);
+    }
+    Built {
+        cut: total - kept.len(),
+        moments: kept,
+        counts,
+        next_from,
+        secs: length / 1000,
+    }
+}
+
+/// Every moment of one session, in time order, positioned in ms from the
+/// recording's start (no `at`, no `link`), and the session's length in
+/// ms: what [`build`] windows and cuts, and what `frictions` groups
+/// across sessions (#961, part 3). Empty when nothing can be placed.
+pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64) {
     let first_event = events.iter().map(|e| e.ms).min();
     let Some(origin) = rec.start.or(first_event) else {
-        return Built::default();
+        return (Vec::new(), 0);
     };
     let end = rec
         .end
@@ -435,40 +477,12 @@ pub(crate) fn build(
     m.page = views.last().and_then(|v| v.path.clone());
     all.push(m);
 
-    // Positions, the window, then the cut.
+    // Positions, in time order.
     for m in &mut all {
         m.ms = (m.ms - origin).max(0);
     }
     all.sort_by_key(|m| (m.ms, m.kind == Kind::End));
-    let lo = from.map_or(i64::MIN, |s| s.saturating_mul(1000));
-    let hi = to.map_or(i64::MAX, |s| s.saturating_mul(1000).saturating_add(999));
-    all.retain(|m| m.ms >= lo && m.ms <= hi);
-    let mut counts = BTreeMap::new();
-    for m in &all {
-        *counts.entry(m.kind).or_insert(0) += 1;
-    }
-    let total = all.len();
-    let mut kept = Vec::new();
-    let mut bytes = 0usize;
-    let mut next_from = None;
-    for mut m in all {
-        m.at = clock(m.ms);
-        m.link = format!("{link}?t={}", m.ms);
-        let size = serde_json::to_string(&m).map_or(0, |s| s.len()) + 1;
-        if kept.len() >= MAX_MOMENTS || bytes + size > MAX_BYTES {
-            next_from = Some(m.ms / 1000);
-            break;
-        }
-        bytes += size;
-        kept.push(m);
-    }
-    Built {
-        cut: total - kept.len(),
-        moments: kept,
-        counts,
-        next_from,
-        secs: (end - origin).max(0) / 1000,
-    }
+    (all, (end - origin).max(0))
 }
 
 fn opt_text(r: &Map<String, Value>, k: &str) -> Option<String> {
@@ -490,42 +504,96 @@ pub(crate) async fn tracked(
 ) -> Result<Vec<Tracked>> {
     let since = (started - Duration::days(1)).format("%Y-%m-%d");
     let until = (started + Duration::days(2)).format("%Y-%m-%d");
-    let label = crate::pages::LABEL;
-    let interrupted = crate::errors::INTERRUPTED;
     let sql = format!(
-        "SELECT event, CAST(date_part('epoch', timestamp) * 1000 AS BIGINT) AS ms, path, feature, \
-         CASE WHEN event = '$click' THEN {label} END AS label, \
-         properties LIKE '%\"$rage\":true%' AS rage, \
-         CAST(regexp_match(properties, '\"\\$depth\":([0-9]+)')[1] AS BIGINT) AS depth, \
-         CAST(regexp_match(properties, '\"\\$status\":([0-9]+)')[1] AS BIGINT) AS status, \
-         regexp_match(properties, '\"\\$method\":\"([A-Za-z]{{1,10}})\"')[1] AS method, \
-         regexp_match(properties, '\"\\$path\":\"([^\"]{{1,300}})\"')[1] AS target, \
-         regexp_match(properties, '\"\\$message\":\"([^\"]{{0,{MESSAGE}}})')[1] AS message, \
-         {interrupted} AS intr \
-         FROM {src} WHERE date >= '{since}' AND date <= '{until}' AND session_id = $session \
-         AND event IN ('$pageview', '$click', '$error', '$request_failed', '$scroll') \
-         ORDER BY timestamp LIMIT {MAX_TRACKED}"
+        "SELECT {} FROM {src} WHERE date >= '{since}' AND date <= '{until}' \
+         AND session_id = $session AND {EVENTS} ORDER BY timestamp LIMIT {MAX_TRACKED}",
+        columns()
     );
     let mut params = openlens_sqlgen::Params::new();
     params
         .set("session", session)
         .map_err(|_| EngineError::InvalidFilter("session"))?;
     let rows = q.with_params(&params).sql(project, &sql).await?.rows;
-    Ok(rows
+    Ok(rows.iter().map(|r| row(r).1).collect())
+}
+
+/// [`tracked`] for several sessions in one query (#961, part 3): the
+/// events of each, oldest first, at most [`MAX_TRACKED`] each, read from
+/// `src` from the day before `since` to two days after `until`. Ids that
+/// are not valid recording ids are skipped.
+pub(crate) async fn tracked_many(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    sessions: &[String],
+    since: DateTime<Utc>,
+    until: DateTime<Utc>,
+) -> Result<BTreeMap<String, Vec<Tracked>>> {
+    let mut out: BTreeMap<String, Vec<Tracked>> = BTreeMap::new();
+    // Recording ids are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals.
+    let ids: Vec<String> = sessions
         .iter()
-        .map(|r| Tracked {
-            event: opt_text(r, "event").unwrap_or_default(),
-            ms: r.get("ms").and_then(Value::as_i64).unwrap_or(0),
-            path: opt_text(r, "path"),
-            feature: opt_text(r, "feature"),
-            label: opt_text(r, "label"),
-            rage: r.get("rage").and_then(Value::as_bool).unwrap_or(false),
-            depth: r.get("depth").and_then(Value::as_i64),
-            status: r.get("status").and_then(Value::as_i64),
-            method: opt_text(r, "method"),
-            target: opt_text(r, "target"),
-            message: opt_text(r, "message"),
-            interrupted: r.get("intr").and_then(Value::as_bool).unwrap_or(false),
-        })
-        .collect())
+        .filter(|s| openlens_replay::valid_id(s))
+        .map(|s| format!("'{s}'"))
+        .collect();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let from = (since - Duration::days(1)).format("%Y-%m-%d");
+    let to = (until + Duration::days(2)).format("%Y-%m-%d");
+    let limit = MAX_TRACKED.saturating_mul(ids.len());
+    let sql = format!(
+        "SELECT {} FROM {src} WHERE date >= '{from}' AND date <= '{to}' \
+         AND session_id IN ({}) AND {EVENTS} ORDER BY timestamp LIMIT {limit}",
+        columns(),
+        ids.join(", ")
+    );
+    for r in q.sql(project, &sql).await?.rows {
+        let (session, t) = row(&r);
+        let list = out.entry(session).or_default();
+        if list.len() < MAX_TRACKED {
+            list.push(t);
+        }
+    }
+    Ok(out)
+}
+
+/// The events that make moments.
+const EVENTS: &str = "event IN ('$pageview', '$click', '$error', '$request_failed', '$scroll')";
+
+/// The columns read of an event that makes moments.
+fn columns() -> String {
+    let label = crate::pages::LABEL;
+    let interrupted = crate::errors::INTERRUPTED;
+    format!(
+        "session_id, release, event, CAST(date_part('epoch', timestamp) * 1000 AS BIGINT) AS ms, \
+         path, feature, CASE WHEN event = '$click' THEN {label} END AS label, \
+         properties LIKE '%\"$rage\":true%' AS rage, \
+         CAST(regexp_match(properties, '\"\\$depth\":([0-9]+)')[1] AS BIGINT) AS depth, \
+         CAST(regexp_match(properties, '\"\\$status\":([0-9]+)')[1] AS BIGINT) AS status, \
+         regexp_match(properties, '\"\\$method\":\"([A-Za-z]{{1,10}})\"')[1] AS method, \
+         regexp_match(properties, '\"\\$path\":\"([^\"]{{1,300}})\"')[1] AS target, \
+         regexp_match(properties, '\"\\$message\":\"([^\"]{{0,{MESSAGE}}})')[1] AS message, \
+         {interrupted} AS intr"
+    )
+}
+
+/// One row of [`columns`]: its session id, and the event.
+fn row(r: &Map<String, Value>) -> (String, Tracked) {
+    let t = Tracked {
+        event: opt_text(r, "event").unwrap_or_default(),
+        ms: r.get("ms").and_then(Value::as_i64).unwrap_or(0),
+        path: opt_text(r, "path"),
+        feature: opt_text(r, "feature"),
+        label: opt_text(r, "label"),
+        rage: r.get("rage").and_then(Value::as_bool).unwrap_or(false),
+        depth: r.get("depth").and_then(Value::as_i64),
+        status: r.get("status").and_then(Value::as_i64),
+        method: opt_text(r, "method"),
+        target: opt_text(r, "target"),
+        message: opt_text(r, "message"),
+        interrupted: r.get("intr").and_then(Value::as_bool).unwrap_or(false),
+        release: opt_text(r, "release"),
+    };
+    (opt_text(r, "session_id").unwrap_or_default(), t)
 }

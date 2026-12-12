@@ -260,9 +260,22 @@ impl Command for Insights {
     type Output = Value;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: FilteredInput) -> Result<Value, Error> {
-        Ok(insights(
-            &board(host, &input.project, &input.filters).await?,
-        ))
+        let mut v = insights(&board(host, &input.project, &input.filters).await?);
+        // Frictions across recorded sessions (#961, D-155): the top groups
+        // as `friction` cards, subject `<page>:<element>`, ranked with
+        // the board's.
+        let p = project(host, &input.project).await?;
+        let extra = super::frictions::cards(host, &p, input.filters.release.as_deref()).await;
+        if !extra.is_empty()
+            && let Some(cards) = v["insights"].as_array_mut()
+        {
+            cards.extend(extra.iter().filter_map(|c| serde_json::to_value(c).ok()));
+            cards.sort_by(|a, b| {
+                let score = |c: &Value| c["score"].as_f64().unwrap_or(0.0);
+                score(b).total_cmp(&score(a))
+            });
+        }
+        Ok(v)
     }
 }
 

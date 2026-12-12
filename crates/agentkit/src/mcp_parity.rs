@@ -141,6 +141,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("pages.click_map", "pages"),
     // One recorded session as moments (#961).
     ("replays.digest", "session_digest"),
+    // Frictions across recorded sessions (#961).
+    ("frictions.list", "frictions"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

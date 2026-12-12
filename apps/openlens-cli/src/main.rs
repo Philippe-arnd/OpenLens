@@ -17,6 +17,7 @@ use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
 mod commands;
+mod frictions;
 mod maintenance;
 mod pages;
 mod release;
@@ -370,6 +371,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         }
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
+        Command::Frictions(args) => frictions::run(&client()?, args),
         Command::KpiReport {
             project,
             env,

@@ -25,6 +25,8 @@ chrono.workspace = true
 chrono-tz.workspace = true
 thiserror.workspace = true
 futures = "0.3"
+# Reading many recordings off the async runtime (#961, frictions).
+tokio.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

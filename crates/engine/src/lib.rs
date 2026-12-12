@@ -47,6 +47,9 @@ mod feature_signals;
 pub mod feedback;
 pub mod flows;
 pub mod forms;
+/// The session digest's friction moments grouped across recorded
+/// sessions (#961, D-155).
+pub mod frictions;
 pub mod goals;
 pub mod inforce;
 mod insights;

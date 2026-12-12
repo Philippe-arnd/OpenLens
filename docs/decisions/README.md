@@ -156,3 +156,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-152](D-152.md) | 2026-12-11 | The `events` table names the page views' audience as columns, and SQL gets `json_get_str` | accepted |
 | [D-153](D-153.md) | 2026-12-11 | TTFB's parts, the visitor's network and interrupted requests are typed columns, under `facts_version` 3 | accepted |
 | [D-154](D-154.md) | 2026-12-11 | The session digest is computed on read from the recording and the session's events, with fixed thresholds and recording-only dead clicks | accepted |
+| [D-155](D-155.md) | 2026-12-11 | Frictions group the session digest's moments across recorded sessions, on read, with a per-recording cache that goes with the recording | accepted |

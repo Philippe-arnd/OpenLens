@@ -737,6 +737,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "read",
         "One recorded session as a short timeline of moments (#961): pages, U-turns (back within 10 s), clicks with their label and feature, dead clicks (nothing changed within 1 s), rage clicks, fields typed in or corrected (by name, never their value), idle stretches of 10 s or more before an action, errors, failed requests (interrupted ones marked), scroll depth and the end, each with its position and a player link. `from`/`to` (seconds into the recording) keep a stretch; at most 200 moments, `counts` per kind, `truncated` and `next_from` when cut.",
     ),
+    (
+        "GET",
+        "/api/projects/{project}/frictions",
+        "read",
+        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the trend against the window before and 3 example sessions with player links. `feature`, `path`, `release` narrow it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
+    ),
     ("GET", "/api/audit", "admin", "The audit log."),
     (
         "GET",

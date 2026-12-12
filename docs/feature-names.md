@@ -63,6 +63,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Session digest | `session_digest`, `replays.digest`: one recorded session as a short timeline of moments (#961, D-154) |
 | Dead click | In the session digest: a click on something clickable after which nothing changes within 1 s (no DOM change, new page, scroll, field change, focus move or failed request), read from the recording |
 | U-turn | In the session digest: back to the page before within 10 s of leaving it |
+| Frictions | `frictions`, `frictions.list`: the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle, errors, failed requests) grouped by page and element across recorded sessions, with a stated sample (#961, D-155); in `insights` as `friction` cards, subject `<page>:<element>` |
 | Sister hosts | The project's other hosts in the same environment (a landing page and its app, from the host rules), between which a link carries the anonymous visitor |
 | App maintainer | The team role between viewer and admin (#844, D-134): wires their projects (app address, host rules, feature map, releases, flags, surveys) with their own write token, which may also create a project for them |
 | Connect an app | Step 3 of *Get started* (`/setup/app`, #841): the app's name and its addresses with their environment, then the prompt naming the new project and *I sent it to my agent* |

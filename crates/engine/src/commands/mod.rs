@@ -32,6 +32,7 @@ pub mod deploys;
 pub mod explore;
 pub mod feedback;
 pub mod flags;
+pub mod frictions;
 pub mod goals;
 pub mod goto;
 pub mod in_flight;
@@ -247,6 +248,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<pages::GetClickMap>(),
     // One recorded session as moments (#961).
     spec::<replays::Digest>(),
+    // Frictions across recorded sessions (#961).
+    spec::<frictions::List>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

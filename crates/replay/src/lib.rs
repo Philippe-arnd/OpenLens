@@ -9,6 +9,7 @@
 //! ```text
 //! <data>/replay/project=<p>/<session_id>/info.json     first chunk's owner and time
 //! <data>/replay/project=<p>/<session_id>/<seq>.zst      JSON array of events
+//! <data>/replay/project=<p>/<session_id>/<name>.derived.json  what the engine derived (#961)
 //! ```
 //!
 //! The store treats the content as opaque: it is validated as a JSON array
@@ -219,7 +220,29 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// optionally only those of one person.
 pub fn list(root: &Path, project: &str, distinct_id: Option<&str>) -> Result<Vec<Summary>> {
     let dir = project_dir(root, project)?;
-    let Ok(entries) = fs::read_dir(&dir) else {
+    let mut out = summaries(&dir, distinct_id)?;
+    out.truncate(LIST_LIMIT);
+    // Active time, computed once per new chunk count and kept in
+    // info.json (#404), so old recordings get it on their first listing.
+    // At most 20 per listing, so a first listing of a long history stays quick.
+    for s in out.iter_mut().filter(|s| s.active_secs.is_none()).take(20) {
+        s.active_secs = cache_active(&dir.join(&s.session_id)).ok();
+    }
+    Ok(out)
+}
+
+/// Every recording of a project, most recently updated first, without
+/// [`list`]'s cap and without computing active time: what the engine
+/// scans across sessions (#961, `frictions`), which picks and caps its
+/// own sample.
+pub fn list_all(root: &Path, project: &str) -> Result<Vec<Summary>> {
+    summaries(&project_dir(root, project)?, None)
+}
+
+/// The recordings in `dir`, optionally of one person, most recently
+/// updated first.
+fn summaries(dir: &Path, distinct_id: Option<&str>) -> Result<Vec<Summary>> {
+    let Ok(entries) = fs::read_dir(dir) else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
@@ -258,15 +281,61 @@ pub fn list(root: &Path, project: &str, distinct_id: Option<&str>) -> Result<Vec
         });
     }
     out.sort_by_key(|s| std::cmp::Reverse(s.updated));
-    out.truncate(LIST_LIMIT);
-    // Active time, computed once per new chunk count and kept in
-    // info.json (#404), so old recordings get it on their first listing.
-    // At most 20 per listing, so a first listing of a long history stays quick.
-    for s in out.iter_mut().filter(|s| s.active_secs.is_none()).take(20) {
-        s.active_secs = cache_active(&dir.join(&s.session_id)).ok();
-    }
     Ok(out)
 }
+
+/// The suffix of a file the engine derives from a recording (#961).
+const DERIVED: &str = ".derived.json";
+
+/// Read what the engine derived from a recording and stored with
+/// [`write_derived`] under `name`, or `None` when there is none (or no
+/// such recording).
+pub fn read_derived(
+    root: &Path,
+    project: &str,
+    session: &str,
+    name: &str,
+) -> Result<Option<Vec<u8>>> {
+    if !valid_id(name) {
+        return Err(Error::InvalidId);
+    }
+    let path = session_dir(root, project, session)?.join(format!("{name}{DERIVED}"));
+    match fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Store `bytes` the engine derived from a recording (its session
+/// digest's moments, #961) under `name`, inside the recording's own
+/// folder: every way a recording goes (retention, erasing a person,
+/// purging a project) takes this file with it, so it never outlives the
+/// recording. The store does not read it, as it does not read the
+/// chunks. Nothing is written for a recording that does not exist (any
+/// more), and at most [`MAX_DERIVED_BYTES`] are kept.
+pub fn write_derived(
+    root: &Path,
+    project: &str,
+    session: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<()> {
+    if !valid_id(name) {
+        return Err(Error::InvalidId);
+    }
+    if bytes.len() > MAX_DERIVED_BYTES {
+        return Err(Error::TooLarge);
+    }
+    let dir = session_dir(root, project, session)?;
+    if !dir.join("info.json").is_file() {
+        return Ok(());
+    }
+    write_atomic(&dir.join(format!("{name}{DERIVED}")), bytes)
+}
+
+/// The largest derived file kept with a recording, in bytes.
+pub const MAX_DERIVED_BYTES: usize = 256 * 1024;
 
 /// How a listing is ordered and filtered (#404).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -622,6 +691,62 @@ mod tests {
         assert_eq!(prune(d.path(), "p", later).unwrap(), 1);
         assert!(list(d.path(), "p", None).unwrap().is_empty());
         assert_eq!(prune(d.path(), "nobody", later).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_derived_file_goes_with_its_recording() {
+        let d = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        // No recording, nothing written.
+        write_derived(d.path(), "p", "s", "moments", b"{}").unwrap();
+        assert!(
+            read_derived(d.path(), "p", "s", "moments")
+                .unwrap()
+                .is_none()
+        );
+        append(d.path(), "p", "s", "ann", 0, &raw("[]"), now).unwrap();
+        append(d.path(), "p", "t", "bob", 0, &raw("[]"), now).unwrap();
+        for s in ["s", "t"] {
+            write_derived(d.path(), "p", s, "moments", br#"{"v":1}"#).unwrap();
+        }
+        assert_eq!(
+            read_derived(d.path(), "p", "s", "moments").unwrap(),
+            Some(br#"{"v":1}"#.to_vec())
+        );
+        // Not a chunk: the recordings are unchanged.
+        let l = list(d.path(), "p", None).unwrap();
+        assert!(l.iter().all(|s| s.chunks == 1), "{l:?}");
+        assert!(matches!(
+            write_derived(d.path(), "p", "s", "../x", b"{}"),
+            Err(Error::InvalidId)
+        ));
+        // Erasing a person takes their recording's derived file.
+        assert_eq!(erase(d.path(), "p", "ann").unwrap(), 1);
+        assert!(
+            read_derived(d.path(), "p", "s", "moments")
+                .unwrap()
+                .is_none()
+        );
+        // So does retention.
+        let later = now + chrono::Duration::days(RETENTION_DAYS + 1);
+        assert_eq!(prune(d.path(), "p", later).unwrap(), 1);
+        assert!(
+            read_derived(d.path(), "p", "t", "moments")
+                .unwrap()
+                .is_none()
+        );
+        assert!(!d.path().join("replay/project=p/t").exists());
+    }
+
+    #[test]
+    fn the_full_listing_is_not_capped() {
+        let d = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        for i in 0..LIST_LIMIT + 5 {
+            append(d.path(), "p", &format!("s{i}"), "u", 0, &raw("[]"), now).unwrap();
+        }
+        assert_eq!(list(d.path(), "p", None).unwrap().len(), LIST_LIMIT);
+        assert!(list_all(d.path(), "p").unwrap().len() > LIST_LIMIT);
     }
 
     #[test]

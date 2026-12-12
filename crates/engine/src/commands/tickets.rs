@@ -219,11 +219,24 @@ pub async fn draft<H: Host>(
     ) = match kind {
         "insight" => {
             let (k, s) = subject.split_once(':').unwrap_or((subject, ""));
-            let c = b
+            let on_board = b
                 .insights
                 .iter()
                 .find(|c| c.kind == k && c.subject == s)
-                .ok_or("This card is not on the board any more.")?;
+                .cloned();
+            let c = match on_board {
+                Some(c) => c,
+                // A friction across recordings (#961, D-155):
+                // `friction:<page>:<element>`, from the insights' cards.
+                None if k == "friction" && s.contains(':') => {
+                    super::frictions::cards(host, p, None)
+                        .await
+                        .into_iter()
+                        .find(|c| c.subject == s)
+                        .ok_or("This card is not among the insights any more.")?
+                }
+                None => return Err("This card is not on the board any more.".into()),
+            };
             let metric = feature_of(&c.subject)
                 .map_or_else(|| "error_rate".to_owned(), |f| format!("success:{f}"));
             (
