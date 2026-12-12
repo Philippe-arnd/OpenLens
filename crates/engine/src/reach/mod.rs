@@ -120,7 +120,7 @@ pub fn contains(bits: &[u8], trace: &str) -> bool {
 #[must_use]
 pub fn decode_base64(s: &str) -> Option<Vec<u8>> {
     let s = s.as_bytes();
-    if s.len() % 4 != 0 {
+    if !s.len().is_multiple_of(4) {
         return None;
     }
     let val = |c: u8| -> Option<u32> {
@@ -135,7 +135,7 @@ pub fn decode_base64(s: &str) -> Option<Vec<u8>> {
     };
     let mut out = Vec::with_capacity(s.len() / 4 * 3);
     let chunks = s.len() / 4;
-    for (i, c) in s.chunks_exact(4).enumerate() {
+    for (i, c) in s.as_chunks::<4>().0.iter().enumerate() {
         let pad = c.iter().rev().take_while(|&&x| x == b'=').count();
         if pad > 2 || (pad > 0 && i + 1 != chunks) {
             return None;
