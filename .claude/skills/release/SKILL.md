@@ -16,7 +16,7 @@ the last stable tag, or a higher `Cargo.toml` version set by a PR) when
 `[Unreleased]` in `CHANGELOG.md` has entries the last release did not have,
 the last nightly CI and image runs on `main` are green, and no open issue
 is labelled `release-blocker` or `release-hold`. It only tags `main` and
-starts `publish.yml`, `release.yml`, `k8s.yml` and `npm.yml`: no commit
+starts `publish.yml`, `release.yml`, `k8s.yml`, `npm.yml` and `pypi.yml`: no commit
 and no PR on `main` (#808, D-140). The builds take their version from the
 tag. After the release is published, `screenshots.yml`
 attaches the README and site images to the release (no PR), and
@@ -37,7 +37,7 @@ Open (or label) an issue with `release-hold` and say why. Remove the label to le
 
 ## Hotfix on an older minor
 1. `git checkout -b release/X.Y vX.Y.Z` (the last tag of that minor), cherry-pick the fix, add a `## [X.Y.(Z+1)] - date` CHANGELOG section (the notes use it). No version to edit: the builds take it from the tag.
-2. Push the branch and tag `vX.Y.(Z+1)` on it, with the Go SDK tag `sdk/go/vX.Y.(Z+1)` on the same commit, both in one push (`git push --atomic origin vX.Y.(Z+1) sdk/go/vX.Y.(Z+1)`). The same goes for a pre-release tag pushed by hand. The train does this by itself. A tag pushed by a person starts the workflows; one pushed with a workflow token starts nothing, then run *Release* (`publish.yml`) with `tag` set, and `release.yml`, `k8s.yml` and `npm.yml` on the tag.
+2. Push the branch and tag `vX.Y.(Z+1)` on it, with the Go SDK tag `sdk/go/vX.Y.(Z+1)` on the same commit, both in one push (`git push --atomic origin vX.Y.(Z+1) sdk/go/vX.Y.(Z+1)`). The same goes for a pre-release tag pushed by hand. The train does this by itself. A tag pushed by a person starts the workflows; one pushed with a workflow token starts nothing, then run *Release* (`publish.yml`) with `tag` set, and `release.yml`, `k8s.yml`, `npm.yml` and `pypi.yml` (with `dry_run=false`) on the tag.
 
 ## A release is done when
 - the tag `sdk/go/vX.Y.Z` points at the same commit as `vX.Y.Z`, and `go list -m github.com/Philippe-arnd/OpenLens/sdk/go@vX.Y.Z` resolves it;
