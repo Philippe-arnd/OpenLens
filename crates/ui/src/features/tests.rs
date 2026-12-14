@@ -314,6 +314,7 @@ fn the_capacity_card_prints_the_engines_reasons_or_why_the_floors_apply() {
             upgrade_copy: 0,
             projects: vec![project],
             measured_at: "2026-11-27T10:00:00+00:00".into(),
+            kinds: Default::default(),
         }),
         budget_override: Some("40%".into()),
     });

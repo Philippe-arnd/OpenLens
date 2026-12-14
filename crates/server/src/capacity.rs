@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use openlens_engine::capacity::{self, Capacity, Inputs, ProjectUse, Usage};
+use openlens_engine::capacity::{self, Capacity, Inputs, Kinds, ProjectUse, Usage};
 use openlens_engine::commands::{Caller, Command};
 
 use crate::{AppState, auth};
@@ -79,11 +79,22 @@ fn measure(state: &AppState) -> Usage {
             }
         })
         .collect();
+    // OpenLens's other files by kind (#990), for `openlens_data_bytes`.
+    let meta = ["meta.db", "meta.db-wal", "meta.db-shm"]
+        .iter()
+        .map(|f| openlens_storage::tree_bytes(&root.join(f), 1))
+        .fold(0u64, u64::saturating_add);
+    let kinds = Kinds {
+        wal: openlens_storage::tree_bytes(&root.join("wal"), DEPTH),
+        meta,
+        backups: openlens_storage::tree_bytes(&root.join("backups"), DEPTH),
+    };
     Usage {
         used: openlens_storage::tree_bytes(root, DEPTH),
         upgrade_copy: openlens_storage::tree_bytes(&root.join("backups").join("upgrade"), DEPTH),
         projects,
         measured_at: now.to_rfc3339(),
+        kinds,
     }
 }
 

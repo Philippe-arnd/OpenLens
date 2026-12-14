@@ -386,6 +386,11 @@ pub trait Host: Sync {
     fn capacity_inputs(&self) -> crate::capacity::Inputs {
         crate::capacity::Inputs::default()
     }
+    /// The server process's memory now (#990), when the system reports
+    /// it. Unknown by default.
+    fn process_memory(&self) -> Option<crate::capacity::Memory> {
+        None
+    }
     /// Password sign-in is on (#428): *Get started* then wants the
     /// first admin account to have a password (#777). On by default.
     fn password_login(&self) -> bool {

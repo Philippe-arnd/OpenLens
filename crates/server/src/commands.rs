@@ -109,6 +109,10 @@ impl Host for AppState {
         crate::capacity::inputs(self)
     }
 
+    fn process_memory(&self) -> Option<openlens_engine::capacity::Memory> {
+        crate::self_usage::memory()
+    }
+
     fn public_url(&self) -> Option<String> {
         crate::fixed_public_url()
     }
