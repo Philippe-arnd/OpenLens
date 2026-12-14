@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MAX_SELECTOR, deviceClass, hidden, inpParts, lcpParts, resourcePath, selector, stable, type El } from "../src/attribution";
+import { MAX_LABEL, MAX_SELECTOR, authorLabel, deviceClass, hidden, inpParts, lcpParts, resourcePath, selector, stable, type El } from "../src/attribution";
 
 /** A fake element: tag, attributes, parent. */
 function node(tag: string, attrs: Record<string, string> = {}, parent: El | null = null): El {
@@ -74,4 +74,36 @@ test("a touch screen is a phone or a tablet by its size, a mouse is a desktop", 
   assert.equal(deviceClass(false, 400), "desktop");
   assert.notEqual(deviceClass(true, 390), deviceClass(true, 820));
   assert.notEqual(deviceClass(true, 820), "desktop");
+});
+
+/** The element then its ancestors, as `describe` reads them. */
+function up(el: El): El[] {
+  const out: El[] = [];
+  for (let n: El | null = el; n; n = n.parentElement) out.push(n);
+  return out;
+}
+
+test("an author label names the element, from its nearest labelled ancestor within 3 levels", () => {
+  const dialog = node("div", { "aria-label": "Delete task", role: "dialog" });
+  const near = node("svg", {}, node("span", {}, node("button", {}, dialog)));
+  assert.equal(authorLabel(up(near)), "Delete task");
+  const far = node("svg", {}, node("span", {}, node("span", {}, node("button", {}, dialog))));
+  assert.equal(authorLabel(up(far)), "");
+  // The element's own label wins over an ancestor's, aria-label over title.
+  const own = node("button", { title: "Close", "aria-label": "Close dialog" }, dialog);
+  assert.equal(authorLabel(up(own)), "Close dialog");
+  assert.ok(authorLabel(up(node("button", { title: "x".repeat(200) }))).length <= MAX_LABEL);
+});
+
+test("an author label survives a bare mask but not ignore, mask=all or personal data", () => {
+  const masked = node("button", { title: "Archive" }, node("section", { "data-openlens-mask": "" }));
+  assert.equal(authorLabel(up(masked)), "Archive");
+  const strict = node("button", { title: "Buy milk" }, node("section", { "data-openlens-mask": "all" }));
+  assert.equal(authorLabel(up(strict)), "");
+  const ignored = node("button", { title: "Archive" }, node("section", { "data-openlens-ignore": "" }));
+  assert.equal(authorLabel(up(ignored)), "");
+  assert.equal(authorLabel(up(node("button", { title: ["Mail ann", "example.org"].join("@") }))), "");
+  assert.equal(authorLabel(up(node("button", { "aria-label": "Call 0612345678" }))), "");
+  // mask="all" still masks like a bare mask everywhere else.
+  assert.ok(hidden(strict) === hidden(masked) && hidden(strict) > 0);
 });

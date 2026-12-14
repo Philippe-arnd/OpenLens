@@ -652,9 +652,28 @@ pub(crate) fn source_from(map: Option<&FeatureMap>, from: &str) -> String {
             format!(
                 "(SELECT uuid, event, distinct_id, session_id, timestamp, received_at, url, path, \
                  account, plan, environment, release, flags, properties, date, {VITAL_COLUMNS}, {FACT_COLUMNS}, \
-                 {role} AS role, {feature} AS feature FROM {from}) AS events"
+                 {role} AS role, {feature} AS feature, feature AS {OWN_FEATURE} FROM {from}) AS events"
             )
         }
+    }
+}
+
+/// The column of a projection [`source`] makes with a map that keeps the
+/// feature an event named itself (`$feature`, from a `data-feature`
+/// ancestor of a click), before the map's routes and success events
+/// claim it (#988, D-158). A click whose `feature` is set but whose own
+/// feature is not fell back to its page's feature.
+const OWN_FEATURE: &str = "own_feature";
+
+/// The column of `src` (a [`source`]) holding an event's own feature:
+/// [`OWN_FEATURE`] in a map's projection, else `feature` itself (no map
+/// resolves anything there).
+#[must_use]
+pub(crate) fn own_feature(src: &str) -> &'static str {
+    if src.contains(&format!(" AS {OWN_FEATURE} ")) {
+        OWN_FEATURE
+    } else {
+        "feature"
     }
 }
 

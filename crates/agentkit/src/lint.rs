@@ -20,6 +20,9 @@ const EXT: &[&str] = &[
     "blade", "hbs", "mustache", "rs", "go", "cs", "cshtml",
 ];
 const MAX_FILES: usize = 20_000;
+/// What the lint cannot see (#988): clicked elements with no
+/// `data-feature` show only in usage.
+const CLICKS: &str = "this lint reads the code, not usage: clicked buttons with no data-feature, counted for their page's feature, are listed with their author labels (aria-label, title) by map_health (finding `fallback`, `openlens-cli features lint --live`)";
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Collect the text of the app's source files (bounded).
@@ -69,7 +72,7 @@ pub(crate) fn lint_map(map_text: &str) -> Value {
     let issues: Vec<Value> = parsed.issues.iter().map(|i| json!(i)).collect();
     let errors = issues.iter().filter(|i| i["level"] == "error").count();
     json!({ "valid": parsed.map.is_some(), "errors": errors, "warnings": issues.len() - errors, "issues": issues,
-        "code_checked": false,
+        "code_checked": false, "clicks": CLICKS,
         "note": "only the map was checked: this MCP server reads no file. Check it against the code with `openlens-cli features lint --src .` in the app's CI" })
 }
 
@@ -107,7 +110,7 @@ pub fn lint(map_text: &str, src: &Path) -> Value {
         }
     }
     let errors = issues.iter().filter(|i| i["level"] == "error").count();
-    json!({ "valid": parsed.map.is_some(), "errors": errors, "warnings": issues.len() - errors, "issues": issues })
+    json!({ "valid": parsed.map.is_some(), "errors": errors, "warnings": issues.len() - errors, "issues": issues, "clicks": CLICKS })
 }
 
 #[cfg(test)]
