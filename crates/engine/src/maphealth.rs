@@ -465,16 +465,24 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     // Clicks on elements with no data-feature, counted for their page's
     // feature (#988): a hint to tag the controls that are their own
     // feature. Information only: the route claims them rightly.
-    let mut fallback: BTreeMap<&str, (i64, Vec<(&str, i64)>, i64)> = BTreeMap::new();
+    let mut fallback: BTreeMap<&str, Fallback<'_>> = BTreeMap::new();
     for (feat, label, n) in &u.fallback {
         let e = fallback.entry(feat.as_str()).or_default();
-        e.0 += n;
+        e.clicks += n;
         match label {
-            Some(l) => e.1.push((l.as_str(), *n)),
-            None => e.2 += n,
+            Some(l) => e.labels.push((l.as_str(), *n)),
+            None => e.bare += n,
         }
     }
-    for (feat, (n, mut labels, bare)) in fallback {
+    for (
+        feat,
+        Fallback {
+            clicks: n,
+            mut labels,
+            bare,
+        },
+    ) in fallback
+    {
         if n < MIN_FALLBACK {
             continue;
         }
@@ -958,6 +966,15 @@ pub async fn feature_context(
             .collect(),
         definition: def,
     }))
+}
+
+/// One feature's clicks that fell back to it from the route (#988): all of
+/// them, by author label, and those with no label.
+#[derive(Default)]
+struct Fallback<'a> {
+    clicks: i64,
+    labels: Vec<(&'a str, i64)>,
+    bare: i64,
 }
 
 #[cfg(test)]
