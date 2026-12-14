@@ -5,7 +5,9 @@ name: coverage
 # main (not on PRs, to keep the PR gate fast) and on demand. Report only:
 # the floor comes once the first numbers are known. Every week,
 # cargo-mutants changes the engine's code one mutation at a time; the
-# mutants no test catches are listed in one rolling issue.
+# mutants no test catches are listed in one rolling issue. The engine has
+# about 9,000 mutants (some 40 hours), so each week tests one shard of 16,
+# picked by the ISO week: the whole engine every 16 weeks.
 on:
   push:
     branches: [main]
@@ -92,9 +94,12 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2
         with:
           tool: cargo-mutants
-      - name: mutate the engine
+      - name: mutate the engine (this week's shard)
         # Exit code 2 means "some mutants survived": that is the report, not a failure.
-        run: cargo mutants -p openlens-engine --no-shuffle -j 2 || [ $? -eq 2 ]
+        run: |
+          shard="$(( 10#$(date -u +%V) % 16 ))/16"
+          echo "SHARD=$shard" >> "$GITHUB_ENV"
+          cargo mutants -p openlens-engine --no-shuffle -j 2 --shard "$shard" || [ $? -eq 2 ]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
@@ -110,7 +115,7 @@ jobs:
           title="Surviving mutants (engine)"
           n=$(wc -l < mutants.out/missed.txt 2>/dev/null || echo 0)
           {
-            echo "Weekly \`cargo mutants -p openlens-engine\` on ${GITHUB_SHA::7} ($RUN): **$n** mutants no test catches. Each line is a change to the code that every test still passes: add a test that fails on it, or say why it is harmless (#313)."
+            echo "Weekly \`cargo mutants -p openlens-engine --shard $SHARD\` on ${GITHUB_SHA::7} ($RUN): **$n** mutants no test catches in this shard (one of 16, a new one each week). Each line is a change to the code that every test still passes: add a test that fails on it, or say why it is harmless (#313)."
             echo
             echo '```'
             head -n 200 mutants.out/missed.txt 2>/dev/null || true
