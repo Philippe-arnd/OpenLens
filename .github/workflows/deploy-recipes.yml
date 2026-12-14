@@ -121,7 +121,9 @@ jobs:
           done
       - name: a crash is restarted by systemd
         run: |
-          docker exec sd systemctl kill -s KILL openlens
+          # Only the main process: killing the whole cgroup races its threads,
+          # which die with it, and systemctl then exits non-zero (2026-12-12).
+          docker exec sd systemctl kill --kill-whom=main -s KILL openlens
           sleep 8
           for _ in $(seq 1 30); do docker exec sd openlens healthcheck && break; sleep 1; done
           docker exec sd openlens healthcheck
