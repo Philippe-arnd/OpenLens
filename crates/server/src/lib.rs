@@ -73,6 +73,7 @@ mod s3;
 mod scopes;
 mod sdk_bundles;
 pub mod secrets;
+mod self_usage;
 mod serve;
 mod settings;
 mod setup;
@@ -423,6 +424,21 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             t.tick().await;
             let _turn = lock.lock().await;
             backups::tick(&st).await;
+        }
+    });
+    // OpenLens's own footprint (#990): a start counted now, then the
+    // resident memory sampled every minute into today's row.
+    let st = state.clone();
+    let mut t = every(Duration::ZERO, Duration::from_secs(60));
+    tokio::spawn(async move {
+        let s = st.clone();
+        let _ = tokio::task::spawn_blocking(move || self_usage::boot(&s)).await;
+        loop {
+            t.tick().await;
+            let s = st.clone();
+            if let Err(err) = tokio::task::spawn_blocking(move || self_usage::sample(&s)).await {
+                tracing::warn!(%err, "footprint sample crashed");
+            }
         }
     });
     // Alerts: every minute; probes can be slow, so each round is its own task.

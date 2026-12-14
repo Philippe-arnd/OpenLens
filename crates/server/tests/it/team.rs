@@ -372,6 +372,28 @@ async fn operators_get_metrics_readiness_and_request_ids() {
     assert!(
         after.contains("openlens_buffered_events") && after.contains("openlens_disk_free_bytes")
     );
+    // OpenLens's own footprint (#990): the start time always; the
+    // resident memory where `/proc` reports it; the data bytes by kind
+    // only once the disk is measured (not yet here).
+    assert!(after.contains("openlens_process_start_time_seconds "));
+    if std::path::Path::new("/proc/self/status").exists() {
+        let rss: u64 = after
+            .lines()
+            .find_map(|l| l.strip_prefix("openlens_process_resident_bytes "))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(rss > 0);
+    }
+    assert!(!after.contains("openlens_data_bytes{"), "{after}");
+    // `capacity` carries the memory and the daily history.
+    h.state.meta.record_self_start(chrono::Utc::now()).unwrap();
+    let cap: serde_json::Value =
+        serde_json::from_str(&body_text(get(&h, "/api/capacity", None, true).await).await).unwrap();
+    assert!(cap["history"][0]["restarts"].as_i64() > Some(0), "{cap}");
+    if std::path::Path::new("/proc/self/status").exists() {
+        assert!(cap["memory"]["rss_bytes"].as_u64() > Some(0), "{cap}");
+    }
     // An id sent by the proxy comes back as is.
     let r = router(h.state.clone())
         .oneshot(

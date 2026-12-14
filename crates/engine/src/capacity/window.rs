@@ -267,6 +267,7 @@ mod tests {
                     }),
                 }],
                 measured_at: "2026-11-27T00:00:00Z".into(),
+                kinds: Default::default(),
             }),
             budget_override: None,
         }

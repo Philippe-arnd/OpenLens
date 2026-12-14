@@ -92,6 +92,76 @@ pub struct Usage {
     pub projects: Vec<ProjectUse>,
     /// When it was measured (RFC 3339).
     pub measured_at: String,
+    /// OpenLens's other files by kind (#990), part of `used`.
+    #[serde(default)]
+    pub kinds: Kinds,
+}
+
+/// Bytes of OpenLens's own files besides events and recordings (#990),
+/// measured with `used`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kinds {
+    /// The write-ahead log (`wal/`).
+    pub wal: u64,
+    /// The metadata store (`meta.db` and its SQLite journal files).
+    pub meta: u64,
+    /// Backups kept under the data directory (`backups/`, the upgrade copy
+    /// included).
+    pub backups: u64,
+}
+
+/// The kinds of `openlens_data_bytes{kind}`, in order.
+pub const DATA_KINDS: [&str; 6] = ["events", "replays", "wal", "meta", "backups", "other"];
+
+impl Usage {
+    /// `used` by kind ([`DATA_KINDS`]): events, recordings, the WAL, the
+    /// metadata store, backups, and `other` for the rest. Each part is
+    /// capped at what is left of `used` (the walks are not one snapshot),
+    /// so the parts always add up to `used` exactly.
+    #[must_use]
+    pub fn by_kind(&self) -> [(&'static str, u64); 6] {
+        let (events, replays) = self.projects.iter().fold((0u64, 0u64), |(e, r), p| {
+            (
+                e.saturating_add(p.event_bytes),
+                r.saturating_add(p.replay_bytes),
+            )
+        });
+        let mut left = self.used;
+        let mut take = |n: u64| {
+            let n = n.min(left);
+            left -= n;
+            n
+        };
+        let parts = [
+            take(events),
+            take(replays),
+            take(self.kinds.wal),
+            take(self.kinds.meta),
+            take(self.kinds.backups),
+        ];
+        [
+            (DATA_KINDS[0], parts[0]),
+            (DATA_KINDS[1], parts[1]),
+            (DATA_KINDS[2], parts[2]),
+            (DATA_KINDS[3], parts[3]),
+            (DATA_KINDS[4], parts[4]),
+            (DATA_KINDS[5], left),
+        ]
+    }
+}
+
+/// The server process's memory now (#990), from `/proc/self/status`:
+/// the process's resident set, not the container's cgroup figure that
+/// `docker stats` shows (which also counts the page cache).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Memory {
+    /// Resident memory now (`VmRSS`), bytes.
+    pub rss_bytes: u64,
+    /// Largest resident memory since the start (`VmHWM`), bytes, when
+    /// the system reports it.
+    pub peak_bytes: Option<u64>,
+    /// When the server started (RFC 3339).
+    pub started_at: String,
 }
 
 /// What the derivation reads.
@@ -191,6 +261,13 @@ pub struct Capacity {
     pub projects: Vec<ProjectShare>,
     /// When the disk was last measured.
     pub measured_at: Option<String>,
+    /// The server process's memory now (#990); `None` when the system
+    /// does not report it.
+    pub memory: Option<Memory>,
+    /// OpenLens's own footprint, one row per UTC day, oldest first (the
+    /// last 90 days, #990): resident memory min, mean and max, the bytes
+    /// under the data directory, and the starts.
+    pub history: Vec<openlens_meta::SelfUsageDay>,
 }
 
 impl Capacity {
@@ -214,6 +291,8 @@ impl Capacity {
             stats_window: window::default_cap(reason),
             projects: Vec::new(),
             measured_at: None,
+            memory: None,
+            history: Vec::new(),
         }
     }
 }
@@ -511,6 +590,7 @@ mod tests {
                     stats: None,
                 }],
                 measured_at: "2026-11-27T00:00:00Z".into(),
+                kinds: Kinds::default(),
             }),
             budget_override: None,
         }
@@ -650,6 +730,27 @@ mod tests {
         let c = derive(&host(2_000 * GB, 0, EVENTS, 0));
         assert!(!c.derived);
         assert_eq!(replays(&c), REPLAYS_PER_DAY_FLOOR);
+    }
+
+    #[test]
+    fn the_kinds_always_add_up_to_what_is_used() {
+        let mut u = host(2_000 * GB, 0, EVENTS, RECORDING).usage.unwrap();
+        let data = u.used;
+        u.used = data + 3 * GB;
+        u.kinds = Kinds {
+            wal: GB,
+            meta: GB / 2,
+            backups: GB,
+        };
+        let sum = |u: &Usage| u.by_kind().iter().map(|(_, n)| n).sum::<u64>();
+        assert_eq!(sum(&u), u.used);
+        let other = u.by_kind()[5].1;
+        assert!(other > 0 && other < GB, "{:?}", u.by_kind());
+        // Parts measured larger than the total (walks a moment apart)
+        // still add up to it, with nothing left over.
+        u.kinds.backups = 10 * GB;
+        assert_eq!(sum(&u), u.used);
+        assert_eq!(u.by_kind()[5].1, 0);
     }
 
     #[test]
