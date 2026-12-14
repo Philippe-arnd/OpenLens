@@ -59,7 +59,9 @@ jobs:
       - name: wait for the image (tags are built by release.yml)
         if: github.ref_type == 'tag'
         run: |
-          for i in $(seq 1 60); do docker pull -q "ghcr.io/philippe-arnd/openlens:$TAG" && exit 0; sleep 30; done
+          # Up to 60 minutes: the amd64 build alone took 31 minutes on
+          # 2026-12-12 and the image came out 14 s after a 30-minute wait.
+          for i in $(seq 1 120); do docker pull -q "ghcr.io/philippe-arnd/openlens:$TAG" && exit 0; sleep 30; done
           exit 1
       - name: install
         run: |
