@@ -34,10 +34,26 @@ pub const DESKTOP_FROM: i64 = 1024;
 /// click from the keyboard, or an SDK older than heatmaps).
 const VW: &str = "CAST(regexp_match(properties, '\"\\$vw\":([0-9]+)')[1] AS DOUBLE)";
 
-/// What a click is called: its feature, else its visible text, else its
-/// tag.
-pub(crate) const LABEL: &str = "coalesce(feature, regexp_match(properties, '\"\\$text\":\"([^\"]{1,60})\"')[1], \
-     regexp_match(properties, '\"\\$tag\":\"([a-z0-9-]+)\"')[1], '?')";
+/// A click's author label (`$label`: the `aria-label` or `title` the
+/// app's authors gave it, #988).
+pub(crate) const AUTHOR_LABEL: &str =
+    "regexp_match(properties, '\"\\$label\":\"([^\"]{1,60})\"')[1]";
+/// A click's visible text (`$text`).
+pub(crate) const TEXT: &str = "regexp_match(properties, '\"\\$text\":\"([^\"]{1,60})\"')[1]";
+/// A click's tag (`$tag`).
+pub(crate) const TAG: &str = "regexp_match(properties, '\"\\$tag\":\"([a-z0-9-]+)\"')[1]";
+
+/// What a click is called, in a query over `src` (a [`crate::source`]):
+/// the feature its element names (`data-feature`), else the element
+/// itself: its author label, else its visible text, else its tag. A
+/// feature the click only gets from its page's route does not name it
+/// (#988, D-158): it stays the click's feature, as context.
+pub(crate) fn label(src: &str) -> String {
+    let own = crate::own_feature(src);
+    format!(
+        "CASE WHEN {own} IS NOT NULL THEN feature ELSE coalesce({AUTHOR_LABEL}, {TEXT}, {TAG}, '?') END"
+    )
+}
 
 /// 1 for a rage click, else 0.
 const RAGE: &str = "CASE WHEN properties LIKE '%\"$rage\":true%' THEN 1 ELSE 0 END";
@@ -98,7 +114,8 @@ fn only(viewport: Option<Viewport>, expr: &str) -> String {
 /// A clicked element.
 #[derive(Debug, Clone, Serialize)]
 pub struct Hotspot {
-    /// Feature, else visible text, else tag.
+    /// The feature its element names (`data-feature`), else its author
+    /// label (`aria-label`, `title`), else its visible text, else its tag.
     pub label: String,
     /// The feature of the map that claims the click, when one does.
     pub feature: Option<String>,
@@ -157,9 +174,10 @@ pub async fn pages(
          WHERE d IS NOT NULL GROUP BY path"
     );
     let vf = only(viewport, "vw");
+    let label = label(src);
     let clicks_sql = format!(
         "SELECT path, label, feat, count(*) AS clicks, sum(rage) AS rage FROM ( \
-           SELECT path, {LABEL} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
+           SELECT path, {label} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
            FROM {src} WHERE {w} AND event = '$click' AND path IS NOT NULL) c \
          WHERE true{vf} GROUP BY path, label, feat ORDER BY clicks DESC LIMIT 400"
     );
@@ -287,9 +305,9 @@ pub struct ViewportClicks {
 /// The most clicked elements [`page_elements`] lists.
 pub const PAGE_ELEMENTS: usize = 20;
 
-/// What is clicked on `path`: the 20 most clicked elements (by feature,
-/// else visible text, else tag; with `viewport`, only the clicks of that
-/// class), and every click of the page per viewport class.
+/// What is clicked on `path`: the 20 most clicked elements (by the feature
+/// their element names, else author label, text or tag; with `viewport`,
+/// only the clicks of that class), and every click of the page per viewport class.
 pub async fn page_elements(
     q: &QueryEngine,
     project: &str,
@@ -303,8 +321,9 @@ pub async fn page_elements(
     let p = crate::bind(&mut params, path)?;
     let q = &q.with_params(&params);
     let vf = only(viewport, "vw");
+    let label = label(src);
     let base = format!(
-        "SELECT {LABEL} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
+        "SELECT {label} AS label, feature AS feat, {RAGE} AS rage, {VW} AS vw \
          FROM {src} WHERE {w} AND event = '$click' AND path = {p}"
     );
     let elements_sql = format!(

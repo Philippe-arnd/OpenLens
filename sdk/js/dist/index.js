@@ -74,6 +74,19 @@ function hidden(el2) {
   }
   return h;
 }
+function personal(text) {
+  return text.includes("@") || /\d{7,}/.test(text);
+}
+var MAX_LABEL = 60;
+function authorLabel(up) {
+  if (up.some((x) => x.hasAttribute("data-openlens-ignore") || x.getAttribute("data-openlens-mask") === "all")) return "";
+  for (const x of up.slice(0, 4)) {
+    const raw = x.getAttribute("aria-label") || x.getAttribute("title") || "";
+    const label = raw.replace(/\s+/g, " ").trim().slice(0, MAX_LABEL);
+    if (label) return personal(label) ? "" : label;
+  }
+  return "";
+}
 function selector(el2) {
   const h = hidden(el2);
   if (!el2 || h > 1) return "";
@@ -564,9 +577,6 @@ function cleanUrl(href) {
   });
   return kept.length ? `${base2}?${kept.join("&")}` : base2 || "";
 }
-function personal(text) {
-  return text.includes("@") || /\d{7,}/.test(text);
-}
 function base() {
   const p = {
     $current_url: cleanUrl(location.href),
@@ -868,6 +878,8 @@ function describe(el2, path) {
     const text = (el2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (text && (f || !personal(text))) p.$text = text;
   }
+  const label = authorLabel(up);
+  if (label) p.$label = label;
   const href = masked ? null : el2.getAttribute("href");
   if (href) p.$href = (_a = href.split("?")[0]) == null ? void 0 : _a.slice(0, 200);
   return p;

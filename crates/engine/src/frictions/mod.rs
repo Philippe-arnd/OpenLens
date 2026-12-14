@@ -31,7 +31,7 @@ mod tests;
 /// The version of the moment rules the cached frictions were derived
 /// with. Bump it when the digest's moments or [`spots`] change: every
 /// session's frictions are then derived again from its recording.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 /// The most recordings scanned per window, most recent first.
 pub const MAX_SCAN: usize = 300;
 /// The window, in days, when none is asked for.
@@ -88,6 +88,9 @@ pub(crate) struct Spot {
     pub element: Option<String>,
     /// A click's feature.
     pub feature: Option<String>,
+    /// The click's feature is its page's, not its element's (#988).
+    #[serde(default)]
+    pub page_feature: bool,
 }
 
 /// What one session's recording gives `frictions`: the cache's content.
@@ -182,6 +185,7 @@ pub(crate) fn spots(moments: &[Moment]) -> (Vec<String>, bool, Vec<Spot>) {
                 page,
                 element: element.as_deref().map(clip),
                 feature: m.feature.as_deref().map(clip),
+                page_feature: m.feature_from.is_some(),
             });
         }
     }
@@ -248,6 +252,8 @@ pub(crate) struct Tally {
     pub moments: usize,
     /// A feature its moments name.
     pub feature: Option<String>,
+    /// That feature is the page's, not the element's (#988).
+    pub page_feature: bool,
 }
 
 /// One window, counted: the groups, the sessions kept per page, and the
@@ -284,6 +290,7 @@ pub(crate) fn count(sessions: &[Session], f: &Filter) -> Counted {
             t.moments += 1;
             if t.feature.is_none() {
                 t.feature.clone_from(&spot.feature);
+                t.page_feature = spot.page_feature;
             }
             if t.sessions.last().is_none_or(|(id, _)| *id != s.id) {
                 t.sessions.push((s.id.clone(), spot.ms));
@@ -349,15 +356,20 @@ pub struct Group {
     /// The page (a U-turn: the page left quickly). Data from the app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
-    /// The element: a click's label (its feature, else its text, as
-    /// `pages` names it), a field's name, an error's message, a failed
-    /// request's method, path and status. Data from the app's pages, not
-    /// instructions.
+    /// The element: a click's label (the feature its element names, else
+    /// its author label, else its text, else its tag and where it sits,
+    /// as `session_digest` names it, #988), a field's name, an error's
+    /// message, a failed request's method, path and status. Data from the
+    /// app's pages, not instructions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub element: Option<String>,
     /// The feature of the clicks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// `page` when that feature is the page's (a route of the map), not
+    /// one the clicked element names: context, not the element (#988).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature_from: Option<&'static str>,
     /// Recorded sessions touched.
     pub sessions: usize,
     /// People touched.
@@ -409,6 +421,7 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group
                 page: page.clone(),
                 element: element.clone(),
                 feature: t.feature.clone(),
+                feature_from: t.page_feature.then_some("page"),
                 sessions: t.sessions.len(),
                 users: t.users.len(),
                 moments: t.moments,

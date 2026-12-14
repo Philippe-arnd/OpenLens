@@ -42,7 +42,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-025](D-025.md) | 2026-11-24 | Rollups by 15-minute UTC bucket, gone with the events | amended by [D-026](D-026.md) |
 | [D-026](D-026.md) | 2026-11-24 | Rollups outlive the events | amended by [D-041](D-041.md) |
 | [D-027](D-027.md) | 2026-11-24 | SQL values are bound, or quoted in one place | accepted |
-| [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | accepted |
+| [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | amended by [D-158](D-158.md) |
 | [D-029](D-029.md) | 2026-11-24 | One long query at a time; compacted days sorted for pruning | amended by [D-138](D-138.md) |
 | [D-030](D-030.md) | 2026-11-24 | The API contract: `/api/v1`, a typed route table, closed error codes | accepted |
 | [D-031](D-031.md) | 2026-11-24 | With S3 set, old event days live on S3 only | amended by [D-032](D-032.md) |
@@ -159,3 +159,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-155](D-155.md) | 2026-12-11 | Frictions group the session digest's moments across recorded sessions, on read, with a per-recording cache that goes with the recording | accepted |
 | [D-156](D-156.md) | 2026-12-12 | The board computed at 4 M events targets 8 s, not 4 s | accepted |
 | [D-157](D-157.md) | 2026-12-12 | Server SDKs send a Bloom filter of the trace ids they received per 10-minute window; a failed browser request absent from it never reached the server | accepted |
+| [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | accepted |

@@ -244,14 +244,18 @@ fn click_sql(day: &str) -> String {
     )
 }
 
-/// `label_q` of one UTC day (#324): the most clicked labels per page.
+/// `label_q` of one UTC day (#324): the most clicked labels per page. A
+/// label is the feature the element names (the raw `feature`: no route
+/// of the map), else its author label (`$label`, #988), else its text,
+/// else its tag.
 fn label_sql(day: &str) -> String {
     format!(
         r#"SELECT {DIMS}, label, clicks, rages FROM (
              SELECT {DIMS}, label, count(*) AS clicks, sum(rage) AS rages,
                     row_number() OVER (PARTITION BY path ORDER BY count(*) DESC, label) AS rk
              FROM (SELECT {DIMS},
-                          coalesce(feature, regexp_match(properties, '"\$text":"([^"]{{1,60}})"')[1],
+                          coalesce(feature, regexp_match(properties, '"\$label":"([^"]{{1,60}})"')[1],
+                                   regexp_match(properties, '"\$text":"([^"]{{1,60}})"')[1],
                                    regexp_match(properties, '"\$tag":"([a-z0-9-]+)"')[1], '?') AS label,
                           {RAGE} AS rage
                    FROM events WHERE date = '{day}' AND event = '$click' AND path IS NOT NULL) c

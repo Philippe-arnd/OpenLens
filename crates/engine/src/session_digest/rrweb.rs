@@ -38,6 +38,9 @@ pub(crate) struct Click {
     /// A selector naming it (`button#save`, `[data-feature=notes.save]`),
     /// when the page structure was read.
     pub selector: Option<String>,
+    /// Where that element sits (#988): up to two of its ancestors,
+    /// outermost first (`dialog > div`), when the page structure was read.
+    pub within: Option<String>,
 }
 
 /// One change of a form field by the person.
@@ -169,6 +172,8 @@ struct Element {
     id: Option<String>,
     kind: Option<String>,
     button: bool,
+    /// `role=dialog` or `role=alertdialog`.
+    dialog: bool,
     feature: Option<String>,
 }
 
@@ -235,6 +240,10 @@ impl Dom {
                         id: short(a.id.as_ref()),
                         kind: short(a.kind.as_ref()).map(|k| k.to_ascii_lowercase()),
                         button: a.role.as_ref().and_then(Value::as_str) == Some("button"),
+                        dialog: matches!(
+                            a.role.as_ref().and_then(Value::as_str),
+                            Some("dialog" | "alertdialog")
+                        ),
                         feature: short(a.feature.as_ref()),
                     },
                 );
@@ -283,24 +292,52 @@ impl Dom {
         }
     }
 
-    /// A clicked element: is it (or an ancestor) clickable, and how to
-    /// name the closest one that is.
-    fn click(&self, chain: &[i64]) -> (bool, Option<String>) {
-        let hit = chain
+    /// One step of where an element sits: `dialog` for a dialog, else
+    /// its selector.
+    fn step(e: &Element) -> String {
+        if e.dialog || e.tag == "dialog" {
+            "dialog".to_owned()
+        } else {
+            Self::selector(e)
+        }
+    }
+
+    /// A clicked element: is it (or an ancestor) clickable, how to name
+    /// the closest one that is, and where that one sits: up to two of its
+    /// ancestors below `body`, outermost first, stopping at one with an
+    /// id or at a dialog, at most [`MAX_NAME`] characters (#988).
+    fn click(&self, chain: &[i64]) -> (bool, Option<String>, Option<String>) {
+        let named: Vec<&Element> = chain
             .iter()
             .filter_map(|i| self.nodes.get(i))
-            .find(|e| Self::clickable(e));
-        match hit {
-            Some(e) => (true, Some(Self::selector(e))),
-            None => (
-                false,
-                chain
-                    .iter()
-                    .filter_map(|i| self.nodes.get(i))
-                    .find(|e| !e.tag.is_empty())
-                    .map(Self::selector),
-            ),
+            .filter(|e| !e.tag.is_empty())
+            .collect();
+        let hit = named.iter().position(|e| Self::clickable(e));
+        let at = hit.unwrap_or(0);
+        let Some(e) = named.get(at) else {
+            return (false, None, None);
+        };
+        let mut steps: Vec<String> = Vec::new();
+        for a in named.iter().skip(at + 1) {
+            if steps.len() >= 2 || matches!(a.tag.as_str(), "body" | "html") {
+                break;
+            }
+            let s = Self::step(a);
+            let last = a.id.is_some() || s == "dialog";
+            steps.push(s);
+            if last {
+                break;
+            }
         }
+        steps.reverse();
+        let within = steps.join(" > ");
+        let n = within.chars().count();
+        let within: String = within.chars().skip(n.saturating_sub(MAX_NAME)).collect();
+        (
+            hit.is_some(),
+            Some(Self::selector(e)),
+            (!within.is_empty()).then_some(within),
+        )
     }
 
     /// A field's name: its `name`, else its selector.
@@ -387,12 +424,13 @@ fn read(rec: &mut Recording, dom: &mut Dom, ev: Event, t: i64) {
                     match (d.kind, d.id) {
                         (Some(CLICK), Some(id)) => {
                             let chain = dom.chain(id);
-                            let (clickable, selector) = dom.click(&chain);
+                            let (clickable, selector, within) = dom.click(&chain);
                             rec.clicks.push(Click {
                                 t,
                                 chain,
                                 clickable,
                                 selector,
+                                within,
                             });
                         }
                         (Some(FOCUS), Some(id)) => rec.focuses.push((t, id)),

@@ -16,6 +16,7 @@ fn moment(kind: Kind, ms: i64, page: Option<&str>) -> Moment {
         from: None,
         label: None,
         feature: None,
+        feature_from: None,
         field: None,
         count: None,
         secs: None,
@@ -36,6 +37,7 @@ fn spot(kind: Kind, page: &str, element: &str) -> Spot {
         page: Some(page.to_owned()),
         element: Some(element.to_owned()),
         feature: None,
+        page_feature: false,
     }
 }
 
@@ -476,4 +478,54 @@ fn the_sample_picks_the_most_recent_recordings_of_the_window() {
     assert_eq!(n, MAX_SCAN + 10, "the old one is outside");
     assert_eq!(picked.len(), MAX_SCAN);
     assert!(picked.windows(2).all(|w| w[0].started >= w[1].started));
+}
+
+/// #988: dead and rage clicks whose feature only comes from their page
+/// are grouped by their element, each with the page's feature as
+/// context, never into one group named after the feature.
+#[test]
+fn clicks_falling_back_to_their_page_feature_group_by_element() {
+    let click = |kind: Kind, ms: i64, label: &str| {
+        let mut m = moment(kind, ms, Some("/app"));
+        m.label = Some(label.to_owned());
+        m.feature = Some("board".to_owned());
+        m.feature_from = Some("page");
+        m
+    };
+    let (pages, _, s) = spots_of(vec![
+        moment(Kind::Page, 0, Some("/app")),
+        click(Kind::DeadClick, 1_000, "Delete task"),
+        click(Kind::DeadClick, 2_000, "button (no label) in dialog > div"),
+        click(Kind::Rage, 3_000, "Delete task"),
+    ]);
+    assert!(s.iter().all(|x| x.page_feature), "{s:?}");
+    let sessions = vec![session(
+        "s1",
+        "ann",
+        &pages.iter().map(String::as_str).collect::<Vec<_>>(),
+        s,
+    )];
+    let (groups, _) = rank(
+        &count(&sessions, &Filter::default()),
+        &Counted::default(),
+        "/r",
+    );
+    let dead: Vec<&Group> = groups
+        .iter()
+        .filter(|g| g.kind == Kind::DeadClick)
+        .collect();
+    assert_eq!(dead.len(), 2, "{groups:?}");
+    for g in &groups {
+        assert_ne!(g.element.as_deref(), Some("board"));
+        assert_eq!(g.feature.as_deref(), Some("board"));
+        assert_eq!(g.feature_from, Some("page"));
+    }
+    assert!(
+        groups
+            .iter()
+            .any(|g| g.kind == Kind::Rage && g.element.as_deref() == Some("Delete task"))
+    );
+    // The cache written before the flag existed still reads.
+    let old: Spot = serde_json::from_value(json!({"kind": "dead_click", "ms": 1, "page": "/app", "element": "board", "feature": "board"})).unwrap();
+    assert!(!old.page_feature);
 }

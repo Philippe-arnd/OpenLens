@@ -8,7 +8,7 @@
  */
 
 import { buildFingerprint, detectEnvironment, detectRelease, fnv, pageAssets } from "./env";
-import { type At, failFacts, netFacts } from "./attribution";
+import { type At, authorLabel, failFacts, netFacts, personal } from "./attribution";
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
 import { Repeats, errorKey } from "./repeats";
@@ -215,11 +215,6 @@ function cleanUrl(href: string): string {
     return k.startsWith("utm_") || k === "ref" || k === "gclid";
   });
   return kept.length ? `${base}?${kept.join("&")}` : base || "";
-}
-
-/** Click text that may name a person: an e-mail address or a long number. */
-function personal(text: string): boolean {
-  return text.includes("@") || /\d{7,}/.test(text);
 }
 
 function base(): Props {
@@ -608,6 +603,10 @@ function describe(el: Element, path?: EventTarget[]): Props {
     // be data shown to the user, kept only when it names nobody.
     if (text && (f || !personal(text))) p.$text = text;
   }
+  // The authors' own label (aria-label, title) names the element even
+  // under a bare data-openlens-mask; mask="all" drops it too (D-158).
+  const label = authorLabel(up);
+  if (label) p.$label = label;
   const href = masked ? null : el.getAttribute("href");
   if (href) p.$href = href.split("?")[0]?.slice(0, 200);
   return p;

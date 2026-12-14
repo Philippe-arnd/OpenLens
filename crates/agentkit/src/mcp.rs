@@ -142,7 +142,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "lint_feature_map",
                 effect: Effect::ReadOnly,
-                description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`).",
+                description: "Validate an openlens.features.yaml (`file`, relative to the read root, or its text as `content`) and check it against the app code under `src` (default: the read root). The HTTP endpoint (`/mcp`) reads no file: pass `content`; it checks the map only and says so (`code_checked: false`). Clicked buttons with no data-feature show only in usage: map_health lists them (finding `fallback`).",
                 input_schema: json!({"type":"object","properties":{"file":{"description":"Path of openlens.features.yaml, relative to the read root","type":"string"},"content":{"description":"The text of openlens.features.yaml, instead of file","type":"string"},"src":{"description":"Directory of the app code to check against, relative to the read root (default: the read root)","type":"string"}}}),
             },
             ToolSpec {
@@ -154,7 +154,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "map_health",
                 effect: Effect::ReadOnly,
-                description: "How good the pushed feature map is, measured on 30 days of usage: a score out of 100, findings ranked by impact (pages no feature claims, overlapping routes, dead features, success events that never fire or fire on every use, data-feature values not declared, requires contradicted by usage, a feature whose users split into separate paths (split it), two features almost always used together (merge them), steps done in another order than declared, routes new in the latest release that no feature claims), each with evidence and a YAML fix, plus the relations inferred between features (lift, which comes first, leads to value). Nothing is applied: edit the file, then push_feature_map.",
+                description: "How good the pushed feature map is, measured on 30 days of usage: a score out of 100, findings ranked by impact (pages no feature claims, overlapping routes, dead features, success events that never fire or fire on every use, data-feature values not declared, requires contradicted by usage, a feature whose users split into separate paths (split it), two features almost always used together (merge them), steps done in another order than declared, routes new in the latest release that no feature claims, and, as information that does not lower the score, clicks a week on buttons with no data-feature that fall back to their page's feature, with their author labels), each with evidence and a YAML fix, plus the relations inferred between features (lift, which comes first, leads to value). Nothing is applied: edit the file, then push_feature_map.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {

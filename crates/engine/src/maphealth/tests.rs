@@ -122,3 +122,54 @@ fn routes_and_keys_are_suggested_from_paths() {
     assert_eq!(key_for("/billing/:id/invoices"), "billing-invoices");
     assert_eq!(key_for("/"), "home");
 }
+
+/// #988: clicks on elements with no `data-feature` that a route gives to
+/// a feature are listed with their author labels, as information: the
+/// score and the feature's status do not move.
+#[test]
+fn clicks_that_fall_back_to_their_page_feature_are_listed_without_lowering_the_score() {
+    let m = openlens_featuremap::parse(MAP).map.unwrap();
+    let before = assess(&m, &usage());
+    let mut u = usage();
+    u.fallback = vec![
+        ("docs".into(), Some("Delete task".into()), 40),
+        ("docs".into(), Some("Archive".into()), 12),
+        ("docs".into(), None, 8),
+        ("share".into(), Some("Copy link".into()), 2),
+    ];
+    let h = assess(&m, &u);
+    let hints: Vec<&Finding> = h.findings.iter().filter(|f| f.kind == "fallback").collect();
+    assert_eq!(
+        hints.len(),
+        1,
+        "a feature with a few such clicks is not listed: {hints:?}"
+    );
+    let docs = hints[0];
+    assert_eq!(docs.feature.as_deref(), Some("docs"));
+    assert!(
+        docs.message.contains("60") && docs.message.contains("`docs`"),
+        "{}",
+        docs.message
+    );
+    let (del, arch) = (
+        docs.evidence.find("\"Delete task\"").unwrap(),
+        docs.evidence.find("\"Archive\"").unwrap(),
+    );
+    assert!(del < arch, "most clicked first: {}", docs.evidence);
+    assert!(
+        docs.evidence.contains("without a label"),
+        "{}",
+        docs.evidence
+    );
+    assert_eq!(h.score, before.score);
+    let status = |h: &MapHealth| {
+        h.features
+            .iter()
+            .find(|f| f.key == "docs")
+            .map(|f| f.status)
+    };
+    assert_eq!(status(&h), status(&before));
+    // Information comes after every warning.
+    let first_info = h.findings.iter().position(|f| f.level == "info").unwrap();
+    assert!(h.findings[first_info..].iter().all(|f| f.level == "info"));
+}

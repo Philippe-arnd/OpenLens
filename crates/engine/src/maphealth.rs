@@ -25,15 +25,21 @@ use crate::{Filters, OCCURRENCES, Result, int, source, text};
 const MIN_USERS: i64 = 20;
 /// Findings kept (the highest impact first).
 const MAX_FINDINGS: usize = 50;
+/// A feature's clicks a week that fall back to it from their page, from
+/// which they are a `fallback` finding (#988).
+const MIN_FALLBACK: i64 = 10;
+/// Author labels listed in a `fallback` finding.
+const FALLBACK_LABELS: usize = 5;
 
 /// One problem with the map, and how to fix it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Finding {
     /// `coverage`, `overlap`, `dead`, `success_never`, `success_always`,
     /// `undeclared`, `requires`, `too_big`, `too_small`, `step_order`, `drift`,
-    /// `plan_gap` (#712).
+    /// `plan_gap` (#712), `fallback` (#988).
     pub kind: &'static str,
-    /// `error` or `warning`.
+    /// `error` or `warning`, which lower the score, or `info`, which
+    /// does not.
     pub level: &'static str,
     /// The feature concerned, if any.
     pub feature: Option<String>,
@@ -193,6 +199,10 @@ pub struct Usage {
     /// Raw plan values sent, with their users, last 30 days (#712): read
     /// only when the map declares plans.
     pub plans: Vec<(String, i64)>,
+    /// Clicks of the last 7 days whose feature is their page's (a route),
+    /// not a `data-feature` of their element (#988): (feature, author
+    /// label, clicks), most clicked first.
+    pub fallback: Vec<(String, Option<String>, i64)>,
 }
 
 fn finding(
@@ -452,6 +462,46 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             ));
         }
     }
+    // Clicks on elements with no data-feature, counted for their page's
+    // feature (#988): a hint to tag the controls that are their own
+    // feature. Information only: the route claims them rightly.
+    let mut fallback: BTreeMap<&str, (i64, Vec<(&str, i64)>, i64)> = BTreeMap::new();
+    for (feat, label, n) in &u.fallback {
+        let e = fallback.entry(feat.as_str()).or_default();
+        e.0 += n;
+        match label {
+            Some(l) => e.1.push((l.as_str(), *n)),
+            None => e.2 += n,
+        }
+    }
+    for (feat, (n, mut labels, bare)) in fallback {
+        if n < MIN_FALLBACK {
+            continue;
+        }
+        labels.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let mut listed: Vec<String> = labels
+            .iter()
+            .take(FALLBACK_LABELS)
+            .map(|(l, c)| format!("{} ({c})", serde_json::to_string(l).unwrap_or_default()))
+            .collect();
+        if labels.len() > FALLBACK_LABELS {
+            listed.push(format!("{} more labels", labels.len() - FALLBACK_LABELS));
+        }
+        if bare > 0 {
+            listed.push(format!("{bare} clicks without a label"));
+        }
+        findings.push(finding(
+            "fallback",
+            "info",
+            Some(feat),
+            format!("{n} clicks a week on buttons with no data-feature fall back to `{feat}`"),
+            format!("last 7 days, by author label (aria-label or title): {}", listed.join(", ")),
+            Some(format!(
+                "# Tag the controls that are a feature of their own in the app's code,\n# e.g. <button data-feature=\"<key>\" ...>, then declare it:\n- key: <key>\n  name: <name>\n  success: <event that means value>\n# Controls that belong to `{feat}` can stay as they are."
+            )),
+            n,
+        ));
+    }
     // Ladder and `requires` contradicted by usage.
     let mut users_of: HashMap<&str, HashSet<&str>> = HashMap::new();
     for (user, f) in &u.pairs {
@@ -531,7 +581,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             }
         }
     }
-    for f in &findings {
+    for f in findings.iter().filter(|f| f.level != "info") {
         if let Some(k) = &f.feature
             && let Some(i) = pos.get(k.as_str())
             && rows[*i].status == "ok"
@@ -539,9 +589,14 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             rows[*i].status = "issues";
         }
     }
+    let rank = |level: &str| match level {
+        "error" => 2,
+        "warning" => 1,
+        _ => 0,
+    };
     findings.sort_by(|a, b| {
-        (b.level == "error")
-            .cmp(&(a.level == "error"))
+        rank(b.level)
+            .cmp(&rank(a.level))
             .then(b.impact.cmp(&a.impact))
     });
     findings.truncate(MAX_FINDINGS);
@@ -598,6 +653,15 @@ async fn measure(
         "SELECT feature, count(*) AS n FROM events WHERE {w30} AND feature IS NOT NULL \
          GROUP BY feature ORDER BY n DESC LIMIT 200"
     );
+    // Clicks whose feature only comes from their page (#988).
+    let w7 = f.clause(7)?;
+    let own = crate::own_feature(&src);
+    let fallback = format!(
+        "SELECT feature, label, count(*) AS n FROM (SELECT feature, {} AS label FROM {src} \
+         WHERE {w7} AND event = '$click' AND {own} IS NULL AND feature IS NOT NULL) c \
+         GROUP BY feature, label ORDER BY n DESC LIMIT 500",
+        crate::pages::AUTHOR_LABEL
+    );
     let laddered: HashSet<&str> = m
         .features
         .iter()
@@ -617,12 +681,18 @@ async fn measure(
         .filter_map(|x| crate::lit(&x.key).ok())
         .collect();
     let mut u = Usage::default();
-    let (b, c, people) = futures::join!(
+    let (b, c, fb, people) = futures::join!(
         q.sql(project, &paths),
         q.sql(project, &tagged),
+        q.sql(project, &fallback),
         days.usage(q, project, m, f, &pair_keys, &mut u)
     );
     people?;
+    for r in &fb?.rows {
+        if let Some(k) = text(r, "feature") {
+            u.fallback.push((k, text(r, "label"), int(r, "n")));
+        }
+    }
     for r in &b?.rows {
         if let Some(p) = text(r, "path") {
             let mapped = r

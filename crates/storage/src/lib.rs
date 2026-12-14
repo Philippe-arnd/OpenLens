@@ -784,7 +784,7 @@ fn rewrite_day(
 pub const CLICK_DETAIL_DAYS: i64 = 30;
 
 /// Click properties dropped after [`CLICK_DETAIL_DAYS`].
-const CLICK_DETAIL: [&str; 7] = ["$text", "$tag", "$id", "$href", "$x", "$y", "$vw"];
+const CLICK_DETAIL: [&str; 8] = ["$text", "$label", "$tag", "$id", "$href", "$x", "$y", "$vw"];
 
 const TRIMMED: &str = ".clicks-trimmed";
 

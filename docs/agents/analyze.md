@@ -51,7 +51,9 @@ Start from the summaries and drill down only where something stands out. Every t
 | Anything else | `sql` (read-only DataFusion on `events`) | prune with `date >= 'YYYY-MM-DD'` |
 | Deep, offline analysis | `openlens-cli export --from --to --out events.jsonl` (raw events, day by day) | your own tools |
 
-**Map health score:** 100, minus up to 40 for the share of pages and clicks no feature claims, minus 10 per error and 4 per warning, never below 0. A coverage gap of 10% or more of all pages and clicks is an error; every other finding is a warning. Rates are not judged below 20 users. Fix the map first when the score is low: every per-feature number depends on it.
+**Map health score:** 100, minus up to 40 for the share of pages and clicks no feature claims, minus 10 per error and 4 per warning, never below 0. A coverage gap of 10% or more of all pages and clicks is an error; every other finding is a warning, except `fallback` (#988, D-158), which is `info` and lowers nothing: 10 or more clicks over the last 7 days on elements with no `data-feature` that a feature gets only from its page's route, with their author labels (`$label`). Tag the ones that are a feature of their own. Rates are not judged below 20 users.
+
+**Fallback clicks** (#988, D-158): in `pages`, `session_digest` and `frictions`, a click is named by the feature its element names (`data-feature`); a click whose feature comes only from its page's route is named by its element instead (author label, else text, else `button (no label) in dialog > div`, else the tag), and carries `feature_from: "page"`. Read such a friction as "this control on the page", not "the whole feature". Fix the map first when the score is low: every per-feature number depends on it.
 
 **Suggestions from sessions (#283)**, last 30 days, each a warning with a YAML fix (nothing changes the map until you push it):
 

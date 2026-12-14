@@ -81,6 +81,7 @@ Flags are fetched at init and after an `identify` that sends `$identify`. The ac
 - Not every session is recorded: the server sets a rate for about 300 recordings a day. A session left out keeps its last minute or two in memory and sends it only after an error or a rage click, then records the rest of the session.
 - Every input value and every text is masked in replays; `data-openlens-unmask` shows the text of a subtree (menus, labels).
 - `data-openlens-mask` masks text, both in replays and in the `$text`/`$href` of clicks. Outside `data-feature`, a click text with an `@` or more than 6 digits in a row is not sent.
+- Clicks carry the element's author label as `$label`: its `aria-label` or `title`, or those of its nearest labelled ancestor within 3 levels, cut to 60 characters, never with an `@` or more than 6 digits in a row. It is sent even under a bare `data-openlens-mask`, since the app's authors write it. If your app puts user data in `title` or `aria-label`, use `data-openlens-mask="all"` (masks as before and drops `$label` too) or `data-openlens-ignore` on that part.
 - `data-openlens-block` subtrees are not recorded at all.
 - To turn replay off, pass `replay: false` or add `data-replay="off"` to the script tag.
 

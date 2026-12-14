@@ -389,9 +389,9 @@ fn all_properties(root: &std::path::Path) -> Vec<String> {
     out
 }
 
-/// Clicks older than 30 days lose their label and position once the day
-/// is rolled up (#324); `$rage` and other events stay, and a day is read
-/// again only when its files change.
+/// Clicks older than 30 days lose their labels (text and author label,
+/// #988) and position once the day is rolled up (#324); `$rage` and other
+/// events stay, and a day is read again only when its files change.
 #[test]
 fn old_clicks_are_trimmed_once_rolled_up() {
     let dir = tempfile::tempdir().unwrap();
@@ -401,7 +401,7 @@ fn old_clicks_are_trimmed_once_rolled_up() {
     let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
     let mut click = ev("p", old);
     click.event = "$click".into();
-    click.properties = r#"{"$text":"Pay Ada","$x":0.5,"$y":120,"$vw":1280,"$rage":true}"#.into();
+    click.properties = r#"{"$text":"Pay Ada","$label":"Pay Ada's invoice","$x":0.5,"$y":120,"$vw":1280,"$rage":true}"#.into();
     let mut view = ev("p", old);
     view.properties = r#"{"$text":"kept"}"#.into();
     w.append(&[click, view]).unwrap();

@@ -93,14 +93,22 @@ pub struct Moment {
     /// U-turn: the page left.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// A click's label (its feature, else its visible text as the SDK
-    /// sent it, else its tag), or the selector of a dead click no
-    /// analytics click names. Data from the app's pages.
+    /// A click's label: the feature its element names (`data-feature`),
+    /// else the element itself (#988): its author label (`aria-label`,
+    /// `title`), else its visible text as the SDK sent it, else
+    /// `<tag> (no label) in <where>` from the recording, else its tag. The
+    /// selector of a dead click no analytics click names. Data from the
+    /// app's pages.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// The feature of a click.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// `page` when the click's feature is its page's (a route of the map)
+    /// and no `data-feature` of its element: the feature is context, not
+    /// what was clicked (#988).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature_from: Option<&'static str>,
     /// A field's name or selector (never its value).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
@@ -143,8 +151,13 @@ pub(crate) struct Tracked {
     pub path: Option<String>,
     /// The feature that claims it.
     pub feature: Option<String>,
-    /// A click's label.
+    /// A click's feature is its page's, not its element's (#988).
+    pub page_feature: bool,
+    /// A click's label: the feature its element names, else its author
+    /// label, else its text; none when the element has neither.
     pub label: Option<String>,
+    /// A click's tag.
+    pub tag: Option<String>,
     /// A rage click.
     pub rage: bool,
     /// A scroll's depth, %.
@@ -199,6 +212,7 @@ fn moment(kind: Kind, t: i64) -> Moment {
         from: None,
         label: None,
         feature: None,
+        feature_from: None,
         field: None,
         count: None,
         secs: None,
@@ -248,6 +262,27 @@ fn dead_clicks(rec: &Recording, events: &[Tracked]) -> Vec<usize> {
         })
         .map(|(i, _)| i)
         .collect()
+}
+
+/// What an analytics click is called (#988): its label (the feature its
+/// element names, else its author label, else its text); else its tag
+/// and where the recording's click at the same time sits, as
+/// `button (no label) in dialog > div`; else its tag.
+fn click_label(rec: &Recording, e: &Tracked) -> Option<String> {
+    if e.label.is_some() {
+        return e.label.clone();
+    }
+    let tag = e.tag.as_ref()?;
+    let within = rec
+        .clicks
+        .iter()
+        .filter(|c| (c.t - e.ms).abs() <= DEAD_MS)
+        .min_by_key(|c| (c.t - e.ms).abs())
+        .and_then(|c| c.within.as_deref());
+    Some(match within {
+        Some(w) => format!("{tag} (no label) in {w}"),
+        None => tag.clone(),
+    })
 }
 
 /// Idle stretches: a gap of [`IDLE_MS`] or more in the person's input,
@@ -367,8 +402,9 @@ pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64)
     let mut matched = vec![false; dead.len()];
     let mut clicks: Vec<Moment> = Vec::new();
     for e in events.iter().filter(|e| e.event == "$click") {
+        let label = click_label(rec, e);
         let same = |m: &Moment| {
-            m.label == e.label
+            m.label == label
                 && m.feature == e.feature
                 && m.page == e.path
                 && e.ms - m.ms <= REPEAT_MS * i64::from(m.count.unwrap_or(1))
@@ -382,8 +418,9 @@ pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64)
         }
         let mut m = moment(if e.rage { Kind::Rage } else { Kind::Click }, e.ms);
         m.page.clone_from(&e.path);
-        m.label.clone_from(&e.label);
+        m.label = label;
         m.feature.clone_from(&e.feature);
+        m.feature_from = e.page_feature.then_some("page");
         // The recording's click at the same time, when nothing answered it.
         let hit = dead.iter().zip(matched.iter_mut()).find(|(i, used)| {
             !**used
@@ -507,7 +544,7 @@ pub(crate) async fn tracked(
     let sql = format!(
         "SELECT {} FROM {src} WHERE date >= '{since}' AND date <= '{until}' \
          AND session_id = $session AND {EVENTS} ORDER BY timestamp LIMIT {MAX_TRACKED}",
-        columns()
+        columns(src)
     );
     let mut params = openlens_sqlgen::Params::new();
     params
@@ -545,7 +582,7 @@ pub(crate) async fn tracked_many(
     let sql = format!(
         "SELECT {} FROM {src} WHERE date >= '{from}' AND date <= '{to}' \
          AND session_id IN ({}) AND {EVENTS} ORDER BY timestamp LIMIT {limit}",
-        columns(),
+        columns(src),
         ids.join(", ")
     );
     for r in q.sql(project, &sql).await?.rows {
@@ -561,13 +598,19 @@ pub(crate) async fn tracked_many(
 /// The events that make moments.
 const EVENTS: &str = "event IN ('$pageview', '$click', '$error', '$request_failed', '$scroll')";
 
-/// The columns read of an event that makes moments.
-fn columns() -> String {
-    let label = crate::pages::LABEL;
+/// The columns read of an event that makes moments, from `src` (a
+/// [`crate::source`]).
+fn columns(src: &str) -> String {
+    use crate::pages::{AUTHOR_LABEL, TAG, TEXT};
+    let own = crate::own_feature(src);
     let interrupted = crate::errors::INTERRUPTED;
     format!(
         "session_id, release, event, CAST(date_part('epoch', timestamp) * 1000 AS BIGINT) AS ms, \
-         path, feature, CASE WHEN event = '$click' THEN {label} END AS label, \
+         path, feature, \
+         CASE WHEN event = '$click' THEN \
+           CASE WHEN {own} IS NOT NULL THEN feature ELSE coalesce({AUTHOR_LABEL}, {TEXT}) END END AS label, \
+         CASE WHEN event = '$click' THEN {TAG} END AS tag, \
+         (event = '$click' AND {own} IS NULL AND feature IS NOT NULL) AS page_feature, \
          properties LIKE '%\"$rage\":true%' AS rage, \
          CAST(regexp_match(properties, '\"\\$depth\":([0-9]+)')[1] AS BIGINT) AS depth, \
          CAST(regexp_match(properties, '\"\\$status\":([0-9]+)')[1] AS BIGINT) AS status, \
@@ -585,7 +628,12 @@ fn row(r: &Map<String, Value>) -> (String, Tracked) {
         ms: r.get("ms").and_then(Value::as_i64).unwrap_or(0),
         path: opt_text(r, "path"),
         feature: opt_text(r, "feature"),
+        page_feature: r
+            .get("page_feature")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         label: opt_text(r, "label"),
+        tag: opt_text(r, "tag"),
         rage: r.get("rage").and_then(Value::as_bool).unwrap_or(false),
         depth: r.get("depth").and_then(Value::as_i64),
         status: r.get("status").and_then(Value::as_i64),

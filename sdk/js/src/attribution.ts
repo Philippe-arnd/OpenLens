@@ -35,7 +35,8 @@ function step(el: El, masked: boolean): string {
   return tag + cls.map((c) => "." + c).join("");
 }
 
-/** 2 under `data-openlens-ignore`, 1 under `data-openlens-mask`, else 0. */
+/** 2 under `data-openlens-ignore`, 1 under `data-openlens-mask` (any
+ * level, `"all"` included), else 0. */
 export function hidden(el: El | null | undefined): number {
   let h = 0;
   for (let n = el; n; n = n.parentElement) {
@@ -43,6 +44,37 @@ export function hidden(el: El | null | undefined): number {
     if (n.hasAttribute("data-openlens-mask")) h = 1;
   }
   return h;
+}
+
+/** Click text that may name a person: an e-mail address or a long number. */
+export function personal(text: string): boolean {
+  return text.includes("@") || /\d{7,}/.test(text);
+}
+
+/** Author labels are cut to this length. */
+export const MAX_LABEL = 60;
+
+/** The part of an element [`authorLabel`] reads. */
+export type Labelled = Pick<El, "getAttribute" | "hasAttribute">;
+
+/**
+ * The label the app's authors gave a clicked element (#988, D-158): the
+ * `aria-label`, else the `title`, of the element or of its nearest
+ * labelled ancestor within 3 levels, whitespace folded and cut to
+ * [`MAX_LABEL`] characters. `up` is the element then its ancestors.
+ * Empty under `data-openlens-ignore` and `data-openlens-mask="all"`, and
+ * when it may name a person (an e-mail address or a long number).
+ * Kept under a bare `data-openlens-mask`: authors write these, users do
+ * not type them.
+ */
+export function authorLabel(up: Labelled[]): string {
+  if (up.some((x) => x.hasAttribute("data-openlens-ignore") || x.getAttribute("data-openlens-mask") === "all")) return "";
+  for (const x of up.slice(0, 4)) {
+    const raw = x.getAttribute("aria-label") || x.getAttribute("title") || "";
+    const label = raw.replace(/\s+/g, " ").trim().slice(0, MAX_LABEL);
+    if (label) return personal(label) ? "" : label;
+  }
+  return "";
 }
 
 /**

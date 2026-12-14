@@ -335,3 +335,78 @@ fn hostile_recordings_read_as_little_as_they_can_without_failing() {
             .any(|m| m.kind == Kind::End)
     );
 }
+
+/// A confirmation dialog: two buttons with no id, inside a box inside a
+/// `role=dialog`.
+fn dialog(t: i64) -> Value {
+    let el = |id: i64, tag: &str, attrs: Value, kids: Vec<Value>| json!({"type": 2, "id": id, "tagName": tag, "attributes": attrs, "childNodes": kids});
+    let body = el(
+        3,
+        "body",
+        json!({}),
+        vec![el(
+            20,
+            "div",
+            json!({"role": "dialog"}),
+            vec![el(
+                21,
+                "div",
+                json!({"class": "actions"}),
+                vec![
+                    el(22, "button", json!({}), vec![]),
+                    el(23, "button", json!({}), vec![]),
+                ],
+            )],
+        )],
+    );
+    json!({"type": 2, "timestamp": t, "data": {"node": {"type": 0, "id": 1, "childNodes": [
+        el(2, "html", json!({}), vec![body])
+    ]}, "initialOffset": {"left": 0, "top": 0}}})
+}
+
+/// #988: a click whose feature only comes from its page's route is named
+/// by its element (its author label, else its tag and where it sits),
+/// with the page's feature as context; a click whose element names a
+/// feature keeps it as its label.
+#[test]
+fn a_click_without_data_feature_is_named_by_its_element_not_its_page_feature() {
+    let rec = recording(vec![
+        meta(0),
+        dialog(10),
+        click(2_000, 22),
+        click(5_000, 23),
+        click(8_000, 22),
+        mouse_move(12_000),
+    ]);
+    let on_board = |ms: i64, label: Option<&str>| Tracked {
+        label: label.map(Into::into),
+        tag: Some("button".into()),
+        feature: Some("board".into()),
+        page_feature: true,
+        ..tracked("$click", ms, "/app")
+    };
+    let tagged = Tracked {
+        label: Some("save".into()),
+        tag: Some("button".into()),
+        feature: Some("save".into()),
+        ..tracked("$click", 8_000, "/app")
+    };
+    let events = [
+        on_board(2_000, None),
+        on_board(5_000, Some("Delete task")),
+        tagged,
+    ];
+    let b = build(&rec, &events, None, None, LINK);
+    let dead = of(&b, Kind::DeadClick);
+    assert_eq!(dead.len(), 3, "{:?}", b.moments);
+    let bare = dead[0].label.as_deref().unwrap_or_default();
+    assert!(bare.starts_with("button (no label) in dialog"), "{bare}");
+    assert_eq!(dead[1].label.as_deref(), Some("Delete task"));
+    for d in &dead[..2] {
+        assert_eq!(d.feature.as_deref(), Some("board"));
+        assert_eq!(d.feature_from, Some("page"));
+        assert_ne!(d.label.as_deref(), Some("board"));
+    }
+    assert_eq!(dead[2].label.as_deref(), Some("save"));
+    assert_eq!(dead[2].feature_from, None);
+}
