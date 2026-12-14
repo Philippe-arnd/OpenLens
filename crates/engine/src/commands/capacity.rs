@@ -1,6 +1,8 @@
 //! Capacity as a command (#606, D-088): the recordings a day the disk
 //! budget gives, the budget behind them and why, with the fixed replay
 //! and event retention (D-015) for the record. The rules are in [`crate::capacity`]; the host measures.
+//! It also carries OpenLens's own footprint (#990): the process's memory
+//! now and the daily history kept in the metadata store.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +24,12 @@ impl Command for Get {
     type Output = Capacity;
 
     async fn run<H: Host>(host: &H, _: &Caller, _: GetInput) -> Result<Capacity, Error> {
-        Ok(capacity::derive(&host.capacity_inputs()))
+        let mut c = capacity::derive(&host.capacity_inputs());
+        c.memory = host.process_memory();
+        c.history = host
+            .meta()
+            .self_usage_days(chrono::Utc::now())
+            .map_err(|e| Error::Unavailable(format!("the footprint history: {e}")))?;
+        Ok(c)
     }
 }

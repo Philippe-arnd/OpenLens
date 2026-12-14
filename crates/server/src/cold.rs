@@ -655,6 +655,19 @@ mod tests {
         }
     }
 
+    /// Write a day's (empty) rollups. The erasure generation is
+    /// process-wide, and other tests of this crate erase in parallel: a bump
+    /// between reading it and writing makes `write` refuse, so read it again
+    /// and retry.
+    fn put_rollup(root: &std::path::Path, day: NaiveDate) {
+        let tables = openlens_storage::rollup::empty();
+        let written = (0..100).any(|_| {
+            let g = openlens_storage::rollup::generation();
+            openlens_storage::rollup::write(root, "p", day, g, &tables).unwrap()
+        });
+        assert!(written, "rollups for {day} refused 100 times");
+    }
+
     #[test]
     fn lifecycle_rules_are_read_safely() {
         let r = |days: &str, status: &str| {
@@ -702,11 +715,7 @@ mod tests {
             openlens_storage::Writer::open(root, openlens_storage::FlushPolicy::default()).unwrap();
         w.append(&[event(old, "ann", 1)]).unwrap();
         w.flush().unwrap();
-        let g = openlens_storage::rollup::generation();
-        assert!(
-            openlens_storage::rollup::write(root, "p", old, g, &openlens_storage::rollup::empty())
-                .unwrap()
-        );
+        put_rollup(root, old);
         let (url, store) = fake_store();
         let cfg = cfg(url);
         let meta = openlens_meta::Meta::in_memory().unwrap();
@@ -749,9 +758,7 @@ mod tests {
         .unwrap();
         w.flush().unwrap();
         for day in [old, recent] {
-            let tables = openlens_storage::rollup::empty();
-            let g = openlens_storage::rollup::generation();
-            assert!(openlens_storage::rollup::write(root, "p", day, g, &tables).unwrap());
+            put_rollup(root, day);
         }
         let (url, store) = fake_store();
         let cfg = cfg(url);

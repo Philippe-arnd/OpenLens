@@ -193,6 +193,49 @@ pub(crate) async fn metrics(State(state): State<AppState>, headers: HeaderMap) -
     ] {
         line(&mut out, name, kind, help, v);
     }
+    // OpenLens's own footprint (#990). The resident memory is the
+    // process's (`/proc/self/status`), not the container's cgroup figure;
+    // omitted where the system does not report it.
+    line(
+        &mut out,
+        "process_start_time_seconds",
+        "gauge",
+        "When the server process started (Unix seconds).",
+        u64::try_from(crate::self_usage::started_at().timestamp()).unwrap_or(0),
+    );
+    if let Some(rss) = crate::self_usage::read() {
+        line(
+            &mut out,
+            "process_resident_bytes",
+            "gauge",
+            "Resident memory of the server process (VmRSS), not the container's cgroup usage.",
+            rss.resident,
+        );
+        if let Some(peak) = rss.peak {
+            line(
+                &mut out,
+                "process_resident_peak_bytes",
+                "gauge",
+                "Largest resident memory of the server process since it started (VmHWM).",
+                peak,
+            );
+        }
+    }
+    // Bytes under the data directory by kind, from the last hourly
+    // measurement (never walked here); they add up to capacity's
+    // `used_bytes`. Omitted before the first measurement.
+    let kinds = state
+        .caches
+        .capacity
+        .lock()
+        .ok()
+        .and_then(|c| c.as_ref().map(|(_, u)| u.by_kind()));
+    if let Some(kinds) = kinds {
+        out.push_str("# HELP openlens_data_bytes Bytes under the data directory by kind, at the last disk measurement (hourly); they add up to capacity used_bytes.\n# TYPE openlens_data_bytes gauge\n");
+        for (kind, n) in kinds {
+            let _ = writeln!(out, "openlens_data_bytes{{kind=\"{kind}\"}} {n}");
+        }
+    }
     // Entries per in-memory cache (#309), one labelled series.
     out.push_str("# HELP openlens_cache_entries Entries held by each in-memory cache.\n# TYPE openlens_cache_entries gauge\n");
     for (name, n) in state.caches.sizes() {
