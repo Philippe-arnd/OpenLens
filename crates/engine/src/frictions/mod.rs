@@ -611,13 +611,14 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
             ),
             evidence: format!(
                 "{} ({}) on element {quoted}: {} of {} recorded sessions of {page} in {days} days, \
-                 {} people; {} sessions in the {days} days before ({:?}). Recorded, consenting \
+                 {} {}; {} sessions in the {days} days before ({:?}). Recorded, consenting \
                  sessions only. Examples: {}",
                 word(g.kind),
                 serde_json::to_string(&g.kind).unwrap_or_default(),
                 g.sessions,
                 g.page_sessions,
                 g.users,
+                if g.users == 1 { "person" } else { "people" },
                 g.before.sessions,
                 g.trend,
                 links.join(" ")

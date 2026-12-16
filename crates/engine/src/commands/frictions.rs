@@ -289,14 +289,21 @@ pub(crate) async fn cards<H: Host>(
     p: &Project,
     release: Option<&str>,
 ) -> Vec<crate::Insight> {
+    try_cards(host, p, release).await.unwrap_or_default()
+}
+
+/// [`cards`], or why they cannot be computed (#1000).
+pub(crate) async fn try_cards<H: Host>(
+    host: &H,
+    p: &Project,
+    release: Option<&str>,
+) -> Result<Vec<crate::Insight>, Error> {
     let f = Filter {
         release: release.map(str::to_owned),
         ..Filter::default()
     };
-    match compute(host, p, frictions::DEFAULT_DAYS, &f, false).await {
-        Ok(r) => frictions::cards(&r.groups, frictions::DEFAULT_DAYS),
-        Err(_) => Vec::new(),
-    }
+    let r = compute(host, p, frictions::DEFAULT_DAYS, &f, false).await?;
+    Ok(frictions::cards(&r.groups, frictions::DEFAULT_DAYS))
 }
 
 /// `frictions.list`: where people struggle across recorded sessions.
