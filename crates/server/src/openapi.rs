@@ -272,7 +272,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/releases",
         "write",
-        "Record a release from the deploy step (`{release, commit?, from?, environment?}`; `openlens-cli release`): a succeeded deploy with its commit range, from `from` or the environment's previous deployed commit to `commit`.",
+        "Record a release from the deploy step (`{release, commit?, from?, environment?, first_commit_at?, dry_run?}`; `openlens-cli release`): a succeeded deploy with its commit range, from `from` or the environment's previous deployed commit to `commit`. Idempotent: the same commit recorded again in the same environment adds nothing and answers `duplicate: true` with the stored release.",
     ),
     (
         "GET",

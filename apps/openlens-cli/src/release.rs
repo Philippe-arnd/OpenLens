@@ -149,6 +149,15 @@ pub(crate) fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
             api_error(status, &recorded)
         ));
     }
+    if recorded["duplicate"].as_bool() == Some(true) {
+        // On stderr: stdout stays one JSON document (#1003).
+        eprintln!(
+            "duplicate, already recorded: release {} of commit {} in {}",
+            recorded["release"].as_str().unwrap_or(a.name),
+            recorded["commit"].as_str().unwrap_or("-"),
+            recorded["environment"].as_str().unwrap_or(a.env),
+        );
+    }
     let mut report = json!({ "recorded": recorded });
     if let Some(n) = lead_note {
         report["lead_time_note"] = json!(n);
