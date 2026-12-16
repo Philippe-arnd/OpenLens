@@ -329,6 +329,7 @@ fn vital(name: &'static str, p75: f64, rating: &'static str) -> openlens_engine:
         dominant_cause: None,
         elements: vec![],
         devices: vec![],
+        devices_left_out: 0,
         likely_cause: None,
         causes: vec![],
         actions: vec!["Make the hero image smaller"],

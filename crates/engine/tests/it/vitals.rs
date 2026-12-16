@@ -116,6 +116,25 @@ async fn a_late_hero_image_is_named_with_preload_first() {
     assert!(card.next_step.contains("img.cover"), "{}", card.next_step);
 }
 
+/// Half the LCPs carry no device class (#1008): they get an `unknown` row
+/// rather than vanishing, and the split adds up to the vital's samples.
+#[tokio::test]
+async fn measurements_without_a_device_class_get_an_unknown_row() {
+    let phone = r#","$device":"phone""#;
+    let (_d, q) = seed(&[
+        ("/a", &[("LCP", 5000.0, phone)]),
+        ("/b", &[("LCP", 3000.0, "")]),
+    ]);
+    let v = openlens_engine::vitals(&q, "p", &Filters::default(), None)
+        .await
+        .unwrap();
+    let lcp = v.iter().find(|r| r.name == "LCP").unwrap();
+    let names: Vec<&str> = lcp.devices.iter().map(|d| d.device.as_str()).collect();
+    assert_eq!(names, ["phone", "unknown"]);
+    let split: i64 = lcp.devices.iter().map(|d| d.samples).sum();
+    assert_eq!(split + lcp.devices_left_out, lcp.samples);
+}
+
 /// A tab opened in the background and painted only when shown, 14 minutes
 /// later (#956), sent by an SDK from before the fix: its FCP and LCP do not
 /// move the p75 of either, nor the release verdict's or the worst pages'.

@@ -360,8 +360,13 @@ pub struct VitalReport {
     /// The elements most often behind slow measurements on the worst pages
     /// (LCP, INP, CLS; SDK attribution, #467).
     pub elements: Vec<Culprit>,
-    /// p75 per device class (phone, tablet, desktop), slowest first.
+    /// p75 per device class (phone, tablet, desktop), slowest first, then
+    /// `unknown` for measurements without a device class (#1008); only
+    /// classes with enough measurements.
     pub devices: Vec<DeviceVital>,
+    /// Measurements left out of `devices` (classes with too few), so a
+    /// partial split reads as one. 0 when `devices` is empty.
+    pub devices_left_out: i64,
     /// The likely cause in one sentence: the part, the element and the page
     /// when known.
     pub likely_cause: Option<String>,
@@ -666,6 +671,11 @@ pub fn explain(
             } else {
                 Vec::new()
             };
+            let (devices, devices_left_out) = if g.pages {
+                attr.device_split(g.name)
+            } else {
+                (Vec::new(), 0)
+            };
             let mut causes: Vec<&'static Cause> = if rated {
                 g.causes.iter().collect()
             } else {
@@ -701,11 +711,8 @@ pub fn explain(
                 } else {
                     None
                 },
-                devices: if g.pages {
-                    attr.devices(g.name)
-                } else {
-                    Vec::new()
-                },
+                devices,
+                devices_left_out,
                 elements,
                 dominant_cause: dominant,
                 actions: causes
