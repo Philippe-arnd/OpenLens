@@ -171,9 +171,15 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         .expect("the rage on Save");
     assert_eq!(rage["element"], "notes.save", "{rage}");
     assert!(rage["sessions"].as_u64() < dead["sessions"].as_u64());
-    // Ranked by sessions × share.
-    let score =
-        |g: &serde_json::Value| g["sessions"].as_f64().unwrap() * g["share"].as_f64().unwrap();
+    // Ranked by sessions × share, idle weighted lower (#1009).
+    let score = |g: &serde_json::Value| {
+        let weight = if g["kind"] == "idle" {
+            openlens_engine::frictions::IDLE_WEIGHT
+        } else {
+            1.0
+        };
+        g["sessions"].as_f64().unwrap() * g["share"].as_f64().unwrap() * weight
+    };
     assert!(groups.windows(2).all(|w| score(&w[0]) >= score(&w[1])));
     let text = mcp.to_string();
     for masked in ["Masked", "SECRET", "*****"] {

@@ -77,7 +77,7 @@ fn spots_keep_frictions_on_the_page_they_happened_on() {
         moment(Kind::Scroll, 12_000, Some("/notes")),
         moment(Kind::End, 13_000, Some("/notes")),
     ];
-    let (pages, troubled, spots) = spots(&moments);
+    let (pages, troubled, spots) = spots_of(moments);
     assert!(pages.contains(&"/notes".to_owned()) && pages.contains(&"/pricing".to_owned()));
     assert!(!troubled, "an interrupted request is not trouble");
     let kinds: Vec<Kind> = spots.iter().map(|s| s.kind).collect();
@@ -105,7 +105,8 @@ fn spots_keep_frictions_on_the_page_they_happened_on() {
 }
 
 fn spots_of(m: Vec<Moment>) -> (Vec<String>, bool, Vec<Spot>) {
-    spots(&m)
+    let d = spots(&m);
+    (d.pages, d.troubled, d.spots)
 }
 
 #[test]
@@ -636,4 +637,129 @@ fn clicks_falling_back_to_their_page_feature_group_by_element() {
     // The cache written before the flag existed still reads.
     let old: Spot = serde_json::from_value(json!({"kind": "dead_click", "ms": 1, "page": "/app", "element": "board", "feature": "board"})).unwrap();
     assert!(!old.page_feature);
+}
+
+/// #1009: a long pause is often reading, not struggling, so an idle
+/// group no longer outranks a dead-click group of similar size.
+#[test]
+fn idle_ranks_below_a_dead_click_of_similar_size() {
+    let idle = Spot {
+        kind: Kind::Idle,
+        ms: 500,
+        page: Some("/a".to_owned()),
+        element: None,
+        feature: None,
+        page_feature: false,
+    };
+    // Idle in 8 of 10 sessions, a dead click in 7: idle is the wider one.
+    let sessions: Vec<Session> = (0..10)
+        .map(|i| {
+            let mut spots = Vec::new();
+            if i < 8 {
+                spots.push(idle.clone());
+            }
+            if i < 7 {
+                spots.push(spot(Kind::DeadClick, "/a", "Save"));
+            }
+            session(&format!("s{i}"), &format!("u{i}"), &["/a"], spots)
+        })
+        .collect();
+    let (groups, _) = rank(
+        &count(&sessions, &Filter::default()),
+        &Counted::default(),
+        "/r",
+    );
+    let at = |k: Kind| groups.iter().position(|g| g.kind == k).unwrap();
+    let (i, d) = (at(Kind::Idle), at(Kind::DeadClick));
+    assert!(groups[i].sessions > groups[d].sessions);
+    assert!(d < i, "{groups:?}");
+}
+
+/// A session of `id` derived from `moments`.
+fn derived(id: &str, moments: &[Moment]) -> Session {
+    Session {
+        id: id.to_owned(),
+        person: id.to_owned(),
+        started: Utc::now(),
+        derived: spots(moments),
+    }
+}
+
+/// #1009: a moment without a page is on the last page seen before it;
+/// one before the first page view is in a labelled group whose share is
+/// over the sessions with such a moment, not every recorded session.
+#[test]
+fn moments_without_a_page_go_to_the_page_before_or_a_labelled_group() {
+    let mut early_dead = moment(Kind::DeadClick, 200, None);
+    early_dead.label = Some("a#help".into());
+    let mut late_dead = moment(Kind::DeadClick, 3_000, None);
+    late_dead.label = Some("a#help".into());
+    let first = derived(
+        "s0",
+        &[
+            moment(Kind::Idle, 100, None),
+            early_dead,
+            moment(Kind::Page, 1_000, Some("/notes")),
+            moment(Kind::Page, 2_000, Some("/pricing")),
+            late_dead,
+            moment(Kind::End, 4_000, Some("/pricing")),
+        ],
+    );
+    assert!(first.derived.before_first_page);
+    let on = |k: Kind, ms: i64| {
+        first
+            .derived
+            .spots
+            .iter()
+            .find(|s| s.kind == k && s.ms == ms)
+            .and_then(|s| s.page.clone())
+    };
+    assert_eq!(on(Kind::DeadClick, 3_000).as_deref(), Some("/pricing"));
+    assert_eq!(on(Kind::DeadClick, 200), None);
+    assert_eq!(on(Kind::Idle, 100), None);
+
+    // Another session with a moment before its first page view, and
+    // three that start on a page.
+    let mut sessions = vec![
+        first,
+        derived(
+            "s1",
+            &[
+                moment(Kind::Click, 100, None),
+                moment(Kind::Page, 1_000, Some("/notes")),
+            ],
+        ),
+    ];
+    for i in 2..5 {
+        let s = derived(
+            &format!("s{i}"),
+            &[
+                moment(Kind::Page, 0, Some("/notes")),
+                moment(Kind::Idle, 5_000, None),
+            ],
+        );
+        assert!(!s.derived.before_first_page);
+        sessions.push(s);
+    }
+    let now = count(&sessions, &Filter::default());
+    let (groups, _) = rank(&now, &Counted::default(), "/r");
+    let early = groups
+        .iter()
+        .find(|g| g.kind == Kind::DeadClick && g.page.is_none())
+        .unwrap();
+    assert_eq!(early.page_note, Some(BEFORE_FIRST_PAGE));
+    assert!(early.page_sessions < now.kept, "{early:?}");
+    assert!(early.sessions <= early.page_sessions);
+    assert!(early.share > 0.0 && early.share <= 1.0);
+    let paged = groups
+        .iter()
+        .find(|g| g.kind == Kind::DeadClick && g.page.is_some())
+        .unwrap();
+    assert_eq!(paged.page_note, None);
+    // Idle after the first page view is on that page, not page-less.
+    assert!(
+        groups
+            .iter()
+            .any(|g| g.kind == Kind::Idle && g.page.as_deref() == Some("/notes"))
+    );
 }
