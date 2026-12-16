@@ -226,16 +226,19 @@ fn moment(kind: Kind, t: i64) -> Moment {
     }
 }
 
-/// Is there a time of `sorted` in `(t, t + ms]`?
+/// Is there a time of `sorted` in `[t, t + ms]`? An answer stamped at
+/// the click's own ms counts (#998).
 fn any_within(sorted: &[i64], t: i64, ms: i64) -> bool {
-    let i = sorted.partition_point(|x| *x <= t);
+    let i = sorted.partition_point(|x| *x < t);
     sorted.get(i).is_some_and(|x| *x <= t + ms)
 }
 
 /// The recording's clicks nothing answered within [`DEAD_MS`]: no DOM
 /// change, scroll, field change, new page, focus moved elsewhere or
 /// failed request. Only clicks on something clickable count, or clicks
-/// the SDK reported (it reports only clickable elements).
+/// the SDK reported (it reports only clickable elements). A double-click
+/// is one gesture (#998): answered when either click is, and dead at its
+/// 1st click only.
 fn dead_clicks(rec: &Recording, events: &[Tracked]) -> Vec<usize> {
     let mut answers: Vec<i64> = events
         .iter()
@@ -249,19 +252,33 @@ fn dead_clicks(rec: &Recording, events: &[Tracked]) -> Vec<usize> {
         .filter(|e| e.event == "$click")
         .map(|e| e.ms)
         .collect();
-    rec.clicks
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.clickable || reported.iter().any(|t| (t - c.t).abs() <= DEAD_MS))
-        .filter(|(_, c)| !any_within(&answers, c.t, DEAD_MS))
-        .filter(|(_, c)| {
+    let counts =
+        |c: &rrweb::Click| c.clickable || reported.iter().any(|t| (t - c.t).abs() <= DEAD_MS);
+    let answered = |c: &rrweb::Click| {
+        any_within(&answers, c.t, DEAD_MS)
             // A focus moved to another element answers the click.
-            !rec.focuses
+            || rec
+                .focuses
                 .iter()
-                .any(|(t, n)| *t > c.t && *t <= c.t + DEAD_MS && !c.chain.contains(n))
-        })
-        .map(|(i, _)| i)
-        .collect()
+                .any(|(t, n)| *t >= c.t && *t <= c.t + DEAD_MS && !c.chain.contains(n))
+    };
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < rec.clicks.len() {
+        let end = rec
+            .clicks
+            .get(start + 1..)
+            .unwrap_or_default()
+            .iter()
+            .position(|c| !c.follows)
+            .map_or(rec.clicks.len(), |p| start + 1 + p);
+        let gesture = rec.clicks.get(start..end).unwrap_or_default();
+        if gesture.iter().any(counts) && !gesture.iter().any(answered) {
+            out.push(start);
+        }
+        start = end;
+    }
+    out
 }
 
 /// What an analytics click is called (#988): its label (the feature its

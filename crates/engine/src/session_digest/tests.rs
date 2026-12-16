@@ -410,3 +410,133 @@ fn a_click_without_data_feature_is_named_by_its_element_not_its_page_feature() {
     assert_eq!(dead[2].label.as_deref(), Some("save"));
     assert_eq!(dead[2].feature_from, None);
 }
+
+fn click_at(t: i64, id: i64, x: i64, y: i64) -> Value {
+    json!({"type": 3, "timestamp": t, "data": {"source": 2, "type": 2, "id": id, "x": x, "y": y}})
+}
+
+/// rrweb's `DblClick`, fired after the 2nd click of a double-click.
+fn dblclick(t: i64, id: i64, x: i64, y: i64) -> Value {
+    json!({"type": 3, "timestamp": t, "data": {"source": 2, "type": 4, "id": id, "x": x, "y": y}})
+}
+
+/// A field value set at `t`, by the person or not (`None`: an older
+/// recorder that did not say).
+fn set(t: i64, id: i64, masked: &str, user: Option<bool>) -> Value {
+    let mut data = json!({"source": 5, "id": id, "text": masked, "isChecked": false});
+    if let Some(u) = user {
+        data["userTriggered"] = json!(u);
+    }
+    json!({"type": 3, "timestamp": t, "data": data})
+}
+
+/// #998: a click that opens a modal whose fields the page fills on mount
+/// is one click, not a dead click, and the page's values are not the
+/// person's input.
+#[test]
+fn a_click_that_opens_a_prefilled_modal_is_one_click_and_no_field_change() {
+    for user in [Some(false), None] {
+        let rec = recording(vec![
+            meta(0),
+            snapshot(10),
+            click(1_000, 10),
+            // The modal's fields get their values in the click's own task.
+            set(1_000, 15, "********", user),
+            set(1_000, 15, "***", user),
+            mouse_move(5_000),
+        ]);
+        let events = [clicked(1_000, "Open task", false)];
+        let b = build(&rec, &events, None, None, LINK);
+        assert_eq!(of(&b, Kind::Click).len(), 1, "{user:?} {:?}", b.moments);
+        assert!(
+            of(&b, Kind::DeadClick).is_empty(),
+            "{user:?} {:?}",
+            b.moments
+        );
+        if user == Some(false) {
+            assert!(of(&b, Kind::Input).is_empty(), "{:?}", b.moments);
+            assert!(of(&b, Kind::Correction).is_empty(), "{:?}", b.moments);
+        }
+    }
+}
+
+/// #998: a change stamped at the click's own ms answers it.
+#[test]
+fn a_change_at_the_very_ms_of_the_click_answers_it() {
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        click(5_000, 12),
+        mutation(5_000),
+        mouse_move(9_000),
+    ]);
+    assert!(of(&build(&rec, &[], None, None, LINK), Kind::DeadClick).is_empty());
+}
+
+/// #998: a double-click whose 1st click opens a modal and whose 2nd lands
+/// on a plain spot of it is one gesture, answered by the 1st click: no
+/// dead click on the element that worked. A 2nd click elsewhere is still
+/// judged on its own.
+#[test]
+fn a_double_click_is_one_gesture_answered_when_either_click_is() {
+    let tracked_pair = [
+        clicked(2_000, "task-details", false),
+        clicked(2_200, "task-details", false),
+    ];
+    // Same spot; and another spot the recording marks a double-click.
+    let same_spot = vec![
+        meta(0),
+        snapshot(10),
+        click_at(2_000, 10, 300, 200),
+        mutation(2_050),
+        click_at(2_200, 14, 302, 201),
+        mouse_move(6_000),
+    ];
+    let marked = vec![
+        meta(0),
+        snapshot(10),
+        click_at(2_000, 10, 300, 200),
+        mutation(2_050),
+        click_at(2_200, 14, 600, 500),
+        dblclick(2_200, 14, 600, 500),
+        mouse_move(6_000),
+    ];
+    for events in [same_spot, marked] {
+        let b = build(&recording(events), &tracked_pair, None, None, LINK);
+        assert!(of(&b, Kind::DeadClick).is_empty(), "{:?}", b.moments);
+        let clicks = of(&b, Kind::Click);
+        assert_eq!(clicks.len(), 1, "{:?}", b.moments);
+        assert!(clicks[0].count.unwrap_or(1) > 1);
+    }
+
+    // Far from the 1st click and not a double-click: its own click, dead.
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        click_at(2_000, 10, 300, 200),
+        mutation(2_050),
+        click_at(2_200, 12, 600, 500),
+        mouse_move(6_000),
+    ]);
+    assert_eq!(
+        of(&build(&rec, &[], None, None, LINK), Kind::DeadClick).len(),
+        1
+    );
+}
+
+/// #998: repeated clicks merge into one moment that is rage only when the
+/// SDK flagged one of them, whatever their count.
+#[test]
+fn repeated_clicks_are_rage_only_when_the_sdk_says_so() {
+    let events = [
+        clicked(1_000, "task-details", false),
+        clicked(1_100, "task-details", false),
+        clicked(1_600, "task-details", false),
+        clicked(1_700, "task-details", false),
+    ];
+    let b = build(&Recording::default(), &events, None, None, LINK);
+    assert!(of(&b, Kind::Rage).is_empty(), "{:?}", b.moments);
+    let clicks = of(&b, Kind::Click);
+    assert_eq!(clicks.len(), 1, "{:?}", b.moments);
+    assert!(clicks[0].count.unwrap_or(0) >= 3);
+}

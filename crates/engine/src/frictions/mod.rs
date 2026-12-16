@@ -31,7 +31,7 @@ mod tests;
 /// The version of the moment rules the cached frictions were derived
 /// with. Bump it when the digest's moments or [`spots`] change: every
 /// session's frictions are then derived again from its recording.
-pub const RULES: u32 = 2;
+pub const RULES: u32 = 3;
 /// The most recordings scanned per window, most recent first.
 pub const MAX_SCAN: usize = 300;
 /// The window, in days, when none is asked for.
