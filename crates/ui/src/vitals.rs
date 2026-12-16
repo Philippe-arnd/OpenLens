@@ -64,7 +64,13 @@ pub(crate) fn vital_why(pid: &str, f: &Filters, r: &openlens_engine::VitalReport
                 p.small { "By device at p75: "
                     @for (i, d) in r.devices.iter().enumerate() {
                         @if i > 0 { " · " }
-                        (d.device) " " strong { (show(d.p75)) } " " (status(d.rating))
+                        (if d.device == openlens_engine::vital_parts::UNKNOWN_DEVICE { "unknown device" } else { d.device.as_str() })
+                        " " strong { (show(d.p75)) } " " (status(d.rating))
+                    }
+                    @if r.devices_left_out > 0 {
+                        span.muted { " · " (compact(r.devices_left_out))
+                            (if r.devices_left_out == 1 { " sample" } else { " samples" })
+                            " left out (devices with too few measurements)" }
                     }
                 }
             }
