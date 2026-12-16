@@ -292,3 +292,33 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         "{next}"
     );
 }
+
+/// #1004: a recording none of whose events fall in the window is still a
+/// session, so the recorded sessions never outnumber the sessions.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_without_events_is_still_counted_as_a_session() {
+    let h = harness();
+    let ms0 = chrono::Utc::now().timestamp_millis() - 60_000;
+    for i in 0..3 {
+        let rec = serde_json::json!([
+            {"type": 4, "timestamp": ms0, "data": {"href": "https://app.test/notes", "width": 1280, "height": 800}},
+            {"type": 3, "timestamp": ms0 + 1_000, "data": {"source": 1, "positions": [{"x": 1, "y": 1, "id": 3, "timeOffset": 0}]}}
+        ]);
+        let chunk = serde_json::json!({"key": h.key, "session_id": format!("lone-{i}"), "distinct_id": format!("u{i}"), "seq": 0, "events": rec});
+        let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let input = frictions::ListInput {
+        project: "default".into(),
+        ..frictions::ListInput::default()
+    };
+    let r = frictions::List::run(&h.state, &Caller::default(), input)
+        .await
+        .unwrap();
+    assert_eq!(r.sample.recorded, 3);
+    let sessions = r.sample.sessions.unwrap();
+    assert!(
+        sessions >= i64::try_from(r.sample.recorded).unwrap(),
+        "{sessions}"
+    );
+}
