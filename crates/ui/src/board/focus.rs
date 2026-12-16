@@ -327,7 +327,9 @@ pub(super) fn focus(pid: &str, f: &Filters, b: &Board, plain: &[(String, String)
             h2.eyebrow id="focus-h" { "What to focus on" @if count > 0 { " " span.count { (count) } } } // no_detail: the cards below carry their links
             @if count == 0 {
                 div.card.pad.focus-empty {
-                    @if b.readiness.judged_users < b.readiness.needed {
+                    @if b.audience.is_solo() {
+                        p { strong { "Not enough people to tell." } " This app has had 2 identified users at most over 30 days: insights compare people, so they wait for more. Release verdicts are judged on your sessions." }
+                    } @else if b.readiness.judged_users < b.readiness.needed {
                         p { strong { "Insights need a little history." } " They compare users who stayed with users who left, so they wait until "
                             (b.readiness.needed) " users are older than the churn window (now " (b.readiness.judged_users) ")." }
                         p.muted.small { "Backfilling past users and success events (" code { "openlens-cli import" } ") gets there on day one." }

@@ -141,14 +141,17 @@ async fn sessions_suggest_splits_merges_order_and_drift() {
         .iter()
         .find(|r| r.first == "cart" && r.then == "checkout")
         .unwrap();
-    assert!(cc.lift >= 1.0 && cc.first_share > 0.5, "{cc:?}");
+    assert!(
+        cc.lift.is_some_and(|l| l >= 1.0) && cc.first_share > 0.5,
+        "{cc:?}"
+    );
     let sc = h
         .relations
         .iter()
         .find(|r| r.first == "search" && r.then == "checkout")
         .unwrap();
     assert!(sc.success_after > sc.success_without, "{sc:?}");
-    assert!(sc.leads_to_value, "{sc:?}");
+    assert_eq!(sc.leads_to_value, Some(true), "{sc:?}");
     // A release filter gives the relations of that release only.
     let v1 = Filters {
         release: Some("v1".into()),

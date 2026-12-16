@@ -110,7 +110,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/insights",
         "read",
-        "The board's insights, paths to value, readiness and role gaps, with the board's parameters.",
+        "The project's audience (`solo`: 2 identified users at most over 30 days, or `normal`), the board's insights, paths to value, readiness (null when solo) and role gaps, with the board's parameters.",
     ),
     (
         "GET",
@@ -152,7 +152,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/relations",
         "read",
-        "Relations inferred between features from 30 days of sessions: lift, which comes first, leads to value. `feature` keeps the relations of one feature.",
+        "Relations inferred between features from 30 days of sessions: lift, which comes first, leads to value (lift and leads to value null with a `solo` audience). `feature` keeps the relations of one feature.",
     ),
     (
         "GET",
@@ -266,7 +266,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases/{release}/report",
         "read",
-        "One release (`env`: its environment, production by default) compared with the release before it: the verdict (healthy, regressed, inconclusive, regressed_low_confidence or no_regression_seen_low_confidence; none until 30 sessions and 8 identified users or 24 h, unless a low-confidence regression shows first) and its reasons, both releases' numbers, and every check (sessions with errors, bounce, tasks, new error groups, Web Vitals, features with a success event, goals and guardrails).",
+        "One release (`env`: its environment, production by default) compared with the release before it: the verdict (healthy, regressed, inconclusive, regressed_low_confidence or no_regression_seen_low_confidence; none until 30 sessions and 8 identified users or 24 h, unless a low-confidence regression shows first; with a `solo` audience, 30 sessions per side and no user minimum) and its reasons, both releases' numbers, and every check (sessions with errors, bounce, tasks, new error groups, Web Vitals, features with a success event, goals and guardrails).",
     ),
     (
         "POST",

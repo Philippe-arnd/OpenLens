@@ -129,6 +129,9 @@ pub struct Release {
 /// The releases of a project.
 #[derive(Debug, Clone, Serialize)]
 pub struct Releases {
+    /// Solo or normal (#1002, D-160), from the verdicts: a solo project's
+    /// releases are judged on sessions alone. None when none was judged.
+    pub audience: Option<crate::audience::Audience>,
     /// Days read.
     pub days: i64,
     /// Time zone of the days and times.
@@ -506,6 +509,7 @@ pub async fn releases(
             .then_with(|| a.release.cmp(&b.release))
     });
     Ok(Releases {
+        audience: None,
         days: WINDOW_DAYS,
         timezone: tz.to_owned(),
         measure: "distinct users per day",

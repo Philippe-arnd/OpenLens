@@ -76,6 +76,9 @@ pub struct FeatureHealth {
     pub prev_success_users: i64,
     /// `ok`, `dead`, `no_success`, `low_sample` or `issues`.
     pub status: &'static str,
+    /// Why it is `low_sample` and not `dead` with a solo audience (#1002).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl FeatureHealth {
@@ -119,6 +122,10 @@ pub struct Rung {
 /// The map's health.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct MapHealth {
+    /// Solo or normal (#1002, D-160).
+    pub audience: crate::audience::Audience,
+    /// What a solo audience changes, in plain words.
+    pub audience_note: Option<String>,
     /// 0–100.
     pub score: u8,
     /// Share of pages and clicks (30 days) that resolve to a feature.
@@ -194,6 +201,8 @@ pub struct Usage {
     pub sessions: crate::mapsessions::Sessions,
     /// The relations' counts (#483); `None`: taken from `sessions`.
     pub relations: Option<crate::relations::Counts>,
+    /// Who uses the project (#1002, D-160).
+    pub audience: crate::audience::Audience,
     /// The current release's routes (#283, D-070).
     pub drift: crate::drift::Observed,
     /// Raw plan values sent, with their users, last 30 days (#712): read
@@ -287,6 +296,10 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         if !any_data {
             continue;
         }
+        if r.uses == 0 && u.audience.is_solo() {
+            (r.status, r.note) = ("low_sample", Some(crate::audience::SOLO_UNUSED.into()));
+            continue;
+        }
         if r.uses == 0 {
             r.status = "dead";
             let had = if r.prev_uses > 0 {
@@ -376,6 +389,8 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         Some(c) => crate::relations::from_counts(m, c),
         None => crate::relations::infer(m, &u.sessions),
     };
+    (out.audience, out.audience_note) = (u.audience, u.audience.note());
+    crate::audience::hide(u.audience, &mut out.relations);
     findings.extend(crate::mapshape::findings(m, &u.sessions, &out.relations));
     let mut unmapped: Vec<(String, i64)> = unmapped.into_iter().collect();
     unmapped.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -729,13 +744,14 @@ async fn measure(
             }
         }
     }
-    let (s, d, rel, gone) = futures::join!(
+    let (s, d, rel, gone, who) = futures::join!(
         crate::mapsessions::load(q, project, m, f),
         crate::drift::load(q, project, m, f),
         days.relations(q, project, m, f),
-        days.unavailable(q, project)
+        days.unavailable(q, project),
+        crate::audience::read(q, project, chrono::Utc::now())
     );
-    (u.sessions, u.drift, u.relations) = (s?, d?, Some(rel?));
+    (u.sessions, u.drift, u.relations, u.audience) = (s?, d?, Some(rel?), who?);
     let mut h = assess(m, &u);
     h.unavailable_days = gone?;
     Ok(h)

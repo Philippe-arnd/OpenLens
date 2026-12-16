@@ -2,25 +2,29 @@
 //! can show against the release before, when there are too few for the
 //! tests of [`super::compare`].
 
-use super::{
-    LOW_CONFIDENCE_MIN, MIN_FEATURE_DROP, MIN_SESSIONS, MIN_USERS, Side, VITALS, pct, rating_rank,
-};
+use super::{LOW_CONFIDENCE_MIN, MIN_FEATURE_DROP, Side, VITALS, pct, rating_rank};
 use crate::vitals;
 
 /// How few sessions a low-confidence verdict rests on.
-pub(super) fn few(c: &Side, p: &Side) -> String {
+pub(super) fn few(c: &Side, p: &Side, solo: bool) -> String {
     format!(
-        "Low confidence: {} sessions by {} users on {}, {} sessions on {} \
-         ({MIN_SESSIONS} sessions and {MIN_USERS} users are needed to test).",
-        c.sessions, c.users, c.release, p.sessions, p.release
+        "Low confidence: {} sessions by {} users on {}, {} sessions on {} ({}).",
+        c.sessions,
+        c.users,
+        c.release,
+        p.sessions,
+        p.release,
+        super::solo::needed(solo)
     )
 }
 
-pub(super) fn low_reasons(c: &Side, mut low: Vec<String>) -> Vec<String> {
+pub(super) fn low_reasons(c: &Side, mut low: Vec<String>, solo: bool) -> Vec<String> {
     low.push(format!(
-        "Low confidence: {} sessions by {} users on {} \
-         ({MIN_SESSIONS} sessions and {MIN_USERS} users are needed to test).",
-        c.sessions, c.users, c.release
+        "Low confidence: {} sessions by {} users on {} ({}).",
+        c.sessions,
+        c.users,
+        c.release,
+        super::solo::needed(solo)
     ));
     low
 }

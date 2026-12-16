@@ -116,6 +116,8 @@ async fn board<H: Host>(host: &H, project_id: &str, f: &Filters) -> Result<Value
 #[must_use]
 pub fn overview(h: &Value) -> Value {
     json!({
+        "audience": h["audience"],
+        "audience_note": h["audience_note"],
         "score": h["score"],
         "coverage": h["coverage"],
         "features": h["features"],
@@ -143,13 +145,23 @@ pub fn suggestions(h: &Value, limit: Option<u64>) -> Value {
     json!({ "score": h["score"], "suggestions": picks, "apply": "edit openlens.features.yaml, then push_feature_map" })
 }
 
-/// The board `b`'s insights, paths to value, readiness and role gaps.
+/// The board `b`'s audience, insights, paths to value, readiness and
+/// role gaps. With a solo audience (#1002, D-160) the readiness is null,
+/// not enough people to tell, and `audience_note` says why.
 #[must_use]
 pub fn insights(b: &Value) -> Value {
+    let solo = b["audience"] == "solo";
+    let (note, readiness) = if solo {
+        (crate::audience::Audience::Solo.note(), Value::Null)
+    } else {
+        (None, b["readiness"].clone())
+    };
     json!({
+        "audience": b["audience"],
+        "audience_note": note,
         "insights": b["insights"],
         "paths_to_value": b["journeys"],
-        "readiness": b["readiness"],
+        "readiness": readiness,
         "role_gaps": b["role_gaps"],
         "feature_map_version": b["map_version"],
     })
@@ -220,7 +232,7 @@ impl Command for MapSuggestions {
 }
 
 /// `featuremap.relations`: the relations inferred between features
-/// (#483), or only those of one feature.
+/// (#483), or only those of one feature, after the project's audience.
 pub struct MapRelations;
 
 impl Command for MapRelations {
@@ -245,7 +257,12 @@ impl Command for MapRelations {
         if let Some(k) = input.feature.as_deref() {
             r.retain(|x| x.first == k || x.then == k);
         }
-        Ok(json!({ "relations": r }))
+        // A solo audience (#1002, D-160): no lift, no value claimed.
+        let audience = crate::audience::read(host.query(), &p.id, chrono::Utc::now())
+            .await
+            .map_err(unavailable)?;
+        crate::audience::hide(audience, &mut r);
+        Ok(json!({ "audience": audience, "audience_note": audience.note(), "relations": r }))
     }
 }
 
@@ -342,5 +359,22 @@ mod tests {
             suggestions(&h, Some(1))["suggestions"][0]["patch"] == json!("patch 0"),
             "the finding without a fix is skipped"
         );
+    }
+
+    /// A solo audience (#1002, D-160) leads the insights, and its
+    /// readiness is null, not "1 user of 16": not enough people to tell.
+    #[test]
+    fn a_solo_audience_has_no_readiness() {
+        let b = |a: &str| json!({"audience": a, "readiness": {"judged_users": 1, "needed": 16}});
+        let solo = insights(&b("solo"));
+        assert!(solo["readiness"].is_null(), "{solo}");
+        assert!(
+            solo["audience_note"]
+                .as_str()
+                .is_some_and(|n| n.contains("not enough people"))
+        );
+        let normal = insights(&b("normal"));
+        assert_eq!(normal["readiness"], b("normal")["readiness"]);
+        assert!(normal["audience_note"].is_null());
     }
 }

@@ -213,6 +213,7 @@ fn judged(verdict: Verdict) -> Judged {
         release: "v1.4".into(),
         previous: Some("v1.3".into()),
         verdict,
+        audience: openlens_engine::audience::Audience::Normal,
         reasons: vec![match verdict {
             Verdict::Regressed => "Sessions with errors: 2.0% → 9.0% `<script>` @admin".into(),
             _ => "Nothing got worse than v1.3.".into(),

@@ -36,8 +36,9 @@ pub struct Relation {
     /// Sessions that used both.
     pub together: i64,
     /// How many times more often they are used together than if they were
-    /// unrelated (1 = no relation).
-    pub lift: f64,
+    /// unrelated (1 = no relation); null with a solo audience (#1002,
+    /// D-160): not enough people to tell.
+    pub lift: Option<f64>,
     /// Of the shared sessions, the share where `first` came first.
     pub first_share: f64,
     /// Success rate of `then` in sessions where `first` came before it
@@ -48,7 +49,8 @@ pub struct Relation {
     /// Using `first` raises the success of `then`, and the difference is
     /// significant (two-proportion test, 30 sessions on each side at least),
     /// under the false discovery cutoff of all the relations tested (D-109).
-    pub leads_to_value: bool,
+    /// Null with a solo audience (#1002, D-160): not enough people to tell.
+    pub leads_to_value: Option<bool>,
 }
 
 /// The sessions of two features `x` < `y` (key order) used together.
@@ -177,11 +179,11 @@ pub fn from_counts(m: &FeatureMap, c: &Counts) -> Vec<Relation> {
                 sessions_first: nf,
                 sessions_then: nt,
                 together: p.both,
-                lift: if nx > 0 && ny > 0 {
+                lift: Some(if nx > 0 && ny > 0 {
                     p.both as f64 * total / (nx as f64 * ny as f64)
                 } else {
                     0.0
-                },
+                }),
                 first_share: first_n as f64 / p.both as f64,
                 ..Relation::default()
             };
@@ -199,8 +201,10 @@ pub fn from_counts(m: &FeatureMap, c: &Counts) -> Vec<Relation> {
     let mut out: Vec<Relation> = tested
         .into_iter()
         .map(|(mut r, p)| {
-            r.leads_to_value = p.is_some_and(|p| crate::stats::discovered(cut, p))
-                && r.success_after > r.success_without;
+            r.leads_to_value = Some(
+                p.is_some_and(|p| crate::stats::discovered(cut, p))
+                    && r.success_after > r.success_without,
+            );
             r
         })
         .collect();

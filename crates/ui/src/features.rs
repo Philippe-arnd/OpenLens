@@ -3,6 +3,7 @@
 //! Moved out of `lib.rs` as is (#307).
 
 use super::*;
+use openlens_engine::audience::NOT_ENOUGH_PEOPLE;
 
 /// What the last 7 days say about a feature map (#221), computed by the
 /// engine (#509).
@@ -259,12 +260,12 @@ pub(crate) fn relations(pid: &str, rels: &[openlens_engine::Relation]) -> Markup
                         td { a href={ "/p/" (pid) "/features/" (r.first) } { code { (r.first) } } }
                         td { a href={ "/p/" (pid) "/features/" (r.then) } { code { (r.then) } } }
                         td.num { (compact(r.together)) }
-                        td.num { (format!("×{:.1}", r.lift)) }
+                        td.num { @if let Some(l) = r.lift { (format!("×{l:.1}")) } @else { span.muted title=(NOT_ENOUGH_PEOPLE) { "—" } } }
                         td.num { (pct(r.first_share)) }
-                        td.small { @match (r.success_after, r.success_without) {
-                            (Some(a), Some(w)) => { @if r.leads_to_value { span.status.good { "yes" } " " } (pct(a)) " after vs " (pct(w)) " without" },
+                        td.small { @if r.leads_to_value.is_none() { span.muted { (NOT_ENOUGH_PEOPLE) } } @else { @match (r.success_after, r.success_without) {
+                            (Some(a), Some(w)) => { @if r.leads_to_value == Some(true) { span.status.good { "yes" } " " } (pct(a)) " after vs " (pct(w)) " without" },
                             _ => span.muted { "—" },
-                        } }
+                        } } }
                     }
                 } }
             } }

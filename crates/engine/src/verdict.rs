@@ -51,6 +51,8 @@ use crate::vitals;
 mod low_confidence;
 pub use low_confidence::low_confidence;
 use low_confidence::{few, low_reasons};
+mod solo;
+pub use solo::compare;
 
 /// Hours after which a release is judged whatever its traffic.
 pub const DUE_HOURS: i64 = 24;
@@ -294,6 +296,8 @@ pub struct Check {
 /// A release compared with the one before it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
+    /// Solo or normal (#1002, D-160): solo is judged on sessions alone.
+    pub audience: crate::audience::Audience,
     /// Release name.
     pub release: String,
     /// Environment.
@@ -390,10 +394,12 @@ fn rating_rank(name: &str, v: f64) -> u8 {
 }
 
 /// Compare `current` with `previous` (the release before it in the same
-/// environment), `age_hours` after the release's first event. `goals`
-/// apply in production only (the caller passes none elsewhere).
+/// environment), `age_hours` after the release's first event, for a
+/// project of `audience` (#1002, D-160). `goals` apply in production only
+/// (the caller passes none elsewhere).
 #[must_use]
-pub fn compare(
+pub fn compare_for(
+    audience: crate::audience::Audience,
     environment: &str,
     current: &Side,
     previous: Option<&Side>,
@@ -510,7 +516,7 @@ pub fn compare(
     let new_errors: Vec<&NewError> = c
         .new_errors
         .iter()
-        .filter(|e| e.users >= NEW_ERROR_USERS)
+        .filter(|e| e.users >= solo::new_error_users(audience))
         .collect();
     for e in &new_errors {
         checks.push(Check {
@@ -531,8 +537,10 @@ pub fn compare(
             ),
         });
     }
-    let (verdict, reasons) = decide(c, previous, age_hours, &checks);
+    let (verdict, mut reasons) = decide(c, previous, age_hours, &checks, audience.is_solo());
+    solo::confide(audience, verdict, c, previous, &mut reasons);
     Report {
+        audience,
         release: c.release.clone(),
         environment: environment.to_owned(),
         previous_release: previous.map(|p| p.release.clone()),
@@ -693,8 +701,10 @@ fn decide(
     previous: Option<&Side>,
     age_hours: i64,
     checks: &[Check],
+    solo: bool,
 ) -> (Option<Verdict>, Vec<String>) {
-    let sampled = c.sessions >= MIN_SESSIONS && c.users >= MIN_USERS;
+    // A solo audience is judged on sessions alone (#1002, D-160).
+    let sampled = c.sessions >= MIN_SESSIONS && (solo || c.users >= MIN_USERS);
     // Too few for the tests (#952, D-151): what a handful of sessions can
     // show against the release before.
     let low = previous
@@ -703,16 +713,12 @@ fn decide(
         .unwrap_or_default();
     if !sampled && age_hours < DUE_HOURS {
         if !low.is_empty() {
-            return (Some(Verdict::RegressedLowConfidence), low_reasons(c, low));
+            return (
+                Some(Verdict::RegressedLowConfidence),
+                low_reasons(c, low, solo),
+            );
         }
-        return (
-            None,
-            vec![format!(
-                "Waiting for {MIN_SESSIONS} sessions and {MIN_USERS} users, or {DUE_HOURS} h: \
-                 {} sessions, {} users, {age_hours} h so far.",
-                c.sessions, c.users
-            )],
-        );
+        return (None, vec![solo::waiting(c, age_hours, solo)]);
     }
     let worse: Vec<String> = checks
         .iter()
@@ -730,7 +736,10 @@ fn decide(
     };
     if (!sampled || !p.enough()) && c.sessions > 0 {
         if !low.is_empty() {
-            return (Some(Verdict::RegressedLowConfidence), low_reasons(c, low));
+            return (
+                Some(Verdict::RegressedLowConfidence),
+                low_reasons(c, low, solo),
+            );
         }
         return (
             Some(Verdict::NoRegressionSeenLowConfidence),
@@ -740,7 +749,7 @@ fn decide(
                      on too few sessions to be sure.",
                     p.release
                 ),
-                few(c, p),
+                few(c, p, solo),
             ],
         );
     }
