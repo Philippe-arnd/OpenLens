@@ -111,3 +111,39 @@ async fn the_digest_without_a_project_has_a_section_per_project() {
             .starts_with("# default: your week")
     );
 }
+
+/// #1012: `top_insight` is the first card `insights` lists, a friction
+/// card included, even when the kept board holds no card of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_top_insight_is_the_first_card_of_insights_friction_cards_included() {
+    use openlens_engine::Filters;
+    use openlens_engine::commands::{Caller, Command, views};
+
+    let h = harness();
+    super::next_actions_frictions::dead_help_links(&h).await;
+    let owner = login_cookie(&h).await;
+    // The board page keeps the default board the portfolio reads.
+    let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(!board.contains("t show that"), "the board was computed");
+
+    let input = views::FilteredInput {
+        project: "default".into(),
+        filters: Filters::default(),
+    };
+    let insights = views::Insights::run(&h.state, &Caller::default(), input)
+        .await
+        .unwrap();
+    let first = &insights["insights"][0];
+    assert_eq!(first["kind"], "friction", "{insights}");
+
+    let v = json(get(&h, "/api/portfolio", None, true).await).await;
+    let row = v["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["project"] == "default")
+        .cloned()
+        .unwrap();
+    assert_eq!(row["computing"], false, "{row}");
+    assert_eq!(row["top_insight"], first["title"], "{row}");
+}

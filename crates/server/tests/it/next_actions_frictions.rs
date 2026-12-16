@@ -10,9 +10,10 @@ use super::*;
 /// Recorded sessions with a dead help link on /notes.
 const DEAD: usize = 6;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn next_actions_lists_the_friction_cards_of_insights() {
-    let h = harness();
+/// Records [`DEAD`] sessions that open /notes and click a help link
+/// nothing answers: a friction card on /notes (also used by the
+/// portfolio's test, #1012).
+pub(super) async fn dead_help_links(h: &Harness) {
     let t0 = chrono::Utc::now() - chrono::Duration::seconds(300);
     let ms0 = t0.timestamp_millis();
     let at = |ms: i64| {
@@ -33,7 +34,7 @@ async fn next_actions_lists_the_friction_cards_of_insights() {
         })
         .collect();
     let (status, _) = post(
-        &h,
+        h,
         "/capture",
         serde_json::json!({ "key": h.key, "batch": events })
             .to_string()
@@ -64,9 +65,15 @@ async fn next_actions_lists_the_friction_cards_of_insights() {
             {"type": 3, "timestamp": ms0 + 33_000, "data": {"source": 1, "positions": [{"x": 1, "y": 1, "id": 3, "timeOffset": 0}]}}
         ]);
         let chunk = serde_json::json!({"key": h.key, "session_id": format!("na-{i}"), "distinct_id": format!("u{i}"), "seq": 0, "events": rec});
-        let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
+        let (status, _) = post(h, "/r", chunk.to_string().into_bytes(), false).await;
         assert_eq!(status, StatusCode::OK);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn next_actions_lists_the_friction_cards_of_insights() {
+    let h = harness();
+    dead_help_links(&h).await;
 
     // `insights` shows a friction card on /notes.
     let input = views::FilteredInput {

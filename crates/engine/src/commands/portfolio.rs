@@ -5,7 +5,9 @@
 //! *computing*, with the last compute time, like D-073), the last hourly
 //! goals snapshot and the open incidents. Rows are ordered by what needs
 //! attention (a regressed release, goals off track, open incidents), then
-//! by activity.
+//! by activity. The top insight is the first card `insights` lists
+//! (#1012): the kept board's ranked cards and the friction cards, read
+//! from the frictions each recording keeps once derived.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -180,7 +182,8 @@ pub struct Row {
     pub worst_goal: Option<(String, String)>,
     /// Open incidents.
     pub open_incidents: usize,
-    /// The title of the board's top insight card, when the board is kept.
+    /// The title of the top card `insights` lists (#1012): the board's
+    /// ranked cards and the `friction` cards, when the board is kept.
     pub top_insight: Option<String>,
 }
 
@@ -215,8 +218,14 @@ fn secs(d: Duration) -> u64 {
     d.as_millis().div_ceil(1000).try_into().unwrap_or(u64::MAX)
 }
 
-/// One project's row from what the host already has.
-pub fn row(meta: &openlens_meta::Meta, p: &openlens_meta::Project, cached: &CachedBoard) -> Row {
+/// One project's row from what the host already has, with the title of
+/// its top card (`top_insight`: the first card `insights` lists).
+pub fn row(
+    meta: &openlens_meta::Meta,
+    p: &openlens_meta::Project,
+    cached: &CachedBoard,
+    top_insight: Option<String>,
+) -> Row {
     let (_, goals) = super::goals::snapshot(meta, &p.id);
     let off: Vec<&(String, String)> = goals.iter().filter(|g| g.1 == "off track").collect();
     let risk: Vec<&(String, String)> = goals.iter().filter(|g| g.1 == "at risk").collect();
@@ -238,7 +247,7 @@ pub fn row(meta: &openlens_meta::Meta, p: &openlens_meta::Project, cached: &Cach
         goals_off_track: off.len(),
         worst_goal: worst,
         open_incidents: incidents,
-        top_insight: board.and_then(|(b, _)| b.insights.first().map(|i| i.title.clone())),
+        top_insight: board.and(top_insight),
     }
 }
 
@@ -260,7 +269,18 @@ impl Command for Get {
         let mut rows = Vec::new();
         for p in projects.iter().filter(|p| caller.may_see(&p.id)) {
             let cached = host.cached_board(p, caller.tz.as_deref()).await;
-            rows.push(row(host.meta(), p, &cached));
+            // The first card `insights` lists (#1012), friction cards
+            // included; the board's top ranked card when the frictions
+            // cannot be computed. Only for a kept board: nothing else.
+            let top = match cached.board.as_ref() {
+                Some((b, _)) => super::views::ranked_cards(host, p, b, None)
+                    .await
+                    .into_iter()
+                    .next()
+                    .map(|c| c.title),
+                None => None,
+            };
+            rows.push(row(host.meta(), p, &cached, top));
         }
         order(&mut rows);
         Ok(Portfolio { projects: rows })
