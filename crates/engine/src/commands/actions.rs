@@ -1,6 +1,7 @@
 //! Next actions (#715, D-114): one queue of findings that the PM and the
 //! agents share. The findings of the board (insight cards, the regressed
-//! latest release), the error groups, the goals at risk or off track and
+//! latest release), the `friction` cards `insights` adds (#1000), the
+//! error groups, the goals at risk or off track and
 //! the map health errors and the routes slowing down over weeks (#771)
 //! are ranked, deduplicated and given a state:
 //!
@@ -554,7 +555,7 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     let mut out = from_board(&p.id, &f.environment, &b);
     let mut unavailable = Vec::new();
     let src = crate::source(map.as_ref().map(|(m, _)| m));
-    let (errors, goals, health, drift) = futures::join!(
+    let (errors, goals, health, drift, friction) = futures::join!(
         crate::error_groups(host.query(), &p.id, &src, &f),
         Box::pin(super::goals::evaluate(host, p, "UTC")),
         async {
@@ -569,7 +570,10 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
             &p.id,
             &f.environment,
             map.as_ref().map(|(m, _)| m),
-        )
+        ),
+        // The `friction` cards `insights` adds to the board's (#1000),
+        // over the window `create_ticket` rebuilds them from.
+        Box::pin(super::frictions::try_cards(host, p, None))
     );
     match errors {
         Ok(mut g) => {
@@ -595,6 +599,10 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     match drift {
         Ok(d) => out.extend(d.iter().map(|d| from_drift(&p.id, &f.environment, d))),
         Err(e) => unavailable.push(format!("routes: {e}")),
+    }
+    match friction {
+        Ok(cards) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
+        Err(e) => unavailable.push(format!("frictions: {e}")),
     }
     Ok((out, unavailable))
 }
