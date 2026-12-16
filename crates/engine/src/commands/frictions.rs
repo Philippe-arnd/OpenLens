@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use openlens_meta::Project;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,8 @@ use crate::frictions::{self, Filter, Group, Sample, Session, derive};
 const MAX_FILTER: usize = 2048;
 /// Sessions whose events one query reads.
 const BATCH: usize = 25;
+/// Recorded session ids one query looks up among the events.
+const ID_BATCH: usize = 1000;
 
 /// The input of `frictions.list`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -70,33 +72,40 @@ fn joined<T>(r: Result<T, impl std::fmt::Display>) -> Result<T, Error> {
     r.map_err(|e| Error::Unavailable(format!("the recordings cannot be read: {e}")))
 }
 
-/// Every session in `[now - days, now)`, recorded or not, and with an
-/// error or a failed request when `errors`, of `release` when given.
+/// Every session in `[start, now)`, recorded or not, and with an error
+/// or a failed request when `errors`, of `release` when given (#1004):
+/// the sessions with events in the window, and those of `recorded` (the
+/// recordings of the window the same filters keep) without one, each
+/// counted once. Also how many of `recorded` had no event. None when the
+/// events cannot be read.
 async fn all_sessions<H: Host>(
     host: &H,
     project: &str,
     src: &str,
-    days: i64,
+    (start, now): (DateTime<Utc>, DateTime<Utc>),
     release: Option<&str>,
     errors: bool,
-) -> Option<i64> {
-    let now = Utc::now();
-    let since = (now - Duration::days(days)).format("%Y-%m-%d");
+    recorded: &BTreeSet<String>,
+) -> Option<(i64, usize)> {
+    // The days and the instants of the window, from the same two instants.
+    let (since, until) = (start.format("%Y-%m-%d"), now.format("%Y-%m-%d"));
+    let secs = (now - start).num_seconds();
     let mut params = openlens_sqlgen::Params::new();
     let mut w = format!(
-        "date >= '{since}' AND timestamp >= {} AND session_id IS NOT NULL",
-        crate::before(now, days * 86_400)
+        "date >= '{since}' AND date <= '{until}' AND timestamp >= {} AND timestamp < {} \
+         AND session_id IS NOT NULL",
+        crate::before(now, secs),
+        crate::before(now, 0)
     );
     if let Some(r) = release {
         params.set("release", r).ok()?;
         w.push_str(" AND release = $release");
     }
     let interrupted = crate::errors::INTERRUPTED;
+    let troubled =
+        format!("(event = '$error' OR (event = '$request_failed' AND NOT {interrupted}))");
     let count = if errors {
-        format!(
-            "count(DISTINCT CASE WHEN event = '$error' OR (event = '$request_failed' \
-             AND NOT {interrupted}) THEN session_id END)"
-        )
+        format!("count(DISTINCT CASE WHEN {troubled} THEN session_id END)")
     } else {
         "count(DISTINCT session_id)".to_owned()
     };
@@ -107,10 +116,43 @@ async fn all_sessions<H: Host>(
         .sql(project, &sql)
         .await
         .ok()?;
-    r.rows
+    let events = r
+        .rows
         .first()
         .and_then(|r| r.get("n"))
-        .and_then(serde_json::Value::as_i64)
+        .and_then(serde_json::Value::as_i64)?;
+
+    // The recorded sessions with an event in the window. Recording ids
+    // are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals; one that is
+    // not stays without events.
+    let ids: Vec<String> = recorded
+        .iter()
+        .filter(|s| openlens_replay::valid_id(s))
+        .map(|s| format!("'{s}'"))
+        .collect();
+    let mut matched = BTreeSet::new();
+    for batch in ids.chunks(ID_BATCH) {
+        let mut sql = format!(
+            "SELECT DISTINCT session_id AS s FROM {src} WHERE {w} AND session_id IN ({})",
+            batch.join(", ")
+        );
+        if errors {
+            sql.push_str(&format!(" AND {troubled}"));
+        }
+        let r = host
+            .query()
+            .with_params(&params)
+            .sql(project, &sql)
+            .await
+            .ok()?;
+        matched.extend(
+            r.rows
+                .iter()
+                .filter_map(|r| r.get("s").and_then(serde_json::Value::as_str))
+                .map(str::to_owned),
+        );
+    }
+    Some(frictions::union(events, recorded, &matched))
 }
 
 /// The frictions of project `p` over the last `days` (checked by the
@@ -137,6 +179,16 @@ pub(crate) async fn compute<H: Host>(
     let all = joined(all)?;
     let (current, recorded) = derive::pick(&all, start, now);
     let (previous, before_recorded) = derive::pick(&all, middle, start);
+    // Every recording of the window, scanned or not: counted among all
+    // sessions (#1004).
+    let window: BTreeSet<String> = if count_all {
+        all.iter()
+            .filter(|s| s.started >= start && s.started < now)
+            .map(|s| s.session_id.clone())
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
     drop(all);
     let ids: BTreeSet<String> = current.iter().map(|s| s.session_id.clone()).collect();
     let (scanned, before_scanned) = (current.len(), previous.len());
@@ -183,7 +235,27 @@ pub(crate) async fn compute<H: Host>(
     let replays = format!("{}/p/{}/replays", base.trim_end_matches('/'), p.id);
     let (groups, truncated) = frictions::rank(&counted, &before, &replays);
     let all = if count_all {
-        all_sessions(host, &p.id, &src, days, f.release.as_deref(), f.errors).await
+        // With release or segment, the recordings they keep: only the
+        // scanned ones can be checked.
+        let kept: BTreeSet<String> = if f.narrows() {
+            now_s
+                .iter()
+                .filter(|s| f.session(s))
+                .map(|s| s.id.clone())
+                .collect()
+        } else {
+            window
+        };
+        all_sessions(
+            host,
+            &p.id,
+            &src,
+            (start, now),
+            f.release.as_deref(),
+            f.errors,
+            &kept,
+        )
+        .await
     } else {
         None
     };
@@ -191,7 +263,9 @@ pub(crate) async fn compute<H: Host>(
         days,
         scanned,
         recorded,
-        sessions: all,
+        sessions: all.map(|(n, _)| n),
+        recorded_without_events: all.map(|(_, n)| n),
+        filtered: f.narrows(),
         kept: counted.kept,
         unread,
         capped: recorded > scanned,
