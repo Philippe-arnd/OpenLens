@@ -210,3 +210,110 @@ async fn a_pro_plan_user_is_paid_when_the_map_declares_plans() {
         "without plans:, a plan alone is not paid: {without:?}"
     );
 }
+
+/// `who`'s `$identify` `mins_ago` with an account created `days` ago.
+fn created(who: &str, days: i64, mins_ago: i64) -> Event {
+    let at = (Utc::now() - Duration::days(days)).to_rfc3339();
+    ev(
+        who,
+        "$identify",
+        &format!("s-{who}-{mins_ago}"),
+        mins_ago,
+        "/",
+        &format!(r#"{{"$created_at":"{at}"}}"#),
+    )
+}
+
+/// #1006: one user created 60 days ago and active every day (the Kanban
+/// case). The signup cohort is empty, but the lifecycle shows the user
+/// as an active, retained existing user, says why the cohort is empty,
+/// and the board keeps its Lifecycle block.
+#[tokio::test]
+async fn a_daily_user_who_signed_up_before_the_window_is_an_existing_user() {
+    let mut evs = vec![created("kanban", 60, 3 * 24 * 60 + 5)];
+    for day in 0..4 {
+        let mins = day * 24 * 60 + 1;
+        evs.push(ev(
+            "kanban",
+            "$pageview",
+            &format!("s-{day}"),
+            mins,
+            "/board",
+            "{}",
+        ));
+    }
+    let (_dir, q) = store(&evs);
+    let f = Filters::default();
+    let l = lifecycle(&q, "p", None, &f, By::None).await.unwrap();
+    assert_eq!(stage(&l, "account"), Some(0), "{l:?}");
+    let e = l.total.existing.clone().expect("the window ends now");
+    assert_eq!((e.active, e.retained_7d, e.churned), (1, 1, 0), "{l:?}");
+    let note = l.note.clone().unwrap_or_default();
+    assert!(
+        note.contains("existing"),
+        "the empty cohort is explained: {l:?}"
+    );
+    assert!(!l.is_empty());
+
+    let b = board(&q, "p", &f, None).await.unwrap();
+    let shown = b.lifecycle.expect("the board keeps the block");
+    assert_eq!(shown.total, l.total, "the board and the command agree");
+    assert_eq!(shown.note, l.note);
+}
+
+/// #1006: a signup of the window stays in the cohort and out of the
+/// existing base; an old user whose last event is older than the churn
+/// window is churned, not retained; a split carries the existing base
+/// per group; a window in the past has none (it is relative to now).
+#[tokio::test]
+async fn the_existing_base_leaves_the_cohort_alone_and_judges_churn_like_it() {
+    let day = 24 * 60;
+    let evs = vec![
+        // Signed up today: the cohort.
+        ev("new", "$identify", "s-new", 30, "/", "{}"),
+        ev("new", "$pageview", "s-new", 29, "/app", "{}"),
+        // Signed up 60 days ago, here today.
+        created("old", 60, 20),
+        ev("old", "$pageview", "s-old", 19, "/app", "{}"),
+        // Signed up 90 days ago, last seen 20 days ago (churn window: 14).
+        created("gone", 90, 20 * day + 5),
+        ev("gone", "$pageview", "s-gone", 20 * day, "/app", "{}"),
+    ];
+    let (_dir, q) = store(&evs);
+    let f = Filters::default();
+    let l = lifecycle(&q, "p", None, &f, By::None).await.unwrap();
+    let accounts = stage(&l, "account").unwrap();
+    let e = l.total.existing.clone().expect("the window ends now");
+    assert!(accounts > 0 && e.active > 0, "{l:?}");
+    assert!(
+        e.active + accounts <= 3,
+        "nobody is both a signup and an existing user: {l:?}"
+    );
+    assert!(
+        e.churned > 0,
+        "the old user gone for 20 days churned: {l:?}"
+    );
+    assert!(
+        e.retained_7d > 0 && e.retained_7d + e.churned <= e.active,
+        "{l:?}"
+    );
+    assert!(l.note.is_none(), "the cohort is not empty: {l:?}");
+
+    let by = lifecycle(&q, "p", None, &f, By::Release).await.unwrap();
+    let v1 = by.groups.iter().find(|g| g.value == "v1").expect("{by:?}");
+    assert_eq!(v1.existing, l.total.existing, "one release, one group");
+
+    let today = Utc::now().date_naive();
+    let past = Filters {
+        window: openlens_engine::Window::Range {
+            from: today - Duration::days(25),
+            to: today - Duration::days(5),
+        },
+        ..Filters::default()
+    };
+    let p = lifecycle(&q, "p", None, &past, By::None).await.unwrap();
+    assert!(
+        p.total.existing.is_none() && p.total.retention.is_none(),
+        "a past window has no existing base: {p:?}"
+    );
+}

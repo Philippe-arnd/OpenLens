@@ -110,6 +110,19 @@ pub struct Retention {
     pub churned: i64,
 }
 
+/// The people who signed up before the window and were active in it
+/// (#1006, D-159): the existing base, outside the signup cohort.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Existing {
+    /// Signed up before the window, with an event in it.
+    pub active: i64,
+    /// Of them, active in the last 7 days.
+    pub retained_7d: i64,
+    /// Of them, inactive for longer than the churn window (their last
+    /// event in the window is older than it).
+    pub churned: i64,
+}
+
 /// The lifecycle of one group (or everyone).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LifecycleLine {
@@ -123,6 +136,9 @@ pub struct LifecycleLine {
     /// When the window ends now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention: Option<Retention>,
+    /// The existing base (#1006, D-159), when the window ends now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub existing: Option<Existing>,
 }
 
 /// The lifecycle report.
@@ -140,9 +156,21 @@ pub struct Lifecycle {
     /// Per group, most accounts first (at most 50).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<LifecycleLine>,
-    /// Why there is nothing to show, when there is not.
+    /// Why the signup cohort is empty, when it is: no signup in the
+    /// window while existing users are active (#1006), or nothing at all.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+impl Lifecycle {
+    /// Nothing to show: no account created, no visitor and no active
+    /// existing user. The board hides its block only then (#1006); a
+    /// [`note`](Self::note) alone does not hide it.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.total.stages.iter().all(|s| s.people == 0)
+            && self.total.existing.as_ref().is_none_or(|e| e.active == 0)
+    }
 }
 
 /// The raw counts of one group.
@@ -157,6 +185,9 @@ struct Counts {
     judged: i64,
     retained: i64,
     churned: i64,
+    existing: i64,
+    existing_retained: i64,
+    existing_churned: i64,
 }
 
 impl Counts {
@@ -170,6 +201,9 @@ impl Counts {
         self.judged += o.judged;
         self.retained += o.retained;
         self.churned += o.churned;
+        self.existing += o.existing;
+        self.existing_retained += o.existing_retained;
+        self.existing_churned += o.existing_churned;
     }
 }
 
@@ -242,11 +276,18 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
         retained: c.retained,
         churned: c.churned,
     });
+    // Like retention, relative to now: only for a window that ends now.
+    let existing = p.retention.then_some(Existing {
+        active: c.existing,
+        retained_7d: c.existing_retained,
+        churned: c.existing_churned,
+    });
     LifecycleLine {
         value,
         stages,
         visitor_rate,
         retention,
+        existing,
     }
 }
 
@@ -362,6 +403,21 @@ pub(crate) async fn compute(
          LEFT JOIN pay ON pay.distinct_id = x.distinct_id LEFT JOIN l ON l.person = x.distinct_id \
          WHERE s.signup >= {start}{until} GROUP BY 1"
     );
+    // The existing base (#1006, D-159): people who signed up before the
+    // window and have an event in it, with the cohort's 7-day and churn
+    // rules. Only for a window that ends now, like retention.
+    let existing_sql = (span.end == 0).then(|| {
+        format!(
+            "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts{in_rows} \
+             FROM {rows} WHERE {ident} GROUP BY distinct_id){keyed}, \
+             s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons) \
+             SELECT {key} AS g, count(*) AS active, \
+             sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
+             sum(CASE WHEN x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned \
+             FROM x JOIN s ON s.person = x.distinct_id{join_k} \
+             WHERE s.signup < {start} GROUP BY 1"
+        )
+    });
     // Visitors never linked to a user (the `events` view gives a linked
     // anonymous id its user); the server's daily cookieless ids start
     // with `ck_` (#273).
@@ -389,10 +445,17 @@ pub(crate) async fn compute(
             None => Ok(0),
         }
     };
-    let (accounts, visitors, paid_any) = futures::join!(
+    let existing = async {
+        match &existing_sql {
+            Some(sql) => Ok::<_, crate::EngineError>(Some(q.sql(project, sql).await?.rows)),
+            None => Ok(None),
+        }
+    };
+    let (accounts, visitors, paid_any, existing) = futures::join!(
         q.sql(project, &accounts_sql),
         q.sql(project, &visitors_sql),
         paid_any,
+        existing,
     );
     let mut groups: std::collections::BTreeMap<String, Counts> = Default::default();
     for row in &accounts?.rows {
@@ -414,6 +477,14 @@ pub(crate) async fn compute(
         c.visitors += int(row, "visitors");
         c.cookieless += int(row, "cookieless");
     }
+    for row in &existing?.unwrap_or_default() {
+        let c = groups
+            .entry(text(row, "g").unwrap_or_default())
+            .or_default();
+        c.existing += int(row, "active");
+        c.existing_retained += int(row, "retained");
+        c.existing_churned += int(row, "churned");
+    }
     let mut total = Counts::default();
     for c in groups.values() {
         total.add(c);
@@ -426,8 +497,19 @@ pub(crate) async fn compute(
         paid: paid_any? > 0,
         retention: span.end == 0,
     };
-    let note = (total.accounts == 0 && !present.visitors)
-        .then(|| "no account created and no anonymous visitor in this window".to_owned());
+    // Say why the cohort is empty (#1006): the existing users are not in
+    // it, and a funnel of zeros must not read as nobody.
+    let note = if total.accounts == 0 && total.existing > 0 {
+        let n = total.existing;
+        Some(format!(
+            "no signup in this window; {n} existing user{} active",
+            if n == 1 { "" } else { "s" }
+        ))
+    } else if total.accounts == 0 && !present.visitors {
+        Some("no account created and no anonymous visitor in this window".to_owned())
+    } else {
+        None
+    };
     let mut lines: Vec<LifecycleLine> = if by == By::None {
         Vec::new()
     } else {
@@ -436,7 +518,10 @@ pub(crate) async fn compute(
             .map(|(v, c)| line(v.clone(), c, present))
             .collect()
     };
-    let size = |l: &LifecycleLine| l.stages.iter().map(|s| s.people).max().unwrap_or(0);
+    let size = |l: &LifecycleLine| {
+        let stages = l.stages.iter().map(|s| s.people).max().unwrap_or(0);
+        stages.max(l.existing.as_ref().map_or(0, |e| e.active))
+    };
     lines.sort_by(|a, b| size(b).cmp(&size(a)).then(a.value.cmp(&b.value)));
     lines.truncate(50);
     Ok(Lifecycle {

@@ -10,7 +10,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Stick drivers | Features ranked by how much they lift retention |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
 | All visitors | Everyone who came, logged in or not, shown beside the users in the digest and the portfolio (#950, D-150) |
-| Lifecycle | `lifecycle` and the board: visitor → account created → activated → paid → retained, only the stages the data shows, with the visitor → account rate as a lower bound |
+| Lifecycle | `lifecycle` and the board: visitor → account created → activated → paid → retained, only the stages the data shows, with the visitor → account rate as a lower bound, and the existing users (signed up before the window, active in it) next to the signup cohort |
 | Churn points | Last features and steps seen before users go inactive |
 | Role gap | A raw role value that the feature map does not match yet |
 | Conversion drivers | Features used in free users' first week that lift the share who move to a paid plan within 30 days (#713) |

@@ -588,7 +588,8 @@ pub struct Board {
     pub sessions_7d: Option<Sessions>,
     /// The lifecycle of the window (#708, D-111), the same numbers as the
     /// `lifecycle` command for these filters; none when the window has no
-    /// account created and no anonymous visitor.
+    /// account created, no anonymous visitor and no active existing user
+    /// (#1006).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<lifecycle::Lifecycle>,
     /// The anonymous traffic of the window (#709, D-111): entry pages and
