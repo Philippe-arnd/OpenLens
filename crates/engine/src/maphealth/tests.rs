@@ -173,3 +173,44 @@ fn clicks_that_fall_back_to_their_page_feature_are_listed_without_lowering_the_s
     let first_info = h.findings.iter().position(|f| f.level == "info").unwrap();
     assert!(h.findings[first_info..].iter().all(|f| f.level == "info"));
 }
+
+/// #999: a `server:` route several features claim is an `info` finding
+/// that names all of them, the most used first, and lowers nothing.
+#[test]
+fn a_server_route_several_features_claim_is_listed_as_information() {
+    let m = openlens_featuremap::parse(
+        "features:\n  - key: reopen\n    name: Reopen\n    server: ['PUT /api/tasks/:id']\n  - key: complete\n    name: Complete\n    server: ['put  /api/tasks/:id', 'POST /api/done']\n",
+    )
+    .map
+    .unwrap();
+    let mut u = Usage::default();
+    u.by_feature = vec![
+        (Some("reopen".into()), true, 2, 1),
+        (Some("complete".into()), true, 300, 30),
+    ];
+    let h = assess(&m, &u);
+    let shared: Vec<&Finding> = h
+        .findings
+        .iter()
+        .filter(|f| f.kind == "shared_route")
+        .collect();
+    assert_eq!(shared.len(), 1, "{:?}", h.findings);
+    let f = shared[0];
+    assert_eq!(f.level, "info");
+    assert_eq!(f.feature.as_deref(), Some("complete"), "the most used");
+    assert!(f.message.contains("PUT /api/tasks/:id"), "{}", f.message);
+    let (c, r) = (
+        f.message.find("`complete`").unwrap(),
+        f.message.find("`reopen`").unwrap(),
+    );
+    assert!(c < r, "most used first: {}", f.message);
+    assert!(h.findings.iter().all(|f| f.kind != "overlap"));
+    let apart = openlens_featuremap::parse(
+        "features:\n  - key: reopen\n    name: Reopen\n    server: ['PUT /api/tasks/:id/reopen']\n  - key: complete\n    name: Complete\n    server: ['PUT /api/tasks/:id', 'POST /api/done']\n",
+    )
+    .map
+    .unwrap();
+    let apart = assess(&apart, &u);
+    assert!(apart.findings.iter().all(|f| f.kind != "shared_route"));
+    assert_eq!(apart.score, h.score, "information only");
+}

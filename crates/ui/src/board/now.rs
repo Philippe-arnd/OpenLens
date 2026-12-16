@@ -147,10 +147,17 @@ fn key_actions(pid: &str, s: &ServerLine) -> Cell {
                 .map(|p| format!(", was {}", pct(p)))
                 .unwrap_or_default();
             if k.degraded {
+                // A shared route counts once; its other features are named
+                // (#999).
+                let shared = if k.shared_with.is_empty() {
+                    String::new()
+                } else {
+                    format!("; shared with {}", k.shared_with.join(", "))
+                };
                 (
                     "warn",
                     format!("{} degraded", k.name),
-                    format!("{now} succeed{was}"),
+                    format!("{now} succeed{was}{shared}"),
                     routes,
                 )
             } else if seen == 1 {
@@ -340,6 +347,7 @@ mod tests {
             previous_requests: 1_000,
             previous_errors: before,
             degraded,
+            shared_with: Vec::new(),
         }
     }
 
@@ -392,6 +400,24 @@ mod tests {
             ..ServerLine::default()
         });
         assert!(c.contains("No requests") && !c.contains('%'), "{c}");
+    }
+
+    /// #999: a degraded key action on a shared route names the features
+    /// sharing it.
+    #[test]
+    fn a_degraded_shared_key_action_names_the_features_sharing_it() {
+        let c = cell(ServerLine {
+            declared: 2,
+            key_actions: vec![KeyAction {
+                shared_with: vec!["reopen-task".into()],
+                ..sign_in(84, 1, true)
+            }],
+            ..ServerLine::default()
+        });
+        assert!(
+            c.contains("Sign-in degraded") && c.contains("reopen-task"),
+            "{c}"
+        );
     }
 
     #[test]

@@ -144,7 +144,7 @@ fn row(
         tr {
             th scope="row" {
                 span.tag.mono { (s.method) } " " code { (s.route) }
-                @if let Some(k) = &s.key_of {
+                @if let Some(k) = s.key_names() {
                     " " span.tag.tone-accent title={ "Key action of " (k) } { "Key action" }
                 }
             }

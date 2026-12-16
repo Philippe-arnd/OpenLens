@@ -26,7 +26,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Retained",
-        "Accounts created in the period before the churn window started, active in the last 7 days. Churned: inactive for longer than the churn window.",
+        "Accounts created in the period before the churn window started, active in the last 7 days. Churned: inactive for longer than the churn window. People who signed up before the period are counted apart, as existing users.",
     ),
     (
         "Active users",

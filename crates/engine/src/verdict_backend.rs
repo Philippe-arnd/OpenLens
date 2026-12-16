@@ -233,8 +233,12 @@ pub struct WorseRoute {
     pub method: String,
     /// Route template.
     pub route: String,
-    /// The feature whose key action it is.
+    /// The feature whose key action it is (the most used, when several
+    /// claim it).
     pub key_of: Option<String>,
+    /// The other features that claim it (#999).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shared_with: Vec<String>,
     /// Requests on the release.
     pub requests: i64,
     /// Share answered 5xx.
@@ -259,6 +263,22 @@ pub struct WorseRoute {
     /// user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slowest: Option<Exemplar>,
+}
+
+impl WorseRoute {
+    /// Every feature whose key action it is, in words (`complete-task,
+    /// move-task`); none when it is no key action (#999).
+    #[must_use]
+    pub fn key_names(&self) -> Option<String> {
+        let first = self.key_of.as_ref()?;
+        Some(
+            std::iter::once(first)
+                .chain(&self.shared_with)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    }
 }
 
 /// The routes worse than the release before, at most [`MAX_WORSE`],
@@ -293,6 +313,7 @@ pub fn worse_routes(r: &Report) -> Vec<WorseRoute> {
                 method: s.method.clone(),
                 route: s.route.clone(),
                 key_of: s.key_of.clone(),
+                shared_with: s.shared_with.clone(),
                 requests: s.requests,
                 error_rate: s.error_rate(),
                 previous_error_rate: p.map(RouteStat::error_rate),

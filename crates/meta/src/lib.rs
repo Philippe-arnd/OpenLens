@@ -389,6 +389,8 @@ fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if !has_first {
         c.execute_batch("ALTER TABLE deploys ADD COLUMN first_commit_at INTEGER")?;
     }
+    // Deploys: a release recorded twice by its deploy step is one row (#1003).
+    deploys::migrate(c)?;
     // Users: name, time zone, disabled, last sign-in (#215, #216).
     for (col, ddl) in [
         ("name", "ALTER TABLE users ADD COLUMN name TEXT"),

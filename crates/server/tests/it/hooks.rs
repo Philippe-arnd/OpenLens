@@ -438,6 +438,49 @@ async fn a_release_from_the_deploy_step_is_a_deploy_with_its_commit_range() {
     );
 }
 
+/// #1003: a deploy job that runs twice for one commit records the release
+/// once, and the second answer says so. The hook keeps every event.
+#[tokio::test]
+async fn a_release_recorded_twice_is_one_deploy() {
+    let h = harness();
+    let body = serde_json::json!({"release": "v1", "commit": "aaaaaaa1"});
+    let (s, first) = record(&h, "default", body.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{first}");
+    assert_eq!(first["duplicate"], false, "{first}");
+    let (s, again) = record(&h, "default", body).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["duplicate"], true, "{again}");
+    assert_eq!(
+        again["at"], first["at"],
+        "the stored release keeps its time"
+    );
+    // The same commit in another environment is another deploy.
+    let body = serde_json::json!({"release": "v1", "commit": "aaaaaaa1", "environment": "staging"});
+    let (_, staged) = record(&h, "default", body).await;
+    assert_eq!(staged["duplicate"], false, "{staged}");
+    let hook = make_hook(&h).await;
+    for _ in 0..2 {
+        let body = r#"{"status": "succeeded", "release": "v2", "commit": "bbbbbbb2"}"#;
+        assert_eq!(send(&h, &hook, body.into(), &[]).await.0, StatusCode::OK);
+    }
+    let r = get(&h, "/api/projects/default/releases", None, true).await;
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    let deploys = v["deploys"].as_array().unwrap();
+    let cli = |env: &str| {
+        deploys
+            .iter()
+            .filter(|d| d["source"] == "cli" && d["environment"] == env)
+            .count()
+    };
+    assert_eq!(cli("production"), 1, "{v}");
+    assert_eq!(cli("staging"), 1, "{v}");
+    assert_eq!(
+        deploys.iter().filter(|d| d["source"] != "cli").count(),
+        2,
+        "the hook's events are not merged: {v}"
+    );
+}
+
 /// Delivery metrics (#523, D-068) from the hook's deploys: a failed
 /// deploy is a failed change, and the card is on the Releases page.
 #[tokio::test]

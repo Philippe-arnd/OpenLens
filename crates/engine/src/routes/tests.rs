@@ -181,3 +181,93 @@ fn hostile_exemplars_are_bounded_and_their_bad_fields_left_out() {
 fn key_actions_match_whatever_the_case_and_spacing() {
     assert_eq!(normalize("post   /api/login"), "POST /api/login");
 }
+
+fn shared_map() -> FeatureMap {
+    openlens_featuremap::parse(
+        "features:\n  - key: complete-task\n    name: Complete\n    server: ['PUT /api/tasks/:id']\n  - key: move-task\n    name: Move\n    server: ['put /api/tasks/:id']\n  - key: reopen-task\n    name: Reopen\n    server: ['PUT /api/tasks/:id', 'PUT /api/tasks/:id']\n",
+    )
+    .map
+    .unwrap_or_default()
+}
+
+/// #999: a route several features claim keeps all of them, in map order,
+/// each once; ranked by uses, the most used leads and a tie keeps map
+/// order. The last one in the file no longer wins alone.
+#[test]
+fn a_route_several_features_claim_names_all_of_them_the_most_used_first() {
+    let m = shared_map();
+    let mut keys = key_actions(Some(&m));
+    let name = "PUT /api/tasks/:id";
+    assert_eq!(
+        keys.get(name).cloned().unwrap_or_default(),
+        ["complete-task", "move-task", "reopen-task"]
+    );
+    // `complete-task` and `reopen-task` tie: map order decides between them.
+    let uses: HashMap<String, i64> = [
+        ("move-task".to_owned(), 90),
+        ("complete-task".to_owned(), 2),
+        ("reopen-task".to_owned(), 2),
+    ]
+    .into_iter()
+    .collect();
+    rank(&mut keys, &uses);
+    let mut s = RouteStat {
+        method: "PUT".into(),
+        route: "/api/tasks/:id".into(),
+        ..stat(400, 0, 390, 4)
+    };
+    assign(&mut s, &keys);
+    assert_eq!(s.key_of.as_deref(), Some("move-task"), "the most used");
+    assert_eq!(
+        s.shared_with,
+        ["complete-task", "reopen-task"],
+        "then map order"
+    );
+    let wire = serde_json::to_value(&s).unwrap_or_default();
+    assert_eq!(wire["key_of"], "move-task");
+    assert_eq!(wire["shared_with"].as_array().map(Vec::len), Some(2));
+    // A route one feature claims has no `shared_with` on the wire.
+    let mut alone = stat(400, 0, 390, 4);
+    assign(&mut alone, &keys);
+    assert!(alone.key_of.is_none() && alone.shared_with.is_empty());
+    let wire = serde_json::to_value(&alone).unwrap_or_default();
+    assert!(wire.get("shared_with").is_none(), "{wire}");
+}
+
+/// #999: the alert of a shared route and the release verdict's checks
+/// on it name every feature that claims it.
+#[test]
+fn the_alert_and_the_checks_of_a_shared_route_name_every_feature() {
+    let keys = key_actions(Some(&shared_map()));
+    let shared = |requests: i64, errors: i64| {
+        let mut s = RouteStat {
+            method: "PUT".into(),
+            route: "/api/tasks/:id".into(),
+            ..stat(requests, errors, requests, 4)
+        };
+        assign(&mut s, &keys);
+        s
+    };
+    let names = ["complete-task", "move-task", "reopen-task"];
+    let alert = failing(&shared(100, 80), Some(&shared(10_000, 100)));
+    let Some(alert) = alert else {
+        panic!("the route fails");
+    };
+    assert!(alert.key_of.is_some());
+    for n in names {
+        assert!(alert.cause.contains(n), "{n} missing: {}", alert.cause);
+    }
+    let worse = checks(&[shared(400, 400)], &[shared(400, 0)]);
+    let five = worse.iter().find(|c| c.key.starts_with("5xx:"));
+    let Some(five) = five else {
+        panic!("the 5xx is judged");
+    };
+    assert_eq!(five.outcome, Outcome::Worse);
+    for n in names {
+        assert!(
+            five.note.contains(n) && five.label.contains(n),
+            "{n}: {}",
+            five.note
+        );
+    }
+}

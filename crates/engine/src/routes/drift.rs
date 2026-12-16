@@ -34,7 +34,7 @@ use serde::Serialize;
 
 use super::{
     MAX_ROUTES, MIN_REQUESTS, P95_MIN_MS, P95_RATIO, RouteStat, attach, checks, exemplars_sql,
-    key_actions, picked, row_stat, stats_sql_stores,
+    picked, ranked_key_actions, row_stat, stats_sql_stores,
 };
 use crate::dependencies::{self, DependencyChange};
 use crate::verdict::Outcome;
@@ -273,11 +273,14 @@ pub async fn find(
         .set("env", environment)
         .map_err(|_| EngineError::InvalidFilter("environment"))?;
     let w = periods(&env);
-    let keys = key_actions(map);
     let qp = q.with_params(&params);
     let sums = stats_sql_stores(&w, Some(PART), MAX_ROUTES * 2);
     let picks = exemplars_sql(&w, Some(PART), MAX_ROUTES * 4);
-    let (r, ex) = futures::join!(qp.sql(project, &sums), qp.sql(project, &picks));
+    let (keys, r, ex) = futures::join!(
+        ranked_key_actions(q, project, map),
+        qp.sql(project, &sums),
+        qp.sql(project, &picks)
+    );
     let (mut recent, mut before) = (Vec::new(), Vec::new());
     for x in &r?.rows {
         let Some(s) = row_stat(x, &keys) else {
@@ -353,13 +356,16 @@ pub async fn find(
     Ok(found
         .into_iter()
         .map(|(recent, before)| {
-            let touched_by = recent.key_of.as_ref().map_or_else(Vec::new, |feature| {
-                between
-                    .iter()
-                    .filter(|r| touched.get(**r).is_some_and(|fs| fs.contains(feature)))
-                    .map(|r| (*r).to_owned())
-                    .collect()
-            });
+            // Any feature sharing the route counts (#999).
+            let touched_by: Vec<String> = between
+                .iter()
+                .filter(|r| {
+                    touched
+                        .get(**r)
+                        .is_some_and(|fs| recent.features().any(|f| fs.iter().any(|x| x == f)))
+                })
+                .map(|r| (*r).to_owned())
+                .collect();
             Drift {
                 recent,
                 before,

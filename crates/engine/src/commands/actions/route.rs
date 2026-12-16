@@ -21,13 +21,19 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
         BEFORE_FROM_DAYS,
         RECENT_DAYS,
     )];
-    evidence.push(match (&r.key_of, d.touched_by.is_empty()) {
+    // Every feature sharing the route is named (#999).
+    let features = if r.shared_with.is_empty() {
+        "its feature"
+    } else {
+        "its features"
+    };
+    evidence.push(match (r.key_names(), d.touched_by.is_empty()) {
         (Some(f), true) => format!(
-            "{} releases in between, none touched the code of its feature {f}: likely data, not code.",
+            "{} releases in between, none touched the code of {features} {f}: likely data, not code.",
             d.releases_between
         ),
         (Some(f), false) => format!(
-            "{} releases in between; these touched the code of its feature {f}: {}.",
+            "{} releases in between; these touched the code of {features} {f}: {}.",
             d.releases_between,
             d.touched_by.join(", ")
         ),

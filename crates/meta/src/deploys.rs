@@ -19,6 +19,24 @@ pub const HOOK_PREFIX: &str = "dh_";
 /// Length of a deploy hook secret, prefix included.
 pub const HOOK_LEN: usize = HOOK_PREFIX.len() + 40;
 
+/// The source of a release recorded by its deploy step (`releases.record`).
+/// Only these rows are deduplicated (#1003): the hook keeps every event.
+pub const RELEASE_SOURCE: &str = "cli";
+
+/// What [`Meta::record_release`] stored: a new row, or the row already
+/// recorded for the same environment, commit and status (#1003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    /// The release was already recorded: nothing new was added.
+    pub duplicate: bool,
+    /// When the stored release happened (Unix seconds).
+    pub at: i64,
+    /// The commit its stored range starts after.
+    pub from: Option<String>,
+    /// When the first commit of its stored range was made.
+    pub first_commit_at: Option<i64>,
+}
+
 /// One deploy notification, as recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deploy {
@@ -104,14 +122,65 @@ impl Meta {
 
     /// Record a release named by its deploy step (`openlens-cli release`,
     /// #521): a deploy with its commit range.
+    ///
+    /// Idempotent (#1003): when a release with the same environment,
+    /// commit, status and source is already stored, no row is added. The
+    /// stored row keeps its time and its range; it only gets the new
+    /// receipt time, and the range start and first commit time when it
+    /// had none. A release without a commit is always added.
     pub fn record_release(
         &self,
         project: &str,
         d: &Deploy,
         range: &Range<'_>,
         received_at: i64,
-    ) -> Result<()> {
-        self.insert_deploy(project, d, range, received_at)
+    ) -> Result<Recorded> {
+        if d.environment.is_empty() || d.status.is_empty() {
+            return Err(MetaError::Invalid("empty environment or status"));
+        }
+        let Some(sha) = d.commit.as_deref() else {
+            self.insert_deploy(project, d, range, received_at)?;
+            return Ok(fresh(d, range));
+        };
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let existing: Option<i64> = tx
+                .query_row(
+                    "SELECT rowid FROM deploys WHERE project = ?1 AND environment = ?2 \
+                     AND sha = ?3 AND status = ?4 AND source = ?5 ORDER BY rowid LIMIT 1",
+                    params![project, d.environment, sha, d.status, d.source],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let recorded = match existing {
+                Some(rowid) => {
+                    tx.execute(
+                        "UPDATE deploys SET received_at = ?2, \
+                         from_sha = coalesce(from_sha, ?3), \
+                         first_commit_at = coalesce(first_commit_at, ?4) WHERE rowid = ?1",
+                        params![rowid, received_at, range.from, range.first_commit_at],
+                    )?;
+                    tx.query_row(
+                        "SELECT at, from_sha, first_commit_at FROM deploys WHERE rowid = ?1",
+                        [rowid],
+                        |r| {
+                            Ok(Recorded {
+                                duplicate: true,
+                                at: r.get(0)?,
+                                from: r.get(1)?,
+                                first_commit_at: r.get(2)?,
+                            })
+                        },
+                    )?
+                }
+                None => {
+                    insert_row(&tx, project, d, range, received_at)?;
+                    fresh(d, range)
+                }
+            };
+            tx.commit()?;
+            Ok(recorded)
+        })
     }
 
     fn insert_deploy(
@@ -126,27 +195,7 @@ impl Meta {
         }
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
-            tx.execute(
-                "INSERT INTO deploys (project, environment, release, sha, status, at, source, received_at, from_sha, first_commit_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    project,
-                    d.environment,
-                    d.release,
-                    d.commit,
-                    d.status,
-                    d.at,
-                    d.source,
-                    received_at,
-                    range.from,
-                    range.first_commit_at
-                ],
-            )?;
-            tx.execute(
-                "DELETE FROM deploys WHERE project = ?1 AND rowid NOT IN \
-                 (SELECT rowid FROM deploys WHERE project = ?1 ORDER BY at DESC, rowid DESC LIMIT ?2)",
-                params![project, MAX_DEPLOYS],
-            )?;
+            insert_row(&tx, project, d, range, received_at)?;
             tx.commit()?;
             Ok(())
         })
@@ -240,4 +289,71 @@ impl Meta {
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
+}
+
+/// The answer for a release stored as a new row.
+fn fresh(d: &Deploy, range: &Range<'_>) -> Recorded {
+    Recorded {
+        duplicate: false,
+        at: d.at,
+        from: range.from.map(str::to_owned),
+        first_commit_at: range.first_commit_at,
+    }
+}
+
+/// Insert a deploy, then cut the project back to [`MAX_DEPLOYS`], inside
+/// the caller's transaction.
+fn insert_row(
+    c: &Connection,
+    project: &str,
+    d: &Deploy,
+    range: &Range<'_>,
+    received_at: i64,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT INTO deploys (project, environment, release, sha, status, at, source, received_at, from_sha, first_commit_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            project,
+            d.environment,
+            d.release,
+            d.commit,
+            d.status,
+            d.at,
+            d.source,
+            received_at,
+            range.from,
+            range.first_commit_at
+        ],
+    )?;
+    c.execute(
+        "DELETE FROM deploys WHERE project = ?1 AND rowid NOT IN \
+         (SELECT rowid FROM deploys WHERE project = ?1 ORDER BY at DESC, rowid DESC LIMIT ?2)",
+        params![project, MAX_DEPLOYS],
+    )?;
+    Ok(())
+}
+
+/// #1003: a release recorded twice by its deploy step left two rows. Once,
+/// keep the first of each (project, environment, commit, status) recorded
+/// by the deploy step, then let a unique index hold it from then on. The
+/// hook's rows are left as they are.
+pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    let done: bool = c
+        .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'deploys_release_once'",
+        )?
+        .exists([])?;
+    if done {
+        return Ok(());
+    }
+    c.execute_batch(&format!(
+        "SAVEPOINT deploys_1003; \
+         DELETE FROM deploys WHERE source = '{RELEASE_SOURCE}' AND sha IS NOT NULL AND rowid NOT IN ( \
+           SELECT min(rowid) FROM deploys WHERE source = '{RELEASE_SOURCE}' AND sha IS NOT NULL \
+           GROUP BY project, environment, sha, status); \
+         CREATE UNIQUE INDEX deploys_release_once ON deploys (project, environment, sha, status) \
+           WHERE source = '{RELEASE_SOURCE}' AND sha IS NOT NULL; \
+         RELEASE deploys_1003;"
+    ))
 }

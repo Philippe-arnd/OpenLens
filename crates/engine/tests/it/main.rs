@@ -19,6 +19,7 @@ mod churn_rollup;
 mod click_labels;
 mod commands;
 mod dependencies;
+mod digest_map_change;
 mod instance_status_page;
 mod jobs;
 mod journeys;

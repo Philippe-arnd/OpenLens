@@ -625,6 +625,136 @@ fn a_recorded_release_starts_its_range_after_the_previous_one() {
     );
 }
 
+/// #1003: the same release recorded twice by its deploy step is one row.
+/// The stored row keeps its time and range, and only fills what it lacked.
+#[test]
+fn a_release_recorded_twice_is_one_row() {
+    use openlens_meta::deploys::{Deploy, Range};
+    let m = Meta::in_memory().unwrap();
+    m.ensure_default_project(None).unwrap();
+    let d = |env: &str, commit: &str, status: &str, source: &str, at: i64| Deploy {
+        environment: env.into(),
+        release: Some("v1".into()),
+        commit: Some(commit.into()),
+        status: status.into(),
+        at,
+        source: source.into(),
+    };
+    let first = m
+        .record_release(
+            "default",
+            &d("production", "aaaaaaa", "succeeded", "cli", 10),
+            &Range::default(),
+            10,
+        )
+        .unwrap();
+    assert!(!first.duplicate);
+    let again = m
+        .record_release(
+            "default",
+            &d("production", "aaaaaaa", "succeeded", "cli", 20),
+            &Range {
+                from: Some("0000000"),
+                first_commit_at: Some(5),
+            },
+            20,
+        )
+        .unwrap();
+    assert!(again.duplicate);
+    assert_eq!(again.at, first.at, "the release time does not move");
+    assert_eq!(
+        again.from.as_deref(),
+        Some("0000000"),
+        "a missing start is filled"
+    );
+    assert_eq!(again.first_commit_at, Some(5));
+    let third = m
+        .record_release(
+            "default",
+            &d("production", "aaaaaaa", "succeeded", "cli", 30),
+            &Range {
+                from: Some("1111111"),
+                first_commit_at: Some(7),
+            },
+            30,
+        )
+        .unwrap();
+    assert!(third.duplicate);
+    assert_eq!(third.from, again.from, "a stored start is kept");
+    assert_eq!(third.first_commit_at, again.first_commit_at);
+    assert_eq!(m.deploys("default", 0).unwrap().len(), 1);
+
+    // Another commit, environment or status is another row, and so is a
+    // deploy the hook reports, even twice.
+    for deploy in [
+        d("production", "bbbbbbb", "succeeded", "cli", 40),
+        d("staging", "aaaaaaa", "succeeded", "cli", 40),
+        d("production", "aaaaaaa", "failed", "cli", 40),
+    ] {
+        let r = m
+            .record_release("default", &deploy, &Range::default(), 40)
+            .unwrap();
+        assert!(!r.duplicate, "{deploy:?}");
+    }
+    let hooked = d("production", "aaaaaaa", "succeeded", "github", 50);
+    m.record_deploy("default", &hooked, 50).unwrap();
+    m.record_deploy("default", &hooked, 50).unwrap();
+    assert_eq!(m.deploys("default", 0).unwrap().len(), 6);
+}
+
+/// #1003: copies of a release recorded before the fix are removed once on
+/// open, keeping the first; the hook's deploys are left as they are.
+#[test]
+fn copies_of_a_release_recorded_before_are_removed_on_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    drop(Meta::open(&path).unwrap());
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("DROP INDEX deploys_release_once").unwrap();
+    for (sha, source, received) in [
+        ("aaaaaaa", "cli", 1),
+        ("aaaaaaa", "cli", 2),
+        ("aaaaaaa", "cli", 3),
+        ("bbbbbbb", "cli", 4),
+        ("ccccccc", "github", 5),
+        ("ccccccc", "github", 6),
+    ] {
+        c.execute(
+            "INSERT INTO deploys (project, environment, release, sha, status, at, source, received_at) \
+             VALUES ('default', 'production', 'v1', ?1, 'succeeded', 10, ?2, ?3)",
+            rusqlite::params![sha, source, received],
+        )
+        .unwrap();
+    }
+    drop(c);
+    let m = Meta::open(&path).unwrap();
+    let kept = m.deploys("default", 0).unwrap();
+    let count = |sha: &str| {
+        kept.iter()
+            .filter(|d| d.commit.as_deref() == Some(sha))
+            .count()
+    };
+    assert_eq!(count("aaaaaaa"), 1, "{kept:?}");
+    assert_eq!(count("bbbbbbb"), 1, "{kept:?}");
+    assert_eq!(count("ccccccc"), 2, "the hook's deploys stay: {kept:?}");
+    // The first copy is the one kept, and the index now holds.
+    let c = rusqlite::Connection::open(&path).unwrap();
+    let received: i64 = c
+        .query_row(
+            "SELECT received_at FROM deploys WHERE sha = 'aaaaaaa'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(received, 1);
+    let dup = c.execute(
+        "INSERT INTO deploys (project, environment, release, sha, status, at, source, received_at) \
+         VALUES ('default', 'production', 'v1', 'aaaaaaa', 'succeeded', 10, 'cli', 9)",
+        [],
+    );
+    assert!(dup.is_err(), "the unique index refuses a copy");
+}
+
 /// #510: a write transaction that meets the write lock held waits for it
 /// (`BEGIN IMMEDIATE` calls the busy handler) instead of failing at once
 /// with "database is locked", which capture answered with a 503.

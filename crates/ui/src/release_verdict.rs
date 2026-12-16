@@ -56,7 +56,7 @@ fn route_row(pid: &str, tz: &str, x: &WorseRoute, previous: Option<&str>) -> Mar
         tr {
             th scope="row" {
                 span.tag.mono { (x.method) } " " code { (x.route) }
-                @if let Some(k) = &x.key_of {
+                @if let Some(k) = x.key_names() {
                     " " span.tag.tone-accent title={ "Key action of " (k) } { "Key action" }
                 }
             }
@@ -212,6 +212,7 @@ mod tests {
             method: "POST".into(),
             route: "/api/auth/sign-in".into(),
             key_of: Some("sign-in".into()),
+            shared_with: Vec::new(),
             requests: 300,
             error_rate: 1.0,
             previous_error_rate: Some(0.0),

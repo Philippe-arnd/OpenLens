@@ -47,8 +47,12 @@ use crate::{EngineError, Result, int, stats, text};
 
 pub mod drift;
 pub mod health;
+mod keys;
 mod stores;
 
+#[cfg(test)]
+use keys::normalize;
+pub use keys::{USES_DAYS, assign, key_actions, rank, ranked_key_actions};
 pub use stores::{STORE_KINDS, StoreStat, StoreUse};
 
 /// Upper bounds of the histogram buckets as the SDKs send them: one more
@@ -93,8 +97,13 @@ pub struct RouteStat {
     pub max_ms: i64,
     /// Requests per duration bucket ([`BOUNDS_MS`]).
     pub buckets: Vec<i64>,
-    /// The feature whose key action this route is (`server:` in the map).
+    /// The feature whose key action this route is (`server:` in the map):
+    /// when several claim it, the most used of them (#999).
     pub key_of: Option<String>,
+    /// The other features that claim the route in their `server:` too,
+    /// most used first (#999); empty when `key_of` is the only one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shared_with: Vec<String>,
     /// The slowest request of the period with an exemplar (#607).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slowest: Option<Exemplar>,
@@ -335,6 +344,22 @@ impl RouteStat {
         }
         self.max_ms as f64
     }
+    /// Every feature whose key action this route is: [`Self::key_of`]
+    /// first, then [`Self::shared_with`] (#999).
+    pub fn features(&self) -> impl Iterator<Item = &str> {
+        self.key_of
+            .iter()
+            .chain(self.shared_with.iter())
+            .map(String::as_str)
+    }
+    /// Those features in words (`complete-task, move-task`); none when the
+    /// route is no key action.
+    #[must_use]
+    pub fn key_names(&self) -> Option<String> {
+        self.key_of
+            .as_ref()
+            .map(|_| self.features().collect::<Vec<_>>().join(", "))
+    }
     /// p50, ms.
     #[must_use]
     pub fn p50(&self) -> f64 {
@@ -359,29 +384,6 @@ impl RouteStat {
             *a = a.saturating_add(*b);
         }
         stores::merge(&mut self.stores, &other.stores, self.requests, self.sum_ms);
-    }
-}
-
-/// `GET /api/login` → the features whose key action it is, from the map's
-/// `server:` entries.
-#[must_use]
-pub fn key_actions(map: Option<&FeatureMap>) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for f in map.map(|m| m.features.as_slice()).unwrap_or_default() {
-        for r in &f.server {
-            out.insert(normalize(r), f.key.clone());
-        }
-    }
-    out
-}
-
-/// `post  /api/x` → `POST /api/x`.
-fn normalize(r: &str) -> String {
-    let mut it = r.split_whitespace();
-    match (it.next(), it.next()) {
-        (Some(m), Some(p)) => format!("{} {p}", m.to_uppercase()),
-        (Some(p), None) => p.to_owned(),
-        _ => String::new(),
     }
 }
 
@@ -461,7 +463,7 @@ fn build_stats_sql(w: &str, extra: Option<&str>, limit: usize, with_stores: bool
 
 pub(crate) fn row_stat(
     r: &serde_json::Map<String, serde_json::Value>,
-    keys: &HashMap<String, String>,
+    keys: &HashMap<String, Vec<String>>,
 ) -> Option<RouteStat> {
     let mut s = RouteStat {
         method: text(r, "method")?,
@@ -472,11 +474,12 @@ pub(crate) fn row_stat(
         max_ms: int(r, "max_ms"),
         buckets: (1..=BUCKETS).map(|i| int(r, &format!("b{i}"))).collect(),
         key_of: None,
+        shared_with: Vec::new(),
         slowest: None,
         first_5xx: None,
         stores: Vec::new(),
     };
-    s.key_of = keys.get(&s.name()).cloned();
+    assign(&mut s, keys);
     s.stores = stores::read(r, s.requests, s.sum_ms);
     Some(s)
 }
@@ -501,13 +504,16 @@ pub async fn list(
     let w = format!(
         "date >= '{since}' AND timestamp >= now() - INTERVAL '{days} days' AND environment = {env}"
     );
-    let keys = key_actions(map);
     let qp = q.with_params(&params);
     let (sums, picks) = (
         stats_sql_stores(&w, None, MAX_ROUTES),
         exemplars_sql(&w, None, MAX_ROUTES * 2),
     );
-    let (r, ex) = futures::join!(qp.sql(project, &sums), qp.sql(project, &picks));
+    let (keys, r, ex) = futures::join!(
+        ranked_key_actions(q, project, map),
+        qp.sql(project, &sums),
+        qp.sql(project, &picks)
+    );
     let mut out: Vec<RouteStat> = r?.rows.iter().filter_map(|x| row_stat(x, &keys)).collect();
     attach(&mut out, &picked(&ex?.rows), None);
     Ok(out)
@@ -532,13 +538,16 @@ pub(crate) async fn by_release(
     let w = format!(
         "date >= '{since}' AND environment = {env} AND release IS NOT NULL AND release <> ''"
     );
-    let keys = key_actions(map);
     let qp = q.with_params(&params);
     let (sums, picks) = (
         stats_sql(&w, Some("release"), MAX_ROUTES),
         exemplars_sql(&w, Some("release"), MAX_ROUTES * 2),
     );
-    let (r, ex) = futures::join!(qp.sql(project, &sums), qp.sql(project, &picks));
+    let (keys, r, ex) = futures::join!(
+        ranked_key_actions(q, project, map),
+        qp.sql(project, &sums),
+        qp.sql(project, &picks)
+    );
     let mut out: HashMap<String, Vec<RouteStat>> = HashMap::new();
     for x in &r?.rows {
         if let (Some(release), Some(s)) = (text(x, "part"), row_stat(x, &keys)) {
@@ -778,7 +787,7 @@ pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String,
 }
 
 fn label(s: &RouteStat) -> String {
-    match &s.key_of {
+    match s.key_names() {
         Some(f) => format!("{} (key action of {f})", s.name()),
         None => s.name(),
     }
@@ -932,6 +941,8 @@ pub async fn failing_routes(
     // before.
     let part = "CASE WHEN timestamp >= now() - INTERVAL '70 minutes' THEN 'hour' ELSE 'week' END";
     let sql = stats_sql(&w, Some(part), MAX_ROUTES);
+    // Map order (#999): the cause names every feature sharing the route
+    // and the rule none, so no uses query runs every 10 minutes.
     let keys = key_actions(map);
     let r = q.sql(project, &sql).await?;
     let mut hour = Vec::new();
