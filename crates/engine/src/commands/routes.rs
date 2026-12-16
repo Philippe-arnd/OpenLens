@@ -70,7 +70,8 @@ pub struct Routes {
     pub previous_release: Option<String>,
     /// Routes worse than the release before.
     pub worse: usize,
-    /// Of those, key actions.
+    /// Of those, key actions: a route several features share counts once
+    /// (#999).
     pub key_actions_worse: usize,
     /// The days of `trend_p95_ms` (UTC, oldest first, today last).
     pub trend_days: Vec<String>,
@@ -147,21 +148,25 @@ impl Command for List {
         });
         // Declared key actions without a request still show, as zeros.
         if !list.is_empty() {
-            let mut declared: Vec<(String, String)> =
+            // A shared route without a request keeps map order (#999):
+            // ranking its features would cost a uses query for nothing.
+            let mut declared: Vec<(String, Vec<String>)> =
                 routes::key_actions(map).into_iter().collect();
             declared.sort();
-            for (name, feature) in declared {
+            for (name, features) in declared {
                 let Some((method, route)) = name.split_once(' ') else {
                     continue;
                 };
                 if list.iter().any(|s| s.name() == name) || list.len() >= routes::MAX_ROUTES {
                     continue;
                 }
+                let mut features = features.into_iter();
                 list.push(RouteStat {
                     method: method.to_owned(),
                     route: route.to_owned(),
                     buckets: vec![0; BUCKETS],
-                    key_of: Some(feature),
+                    key_of: features.next(),
+                    shared_with: features.collect(),
                     ..RouteStat::default()
                 });
             }

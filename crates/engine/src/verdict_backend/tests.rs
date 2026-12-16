@@ -201,3 +201,38 @@ fn a_crash_loop_leads_the_verdict_before_a_broken_key_route() {
         lead.headline
     );
 }
+
+/// #999: a worse route several features claim names every one of them in
+/// the release report, the most used first.
+#[test]
+fn a_worse_shared_route_names_every_feature_that_claims_it() {
+    let shared = |errors: i64| RouteStat {
+        key_of: Some("move-task".into()),
+        shared_with: vec!["complete-task".into(), "reopen-task".into()],
+        ..route("/api/tasks/:id", errors, true)
+    };
+    let mut prev = side("v1");
+    prev.routes = vec![shared(0)];
+    let mut new = side("v2");
+    new.routes = vec![shared(300)];
+    let r = compare("production", &new, Some(&prev), 30, &[]);
+    let w = worse_routes(&r);
+    let Some(first) = w.first() else {
+        panic!("the route got worse: {r:?}");
+    };
+    assert_eq!(
+        first.key_names().as_deref(),
+        Some("move-task, complete-task, reopen-task")
+    );
+    let wire = serde_json::to_string(&w).unwrap();
+    let note = r
+        .checks
+        .iter()
+        .find(|c| c.kind == "route" && c.outcome == Outcome::Worse)
+        .map(|c| c.note.clone())
+        .unwrap_or_default();
+    for n in ["move-task", "complete-task", "reopen-task"] {
+        assert!(wire.contains(n), "{n}: {wire}");
+        assert!(note.contains(n), "{n}: {note}");
+    }
+}

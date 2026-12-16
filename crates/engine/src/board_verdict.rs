@@ -251,7 +251,15 @@ fn wording(r: &Report, c: &Check) -> (String, String, Option<String>) {
                     .routes
                     .iter()
                     .find(|s| s.name() == name)
-                    .and_then(|s| s.key_of.as_deref());
+                    // Every feature sharing the route is named (#999).
+                    .and_then(|s| {
+                        let names = s.key_names()?;
+                        Some(if s.shared_with.is_empty() {
+                            names
+                        } else {
+                            format!("of {names}")
+                        })
+                    });
                 let what = key.map_or_else(
                     || format!("{name} answers 5xx more often"),
                     |f| format!("the key action {f} fails more: {name} answers 5xx"),

@@ -40,6 +40,10 @@ pub struct KeyAction {
     /// Its 5xx share rose by the verdict's rule (enough requests on both
     /// sides, a significant rise of at least 2 points).
     pub degraded: bool,
+    /// The other features that claim its routes too (#999): a shared
+    /// route counts once, toward the most used feature that claims it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub shared_with: Vec<String>,
 }
 
 impl KeyAction {
@@ -107,11 +111,21 @@ pub fn line(current: &[RouteStat], previous: &[RouteStat], map: Option<&FeatureM
         .iter()
         .map(|f| (f.key.as_str(), f.name.as_str()))
         .collect();
-    // Each feature's routes merged, on each side.
-    let mut merged: HashMap<&str, (RouteStat, RouteStat)> = HashMap::new();
+    // Each feature's routes merged, on each side. A route several features
+    // claim counts once (#999), toward the one its stat names (the most
+    // used), else the first in map order; the others are kept to be named.
+    let mut merged: HashMap<&str, (RouteStat, RouteStat, Vec<String>)> = HashMap::new();
     for (side, list) in [(0, current), (1, previous)] {
         for s in list {
-            let Some(feature) = keys.get(&s.name()) else {
+            let Some(claims) = keys.get(&s.name()) else {
+                continue;
+            };
+            let Some(feature) = s
+                .key_of
+                .as_ref()
+                .filter(|k| claims.contains(*k))
+                .or_else(|| claims.first())
+            else {
                 continue;
             };
             let e = merged.entry(feature.as_str()).or_insert_with(|| {
@@ -121,14 +135,19 @@ pub fn line(current: &[RouteStat], previous: &[RouteStat], map: Option<&FeatureM
                     buckets: vec![0; routes::BUCKETS],
                     ..RouteStat::default()
                 };
-                (empty.clone(), empty)
+                (empty.clone(), empty, Vec::new())
             });
+            for other in claims.iter().filter(|o| *o != feature) {
+                if !e.2.contains(other) {
+                    e.2.push(other.clone());
+                }
+            }
             if side == 0 { &mut e.0 } else { &mut e.1 }.merge(s);
         }
     }
     let mut key_actions: Vec<KeyAction> = merged
         .into_iter()
-        .map(|(feature, (c, p))| KeyAction {
+        .map(|(feature, (c, p, shared_with))| KeyAction {
             feature: feature.to_owned(),
             name: names.get(feature).copied().unwrap_or(feature).to_owned(),
             requests: c.requests,
@@ -138,6 +157,7 @@ pub fn line(current: &[RouteStat], previous: &[RouteStat], map: Option<&FeatureM
             degraded: routes::checks(std::slice::from_ref(&c), std::slice::from_ref(&p))
                 .iter()
                 .any(|x| x.key.starts_with("5xx:") && x.outcome == Outcome::Worse),
+            shared_with,
         })
         .collect();
     key_actions.sort_by(|a, b| {
@@ -150,7 +170,7 @@ pub fn line(current: &[RouteStat], previous: &[RouteStat], map: Option<&FeatureM
             )
             .then(a.feature.cmp(&b.feature))
     });
-    let mut declared: Vec<&String> = keys.values().collect();
+    let mut declared: Vec<&String> = keys.values().flatten().collect();
     declared.sort();
     declared.dedup();
     ServerLine {
@@ -195,13 +215,12 @@ pub(crate) async fn read(
         "CASE WHEN timestamp >= {} THEN 'now' ELSE 'before' END",
         before(now, current.start)
     );
-    let keys = routes::key_actions(map);
-    let r = q
-        .sql(
-            project,
-            &routes::stats_sql(&w, Some(&part), routes::MAX_ROUTES * 2),
-        )
-        .await?;
+    let sql = routes::stats_sql(&w, Some(&part), routes::MAX_ROUTES * 2);
+    let (keys, r) = futures::join!(
+        routes::ranked_key_actions(q, project, map),
+        q.sql(project, &sql)
+    );
+    let r = r?;
     let (mut now_l, mut before) = (Vec::new(), Vec::new());
     for x in &r.rows {
         let Some(s) = routes::row_stat(x, &keys) else {
@@ -299,5 +318,34 @@ mod tests {
         assert_eq!(none.declared, 2, "still declared");
         // No map: nothing declared.
         assert_eq!(line(&same, &same, None).declared, 0);
+    }
+
+    /// #999: a route several features claim degrades once, toward the
+    /// feature its stat names (the most used), the others named beside it.
+    #[test]
+    fn a_shared_route_counts_once_and_names_the_features_sharing_it() {
+        let m = openlens_featuremap::parse(
+            "features:\n  - key: complete\n    name: Complete\n    server: ['POST /api/tasks']\n  - key: reopen\n    name: Reopen\n    server: ['POST /api/tasks']\n",
+        )
+        .map
+        .unwrap();
+        let (now, before) = ([stat("/api/tasks", 400, 120)], [stat("/api/tasks", 400, 1)]);
+        let l = line(&now, &before, Some(&m));
+        assert_eq!(l.declared, 2);
+        assert_eq!(l.key_actions.len(), 1, "one route, one degradation");
+        let k = &l.key_actions[0];
+        assert!(k.degraded);
+        assert_eq!(k.feature, "complete", "map order without a ranked stat");
+        assert_eq!(k.shared_with, ["reopen"]);
+        // The stat names the most used: it takes the route.
+        let ranked = |s: &RouteStat| RouteStat {
+            key_of: Some("reopen".into()),
+            shared_with: vec!["complete".into()],
+            ..s.clone()
+        };
+        let l = line(&[ranked(&now[0])], &[ranked(&before[0])], Some(&m));
+        assert_eq!(l.key_actions.len(), 1);
+        assert_eq!(l.key_actions[0].feature, "reopen");
+        assert_eq!(l.key_actions[0].shared_with, ["complete"]);
     }
 }

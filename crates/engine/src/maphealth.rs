@@ -36,7 +36,7 @@ const FALLBACK_LABELS: usize = 5;
 pub struct Finding {
     /// `coverage`, `overlap`, `dead`, `success_never`, `success_always`,
     /// `undeclared`, `requires`, `too_big`, `too_small`, `step_order`, `drift`,
-    /// `plan_gap` (#712), `fallback` (#988).
+    /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999).
     pub kind: &'static str,
     /// `error` or `warning`, which lower the score, or `info`, which
     /// does not.
@@ -426,6 +426,8 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             n,
         ));
     }
+    // `server:` routes several features claim (#999).
+    findings.extend(shared::shared_routes(m, &rows));
     // Raw plan values no plan matches (#712, D-113), like role gaps: they
     // count as `unmatched:<value>` and in no upgrade or downgrade.
     if !m.plans.is_empty() {
@@ -977,5 +979,6 @@ struct Fallback<'a> {
     bare: i64,
 }
 
+mod shared;
 #[cfg(test)]
 mod tests;
