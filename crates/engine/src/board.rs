@@ -649,6 +649,7 @@ pub async fn board_reusing(
         churn_line,
         server,
         (plan_moves, conversion),
+        audience,
     ) = futures::try_join!(
         insights::compute(q, project, &card_rows, f, ident, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
@@ -668,7 +669,9 @@ pub async fn board_reusing(
             &card_rows.people90,
             ident
         ),
+        crate::audience::read(q, project, now),
     )?;
+    b.audience = audience;
     b.plans = plan_moves;
     if !conversion.is_empty() {
         cards.extend(conversion);

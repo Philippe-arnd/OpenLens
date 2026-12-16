@@ -101,6 +101,8 @@ pub struct Judged {
     pub previous: Option<String>,
     /// Healthy or regressed.
     pub verdict: Verdict,
+    /// Solo: written with an explicit solo confidence (#1002, D-160).
+    pub audience: crate::audience::Audience,
     /// Why, the worst first.
     pub reasons: Vec<String>,
     /// Error groups first seen in the release.
@@ -118,7 +120,8 @@ pub struct Judged {
 impl Judged {
     /// The final verdict of a report; `None` while it is not judged,
     /// inconclusive or of low confidence (#952, D-151: nothing is written
-    /// to GitHub on a handful of sessions).
+    /// to GitHub on a handful of sessions). A solo project's verdict, on
+    /// its sessions, is written, saying so (#1002, D-160).
     #[must_use]
     pub fn of(r: &Report) -> Option<Self> {
         let verdict = r
@@ -146,6 +149,7 @@ impl Judged {
             release: r.release.clone(),
             previous: r.previous_release.clone(),
             verdict,
+            audience: r.audience,
             reasons: r.reasons.clone(),
             new_errors: r.current.new_errors.len(),
             age_hours: r.age_hours,
@@ -227,7 +231,7 @@ fn summary(j: &Judged, base: Option<&str>) -> String {
         .map_or_else(String::new, |p| format!(" against {}", escape(p, 100)));
     let mut md = format!(
         "**OpenLens:** shipped in {rel} ({ENVIRONMENT}), judged **{}**{against}.\n\n",
-        j.verdict.label()
+        j.audience.judged(j.verdict.label())
     );
     for r in j.reasons.iter().take(SHOWN_REASONS) {
         md.push_str(&format!("- {}\n", escape(r, 200)));
@@ -278,7 +282,8 @@ fn status(j: &Judged) -> (&'static str, String) {
             "failure",
             plain(
                 &format!(
-                    "regressed: {}",
+                    "{}: {}",
+                    j.audience.judged("regressed"),
                     j.reasons.first().map_or("see OpenLens", String::as_str)
                 ),
                 140,
@@ -287,9 +292,10 @@ fn status(j: &Judged) -> (&'static str, String) {
         _ => (
             "success",
             plain(
-                &j.previous
-                    .as_deref()
-                    .map_or_else(|| "healthy".to_owned(), |p| format!("healthy against {p}")),
+                &j.previous.as_deref().map_or_else(
+                    || j.audience.judged("healthy"),
+                    |p| format!("{} against {p}", j.audience.judged("healthy")),
+                ),
                 140,
             ),
         ),
@@ -972,26 +978,4 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn our_block_in_a_release_body_is_replaced_not_repeated() {
-        let once = splice("## What's new\n\n- export", "healthy");
-        assert!(once.starts_with("## What's new"));
-        let twice = splice(&once, "regressed");
-        assert!(twice.contains("regressed") && !twice.contains("healthy"));
-        assert_eq!(twice.matches(MARK_START).count(), 1);
-        assert!(twice.contains("- export"));
-    }
-
-    #[test]
-    fn a_rate_limit_is_not_a_refusal() {
-        assert!(refused(
-            "GitHub answered 403: Resource not accessible by personal access token"
-        ));
-        assert!(!refused("GitHub answered 403: API rate limit exceeded"));
-        assert!(transient("GitHub answered 403: API rate limit exceeded"));
-        assert!(!transient("GitHub answered 422: No commit found for SHA"));
-    }
-}
+mod tests;

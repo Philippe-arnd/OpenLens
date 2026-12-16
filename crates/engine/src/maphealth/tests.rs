@@ -214,3 +214,43 @@ fn a_server_route_several_features_claim_is_listed_as_information() {
     assert!(apart.findings.iter().all(|f| f.kind != "shared_route"));
     assert_eq!(apart.score, h.score, "information only");
 }
+
+/// A solo audience (#1002, D-160): a feature the one person never used is
+/// `low_sample` with a note, not `dead`, and no relation claims a lift or
+/// a value: not enough people to tell.
+#[test]
+fn a_solo_audience_has_no_dead_feature_and_no_relation_claim() {
+    let m = openlens_featuremap::parse(MAP).map.unwrap();
+    let mut u = usage();
+    let pair = crate::relations::Pair {
+        both: 30,
+        x_first: 30,
+        ..crate::relations::Pair::default()
+    };
+    u.relations = Some(crate::relations::Counts {
+        sessions: 60,
+        features: [("docs".to_owned(), (40, 20)), ("edit".to_owned(), (30, 10))]
+            .into_iter()
+            .collect(),
+        pairs: [(("docs".to_owned(), "edit".to_owned()), pair)]
+            .into_iter()
+            .collect(),
+    });
+    let normal = assess(&m, &u);
+    u.audience = crate::audience::Audience::Solo;
+    let solo = assess(&m, &u);
+    let old = |h: &MapHealth| h.features.iter().find(|f| f.key == "old").cloned().unwrap();
+    assert_eq!(old(&normal).status, "dead");
+    assert_eq!(old(&solo).status, "low_sample");
+    assert!(
+        old(&solo)
+            .note
+            .is_some_and(|n| n.contains("not enough people"))
+    );
+    assert!(solo.findings.iter().all(|f| f.kind != "dead"));
+    assert!(solo.audience_note.is_some() && normal.audience_note.is_none());
+    let rel = |h: &MapHealth| h.relations.first().cloned().unwrap();
+    assert!(rel(&normal).lift.is_some() && rel(&normal).leads_to_value.is_some());
+    assert!(rel(&solo).lift.is_none() && rel(&solo).leads_to_value.is_none());
+    assert_eq!(rel(&solo).together, rel(&normal).together, "counts kept");
+}

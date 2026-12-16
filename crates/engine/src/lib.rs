@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 /// Account health, when the app sends `account` (#719, D-117).
 pub mod accounts;
 mod acquisition;
+/// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
+pub mod audience;
 mod board;
 /// The board's server side: key actions and the 5xx share (#623).
 pub mod board_backend;
@@ -489,6 +491,8 @@ pub struct ReleaseRow {
 /// Everything the Focus board shows (M1 subset; insight cards come in M3).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Board {
+    /// Solo (2 identified users at most over 30 days) or normal (#1002, D-160).
+    pub audience: audience::Audience,
     /// Filters applied.
     pub filters: Option<Filters>,
     /// All events ever, all environments (drives the empty state).

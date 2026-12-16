@@ -455,7 +455,10 @@ async fn judge_from(
     } else {
         (0, DAYS)
     };
-    let sides = sides(q, project, environment, map, now, days).await?;
+    let (sides, audience) = futures::try_join!(
+        sides(q, project, environment, map, now, days),
+        crate::audience::read(q, project, now)
+    )?;
     let goals = if environment == crate::releases::PRODUCTION {
         goals
     } else {
@@ -486,7 +489,8 @@ async fn judge_from(
                     .unwrap_or_else(|| empty(&p.release))
             });
         let age = (now - *first).num_hours().max(0);
-        out.push(verdict::compare(
+        out.push(verdict::compare_for(
+            audience,
             environment,
             &current,
             previous.as_ref(),

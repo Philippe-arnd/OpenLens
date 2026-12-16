@@ -286,6 +286,7 @@ mod tests {
             ..row.clone()
         };
         let r = Releases {
+            audience: None,
             days: 90,
             timezone: "UTC".into(),
             measure: "distinct users per day",
@@ -352,6 +353,7 @@ mod tests {
             ..old.clone()
         };
         let r = Releases {
+            audience: None,
             days: 90,
             timezone: "UTC".into(),
             measure: "distinct users per day",
@@ -433,6 +435,7 @@ mod tests {
         };
         let page = |runtime: Option<RuntimeShown>| {
             let r = Releases {
+                audience: None,
                 days: 90,
                 timezone: "UTC".into(),
                 measure: "distinct users per day",
