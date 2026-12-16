@@ -13,8 +13,11 @@
 //!
 //! Fixed rules (D-014): at most [`MAX_SCAN`] recordings per window, most
 //! recent first; at most [`MAX_GROUPS`] groups ranked by sessions touched
-//! × share; a trend moves by [`TREND_POINTS`] or more; a card needs
-//! [`CARD_SESSIONS`] sessions and a share of [`CARD_SHARE`].
+//! × share (idle weighted by [`IDLE_WEIGHT`]); a trend moves by
+//! [`TREND_POINTS`] or more; a card needs [`CARD_SESSIONS`] sessions and a
+//! share of [`CARD_SHARE`]. A moment without a page of its own is on the
+//! last page seen before it; one before the session's first page view is
+//! in a group without a page, labelled [`BEFORE_FIRST_PAGE`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,7 +34,7 @@ mod tests;
 /// The version of the moment rules the cached frictions were derived
 /// with. Bump it when the digest's moments or [`spots`] change: every
 /// session's frictions are then derived again from its recording.
-pub const RULES: u32 = 3;
+pub const RULES: u32 = 4;
 /// The most recordings scanned per window, most recent first.
 pub const MAX_SCAN: usize = 300;
 /// The window, in days, when none is asked for.
@@ -54,6 +57,16 @@ pub const CARD_SESSIONS: usize = 5;
 pub const CARD_SHARE: f64 = 0.10;
 /// The most friction cards among the insights.
 pub const CARDS: usize = 3;
+/// The weight of an idle group's score in the ranking (#1009). A pause
+/// of 10 s or more before an action is as often reading or thinking as
+/// struggling, and nearly every long session has one, so at full weight
+/// idle groups led the ranking over the dead clicks, rage clicks and
+/// errors people actually hit. A quarter keeps a very widespread pause
+/// visible without letting it lead a friction of similar size.
+pub const IDLE_WEIGHT: f64 = 0.25;
+/// What a group without a page is: its moments came before the
+/// session's first page view (#1009).
+pub const BEFORE_FIRST_PAGE: &str = "before first page view";
 /// The longest element or page kept, in characters.
 const MAX_TEXT: usize = 120;
 /// The most friction moments kept per session.
@@ -110,6 +123,10 @@ pub(crate) struct Derived {
     pub pages: Vec<String>,
     /// An error or a failed request the visitor did not interrupt.
     pub troubled: bool,
+    /// A moment came before any page was seen (#1009): the session counts
+    /// in the base of the groups without a page.
+    #[serde(default)]
+    pub before_first_page: bool,
     /// Its friction moments, in time order.
     pub spots: Vec<Spot>,
 }
@@ -130,33 +147,43 @@ fn clip(s: &str) -> String {
 
 /// The frictions of one session's moments (as
 /// [`crate::session_digest::moments`] returns them): its pages, whether
-/// it met an error, and its friction moments, each on the page it
-/// happened on.
-pub(crate) fn spots(moments: &[Moment]) -> (Vec<String>, bool, Vec<Spot>) {
+/// it met an error, whether a moment came before any page was seen, and
+/// its friction moments, each on the page it happened on: its own, else
+/// the last page seen before it (#1009). Only the frictions' part of
+/// [`Derived`] is filled.
+pub(crate) fn spots(moments: &[Moment]) -> Derived {
     let mut pages: Vec<String> = Vec::new();
     let mut out = Vec::new();
     let mut troubled = false;
+    let mut early = false;
     let mut current: Option<String> = None;
     for m in moments {
-        if matches!(m.kind, Kind::Page | Kind::UTurn)
-            && let Some(p) = &m.page
-        {
-            let p = clip(p);
-            if !pages.contains(&p) && pages.len() < MAX_PAGES {
+        // The page it happened on (a U-turn: the page left).
+        let here = match m.kind {
+            Kind::UTurn => m.from.as_deref().map(clip),
+            _ => m.page.as_deref().map(clip),
+        }
+        .or_else(|| current.clone());
+        // The page open after it (a U-turn: the page come back to).
+        let after = match m.kind {
+            Kind::UTurn => m.page.as_deref().map(clip).or_else(|| here.clone()),
+            _ => here.clone(),
+        };
+        for p in [&here, &after].into_iter().flatten() {
+            if !pages.contains(p) && pages.len() < MAX_PAGES {
                 pages.push(p.clone());
             }
-            current = Some(p);
         }
+        if here.is_none() && m.kind != Kind::End {
+            early = true;
+        }
+        current = after;
         if !KINDS.contains(&m.kind) || (m.kind == Kind::FailedRequest && m.interrupted) {
             continue;
         }
         if matches!(m.kind, Kind::Error | Kind::FailedRequest) {
             troubled = true;
         }
-        let page = match m.kind {
-            Kind::UTurn => m.from.as_deref().map(clip),
-            _ => m.page.as_deref().map(clip).or_else(|| current.clone()),
-        };
         let element = match m.kind {
             Kind::DeadClick | Kind::Rage => m.label.clone(),
             Kind::Correction => m.field.clone(),
@@ -172,24 +199,24 @@ pub(crate) fn spots(moments: &[Moment]) -> (Vec<String>, bool, Vec<Spot>) {
             }
             _ => None,
         };
-        if let Some(p) = &page
-            && !pages.contains(p)
-            && pages.len() < MAX_PAGES
-        {
-            pages.push(p.clone());
-        }
         if out.len() < MAX_SPOTS {
             out.push(Spot {
                 kind: m.kind,
                 ms: m.ms,
-                page,
+                page: here,
                 element: element.as_deref().map(clip),
                 feature: m.feature.as_deref().map(clip),
                 page_feature: m.feature_from.is_some(),
             });
         }
     }
-    (pages, troubled, out)
+    Derived {
+        pages,
+        troubled,
+        before_first_page: early,
+        spots: out,
+        ..Derived::default()
+    }
 }
 
 /// One scanned session.
@@ -272,13 +299,16 @@ pub(crate) struct Counted {
     pub pages: BTreeMap<String, usize>,
     /// Sessions kept.
     pub kept: usize,
+    /// Sessions kept with a moment before their first page view.
+    pub early: usize,
 }
 
 impl Counted {
     /// The sessions a group's share is taken of: those that saw its page
-    /// (all kept sessions for a group without a page).
+    /// (for a group without a page, those with a moment before their
+    /// first page view, #1009).
     fn base(&self, page: Option<&String>) -> usize {
-        page.map_or(self.kept, |p| self.pages.get(p).copied().unwrap_or(0))
+        page.map_or(self.early, |p| self.pages.get(p).copied().unwrap_or(0))
     }
 }
 
@@ -287,6 +317,9 @@ pub(crate) fn count(sessions: &[Session], f: &Filter) -> Counted {
     let mut c = Counted::default();
     for s in sessions.iter().filter(|s| f.session(s)) {
         c.kept += 1;
+        if s.derived.before_first_page {
+            c.early += 1;
+        }
         for p in &s.derived.pages {
             *c.pages.entry(p.clone()).or_insert(0) += 1;
         }
@@ -359,9 +392,14 @@ pub struct Group {
     /// The friction: dead_click, rage, u_turn, correction, idle, error,
     /// failed_request.
     pub kind: Kind,
-    /// The page (a U-turn: the page left quickly). Data from the app.
+    /// The page (a U-turn: the page left quickly), else the last page
+    /// seen before the moment. Data from the app.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// [`BEFORE_FIRST_PAGE`] when there is no `page`: the moments came
+    /// before the session's first page view (#1009).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_note: Option<&'static str>,
     /// The element: a click's label (the feature its element names, else
     /// its author label, else its text, else its tag and where it sits,
     /// as `session_digest` names it, #988), a field's name, an error's
@@ -382,8 +420,8 @@ pub struct Group {
     pub users: usize,
     /// Moments in all.
     pub moments: usize,
-    /// Recorded sessions that saw the page (all kept sessions without a
-    /// page): what `share` is taken of.
+    /// Recorded sessions that saw the page (without a page: those with a
+    /// moment before their first page view): what `share` is taken of.
     pub page_sessions: usize,
     /// `sessions` / `page_sessions`.
     pub share: f64,
@@ -393,7 +431,7 @@ pub struct Group {
     pub trend: Trend,
     /// Up to 3 sessions to read, most recent first.
     pub examples: Vec<Example>,
-    /// The rank: sessions touched × share.
+    /// The rank: sessions touched × share, × [`IDLE_WEIGHT`] for idle.
     #[serde(skip)]
     pub score: f64,
 }
@@ -403,8 +441,13 @@ fn round(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
+/// A kind's weight in the ranking: [`IDLE_WEIGHT`] for idle, else 1.
+fn weight(k: Kind) -> f64 {
+    if k == Kind::Idle { IDLE_WEIGHT } else { 1.0 }
+}
+
 /// The groups of `now`, compared with `before`, ranked by sessions
-/// touched × share, at most [`MAX_GROUPS`] and [`MAX_BYTES`]; `replays`
+/// touched × share × the kind's [`weight`], at most [`MAX_GROUPS`] and [`MAX_BYTES`]; `replays`
 /// is the player's address without the session. Also how many were left
 /// out.
 pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group>, usize) {
@@ -425,6 +468,7 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group
             Group {
                 kind: *kind,
                 page: page.clone(),
+                page_note: page.is_none().then_some(BEFORE_FIRST_PAGE),
                 element: element.clone(),
                 feature: t.feature.clone(),
                 feature_from: t.page_feature.then_some("page"),
@@ -448,7 +492,7 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group
                         link: format!("{replays}/{id}?t={ms}"),
                     })
                     .collect(),
-                score: t.sessions.len() as f64 * share,
+                score: t.sessions.len() as f64 * share * weight(*kind),
             }
         })
         .collect();
@@ -537,8 +581,9 @@ pub fn note(s: &Sample) -> String {
     let mut out = format!(
         "Over {} of {} recorded sessions of the last {} days ({} kept by the filters), out of \
          {all} {which} in the window, recorded or not. Shares are over recorded, consenting \
-         sessions only (a group's share: of its page's recorded sessions), never over every \
-         session or visitor: read them as where people struggle, not as population rates.",
+         sessions only (a group's share: of its page's recorded sessions; without a page, of \
+         those with a moment before their first page view), never over every session or \
+         visitor: read them as where people struggle, not as population rates.",
         s.scanned, s.recorded, s.days, s.kept
     );
     if let Some(n) = s.recorded_without_events.filter(|n| *n > 0) {

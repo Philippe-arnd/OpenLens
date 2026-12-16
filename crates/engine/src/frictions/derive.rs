@@ -86,16 +86,13 @@ pub(crate) fn derive_one(
     map: i64,
 ) -> Derived {
     let (moments, _) = session_digest::moments(rec, events);
-    let (pages, troubled, spots) = spots(&moments);
     Derived {
         rules: super::RULES,
         chunks: s.chunks,
         bytes: s.bytes,
         map,
         release: events.iter().rev().find_map(|e| e.release.clone()),
-        pages,
-        troubled,
-        spots,
+        ..spots(&moments)
     }
 }
 

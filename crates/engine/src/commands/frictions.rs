@@ -48,7 +48,8 @@ pub struct ListInput {
 pub struct Frictions {
     /// What the result was computed over.
     pub sample: Sample,
-    /// The groups, ranked by sessions touched × share, at most 20.
+    /// The groups, ranked by sessions touched × share (idle weighted
+    /// [`frictions::IDLE_WEIGHT`]), at most 20.
     pub groups: Vec<Group>,
     /// Groups left out to stay within the bounds.
     pub truncated: usize,
