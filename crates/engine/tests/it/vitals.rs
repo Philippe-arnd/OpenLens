@@ -40,8 +40,9 @@ fn seed(pages: &[(&str, &[Sent<'_>])]) -> (tempfile::TempDir, QueryEngine) {
     (dir, q)
 }
 
-/// An old SDK: `/slow` has a poor LCP mostly spent waiting for the server;
-/// `/fast` is fine. No attribution at all.
+/// An old SDK: `/slow` has a poor LCP mostly spent waiting for the first
+/// byte; `/fast` is fine. No attribution at all, so the first byte is named
+/// without a cause behind it (#1007).
 #[tokio::test]
 async fn vitals_rank_the_worst_page_and_lead_with_its_cause() {
     let (_d, q) = seed(&[
@@ -55,7 +56,7 @@ async fn vitals_rank_the_worst_page_and_lead_with_its_cause() {
     assert_ne!(lcp.rating, "good");
     assert_eq!(lcp.worst_pages[0].path, "/slow");
     assert!(lcp.worst_pages[0].p75 > lcp.worst_pages.last().unwrap().p75);
-    assert_eq!(lcp.dominant_cause.as_ref().unwrap().cause, "server");
+    assert_eq!(lcp.dominant_cause.as_ref().unwrap().cause, "first_byte");
     // Nothing to attribute: no element, no device, the cause still named.
     assert!(lcp.elements.is_empty() && lcp.devices.is_empty());
     assert!(lcp.likely_cause.is_some());
@@ -159,12 +160,15 @@ async fn a_page_painted_only_when_shown_does_not_move_the_p75() {
 #[tokio::test]
 async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
     let cold = r#","$wait":5,"$dns":300,"$connect":2100,"$tls":900,"$server":20,"$nav_type":"navigate","$network":"4g","$rtt":50"#;
-    let (_d, q) = seed(&[("/", &[("TTFB", 2500.0, cold)])]);
+    let (_d, q) = seed(&[("/", &[("TTFB", 2500.0, cold), ("LCP", 3000.0, "")])]);
     let v = openlens_engine::vitals(&q, "p", &Filters::default(), None)
         .await
         .unwrap();
     let ttfb = v.iter().find(|r| r.name == "TTFB").unwrap();
     assert_eq!(ttfb.dominant_cause.as_ref().unwrap().cause, "connection");
+    // LCP, mostly that first byte, agrees with TTFB's breakdown (#1007).
+    let lcp = v.iter().find(|r| r.name == "LCP").unwrap();
+    assert_eq!(lcp.dominant_cause.as_ref().unwrap().cause, "connection");
     assert!(ttfb.ttfb.as_ref().unwrap().not_the_app);
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
