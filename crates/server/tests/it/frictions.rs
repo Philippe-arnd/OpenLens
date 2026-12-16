@@ -101,6 +101,16 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         assert_eq!(status, StatusCode::OK);
     }
 
+    // #1004: a recording without any event in the window still counts
+    // among the window's sessions.
+    let orphan = serde_json::json!([
+        {"type": 4, "timestamp": ms0, "data": {"href": "https://app.test/orphan", "width": 1280, "height": 800}},
+        {"type": 2, "timestamp": ms0 + 10, "data": {"node": {"type": 0, "id": 1, "childNodes": [el(2, "html", serde_json::json!({}), vec![el(3, "body", serde_json::json!({}), vec![])])]}, "initialOffset": {"left": 0, "top": 0}}}
+    ]);
+    let chunk = serde_json::json!({"key": h.key, "session_id": "fr-orphan", "distinct_id": "u-orphan", "seq": 0, "events": orphan});
+    let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+
     let (_, token) = h
         .state
         .meta
@@ -123,6 +133,14 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
     assert_eq!(scanned, sample["recorded"].as_u64().unwrap());
     assert!(scanned >= DEAD as u64);
     assert!(sample["sessions"].as_u64().unwrap() >= DEAD as u64);
+    assert!(
+        sample["sessions"].as_u64().unwrap() >= sample["recorded"].as_u64().unwrap(),
+        "{sample}"
+    );
+    assert!(
+        sample["recorded_without_events"].as_u64().unwrap() >= 1,
+        "{sample}"
+    );
     assert_eq!(sample["capped"], false);
     assert!(mcp["note"].as_str().unwrap().contains("consenting"));
 
@@ -172,6 +190,10 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
     )
     .await;
     assert!(errors["sample"]["kept"].as_u64() < sample["kept"].as_u64());
+    assert!(
+        errors["sample"]["sessions"].as_u64() >= errors["sample"]["kept"].as_u64(),
+        "{errors}"
+    );
     let other = over_mcp(
         &h,
         &token,
@@ -216,6 +238,23 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         .cloned()
         .expect("a friction card");
     assert!(!card["title"].as_str().unwrap().contains("help"));
+    // The dead link's card and `frictions` take its share over the same
+    // page sessions.
+    let subject = format!("/notes:{}", dead["element"].as_str().unwrap());
+    let dead_card = insights["insights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "friction" && c["subject"].as_str() == Some(subject.as_str()))
+        .expect("the dead link's card");
+    let of = format!(
+        "{} of {} recorded sessions of /notes",
+        dead["sessions"], dead["page_sessions"]
+    );
+    assert!(
+        dead_card["evidence"].as_str().unwrap().contains(&of),
+        "{dead_card}"
+    );
     let subject = format!("friction:{}", card["subject"].as_str().unwrap());
     let p = h.state.meta.project("default").unwrap().unwrap();
     let draft = tickets::draft(&h.state, &p, "insight", &subject, "", None)

@@ -44,6 +44,9 @@ pub struct Digest {
     pub sessions: Delta,
     /// Error events.
     pub errors: Delta,
+    /// Failed requests in the last 7 days (#1010): not errors, but the
+    /// digest names them so "0 errors" does not read as "all went well".
+    pub failed_requests: i64,
     /// Completed tasks (success events of the feature map), per feature key.
     pub tasks: Vec<(String, Delta)>,
     /// The top insight cards of the board right now.
@@ -248,7 +251,8 @@ pub async fn digest(
                 count(DISTINCT CASE WHEN {now} THEN session_id END) AS s1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN session_id END) AS s0, \
                 sum(CASE WHEN {now} THEN {ERROR_COUNT} ELSE 0 END) AS e1, \
-                sum(CASE WHEN NOT ({now}) THEN {ERROR_COUNT} ELSE 0 END) AS e0 \
+                sum(CASE WHEN NOT ({now}) THEN {ERROR_COUNT} ELSE 0 END) AS e0, \
+                sum(CASE WHEN {now} AND event = '$request_failed' THEN 1 ELSE 0 END) AS f1 \
          FROM {src} WHERE {w}"
     );
     let successes: Vec<(String, String)> = map
@@ -294,6 +298,7 @@ pub async fn digest(
             now: int(r, "e1"),
             before: int(r, "e0"),
         };
+        d.failed_requests = int(r, "f1");
     }
     if let Some(sql) = tasks_sql {
         let rows = q.sql(project, &sql).await?.rows;
@@ -341,6 +346,24 @@ fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
     }
 }
 
+/// What follows the error count when requests failed (#1010): failed
+/// requests are not errors, so a week with 0 errors still says them.
+fn failed_requests(d: &Digest) -> String {
+    let n = d.failed_requests;
+    let what = if n == 1 {
+        "1 request failed".to_owned()
+    } else {
+        format!("{n} requests failed")
+    };
+    if n <= 0 {
+        String::new()
+    } else if d.errors.now == 0 {
+        format!(" (but {what})")
+    } else {
+        format!(" (and {what})")
+    }
+}
+
 /// The digest as Markdown (email body, agents).
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
     let mut s = format!("# {project_name}: your week\n\n");
@@ -369,9 +392,10 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         trend(&d.sessions)
     ));
     s.push_str(&format!(
-        "- **Errors:** {} {}\n",
+        "- **Errors:** {} {}{}\n",
         d.errors.now,
-        trend(&d.errors)
+        trend(&d.errors),
+        failed_requests(d)
     ));
     if !d.tasks.is_empty() {
         s.push_str("\n## Completed tasks\n\n");
@@ -443,4 +467,33 @@ pub fn digests_markdown(portfolio_url: &str, sections: &[DigestSection<'_>]) -> 
     }
     s.push_str(&format!("\nAll projects at once: {portfolio_url}\n"));
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Errors line of the digest of `d`.
+    fn errors_line(d: &Digest) -> String {
+        digest_markdown("App", "https://x", d)
+            .lines()
+            .find(|l| l.starts_with("- **Errors:**"))
+            .map(str::to_owned)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_errors_line_names_failed_requests() {
+        let mut d = Digest::default();
+        assert!(!errors_line(&d).contains("failed"), "{}", errors_line(&d));
+        d.failed_requests = 2;
+        let none = errors_line(&d);
+        assert!(none.contains("2 requests failed"), "{none}");
+        d.failed_requests = 1;
+        let one = errors_line(&d);
+        assert!(one.contains("1 request failed"), "{one}");
+        d.errors.now = 3;
+        let both = errors_line(&d);
+        assert!(both.contains("1 request failed") && both != one, "{both}");
+    }
 }
