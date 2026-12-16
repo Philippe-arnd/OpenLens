@@ -134,6 +134,10 @@ pub struct RecordedRelease {
     pub first_commit_at: Option<i64>,
     /// When it was recorded (Unix seconds).
     pub at: i64,
+    /// The same release (environment, commit and status) was already
+    /// recorded: no new row was added, and the fields above are the stored
+    /// ones (#1003). Re-sending a release is safe.
+    pub duplicate: bool,
     /// Nothing was recorded: the input was only checked (`dry_run`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
@@ -160,7 +164,7 @@ impl Command for RecordRelease {
         let commit = checked_commit(i.commit.as_deref(), "commit")?;
         let given_from = checked_commit(i.from.as_deref(), "from")?;
         let notice = crate::deploys::Notice {
-            source: "cli",
+            source: openlens_meta::deploys::RELEASE_SOURCE,
             status: Status::Succeeded,
             environment: i.environment,
             release: Some(i.release),
@@ -184,24 +188,31 @@ impl Command for RecordRelease {
             return Err(Error::Invalid("from and commit are the same commit".into()));
         }
         let first_commit_at = checked_first_commit(i.first_commit_at, commit.as_deref(), now)?;
-        if !i.dry_run {
-            let range = openlens_meta::deploys::Range {
-                from: from.as_deref(),
-                first_commit_at,
-            };
-            host.meta()
-                .record_release(&p.id, &d, &range, now)
-                .map_err(|e| Error::Storage(e.to_string()))?;
-        }
-        Ok(RecordedRelease {
+        let mut out = RecordedRelease {
             release,
-            environment: d.environment,
+            environment: d.environment.clone(),
             commit,
             from,
             first_commit_at,
             at: d.at,
+            duplicate: false,
             dry_run: i.dry_run,
-        })
+        };
+        if !i.dry_run {
+            let range = openlens_meta::deploys::Range {
+                from: out.from.as_deref(),
+                first_commit_at,
+            };
+            let stored = host
+                .meta()
+                .record_release(&p.id, &d, &range, now)
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            out.duplicate = stored.duplicate;
+            out.at = stored.at;
+            out.from = stored.from;
+            out.first_commit_at = stored.first_commit_at;
+        }
+        Ok(out)
     }
 }
 
