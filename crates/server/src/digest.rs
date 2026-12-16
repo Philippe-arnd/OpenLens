@@ -37,6 +37,20 @@ pub(crate) async fn compute(
         map.as_ref().map(|(m, v)| (m, *v)),
     )
     .await?;
+    // A map push inside the two weeks compared is not a change in use
+    // (#1001): the stored versions say which tasks it added or changed.
+    let meta = state.meta.clone();
+    let id = project.id.clone();
+    let history =
+        tokio::task::spawn_blocking(move || openlens_engine::inforce::history(&meta, &id))
+            .await
+            .unwrap_or_default();
+    openlens_engine::mark_map_changes(
+        &mut d,
+        map.as_ref().map(|(m, v)| (m, *v)),
+        &history,
+        Utc::now(),
+    );
     let (at_risk, goals) = crate::goals::snapshot(state, &project.id);
     d.goals = goals;
     d.objectives_at_risk = at_risk;
