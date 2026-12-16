@@ -202,9 +202,14 @@ fn a_route_several_features_claim_names_all_of_them_the_most_used_first() {
         keys.get(name).cloned().unwrap_or_default(),
         ["complete-task", "move-task", "reopen-task"]
     );
-    let uses: HashMap<String, i64> = [("move-task".to_owned(), 90), ("reopen-task".to_owned(), 2)]
-        .into_iter()
-        .collect();
+    // `complete-task` and `reopen-task` tie: map order decides between them.
+    let uses: HashMap<String, i64> = [
+        ("move-task".to_owned(), 90),
+        ("complete-task".to_owned(), 2),
+        ("reopen-task".to_owned(), 2),
+    ]
+    .into_iter()
+    .collect();
     rank(&mut keys, &uses);
     let mut s = RouteStat {
         method: "PUT".into(),
