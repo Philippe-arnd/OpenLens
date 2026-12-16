@@ -4,7 +4,7 @@
 //! become `friction` insight cards a ticket can be drafted from.
 
 use openlens_engine::Filters;
-use openlens_engine::commands::{Caller, Command, frictions, tickets, views};
+use openlens_engine::commands::{Caller, Command, actions, frictions, tickets, views};
 
 use super::agent_views::over_mcp;
 use super::*;
@@ -264,5 +264,31 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         draft.markdown.contains("/replays/fr-"),
         "{}",
         draft.markdown
+    );
+
+    // `next_actions` carries the same card (#1000), under the subject a
+    // ticket takes.
+    let next = actions::Next::run(
+        &h.state,
+        &Caller::default(),
+        actions::NextInput {
+            project: "default".into(),
+            state: None,
+        },
+    )
+    .await
+    .unwrap();
+    let next = serde_json::to_value(next).unwrap();
+    let listed = next["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["kind"] == "insight" && a["subject"] == subject.as_str());
+    assert!(listed, "{next}");
+    assert!(
+        next["unavailable"].as_array().is_none_or(|u| u
+            .iter()
+            .all(|x| !x.as_str().unwrap_or_default().starts_with("frictions"))),
+        "{next}"
     );
 }
