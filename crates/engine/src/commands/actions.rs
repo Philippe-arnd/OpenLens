@@ -554,6 +554,12 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
         .map_err(|e| Error::Unavailable(e.to_string()))?;
     let mut out = from_board(&p.id, &f.environment, &b);
     let mut unavailable = Vec::new();
+    // The friction cards `insights` adds at query time (#1000), under the
+    // same subject `create_ticket` takes (`friction:<page>:<element>`).
+    match super::frictions::try_cards(host, p, None).await {
+        Ok(cards) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
+        Err(e) => unavailable.push(format!("frictions: {e}")),
+    }
     let src = crate::source(map.as_ref().map(|(m, _)| m));
     let (errors, goals, health, drift, friction) = futures::join!(
         crate::error_groups(host.query(), &p.id, &src, &f),

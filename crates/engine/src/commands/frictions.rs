@@ -282,17 +282,8 @@ pub(crate) async fn compute<H: Host>(
 }
 
 /// The `friction` insight cards of project `p` (#961): the top groups of
-/// the default window, of `release` when given. None when they cannot be
-/// computed: the cards are extra, never a reason to fail.
-pub(crate) async fn cards<H: Host>(
-    host: &H,
-    p: &Project,
-    release: Option<&str>,
-) -> Vec<crate::Insight> {
-    try_cards(host, p, release).await.unwrap_or_default()
-}
-
-/// [`cards`], or why they cannot be computed (#1000).
+/// the default window, of `release` when given, or why they cannot be
+/// computed.
 pub(crate) async fn try_cards<H: Host>(
     host: &H,
     p: &Project,
@@ -304,6 +295,16 @@ pub(crate) async fn try_cards<H: Host>(
     };
     let r = compute(host, p, frictions::DEFAULT_DAYS, &f, false).await?;
     Ok(frictions::cards(&r.groups, frictions::DEFAULT_DAYS))
+}
+
+/// [`try_cards`], none when they cannot be computed: the cards are extra
+/// on a view, never a reason to fail it.
+pub(crate) async fn cards<H: Host>(
+    host: &H,
+    p: &Project,
+    release: Option<&str>,
+) -> Vec<crate::Insight> {
+    try_cards(host, p, release).await.unwrap_or_default()
 }
 
 /// `frictions.list`: where people struggle across recorded sessions.
