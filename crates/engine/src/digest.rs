@@ -1,9 +1,14 @@
 //! The weekly digest: this week against last week, in a few lines, for the
 //! PM's inbox and for agents (`digest` MCP tool).
 
-use openlens_featuremap::FeatureMap;
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use openlens_featuremap::{Feature, FeatureMap};
 use openlens_query::QueryEngine;
 use serde::Serialize;
+
+use crate::inforce::MapAt;
 
 use crate::{
     ERROR_COUNT, Filters, NOT_SERVER, Result, any_person, identified, int, lit, source, text,
@@ -39,6 +44,9 @@ pub struct Digest {
     pub sessions: Delta,
     /// Error events.
     pub errors: Delta,
+    /// Failed requests in the last 7 days (#1010): not errors, but the
+    /// digest names them so "0 errors" does not read as "all went well".
+    pub failed_requests: i64,
     /// Completed tasks (success events of the feature map), per feature key.
     pub tasks: Vec<(String, Delta)>,
     /// The top insight cards of the board right now.
@@ -52,6 +60,137 @@ pub struct Digest {
     /// first: (release, its verdict and first reason) (#522, D-067; set by
     /// the server from `releases.list`).
     pub releases: Vec<(String, String)>,
+    /// The feature map was pushed inside the 14 days compared (#1001):
+    /// from which version to which, and the latest push's date. Absent
+    /// when no completed task's feature was added or changed by a push in
+    /// the span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_change: Option<MapChange>,
+    /// Per completed task's feature key, how a map push inside the span
+    /// touched it (#1001). Features the pushes left alone are not listed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub map_status: BTreeMap<String, MapStatus>,
+}
+
+/// A feature map push inside the digest's 14 days (#1001).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MapChange {
+    /// The version in force when the span began (`None`: there was no
+    /// map yet).
+    pub from: Option<i64>,
+    /// The version the digest is counted with.
+    pub to: i64,
+    /// The latest push inside the span that added or changed a task's
+    /// feature (`YYYY-MM-DD`, UTC).
+    pub on: String,
+}
+
+/// How map pushes inside the digest's span touched one feature (#1001).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum MapStatus {
+    /// Not in the map when the span began: its trend means nothing.
+    Added {
+        /// The push that added it (`YYYY-MM-DD`, UTC).
+        on: String,
+    },
+    /// Its success event, entry (selectors, routes, calls) or steps
+    /// changed: the two weeks are not counted the same way.
+    Changed {
+        /// The latest push that changed it (`YYYY-MM-DD`, UTC).
+        on: String,
+    },
+}
+
+/// The days the digest compares: this week and the one before.
+const SPAN_DAYS: i64 = 14;
+
+/// Versions `meta.feature_map_versions` keeps (the newest).
+const KEPT_VERSIONS: usize = 50;
+
+/// What decides which events a feature counts: a change to any of these
+/// makes its two weeks not comparable (#1001).
+fn same_counting(a: &Feature, b: &Feature) -> bool {
+    a.success == b.success
+        && a.entry.selectors == b.entry.selectors
+        && a.entry.routes == b.entry.routes
+        && a.entry.calls == b.entry.calls
+        && a.steps == b.steps
+}
+
+/// Mark the completed tasks whose feature a map push inside the 14 days
+/// before `now` added or changed (#1001), and the push itself, so a map
+/// change is not read as a change in use. `map` is the version the digest
+/// was counted with, `history` the stored versions with when each was
+/// saved ([`crate::inforce::history`]). Pushes older than the span change
+/// nothing: both weeks were counted the same way.
+pub fn mark_map_changes(
+    d: &mut Digest,
+    map: Option<(&FeatureMap, i64)>,
+    history: &[MapAt],
+    now: DateTime<Utc>,
+) {
+    let Some((current, version)) = map else {
+        return;
+    };
+    let start = now - chrono::Duration::days(SPAN_DAYS);
+    let mut pushed: Vec<&MapAt> = history
+        .iter()
+        .filter(|v| v.saved > start && v.saved <= now && v.version <= version)
+        .collect();
+    pushed.sort_by_key(|v| v.version);
+    let mut base = history
+        .iter()
+        .filter(|v| v.saved <= start)
+        .max_by_key(|v| v.version);
+    if base.is_none() && history.len() >= KEPT_VERSIONS && !pushed.is_empty() {
+        // Older versions were dropped: the oldest kept one stands for the
+        // map at the start, rather than calling every feature new.
+        base = Some(pushed.remove(0));
+    }
+    if pushed.is_empty() {
+        return;
+    }
+    let day = |v: &MapAt| v.saved.format("%Y-%m-%d").to_string();
+    for (key, _) in &d.tasks {
+        let def = current.features.iter().find(|f| &f.key == key);
+        let mut prev = base.and_then(|b| crate::inforce::key_in(&b.map, key, def));
+        let mut status: Option<MapStatus> = None;
+        for &v in &pushed {
+            let here = crate::inforce::key_in(&v.map, key, def);
+            match (prev, here) {
+                (None, Some(_)) if status.is_none() => {
+                    status = Some(MapStatus::Added { on: day(v) });
+                }
+                (Some(a), Some(b))
+                    if !same_counting(a, b) && !matches!(status, Some(MapStatus::Added { .. })) =>
+                {
+                    status = Some(MapStatus::Changed { on: day(v) });
+                }
+                _ => {}
+            }
+            prev = here;
+        }
+        if let Some(s) = status {
+            d.map_status.insert(key.clone(), s);
+        }
+    }
+    // The latest push that touched a task (`YYYY-MM-DD` sorts as dates).
+    let on = d
+        .map_status
+        .values()
+        .map(|s| match s {
+            MapStatus::Added { on } | MapStatus::Changed { on } => on,
+        })
+        .max()
+        .cloned();
+    if let Some(on) = on {
+        d.map_change = Some(MapChange {
+            from: base.map(|b| b.version),
+            to: version,
+            on,
+        });
+    }
 }
 
 /// The digest's release lines from `releases.list` (#522): the
@@ -112,7 +251,8 @@ pub async fn digest(
                 count(DISTINCT CASE WHEN {now} THEN session_id END) AS s1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN session_id END) AS s0, \
                 sum(CASE WHEN {now} THEN {ERROR_COUNT} ELSE 0 END) AS e1, \
-                sum(CASE WHEN NOT ({now}) THEN {ERROR_COUNT} ELSE 0 END) AS e0 \
+                sum(CASE WHEN NOT ({now}) THEN {ERROR_COUNT} ELSE 0 END) AS e0, \
+                sum(CASE WHEN {now} AND event = '$request_failed' THEN 1 ELSE 0 END) AS f1 \
          FROM {src} WHERE {w}"
     );
     let successes: Vec<(String, String)> = map
@@ -158,6 +298,7 @@ pub async fn digest(
             now: int(r, "e1"),
             before: int(r, "e0"),
         };
+        d.failed_requests = int(r, "f1");
     }
     if let Some(sql) = tasks_sql {
         let rows = q.sql(project, &sql).await?.rows;
@@ -194,9 +335,47 @@ fn trend(d: &Delta) -> String {
     }
 }
 
+/// A completed task's trend, unless a map push inside the span makes it
+/// meaningless (#1001): an added feature has no trend, a changed one keeps
+/// it with the date of the change.
+fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
+    match d.map_status.get(key) {
+        Some(MapStatus::Added { .. }) => "new in the map".into(),
+        Some(MapStatus::Changed { on }) => format!("{}, map changed on {on}", trend(t)),
+        None => trend(t),
+    }
+}
+
+/// What follows the error count when requests failed (#1010): failed
+/// requests are not errors, so a week with 0 errors still says them.
+fn failed_requests(d: &Digest) -> String {
+    let n = d.failed_requests;
+    let what = if n == 1 {
+        "1 request failed".to_owned()
+    } else {
+        format!("{n} requests failed")
+    };
+    if n <= 0 {
+        String::new()
+    } else if d.errors.now == 0 {
+        format!(" (but {what})")
+    } else {
+        format!(" (and {what})")
+    }
+}
+
 /// The digest as Markdown (email body, agents).
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
     let mut s = format!("# {project_name}: your week\n\n");
+    if let Some(c) = &d.map_change {
+        let from = c
+            .from
+            .map_or_else(|| "no map".to_owned(), |v| format!("v{v}"));
+        s.push_str(&format!(
+            "Feature map updated on {} ({from} → v{}): trends of the changed features are not comparable\n\n",
+            c.on, c.to
+        ));
+    }
     s.push_str(&format!(
         "- **Active users:** {} {}\n",
         d.users.now,
@@ -213,14 +392,15 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         trend(&d.sessions)
     ));
     s.push_str(&format!(
-        "- **Errors:** {} {}\n",
+        "- **Errors:** {} {}{}\n",
         d.errors.now,
-        trend(&d.errors)
+        trend(&d.errors),
+        failed_requests(d)
     ));
     if !d.tasks.is_empty() {
         s.push_str("\n## Completed tasks\n\n");
         for (k, t) in &d.tasks {
-            s.push_str(&format!("- **{k}:** {} {}\n", t.now, trend(t)));
+            s.push_str(&format!("- **{k}:** {} {}\n", t.now, task_trend(d, k, t)));
         }
     }
     if !d.insights.is_empty() {
@@ -287,4 +467,33 @@ pub fn digests_markdown(portfolio_url: &str, sections: &[DigestSection<'_>]) -> 
     }
     s.push_str(&format!("\nAll projects at once: {portfolio_url}\n"));
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Errors line of the digest of `d`.
+    fn errors_line(d: &Digest) -> String {
+        digest_markdown("App", "https://x", d)
+            .lines()
+            .find(|l| l.starts_with("- **Errors:**"))
+            .map(str::to_owned)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_errors_line_names_failed_requests() {
+        let mut d = Digest::default();
+        assert!(!errors_line(&d).contains("failed"), "{}", errors_line(&d));
+        d.failed_requests = 2;
+        let none = errors_line(&d);
+        assert!(none.contains("2 requests failed"), "{none}");
+        d.failed_requests = 1;
+        let one = errors_line(&d);
+        assert!(one.contains("1 request failed"), "{one}");
+        d.errors.now = 3;
+        let both = errors_line(&d);
+        assert!(both.contains("1 request failed") && both != one, "{both}");
+    }
 }

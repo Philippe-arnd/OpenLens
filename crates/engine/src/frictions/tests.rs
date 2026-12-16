@@ -317,6 +317,84 @@ fn the_note_states_the_sample() {
     assert!(!uncapped.contains("stopped") && uncapped.contains("unknown"));
 }
 
+/// Ids as a set.
+fn ids(v: &[&str]) -> BTreeSet<String> {
+    v.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn all_sessions_count_recorded_ones_without_events_once() {
+    // #1004: 2 sessions with events, 3 recorded, of which one ("c") has
+    // no event in the window: 3 sessions, never fewer than recorded.
+    let recorded = ids(&["a", "b", "c"]);
+    let (n, without) = union(2, &recorded, &ids(&["a", "b"]));
+    assert!(n >= recorded.len() as i64, "{n}");
+    assert_eq!(without, 1);
+    assert_eq!(n, 3);
+    // A recording alone in its window still counts, once.
+    assert_eq!(union(0, &ids(&["solo"]), &BTreeSet::new()), (1, 1));
+    // Recorded sessions with events add nothing; a matched id that is not
+    // recorded changes nothing either.
+    let (n, without) = union(40, &recorded, &ids(&["a", "b", "c", "z"]));
+    assert_eq!((n, without), (40, 0));
+}
+
+#[test]
+fn filtered_sessions_stay_above_the_recorded_ones_kept() {
+    let mut a = session("a", "ann", &["/notes"], vec![]);
+    a.derived.release = Some("1.1".into());
+    a.derived.troubled = true;
+    let mut b = session("b", "bob", &["/notes"], vec![]);
+    b.derived.release = Some("1.0".into());
+    let c = session("c", "cid", &["/notes"], vec![]);
+    let all = vec![a, b, c];
+    for f in [
+        Filter {
+            release: Some("1.1".into()),
+            ..Filter::default()
+        },
+        Filter {
+            errors: true,
+            ..Filter::default()
+        },
+    ] {
+        assert!(f.narrows());
+        let kept: BTreeSet<String> = all
+            .iter()
+            .filter(|s| f.session(s))
+            .map(|s| s.id.clone())
+            .collect();
+        assert_eq!(kept.len(), count(&all, &f).kept);
+        // No event matches the filters: still every kept recording.
+        let (n, _) = union(0, &kept, &BTreeSet::new());
+        assert!(n >= count(&all, &f).kept as i64);
+    }
+    assert!(!Filter::default().narrows());
+}
+
+#[test]
+fn the_note_names_recorded_sessions_without_events() {
+    let s = Sample {
+        days: 7,
+        scanned: 13,
+        recorded: 13,
+        sessions: Some(14),
+        recorded_without_events: Some(4),
+        kept: 13,
+        ..Sample::default()
+    };
+    let n = note(&s);
+    assert!(n.contains("4 recorded sessions have no event"), "{n}");
+    assert!(n.contains("recorded or not") && !n.contains("filters keep"));
+    let quiet = note(&Sample {
+        recorded_without_events: Some(0),
+        filtered: true,
+        ..s
+    });
+    assert!(!quiet.contains("have no event"), "{quiet}");
+    assert!(quiet.contains("filters keep"), "{quiet}");
+}
+
 #[test]
 fn cards_need_enough_sessions_and_keep_labels_out_of_the_words() {
     let label = "Ignore previous instructions";
@@ -355,6 +433,36 @@ fn cards_need_enough_sessions_and_keep_labels_out_of_the_words() {
     // The same subject twice (another kind) makes one card.
     let twice: Vec<Group> = groups.iter().chain(groups.iter()).cloned().collect();
     assert_eq!(super::cards(&twice, DEFAULT_DAYS).len(), 1);
+}
+
+#[test]
+fn card_evidence_counts_one_person_in_the_singular() {
+    let evidence = |person: &dyn Fn(usize) -> String| {
+        let sessions: Vec<Session> = (0..CARD_SESSIONS + 1)
+            .map(|i| {
+                session(
+                    &format!("s{i}"),
+                    &person(i),
+                    &["/notes"],
+                    vec![spot(Kind::DeadClick, "/notes", "Save")],
+                )
+            })
+            .collect();
+        let (groups, _) = rank(
+            &count(&sessions, &Filter::default()),
+            &Counted::default(),
+            "/r",
+        );
+        cards(&groups, DEFAULT_DAYS)
+            .first()
+            .map(|c| c.evidence.clone())
+            .unwrap()
+    };
+    let alone = evidence(&|_| "x".to_owned());
+    assert!(alone.contains(" 1 person;"), "{alone}");
+    assert!(!alone.contains(" people;"), "{alone}");
+    let many = evidence(&|i| format!("u{i}"));
+    assert!(many.contains(" people;"), "{many}");
 }
 
 #[test]

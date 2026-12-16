@@ -633,7 +633,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/lifecycle",
         "read",
-        "Visitor, account created, activated, paid and retained: the stages with data, the visitor → account rate (a lower bound), optionally per `by` (channel, role, plan, release).",
+        "Visitor, account created, activated, paid and retained: the stages with data, the visitor → account rate (a lower bound), the existing users (signed up before the window, active in it), optionally per `by` (channel, role, plan, release).",
     ),
     (
         "GET",

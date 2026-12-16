@@ -576,6 +576,8 @@ pub(crate) fn status(rating: &str) -> Markup {
         "good" => ("good", "task", "good"),
         "needs-improvement" => ("warn", "alert", "needs work"),
         "poor" => ("bad", "ban", "poor"),
+        // Under the sample floor (#1007): no rating claimed.
+        "too_few" => ("muted", "alert", "too few to rate"),
         _ => ("muted", "alert", "unknown"),
     };
     html! { span class={ "status " (cls) } { (self::icon(glyph)) (text) } }
