@@ -36,7 +36,7 @@ const FALLBACK_LABELS: usize = 5;
 pub struct Finding {
     /// `coverage`, `overlap`, `dead`, `success_never`, `success_always`,
     /// `undeclared`, `requires`, `too_big`, `too_small`, `step_order`, `drift`,
-    /// `plan_gap` (#712), `fallback` (#988).
+    /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999).
     pub kind: &'static str,
     /// `error` or `warning`, which lower the score, or `info`, which
     /// does not.
@@ -423,6 +423,38 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             Some(format!(
                 "# Make the routes disjoint (`*` matches everything below), or put `{b}` first:\n- key: {a}\n  entry:\n    routes: [<narrower routes>]"
             )),
+            n,
+        ));
+    }
+    // A `server:` route several features claim (#999): fine, a REST update
+    // route often serves several features, but its route checks and alerts
+    // name all of them, and it counts once, toward the most used.
+    let uses: HashMap<String, i64> = rows.iter().map(|r| (r.key.clone(), r.uses)).collect();
+    let mut keys = crate::routes::key_actions(Some(m));
+    crate::routes::rank(&mut keys, &uses);
+    let shared: BTreeMap<String, Vec<String>> =
+        keys.into_iter().filter(|(_, fs)| fs.len() > 1).collect();
+    for (route, fs) in shared {
+        let n: i64 = fs.iter().filter_map(|f| uses.get(f)).sum();
+        let listed = fs
+            .iter()
+            .map(|f| format!("`{f}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        findings.push(finding(
+            "shared_route",
+            "info",
+            fs.first().map(String::as_str),
+            format!(
+                "`{route}` is a key action of {} features: {listed}; fine for a route that serves several features, and its route checks name all of them",
+                fs.len()
+            ),
+            format!("{n} events in 30 days of the features that share it"),
+            fs.first().map(|first| {
+                format!(
+                    "# Nothing to change when the route serves all of them. To name one only,\n# keep the route under that feature's `server:` alone:\n- key: {first}\n  server: [\"{route}\"]"
+                )
+            }),
             n,
         ));
     }
