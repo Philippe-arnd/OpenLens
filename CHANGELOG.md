@@ -54,6 +54,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Fixed
 
+- **Digest and friction wording** (#1010): the weekly digest's *Errors* line names the week's failed requests, which are not errors ("0 → same as last week (but 2 requests failed)"), and the digest gains `failed_requests`. A friction card's evidence says "1 person" instead of "1 people".
 - **One live release per environment with deploy records** (#986): the release of the latest succeeded deploy that names a release or a commit is *live*, and every release deployed or first seen before it is *superseded*, with traffic or none. Releases deployed and replaced before any traffic no longer stay *deploying*, and a tab still on the old release the same day no longer leaves both *rolling out* at 50 %: that is its share, not its state. The traffic decides as before without deploy records, when the records fall behind the traffic, or after a rolled-back deploy.
 - **The browser SDK sends its real version** (#986): `$lib_version` was `0.1.0` in every build. The bundle now carries a placeholder that `/c.js` replaces with the server's version and the npm release with the tag's. A slow TTFB with no breakdown now says it came from an SDK older than the breakdown, which a `/c.js` install gets with the server upgrade, instead of pointing to npm.
 - **The release train publishes the Python SDK** (#903): it now starts `pypi.yml` on the new tag, as it does for npm; v0.14.0 had to be published to PyPI by hand.
