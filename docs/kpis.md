@@ -76,7 +76,7 @@ Generated from `crates/engine/src/vitals.rs`; a test fails when this section and
 | **FCP** (First Contentful Paint) | How long until anything at all (text, an image, a background) appears: the time the visitor stares at a blank screen. | ≤ 1.8 s | > 3.0 s |
 | **TTFB** (Time to First Byte) | How long until the server starts answering the page request: everything else on the page waits for it. | ≤ 800 ms | > 1.8 s |
 
-A vital that is not good opens *Why and what to do* on the board: for LCP, INP and CLS, the worst pages at p75 (pages with at least 8 measurements in the last 7 days), then the causes and actions below, most likely first. For LCP, when TTFB is measured on the same pages and is more than half of LCP, the server cause comes first.
+A vital that is not good opens *Why and what to do* on the board: for LCP, INP and CLS, the worst pages at p75 (pages with at least 8 measurements in the last 7 days), then the causes and actions below, most likely first. For LCP, when TTFB is measured on the same pages and is more than half of LCP, the cause TTFB's breakdown names (the connection, redirects, the server side…) comes first, else that the first byte is slow, with no cause named. A vital measured fewer than 8 times is too few to rate: no cause and no action.
 
 The SDK also says where each vital comes from (raw facts, no text): the element (a short CSS selector), LCP's resource path and four parts, INP's interaction type and three parts, the element that moved most for CLS, and the device class. When at least 8 slow measurements of the worst pages carry the parts, the part that weighs most picks the cause, and the elements most often behind them are listed:
 

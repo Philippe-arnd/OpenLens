@@ -342,20 +342,43 @@ fn digest_tile(label: &str, x: &openlens_engine::Delta, higher_good: bool) -> Ma
     }
 }
 
+/// One completed task's row of the digest page. A map push inside the
+/// two weeks (#1001) puts its note under the label; an added feature has
+/// no change to show.
+fn task_row(
+    key: &str,
+    x: &openlens_engine::Delta,
+    map: Option<&openlens_engine::MapStatus>,
+) -> Markup {
+    let note = match map {
+        Some(openlens_engine::MapStatus::Added { .. }) => Some("new in the map".to_owned()),
+        Some(openlens_engine::MapStatus::Changed { on }) => Some(format!("map changed on {on}")),
+        None => None,
+    };
+    let added = matches!(map, Some(openlens_engine::MapStatus::Added { .. }));
+    html! {
+        tr {
+            th scope="row" {
+                "Completed: " (key)
+                @if let Some(n) = &note { br; span.small.muted { (n) } }
+            }
+            td.num { strong { (compact(x.now)) } }
+            td.num.muted { (compact(x.before)) }
+            td.num {
+                @if added {
+                    span.delta.flat title="not in the map last week" { "—" }
+                } @else {
+                    (digest_delta(x, true))
+                }
+            }
+        }
+    }
+}
+
 /// The weekly digest page (#551): the board's parts, read-only. The key
 /// numbers as tiles, completed tasks as a table, the insights as the lead
 /// card and the ranked list, then the releases and the goals.
 pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) -> Markup {
-    let row = |label: &str, x: &openlens_engine::Delta| {
-        html! {
-            tr {
-                th scope="row" { (label) }
-                td.num { strong { (compact(x.now)) } }
-                td.num.muted { (compact(x.before)) }
-                td.num { (digest_delta(x, true)) }
-            }
-        }
-    };
     layout(
         "Weekly digest",
         Some(p),
@@ -365,6 +388,11 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                     h1 { "This week vs last" }
                     p { "Last 7 days against the 7 before, production. "
                         @if mailed { "Emailed every Monday." } @else { "Set OPENLENS_SMTP_URL and OPENLENS_DIGEST_TO to receive it by email every Monday." } }
+                    @if let Some(c) = &d.map_change {
+                        p.muted { "Feature map updated on " (c.on) " ("
+                            @if let Some(f) = c.from { "v" (f) } @else { "no map" }
+                            " → v" (c.to) "): trends of the changed features are not comparable." }
+                    }
                 } }
                 section.kpis aria-label="Key numbers" {
                     (digest_tile("Active users", &d.users, true))
@@ -377,7 +405,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                         "Completed tasks",
                         html! { h2 { (icon("task")) "Completed tasks" } },
                         html! { th scope="col" { span.sr-only { "Metric" } } (th_num("This week")) (th_num("Last week")) (th_num("Change")) },
-                        html! { @for (k, t) in &d.tasks { (row(&format!("Completed: {k}"), t)) } },
+                        html! { @for (k, t) in &d.tasks { (task_row(k, t, d.map_status.get(k))) } },
                         html! {},
                     ))
                 }

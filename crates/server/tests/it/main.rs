@@ -38,6 +38,7 @@ mod manage;
 mod mcp_http;
 mod menus;
 mod my_tokens;
+mod next_actions_frictions;
 mod otlp;
 mod pages;
 mod portfolio;
