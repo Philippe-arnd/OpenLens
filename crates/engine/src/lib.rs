@@ -104,7 +104,8 @@ pub use board_kept::PeriodBlocks;
 pub use board_window::{BoardWindow, Period};
 pub use churn::{AtRisk, ChurnLine, ChurnReport, churn};
 pub use digest::{
-    Delta, Digest, DigestSection, digest, digest_markdown, digests_markdown, release_lines,
+    Delta, Digest, DigestSection, MapChange, MapStatus, digest, digest_markdown, digests_markdown,
+    mark_map_changes, release_lines,
 };
 pub use errors::{
     ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
