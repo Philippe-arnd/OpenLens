@@ -926,10 +926,15 @@ mod tests {
             samples: crate::insights::MIN_GROUP,
             ..vital("CLS", 0.4)
         };
-        let r = &explain(&[few.clone()], &[], &Attribution::default(), false)
-            .into_iter()
-            .find(|r| r.name == "CLS")
-            .unwrap();
+        let r = &explain(
+            std::slice::from_ref(&few),
+            &[],
+            &Attribution::default(),
+            false,
+        )
+        .into_iter()
+        .find(|r| r.name == "CLS")
+        .unwrap();
         assert_eq!(r.rating, TOO_FEW);
         assert!(r.p75.is_some());
         assert!(r.dominant_cause.is_none() && r.likely_cause.is_none());
