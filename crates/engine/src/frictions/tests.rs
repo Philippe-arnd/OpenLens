@@ -358,6 +358,36 @@ fn cards_need_enough_sessions_and_keep_labels_out_of_the_words() {
 }
 
 #[test]
+fn card_evidence_counts_one_person_in_the_singular() {
+    let evidence = |person: &dyn Fn(usize) -> String| {
+        let sessions: Vec<Session> = (0..CARD_SESSIONS + 1)
+            .map(|i| {
+                session(
+                    &format!("s{i}"),
+                    &person(i),
+                    &["/notes"],
+                    vec![spot(Kind::DeadClick, "/notes", "Save")],
+                )
+            })
+            .collect();
+        let (groups, _) = rank(
+            &count(&sessions, &Filter::default()),
+            &Counted::default(),
+            "/r",
+        );
+        cards(&groups, DEFAULT_DAYS)
+            .first()
+            .map(|c| c.evidence.clone())
+            .unwrap()
+    };
+    let alone = evidence(&|_| "x".to_owned());
+    assert!(alone.contains(" 1 person;"), "{alone}");
+    assert!(!alone.contains(" people;"), "{alone}");
+    let many = evidence(&|i| format!("u{i}"));
+    assert!(many.contains(" people;"), "{many}");
+}
+
+#[test]
 fn the_cache_key_derives_again_when_rules_or_the_recording_change() {
     let d = Derived {
         rules: RULES,

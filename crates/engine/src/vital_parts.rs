@@ -1,7 +1,8 @@
 //! Where a slow Web Vital comes from (#467): what the SDK's attribution
 //! says about the slow measurements of the worst pages. The guilty
 //! elements (selectors), the part of the vital that weighs most (LCP's four
-//! parts, INP's three) and the p75 per device class.
+//! parts, INP's three) and the p75 per device class, with an `unknown` row
+//! for measurements without one and the count left out of the split (#1008).
 //!
 //! Events of an older SDK carry none of it: every list is then empty and
 //! [`crate::vitals`] explains the vital as before.
@@ -71,6 +72,9 @@ pub const PHASES: &[Phase] = &[
     },
 ];
 
+/// The device row of the measurements that carried no device class.
+pub const UNKNOWN_DEVICE: &str = "unknown";
+
 /// Elements listed per vital.
 pub const TOP_ELEMENTS: usize = 5;
 
@@ -94,7 +98,8 @@ pub struct Culprit {
 pub struct DeviceVital {
     /// LCP, INP or CLS.
     pub name: String,
-    /// phone, tablet or desktop.
+    /// phone, tablet or desktop, or [`UNKNOWN_DEVICE`] when the
+    /// measurement carried no device class.
     pub device: String,
     /// p75 on this device class.
     pub p75: f64,
@@ -127,7 +132,8 @@ pub struct Attribution {
     pub culprits: Vec<(String, Culprit)>,
     /// Per vital: slow measurements with parts and the sum of each part.
     pub parts: Vec<(String, i64, PartSums)>,
-    /// p75 per device class.
+    /// p75 per device class (`unknown` included), every group however
+    /// small: [`Attribution::device_split`] keeps those measured enough.
     pub devices: Vec<DeviceVital>,
     /// Where the slow first bytes went (#958), when one was slow.
     pub ttfb: Option<crate::ttfb::TtfbBreakdown>,
@@ -174,16 +180,36 @@ impl Attribution {
         ))
     }
 
-    /// p75 per device class of a vital, slowest first.
-    pub fn devices(&self, vital: &str) -> Vec<DeviceVital> {
-        let mut v: Vec<DeviceVital> = self
-            .devices
+    /// p75 per device class of a vital with enough measurements, slowest
+    /// first and `unknown` last, and the measurements left out of it (the
+    /// groups under [`crate::insights::MIN_GROUP`]), so the reader knows
+    /// when the split is partial. No device class measured enough (an older
+    /// SDK sends none) means no split at all: nothing, and nothing left out.
+    pub fn device_split(&self, vital: &str) -> (Vec<DeviceVital>, i64) {
+        let min = crate::insights::MIN_GROUP;
+        let all: Vec<&DeviceVital> = self.devices.iter().filter(|d| d.name == vital).collect();
+        if !all
             .iter()
-            .filter(|d| d.name == vital)
+            .any(|d| d.device != UNKNOWN_DEVICE && d.samples >= min)
+        {
+            return (Vec::new(), 0);
+        }
+        let left_out: i64 = all
+            .iter()
+            .filter(|d| d.samples < min)
+            .map(|d| d.samples.max(0))
+            .sum();
+        let mut v: Vec<DeviceVital> = all
+            .into_iter()
+            .filter(|d| d.samples >= min)
             .cloned()
             .collect();
-        v.sort_by(|a, b| b.p75.total_cmp(&a.p75));
-        v
+        v.sort_by(|a, b| {
+            (a.device == UNKNOWN_DEVICE)
+                .cmp(&(b.device == UNKNOWN_DEVICE))
+                .then_with(|| b.p75.total_cmp(&a.p75))
+        });
+        (v, left_out)
     }
 }
 
@@ -247,13 +273,16 @@ fn attribution_sql(src: &str, w7: &str) -> String {
     )
 }
 
-/// p75 of LCP, INP and CLS per device class (three classes at most).
+/// p75 of LCP, INP and CLS per device class, measurements without one
+/// under [`UNKNOWN_DEVICE`]. Every group, however small, so the split can
+/// say what it leaves out: four rows per vital at most, since the typed
+/// column only holds phone, tablet or desktop.
 fn devices_sql(src: &str, w7: &str) -> String {
-    let min = crate::insights::MIN_GROUP;
     format!(
-        "SELECT name, device, approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples FROM ({}) x \
-         WHERE name IN ('LCP', 'INP', 'CLS') AND v IS NOT NULL AND device IS NOT NULL \
-         GROUP BY name, device HAVING count(*) >= {min}",
+        "SELECT name, device, approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples FROM \
+           (SELECT name, v, coalesce(device, '{UNKNOWN_DEVICE}') AS device FROM ({}) x) d \
+         WHERE name IN ('LCP', 'INP', 'CLS') AND v IS NOT NULL \
+         GROUP BY name, device",
         facts(src, w7)
     )
 }
@@ -336,6 +365,58 @@ mod tests {
                 p.cause
             );
         }
+    }
+
+    fn dev(device: &str, p75: f64, samples: i64) -> DeviceVital {
+        DeviceVital {
+            name: "LCP".into(),
+            device: device.into(),
+            p75,
+            samples,
+            rating: rating("LCP", p75),
+        }
+    }
+
+    /// The split shows measurements without a device class as `unknown`
+    /// (last, however slow) and counts the small groups it leaves out.
+    #[test]
+    fn the_device_split_says_what_it_leaves_out() {
+        let min = crate::insights::MIN_GROUP;
+        let a = Attribution {
+            devices: vec![
+                dev("desktop", 1500.0, min + 10),
+                dev(UNKNOWN_DEVICE, 9000.0, min),
+                dev("phone", 4000.0, min + 20),
+                dev("tablet", 6000.0, min - 1),
+            ],
+            ..Attribution::default()
+        };
+        let (rows, left_out) = a.device_split("LCP");
+        let names: Vec<&str> = rows.iter().map(|d| d.device.as_str()).collect();
+        assert_eq!(names, ["phone", "desktop", UNKNOWN_DEVICE]);
+        assert_eq!(left_out, min - 1, "the small tablet group is counted");
+        let shown: i64 = rows.iter().map(|d| d.samples).sum();
+        let all: i64 = a.devices.iter().map(|d| d.samples).sum();
+        assert_eq!(shown + left_out, all, "the split adds up to every sample");
+        let (inp, inp_left_out) = a.device_split("INP");
+        assert!(inp.is_empty() && inp_left_out == 0);
+    }
+
+    /// An older SDK sends no device class: no split, rather than a lone
+    /// `unknown` row.
+    #[test]
+    fn no_device_class_means_no_split() {
+        let min = crate::insights::MIN_GROUP;
+        let a = Attribution {
+            devices: vec![
+                dev(UNKNOWN_DEVICE, 3000.0, min + 50),
+                dev("phone", 2000.0, min - 1),
+            ],
+            ..Attribution::default()
+        };
+        let (rows, left_out) = a.device_split("LCP");
+        assert!(rows.is_empty());
+        assert_eq!(left_out, 0);
     }
 
     #[test]
