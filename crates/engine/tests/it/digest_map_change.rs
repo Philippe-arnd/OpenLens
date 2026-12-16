@@ -132,20 +132,23 @@ async fn the_digest_says_the_map_changed_instead_of_a_usage_change() {
     let q = QueryEngine::new(dir.path(), Limits::default());
 
     let v2 = parse(V2).map.unwrap();
-    let history = [at(1, 10, V1), at(2, 3, V2)];
-    let mut d = digest(&q, "p", Some((&v2, 2))).await.unwrap();
+    // As in the issue: v2 saved 10 days ago (no feature change), v3 3
+    // days ago adds `board` and changes `task-details`; v1 is older than
+    // the two weeks, so it is the map in force when they began.
+    let history = [at(1, 30, V1), at(2, 10, V1), at(3, 3, V2)];
+    let mut d = digest(&q, "p", Some((&v2, 3))).await.unwrap();
     let plain = digest_markdown("App", "http://x/p/p", &d);
     assert!(
         plain.contains("new this week"),
         "the misleading line: {plain}"
     );
-    mark_map_changes(&mut d, Some((&v2, 2)), &history, Utc::now());
+    mark_map_changes(&mut d, Some((&v2, 3)), &history, Utc::now());
     let md = digest_markdown("App", "http://x/p/p", &d);
 
-    let on = history[1].saved.format("%Y-%m-%d").to_string();
+    let on = history[2].saved.format("%Y-%m-%d").to_string();
     assert!(
         md.contains(&format!(
-            "Feature map updated on {on} (v1 → v2): trends of the changed features are not comparable"
+            "Feature map updated on {on} (v1 → v3): trends of the changed features are not comparable"
         )),
         "{md}"
     );
@@ -173,7 +176,7 @@ async fn the_digest_says_the_map_changed_instead_of_a_usage_change() {
 
     let json = serde_json::to_value(&d).unwrap();
     assert_eq!(json["map_change"]["from"], 1);
-    assert_eq!(json["map_change"]["to"], 2);
+    assert_eq!(json["map_change"]["to"], 3);
     assert_eq!(json["map_status"]["board"]["status"], "added");
     assert_eq!(json["map_status"]["task-details"]["status"], "changed");
 }
