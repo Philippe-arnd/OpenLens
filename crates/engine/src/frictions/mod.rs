@@ -219,7 +219,13 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-    fn session(&self, s: &Session) -> bool {
+    /// Does `release` or `segment` narrow the sessions?
+    pub(crate) fn narrows(&self) -> bool {
+        self.release.is_some() || self.errors
+    }
+
+    /// Does this filter keep session `s` (its release and segment)?
+    pub(crate) fn session(&self, s: &Session) -> bool {
         self.release
             .as_ref()
             .is_none_or(|r| s.derived.release.as_ref() == Some(r))
@@ -477,8 +483,18 @@ pub struct Sample {
     /// Recorded sessions in the window.
     pub recorded: usize,
     /// Every session in the window, recorded or not (with `release` and
-    /// `segment` applied), when it could be counted.
+    /// `segment` applied), when it could be counted: the sessions with
+    /// events in the window, and the recorded ones without (#1004), so it
+    /// is never below `recorded` (below `kept` with `release` or
+    /// `segment`).
     pub sessions: Option<i64>,
+    /// Recorded sessions of the window counted in `sessions` without an
+    /// event in it (a client clock off, a late upload, events left out of
+    /// analytics), when `sessions` could be counted. With `release` or
+    /// `segment`, among the kept ones only.
+    pub recorded_without_events: Option<usize>,
+    /// `release` or `segment` narrowed the sessions counted.
+    pub filtered: bool,
     /// Scanned sessions `release` and `segment` kept.
     pub kept: usize,
     /// Scanned recordings that could not be read.
@@ -491,6 +507,21 @@ pub struct Sample {
     pub before_recorded: usize,
 }
 
+/// Every session of a window (#1004): the `events` sessions with
+/// events in it, and the `recorded` ones `matched` does not name (those
+/// without an event in it), each counted once. Also how many recorded
+/// ones had no event.
+#[must_use]
+pub(crate) fn union(
+    events: i64,
+    recorded: &BTreeSet<String>,
+    matched: &BTreeSet<String>,
+) -> (i64, usize) {
+    let without = recorded.iter().filter(|id| !matched.contains(*id)).count();
+    let added = i64::try_from(without).unwrap_or(i64::MAX);
+    (events.max(0).saturating_add(added), without)
+}
+
 /// What a result says of its sample: rates are over recorded,
 /// consenting sessions, not every visitor.
 #[must_use]
@@ -498,12 +529,29 @@ pub fn note(s: &Sample) -> String {
     let all = s
         .sessions
         .map_or_else(|| "an unknown number of".to_owned(), |n| n.to_string());
+    let which = if s.filtered {
+        "sessions the filters keep"
+    } else {
+        "sessions"
+    };
     let mut out = format!(
-        "Over {} of {} recorded sessions of the last {} days ({} kept by the filters), out of {all} \
-         sessions in the window. Shares are over recorded, consenting sessions only, not every \
-         visitor: read them as where people struggle, not as population rates.",
+        "Over {} of {} recorded sessions of the last {} days ({} kept by the filters), out of \
+         {all} {which} in the window, recorded or not. Shares are over recorded, consenting \
+         sessions only (a group's share: of its page's recorded sessions), never over every \
+         session or visitor: read them as where people struggle, not as population rates.",
         s.scanned, s.recorded, s.days, s.kept
     );
+    if let Some(n) = s.recorded_without_events.filter(|n| *n > 0) {
+        out.push_str(&format!(
+            " {n} recorded sessions have no event in the window (a client clock off, a late \
+             upload or events left out of analytics); they are counted once among the {all}."
+        ));
+    }
+    if s.filtered {
+        out.push_str(
+            " With release or segment, only the scanned recordings are checked against them.",
+        );
+    }
     if s.capped {
         out.push_str(&format!(
             " The scan stopped at the {MAX_SCAN} most recent recordings."
