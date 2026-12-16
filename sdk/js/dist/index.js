@@ -295,6 +295,35 @@ function trackVitals(report) {
   addEventListener("pagehide", () => flush2(true), true);
 }
 
+// src/rage.ts
+var RAGE_MS = 1e3;
+var DOUBLE_MS = 500;
+var Rage = class {
+  constructor() {
+    this.el = null;
+    this.n = 0;
+    this.t = 0;
+    /** The last click closed a double-click: the next one starts a gesture. */
+    this.paired = false;
+  }
+  /** A click on `el` at `now` (ms): is it a rage click? */
+  hit(el2, now) {
+    const dt = now - this.t;
+    if (this.el !== el2 || dt >= RAGE_MS) {
+      this.el = el2;
+      this.n = 1;
+      this.paired = false;
+    } else if (dt < DOUBLE_MS && !this.paired) {
+      this.paired = true;
+    } else {
+      this.n++;
+      this.paired = false;
+    }
+    this.t = now;
+    return this.n >= 3;
+  }
+};
+
 // src/repeats.ts
 var MAX = 200;
 var Repeats = class {
@@ -885,7 +914,7 @@ function describe(el2, path) {
   return p;
 }
 var CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature]";
-var rage = { el: null, n: 0, t: 0 };
+var rage = new Rage();
 function autocapture() {
   pageview();
   for (const m of ["pushState", "replaceState"]) {
@@ -912,10 +941,9 @@ function autocapture() {
       const path = e.composedPath();
       const target = path.find((x) => x instanceof Element && x.matches(CLICKABLE));
       if (!target || lineage(target, path).some((x) => x.hasAttribute("data-openlens-ignore"))) return;
-      const now = Date.now();
-      rage = rage.el === target && now - rage.t < 1e3 ? { el: target, n: rage.n + 1, t: now } : { el: target, n: 1, t: now };
+      const raged = rage.hit(target, Date.now());
       const pos = e instanceof MouseEvent && innerWidth > 0 ? { $x: Math.round(e.clientX / innerWidth * 1e3) / 1e3, $y: Math.round(e.pageY), $vw: innerWidth } : {};
-      track("$click", { ...describe(target, path), ...pos, ...rage.n >= 3 ? { $rage: true } : {} });
+      track("$click", { ...describe(target, path), ...pos, ...raged ? { $rage: true } : {} });
     },
     true
   );

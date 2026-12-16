@@ -11,6 +11,7 @@ import { buildFingerprint, detectEnvironment, detectRelease, fnv, pageAssets } f
 import { type At, authorLabel, failFacts, netFacts, personal } from "./attribution";
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
+import { Rage } from "./rage";
 import { Repeats, errorKey } from "./repeats";
 import { type Decision, type Draw, decide, drawEvents, sample, validRate } from "./sampling";
 import { type Sender, type Store, UnloadBudget, clearParked, park, takeParked } from "./unload";
@@ -613,7 +614,7 @@ function describe(el: Element, path?: EventTarget[]): Props {
 }
 
 const CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature]";
-let rage: { el: Element | null; n: number; t: number } = { el: null, n: 0, t: 0 };
+const rage = new Rage<Element>();
 
 function autocapture(): void {
   pageview();
@@ -645,14 +646,14 @@ function autocapture(): void {
       const path = e.composedPath();
       const target = path.find((x): x is Element => x instanceof Element && x.matches(CLICKABLE));
       if (!target || lineage(target, path).some((x) => x.hasAttribute("data-openlens-ignore"))) return;
-      const now = Date.now();
-      rage = rage.el === target && now - rage.t < 1000 ? { el: target, n: rage.n + 1, t: now } : { el: target, n: 1, t: now };
+      // A double-click is one gesture: rage needs 3 of them (#998).
+      const raged = rage.hit(target, Date.now());
       // Position for heatmaps: x as a share of the viewport width (layouts
       // reflow with width), y in page pixels.
       const pos = e instanceof MouseEvent && innerWidth > 0
         ? { $x: Math.round((e.clientX / innerWidth) * 1000) / 1000, $y: Math.round(e.pageY), $vw: innerWidth }
         : {};
-      track("$click", { ...describe(target, path), ...pos, ...(rage.n >= 3 ? { $rage: true } : {}) });
+      track("$click", { ...describe(target, path), ...pos, ...(raged ? { $rage: true } : {}) });
     },
     true,
   );

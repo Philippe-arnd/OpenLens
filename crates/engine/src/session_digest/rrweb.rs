@@ -23,9 +23,14 @@ const MAX_NODES: usize = 100_000;
 const MAX_DEPTH: usize = 8;
 /// The longest field name or selector kept, in characters.
 pub(crate) const MAX_NAME: usize = 60;
+/// A 2nd click this many ms or less after the one before, on the same
+/// spot, is a double-click: one gesture with it (#998).
+pub(crate) const DOUBLE_MS: i64 = 500;
+/// Clicks this many pixels apart or less are on the same spot.
+const SPOT_PX: f64 = 16.0;
 
 /// One click in the recording.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Click {
     /// When (ms since the epoch, the browser's clock).
     pub t: i64,
@@ -41,6 +46,16 @@ pub(crate) struct Click {
     /// Where that element sits (#988): up to two of its ancestors,
     /// outermost first (`dialog > div`), when the page structure was read.
     pub within: Option<String>,
+    /// Where it landed in the viewport, in pixels, when recorded.
+    pub x: Option<f64>,
+    /// See `x`.
+    pub y: Option<f64>,
+    /// The recording marks it the 2nd click of a double-click.
+    pub double: bool,
+    /// The 2nd click of a double-click (#998): one gesture with the click
+    /// before it, within [`DOUBLE_MS`] and on the same spot (or marked a
+    /// double-click by the recording).
+    pub follows: bool,
 }
 
 /// One change of a form field by the person.
@@ -143,6 +158,8 @@ struct Data {
     attributes: Vec<serde::de::IgnoredAny>,
     text: Option<Len>,
     user_triggered: Option<bool>,
+    x: Option<Value>,
+    y: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -199,6 +216,7 @@ const INPUT: i64 = 5;
 const TOUCH_MOVE: i64 = 6;
 /// rrweb's mouse interactions.
 const CLICK: i64 = 2;
+const DBL_CLICK: i64 = 4;
 const FOCUS: i64 = 5;
 /// rrweb's event types.
 const FULL_SNAPSHOT: i64 = 2;
@@ -388,8 +406,26 @@ pub(crate) fn parse(json: &str) -> Recording {
     rec.responses.sort_unstable();
     rec.activity.sort_unstable();
     rec.clicks.sort_by_key(|c| c.t);
+    let follows: Vec<bool> = std::iter::once(false)
+        .chain(rec.clicks.windows(2).map(|w| match w {
+            [a, b] => double(a, b),
+            _ => false,
+        }))
+        .collect();
+    for (c, f) in rec.clicks.iter_mut().zip(follows) {
+        c.follows = f;
+    }
     rec.inputs.sort_by_key(|i| i.t);
     rec
+}
+
+/// Is `b` the 2nd click of a double-click whose 1st is `a`?
+fn double(a: &Click, b: &Click) -> bool {
+    let near = match (a.x, a.y, b.x, b.y) {
+        (Some(ax), Some(ay), Some(bx), Some(by)) => (bx - ax).hypot(by - ay) <= SPOT_PX,
+        _ => false,
+    };
+    b.t.saturating_sub(a.t) <= DOUBLE_MS && (b.double || near)
 }
 
 /// Read one event at `t`.
@@ -431,7 +467,25 @@ fn read(rec: &mut Recording, dom: &mut Dom, ev: Event, t: i64) {
                                 clickable,
                                 selector,
                                 within,
+                                x: d.x
+                                    .as_ref()
+                                    .and_then(Value::as_f64)
+                                    .filter(|v| v.is_finite()),
+                                y: d.y
+                                    .as_ref()
+                                    .and_then(Value::as_f64)
+                                    .filter(|v| v.is_finite()),
+                                double: false,
+                                follows: false,
                             });
+                        }
+                        // Fired after the 2nd click of a double-click.
+                        (Some(DBL_CLICK), _) => {
+                            if let Some(c) = rec.clicks.last_mut()
+                                && (0..=DOUBLE_MS).contains(&t.saturating_sub(c.t))
+                            {
+                                c.double = true;
+                            }
                         }
                         (Some(FOCUS), Some(id)) => rec.focuses.push((t, id)),
                         _ => {}

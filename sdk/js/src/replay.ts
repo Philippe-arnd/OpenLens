@@ -173,6 +173,9 @@ function start(b: Bridge): void {
     record({
       emit: keep,
       maskAllInputs: true,
+      // Tell the person's input from values the page sets itself (a form
+      // filled on mount): the server's digest ignores the latter (#998).
+      userTriggeredOnInput: true,
       // Every text is masked unless the app opts a part in with
       // data-openlens-unmask (data-openlens-mask inside it still wins).
       maskTextSelector: "*",
