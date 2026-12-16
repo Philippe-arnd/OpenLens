@@ -197,7 +197,11 @@ pub fn in_force(history: &[MapAt], t: f64) -> Option<(&MapAt, bool)> {
 }
 
 /// The key `def` had in `old` (itself, or one of its former keys).
-pub(crate) fn key_in<'a>(old: &'a FeatureMap, key: &str, def: Option<&Feature>) -> Option<&'a Feature> {
+pub(crate) fn key_in<'a>(
+    old: &'a FeatureMap,
+    key: &str,
+    def: Option<&Feature>,
+) -> Option<&'a Feature> {
     let names = std::iter::once(key).chain(
         def.into_iter()
             .flat_map(|d| d.renamed_from.iter().map(String::as_str)),
