@@ -112,7 +112,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | accepted |
 | [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | accepted |
 | [D-110](D-110.md) | 2026-11-28 | Health checks are not route stats; runtime stats every 10 minutes | accepted |
-| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | accepted |
+| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md) |
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
 | [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | accepted |
@@ -160,3 +160,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-156](D-156.md) | 2026-12-12 | The board computed at 4 M events targets 8 s, not 4 s | accepted |
 | [D-157](D-157.md) | 2026-12-12 | Server SDKs send a Bloom filter of the trace ids they received per 10-minute window; a failed browser request absent from it never reached the server | accepted |
 | [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | accepted |
+| [D-159](D-159.md) | 2026-12-16 | The lifecycle counts the existing users (signed up before the window, active in it) next to its signup cohort | accepted |

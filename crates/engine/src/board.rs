@@ -451,7 +451,7 @@ pub async fn board_reusing(
     let mut b = Board {
         filters: Some(f.clone()),
         unavailable_days: unavailable,
-        lifecycle: Some(life?).filter(|l| l.note.is_none()),
+        lifecycle: Some(life?).filter(|l| !l.is_empty()),
         visitors: anonymous_traffic?,
         ..Board::default()
     };

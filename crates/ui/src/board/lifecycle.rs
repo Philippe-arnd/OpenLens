@@ -2,6 +2,8 @@
 //! activated → paid → retained, one tile per stage the engine returned
 //! (a stage without data is not there: an internal tool shows no visitor
 //! and no paid tile). The numbers are those of the `lifecycle` command.
+//! Under the tiles, the existing users (signed up before the window) and
+//! why the cohort is empty, when it is (#1006, D-159).
 
 use super::{Kpi, kpi_tile};
 use crate::*;
@@ -65,7 +67,20 @@ fn sub(l: &LifecycleLine, key: &str, period: &str) -> String {
     }
 }
 
-/// The Lifecycle block, when the window has an account or a visitor.
+/// The existing base in words (#1006, D-159): the people who signed up
+/// before the period and were active in it, outside the cohort above.
+fn existing(l: &LifecycleLine, period: &str) -> Option<String> {
+    let e = l.existing.as_ref()?;
+    Some(format!(
+        "Existing users (signed up before): {} active {period}, {} in the last 7 days, {} churned",
+        compact(e.active),
+        compact(e.retained_7d),
+        compact(e.churned)
+    ))
+}
+
+/// The Lifecycle block, when the window has an account, a visitor or an
+/// active existing user (#1006).
 pub(super) fn lifecycle(b: &Board) -> Markup {
     let Some(l): Option<&Lifecycle> = b.lifecycle.as_ref() else {
         return html! {};
@@ -87,6 +102,12 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
                         more: (s.key == "account").then(|| visitor_rate(line)).flatten(),
                     }, false))
                 }
+            }
+            @if let Some(e) = existing(line, &period) {
+                p.small { (e) }
+            }
+            @if let Some(n) = &l.note {
+                p.small { (n) }
             }
             p.muted.small {
                 "A stage shows only when the data has it. Signup: the account's "
