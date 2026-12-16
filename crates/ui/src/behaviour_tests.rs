@@ -355,6 +355,19 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
     assert!(card.contains("LCP") && card.contains("INP"), "{card}");
     assert_eq!(card.matches("Why and what to do").count(), 1, "{card}");
     assert!(card.contains("Make the hero image smaller"), "{card}");
+    // Too few measurements (#1007): shown as such, never explained.
+    let vitals = [vital("CLS", 0.4, "too_few")];
+    let html = pages(
+        &demo(),
+        &Board::default(),
+        &[],
+        &vitals,
+        &Filters::default(),
+    )
+    .into_string();
+    let card = part(&html, r#"id="wv-h""#, "</section>");
+    assert!(card.contains("too few to rate"), "{card}");
+    assert!(!card.contains("Why and what to do"), "{card}");
     // Nothing measured: the card says so.
     let html = pages(&demo(), &Board::default(), &[], &[], &Filters::default()).into_string();
     assert!(part(&html, r#"id="wv-h""#, "</section>").contains("No measurements yet"));

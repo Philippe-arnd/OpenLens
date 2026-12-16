@@ -29,7 +29,7 @@ pub(crate) fn web_vitals(
                                 td { (status(v.rating)) }
                                 td.num.muted { (compact(v.samples)) " samples" }
                             }
-                            @if !matches!(v.rating, "good" | "not measured") {
+                            @if !matches!(v.rating, "good" | "not measured" | "too_few") {
                                 tr { td colspan="4" { (vital_why(pid, f, v)) } }
                             }
                         } }
