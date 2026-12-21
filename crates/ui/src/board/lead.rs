@@ -1,7 +1,8 @@
 //! The lead card of a regressed release (#615): the verdict in plain
 //! words (built by the engine from its worst check), its checks grouped
-//! by layer, the next step, and Create ticket, the errors on the release
-//! and the full verdict.
+//! by layer, the next step, the errors on the release and the full
+//! verdict. It offers no button that writes anywhere: the agent files the
+//! ticket and records its link (D-166).
 
 use crate::*;
 use openlens_engine::board_verdict::Lead;
@@ -13,10 +14,6 @@ pub(super) fn card(pid: &str, f: &Filters, l: &Lead) -> Markup {
         release: Some(rel.clone()),
         ..f.clone()
     };
-    let ticket = format!(
-        "/p/{pid}/tickets/new?kind=release&subject={}",
-        url_enc(&format!("{}:{rel}", f.environment))
-    );
     html! {
         article.card.lead {
             div.lead-top {
@@ -43,8 +40,7 @@ pub(super) fn card(pid: &str, f: &Filters, l: &Lead) -> Markup {
             }
             @if !shared() {
                 div.actions {
-                    a.btn.primary href=(ticket) { "Create ticket" }
-                    a.btn href=(detail_url(pid, "/errors", &on)) { "Errors on " (rel) }
+                    a.btn.primary href=(detail_url(pid, "/errors", &on)) { "Errors on " (rel) }
                     a.btn.ghost href={ "/p/" (pid) "/releases?env=" (url_enc(&f.environment)) } { "Full verdict" }
                 }
             }

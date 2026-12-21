@@ -10,15 +10,17 @@
 //!   read (#574) found one: a block between two markers in its body,
 //!   replaced on the next write (GitHub releases take no comments);
 //! - a **comment on each shipped pull request** (at most
-//!   [`MAX_PR_COMMENTS`]), edited when the verdict changes, never repeated;
-//! - on a **regressed** verdict, an **issue** with the evidence and the
-//!   replay links, filed through the tickets of #245 (one per release: a
-//!   later write comments on it, also when the release turns healthy).
+//!   [`MAX_PR_COMMENTS`]), edited when the verdict changes, never repeated.
+//!
+//! OpenLens opens no issue (D-166): the coding agent files one with its
+//! own tools and records its link (`tickets.record`). An issue opened by
+//! an earlier version on a regressed verdict still gets one comment when
+//! the release turns healthy.
 //!
 //! - **When:** only from the server's hourly pass ([`pass`]), right after
 //!   the read; never on a page request. A release is written once its
 //!   verdict is final, and again only when the verdict changes.
-//! - **Idempotent:** what was written (status, note, comment ids, issue)
+//! - **Idempotent:** what was written (status, note, comment ids)
 //!   is kept in the metadata store (`openlens_meta::release_writes`) and
 //!   read before each write.
 //! - **Bounds:** [`RELEASES_PER_PASS`] releases and [`COMMENTS_PER_PASS`]
@@ -41,10 +43,10 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::commands::Host;
-use crate::commands::tickets::{self, Draft, GitHub, Ticket};
+use crate::commands::tickets::GitHub;
 use crate::release_git::{self, segment};
 use crate::releases::PRODUCTION;
-use crate::verdict::{Outcome, Report, Verdict};
+use crate::verdict::{Report, Verdict};
 
 /// The commit status context.
 pub const CONTEXT: &str = "openlens/release";
@@ -66,12 +68,6 @@ pub const WRITE_DAYS: i64 = 7;
 const MAX_RELEASE_BODY: usize = 100_000;
 /// Reasons listed in a comment.
 const SHOWN_REASONS: usize = 3;
-/// Reasons listed in an issue.
-const ISSUE_REASONS: usize = 8;
-/// Pull requests listed in an issue.
-const ISSUE_PRS: usize = 30;
-/// Replay links listed in an issue.
-const ISSUE_REPLAYS: usize = 3;
 /// The markers around our block in a GitHub release's body.
 const MARK_START: &str = "<!-- openlens:verdict -->";
 const MARK_END: &str = "<!-- /openlens:verdict -->";
@@ -79,18 +75,6 @@ const MARK_END: &str = "<!-- /openlens:verdict -->";
 const MARK_COMMENT: &str = "<!-- openlens:release -->";
 /// The only environment written back.
 const ENVIRONMENT: &str = PRODUCTION;
-
-/// A KPI a regressed release moved the wrong way.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Metric {
-    /// Its key, as goals and tickets know it (`error_rate`,
-    /// `success:<feature>`…).
-    pub key: String,
-    /// On the release.
-    pub current: f64,
-    /// On the release before.
-    pub previous: f64,
-}
 
 /// What is written for a release: its final verdict and the evidence.
 #[derive(Debug, Clone, PartialEq)]
@@ -111,10 +95,6 @@ pub struct Judged {
     pub age_hours: i64,
     /// Its sessions.
     pub sessions: i64,
-    /// Sessions to replay (the slowest requests' sessions).
-    pub replays: Vec<String>,
-    /// The first KPI that got worse, for the issue's success metric.
-    pub metric: Option<Metric>,
     /// The releases judged with it (#1031, D-162), oldest first.
     pub batch: Vec<String>,
     /// Of those, the releases a regression can come from.
@@ -131,24 +111,6 @@ impl Judged {
         let verdict = r
             .verdict
             .filter(|v| matches!(v, Verdict::Healthy | Verdict::Regressed))?;
-        let metric = r
-            .checks
-            .iter()
-            .filter(|c| c.judged && c.outcome == Outcome::Worse)
-            .find_map(|c| {
-                let key = match c.kind {
-                    "kpi" if ["error_rate", "bounce_rate"].contains(&c.key.as_str()) => {
-                        c.key.clone()
-                    }
-                    "feature" => format!("success:{}", c.key),
-                    _ => return None,
-                };
-                Some(Metric {
-                    key,
-                    current: c.current,
-                    previous: c.previous?,
-                })
-            });
         Some(Self {
             release: r.release.clone(),
             previous: r.previous_release.clone(),
@@ -158,12 +120,6 @@ impl Judged {
             new_errors: r.current.new_errors.len(),
             age_hours: r.age_hours,
             sessions: r.current.sessions,
-            replays: r
-                .checks
-                .iter()
-                .filter_map(|c| c.exemplar.as_ref()?.session_id.clone())
-                .collect(),
-            metric,
             batch: batch::releases(r),
             candidates: r.batch.clone().map(|b| b.candidates).unwrap_or_default(),
         })
@@ -190,8 +146,8 @@ pub fn escape(s: &str, max: usize) -> String {
     out
 }
 
-/// Text from outside for a plain-text field (a status description, an
-/// issue title): control characters dropped, at most `max` characters,
+/// Text from outside for a plain-text field (a status description):
+/// control characters dropped, at most `max` characters,
 /// and a word joiner after `@` and `#`, as in [`escape`].
 fn plain(s: &str, max: usize) -> String {
     let mut out = String::new();
@@ -202,14 +158,6 @@ fn plain(s: &str, max: usize) -> String {
         }
     }
     out.chars().take(max).collect()
-}
-
-/// A session id fit for a link: short, letters, digits, `-` and `_`.
-fn session_ok(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 64
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The project's pages on this server (`https://…/p/<id>`), when the host
@@ -309,96 +257,6 @@ fn status(j: &Judged) -> (&'static str, String) {
     }
 }
 
-/// The ticket of a regressed release: the one `tickets.file` files, with
-/// the fingerprint of the board's "release" finding so a click on the
-/// board and this pass share one issue.
-fn issue_draft(project: &str, j: &Judged, prs: &[&GitPr], base: Option<&str>) -> Draft {
-    let subject = format!("{ENVIRONMENT}:{}", j.subject());
-    let fp = batch::fingerprint(project, &subject);
-    let rel = escape(j.subject(), 100);
-    let mut md = format!(
-        "## Problem\n\n{rel} is judged **regressed**{} in {ENVIRONMENT}, {} h after its first event ({} sessions).\n\n## Evidence (OpenLens)\n\n",
-        j.previous
-            .as_deref()
-            .map_or_else(String::new, |p| format!(" against {}", escape(p, 100))),
-        j.age_hours,
-        j.sessions
-    );
-    for r in j.reasons.iter().take(ISSUE_REASONS) {
-        md.push_str(&format!("- {}\n", escape(r, 300)));
-    }
-    if j.new_errors > 0 {
-        md.push_str(&format!(
-            "- {} error groups first seen in this release.\n",
-            j.new_errors
-        ));
-    }
-    md.push_str(&batch::issue_section(j));
-    md.push_str("\n## Links\n\n");
-    match base {
-        Some(b) => {
-            md.push_str(&format!("- Release: {}\n", releases_page(b)));
-            md.push_str(&format!("- Errors: {b}/errors\n- Replays: {b}/replays\n"));
-            for s in j
-                .replays
-                .iter()
-                .filter(|s| session_ok(s))
-                .take(ISSUE_REPLAYS)
-            {
-                md.push_str(&format!("- Replay of a slow request: {b}/replays/{s}\n"));
-            }
-        }
-        None => md.push_str(
-            "- No links: the OpenLens server has no public address set (`OPENLENS_PUBLIC_URL`).\n",
-        ),
-    }
-    if !prs.is_empty() {
-        md.push_str("\n## Shipped in this release\n\n");
-        for p in prs.iter().take(ISSUE_PRS) {
-            md.push_str(&format!("- #{} {}\n", p.number, escape(&p.title, 120)));
-        }
-        if prs.len() > ISSUE_PRS {
-            md.push_str(&format!("- and {} more\n", prs.len() - ISSUE_PRS));
-        }
-    }
-    md.push_str("\n## Acceptance criteria\n\n- [ ] The cause is found (replay or error trace) and fixed.\n- [ ] The release that ships the fix is recorded, so OpenLens judges it against this one.\n- [ ] No guardrail KPI gets worse.\n\n<sub>Opened by OpenLens from the release verdict. Fingerprint `");
-    md.push_str(&fp);
-    md.push_str("`.</sub>\n");
-    let title = format!(
-        "Fix the regression of {}: {}",
-        plain(j.subject(), 100),
-        j.reasons.first().map_or("see OpenLens", String::as_str)
-    );
-    let (metric, baseline, target, up) = match &j.metric {
-        Some(m) => {
-            let (_, up, _) = crate::goals::kpi_info(&m.key);
-            (Some(m.key.clone()), Some(m.current), Some(m.previous), up)
-        }
-        None => (None, None, None, true),
-    };
-    Draft {
-        ticket: Ticket {
-            fp,
-            kind: "release".into(),
-            subject,
-            title: plain(&title, 200),
-            metric,
-            baseline,
-            baseline_n: j.sessions,
-            target,
-            up,
-            created: Utc::now().format("%Y-%m-%d").to_string(),
-            issue: None,
-            closed: None,
-            shipped_in: None,
-            outcome: None,
-            flag: None,
-            method: None,
-        },
-        markdown: md,
-    }
-}
-
 /// GitHub refused the call (403 or 404 but a rate limit): the token lacks
 /// a permission or cannot see the repository.
 fn refused(e: &str) -> bool {
@@ -414,12 +272,13 @@ fn transient(e: &str) -> bool {
         || e.to_ascii_lowercase().contains("rate limit")
 }
 
+/// An issue opened by an earlier version on a regressed verdict (D-096,
+/// before D-166) is told once that the release looks healthy now. No
+/// issue is opened any more.
 fn issue_todo(w: &ReleaseWrite, v: &str) -> bool {
-    if v == Verdict::Regressed.label() {
-        w.issue_verdict.as_deref() != Some(v)
-    } else {
-        w.issue.is_some() && w.issue_verdict.as_deref() == Some(Verdict::Regressed.label())
-    }
+    v != Verdict::Regressed.label()
+        && w.issue.is_some()
+        && w.issue_verdict.as_deref() == Some(Verdict::Regressed.label())
 }
 
 fn comment_todo(p: &GitPr, comments: &[PrComment], v: &str) -> bool {
@@ -465,13 +324,6 @@ impl Wrote {
     fn note(&mut self, what: &str, e: &str) {
         self.errors.push(format!("{what}: {e}"));
     }
-}
-
-fn https(s: &str) -> Option<String> {
-    (s.starts_with("https://")
-        && s.len() <= 300
-        && !s.chars().any(|c| c.is_control() || c.is_whitespace()))
-    .then(|| s.to_owned())
 }
 
 /// One release to write, and what it is written from.
@@ -567,28 +419,10 @@ async fn write_one<H: Host>(
         return out;
     }
 
-    // The issue of a regressed release, or the news that it is healthy now.
+    // The news that a release is healthy now, on the issue an earlier
+    // version opened when it regressed (OpenLens opens none since D-166).
     if issue_todo(w, v) {
-        if j.verdict == Verdict::Regressed {
-            let draft = issue_draft(project, j, prs, base);
-            let filed = match batch::filed(host, project, j, &draft) {
-                Some(t) => Ok(t),
-                None => tickets::file(host, project, draft).await,
-            };
-            match filed {
-                Ok(t) => {
-                    w.issue = t.issue.and_then(|(n, u)| {
-                        Some((i64::try_from(n).ok()?, https(&u).unwrap_or_default()))
-                    });
-                    w.issue_verdict = Some(v.to_owned());
-                    out.parts.push(match &w.issue {
-                        Some((n, _)) => format!("issue #{n}"),
-                        None => "issue".into(),
-                    });
-                }
-                Err(e) => out.fail("issue", &e),
-            }
-        } else if batch::left_to_last(host, project, j, w) {
+        if batch::left_to_last(host, project, j, w) {
             w.issue_verdict = Some(v.to_owned());
         } else if let Some((n, _)) = w.issue.clone() {
             let u = format!("{api}/repos/{repo}/issues/{n}/comments");
@@ -871,7 +705,8 @@ pub struct WriteBack {
     pub release_note: bool,
     /// Pull requests commented.
     pub comments: i64,
-    /// The issue opened on a regressed verdict.
+    /// The issue an earlier version opened on a regressed verdict (OpenLens
+    /// opens none since D-166).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue_url: Option<String>,
     /// When everything was written (RFC 3339, UTC).

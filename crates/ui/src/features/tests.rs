@@ -78,12 +78,8 @@ fn map_health_findings_keep_their_order_and_their_suggested_change() {
         assert!(!html[open..fix].contains("</details>"));
         assert!(html[open..fix].contains("Suggested change"));
     }
-    // Every finding keeps its ticket.
-    assert_eq!(
-        html.matches("/tickets/new?kind=map&amp;subject=dead%3Aexport")
-            .count(),
-        3
-    );
+    // No finding offers a button that writes anywhere (D-166).
+    assert!(!html.contains("/tickets/new"), "{html}");
 }
 
 fn flag(key: &str, rollout: u8) -> openlens_flags::Flag {

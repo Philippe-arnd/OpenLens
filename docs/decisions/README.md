@@ -106,16 +106,16 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-092](D-092.md) | 2026-11-27 | Code paths per feature: a bounded glob subset in the map, matched by a pure function | accepted |
 | [D-093](D-093.md) | 2026-11-27 | Git host link, read side: each recorded release's commits, merged pull requests and files, read hourly from GitHub and kept | accepted |
 | [D-095](D-095.md) | 2026-11-27 | Features touched by a release: matched once with the map in force, stored, and compared first by the verdict | accepted |
-| [D-096](D-096.md) | 2026-11-27 | Git host link, write side: a production release's final verdict written back to GitHub, once, from the hourly pass | accepted |
+| [D-096](D-096.md) | 2026-11-27 | Git host link, write side: a production release's final verdict written back to GitHub, once, from the hourly pass | amended by [D-166](D-166.md) |
 | [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md) |
 | [D-107](D-107.md) | 2026-11-28 | A daily event budget: distribution-only events from a sample of sessions, errors and identify sent once | accepted |
-| [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | accepted |
+| [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md) |
 | [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | accepted |
 | [D-110](D-110.md) | 2026-11-28 | Health checks are not route stats; runtime stats every 10 minutes | accepted |
 | [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md) |
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
-| [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | accepted |
+| [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md) |
 | [D-115](D-115.md) | 2026-11-28 | MCP profiles: product tools by default, operations tools behind `--profile ops`, operations scope frozen | accepted |
 | [D-116](D-116.md) | 2026-11-28 | What users say: a `$feedback` event, its text kept 90 days and read by admins only | accepted |
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | accepted |
@@ -167,3 +167,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | accepted |
 | [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | accepted |
+| [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | accepted |

@@ -151,12 +151,9 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
             }
             @if let Some(n) = g.releases { p.muted.small { "Deadline set as " (n) " releases from " (g.created) "." } }
             @if !g.owner.is_empty() { p.muted.small { "Owner: " (g.owner) } }
-            @if !r.good || admin {
+            @if admin {
                 div.actions {
-                    @if !r.good { a.btn href={ "/p/" (pid) "/tickets/new?kind=goal&subject=" (g.id) } { "Create ticket" } }
-                    @if admin {
-                        a.btn.ghost href=(crate::detail::confirm_item_href(&format!("/p/{pid}/goals"), Confirm::Remove, &g.id)) { "Remove…" }
-                    }
+                    a.btn.ghost href=(crate::detail::confirm_item_href(&format!("/p/{pid}/goals"), Confirm::Remove, &g.id)) { "Remove…" }
                 }
             }
         }

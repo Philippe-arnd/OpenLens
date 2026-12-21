@@ -182,13 +182,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/tickets",
         "read",
-        "Issues opened from findings.",
+        "The issues recorded for findings, with their measured outcome, and the learning log.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/tickets/draft",
+        "read",
+        "The ticket for a finding (`kind`, `subject`, optional `flag`), in Markdown, for an agent to file with its own tools. OpenLens posts nothing.",
     ),
     (
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Open an issue from a finding.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens measures its effect. OpenLens opens no issue.",
     ),
     (
         "GET",
@@ -609,7 +615,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PUT",
         "/api/projects/{project}/tickets/target",
         "write",
-        "Set the GitHub repository tickets are filed in (`repo`, owner/name; empty unsets it). The token is set on the Tickets page.",
+        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The token is set on the Tickets page.",
     ),
     (
         "GET",

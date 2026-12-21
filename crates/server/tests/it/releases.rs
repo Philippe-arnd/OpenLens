@@ -256,17 +256,20 @@ async fn a_regressed_release_leads_the_board_as_its_verdict() {
         lead.contains("Release regressed") && lead.contains("Since v2"),
         "{lead}"
     );
-    for action in ["Create ticket", "Errors on v2", "Full verdict"] {
+    for action in ["Errors on v2", "Full verdict"] {
         assert!(lead.contains(action), "{action}: {lead}");
     }
+    // OpenLens creates no ticket (D-166): the lead offers no button that
+    // writes anywhere.
+    assert!(!lead.contains("/tickets/new"), "{lead}");
     // No server stats (#594 A, #623): no Backend group, no empty number.
     assert!(!lead.contains("Backend") && !lead.contains("5xx"), "{lead}");
-    // Its Create ticket drafts a ticket from the verdict.
+    // The agent reads the ticket drafted from the verdict.
     let r = get(
         &h,
-        "/p/default/tickets/new?kind=release&subject=production%3Av2",
-        Some(&owner),
-        false,
+        "/api/projects/default/tickets/draft?kind=release&subject=production%3Av2",
+        None,
+        true,
     )
     .await;
     assert_eq!(r.status(), StatusCode::OK);

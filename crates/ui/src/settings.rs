@@ -104,78 +104,13 @@ pub(crate) fn bytes(n: u64) -> String {
     }
 }
 
-/// A drafted ticket (#245).
-pub struct TicketDraft<'a> {
-    /// Project.
-    pub p: &'a ProjectInfo<'a>,
-    /// Title.
-    pub title: &'a str,
-    /// Body, Markdown.
-    pub markdown: &'a str,
-    /// Finding kind.
-    pub kind: &'a str,
-    /// Finding subject.
-    pub subject: &'a str,
-    /// The flag the change ships behind (#704), carried to the issue.
-    pub flag: Option<&'a str>,
-    /// GitHub repository, when set.
-    pub repo: Option<String>,
-    /// The issue already open for this finding.
-    pub existing: Option<String>,
-    /// Admins file it.
-    pub admin: bool,
-}
-
-/// The ticket drafted from a finding (#551): the title, the Markdown body
-/// in a monospace field, and the existing actions (open or update the
-/// issue on GitHub, or copy it by hand).
-pub fn ticket_draft(v: &TicketDraft<'_>) -> Markup {
-    let p = v.p;
-    layout(
-        "New ticket",
-        Some(p),
-        html! {
-            div.heading { div {
-                h1 { "New ticket" }
-                p.muted { "Prefilled for a person or a coding agent: the problem, the evidence, a hypothesis, the metric OpenLens will check after the release that ships it." }
-            } }
-            section.card.wide.form-card.ticket-draft aria-labelledby="draft-h" {
-                div.section-head {
-                    h2 #draft-h { (icon("task")) "Draft" }
-                    p { span.tag.tone-info { (v.kind) } }
-                }
-                div.form-grid {
-                    label.field.wide for="t-title" { "Title" input #t-title type="text" readonly value=(v.title); }
-                    label.field.wide for="t-body" {
-                        "Body (Markdown)"
-                        textarea.mono #t-body rows="22" readonly spellcheck="false" { (v.markdown) }
-                        small { "Select it and copy it into any tracker." }
-                    }
-                }
-                @match (&v.repo, v.admin) {
-                    (Some(repo), true) => form.form-foot method="post" action={ "/p/" (p.id) "/tickets" } {
-                        input type="hidden" name="kind" value=(v.kind);
-                        input type="hidden" name="subject" value=(v.subject);
-                        @if let Some(f) = v.flag { input type="hidden" name="flag" value=(f); }
-                        button.btn.primary type="submit" { @if v.existing.is_some() { "Update the issue with these numbers" } @else { "Open an issue in " (repo) } }
-                        @if let Some(u) = &v.existing { a.btn href=(u) { "Open issue" } }
-                        p { "OpenLens posts only when you click." }
-                    },
-                    (None, true) => div.form-foot { p { "To open issues directly, set the GitHub repository on " a href={ "/p/" (p.id) "/tickets" } { "Tickets" } "." } },
-                    _ => div.form-foot { p { "An admin can open it as an issue." } },
-                }
-            }
-        },
-    )
-}
-
 /// One ticket in the list.
 pub struct TicketRow {
     /// Title.
     pub title: String,
-    /// insight, error, goal or map.
+    /// insight, release, error, goal, map or route.
     pub kind: String,
-    /// Day created.
+    /// Day recorded.
     pub created: String,
     /// The issue.
     pub url: Option<String>,
@@ -198,7 +133,8 @@ fn effect_tone(verdict: &str) -> &'static str {
 
 /// Tickets and the learning log (#245, #551): an empty state until the
 /// first ticket, else the tickets as a table; then the GitHub connection
-/// as a form card (admins).
+/// as a form card (admins). OpenLens creates no ticket (D-166): the agent
+/// files the issue and records its link, and it shows here.
 pub fn tickets(
     p: &ProjectInfo<'_>,
     rows: &[TicketRow],
@@ -220,7 +156,7 @@ pub fn tickets(
         html! {
             div.heading { div {
                 h1 { "Tickets" }
-                p.muted { "From a finding to a ticket, a release, and the measured effect: OpenLens follows each issue to the release that ships it, measures its metric 14 days later (against the flag's other sessions, or the metric's normal weekly range) and comments on the issue: improved, worse or inconclusive. The findings to act on, ranked, with what agents propose: " a href={ "/p/" (p.id) "/actions" } { "Next actions" } "." }
+                p.muted { "From a finding to an issue, a release, and the measured effect: your agent files the issue with its own tools and records its link here; OpenLens follows it to the release that ships it and measures its metric 14 days later (against the flag's other sessions, or the metric's normal weekly range): improved, worse or inconclusive. The findings to act on, ranked, with what agents propose: " a href={ "/p/" (p.id) "/actions" } { "Next actions" } "." }
             } }
             @if !measured.is_empty() {
                 // no_detail (#409): the measured tickets are listed below.
@@ -233,7 +169,7 @@ pub fn tickets(
                     (crate::tables::empty_art())
                     div {
                         h2 #no-tickets { "No ticket yet" }
-                        p { "Use " em { "Create ticket" } " on an insight card, an error, a goal or a feature map finding. The draft holds the evidence and the metric to check; OpenLens then follows it to the release that ships it." }
+                        p { "Ask your agent to file it; it will appear here. It reads the finding's draft (" code { "ticket_draft" } "), files the issue in your tracker, then records its link (" code { "record_ticket" } "): OpenLens follows it to the release that ships it and measures the effect." }
                         div.actions {
                             a.btn.primary href={ "/p/" (p.id) } { "Open the Focus board" }
                             a.btn href={ "/p/" (p.id) "/errors" } { "Errors" }
@@ -272,13 +208,13 @@ pub fn tickets(
                         p { @if connected { span.tag.tone-good { (icon("task")) "token stored" } } @else { span.tag { "no token" } } }
                     }
                     div.form-grid {
-                        label.field { "Repository" input type="text" name="repo" value=(repo) placeholder="owner/name" maxlength="140"; small { "Where issues are opened, as owner/name." } }
+                        label.field { "Repository" input type="text" name="repo" value=(repo) placeholder="owner/name" maxlength="140"; small { "The app's repository, as owner/name: issues recorded on it are followed." } }
                         label.field { "Token"
                             input type="password" name="token" autocomplete="off" placeholder=(if connected { "stored (leave empty to keep it)" } else { "fine-grained, Issues: read and write" });
                             small { "Stored encrypted (or set " code { "OPENLENS_GITHUB_TOKEN" } ") and shared by every project." }
                         }
                     }
-                    (crate::project_settings::form_foot("Save", html! { "OpenLens only posts when you click, and comments on issues it opened. Without it, copy the drafted Markdown into any tracker." }))
+                    (crate::project_settings::form_foot("Save", html! { "OpenLens opens no issue. It reads the recorded issues on this repository to know when they close, and comments their measured effect. Without it, your agent records the day an issue closed." }))
                 }
             }
         },

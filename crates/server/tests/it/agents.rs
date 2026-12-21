@@ -224,7 +224,7 @@ async fn ask_answers_with_evidence_and_only_proposes_changes() {
 }
 
 /// A fake GitHub API (#245): records calls; issue 7 reads as closed 30
-/// days ago.
+/// days ago. Opening an issue is recorded too, to prove none is (D-166).
 async fn fake_github(seen: Arc<Mutex<Vec<String>>>) -> String {
     use axum::routing::{get as g, post as p};
     let s1 = seen.clone();
@@ -265,7 +265,7 @@ async fn fake_github(seen: Arc<Mutex<Vec<String>>>) -> String {
 }
 
 #[tokio::test]
-async fn a_finding_becomes_an_issue_and_its_effect_is_reported() {
+async fn a_recorded_issue_is_followed_and_its_effect_is_reported() {
     let h = harness();
     let ts = |d: i64| (chrono::Utc::now() - chrono::Duration::days(d)).to_rfc3339();
     let mut events = Vec::new();
@@ -296,21 +296,26 @@ async fn a_finding_becomes_an_issue_and_its_effect_is_reported() {
         .to_owned();
     let owner = login_cookie(&h).await;
     let enc: String = url_encode(&fp);
-    let page = body_text(
-        get(
-            &h,
-            &format!("/p/default/tickets/new?kind=error&subject={enc}"),
-            Some(&owner),
-            false,
+    // The agent reads the draft (OpenLens posts nothing)…
+    let draft: serde_json::Value = serde_json::from_str(
+        &body_text(
+            get(
+                &h,
+                &format!("/api/projects/default/tickets/draft?kind=error&subject={enc}"),
+                None,
+                true,
+            )
+            .await,
         )
         .await,
     )
-    .await;
+    .unwrap();
+    let md = draft["markdown"].as_str().unwrap();
     assert!(
-        page.contains("## Hypothesis")
-            && page.contains("## Success metric")
-            && !page.contains(" style="),
-        "{page}"
+        md.contains("## Hypothesis")
+            && md.contains("## Success metric")
+            && md.contains("## Acceptance criteria"),
+        "{draft}"
     );
 
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -324,26 +329,39 @@ async fn a_finding_becomes_an_issue_and_its_effect_is_reported() {
     )
     .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
+    // …files the issue with its own tools, then records its link.
+    let record = |body: serde_json::Value| {
+        let state = h.state.clone();
+        async move {
+            router(state)
+                .oneshot(
+                    Request::post("/api/projects/default/tickets")
+                        .header("authorization", "Bearer adm_test")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+        }
+    };
     for _ in 0..2 {
-        let (s, b) = post_form_body(
-            &h,
-            "/p/default/tickets",
-            &owner,
-            &format!("kind=error&subject={enc}"),
-        )
+        let s = record(serde_json::json!({
+            "kind": "error",
+            "subject": fp,
+            "url": "https://github.com/acme/app/issues/7",
+        }))
         .await;
-        assert_eq!(s, StatusCode::SEE_OTHER, "{b}");
+        assert_eq!(s, StatusCode::OK);
     }
-    {
-        let calls = seen.lock().unwrap();
-        assert_eq!(
-            calls.iter().filter(|c| c.starts_with("issue")).count(),
-            1,
-            "one issue per finding: {calls:?}"
-        );
-        assert!(calls[0].contains("openlens") && calls[0].contains("Fix: TypeError"));
-        assert!(calls[1].starts_with("comment") && calls[1].contains("Fresh numbers"));
-    }
+    // The old body (no issue address) no longer opens anything.
+    let s = record(serde_json::json!({"kind": "error", "subject": fp, "to": "github"})).await;
+    assert!(s.is_client_error(), "{s}");
+    assert!(
+        !seen.lock().unwrap().iter().any(|c| c.starts_with("issue")),
+        "OpenLens opens no issue"
+    );
     let list = body_text(get(&h, "/p/default/tickets", Some(&owner), false).await).await;
     assert!(list.contains("issues/7") && !list.contains("ghp_secret"));
     // Closed 30 days ago, release v2 seen 20 days ago: measured and reported.
@@ -360,26 +378,9 @@ async fn a_finding_becomes_an_issue_and_its_effect_is_reported() {
     )
     .unwrap();
     assert_eq!(api["learning"]["measured"], 1, "{api}");
-    let draft: serde_json::Value = {
-        let r = router(h.state.clone())
-            .oneshot(
-                Request::post("/api/projects/default/tickets")
-                    .header("authorization", "Bearer adm_test")
-                    .header("content-type", "application/json")
-                    .body(Body::from(
-                        serde_json::json!({"kind": "error", "subject": fp}).to_string(),
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        serde_json::from_slice(&axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap())
-            .unwrap()
-    };
-    assert!(
-        draft["markdown"]
-            .as_str()
-            .unwrap()
-            .contains("## Acceptance criteria")
+    assert_eq!(
+        api["tickets"].as_array().map(Vec::len),
+        Some(1),
+        "recording twice keeps one ticket: {api}"
     );
 }

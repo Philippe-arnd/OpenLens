@@ -238,3 +238,29 @@ fn the_learning_log_counts_the_new_words_and_reads_the_old_one() {
         "no metric and waiting are not measured"
     );
 }
+
+/// D-166: only an issue recorded on the project's own repository, with
+/// the same number, is read and commented by the hourly pass; any other
+/// address is never written to.
+#[test]
+fn only_an_issue_on_the_projects_repository_is_read_and_commented() {
+    let url = "https://github.com/Acme/Shop/issues/12";
+    assert_eq!(number_of(url), 12);
+    assert!(on_repo(url, "acme/shop", 12));
+    assert!(on_repo(
+        "https://github.com/acme/shop/issues/12/#top",
+        "acme/shop",
+        12
+    ));
+    for (u, n) in [
+        ("https://github.com/acme/shop/issues/12", 13),
+        ("https://github.com/other/shop/issues/12", 12),
+        ("https://github.com/acme/shopping/issues/12", 12),
+        ("https://gitlab.example/acme/shop/-/issues/12", 0),
+    ] {
+        assert!(!on_repo(u, "acme/shop", n), "{u} #{n}");
+    }
+    assert_eq!(number_of("https://tracker.example/browse/APP-12"), 0);
+    assert!(!valid_url("javascript:alert(1)"));
+    assert!(!valid_url("https://a.example/x y"));
+}

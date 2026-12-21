@@ -1,5 +1,5 @@
 //! #1000: `next_actions` carries the `friction` cards `insights` adds to
-//! the board's, with the subject `create_ticket` takes.
+//! the board's, with the subject `ticket_draft` takes.
 
 use openlens_engine::Filters;
 use openlens_engine::commands::actions::{self, NextInput};
@@ -125,7 +125,7 @@ async fn next_actions_lists_the_friction_cards_of_insights() {
         assert!(shown.contains(&a.finding.subject), "{}", a.finding.subject);
     }
 
-    // `create_ticket` takes the action's subject.
+    // `ticket_draft` takes the action's subject.
     let p = h.state.meta.project("default").unwrap().unwrap();
     let draft = tickets::draft(
         &h.state,

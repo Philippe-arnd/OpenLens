@@ -1,16 +1,17 @@
-//! Tickets as commands (#245), moved out of the server as is (#503): close
-//! the DMAIC loop. A finding (insight card, error group, goal, map health
-//! finding) becomes a ticket in the app's backlog, prefilled for a person
-//! or a coding agent (problem, evidence, links, hypothesis, success metric
-//! with its check date, acceptance criteria). Copy it as Markdown, or open
-//! a GitHub issue (one per finding: a second click updates it). Once the
-//! issue is closed and a release has shipped it, the hourly pass measures
-//! the metric (against the flag it shipped behind, else its normal weekly
-//! range, D-108) and comments on the issue; every outcome
-//! goes into the learning log.
+//! Tickets as commands (#245, #503): close the DMAIC loop. A finding
+//! (insight card, error group, goal, map health finding, regressed
+//! release, slowing route) is drafted as a ticket for a coding agent
+//! (problem, evidence, links, hypothesis, success metric with its check
+//! date, acceptance criteria): `tickets.draft`.
 //!
-//! Nothing is posted without a click (or an admin API call): the hourly
-//! pass only comments on tickets someone already created.
+//! OpenLens files no issue (D-166). The agent connected through MCP files
+//! it with its own tools, then records its link here (`tickets.record`):
+//! the finding, the issue's address, the metric and its baseline. Once the
+//! issue is closed (read on the project's GitHub repository, or said by
+//! the agent) and a release has shipped it, the hourly pass measures the
+//! metric (against the flag it shipped behind, else its normal weekly
+//! range, D-108), comments the outcome on the issue when it is on that
+//! repository, and every outcome goes into the learning log.
 //!
 //! The process that runs them (the server) keeps the transport: where the
 //! GitHub token comes from, sealing it, and the HTTP calls
@@ -31,6 +32,11 @@ pub use self::verdict::*;
 
 /// Days after the release before the effect is measured.
 pub(crate) const CHECK_DAYS: i64 = 14;
+/// Tickets a project keeps at most: past that, `tickets.record` refuses
+/// a new one (D-166).
+pub const MAX_TICKETS: usize = 500;
+/// Longest issue address recorded, in bytes.
+const MAX_URL: usize = 500;
 
 /// Full weeks before the shipping release that set the normal range of a
 /// weekly series (D-108).
@@ -53,7 +59,7 @@ pub const WORSE: &str = "worse";
 /// No change beyond normal variation or chance, or nothing to judge on.
 pub const INCONCLUSIVE: &str = "inconclusive";
 
-/// A ticket made from a finding.
+/// A ticket: a finding and the issue filed for it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Ticket {
     /// Stable id of the finding: kind + subject + project, not its numbers.
@@ -81,7 +87,8 @@ pub struct Ticket {
     pub up: bool,
     /// Day it was drafted.
     pub created: String,
-    /// GitHub issue, when one was opened: (number, URL).
+    /// The issue filed for it: (number, URL). The number is 0 when the
+    /// address names none.
     #[serde(default)]
     pub issue: Option<(u64, String)>,
     /// Day the issue was closed.
@@ -113,8 +120,10 @@ pub struct Draft {
     pub markdown: String,
 }
 
-/// Where a project files its issues, as the host sets it: GitHub's API
-/// base, the repository (`owner/name`) and the token.
+/// The project's GitHub repository, as the host sets it: GitHub's API
+/// base, the repository (`owner/name`) and the token. The hourly pass
+/// reads the issues recorded on it and comments their outcome; release
+/// verdicts are written back to it (D-096).
 #[derive(Clone)]
 pub struct GitHub {
     /// API base (`https://api.github.com`).
@@ -448,7 +457,7 @@ pub async fn draft<H: Host>(
     md.push_str(&format!("\n## Hypothesis\n\n{hypothesis}\n"));
     if let (Some(c), Some(t)) = (current, target) {
         md.push_str(&format!(
-            "\n## Success metric\n\n- **{label}:** {} now → target {} ({} is better)\n- Checked by OpenLens {CHECK_DAYS} days after the release that ships the fix (not before {check}), and reported here.\n",
+            "\n## Success metric\n\n- **{label}:** {} now → target {} ({} is better)\n- Checked by OpenLens {CHECK_DAYS} days after the release that ships the fix (not before {check}), once this issue's link is recorded in OpenLens.\n",
             fmt(c, share),
             fmt(t, share),
             if up { "higher" } else { "lower" }
@@ -460,7 +469,7 @@ pub async fn draft<H: Host>(
             None => "- Judged against the metric's normal weekly range before the release (mean ± 3σ of 8 weeks) when it has a weekly series, else before against after with a significance test for shares. A change within normal variation is inconclusive.\n".to_owned(),
         });
     }
-    md.push_str("\n## Acceptance criteria\n\n- [ ] The cause is found (replay or error trace) and fixed.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] No guardrail KPI gets worse.\n\n<sub>Opened from OpenLens. Fingerprint `");
+    md.push_str("\n## Acceptance criteria\n\n- [ ] This issue's link is recorded in OpenLens (`record_ticket`), so it measures the change.\n- [ ] The cause is found (replay or error trace) and fixed.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] No guardrail KPI gets worse.\n\n<sub>Drafted by OpenLens. Fingerprint `");
     let fp = short_hash(&format!("{}|{kind}|{subject}", p.id));
     md.push_str(&fp);
     md.push_str("`.</sub>\n");
@@ -487,59 +496,81 @@ pub async fn draft<H: Host>(
     })
 }
 
-/// Create the issue, or update the one already open for this finding.
-///
-/// # Errors
-/// No repository set, or what GitHub answered.
-pub async fn file<H: Host>(host: &H, project: &str, d: Draft) -> Result<Ticket, String> {
-    let GitHub { api, repo, token } = host
-        .github(project)
-        .ok_or("No GitHub repository set for this project.")?;
-    let mut all = load(host.meta(), project);
-    let existing = all
-        .iter()
-        .position(|t| t.fp == d.ticket.fp && t.issue.is_some() && t.closed.is_none());
-    let body = d.markdown.clone();
-    let t = match existing.and_then(|i| all.get(i).cloned()) {
-        Some(found) => {
-            let (n, _) = found.issue.clone().unwrap_or_default();
-            let url = format!("{api}/repos/{repo}/issues/{n}/comments");
-            let c = format!(
-                "Fresh numbers from OpenLens ({}):\n\n{body}",
-                chrono::Utc::now().format("%Y-%m-%d")
-            );
-            host.github_call("POST", &url, &token, Some(json!({ "body": c })))
-                .await?;
-            // A flag named on a later click is kept for the verdict.
-            match (existing.and_then(|i| all.get_mut(i)), d.ticket.flag) {
-                (Some(t), Some(fl)) => {
-                    t.flag = Some(fl);
-                    t.clone()
-                }
-                _ => found,
+/// The issue's number, from its address: the last path segment when it is
+/// all digits (`…/issues/12`, `…/-/issues/12`, `…/browse/APP-12` has none).
+fn number_of(url: &str) -> u64 {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty() && n.len() <= 12 && n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Whether the issue `n` at `url` is on the GitHub repository `repo`
+/// (`owner/name`): only then does the hourly pass read it and comment.
+fn on_repo(url: &str, repo: &str, n: u64) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    n > 0
+        && path
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+            .ends_with(&format!("/{}/issues/{n}", repo.to_ascii_lowercase()))
+}
+
+/// An issue address fit to keep: `https://`, bounded, no space or control
+/// character.
+fn valid_url(url: &str) -> bool {
+    url.starts_with("https://")
+        && url.len() > "https://".len()
+        && url.len() <= MAX_URL
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A day as `YYYY-MM-DD`.
+fn valid_day(d: &str) -> bool {
+    NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()
+}
+
+/// Record the issue filed for a drafted finding, or update the one still
+/// followed for it (its address, number, flag and closing day).
+fn record(
+    meta: &Meta,
+    project: &str,
+    d: Draft,
+    issue: (u64, String),
+    closed: Option<String>,
+) -> Result<Ticket, String> {
+    let mut all = load(meta, project);
+    let open = all
+        .iter_mut()
+        .find(|t| t.fp == d.ticket.fp && t.outcome.is_none());
+    let t = match open {
+        Some(t) => {
+            t.issue = Some(issue);
+            if d.ticket.flag.is_some() {
+                t.flag = d.ticket.flag;
             }
+            if closed.is_some() {
+                t.closed = closed;
+            }
+            t.clone()
         }
         None => {
-            let url = format!("{api}/repos/{repo}/issues");
-            let title = d.ticket.title.clone();
-            let v = host
-                .github_call(
-                    "POST",
-                    &url,
-                    &token,
-                    Some(json!({ "title": title, "body": body, "labels": ["openlens"] })),
-                )
-                .await?;
+            if all.len() >= MAX_TICKETS {
+                return Err(format!(
+                    "This project already keeps {MAX_TICKETS} tickets; no more can be recorded."
+                ));
+            }
             let mut t = d.ticket;
-            t.issue = Some((
-                v["number"].as_u64().unwrap_or(0),
-                v["html_url"].as_str().unwrap_or("").to_owned(),
-            ));
+            t.issue = Some(issue);
+            t.closed = closed;
             all.push(t.clone());
             t
         }
     };
-    save(host.meta(), project, &all);
+    save(meta, project, &all);
     Ok(t)
 }
 
@@ -561,16 +592,23 @@ async fn cohort_on<H: Host>(
     cohort_for(&c, metric)
 }
 
-/// Hourly: follow open issues to their release, then measure and report
-/// (a schedule, not a command: the server's job calls it).
+/// Hourly: follow recorded issues to their release, then measure and
+/// report (a schedule, not a command: the server's job calls it). An
+/// issue on the project's GitHub repository is read to know when it is
+/// closed, and gets the outcome as a comment; another one is followed
+/// from the closing day the agent recorded.
 pub async fn hourly<H: Host>(host: &H, p: &Project) {
     let mut all = load(host.meta(), &p.id);
-    if all.iter().all(|t| t.issue.is_none() || t.outcome.is_some()) {
+    let gh = host.github(&p.id);
+    let followed = |t: &Ticket| {
+        t.outcome.is_none()
+            && t.issue.as_ref().is_some_and(|(n, url)| {
+                t.closed.is_some() || gh.as_ref().is_some_and(|g| on_repo(url, &g.repo, *n))
+            })
+    };
+    if !all.iter().any(followed) {
         return;
     }
-    let Some(GitHub { api, repo, token }) = host.github(&p.id) else {
-        return;
-    };
     let f = Filters::default();
     let map = host.feature_map(&p.id).await;
     let Ok(b) = host
@@ -585,12 +623,16 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
     let today = chrono::Utc::now().date_naive();
     let mut changed = false;
     for t in all.iter_mut().filter(|t| t.outcome.is_none()) {
-        let Some((n, _)) = t.issue.clone() else {
+        let Some((n, issue_url)) = t.issue.clone() else {
             continue;
         };
+        let on_gh = gh.as_ref().filter(|g| on_repo(&issue_url, &g.repo, n));
         if t.closed.is_none() {
+            let Some(GitHub { api, repo, token }) = on_gh else {
+                continue;
+            };
             let url = format!("{api}/repos/{repo}/issues/{n}");
-            if let Ok(v) = host.github_call("GET", &url, &token, None).await
+            if let Ok(v) = host.github_call("GET", &url, token, None).await
                 && v["state"] == "closed"
             {
                 t.closed = Some(
@@ -669,27 +711,32 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
                 cohort,
             },
         );
-        let url = format!("{api}/repos/{repo}/issues/{n}/comments");
-        let body = format!(
-            "**OpenLens: {}.** Shipped in `{rel}`; judged by {}. {}.{}",
-            v.word,
-            method_label(&v.method),
-            v.evidence,
-            if v.word == IMPROVED {
-                ""
-            } else {
-                "\n\nNext: look at the replays of the sessions still affected, and try the next hypothesis."
+        // On the project's repository, the outcome is kept once GitHub
+        // took the comment (tried again next hour otherwise).
+        if let Some(GitHub { api, repo, token }) = on_gh {
+            let url = format!("{api}/repos/{repo}/issues/{n}/comments");
+            let body = format!(
+                "**OpenLens: {}.** Shipped in `{rel}`; judged by {}. {}.{}",
+                v.word,
+                method_label(&v.method),
+                v.evidence,
+                if v.word == IMPROVED {
+                    ""
+                } else {
+                    "\n\nNext: look at the replays of the sessions still affected, and try the next hypothesis."
+                }
+            );
+            if host
+                .github_call("POST", &url, token, Some(json!({ "body": body })))
+                .await
+                .is_err()
+            {
+                continue;
             }
-        );
-        if host
-            .github_call("POST", &url, &token, Some(json!({ "body": body })))
-            .await
-            .is_ok()
-        {
-            t.outcome = Some((v.word, v.evidence));
-            t.method = Some(v.method);
-            changed = true;
         }
+        t.outcome = Some((v.word, v.evidence));
+        t.method = Some(v.method);
+        changed = true;
     }
     if changed {
         save(host.meta(), &p.id, &all);
@@ -749,7 +796,8 @@ pub struct Tickets {
     pub learning: Learning,
     /// The repository set for the project (`owner/name`), or empty.
     pub repo: String,
-    /// Whether issues can be filed (a repository and a token are set).
+    /// Whether the issues recorded on that repository are read and get
+    /// their outcome as a comment (a repository and a token are set).
     pub github: bool,
 }
 
@@ -780,7 +828,7 @@ impl Command for List {
     }
 }
 
-/// The input of `tickets.draft` and `tickets.file`: a finding.
+/// The input of `tickets.draft`: a finding.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FindingInput {
     /// Project id.
@@ -805,13 +853,16 @@ pub struct Drafted {
     /// The ticket and its Markdown.
     #[serde(flatten)]
     pub draft: Draft,
-    /// The GitHub repository issues go to, when one can be filed.
+    /// The project's GitHub repository, when one is set: an issue filed
+    /// there is read and gets its outcome as a comment.
     pub repo: Option<String>,
-    /// The open issue already filed for this finding, as its URL.
+    /// The issue already recorded for this finding and still followed, as
+    /// its URL: record it again only to change it.
     pub existing: Option<String>,
 }
 
-/// `tickets.draft`: the ticket for a finding, not filed. Errors are
+/// `tickets.draft`: the ticket for a finding, for the agent to file with
+/// its own tools (OpenLens files nothing, D-166). Errors are
 /// [`Error::Invalid`], with the reason for the person.
 pub struct DraftTicket;
 
@@ -835,7 +886,7 @@ impl Command for DraftTicket {
         .map_err(Error::Invalid)?;
         let existing = load(host.meta(), &p.id)
             .into_iter()
-            .find(|t| t.fp == d.ticket.fp && t.closed.is_none())
+            .find(|t| t.fp == d.ticket.fp && t.outcome.is_none())
             .and_then(|t| t.issue)
             .map(|i| i.1);
         Ok(Drafted {
@@ -846,19 +897,65 @@ impl Command for DraftTicket {
     }
 }
 
-/// `tickets.file`: draft the ticket for a finding and open its GitHub
-/// issue, or comment on the one already open. A finding that cannot be
-/// drafted is [`Error::Invalid`]; a repository not set or GitHub's refusal
-/// is [`Error::Unavailable`].
-pub struct File;
+/// The input of `tickets.record`: a finding and the issue filed for it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordInput {
+    /// Project id.
+    pub project: String,
+    /// The finding's kind, as `tickets.draft` takes it.
+    pub kind: String,
+    /// The finding within its kind, as `tickets.draft` takes it.
+    pub subject: String,
+    /// The issue's address (`https://…`), as the agent's tracker gives it.
+    pub url: String,
+    /// The issue's number; read from the address's last segment when left
+    /// out (`…/issues/12`).
+    #[serde(default)]
+    pub number: Option<u64>,
+    /// The flag the change ships behind (#704).
+    #[serde(default)]
+    pub flag: Option<String>,
+    /// The day the issue was closed (`YYYY-MM-DD`), for an issue OpenLens
+    /// does not read (not on the project's GitHub repository).
+    #[serde(default)]
+    pub closed: Option<String>,
+    /// The app's public address, for the links of the draft kept with it.
+    #[serde(default)]
+    pub host: String,
+}
 
-impl Command for File {
-    const NAME: &'static str = "tickets.file";
+/// `tickets.record`: the agent says which issue it filed for a finding
+/// (D-166). The ticket is drafted from the finding as it is now (metric,
+/// baseline, target) and kept with the issue's address, so the hourly pass
+/// measures it once the issue is closed and a release ships it. Recording
+/// the same finding again updates the ticket still followed. A finding
+/// not there any more, a malformed address or day, or a full store is
+/// [`Error::Invalid`].
+pub struct Record;
+
+impl Command for Record {
+    const NAME: &'static str = "tickets.record";
     const ACCESS: Access = Access::Write;
-    type Input = FindingInput;
+    type Input = RecordInput;
     type Output = Ticket;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: FindingInput) -> Result<Ticket, Error> {
+    async fn run<H: Host>(host: &H, _: &Caller, input: RecordInput) -> Result<Ticket, Error> {
+        let url = input.url.trim();
+        if !valid_url(url) {
+            return Err(Error::Invalid(format!(
+                "url is the issue's https:// address, {MAX_URL} characters at most."
+            )));
+        }
+        let closed = match input.closed.as_deref().map(str::trim) {
+            Some(d) if !d.is_empty() => {
+                if !valid_day(d) {
+                    return Err(Error::Invalid("closed is a day: YYYY-MM-DD.".into()));
+                }
+                Some(d.to_owned())
+            }
+            _ => None,
+        };
+        let number = input.number.unwrap_or_else(|| number_of(url));
         let p = project(host, &input.project).await?;
         let d = draft(
             host,
@@ -870,7 +967,7 @@ impl Command for File {
         )
         .await
         .map_err(Error::Invalid)?;
-        file(host, &p.id, d).await.map_err(Error::Unavailable)
+        record(host.meta(), &p.id, d, (number, url.to_owned()), closed).map_err(Error::Invalid)
     }
 }
 
@@ -888,8 +985,9 @@ pub struct TargetInput {
     pub token: String,
 }
 
-/// `tickets.target`: the GitHub repository a project files its issues in
-/// (and the token). Gives the repository as stored. A malformed repository
+/// `tickets.target`: the project's GitHub repository (and the token): the
+/// recorded issues on it are read and get their outcome as a comment, and
+/// release verdicts are written back to it (D-096). Gives the repository as stored. A malformed repository
 /// is [`Error::Invalid`]; a token that cannot be sealed is
 /// [`Error::Storage`].
 pub struct SetTarget;

@@ -32,15 +32,8 @@ fn tag(kind: &str) -> Markup {
     html! { span class={ "tag tone-" (tone) } { (icon(glyph)) (word) } }
 }
 
-/// Where an insight's ticket is drafted.
-pub(super) fn ticket(pid: &str, c: &Insight) -> String {
-    format!(
-        "/p/{pid}/tickets/new?kind=insight&subject={}",
-        url_enc(&format!("{}:{}", c.kind, c.subject))
-    )
-}
-
-/// The pages an insight points at, besides its ticket: (href, label).
+/// The pages an insight points at: (href, label). No button writes
+/// anywhere: the agent files the ticket and records its link (D-166).
 fn links(pid: &str, f: &Filters, b: &Board, c: &Insight) -> Vec<(String, String)> {
     let mut out = kind_links(pid, f, b, c);
     // What its users said this week (#718), when a feature card has any.
@@ -259,9 +252,8 @@ fn insight_lead(
             }
             @if !shared() {
                 div.actions {
-                    a.btn.primary href=(ticket(pid, c)) { "Create ticket" }
                     @for (j, (href, label)) in links(pid, f, b, c).iter().enumerate() {
-                        a class=(if j == 0 { "btn" } else { "btn ghost" }) href=(href) { (label) }
+                        a class=(if j == 0 { "btn primary" } else { "btn ghost" }) href=(href) { (label) }
                     }
                 }
             }
@@ -295,7 +287,6 @@ fn row(
                 @if !shared() {
                     div.links {
                         @for (href, label) in links(pid, f, b, c) { a href=(href) { (label) } }
-                        a href=(ticket(pid, c)) { "Create ticket" }
                     }
                 }
             }
