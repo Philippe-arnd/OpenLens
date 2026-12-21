@@ -847,6 +847,7 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
             outcome,
             judged: true,
             exemplar: None,
+            candidates: Vec::new(),
             note: format!(
                 "5xx of {}: {:.1}% → {:.1}% ({} requests)",
                 label(c),
@@ -872,6 +873,7 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
             outcome,
             judged: true,
             note: format!("p95 of {}: {pp:.0} ms → {pc:.0} ms", label(c)),
+            candidates: Vec::new(),
             // The request to open for a slower route (#607): shown, the
             // outcome is the histogram's alone.
             exemplar: if outcome == Outcome::Worse {

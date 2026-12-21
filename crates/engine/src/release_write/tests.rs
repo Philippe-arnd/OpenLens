@@ -36,6 +36,8 @@ fn a_solo_verdict_is_written_with_its_confidence() {
         sessions: 40,
         replays: Vec::new(),
         metric: None,
+        batch: Vec::new(),
+        candidates: Vec::new(),
     };
     let solo = judged(crate::audience::Audience::Solo);
     assert!(summary(&solo, None).contains("solo confidence"));
@@ -45,4 +47,41 @@ fn a_solo_verdict_is_written_with_its_confidence() {
     let normal = judged(crate::audience::Audience::Normal);
     assert!(!summary(&normal, None).contains("solo"));
     assert!(!status(&normal).1.contains("solo"));
+}
+
+/// A regressed batch (#1031, D-162) is one issue: every release of it
+/// drafts the same fingerprint, under the batch's last release, and the
+/// issue lists the releases judged together with the candidates marked.
+#[test]
+fn a_regressed_batch_drafts_one_issue_naming_its_candidates() {
+    let judged = |release: &str| Judged {
+        release: release.into(),
+        previous: Some("the 7 days before".into()),
+        verdict: Verdict::Regressed,
+        audience: crate::audience::Audience::Normal,
+        reasons: vec!["New error: TypeError: x (3 users, 5 times) (in v2)".into()],
+        new_errors: 1,
+        age_hours: 3,
+        sessions: 40,
+        replays: Vec::new(),
+        metric: None,
+        batch: vec!["v1".into(), "v2".into(), "v3".into()],
+        candidates: vec!["v2".into()],
+    };
+    let (first, last) = (judged("v1"), judged("v3"));
+    let (a, b) = (
+        issue_draft("p", &first, &[], None),
+        issue_draft("p", &last, &[], None),
+    );
+    assert_eq!(a.ticket.fp, b.ticket.fp, "one issue for the batch");
+    assert!(a.markdown.contains("v2 (candidate)"), "{}", a.markdown);
+    assert!(a.markdown.contains("v1") && a.markdown.contains("v3"));
+    assert!(summary(&first, None).contains("Judged with 3 releases"));
+    // Alone, a release keeps its own issue.
+    let alone = Judged {
+        batch: Vec::new(),
+        candidates: Vec::new(),
+        ..judged("v1")
+    };
+    assert_ne!(issue_draft("p", &alone, &[], None).ticket.fp, b.ticket.fp);
 }

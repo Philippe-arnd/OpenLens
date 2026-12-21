@@ -162,9 +162,10 @@ async fn the_releases_page_and_api_list_releases_with_their_state() {
 }
 
 /// A release's verdict (#522, D-067): an error group first seen in it,
-/// hitting several users, makes it regressed against the release before,
-/// in its report and in the list; the first release has nothing to be
-/// compared with.
+/// hitting several users, makes it regressed against the days before it
+/// (#1031, D-162), in its report and in the list; the first release has
+/// nothing before it to be compared with. Each says its batch and its
+/// baseline, over the API and MCP alike.
 #[tokio::test]
 async fn a_new_error_in_a_release_makes_its_verdict_regressed() {
     let h = harness();
@@ -185,9 +186,28 @@ async fn a_new_error_in_a_release_makes_its_verdict_regressed() {
     let r = get(&h, "/api/projects/default/releases/v2/report", None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
-    assert_eq!(v["previous_release"], "v1", "{v}");
+    let against = v["previous_release"].as_str().unwrap_or_default();
+    assert!(against.contains("days before"), "{v}");
     assert_eq!(v["verdict"], "regressed", "{v}");
     assert!(!v["current"]["new_errors"].as_array().unwrap().is_empty());
+    // A day apart, v2 is due on its own: a batch of one, compared with
+    // the days before it, which hold v1's sessions.
+    assert_eq!(v["batch"]["releases"], serde_json::json!(["v2"]), "{v}");
+    assert!(v["baseline"]["sessions"].as_i64().unwrap_or(0) > 0, "{v}");
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("read", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let mcp = super::agent_views::over_mcp(
+        &h,
+        &token,
+        "release_report",
+        serde_json::json!({"release": "v2"}),
+    )
+    .await;
+    assert_eq!(mcp["batch"], v["batch"], "{mcp}");
+    assert_eq!(mcp["baseline"], v["baseline"], "{mcp}");
 
     let r = get(&h, "/api/projects/default/releases", None, true).await;
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
@@ -357,7 +377,13 @@ async fn the_board_judges_the_newest_release_as_the_releases_list_does() {
     let latest = &b["latest_release"];
     assert_eq!(latest["state"], "judged", "{latest}");
     assert_eq!(latest["release"], "v3", "{latest}");
-    assert_eq!(latest["previous_release"], "v2", "{latest}");
+    assert_eq!(
+        latest["batch"]["releases"],
+        serde_json::json!(["v3"]),
+        "{latest}"
+    );
+    let against = latest["previous_release"].as_str().unwrap_or_default();
+    assert!(against.contains("days before"), "{latest}");
     assert_eq!(latest["verdict"], listed, "{latest}");
     assert!(
         latest["current"]["new_errors"]

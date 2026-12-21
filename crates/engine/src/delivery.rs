@@ -318,12 +318,14 @@ pub fn metrics(
 
 /// The (environment, release) pairs judged *regressed* among `releases`,
 /// as `releases.list` judged them (one environment at a time: the others
-/// have no verdict).
+/// have no verdict). A regressed batch of several releases (#1031, D-162)
+/// is one failed change: its earliest candidate release.
 #[must_use]
 pub fn regressed(releases: &[Release]) -> HashSet<(String, String)> {
     releases
         .iter()
         .filter(|r| r.verdict == Some(Verdict::Regressed))
+        .filter(|r| r.batch.as_ref().is_none_or(|b| b.culprit(&r.release)))
         .map(|r| (r.environment.clone(), r.release.clone()))
         .collect()
 }
@@ -593,6 +595,8 @@ mod tests {
             verdict,
             reasons: Vec::new(),
             runtime: None,
+            batch: None,
+            baseline: None,
         }
     }
 
@@ -630,6 +634,30 @@ mod tests {
                 .regressed
                 .contains(&(PRODUCTION.to_owned(), "v3".to_owned()))
         );
+    }
+
+    /// #1031: three short releases judged together and regressed are one
+    /// failed change, at the release the regression first appeared in,
+    /// not three.
+    #[test]
+    fn a_regressed_batch_is_one_failed_change() {
+        let names = ["v1", "v2", "v3"];
+        let batch = crate::verdict::Batch {
+            first: "v1".into(),
+            last: "v3".into(),
+            releases: names.iter().map(|n| (*n).to_owned()).collect(),
+            candidates: vec!["v2".into()],
+        };
+        let listed: Vec<Release> = names
+            .iter()
+            .map(|n| Release {
+                batch: Some(batch.clone()),
+                ..judged(PRODUCTION, n, Some(Verdict::Regressed))
+            })
+            .collect();
+        let failed = regressed(&listed);
+        assert!(failed.len() < names.len(), "{failed:?}");
+        assert!(failed.contains(&(PRODUCTION.to_owned(), "v2".to_owned())));
     }
 
     #[test]

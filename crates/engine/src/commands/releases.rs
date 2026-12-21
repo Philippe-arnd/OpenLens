@@ -5,7 +5,10 @@
 //!
 //! Each release of the environment judged also has its verdict (#522,
 //! D-067): `releases.list` carries it with its reasons, `releases.report`
-//! the whole comparison of one release ([`crate::verdict`]).
+//! the whole comparison of one release ([`crate::verdict`]). A release
+//! too short to judge alone carries the verdict of its batch, the
+//! releases judged together, against the days before them (#1031, D-162):
+//! both carry the `batch` and the `baseline`.
 //!
 //! Both carry the release notes the git host gave (#574, D-093):
 //! `releases.list` those of the newest releases recorded with a range,
@@ -179,6 +182,8 @@ impl Command for List {
                 x.verdict = rep.verdict;
                 x.reasons = rep.reasons.clone();
                 x.runtime = rep.runtime.clone();
+                x.batch = rep.batch.clone();
+                x.baseline = rep.baseline.clone();
             }
         }
         Ok(r)
@@ -197,8 +202,9 @@ pub struct ReportInput {
     pub environment: Option<String>,
 }
 
-/// `releases.report`: one release compared with the release before it in
-/// its environment: the verdict, its reasons and every number compared.
+/// `releases.report`: one release's batch compared with the days before
+/// it in its environment (#1031, D-162): the verdict, its reasons and
+/// every number compared.
 pub struct ReleaseReport;
 
 impl Command for ReleaseReport {

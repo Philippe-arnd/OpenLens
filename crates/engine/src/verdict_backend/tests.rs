@@ -64,6 +64,7 @@ fn broken() -> Report {
         users: 3,
         count: 9,
         server: true,
+        release: String::new(),
     });
     compare("production", &new, Some(&prev), 30, &[])
 }

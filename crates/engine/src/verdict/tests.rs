@@ -91,6 +91,7 @@ fn an_error_spike_or_a_new_error_makes_it_regressed() {
         users: 3,
         count: 5,
         server: false,
+        release: String::new(),
     });
     let r = compare("production", &fresh, Some(&prev), 30, &[]);
     assert_eq!(r.verdict, Some(Verdict::Regressed));

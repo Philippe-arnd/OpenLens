@@ -113,8 +113,8 @@ pub struct Release {
     pub deployed_at: Option<String>,
     /// The status of its latest deploy in the environment (deploy hook).
     pub deploy: Option<Status>,
-    /// Healthy, regressed or inconclusive against the release before it
-    /// (#522, D-067); none until it has enough traffic or is a day old,
+    /// Healthy, regressed or inconclusive, its batch's against the days
+    /// before it (#522, D-067, #1031, D-162); none until it has enough traffic or is a day old,
     /// and for the environments not judged (`releases.list` judges
     /// production, or the one environment asked for).
     pub verdict: Option<crate::verdict::Verdict>,
@@ -124,6 +124,14 @@ pub struct Release {
     /// verdict: none when it sent no runtime stats or is not judged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<crate::runtime::RuntimeShown>,
+    /// The releases judged together with it, from its verdict (#1031,
+    /// D-162): none when it is not judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<crate::verdict::Batch>,
+    /// The days its batch was compared with, from its verdict (#1031,
+    /// D-162): none when it is not judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<crate::verdict::Baseline>,
 }
 
 /// The releases of a project.
@@ -490,6 +498,8 @@ pub async fn releases(
                 verdict: None,
                 reasons: Vec::new(),
                 runtime: None,
+                batch: None,
+                baseline: None,
             }
         })
         .collect();
@@ -618,6 +628,8 @@ fn with_deploys(
             verdict: None,
             reasons: Vec::new(),
             runtime: None,
+            batch: None,
+            baseline: None,
         });
     }
     by_deploys(releases, &ds, &tied, seen, tz);
@@ -808,6 +820,8 @@ mod tests {
             verdict: None,
             reasons: Vec::new(),
             runtime: None,
+            batch: None,
+            baseline: None,
         };
         let dep = |release: Option<&str>, status: Status, at: i64| Deploy {
             environment: PRODUCTION.into(),
@@ -870,6 +884,8 @@ mod tests {
             verdict: None,
             reasons: Vec::new(),
             runtime: None,
+            batch: None,
+            baseline: None,
         };
         let dep = |release: &str, at: i64| Deploy {
             environment: PRODUCTION.into(),

@@ -188,7 +188,11 @@ fn shown(c: &Check, v: f64) -> String {
 
 /// The worst check's headline, next step and KPI.
 fn wording(r: &Report, c: &Check) -> (String, String, Option<String>) {
-    let rel = &r.release;
+    // In a batch (#1031, D-162), the one release the check names.
+    let rel = match c.candidates.as_slice() {
+        [one] => one,
+        _ => &r.release,
+    };
     let since = format!("Since {rel}");
     let from_to = || {
         c.previous.map_or_else(
@@ -338,6 +342,11 @@ pub fn lead(r: &Report) -> Option<Lead> {
     let (headline, next_step, metric) = wording(r, worst);
     let sessions = (r.current.sessions, r.previous.as_ref().map(|p| p.sessions));
     let mut evidence = match (&r.previous_release, sessions.1) {
+        // A batch is compared with the days before it (#1031, D-162).
+        (Some(p), Some(n)) if r.baseline.is_some() => format!(
+            "{} sessions on {}, {n} in {p}.",
+            r.current.sessions, r.current.release
+        ),
         (Some(p), Some(n)) => format!(
             "{} sessions on {}, {n} on {p}.",
             r.current.sessions, r.release
@@ -521,6 +530,7 @@ mod tests {
                 users: 4,
                 count: 9,
                 server: false,
+                release: String::new(),
             },
             NewError {
                 fingerprint: "server".into(),
@@ -528,6 +538,7 @@ mod tests {
                 users: 3,
                 count: 5,
                 server: true,
+                release: String::new(),
             },
         ];
         let l = board(&v2).release_lead().unwrap();
