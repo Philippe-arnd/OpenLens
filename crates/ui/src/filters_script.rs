@@ -4,8 +4,10 @@
 //!
 //! Progressive enhancement: every filter form is a plain GET form with its
 //! Apply button. The script submits it when a select, a radio or a checkbox
-//! changes, and hides Apply when nothing else in the form needs typing (a
-//! form with a date or a text field keeps it).
+//! is picked, and hides Apply when nothing else in the form needs typing (a
+//! form with a date or a text field keeps it). A change made with arrow
+//! keys never submits (WCAG 3.2.2): it reveals Apply, and a select submits
+//! on Enter or when it loses focus with a new value.
 
 /// The script, served at [`filters_src`].
 pub const FILTERS_JS: &str = include_str!("../assets/filters.js");
