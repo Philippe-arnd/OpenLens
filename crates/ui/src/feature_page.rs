@@ -71,11 +71,12 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         ),
         (
             area.clone(),
-            Some(format!(
-                "/p/{}/features#area-{}",
-                v.p.id,
-                area.to_lowercase().replace(' ', "-")
-            )),
+            // The area's row in the map health's Areas table; a feature
+            // without an area opens the map itself.
+            Some(match f.area.as_deref() {
+                Some(a) => format!("/p/{}/features#{}", v.p.id, crate::features::area_anchor(a)),
+                None => format!("/p/{}/features", v.p.id),
+            }),
         ),
         (f.name.clone(), None),
     ]);
@@ -255,9 +256,9 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     }
                     section.card.mini {
                         h2 { (icon("funnel")) "Related features" }
-                        @if !f.requires.is_empty() { p.small { "Requires: " @for (i, k) in f.requires.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (k) } { (k) } } } }
-                        @if !v.ctx.required_by.is_empty() { p.small { "Required by: " @for (i, k) in v.ctx.required_by.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (k) } { (k) } } } }
-                        @if !v.ctx.area_peers.is_empty() { p.small { "Same area: " @for (i, k) in v.ctx.area_peers.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (k) } { (k) } } } }
+                        @if !f.requires.is_empty() { p.small { "Requires: " @for (i, k) in f.requires.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (url_enc(k)) } { (k) } } } }
+                        @if !v.ctx.required_by.is_empty() { p.small { "Required by: " @for (i, k) in v.ctx.required_by.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (url_enc(k)) } { (k) } } } }
+                        @if !v.ctx.area_peers.is_empty() { p.small { "Same area: " @for (i, k) in v.ctx.area_peers.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (url_enc(k)) } { (k) } } } }
                     }
                 }
                 (paths(f, v.paths))

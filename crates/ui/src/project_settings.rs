@@ -307,7 +307,8 @@ fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 (form_foot("Save", html! { "Changes apply to every board of this project." }))
             }
         } @else {
-            section.card.wide {
+            // Same id as the admin's form: links to `#project` land here.
+            section.card.wide #project {
                 h2.violet { (icon("gear")) "Project" }
                 dl.facts {
                     dt { "Name" } dd { (p.name) }

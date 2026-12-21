@@ -265,7 +265,7 @@ pub fn goals(
                     }
                 }
                 @if rows.is_empty() {
-                    div.card.pad { p.muted { "No goal yet. Pick a KPI below: the suggested target is the best release so far or a 10% step, whichever is closer." } }
+                    div.card.pad { p.muted { "No goal yet." @if admin { " Pick a KPI below: the suggested target is the best release so far or a 10% step, whichever is closer." } } }
                 } @else {
                     section aria-labelledby="goals-h" {
                         h2.eyebrow id="goals-h" { "Goals" span.count { (rows.len()) } }
@@ -273,6 +273,8 @@ pub fn goals(
                     }
                 }
                 @if admin && !choices.is_empty() { (set_goal(p.id, choices, deadline)) }
+                // Where the board's "Set goal" lands for someone who cannot.
+                @if !admin { p.muted.small #set-goal-h { "Only an admin can set a goal." } }
                 @if admin && !unavailable.is_empty() {
                     details.card.pad.small {
                         summary.muted { "Not available as goals here (" (unavailable.len()) ")" }
@@ -431,7 +433,7 @@ pub fn forms(
                         }
                     } },
                     foot: html! {
-                        @if let Some(s) = &fm.abandoned_session { p.small.pad { a href={ "/p/" (p.id) "/replays/" (s) } { (icon("play")) " Replay a session that gave up" } } }
+                        @if let Some(s) = &fm.abandoned_session { p.small.pad { a href={ "/p/" (p.id) "/replays/" (url_enc(s)) } { (icon("play")) " Replay a session that gave up" } } }
                     },
                 }
                 .render())

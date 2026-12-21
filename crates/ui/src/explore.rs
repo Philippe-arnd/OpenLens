@@ -85,7 +85,7 @@ pub fn person(
                     h2 #p-rec { (icon("play")) "Recordings" @if !replays.is_empty() { " " span.tag.tone-info { (replays.len()) } } }
                     @if replays.is_empty() { p.empty-line { "No recorded session." } }
                     @else { ul { @for r in replays.iter().take(20) {
-                        li { a href={ "/p/" (p.id) "/replays/" (r.session_id) } { (icon("play")) " " (local_time(&r.started.format("%Y-%m-%d %H:%M:%S").to_string(), tz, false)) } " · " (duration((r.updated - r.started).num_seconds().max(0) as f64)) }
+                        li { a href={ "/p/" (p.id) "/replays/" (url_enc(&r.session_id)) } { (icon("play")) " " (local_time(&r.started.format("%Y-%m-%d %H:%M:%S").to_string(), tz, false)) } " · " (duration((r.updated - r.started).num_seconds().max(0) as f64)) }
                     } } }
                 }
                 section.card.mini aria-labelledby="p-err" {
@@ -93,7 +93,7 @@ pub fn person(
                     @if errors.is_empty() { p.empty-line { "None in their latest events." } }
                     @else { ul { @for e in errors.iter().take(10) {
                         li { span.num { (tf(&e.timestamp)) } " " span.path { (e.path.as_deref().unwrap_or("—")) } @if let Some(r) = &e.release { " " span.muted { "· " (r) } }
-                            @if let Some(s) = &e.session_id { " " a.icon-link href={ "/p/" (p.id) "/replays/" (s) "?at=" (e.timestamp) } aria-label="Replay this moment" { (icon("play")) } } }
+                            @if let Some(s) = &e.session_id { " " a.icon-link href={ "/p/" (p.id) "/replays/" (url_enc(s)) "?at=" (url_enc(&e.timestamp)) } aria-label="Replay this moment" { (icon("play")) } } }
                     } } }
                     a href={ "/p/" (p.id) "/errors" } { "All errors" }
                 }

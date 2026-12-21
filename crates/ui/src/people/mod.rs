@@ -104,11 +104,10 @@ pub fn audience(
         }
     };
     let (w, h) = world::SIZE;
-    let env = url_enc(&f.environment);
     let list = |id: &str, title: &str, rows: &[(String, i64)], by: Option<&str>| {
         let aside = html! {
             @if let Some(by) = by.filter(|_| !rows.is_empty()) {
-                a href={ "/p/" (p.id) "/breakdown?by=" (by) "&env=" (env) } { "Break down by " (title.to_lowercase()) " →" }
+                a href=(detail_url(p.id, &format!("/breakdown?by={by}"), f)) { "Break down by " (title.to_lowercase()) " →" }
             }
         };
         let body = html! {

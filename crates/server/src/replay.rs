@@ -255,3 +255,76 @@ async fn one(
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "cannot read recording"),
     }
 }
+
+/// The sessions of `ids` that have a recording: one file check each,
+/// off the async workers. Empty when the check could not run, so the
+/// caller links no replay rather than an empty player.
+pub(crate) async fn recorded(
+    state: &AppState,
+    project: &str,
+    ids: std::collections::HashSet<String>,
+) -> std::collections::HashSet<String> {
+    if ids.is_empty() {
+        return ids;
+    }
+    let (root, project) = (state.data_dir.clone(), project.to_owned());
+    tokio::task::spawn_blocking(move || {
+        ids.into_iter()
+            .filter(|s| openlens_replay::exists(&root, &project, s))
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Forget the session of each item whose session has no recording, so
+/// a page's replay links never open an empty player (#1040). One file
+/// check per distinct session, in [`recorded`]; the items are a page's
+/// rows.
+pub(crate) async fn keep_recorded<T>(
+    state: &AppState,
+    project: &str,
+    items: &mut [T],
+    session: impl Fn(&mut T) -> &mut Option<String>,
+) {
+    let ids = items
+        .iter_mut()
+        .filter_map(|i| session(i).clone())
+        .collect();
+    let kept = recorded(state, project, ids).await;
+    for item in items.iter_mut() {
+        let s = session(item);
+        if s.as_ref().is_some_and(|id| !kept.contains(id)) {
+            *s = None;
+        }
+    }
+}
+
+/// The errors page's groups (#624, #1040), with one check per distinct
+/// session: their linked browser sessions marked when recorded, and the
+/// latest session forgotten when it was not, so no replay link opens an
+/// empty player.
+pub(crate) async fn mark_groups(
+    state: &AppState,
+    project: &str,
+    groups: &mut [openlens_engine::ErrorGroup],
+) {
+    let ids = groups
+        .iter()
+        .flat_map(|g| {
+            g.linked
+                .iter()
+                .map(|s| s.session.clone())
+                .chain(g.last_session.clone())
+        })
+        .collect();
+    let kept = recorded(state, project, ids).await;
+    for g in groups.iter_mut() {
+        for s in &mut g.linked {
+            s.replay = kept.contains(&s.session);
+        }
+        if g.last_session.as_ref().is_some_and(|id| !kept.contains(id)) {
+            g.last_session = None;
+        }
+    }
+}

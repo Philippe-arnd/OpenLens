@@ -202,7 +202,7 @@ pub(crate) fn event_table(
                 td { (feature_cell(pid, r.feature.as_deref())) }
                 td.muted { (r.release.as_deref().unwrap_or("—")) }
                 td { @if let Some(s) = &r.session_id {
-                    a.icon-link href={ "/p/" (pid) "/replays/" (s) "?at=" (r.timestamp) } title="Replay this moment" aria-label="Replay this moment" { (icon("play")) }
+                    a.icon-link href={ "/p/" (pid) "/replays/" (url_enc(s)) "?at=" (url_enc(&r.timestamp)) } title="Replay this moment" aria-label="Replay this moment" { (icon("play")) }
                 } }
             }
         }
@@ -299,6 +299,24 @@ mod tests {
                 && html.contains("href=\"/p/d/features/billing\"")
         );
         assert!(html.contains("class=\"path\""));
+    }
+
+    /// A session id or a time with a space, `&` or `#` stays one value in
+    /// the replay link (#1040): unencoded, the link was cut or invalid.
+    #[test]
+    fn a_replay_link_encodes_its_session_and_time() {
+        let mut r = ev("2026-11-26 09:00:00", "$click");
+        r.session_id = Some("s 1&2#3".into());
+        let cols = EventCols {
+            user: true,
+            role: false,
+            groups: false,
+        };
+        let html = event_table("d", "E", html! {}, &[r], "UTC", cols, html! {}).into_string();
+        assert!(
+            html.contains("href=\"/p/d/replays/s%201%262%233?at=2026-11-26%2009%3A00%3A00\""),
+            "{html}"
+        );
     }
 
     #[test]

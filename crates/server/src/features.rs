@@ -312,7 +312,7 @@ pub(crate) async fn feature_or_download(
         paths,
         said
     );
-    let ctx = match ctx {
+    let mut ctx = match ctx {
         Ok(Some(c)) => {
             crate::record_release_maps(&state, &p.id, &f, &c.releases).await;
             c
@@ -347,6 +347,10 @@ pub(crate) async fn feature_or_download(
         name: &p.name,
         key: &p.api_key,
     };
+    // An error's latest session links a replay only when recorded (#1040).
+    if tab == "errors" {
+        crate::replay::keep_recorded(&state, &p.id, &mut ctx.errors, |e| &mut e.last_session).await;
+    }
     // The latest sessions that used it, kept when they have a recording.
     let recorded: std::collections::HashSet<String> = if tab == "replays" {
         let (root, pid) = (state.data_dir.clone(), p.id.clone());
