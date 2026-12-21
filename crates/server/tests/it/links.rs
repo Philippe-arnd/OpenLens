@@ -13,13 +13,13 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 
 /// Pages fetched per role at most.
-const MAX_PAGES: usize = 60;
+const MAX_PAGES: usize = 40;
 /// Query variants of one path fetched at most: the first one only, as
 /// each new set of filters computes the board again.
 const PER_PATH: usize = 1;
 /// URLs under one section (`/p/default/people/…`) fetched at most, so a
 /// table of people or sessions costs a few requests, not one per row.
-const PER_SECTION: usize = 4;
+const PER_SECTION: usize = 3;
 /// Levels below the seeds: the menu's pages, then what they link to.
 const DEPTH: usize = 2;
 
