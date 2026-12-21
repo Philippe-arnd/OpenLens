@@ -37,8 +37,12 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Daily active users ÷ monthly active users (last 30 days). Higher means people come back more often.",
     ),
     (
-        "Tasks per session",
-        "Completed tasks (success events of the feature map, else feature uses) per session over the board's period (the last 7 days by default), against the same length before, or the previous release's sessions when one release is picked.",
+        "Task completion",
+        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. Against the same length before, or the previous release when one release is picked. Tasks per session is shown on the Releases page, not judged (D-165).",
+    ),
+    (
+        "Sessions with a completed task",
+        "Share of the board's period's sessions (the last 7 days by default) with a feature use. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
     ),
     (
         "Sessions with errors",

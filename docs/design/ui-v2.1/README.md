@@ -54,7 +54,7 @@ It replaces the signals line (alert pill and setup pill). When everything is fin
 | Tile | Number | Replaces | Why |
 |---|---|---|---|
 | Reach | Active users **in the window** (+ known users, members/admins) | Daily active users, Who uses the app | A daily count on a 10-day window shows today's partial day: the demo reads "3". |
-| Value | Tasks per session (vs the previous release) | Tasks per user per day | The same unit as the verdict, so the board and the Releases page agree. |
+| Value | Task completion, else sessions with a completed task (vs the previous release; D-165, was tasks per session) | Tasks per user per day | The same unit as the verdict, so the board and the Releases page agree. |
 | Retention | Churn rate (+ "half are gone by day *n*", the Kaplan–Meier median) | Stickiness | DAU/MAU at 1.6% says nothing to a PM of a weekly-use B2B app. Churn is in the method, and its page already exists. |
 | Quality | Sessions with errors, plus "0.7% of server requests answered 5xx" with #593 | Sessions with errors | Front and back in one tile. |
 | Speed | LCP p75 with its grade | The Web Vitals card | One number, graded. The other vitals stay on Pages. |

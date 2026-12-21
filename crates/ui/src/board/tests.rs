@@ -1,7 +1,9 @@
 //! The Focus board's tests (#543 adds the v2 ones at the end).
 
 use super::*;
-use openlens_engine::{BoardWindow, Insight, Period, ReleaseRow, RetentionRow, Sessions};
+use openlens_engine::{
+    BoardWindow, Insight, Period, ReleaseRow, RetentionRow, Sessions, TaskValue,
+};
 
 #[test]
 fn the_waiting_panel_says_the_wait_and_hides_when_the_board_follows() {
@@ -286,7 +288,7 @@ pub(super) fn full() -> Board {
         error_rate: 0.33,
         tasks_per_user_day: 2.0,
         tasks_per_session: 2.48,
-        ..Sessions::default()
+        value: TaskValue::new(600, 450, true),
     };
     Board {
         total_events: 100,
@@ -313,7 +315,7 @@ pub(super) fn full() -> Board {
                     error_rate: 0.03,
                     tasks_per_user_day: 2.0,
                     tasks_per_session: 2.6,
-                    ..Sessions::default()
+                    value: TaskValue::new(700, 560, true),
                 },
             },
             ..BoardWindow::default()
@@ -333,7 +335,7 @@ pub(super) fn full() -> Board {
                 avg_secs: 237.0,
                 bounce_rate: 0.0,
                 tasks_per_session: 2.48,
-                ..ReleaseRow::default()
+                value: TaskValue::new(623, 467, true),
             },
             ReleaseRow {
                 release: "v1".into(),
@@ -344,7 +346,7 @@ pub(super) fn full() -> Board {
                 avg_secs: 272.0,
                 bounce_rate: 0.032,
                 tasks_per_session: 2.76,
-                ..ReleaseRow::default()
+                value: TaskValue::new(4814, 3851, true),
             },
         ],
         retention_trend: openlens_engine::retention_trend(&cohorts()),
@@ -847,4 +849,27 @@ fn the_board_carries_get_started_while_it_is_not_done() {
     b.get_started = Some((4, 4));
     let done = board(&p, &b, &f, "http://x", &[], None, &[]).into_string();
     assert!(!done.contains("get-started-line"));
+}
+
+/// The Value tile names what it shows (D-165): task completion with
+/// success events, else the share of sessions with a completed task, and
+/// a share against another kind of share is not compared.
+#[test]
+fn the_value_tile_says_whether_it_is_task_completion() {
+    let html = page(&full());
+    let tiles = between(&html, r#"id="out-h""#, "</section>");
+    assert!(
+        tiles.contains("Task completion") && tiles.contains("started tasks"),
+        "{tiles}"
+    );
+    let mut bare = full();
+    bare.sessions.value = TaskValue::new(600, 300, false);
+    let html = page(&bare);
+    let tiles = between(&html, r#"id="out-h""#, "</section>");
+    assert!(
+        tiles.contains("Sessions with a completed task") && tiles.contains("no success event"),
+        "{tiles}"
+    );
+    let value = between(tiles, "Sessions with a completed task", "</a>");
+    assert!(!value.contains(r#"class="delta "#), "{value}");
 }

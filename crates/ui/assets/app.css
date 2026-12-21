@@ -1053,8 +1053,10 @@
   /* Each ⓘ anchors its own popover (ids: the CSP forbids style=). */
   #kpi-active-users-btn { anchor-name: --kpi-active-users; }
   #kpi-active-users { position-anchor: --kpi-active-users; }
-  #kpi-tasks-per-session-btn { anchor-name: --kpi-tasks-per-session; }
-  #kpi-tasks-per-session { position-anchor: --kpi-tasks-per-session; }
+  #kpi-task-completion-btn { anchor-name: --kpi-task-completion; }
+  #kpi-task-completion { position-anchor: --kpi-task-completion; }
+  #kpi-sessions-with-a-completed-task-btn { anchor-name: --kpi-sessions-with-a-completed-task; }
+  #kpi-sessions-with-a-completed-task { position-anchor: --kpi-sessions-with-a-completed-task; }
   #kpi-largest-paint-p75-btn { anchor-name: --kpi-largest-paint-p75; }
   #kpi-largest-paint-p75 { position-anchor: --kpi-largest-paint-p75; }
   #kpi-revenue-btn { anchor-name: --kpi-revenue; }
