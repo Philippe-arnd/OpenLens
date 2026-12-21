@@ -10,9 +10,10 @@
 //! [`crate::verdict_read`]), and a check that got worse names the
 //! releases it can come from ([`attribute`]).
 
+use std::collections::HashSet;
 use std::ops::Range;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use serde::Serialize;
 
 use super::{
@@ -49,19 +50,6 @@ pub struct Batch {
     pub candidates: Vec<String>,
 }
 
-impl Batch {
-    /// Whether a regression of this batch counts against `release` as one
-    /// failed change: the earliest release it can come from (a batch of one
-    /// is its release).
-    #[must_use]
-    pub fn culprit(&self, release: &str) -> bool {
-        if self.releases.len() < 2 {
-            return true;
-        }
-        self.candidates.first().unwrap_or(&self.first) == release
-    }
-}
-
 /// The days a batch is compared with (#1031, D-162).
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct Baseline {
@@ -75,37 +63,87 @@ pub struct Baseline {
     pub sessions: i64,
 }
 
+/// What a release brings to the sample of its batch (#1031): its sessions
+/// that started before the next release's first event (to now for the
+/// newest), so a release's share stops moving once it is superseded, and
+/// their people (D-150). Under the minimums the ids are read too, so a
+/// group counts each session and each person once, as its verdict does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sample {
+    /// Sessions.
+    pub sessions: i64,
+    /// People.
+    pub users: i64,
+    /// Its sessions' ids, when it has fewer than [`MIN_SESSIONS`].
+    pub session_ids: Vec<String>,
+    /// Its people, when it has fewer than [`MIN_USERS`].
+    pub people: Vec<String>,
+}
+
+/// A count over the releases of a group, each id once.
+#[derive(Default)]
+struct Union<'a> {
+    /// One release reached the minimum alone: so does the group.
+    reached: bool,
+    ids: HashSet<&'a str>,
+    /// The releases whose ids were not all read, added up.
+    summed: i64,
+}
+
+impl<'a> Union<'a> {
+    fn add(&mut self, n: i64, ids: &'a [String], min: i64) {
+        if n >= min {
+            self.reached = true;
+        } else if ids.len() as i64 >= n {
+            self.ids.extend(ids.iter().map(String::as_str));
+        } else {
+            self.summed = self.summed.saturating_add(n);
+        }
+    }
+
+    fn reaches(&self, min: i64) -> bool {
+        self.reached || (self.ids.len() as i64).saturating_add(self.summed) >= min
+    }
+}
+
 /// The batches of an environment's releases, oldest first, as index
 /// ranges into `starts` (each release's first event, oldest first) and
-/// `counts` (its sessions and users): a release not due on its own (the
-/// D-067 rule: [`MIN_SESSIONS`] sessions and [`MIN_USERS`] users, users
-/// not needed for a `solo` audience, or [`DUE_HOURS`] before the next
-/// release's first event, or `now` for the newest) is joined with the next
-/// ones until the group is due, at most [`MAX_BATCH`] releases. Users are
-/// summed: a person on two releases counts twice here, never in the
-/// verdict. One pass over the releases.
+/// `samples` (what each brings): a release not due on its own (the D-067
+/// rule: [`MIN_SESSIONS`] sessions and [`MIN_USERS`] users, each counted
+/// once over the group, users not needed for a `solo` audience, or
+/// [`DUE_HOURS`] before the next release's first event, or `now` for the
+/// newest) is joined with the next ones until the group is due, at most
+/// [`MAX_BATCH`] releases.
+///
+/// A batch never spans two ISO weeks (UTC, by its releases' first
+/// events): the cut starts again each week, so a batch's releases do not
+/// depend on where the releases read start (the 90-day window moves
+/// every day), only on its own week. One pass over the releases.
 #[must_use]
 pub fn cut(
     starts: &[DateTime<Utc>],
-    counts: &[(i64, i64)],
+    samples: &[Sample],
     solo: bool,
     now: DateTime<Utc>,
 ) -> Vec<Range<usize>> {
-    let n = starts.len().min(counts.len());
+    let n = starts.len().min(samples.len());
     let mut out = Vec::new();
     let mut i = 0;
     while i < n {
         let start = starts.get(i).copied().unwrap_or(now);
-        let (mut sessions, mut users) = (0_i64, 0_i64);
+        let (mut sessions, mut users) = (Union::default(), Union::default());
         let mut j = i;
         loop {
-            let (s, u) = counts.get(j).copied().unwrap_or_default();
-            sessions = sessions.saturating_add(s);
-            users = users.saturating_add(u);
-            let end = starts.get(j + 1).copied().unwrap_or(now);
-            let sampled = sessions >= MIN_SESSIONS && (solo || users >= MIN_USERS);
+            if let Some(s) = samples.get(j) {
+                sessions.add(s.sessions, &s.session_ids, MIN_SESSIONS);
+                users.add(s.users, &s.people, MIN_USERS);
+            }
+            let next = starts.get(j + 1).copied();
+            let end = next.unwrap_or(now);
+            let sampled = sessions.reaches(MIN_SESSIONS) && (solo || users.reaches(MIN_USERS));
             let long = (end - start).num_hours() >= DUE_HOURS;
-            if sampled || long || j + 1 >= n || j + 1 - i >= MAX_BATCH {
+            let new_week = next.is_some_and(|t| t.iso_week() != start.iso_week());
+            if sampled || long || new_week || j + 1 >= n || j + 1 - i >= MAX_BATCH {
                 break;
             }
             j += 1;
@@ -141,6 +179,8 @@ pub fn merge(parts: Vec<Side>) -> Side {
     let mut out = Side {
         release: label(&names),
         releases: names,
+        // The value number (D-165) is the same kind on every release.
+        completion: parts.iter().any(|p| p.completion),
         ..Side::default()
     };
     let (mut secs, mut long) = (0.0, 0_i64);
@@ -318,7 +358,8 @@ fn named(c: &Side, x: &Check) -> Vec<String> {
     }
 }
 
-fn listed(names: &[String]) -> String {
+/// `names` for a reason: the first few, then how many more.
+pub(crate) fn listed(names: &[String]) -> String {
     let shown: Vec<&str> = names.iter().take(NAMED).map(String::as_str).collect();
     match names.len().saturating_sub(NAMED) {
         0 => shown.join(", "),
@@ -414,6 +455,34 @@ mod tests {
         DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::hours(h)
     }
 
+    /// `n` releases with `sessions` sessions and `users` people each,
+    /// their ids read as under the minimums; the people are the same on
+    /// every release when `same`, else each release's own.
+    fn samples(n: usize, sessions: i64, users: i64, same: bool) -> Vec<Sample> {
+        (0..n)
+            .map(|r| {
+                let ids = |kind: &str, k: i64, shared: bool| -> Vec<String> {
+                    let owner = if shared { usize::MAX } else { r };
+                    (0..k).map(|i| format!("{kind}{owner}-{i}")).collect()
+                };
+                Sample {
+                    sessions,
+                    users,
+                    session_ids: if sessions < MIN_SESSIONS {
+                        ids("s", sessions, false)
+                    } else {
+                        Vec::new()
+                    },
+                    people: if users < MIN_USERS {
+                        ids("p", users, same)
+                    } else {
+                        Vec::new()
+                    },
+                }
+            })
+            .collect()
+    }
+
     /// Releases shipped every 20 minutes with 10 sessions each are cut
     /// into batches that each reach the sample; releases a day apart, or
     /// with enough traffic, are batches of one.
@@ -423,19 +492,68 @@ mod tests {
         let starts: Vec<DateTime<Utc>> = (0..6)
             .map(|i| at(990) + chrono::Duration::minutes(20 * i))
             .collect();
-        let cuts = cut(&starts, &[(10, 4); 6], false, now);
+        let cuts = cut(&starts, &samples(6, 10, 4, false), false, now);
         assert!(cuts.len() < starts.len(), "{cuts:?}");
         assert!(cuts.iter().all(|c| c.len() > 1), "{cuts:?}");
         assert_eq!(cuts.iter().map(|c| c.len()).sum::<usize>(), starts.len());
         let long: Vec<DateTime<Utc>> = (0..4).map(|i| at(900 + 25 * i)).collect();
-        let cuts = cut(&long, &[(5, 1); 4], false, now);
+        let cuts = cut(&long, &samples(4, 5, 1, false), false, now);
         assert!(cuts.iter().all(|c| c.len() == 1), "{cuts:?}");
-        let busy = cut(&starts, &[(40, 10); 6], false, now);
+        let busy = cut(&starts, &samples(6, 40, 10, false), false, now);
         assert!(busy.iter().all(|c| c.len() == 1), "{busy:?}");
         // A solo audience needs no users: the same sessions batch sooner.
-        let solo = cut(&starts, &[(10, 1); 6], true, now);
-        let normal = cut(&starts, &[(10, 1); 6], false, now);
+        let solo = cut(&starts, &samples(6, 10, 1, false), true, now);
+        let normal = cut(&starts, &samples(6, 10, 1, false), false, now);
         assert!(solo.len() > normal.len(), "{solo:?} {normal:?}");
+    }
+
+    /// The same 4 people on six releases shipped 20 minutes apart are 4
+    /// people, not 24: the batch is not closed on summed users (it would
+    /// then stay under the sample for good), it waits for more people or
+    /// a day. The same sessions counted on two releases count once too.
+    #[test]
+    fn a_batch_is_cut_on_each_person_and_session_once() {
+        let now = at(1000);
+        let starts: Vec<DateTime<Utc>> = (0..6)
+            .map(|i| at(990) + chrono::Duration::minutes(20 * i))
+            .collect();
+        let same = cut(&starts, &samples(6, 10, 4, true), false, now);
+        let distinct = cut(&starts, &samples(6, 10, 4, false), false, now);
+        assert!(same.len() < distinct.len(), "{same:?} {distinct:?}");
+        assert_eq!(same, vec![0..6]);
+        // A session id on every release: one session, not six.
+        let mut one = samples(6, 10, 9, false);
+        for s in &mut one {
+            s.session_ids = vec!["s".into(); 10];
+        }
+        assert_eq!(cut(&starts, &one, false, now), vec![0..6]);
+    }
+
+    /// Batches do not depend on where the releases read start: with the
+    /// oldest releases left out (the 90-day window moved), every batch
+    /// from the next week on is the same.
+    #[test]
+    fn the_cut_does_not_move_when_the_oldest_releases_leave_the_window() {
+        // A release every 2 hours for three weeks, one session each.
+        let starts: Vec<DateTime<Utc>> = (0..252).map(|i| at(2 * i)).collect();
+        let now = at(600);
+        let all = samples(starts.len(), 1, 1, false);
+        let full = cut(&starts, &all, false, now);
+        let week = starts
+            .iter()
+            .position(|t| t.iso_week() != starts[0].iso_week())
+            .unwrap();
+        for dropped in [1, 5, 7] {
+            let tail: Vec<Range<usize>> = cut(&starts[dropped..], &all[dropped..], false, now)
+                .into_iter()
+                .map(|c| c.start + dropped..c.end + dropped)
+                .filter(|c| c.start >= week)
+                .collect();
+            let kept: Vec<Range<usize>> =
+                full.iter().filter(|c| c.start >= week).cloned().collect();
+            assert!(!kept.is_empty());
+            assert_eq!(tail, kept, "{dropped} dropped");
+        }
     }
 
     fn side(release: &str, sessions: i64, bad: i64, touched: &[&str]) -> Side {

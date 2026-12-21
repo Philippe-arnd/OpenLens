@@ -167,7 +167,7 @@ async fn a_release_counts_identified_people_as_users() {
     w.append(&all).unwrap();
     w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
-    let s = sides(&q, "p", "production", None, Utc::now(), 2, false)
+    let s = sides(&q, "p", "production", None, Utc::now(), 2)
         .await
         .unwrap();
     let v1 = s.get("v1").unwrap();
@@ -270,6 +270,24 @@ fn deploys_on_every_merge(now: DateTime<Utc>, message: Option<&str>) -> Vec<Even
     all
 }
 
+/// A recent moment away from a week's edge: the last Wednesday noon, UTC.
+/// A batch never spans two ISO weeks (#1031), so releases a few hours
+/// before it are cut alike whatever day the tests run.
+fn midweek() -> DateTime<Utc> {
+    use chrono::Datelike;
+    let now = Utc::now();
+    let monday =
+        now.date_naive() - chrono::Duration::days(i64::from(now.weekday().num_days_from_monday()));
+    let noon = (monday + chrono::Duration::days(2))
+        .and_hms_opt(12, 0, 0)
+        .map_or(now, |t| t.and_utc());
+    if noon > now {
+        noon - chrono::Duration::days(7)
+    } else {
+        noon
+    }
+}
+
 fn of<'a>(reports: &'a [Report], release: &str) -> &'a Report {
     reports.iter().find(|r| r.release == release).unwrap()
 }
@@ -279,7 +297,7 @@ fn of<'a>(reports: &'a [Report], release: &str) -> &'a Report {
 /// carries the batch's verdict and says it was judged with the others.
 #[tokio::test]
 async fn short_releases_are_judged_together_against_the_week_before() {
-    let now = Utc::now();
+    let now = midweek();
     let (_dir, reports) = judged_at(&deploys_on_every_merge(now, None), now).await;
     let names = ["v1", "v2", "v3", "v4", "v5"];
     let first = of(&reports, "v1");
@@ -312,7 +330,7 @@ async fn short_releases_are_judged_together_against_the_week_before() {
 /// batch regressed, and the regression names that release.
 #[tokio::test]
 async fn a_new_error_in_a_batch_is_attributed_to_its_release() {
-    let now = Utc::now();
+    let now = midweek();
     let (_dir, reports) = judged_at(
         &deploys_on_every_merge(now, Some("TypeError: x is undefined")),
         now,
@@ -364,9 +382,7 @@ async fn a_long_release_is_a_batch_of_one_with_the_same_verdict() {
         Some(vec!["v2".to_owned()])
     );
     let q = QueryEngine::new(dir.path(), Limits::default());
-    let per = sides(&q, "p", "production", None, now, DAYS, false)
-        .await
-        .unwrap();
+    let per = sides(&q, "p", "production", None, now, DAYS).await.unwrap();
     let audience = crate::audience::read(&q, "p", now).await.unwrap();
     let before = verdict::compare_for(
         audience,
@@ -425,7 +441,7 @@ async fn a_quiet_week_before_widens_the_baseline_to_four_weeks() {
 /// judged and said to be one person's.
 #[tokio::test]
 async fn a_solo_batch_is_judged_on_sessions_alone() {
-    let now = Utc::now();
+    let now = midweek();
     let mut all = sessions(
         "v0",
         now - chrono::Duration::days(3),
@@ -454,4 +470,28 @@ async fn a_solo_batch_is_judged_on_sessions_alone() {
         "{:?}",
         r.reasons
     );
+}
+
+/// #1031: the same 2 people on six short releases are 2 people, not 12.
+/// Cut on summed users, the first five closed as a batch that then stayed
+/// under the sample for good; cut on each person once, the six wait
+/// together for more people or a day.
+#[tokio::test]
+async fn the_same_people_on_short_releases_are_counted_once_by_the_cut() {
+    let now = midweek();
+    let mut all = sessions(
+        "v0",
+        now - chrono::Duration::days(3),
+        60,
+        ("a", 12),
+        ("", 0),
+    );
+    for k in 1..=6_i64 {
+        let at = now - chrono::Duration::hours(3) + chrono::Duration::minutes(20 * (k - 1));
+        all.extend(sessions(&format!("v{k}"), at, 6, ("same", 2), ("", 0)));
+    }
+    let (_dir, reports) = judged_at(&all, now).await;
+    let batch = of(&reports, "v6").batch.clone().unwrap();
+    assert_eq!(batch.releases.len(), 6, "{batch:?}");
+    assert_eq!(of(&reports, "v1").batch, Some(batch));
 }

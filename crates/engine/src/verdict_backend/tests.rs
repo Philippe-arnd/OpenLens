@@ -237,3 +237,80 @@ fn a_worse_shared_route_names_every_feature_that_claims_it() {
         assert!(note.contains(n), "{n}: {note}");
     }
 }
+
+/// #1031: the routes of a batch are measured over its releases together,
+/// so its route's server errors are read over them all, not on its
+/// newest release alone (where the broken route may have no error), and
+/// the next step names every release the route can come from.
+#[tokio::test]
+async fn a_batchs_route_errors_are_read_over_all_its_releases() {
+    use openlens_event::Event;
+    use openlens_query::Limits;
+    use openlens_storage::{FlushPolicy, Writer};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let ts = chrono::Utc::now() - chrono::Duration::hours(2);
+    // The sign-in route fails on v1 only: v2, the newest, has no error.
+    let errors: Vec<Event> = (0..3)
+        .map(|u| Event {
+            uuid: format!("e-{u}"),
+            project: "p".into(),
+            event: "$error".into(),
+            distinct_id: format!("u{u}"),
+            session_id: None,
+            timestamp: ts,
+            received_at: ts,
+            url: None,
+            path: None,
+            feature: None,
+            role: None,
+            account: None,
+            plan: None,
+            environment: "production".into(),
+            release: Some("v1".into()),
+            flags: None,
+            properties: serde_json::json!({
+                "$kind": "server",
+                "$message": "Error: pool exhausted",
+                "http.request.method": "POST",
+                "http.route": "/api/auth/sign-in",
+            })
+            .to_string(),
+        })
+        .collect();
+    w.append(&errors).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+
+    let mut r = broken();
+    let names = vec!["v1".to_owned(), "v2".to_owned()];
+    r.batch = Some(crate::verdict::Batch {
+        first: "v1".into(),
+        last: "v2".into(),
+        releases: names.clone(),
+        candidates: names.clone(),
+    });
+    for c in r.checks.iter_mut().filter(|c| c.kind == "route") {
+        c.candidates.clone_from(&names);
+    }
+    let shown = latest(&q, dir.path(), "p", "production", &r).await;
+    let sign_in = shown
+        .routes
+        .iter()
+        .find(|x| x.route == "/api/auth/sign-in")
+        .unwrap();
+    assert!(
+        sign_in
+            .top_error
+            .as_ref()
+            .is_some_and(|e| e.sample.contains("pool exhausted")),
+        "{shown:?}"
+    );
+    let lead = crate::board_verdict::lead(&r).unwrap();
+    assert!(
+        lead.next_step.contains("v1") && lead.next_step.contains("v2"),
+        "{}",
+        lead.next_step
+    );
+}

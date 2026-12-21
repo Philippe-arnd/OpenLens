@@ -61,9 +61,10 @@ use low_confidence::{few, low_reasons};
 mod solo;
 pub use solo::compare;
 mod batch;
+pub(crate) use batch::listed;
 pub use batch::{
-    BASELINE_DAYS, Baseline, Batch, MAX_BATCH, WIDE_BASELINE_DAYS, candidates, cut, label, merge,
-    server_side, short_baseline,
+    BASELINE_DAYS, Baseline, Batch, MAX_BATCH, Sample, WIDE_BASELINE_DAYS, candidates, cut, label,
+    merge, server_side, short_baseline,
 };
 
 /// Hours after which a release is judged whatever its traffic.

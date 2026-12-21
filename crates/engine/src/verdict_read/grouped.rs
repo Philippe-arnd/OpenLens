@@ -37,7 +37,7 @@ pub(super) enum Groups<'a> {
 }
 
 /// An instant as an SQL timestamp literal (UTC, to the microsecond).
-fn at(t: DateTime<Utc>) -> String {
+pub(super) fn at(t: DateTime<Utc>) -> String {
     format!(
         "CAST('{}' AS TIMESTAMP)",
         t.format("%Y-%m-%dT%H:%M:%S%.6fZ")
@@ -116,9 +116,11 @@ pub(super) async fn grouped(
         task: &task,
         rolled: rolled_sessions,
         now,
+        // A period's task completion comes from the features query below.
+        completion: None,
     };
     let rows = sessions.rows(&f, Span::days(days))?;
-    let (users, people) = super::users(q, project).await?;
+    let (users, people, _) = super::users(q, project).await?;
     let m = groups.table()?;
     let per_session = "sum(d.n) AS n, \
          date_part('epoch', max(d.last_ts)) - date_part('epoch', min(d.first_ts)) AS secs, \
@@ -227,6 +229,10 @@ pub(super) async fn grouped(
                 task_sessions: int(r, "with_task"),
                 tasks: int(r, "tasks"),
                 avg_secs: float(r, "avg_secs"),
+                // The value number as on a release (D-165): a batch's
+                // comes from its releases', a period's from the features
+                // read below.
+                completion: !successes.is_empty(),
                 ..Side::default()
             },
         );

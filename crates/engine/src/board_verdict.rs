@@ -188,12 +188,15 @@ fn shown(c: &Check, v: f64) -> String {
 
 /// The worst check's headline, next step and KPI.
 fn wording(r: &Report, c: &Check) -> (String, String, Option<String>) {
-    // In a batch (#1031, D-162), the one release the check names.
+    // In a batch (#1031, D-162), the releases the check names: one, or
+    // one of several (the newest alone would send the reader to a
+    // release the regression may not be in).
     let rel = match c.candidates.as_slice() {
-        [one] => one,
-        _ => &r.release,
+        [] => r.release.clone(),
+        [one] => one.clone(),
+        many => format!("one of {}", crate::verdict::listed(many)),
     };
-    let since = format!("Since {rel}");
+    let since = format!("Since {}", c.candidates.first().unwrap_or(&r.release));
     let from_to = || {
         c.previous.map_or_else(
             || shown(c, c.current),

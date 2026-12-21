@@ -3,6 +3,8 @@
 //! (the one the board leads with) and listing the releases judged
 //! together, the candidates marked.
 
+use openlens_meta::release_writes::ReleaseWrite;
+
 use super::{ISSUE_PRS, Judged, escape};
 use crate::commands::Host;
 use crate::commands::tickets::{self, Draft, Ticket};
@@ -87,4 +89,34 @@ pub(super) fn issue_section(j: &Judged) -> String {
     } else {
         String::new()
     }
+}
+
+/// The fingerprint of a release's issue, `subject` being
+/// `environment:release`: the board's "release" finding's, so a click on
+/// the board and the write-back share one issue.
+pub(super) fn fingerprint(project: &str, subject: &str) -> String {
+    crate::commands::short_hash(&format!("{project}|release|{subject}"))
+}
+
+/// Whether the news that a release no longer looks regressed is left to
+/// its batch's last release: only when the release's own issue is the
+/// batch's, which that release comments on. A release whose issue is
+/// another one (filed before it was judged with others) comments on it.
+pub(super) fn left_to_last<H: Host>(host: &H, project: &str, j: &Judged, w: &ReleaseWrite) -> bool {
+    let Some((own, _)) = &w.issue else {
+        return false;
+    };
+    is_batch_issue(project, j, *own, &tickets::load(host.meta(), project))
+}
+
+/// Whether issue `own` of the release `j` is its batch's issue, filed
+/// under the batch's last release (another release than `j`).
+pub(super) fn is_batch_issue(project: &str, j: &Judged, own: i64, tickets: &[Ticket]) -> bool {
+    if !j.batched() || j.subject() == j.release {
+        return false;
+    }
+    let fp = fingerprint(project, &format!("{}:{}", super::ENVIRONMENT, j.subject()));
+    tickets.iter().any(|t| {
+        t.fp == fp && t.issue.as_ref().and_then(|(n, _)| i64::try_from(*n).ok()) == Some(own)
+    })
 }

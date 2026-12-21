@@ -314,7 +314,7 @@ fn status(j: &Judged) -> (&'static str, String) {
 /// board and this pass share one issue.
 fn issue_draft(project: &str, j: &Judged, prs: &[&GitPr], base: Option<&str>) -> Draft {
     let subject = format!("{ENVIRONMENT}:{}", j.subject());
-    let fp = crate::commands::short_hash(&format!("{project}|release|{subject}"));
+    let fp = batch::fingerprint(project, &subject);
     let rel = escape(j.subject(), 100);
     let mut md = format!(
         "## Problem\n\n{rel} is judged **regressed**{} in {ENVIRONMENT}, {} h after its first event ({} sessions).\n\n## Evidence (OpenLens)\n\n",
@@ -588,7 +588,7 @@ async fn write_one<H: Host>(
                 }
                 Err(e) => out.fail("issue", &e),
             }
-        } else if j.batched() && j.subject() != j.release {
+        } else if batch::left_to_last(host, project, j, w) {
             w.issue_verdict = Some(v.to_owned());
         } else if let Some((n, _)) = w.issue.clone() {
             let u = format!("{api}/repos/{repo}/issues/{n}/comments");

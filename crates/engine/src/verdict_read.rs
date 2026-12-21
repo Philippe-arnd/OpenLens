@@ -29,7 +29,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
@@ -42,6 +42,7 @@ use crate::verdict::{self, FeatureUse, NewError, Report, Side, VitalP75};
 use crate::{Filters, OCCURRENCES, Result, Span, float, int, lit, lookups, source, text};
 
 mod grouped;
+mod sample;
 
 /// Days read (the releases' window).
 const DAYS: i64 = crate::releases::WINDOW_DAYS;
@@ -75,25 +76,30 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
 
 /// How users are counted over sessions `s` (with their first id `uid`):
 /// people (#950, D-150), the identified ones as on the board, unless the
-/// project never identified anyone; the join that needs. The sessions are
-/// grouped first, so the join is one lookup per session, not per event.
-async fn users(q: &QueryEngine, project: &str) -> Result<(&'static str, &'static str)> {
+/// project never identified anyone; the join that needs; and a session's
+/// person (null when it counts as nobody). The sessions are grouped
+/// first, so the join is one lookup per session, not per event.
+async fn users(
+    q: &QueryEngine,
+    project: &str,
+) -> Result<(&'static str, &'static str, &'static str)> {
     Ok(if crate::any_person(q, project).await? {
         (
             "count(DISTINCT p.person)",
             " LEFT JOIN persons p ON p.person = s.uid",
+            "p.person",
         )
     } else {
         (
             "count(DISTINCT CASE WHEN s.uid <> '$server' THEN s.uid END)",
             "",
+            "CASE WHEN s.uid <> '$server' THEN s.uid END",
         )
     })
 }
 
 /// The numbers of each release of `environment` over the last `days` days
-/// (at most 90), by release name; its sessions, users, bounces, errors
-/// and tasks alone when `kpis_only` (what batches are cut with, #1031).
+/// (at most 90), by release name.
 async fn sides(
     q: &QueryEngine,
     project: &str,
@@ -101,7 +107,6 @@ async fn sides(
     map: Option<(&FeatureMap, i64)>,
     now: DateTime<Utc>,
     days: i64,
-    kpis_only: bool,
 ) -> Result<HashMap<String, Side>> {
     let days = days.clamp(1, DAYS);
     let f = Filters {
@@ -126,7 +131,7 @@ async fn sides(
         // Task completion comes from the features query below.
         completion: None,
     };
-    let (users, people) = users(q, project).await?;
+    let (users, people, _) = users(q, project).await?;
     let kpis_sql = format!(
         "SELECT s.release AS release, {users} AS users, count(*) AS sessions, \
          sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
@@ -140,14 +145,6 @@ async fn sides(
          GROUP BY s.release ORDER BY sessions DESC LIMIT {MAX_ROWS}",
         rows = sessions.rows(&f, Span::days(days))?
     );
-    if kpis_only {
-        let mut out = HashMap::new();
-        for r in &q.sql(project, &kpis_sql).await?.rows {
-            let side = kpis_side(r);
-            out.insert(side.release.clone(), side);
-        }
-        return Ok(out);
-    }
     let w = f.clause_at(days, now)?;
     let errors_sql = format!(
         "WITH e AS (SELECT distinct_id, release, timestamp, error_message AS msg, error_source AS source, \
@@ -486,34 +483,35 @@ async fn judge_from(
     }
     let audience = crate::audience::read(q, project, now).await?;
     let starts: Vec<DateTime<Utc>> = ours.iter().map(|(t, _)| *t).collect();
-    // What the batches are cut with: each release's sessions and users.
-    let counts = |per_release: &HashMap<String, Side>| -> Vec<(i64, i64)> {
-        ours.iter()
-            .map(|(_, r)| {
-                per_release
-                    .get(&r.release)
-                    .map_or((0, 0), |s| (s.sessions, s.users))
-            })
-            .collect()
-    };
+    let solo = audience.is_solo();
     let (days, per_release, cuts, befores) = if latest_only {
-        // The board (#748): the batches are cut on the sessions alone,
-        // then only the newest batch is read, from the start of its
-        // baseline.
-        let kpis = sides(q, project, environment, map, now, DAYS, true).await?;
+        // The board (#748): a batch never spans two weeks, so the newest
+        // is cut from the newest release's week alone; then only it is
+        // read, from the start of its baseline.
+        let week = starts.last().map(Datelike::iso_week);
+        let from = starts
+            .iter()
+            .position(|t| Some(t.iso_week()) == week)
+            .unwrap_or_default();
+        let tail = ours.get(from..).unwrap_or_default();
+        let counted = sample::samples(q, project, environment, map, now, tail, solo).await?;
         let cuts: Vec<Range<usize>> =
-            verdict::cut(&starts, &counts(&kpis), audience.is_solo(), now)
+            verdict::cut(starts.get(from..).unwrap_or_default(), &counted, solo, now)
                 .pop()
+                .map(|c| c.start + from..c.end + from)
                 .into_iter()
                 .collect();
         let befores = grouped::baselines(q, project, environment, map, now, &starts, &cuts).await?;
-        let from = befores.iter().map(|b| b.from).min().unwrap_or(now);
-        let days = ((now - from).num_days() + 2).clamp(1, DAYS);
-        let per_release = sides(q, project, environment, map, now, days, false).await?;
+        let since = befores.iter().map(|b| b.from).min().unwrap_or(now);
+        let days = ((now - since).num_days() + 2).clamp(1, DAYS);
+        let per_release = sides(q, project, environment, map, now, days).await?;
         (days, per_release, cuts, befores)
     } else {
-        let per_release = sides(q, project, environment, map, now, DAYS, false).await?;
-        let cuts = verdict::cut(&starts, &counts(&per_release), audience.is_solo(), now);
+        let (per_release, counted) = futures::try_join!(
+            sides(q, project, environment, map, now, DAYS),
+            sample::samples(q, project, environment, map, now, &ours, solo),
+        )?;
+        let cuts = verdict::cut(&starts, &counted, solo, now);
         let befores = grouped::baselines(q, project, environment, map, now, &starts, &cuts).await?;
         (DAYS, per_release, cuts, befores)
     };

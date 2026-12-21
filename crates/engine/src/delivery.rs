@@ -54,8 +54,12 @@ pub struct Known {
     /// First commit of each release (Unix seconds), from the commit range
     /// `openlens-cli release` records (#237 part 4).
     pub first_commit: HashMap<String, i64>,
-    /// (environment, release) judged *regressed* (#237 part 5).
+    /// (environment, release) judged *regressed* (#237 part 5), alone.
     pub regressed: HashSet<(String, String)>,
+    /// Regressed batches of several releases (#1031, D-162): the
+    /// environment and the releases that can be its failed change, in
+    /// order of preference (see [`regressed_batches`]).
+    pub batches: Vec<(String, Vec<String>)>,
 }
 
 /// One change to one environment.
@@ -316,25 +320,66 @@ pub fn metrics(
     }
 }
 
-/// The (environment, release) pairs judged *regressed* among `releases`,
-/// as `releases.list` judged them (one environment at a time: the others
-/// have no verdict). A regressed batch of several releases (#1031, D-162)
-/// is one failed change: its earliest candidate release.
+/// The (environment, release) pairs judged *regressed* alone among
+/// `releases`, as `releases.list` judged them (one environment at a time:
+/// the others have no verdict). Batches of several are in
+/// [`regressed_batches`].
 #[must_use]
 pub fn regressed(releases: &[Release]) -> HashSet<(String, String)> {
     releases
         .iter()
         .filter(|r| r.verdict == Some(Verdict::Regressed))
-        .filter(|r| r.batch.as_ref().is_none_or(|b| b.culprit(&r.release)))
+        .filter(|r| r.batch.as_ref().is_none_or(|b| b.releases.len() < 2))
         .map(|r| (r.environment.clone(), r.release.clone()))
         .collect()
 }
 
-/// Mark the changes of `env` whose release was judged regressed as failed.
+/// The regressed batches of several releases among `releases` (#1031,
+/// D-162), each once: a batch is one failed change, its earliest
+/// candidate release that is a change (a deploy, or a release reaching
+/// live), else its last release that is one. So each comes with its
+/// candidates oldest first, then its releases newest first.
+#[must_use]
+pub fn regressed_batches(releases: &[Release]) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for r in releases
+        .iter()
+        .filter(|r| r.verdict == Some(Verdict::Regressed))
+    {
+        let Some(b) = r.batch.as_ref().filter(|b| b.releases.len() > 1) else {
+            continue;
+        };
+        let mut order = b.candidates.clone();
+        order.extend(b.releases.iter().rev().cloned());
+        let entry = (r.environment.clone(), order);
+        if !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// Mark the changes of `env` whose release was judged regressed as failed:
+/// a release judged alone, and for a regressed batch the first of its
+/// releases, in order of preference, that is a change here.
 fn with_verdicts(changes: &mut [Change], env: &str, known: &Known) {
     for c in changes.iter_mut() {
         if let Some(r) = &c.release
             && known.regressed.contains(&(env.to_owned(), r.clone()))
+        {
+            c.failed = true;
+        }
+    }
+    for (_, order) in known.batches.iter().filter(|(e, _)| e == env) {
+        let Some(culprit) = order
+            .iter()
+            .find(|n| changes.iter().any(|c| c.release.as_ref() == Some(*n)))
+        else {
+            continue;
+        };
+        for c in changes
+            .iter_mut()
+            .filter(|c| c.release.as_ref() == Some(culprit))
         {
             c.failed = true;
         }
@@ -638,7 +683,9 @@ mod tests {
 
     /// #1031: three short releases judged together and regressed are one
     /// failed change, at the release the regression first appeared in,
-    /// not three.
+    /// not three; when that release has no deploy of its own, at the
+    /// batch's last deployed release, so the batch does not vanish from
+    /// the change failure rate.
     #[test]
     fn a_regressed_batch_is_one_failed_change() {
         let names = ["v1", "v2", "v3"];
@@ -655,9 +702,32 @@ mod tests {
                 ..judged(PRODUCTION, n, Some(Verdict::Regressed))
             })
             .collect();
-        let failed = regressed(&listed);
-        assert!(failed.len() < names.len(), "{failed:?}");
-        assert!(failed.contains(&(PRODUCTION.to_owned(), "v2".to_owned())));
+        assert!(regressed(&listed).is_empty(), "a batch is not judged alone");
+        let known = Known {
+            batches: regressed_batches(&listed),
+            ..Known::default()
+        };
+        assert_eq!(known.batches.len(), 1, "one batch, listed three times");
+        let failed = |deployed: &[&str]| -> Vec<String> {
+            let ds: Vec<Deploy> = deployed
+                .iter()
+                .enumerate()
+                .map(|(i, n)| dep(n, Status::Succeeded, 100 * i as i64))
+                .collect();
+            let tied: Vec<(&Deploy, Option<String>)> =
+                ds.iter().map(|d| (d, d.release.clone())).collect();
+            let mut cs = from_deploys(&tied);
+            with_verdicts(&mut cs, PRODUCTION, &known);
+            cs.iter()
+                .filter(|c| c.failed)
+                .filter_map(|c| c.release.clone())
+                .collect()
+        };
+        // The candidate was deployed: it is the failed change.
+        assert_eq!(failed(&["v1", "v2", "v3"]), ["v2"]);
+        // It was not (deployed with the next one): the batch still fails
+        // one change, its last deployed release, instead of none.
+        assert_eq!(failed(&["v1", "v3"]), ["v3"]);
     }
 
     #[test]
