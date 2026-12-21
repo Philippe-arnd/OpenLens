@@ -156,7 +156,7 @@ pub async fn board_reusing(
     let (rolled_people, rolled_sessions, rolled_features, rolled_successes) = futures::try_join!(
         board_people::rolled_days_back(q, project, "person_day", version, now, back),
         board_people::rolled_days_back(q, project, "session_day", version, now, back),
-        board_people::rolled_days(q, project, "session_feature_day", version, now),
+        board_people::rolled_days_back(q, project, "session_feature_day", version, now, back),
         board_people::rolled_days_back(q, project, "success_day", version, now, back),
     )?;
     // A day with neither its events nor rollups made with the map in
@@ -275,12 +275,29 @@ pub async fn board_reusing(
     let anonymous_sql = format!(
         "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({ident}) AND {NOT_SERVER}"
     );
+    // Task completion (D-165) reads the features with a success event;
+    // without them, the value is the share of sessions with a task.
+    let completion = map
+        .map(|(m, _)| {
+            m.features
+                .iter()
+                .filter(|x| x.success.is_some())
+                .map(|x| lit(&x.key))
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .filter(|keys| !keys.is_empty())
+        .map(|keys| board_sessions::Completion {
+            features: keys.join(", "),
+            rolled: rolled_features.clone(),
+        });
     let sessions = board_sessions::SessionRows {
         src: &src,
         role,
         task: &task,
         rolled: rolled_sessions,
         now,
+        completion,
     };
     let sessions_sql = sessions.sessions_sql(f, span(7))?;
     // The last 7 days whatever the window, for the portfolio (#953,
@@ -599,6 +616,7 @@ pub async fn board_reusing(
             avg_secs: float(r, "avg_secs"),
             bounce_rate: float(r, "bounce_rate"),
             tasks_per_session: float(r, "tasks_per_session"),
+            value: value_of(r, int(r, "sessions")),
         })
         .collect();
     let stored = stored?;
@@ -720,5 +738,17 @@ fn sessions_of(r: &Map<String, Value>) -> Sessions {
         error_rate: float(r, "error_rate"),
         tasks_per_user_day: int(r, "tasks") as f64 / user_days,
         tasks_per_session: int(r, "tasks") as f64 / int(r, "sessions").max(1) as f64,
+        value: value_of(r, int(r, "sessions")),
+    }
+}
+
+/// The value number of a sessions or releases row (D-165): task
+/// completion when the row carries it (`started`, `completed`), else the
+/// share of its `sessions` with a completed task (`with_task`).
+fn value_of(r: &Map<String, Value>, sessions: i64) -> TaskValue {
+    if r.contains_key("started") {
+        TaskValue::new(int(r, "started"), int(r, "completed"), true)
+    } else {
+        TaskValue::new(sessions, int(r, "with_task"), false)
     }
 }

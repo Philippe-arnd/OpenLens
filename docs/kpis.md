@@ -42,7 +42,8 @@ Everything on this list shows only when the app sends `plan` in `identify(id, { 
 | **Weekly retention** | Users grouped by the week of their first visit ever (Monday first, in the reader's zone), which is their first `identify` (not their first event in the window, so a returning user is not a new cohort). Each cell is the share of the cohort active *k* weeks later. The last column of each row is the current week, still in progress. |
 | **Session** | A run of a user's events with gaps of less than 30 minutes. A session also ends at midnight UTC (a fixed rule: projects own no zone), and it counts on the local day it starts in. |
 | **Average session duration** | Mean and median of the time from the first to the last event of each session. A session with at most one *interaction* (a page view, click, submit, feature use, survey answer or custom event; `$scroll`, `$vital`, `$identify` and `$error` don't count) is a **bounce**; bounces are left out of the mean and counted on their own. |
-| **Tasks performed** | The number of *completed tasks* (see Features): success events of the features in the map, or feature uses when there is no map. Given in total, per active user-day (a user active on 3 days counts 3), and per session. |
+| **Tasks performed** | The number of *completed tasks* (see Features): success events of the features in the map, or feature uses when there is no map. Given in total, per active user-day (a user active on 3 days counts 3), and per session. Tasks per session is shown, not judged (D-165). |
+| **Value** | The number a period or a release is judged on for value (D-165): the **task completion rate** (see Features) when the map declares success events, else the **share of sessions with a completed task**. Both are proportions, compared with the two-proportion test. |
 
 ## Performance
 
@@ -154,7 +155,7 @@ A **feature** is declared in the feature map. A **task** is one use of a feature
 | **Most / least used** | Ranked by tasks started and by distinct users. Ranking by users is the default so that a few power users don't hide a feature nobody else touches. Features declared in the map but never used are listed as **unused**. |
 | **Adoption** | Distinct users who completed at least one task with the feature, divided by active users in the period. |
 | **Task duration** | Time from entry to success. Median and p90 per feature, and per declared step when `steps:` exist. **Longest tasks** ranks features by median duration and points out the slowest step. |
-| **Task completion rate** | Completed tasks divided by started tasks. For abandoned tasks, the last step reached is recorded. |
+| **Task completion rate** | Completed tasks divided by started tasks. For the whole app (the *Value* KPI, D-165), a task is started by a session that uses a feature with a success event (once per session and feature) and completed when that session reaches the success event. For abandoned tasks, the last step reached is recorded. |
 | **Frequency** | Completed tasks per adopting user per week. |
 
 ## Accounts

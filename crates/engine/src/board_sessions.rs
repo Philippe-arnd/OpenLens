@@ -28,9 +28,51 @@ pub(crate) struct SessionRows<'a> {
     pub rolled: Vec<NaiveDate>,
     /// The board's clock: windows and days are cut at this instant.
     pub now: DateTime<Utc>,
+    /// Task completion (D-165), when the map declares success events.
+    pub completion: Option<Completion>,
+}
+
+/// What task completion reads (#1034, D-165): one row per session,
+/// release and feature with a success event, with that feature's success
+/// events (`ok`). `session_feature_day` (D-054) for a closed day chosen as
+/// the people blocks choose theirs, the events grouped the same way for
+/// the others.
+pub(crate) struct Completion {
+    /// The features with a success event, as SQL literals: `'a', 'b'`.
+    pub features: String,
+    /// Closed days whose `session_feature_day` rows were rolled with the
+    /// map in force.
+    pub rolled: Vec<NaiveDate>,
 }
 
 impl SessionRows<'_> {
+    /// Per session, release and feature with a success event over `span`:
+    /// `session_id`, `release`, `feature` and `ok` (its success events that
+    /// day). None without success events.
+    fn completion_rows(&self, f: &Filters, span: Span) -> Result<Option<String>> {
+        let Some(c) = &self.completion else {
+            return Ok(None);
+        };
+        let (skip, rolled) = board_people::split_span(&c.rolled, self.now, span, f, &self.role);
+        let mut rows = format!(
+            "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok \
+             FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL AND feature IN ({keys}) \
+             GROUP BY session_id, release, feature, date",
+            task = self.task,
+            src = self.src,
+            w = f.clause_span(span, self.now)?,
+            keys = c.features,
+        );
+        if let Some(w) = rolled {
+            rows.push_str(&format!(
+                " UNION ALL SELECT session_id, release, feature, successes AS ok \
+                 FROM session_feature_day WHERE {w} AND feature IN ({keys})",
+                keys = c.features,
+            ));
+        }
+        Ok(Some(format!("({rows}) AS fr")))
+    }
+
     /// A table of per-session-day rows for the filters `f` over the span
     /// `span`: `session_id`, `distinct_id`, `release`, `first_ts`,
     /// `last_ts`, `n` (interactions), `errors` and `tasks`.
@@ -67,18 +109,30 @@ impl SessionRows<'_> {
             "CAST(CAST({} AS DATE) AS VARCHAR)",
             f.local("min(first_ts)")?
         );
-        Ok(format!(
+        let sessions = format!(
             "SELECT count(*) AS sessions, \
              avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, \
              avg(CASE WHEN n <= 1 THEN 1.0 ELSE 0.0 END) AS bounce_rate, \
              avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS error_rate, \
-             sum(tasks) AS tasks, count(DISTINCT concat(uid, '|', day)) AS user_days \
+             sum(tasks) AS tasks, sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task, \
+             count(DISTINCT concat(uid, '|', day)) AS user_days \
              FROM (SELECT session_id, min(distinct_id) AS uid, {day} AS day, sum(n) AS n, \
                    date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
                    sum(errors) AS errors, sum(tasks) AS tasks \
                    FROM {rows} GROUP BY session_id) s",
             rows = self.rows(f, span)?
-        ))
+        );
+        // Task completion (D-165): one more aggregate row beside it, a
+        // session crossing midnight being one task per feature.
+        Ok(match self.completion_rows(f, span)? {
+            None => sessions,
+            Some(fr) => format!(
+                "SELECT a.*, c.started, coalesce(c.completed, 0) AS completed FROM ({sessions}) a CROSS JOIN \
+                 (SELECT count(*) AS started, sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
+                  FROM (SELECT session_id, feature, sum(ok) AS ok FROM {fr} \
+                        GROUP BY session_id, feature) t) c"
+            ),
+        })
     }
 
     /// The releases table over 90 days, whatever the release filter: per
@@ -88,12 +142,14 @@ impl SessionRows<'_> {
             release: None,
             ..f.clone()
         };
-        Ok(format!(
-            "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, count(DISTINCT uid) AS users, \
+        let releases = format!(
+            "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
+             count(DISTINCT uid) AS users, \
              count(*) AS sessions, avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, \
              avg(CASE WHEN n <= 1 THEN 1.0 ELSE 0.0 END) AS bounce_rate, \
              avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS error_rate, \
-             avg(CAST(tasks AS DOUBLE)) AS tasks_per_session \
+             avg(CAST(tasks AS DOUBLE)) AS tasks_per_session, \
+             sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task \
              FROM (SELECT release, session_id, min(distinct_id) AS uid, min(first_ts) AS first, \
                    sum(n) AS n, \
                    date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
@@ -101,7 +157,21 @@ impl SessionRows<'_> {
                    FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
              GROUP BY release ORDER BY min(first) DESC LIMIT 5",
             rows = self.rows(&any_release, Span::days(90))?
-        ))
+        );
+        // Task completion per release (D-165), over the same 90 days.
+        Ok(match self.completion_rows(&any_release, Span::days(90))? {
+            None => releases,
+            Some(fr) => format!(
+                "SELECT a.*, coalesce(c.started, 0) AS started, coalesce(c.completed, 0) AS completed \
+                 FROM ({releases}) a LEFT JOIN \
+                 (SELECT release, count(*) AS started, \
+                         sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
+                  FROM (SELECT release, session_id, feature, sum(ok) AS ok FROM {fr} \
+                        WHERE release IS NOT NULL GROUP BY release, session_id, feature) t \
+                  GROUP BY release) c ON a.release = c.release \
+                 ORDER BY a.first_at DESC"
+            ),
+        })
     }
 }
 
