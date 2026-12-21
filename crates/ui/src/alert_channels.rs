@@ -300,6 +300,10 @@ pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
     }
 }
 
+/// The notice after a channel test that failed: bad news, so the page
+/// keeps it inline rather than as a toast that goes (#1028 B4).
+pub const CHANNEL_TEST_FAILED: &str = "The test was not delivered: the channel's log says why.";
+
 /// Settings → Alerts (#800): the instance's channels, which every project
 /// inherits unless it replaced them, and every project's own.
 /// `pending`: the channel whose removal dialog is open (#681).
@@ -329,7 +333,10 @@ pub fn alert_channels_page(
                 h1 { "Alert channels" }
                 p.muted { "Webhooks and ntfy topics set once for the instance: every project uses them, unless it replaced them with its own (its Alerts tab). Projects' own channels are listed too. What raises an alert stays each project's choice." }
             } }
-            @if let Some(n) = notice { p.notice role="status" { (n) } }
+            @if let Some(n) = notice {
+                // A failed test is bad news: it stays in the page.
+                @if n == CHANNEL_TEST_FAILED { p.notice role="status" { (n) } } @else { (flash(n)) }
+            }
             @if let Some(f) = failed { (f.errors.summary()) }
             (alert_channels_card(&card))
         },

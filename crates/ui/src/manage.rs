@@ -327,7 +327,8 @@ pub fn pages(
             div.heading { div { h1 { "Pages" } p.muted { "How far people scroll, what they click, where they get frustrated. Last 30 days; Web Vitals: p75 over 7 days, on the slowest pages." } } }
             (crate::vitals::web_vitals(p.id, f, vitals))
             @if list.is_empty() {
-                section.card { p.muted { "No page views yet." } }
+                @let install = format!("/p/{}/settings/install", p.id);
+                (empty_state("route", "No page views yet: they arrive as soon as the SDK runs on a page.", Some(("Check the install", install.as_str()))))
             } @else {
                 (crate::tables::TableCard {
                     label: "Pages",
@@ -468,7 +469,7 @@ pub fn errors(
                 }
             }
             @if groups.is_empty() {
-                section.card { p { (icon("task")) " " (none) } }
+                (empty_state("alert", none, None))
             } @else {
                 (crate::tables::TableCard {
                     label: "Error groups",
@@ -683,7 +684,7 @@ pub fn replays(
                     p.muted { (rate_reason(rate)) }
                 }
             }
-            form.card.refine method="get" action={ "/p/" (p.id) "/replays" } aria-label="Sort and filter" {
+            form.card.refine method="get" action={ "/p/" (p.id) "/replays" } aria-label="Sort and filter" data-autosubmit {
                 @if let Some(w) = who { input type="hidden" name="u" value=(w); }
                 label { "Sort"
                     select name="sort" {
@@ -700,19 +701,13 @@ pub fn replays(
                 p.active-filters { "Only " strong { (w) } a href={ "/p/" (p.id) "/replays" } aria-label="Show everyone" { "Show everyone ×" } }
             }
             @if list.is_empty() {
-                section.card.empty aria-labelledby="rep-empty-h" {
-                    (crate::tables::empty_art())
-                    div {
-                        @if min_minutes > 0 {
-                            h2 #rep-empty-h { "No recording has more than " (min_minutes) " min of active time" }
-                            p { "Lower the active time to see shorter sessions." }
-                            div.actions { a.btn.primary href={ "/p/" (p.id) "/replays" } { "Show every recording" } }
-                        } @else {
-                            h2 #rep-empty-h { "No recordings yet" }
-                            p { "The SDK records sessions once a page has loaded; they show up here within a few seconds." }
-                            div.actions { a.btn.primary href={ "/p/" (p.id) "/settings/install" } { "Check the install" } }
-                        }
-                    }
+                @if min_minutes > 0 {
+                    @let text = format!("No recording has more than {min_minutes} min of active time: lower it to see shorter sessions.");
+                    @let all = format!("/p/{}/replays", p.id);
+                    (empty_state("play", &text, Some(("Show every recording", all.as_str()))))
+                } @else {
+                    @let install = format!("/p/{}/settings/install", p.id);
+                    (empty_state("play", "No recordings yet: the SDK records sessions once a page has loaded, and they show up here within seconds.", Some(("Check the install", install.as_str()))))
                 }
             } @else {
                 (crate::tables::TableCard {

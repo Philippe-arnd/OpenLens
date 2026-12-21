@@ -77,7 +77,7 @@ pub(crate) fn notice(done: &str) -> Option<&'static str> {
         "channel-saved" => Some("Alert channel saved."),
         "channel-removed" => Some("Alert channel removed."),
         "channel-tested" => Some("Test delivered: the answer is first in the channel's log."),
-        "channel-failed" => Some("The test was not delivered: the channel's log says why."),
+        "channel-failed" => Some(openlens_ui::CHANNEL_TEST_FAILED),
         "inherit" => Some("Saved: where this project's alerts go."),
         _ => None,
     }

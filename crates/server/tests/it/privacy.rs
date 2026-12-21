@@ -403,10 +403,12 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
         );
         assert!(dialog.contains("name=\"confirm\""), "{uri}");
         // No script but the browser-zone one every dashboard page loads (#858)
-        // and the Ctrl K palette's (#1028 B3).
+        // and the first-party enhancements: the palette (#1028 B3), filters, toasts (B4).
         let rest = html
             .replace(openlens_ui::tz_tag(), "")
-            .replace(openlens_ui::palette_tag(), "");
+            .replace(openlens_ui::palette_tag(), "")
+            .replace(openlens_ui::filters_tag(), "")
+            .replace(openlens_ui::toast_tag(), "");
         assert!(
             !html.contains("style=") && !rest.contains("<script"),
             "{uri}"

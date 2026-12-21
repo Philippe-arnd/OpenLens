@@ -35,7 +35,7 @@ pub fn my_tokens(v: &MyTokensView) -> Markup {
                 h1 { "Your API tokens" }
                 p.muted { "Only an admin creates tokens: ask one when you need a token. Here you see yours (never their values) and revoke those you no longer use." }
             } }
-            @if let Some(n) = &v.notice { p.notice role="status" { (n) } }
+            @if let Some(n) = &v.notice { (flash(n)) }
             @if let Some(e) = &v.error { p.alert role="alert" { (e) } }
             (crate::tables::TableCard {
                 label: "Your tokens",

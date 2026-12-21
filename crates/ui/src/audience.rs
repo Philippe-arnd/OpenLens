@@ -95,7 +95,7 @@ pub fn flows(
                 a href=(detail_url(p.id, "/flows", f)) aria-current=[(from.is_none() && !to_success).then_some("page")] { "From the start" }
                 a href=(detail_url(p.id, "/flows?to=success", f)) aria-current=[to_success.then_some("page")] { "Paths to success" }
             }
-            form.filters method="get" action=(base) aria-label="After a feature" {
+            form.filters method="get" action=(base) aria-label="After a feature" data-autosubmit {
                 label { "After the feature "
                     select name="from" {
                         option value="" { "—" }

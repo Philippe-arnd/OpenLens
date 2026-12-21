@@ -190,7 +190,7 @@ pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
                 h1 { "Administration" }
                 p.muted { "One public status page for the whole instance, with the projects you choose." }
             } }
-            @if let Some(n) = v.notice { p.notice role="status" { (n) } }
+            @if let Some(n) = v.notice { (flash(n)) }
             @if let Some(e) = v.error { p.alert role="alert" { (e) } }
             section.card.wide.form-card #instance-status {
                 div {

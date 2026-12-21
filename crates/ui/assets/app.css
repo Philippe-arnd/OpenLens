@@ -27,6 +27,7 @@
     --step--1: 12.5px; --step-0: 14px; --step-1: 15px; --step-2: 16px; --step-3: 20px; --step-4: 24px;
     /* v3 (#1028): flat cards, a hairline and the faintest lift. */
     --shadow: 0 1px 2px light-dark(oklch(20% 0.02 285 / .04), transparent);
+    --shadow-pop: var(--shadow), 0 12px 32px -12px color-mix(in oklab, var(--ink) 30%, transparent);
     /* v3 (#1028): the v1 colours, the logo's five hues, back as the joyful accents of
        icons, chips and tints. Text keeps the status tones above (contrast). */
     --violet: var(--accent); --mint: light-dark(#0e9f6e, #34c38f); --sky: light-dark(#2f8cf0, #58a8ff);
@@ -198,13 +199,10 @@
   span.status .icon { width: 13px; height: 13px; }
   .status.good { --tone: var(--good); } .status.warn { --tone: var(--warn); } .status.bad { --tone: var(--bad); } .status.muted { --tone: var(--muted); }
   span.chip { font-family: var(--mono); font-size: 12.5px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; padding: 1px 6px; }
-  .events td { font-size: 13px; }
 
   /* Journeys */
   .journeys { list-style: none; padding: 0; margin: 0; display: grid; gap: 9px; }
   .journeys li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
-  .journeys .step { border-radius: var(--r-pill); padding: 2px 10px; background: var(--line-2); color: var(--ink-2); }
-  .journeys .step.done { color: var(--good); background: color-mix(in oklab, var(--good) var(--tint), transparent); font-weight: 550; }
   .arrow { color: var(--muted); font-size: 12.5px; }
 
   /* Forms on cards */
@@ -281,15 +279,10 @@
   #ol-player select { appearance: auto; padding: 4px 6px; background: var(--surface); }
   #ol-player label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
 
-  /* Roles × features grid: one hue, five steps (darker = more of the role uses it). */
-
   /* Icon sprite: definitions only, never drawn (no inline styles under the CSP). */
   svg.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 
   /* Project switcher */
-  a.project { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; padding: 4px 8px; border-radius: 999px; }
-  a.project:hover { color: var(--ink); background: var(--line-2); text-decoration: none; }
-  a.project .icon { width: 14px; height: 14px; }
   ul.project-list { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 14px; }
   ul.project-list a.card { display: block; color: var(--ink); }
   ul.project-list a.card:hover { text-decoration: none; border-color: var(--violet); }
@@ -303,13 +296,9 @@
   #ol-player .ol-heat span { position: absolute; border-radius: 50%; background: radial-gradient(circle, rgba(229, 72, 106, .85), rgba(109, 94, 252, .35) 60%, transparent 70%); transform: translate(-50%, -50%); }
 
   /* Project settings (#219) */
-  form.settings { flex-wrap: wrap; }
   form.settings label, form.inline label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
   form.inline label.check { flex-direction: row; align-items: center; gap: 6px; }
-  form.settings fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
-  form.settings legend { padding: 0 0 4px; }
   form.settings label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); }
-  form.settings input[name=app_url] { min-width: 260px; }
   pre.snippet { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-s); padding: 10px 12px; overflow-x: auto; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; user-select: all; }
   ul.checks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
   ul.checks li { display: flex; align-items: center; gap: 8px; color: var(--bad); }
@@ -318,7 +307,6 @@
   dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; font-size: 13.5px; margin: 0 0 10px; }
   dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
   .notice { background: color-mix(in oklab, var(--mint) var(--tint), transparent); color: var(--good); padding: 8px 12px; border-radius: var(--r-s); font-size: 13px; }
-  section.danger { border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); }
   .qr svg { display: block; width: 200px; height: 200px; margin: 8px 0; border-radius: var(--r-s); }
   .new-project { align-items: center; margin-bottom: 16px; }
   .shared-projects li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 0; }
@@ -328,7 +316,6 @@
   /* Surveys */
   form.inline input[type=number] { width: 64px; padding: 4px 6px; }
 
-  .filters input[type=text], .filters input[type=date] { width: 130px; }
 
   /* Team (#216) */
   .table-scroll { overflow-x: auto; }
@@ -398,7 +385,6 @@
   .sankey-scroll { overflow-x: auto; }
   svg.sankey { width: 100%; min-width: 640px; height: auto; display: block; }
   svg.sankey .ribbon.drop { fill: color-mix(in oklab, var(--bad) 18%, transparent); }
-  svg.sankey .node { fill: var(--violet); }
   svg.sankey .slabel { font-size: 12.5px; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 
   /* Goals part 2 (#272) */
@@ -437,9 +423,8 @@
   .card h3 { font-size: var(--step-0); font-weight: 600; color: var(--ink-2); margin: 18px 0 8px; }
   /* Forms: one grid, so labels, fields and checkboxes line up (#403). */
   form.settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 14px 16px; align-items: end; }
-  form.settings > button, form.settings > .actions, form.settings > details, form.settings > fieldset,
-  form.settings > p, form.settings > div, form.settings > label.check { grid-column: 1 / -1; }
-  form.settings > label.check + label.check { margin-top: -8px; }
+  form.settings > button,
+  form.settings > p, form.settings > label.check { grid-column: 1 / -1; }
   form.settings > button { justify-self: start; }
   form.settings label { font-weight: 500; }
   form.settings input, form.settings select { width: 100%; box-sizing: border-box; padding: 8px 10px; }
@@ -458,7 +443,6 @@
   .card:has(a.stretch):hover, .tile:has(a.stretch):hover { border-color: color-mix(in oklab, var(--violet) 35%, var(--line)); }
   a.stretch:focus-visible { outline: none; }
   .card:has(a.stretch:focus-visible), .tile:has(a.stretch:focus-visible) { outline: 2px solid var(--violet); outline-offset: 2px; }
-  .setup progress { width: 100%; height: 8px; accent-color: var(--violet); margin: 4px 0 10px; }
   @media (max-width: 640px) { a.stretch .details { display: none; } }
 }
 
@@ -521,17 +505,15 @@
   .notice-updates { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); }
   .form-card form { display: flex; flex-direction: column; gap: 16px; }
   .field label.check { display: flex; align-items: center; gap: 6px; font-weight: 400; }
-  .table-card { overflow: hidden; padding: 18px 0 6px; }
   .table-card h2 { padding: 0 20px; }
 
   .status-page { background: var(--bg); }
   main.status { width: min(780px, 100% - 32px); margin: 0 auto; padding: 40px 0 24px; display: flex; flex-direction: column; gap: 14px; }
   main.status .card { padding: 20px 22px; margin: 0; }
   main.status .card.table-card { padding: 18px 0 6px; }
-  main.status .card.empty { max-width: none; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px 22px; align-items: center; padding: 24px 22px; }
-  main.status .empty .art { width: 96px; height: 72px; color: var(--muted); }
+  main.status .card.empty { grid-template-columns: auto minmax(0, 1fr); padding: 24px 22px; }
   main.status .empty h2 { margin: 0 0 4px; }
-  main.status .empty p { color: var(--muted); margin: 0; }
+  main.status .empty p { margin: 0; }
   .status-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
   .status-head h1 { margin: 0; }
   .status-head p { margin: 0; }
@@ -577,7 +559,7 @@
   .side-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); }
   .me { anchor-name: --me; display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-s);
     background: transparent; color: var(--ink); font-size: var(--step-0); font-weight: 500; text-align: left; }
-  .me:hover { background: var(--line-2); transform: none; }
+  .me:hover { background: var(--line-2); }
   .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--ink-2); background: var(--line); }
   html[data-nav="collapsed"] .me { justify-content: center; padding: 6px; }
   /* The account button and the sidebar toggle on one row (#897); stacked on the rail. */
@@ -600,10 +582,9 @@
   }
   .me-menu a, .me-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0;
     border-radius: var(--r-s); background: none; color: var(--ink-2); font-size: var(--step-0); font-weight: 450; text-align: left; }
-  .me-menu a:hover, .me-menu button:hover { background: var(--line-2); color: var(--ink); text-decoration: none; transform: none; }
+  .me-menu a:hover, .me-menu button:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
   .me-menu a[aria-current="page"] { color: var(--accent); }
   .me-menu form { margin: 2px 0 0; padding-top: 2px; border-top: 1px solid var(--line-2); }
-  html[data-nav="collapsed"] .me-menu[popover] .label { display: inline; }
 
   /* Top bar: the breadcrumb, then the page's context; sticky, translucent. */
   .topbar { position: sticky; top: 0; z-index: 3; border-bottom: 1px solid var(--line);
@@ -719,14 +700,14 @@
   :is(.context .chip, .filters-btn) { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; box-sizing: border-box; padding: 0 10px 0 12px;
     border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--ink);
     font: inherit; font-size: 13px; font-weight: 450; text-decoration: none; cursor: pointer; box-shadow: var(--shadow); transition: none; }
-  :is(.context .chip, .filters-btn):hover { transform: none; border-color: color-mix(in oklab, var(--ink) 22%, var(--line)); }
+  :is(.context .chip, .filters-btn):hover { border-color: color-mix(in oklab, var(--ink) 22%, var(--line)); }
   .context .chip span { color: var(--muted); }
   :is(.context .chip, .filters-btn) .icon { width: 14px; height: 14px; color: var(--muted); }
   .context .chip .chev { font-size: 12.5px; }
   .context .chip:has(+ .pop:popover-open) { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent); }
   .context .chip.is-off { box-shadow: none; background: transparent; border-style: dashed; color: var(--muted); }
   .context .pop { width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 14px; border: 1px solid var(--line); border-radius: var(--r);
-    background: var(--surface); color: var(--ink); box-shadow: var(--shadow), 0 12px 32px -12px color-mix(in oklab, var(--ink) 30%, transparent); }
+    background: var(--surface); color: var(--ink); box-shadow: var(--shadow-pop); }
   :is(.context .pop, .sheet) form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
   :is(.context .pop, .sheet) h3 { margin: 0; font-size: 12.5px; font-weight: 550; color: var(--muted); letter-spacing: 0; }
   :is(.context .pop, .sheet) p { margin: 0; }
@@ -742,7 +723,6 @@
   :is(.context, .sheet) .field :is(input, select) { height: auto; min-height: 34px; width: 100%; font-size: 13px; }
   :is(.context, .sheet) .pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
   :is(.context, .sheet) .pop-foot button { padding: 6px 14px; font-size: 13px; background: var(--accent); color: var(--on-accent); }
-  :is(.context, .sheet) .pop-foot button:hover { transform: none; }
   /* Each chip anchors its own popover (ids: the CSP forbids style=). */
   #ctx-period-btn { anchor-name: --ctx-period; }
   #ctx-env-btn { anchor-name: --ctx-env; }
@@ -810,6 +790,15 @@
   .card.empty pre { margin: 12px 0 0; max-width: 70ch; }
   .card.empty .actions { margin-top: 16px; }
   @media (max-width: 640px) { .card.empty { grid-template-columns: minmax(0, 1fr); } }
+  /* Empty state (v3 B4): an icon in a tinted square, one sentence, one action. */
+  .empty-state { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-bottom: 16px; }
+  .empty-state .chip-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .empty-state p { flex: 1; min-width: min(240px, 100%); margin: 0; color: var(--ink-2); }
+  /* Toast (v3 B4): toast.js lifts the flash banner to the bottom right, the centre on a phone. */
+  .toast { position: fixed; z-index: 40; right: 16px; bottom: 16px; margin: 0; display: flex; align-items: center; gap: 10px;
+    max-width: calc(100vw - 32px); background: color-mix(in oklab, var(--mint) var(--tint), var(--surface)); border: 1px solid var(--line); box-shadow: var(--shadow-pop); }
+  .toast-x { padding: 0 6px; background: none; border: 0; color: inherit; font-size: 18px; line-height: 1; }
+  @media (max-width: 640px) { .toast { left: 16px; width: fit-content; margin: auto; } }
 
   /* Live: the refresh pill; the dot is grey when nothing is happening. */
   .topbar .signal.refresh { margin-left: auto; gap: 8px; }
@@ -858,7 +847,6 @@
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
   .choice { display: grid; gap: 6px; padding: 18px; border: 1px solid var(--line); border-radius: var(--r); color: inherit; }
   .choice:is(:hover, :focus-visible) { text-decoration: none; border-color: var(--accent); }
-  .choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .choice-icon { width: 40px; height: 40px; border-radius: var(--r); display: grid; place-items: center; background: color-mix(in oklab, var(--accent) 12%, transparent); }
   .choice-icon .icon { width: 24px; height: 24px; color: var(--accent); }
   .steps .step b { font-weight: 550; }
@@ -878,7 +866,6 @@
   .get-started-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0 0 16px; padding: 10px 16px; color: var(--ink); text-decoration: none; }
   .get-started-line svg.progress { flex: 1 1 120px; max-width: 220px; }
 
-  .form-card.danger { border-color: color-mix(in oklab, var(--bad) 40%, var(--line)); }
 
   /* Form card: the form is the card; fields in a grid, help under each. */
   .form-card, .form-body { display: flex; flex-direction: column; gap: 18px; margin: 0; }
@@ -929,7 +916,6 @@
     width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 25%, transparent); }
   input[role=switch]:checked { background: var(--accent); }
   input[role=switch]:checked::before { left: 18px; }
-  input[role=switch]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* Alerts: one row per alert type, its switch and its fields. */
   ul.alert-rows { list-style: none; margin: 0; padding: 0; }
@@ -1026,7 +1012,6 @@
   .card.kpi { flex: 1; min-width: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-height: 132px;
     color: var(--ink); text-decoration: none; overflow: visible; }
   a.card.kpi:hover { text-decoration: none; border-color: color-mix(in oklab, var(--accent) 35%, var(--line)); }
-  a.card.kpi:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; padding-right: 28px; color: var(--muted); font-size: 13px; }
   .kpi-head .eyebrow { display: block; margin: 0 0 2px; font-size: 12.5px; }
   .kpi-mid { display: flex; align-items: end; justify-content: space-between; gap: 8px; }
@@ -1041,11 +1026,11 @@
   .kpi.is-alert .kpi-value { color: var(--bad); }
   .kpi-slot > .info { position: absolute; top: 14px; right: 12px; z-index: 1; display: inline-grid; place-items: center;
     width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: help; }
-  .kpi-slot > .info:hover { transform: none; background: var(--line-2); color: var(--ink); }
+  .kpi-slot > .info:hover { background: var(--line-2); color: var(--ink); }
   .kpi-slot > .info .icon { width: 15px; height: 15px; vertical-align: 0; }
   .kpi-pop { width: max-content; max-width: min(300px, calc(100vw - 32px)); padding: 10px 12px; border: 1px solid var(--line);
     border-radius: var(--r-s); background: var(--surface); color: var(--ink); font-size: 12.5px; line-height: 1.45;
-    box-shadow: var(--shadow), 0 12px 32px -12px color-mix(in oklab, var(--ink) 30%, transparent); }
+    box-shadow: var(--shadow-pop); }
   /* Each ⓘ anchors its own popover (ids: the CSP forbids style=). */
   #kpi-active-users-btn { anchor-name: --kpi-active-users; }
   #kpi-active-users { position-anchor: --kpi-active-users; }
@@ -1091,7 +1076,6 @@
   .barcell .bg { fill: var(--line-2); } .barcell .fg { fill: var(--accent); }
   .barcell .num { min-width: 3.5em; }
   .rolebar { display: block; } .rolebar rect { fill: var(--accent); } .rolebar .z { fill: var(--bad); }
-  .journeys .arrow { color: var(--muted); }
 
   /* Cohorts: the share printed, the shade by tenths. */
   .heat th.c { text-align: center; }
@@ -1201,14 +1185,16 @@
     @keyframes nudge { from { opacity: 0; translate: 0 3px; } }
 
     /* Popovers (the context chips, the KPI definitions, the user menu) fade and scale in and out */
-    [popover] {
-      transition: opacity 180ms var(--ease-out), scale 220ms var(--ease-spring), translate 220ms var(--ease-out),
-                  display 220ms allow-discrete, overlay 220ms allow-discrete;
+    [popover], .toast {
+      transition: opacity 150ms var(--ease-out), scale 150ms var(--ease-out), translate 150ms var(--ease-out),
+                  display 150ms allow-discrete, overlay 150ms allow-discrete;
     }
     [popover]:not(:popover-open, [open]) { opacity: 0; scale: .96; translate: 0 -4px; }
     @starting-style {
       [popover]:popover-open { opacity: 0; scale: .96; translate: 0 -4px; }
+      .toast { opacity: 0; translate: 0 8px; }
     }
+    .toast.out { opacity: 0; translate: 0 8px; }
     .context .chip + .pop, .kpi-pop { transform-origin: top left; }
     .me-menu[popover] { transform-origin: bottom left; }
 
@@ -1235,8 +1221,8 @@
     @keyframes pop-in { from { opacity: 0; scale: .6; } }
 
     /* The ?confirm= dialog (#545) fades in and rises. */
-    .scrim { animation: fade 200ms var(--ease-out) both; }
-    .scrim > dialog.dialog { animation: dialog-in 260ms var(--ease-spring) both; }
+    .scrim { animation: fade 150ms var(--ease-out) both; }
+    .scrim > dialog.dialog { animation: dialog-in 150ms var(--ease-out) both; }
     @keyframes dialog-in { from { opacity: 0; scale: .96; translate: 0 -4px; } }
   }
 }
@@ -1257,7 +1243,6 @@
   .entity .facts div { display: flex; flex-direction: column; gap: 2px; }
   .entity .facts dt { font-size: 12.5px; color: var(--muted); }
   .entity .facts dd { margin: 0; font-weight: 550; font-variant-numeric: tabular-nums; }
-  .entity .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .entity ~ .kpis, .entity ~ .kpis + * { margin-top: 16px; }
 
   /* Mini cards: the summary blocks of a detail page. */
@@ -1349,7 +1334,6 @@
   .flow-key .key.ok::before { background: var(--good); }
   .flow-key .key.exit::before { background: var(--bad); }
   .flow-table .scroll { overflow-x: auto; }
-  .flow-table table { width: 100%; }
 }
 
 /* People screens (#550) */
@@ -1358,7 +1342,6 @@
   .people-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; align-items: start; }
 
   /* Breakdowns: the share as a bar cell, the count after it. */
-  table.share-bars { width: 100%; }
   table.share-bars th { max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
   table.share-bars td.bar { width: 60%; }
   .table-card td.bar { min-width: 160px; }
@@ -1368,22 +1351,16 @@
   .people-tabs .section-tabs { margin: 0; border-bottom: 0; }
 
   /* Goals: the value now, the progress bar (SVG rects), the forms. */
-  .goal .section-head { align-items: center; }
   .goal-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
   .goal-now .kpi-value { font-size: 26px; }
   .goal-now strong { color: var(--ink); font-weight: 550; }
   .goal-progress { display: flex; flex-direction: column; gap: 6px; }
-  .goal .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  .goal .actions form { margin: 0; }
   .goal-choices { display: flex; flex-direction: column; gap: 8px; }
   .goal-choice { border: 1px solid var(--line); border-radius: var(--r-s); background: var(--surface); }
   .goal-choice[open] { border-color: color-mix(in oklab, var(--accent) 35%, var(--line)); }
   .goal-choice summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-height: 44px; padding: 10px 14px; cursor: pointer; }
   .goal-choice form { display: flex; flex-direction: column; gap: 16px; padding: 4px 14px 14px; }
 
-  /* Churn: the at-risk exports and the win-back form. */
-  .people .table-card .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .people .table-card form.inline { margin: 0; }
 
   /* Each ⓘ anchors its own popover (ids: the CSP forbids style=). */
   #kpi-churn-rate-btn { anchor-name: --kpi-churn-rate; }
@@ -1449,7 +1426,6 @@
   .findings details.fix pre.diff { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* Table cards: a search form or a status in the head. */
-  .table-card .table-head form.inline { margin: 0; }
   .table-card td.rollout { min-width: 180px; }
   .table-card td.rollout form.inline { margin: 6px 0 0; }
   .table-card td.path { font-size: 12.5px; }
@@ -1464,11 +1440,10 @@
 
   /* Forms: monospace text areas, ticked lists, the actions under a card. */
   .form-grid .field textarea { width: 100%; box-sizing: border-box; min-height: 120px; }
-  .form-grid .field textarea.mono { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
   .form-grid fieldset.field label.check { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; margin-right: 14px; font-weight: 400; }
   form.form-foot { margin: 0; }
   .backup-actions { margin: 0 0 16px; }
-  .card.about .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .card.about .actions { margin-top: 14px; }
   .card.about .section-head h2 { margin: 0; }
 
   /* Message pages (not found, not available): one empty-state card. */

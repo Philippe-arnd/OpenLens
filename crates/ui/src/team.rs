@@ -530,7 +530,7 @@ pub fn users(
                 h1 { "Team" }
                 p.muted { "Admins change everything (settings, alerts, team); App maintainers wire their projects (app address, host rules, feature map, releases, flags, surveys) with their own token; viewers look. The owner (admin token) always has access, so the last admin can't be removed or demoted." }
             } }
-            @if let Some(n) = notice { p.notice role="status" { (n) } }
+            @if let Some(n) = notice { (flash(n)) }
             @if let Some((email, link)) = new_link {
                 section.card.wide {
                     h2.mint { (icon("task")) "Login link for " (email) }
