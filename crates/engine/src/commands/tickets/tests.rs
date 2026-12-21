@@ -1,3 +1,4 @@
+use super::record::{number_of, on_repo, valid_url};
 use super::*;
 use crate::FlagCohort;
 
