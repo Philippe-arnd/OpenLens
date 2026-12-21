@@ -92,8 +92,8 @@ pub fn flows(
                     (compact(flow.sessions)) " sessions, " (compact(flow.succeeded)) " reached a success event. Repeats are merged; 5 steps at most; the 8 widest per step, the rest is Other." }
             } }
             nav.tabs aria-label="View" {
-                a href=(base) aria-current=[(from.is_none() && !to_success).then_some("page")] { "From the start" }
-                a href={ (base) "?to=success" } aria-current=[to_success.then_some("page")] { "Paths to success" }
+                a href=(detail_url(p.id, "/flows", f)) aria-current=[(from.is_none() && !to_success).then_some("page")] { "From the start" }
+                a href=(detail_url(p.id, "/flows?to=success", f)) aria-current=[to_success.then_some("page")] { "Paths to success" }
             }
             form.filters method="get" action=(base) aria-label="After a feature" {
                 label { "After the feature "
@@ -102,7 +102,9 @@ pub fn flows(
                         @for (k, n) in features { option value=(k) selected[from == Some(k.as_str())] { (n) } }
                     }
                 }
-                input type="hidden" name="env" value=(f.environment);
+                @for (k, val) in kept_filters(f, Ctx::Period, &[]) {
+                    input type="hidden" name=(k) value=(val);
+                }
                 button type="submit" { "Show" }
             }
             section.card.wide {

@@ -878,7 +878,12 @@ pub(crate) async fn uptime(
         key: &p.api_key,
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::uptime(&info, &view));
-    if let Ok(v) = axum::http::HeaderValue::from_str(&format!("60;url=/p/{}/uptime", p.id)) {
+    // The refresh stays on the page of incidents being read (#1040).
+    let page_q = q
+        .before
+        .map_or_else(String::new, |b| format!("?before={b}"));
+    if let Ok(v) = axum::http::HeaderValue::from_str(&format!("60;url=/p/{}/uptime{page_q}", p.id))
+    {
         r.headers_mut().insert(axum::http::header::REFRESH, v);
     }
     r

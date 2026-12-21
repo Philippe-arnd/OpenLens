@@ -124,6 +124,23 @@ fn ticks(text: &str) -> Markup {
     }
 }
 
+/// The anchor of an area's row in the map health's Areas table, so the
+/// feature page's breadcrumb lands on it. Same character rule as
+/// [`finding_anchor`].
+pub(crate) fn area_anchor(area: &str) -> String {
+    let slug: String = area
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("area-{slug}")
+}
+
 /// The anchor of a map health finding on the feature map page, so other
 /// screens link to the finding itself (#612). Only letters, digits, `-`
 /// and `_` are kept from the feature key.
@@ -210,7 +227,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                 html! { h2 { (icon("layers")) "Areas" } },
                 html! { th scope="col" { "Area" } (th_num("Features")) (th_num("Uses (30 d)")) (th_num("Users")) },
                 html! { @for a in &h.areas {
-                    tr { th scope="row" { (a.area) } td.num { (a.features) } td.num { (compact(a.uses)) } td.num { (compact(a.users)) } }
+                    tr id=(area_anchor(&a.area)) { th scope="row" { (a.area) } td.num { (a.features) } td.num { (compact(a.uses)) } td.num { (compact(a.users)) } }
                 } },
                 html! {},
             ))
@@ -245,8 +262,8 @@ pub(crate) fn relations(pid: &str, rels: &[openlens_engine::Relation]) -> Markup
                 thead { tr { th { "Before" } th { "After" } (th_num("Sessions together")) (th_num("Lift")) (th_num("Comes first")) th { "Leads to value" } } }
                 tbody { @for r in rels {
                     tr {
-                        td { a href={ "/p/" (pid) "/features/" (r.first) } { code { (r.first) } } }
-                        td { a href={ "/p/" (pid) "/features/" (r.then) } { code { (r.then) } } }
+                        td { a href={ "/p/" (pid) "/features/" (url_enc(&r.first)) } { code { (r.first) } } }
+                        td { a href={ "/p/" (pid) "/features/" (url_enc(&r.then)) } { code { (r.then) } } }
                         td.num { (compact(r.together)) }
                         td.num { @if let Some(l) = r.lift { (format!("×{l:.1}")) } @else { span.muted title=(NOT_ENOUGH_PEOPLE) { "—" } } }
                         td.num { (pct(r.first_share)) }
@@ -401,7 +418,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                         @let u = uses(&f.key);
                         @let h = f.success.as_deref().map(hits);
                         tr {
-                            th scope="row" { strong { a href={ "/p/" (v.p.id) "/features/" (f.key) } { (f.name) } } br; code.small { (f.key) } @if let Some(o) = &f.owner { br; span.muted.small { (o) } } }
+                            th scope="row" { strong { a href={ "/p/" (v.p.id) "/features/" (url_enc(&f.key)) } { (f.name) } } br; code.small { (f.key) } @if let Some(o) = &f.owner { br; span.muted.small { (o) } } }
                             td.path {
                                 @for r in &f.entry.routes { (r) " " }
                                 @for s in &f.entry.selectors { (s) " " }

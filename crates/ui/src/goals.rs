@@ -431,7 +431,7 @@ pub fn forms(
                         }
                     } },
                     foot: html! {
-                        @if let Some(s) = &fm.abandoned_session { p.small.pad { a href={ "/p/" (p.id) "/replays/" (s) } { (icon("play")) " Replay a session that gave up" } } }
+                        @if let Some(s) = &fm.abandoned_session { p.small.pad { a href={ "/p/" (p.id) "/replays/" (url_enc(s)) } { (icon("play")) " Replay a session that gave up" } } }
                     },
                 }
                 .render())

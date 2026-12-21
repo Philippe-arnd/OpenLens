@@ -238,7 +238,7 @@ pub fn churn(
                         cols: &[Col::Shown("Flag"), Col::Num("Nudged"), Col::Num("Active, last 7 days"), Col::Num("Held out"), Col::Num("Active, last 7 days")],
                         body: html! { @for a in &x.audiences {
                             tr {
-                                th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (a.flag) } { code { (a.flag) } } @if !a.enabled { " " span.tag { "off" } } }
+                                th scope="row" { a href={ "/p/" (pid) "/flags-edit?key=" (url_enc(&a.flag)) } { code { (a.flag) } } @if !a.enabled { " " span.tag { "off" } } }
                                 td.num { (a.treated) } td.num { strong { (pct(a.treated_active as f64 / a.treated.max(1) as f64)) } }
                                 td.num { (a.held) } td.num { (pct(a.held_active as f64 / a.held.max(1) as f64)) }
                             }

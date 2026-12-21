@@ -56,7 +56,7 @@ pub fn flags(p: &ProjectInfo<'_>, flags: &[openlens_flags::Flag]) -> Markup {
                     ],
                     body: html! { @for f in flags {
                         tr {
-                            th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (f.key) } title="Edit" { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
+                            th scope="row" { a href={ "/p/" (p.id) "/flags-edit?key=" (url_enc(&f.key)) } title="Edit" { code { (f.key) } } @if !f.description.is_empty() { br; span.muted.small { (f.description) } } }
                             td.small { @if f.roles.is_empty() { "every role" } @else { (f.roles.join(", ")) }
                                 @if !f.accounts.is_empty() { br; span.muted { "+ " (f.accounts.len()) " accounts" } }
                                 @for r in &f.rules { br; code { (r) } } }
@@ -503,7 +503,7 @@ pub fn errors(
                             td.when.muted { (local_time(&g.last_seen, &f.tz, false)) }
                             td { @if let Some(u) = &g.last_user { (crate::tables::user_cell(p.id, u)) } }
                             td { @if let Some(s) = &g.last_session {
-                                a.icon-link href={ "/p/" (p.id) "/replays/" (s) "?at=" (g.last_seen) } title="Replay the latest occurrence" aria-label="Replay the latest occurrence" { (icon("play")) }
+                                a.icon-link href={ "/p/" (p.id) "/replays/" (url_enc(s)) "?at=" (url_enc(&g.last_seen)) } title="Replay the latest occurrence" aria-label="Replay the latest occurrence" { (icon("play")) }
                             } }
                         }
                     } },
@@ -660,7 +660,7 @@ pub fn replays(
                     Some((_, n)) => { (n) span.sr-only { " comments" } },
                     None => span.muted { "—" },
                 } }
-                td { a.btn.sm href={ "/p/" (p.id) "/replays/" (r.session_id) } { (icon("play")) "Play" } }
+                td { a.btn.sm href={ "/p/" (p.id) "/replays/" (url_enc(&r.session_id)) } { (icon("play")) "Play" } }
             }
         }
     };
@@ -790,7 +790,7 @@ pub fn player(
                     h1 { "Replay" }
                     p.muted {
                         "Session " span.mono { (session) }
-                        @if let Some(w) = who { " · " a href={ "/p/" (p.id) "/replays?u=" (w) } { (w) } }
+                        @if let Some(w) = who { " · " a href={ "/p/" (p.id) "/replays?u=" (url_enc(w)) } { (w) } }
                     }
                 }
             }

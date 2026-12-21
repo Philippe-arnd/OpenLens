@@ -84,7 +84,7 @@ pub fn board(
                     @if !shared() {
                         div.actions {
                             a.btn href={ "/p/" (p.id) "/digest" } { "This week vs last" }
-                            a.btn href={ "/p/" (p.id) "/breakdown?by=role&env=" (url_enc(&f.environment)) } { "Break down" }
+                            a.btn href=(detail_url(p.id, "/breakdown?by=role", f)) { "Break down" }
                         }
                     }
                 }

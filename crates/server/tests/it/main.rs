@@ -33,6 +33,7 @@ mod goto;
 mod hooks;
 mod ingest;
 mod instance_status_page;
+mod links;
 mod maintainers;
 mod manage;
 mod mcp_http;

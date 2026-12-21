@@ -53,7 +53,7 @@ fn release(pid: &str, r: Option<&ReleaseLine>) -> Markup {
     };
     let (class, glyph) = verdict_look(&r.verdict);
     html! {
-        @if let Some(name) = &r.release { a href={ "/p/" (pid) "/releases" } { code { (name) } } " " }
+        @if let Some(name) = &r.release { a href={ "/p/" (pid) "/releases?env=production" } { code { (name) } } " " }
         span class=(class) { @if let Some(g) = glyph { (icon(g)) } (r.verdict.replace('_', " ")) }
         @if let Some(why) = &r.reason { br; span.muted.small { (why) } }
     }

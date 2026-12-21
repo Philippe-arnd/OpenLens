@@ -202,7 +202,7 @@ pub(crate) fn event_table(
                 td { (feature_cell(pid, r.feature.as_deref())) }
                 td.muted { (r.release.as_deref().unwrap_or("—")) }
                 td { @if let Some(s) = &r.session_id {
-                    a.icon-link href={ "/p/" (pid) "/replays/" (s) "?at=" (r.timestamp) } title="Replay this moment" aria-label="Replay this moment" { (icon("play")) }
+                    a.icon-link href={ "/p/" (pid) "/replays/" (url_enc(s)) "?at=" (url_enc(&r.timestamp)) } title="Replay this moment" aria-label="Replay this moment" { (icon("play")) }
                 } }
             }
         }
