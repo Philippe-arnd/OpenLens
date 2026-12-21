@@ -231,9 +231,13 @@ async fn every_link_from_the_menu_works_for_an_admin_and_a_viewer() {
         serde_json::json!({"email": format!("vi{}example.com", '\u{40}'), "role": "viewer", "projects": ["default"]}),
     )
     .await;
-    // The admin first: the viewer's pages then read the boards it cached.
-    let mut problems = crawl(&h, "admin", &admin, 2, ADMIN_PAGES).await;
-    problems.extend(crawl(&h, "viewer", &viewer, 1, VIEWER_PAGES).await);
+    // Side by side: a level waits for its slowest page, so the time is the
+    // admin's three levels, not the sum of both crawls.
+    let (mut problems, theirs) = tokio::join!(
+        crawl(&h, "admin", &admin, 2, ADMIN_PAGES),
+        crawl(&h, "viewer", &viewer, 1, VIEWER_PAGES)
+    );
+    problems.extend(theirs);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
