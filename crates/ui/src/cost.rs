@@ -128,6 +128,9 @@ mod tests {
                 && html.contains(r#"name="from" value="2026-01-01""#),
             "{html}"
         );
-        assert!(!html.contains("<script"), "no JavaScript");
+        assert!(
+            !crate::palette_script::without_palette(&html).contains("<script"),
+            "no JavaScript"
+        );
     }
 }

@@ -5,12 +5,14 @@
 
 use super::*;
 
-/// A column header: shown, numeric (right-aligned), or read by screen
-/// readers only (an icon column).
+/// A column header: shown, numeric (right-aligned), a signal (a state or
+/// verdict in words, the one a phone keeps), or read by screen readers only
+/// (an icon or actions column).
 #[derive(Clone, Copy)]
 pub(crate) enum Col<'a> {
     Shown(&'a str),
     Num(&'a str),
+    Signal(&'a str),
     Hidden(&'a str),
 }
 
@@ -33,20 +35,120 @@ impl TableCard<'_> {
         html! {
             section.card.table-card aria-label=(self.label) {
                 @if !self.head.0.is_empty() { div.table-head { (self.head) } }
-                div.scroll { table {
+                // `stacked`: its rows stack on a phone (#1028 B3).
+                div.scroll { table.stacked {
                     thead { tr { @for c in self.cols {
                         @match c {
-                            Col::Shown(l) => th scope="col" { (l) },
+                            Col::Shown(l) | Col::Signal(l) => th scope="col" { (l) },
                             Col::Num(l) => (th_num(l)),
                             Col::Hidden(l) => th scope="col" { span.sr-only { (l) } },
                         }
                     } } }
-                    tbody { (self.body) }
+                    tbody { (label_cells(&self.body.0, self.cols)) }
                 } }
                 (self.foot)
             }
         }
     }
+}
+
+/// Whether `tag` opens element `name` (`<name` then a space or `>`).
+fn opens(tag: &str, name: &str) -> bool {
+    tag.strip_prefix('<')
+        .and_then(|t| t.strip_prefix(name))
+        .is_some_and(|t| t.starts_with([' ', '>']))
+}
+
+/// The columns a phone keeps when a table becomes stacked rows (#1028 B3,
+/// the mockup's rule): the name (the first), one number (the first
+/// numeric column), one signal, and the unlabelled icon and action
+/// columns. A table with neither a number nor a signal keeps them all.
+fn kept_on_phone(cols: &[Col<'_>]) -> Vec<bool> {
+    let first_num = cols.iter().position(|c| matches!(c, Col::Num(_)));
+    let first_signal = cols.iter().position(|c| matches!(c, Col::Signal(_)));
+    cols.iter()
+        .enumerate()
+        .map(|(i, c)| {
+            (first_num.is_none() && first_signal.is_none())
+                || i == 0
+                || Some(i) == first_num
+                || Some(i) == first_signal
+                || matches!(c, Col::Hidden(_))
+        })
+        .collect()
+}
+
+/// The rows of `body` with each cell's column name as its `data-label`
+/// (the stacked rows a phone shows, #1028 B3), and `data-more` on the
+/// cells a phone leaves out ([`kept_on_phone`]); a cell with a form, a
+/// button or a link is always kept, so nothing can only be done on a wide
+/// screen.
+/// Day group rows (one cell spanning the row) are left alone. Done on the
+/// rendered rows, so every table card gets it without each page repeating
+/// the labels. Escaped text never holds a `<`, so every `<td`/`<th` found
+/// is a cell.
+fn label_cells(body: &str, cols: &[Col<'_>]) -> Markup {
+    let keep = kept_on_phone(cols);
+    let mut out = String::with_capacity(body.len() + body.len() / 4);
+    let mut last = 0;
+    let mut col = 0usize;
+    let mut i = 0;
+    while let Some(off) = body.get(i..).and_then(|r| r.find('<')) {
+        let at = i + off;
+        i = at + 1;
+        let Some(tag) = body.get(at..).and_then(|r| r.get(..=r.find('>')?)) else {
+            break;
+        };
+        if opens(tag, "tr") {
+            col = 0;
+            continue;
+        }
+        if !(opens(tag, "td") || opens(tag, "th")) {
+            continue;
+        }
+        let here = col;
+        col = col.saturating_add(
+            tag.split(" colspan=\"")
+                .nth(1)
+                .and_then(|v| v.split('"').next())
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(1),
+        );
+        if here.saturating_add(1) != col {
+            continue;
+        }
+        let name = match cols.get(here) {
+            Some(Col::Shown(l) | Col::Num(l) | Col::Signal(l)) => Some(*l),
+            _ => None,
+        };
+        let inner = body.get(at + tag.len()..).unwrap_or("");
+        let close = ["</td>", "</th>"]
+            .iter()
+            .filter_map(|c| inner.find(c))
+            .min()
+            .unwrap_or(inner.len());
+        let inner = inner.get(..close).unwrap_or("");
+        let more = !keep.get(here).copied().unwrap_or(true)
+            && !["<form", "<button", "<a "]
+                .iter()
+                .any(|t| inner.contains(t));
+        if name.is_none() && !more {
+            continue;
+        }
+        let end = at + tag.len() - 1;
+        out.push_str(body.get(last..end).unwrap_or(""));
+        if let Some(l) = name {
+            out.push_str(" data-label=\"");
+            out.push_str(&html! { (l) }.into_string());
+            out.push('"');
+        }
+        if more {
+            out.push_str(" data-more");
+        }
+        last = end;
+    }
+    out.push_str(body.get(last..).unwrap_or(""));
+    PreEscaped(out)
 }
 
 /// The pill classes of an event family: the five families the design
@@ -327,6 +429,80 @@ mod tests {
         assert!(crate::CSS.contains(".table-card td .ev { overflow-wrap: break-word; }"));
         // A path breaks anywhere by design, so its cell keeps a floor.
         assert!(crate::CSS.contains("td.path { min-width: 12ch; }"));
+    }
+
+    /// #1028 B3: on a phone a table card's rows stack, each cell named by
+    /// its column; a row keeps its name, one number and one signal, and
+    /// the actions; a day group row is left whole.
+    #[test]
+    fn table_cells_carry_their_column_name_and_a_phone_keeps_three() {
+        let cols = [
+            Col::Shown("Release"),
+            Col::Shown("Environment"),
+            Col::Num("Share"),
+            Col::Num("Users"),
+            Col::Signal("Verdict"),
+            Col::Hidden("Actions"),
+        ];
+        let html = TableCard {
+            label: "Releases",
+            head: html! {},
+            cols: &cols,
+            body: html! {
+                tr.group { td colspan="6" { "26 Nov 2026" } }
+                tr {
+                    th scope="row" { "v2" }
+                    td { "prod" }
+                    td.num { "40%" }
+                    td.num { "12" }
+                    td { "Better" }
+                    td { a href="/x" { "Open" } }
+                }
+                tr { th { "v1" } td { form { button { "Roll back" } } } td { "1" } td { a href="/y" { "2" } } td { "Same" } td {} }
+            },
+            foot: html! {},
+        }
+        .render()
+        .into_string();
+        assert!(html.contains(r#"<table class="stacked">"#), "{html}");
+        assert!(html.contains(r#"<td colspan="6">26 Nov 2026"#), "{html}");
+        assert!(
+            html.contains(r#"<th scope="row" data-label="Release">v2"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<td data-label="Environment" data-more>prod"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<td class="num" data-label="Share">40%"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<td class="num" data-label="Users" data-more>12"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<td data-label="Verdict">Better"#),
+            "{html}"
+        );
+        // The actions column has no visible name and is always kept.
+        assert!(html.contains(r#"<td><a href="/x">"#), "{html}");
+        // A cell holding a form or a link stays on a phone, whatever its column.
+        assert!(
+            html.contains(r#"<td data-label="Users"><a href="/y">"#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"<td data-label="Environment"><form>"#),
+            "{html}"
+        );
+        // A label is escaped like any attribute value.
+        let odd = [Col::Shown("a\"b"), Col::Shown("c")];
+        let body = label_cells(r#"<tr><td>1</td><td>2</td></tr>"#, &odd).into_string();
+        assert!(body.contains(r#"data-label="a&quot;b""#), "{body}");
+        // With neither a number nor a signal, a phone keeps every column.
+        assert!(!body.contains("data-more"), "{body}");
     }
 
     #[test]

@@ -181,7 +181,7 @@ pub fn releases(
                     head: html! {},
                     cols: &[
                         Col::Shown("Release"), Col::Shown("Environment"), Col::Shown("State"), Col::Num("Share"),
-                        Col::Num("Users"), Col::Shown("Verdict"), Col::Shown("First seen"), Col::Shown("Last seen"),
+                        Col::Num("Users"), Col::Signal("Verdict"), Col::Shown("First seen"), Col::Shown("Last seen"),
                         Col::Shown("Deployed"), Col::Shown("Time in staging"), Col::Shown("Board"),
                     ],
                     body: html! { @for (i, x) in r.releases.iter().enumerate() {
@@ -461,7 +461,10 @@ mod tests {
             "{v2}"
         );
         assert!(!v1.contains("class=\"delta "), "{v1}");
-        assert!(!html.contains("style=") && !html.contains("<script"));
+        assert!(
+            !html.contains("style=")
+                && !crate::palette_script::without_palette(&html).contains("<script")
+        );
     }
 
     #[test]
@@ -563,6 +566,9 @@ mod tests {
             "{card}"
         );
         assert!(!card.contains("captureRuntime"), "{card}");
-        assert!(!html.contains("style=") && !html.contains("<script"));
+        assert!(
+            !html.contains("style=")
+                && !crate::palette_script::without_palette(&html).contains("<script")
+        );
     }
 }

@@ -10,6 +10,7 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("copy.js", crate::COPY_JS),
     ("tz.js", crate::TZ_JS),
     ("dialog.js", crate::DIALOG_JS),
+    ("palette.js", crate::PALETTE_JS),
 ];
 
 /// Each file, gzipped (D-136, D-164).

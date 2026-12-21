@@ -259,12 +259,12 @@ pub fn acquisition(
             div.board.people {
                 (head("Where users come from", html! { "Last 90 days, " strong { (f.environment) } ", by " (if last { "last touch (direct visits don't count)" } else { "first touch" }) ". Ranked by the share that reaches the value moment, not by visits." }))
                 div.people-tabs {
-                    nav.tabs aria-label="Group by" {
+                    nav.section-tabs aria-label="Group by" {
                         @for (k, l) in DIMS {
                             a href=(tab(k, touch)) aria-current=[(k == by).then_some("page")] { (l) }
                         }
                     }
-                    nav.tabs aria-label="Touch" {
+                    nav.section-tabs aria-label="Touch" {
                         a href=(tab(by, "first")) aria-current=[(!last).then_some("page")] { "First touch" }
                         a href=(tab(by, "last")) aria-current=[last.then_some("page")] { "Last touch" }
                     }

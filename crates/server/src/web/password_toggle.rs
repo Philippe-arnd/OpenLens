@@ -94,6 +94,26 @@ pub(super) async fn dialog_js(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
+/// The Ctrl K palette's script (#1028 B3, D-136), like
+/// [`password_toggle_js`].
+pub(super) async fn palette_js(Path(file): Path<String>) -> Response {
+    if file != openlens_ui::palette_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        openlens_ui::PALETTE_JS,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +189,15 @@ mod tests {
         let ok = dialog_js(Path(openlens_ui::dialog_file().to_owned())).await;
         assert_eq!(ok.status(), StatusCode::OK);
         let old = dialog_js(Path("0000000000000000.js".to_owned())).await;
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// #1028 B3: the palette script answers at its hashed name only.
+    #[tokio::test]
+    async fn the_palette_script_answers_at_its_hashed_name_only() {
+        let ok = palette_js(Path(openlens_ui::palette_file().to_owned())).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let old = palette_js(Path("0000000000000000.js".to_owned())).await;
         assert_eq!(old.status(), StatusCode::NOT_FOUND);
     }
 }

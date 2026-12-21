@@ -225,7 +225,7 @@ pub fn heatmap(
                 }
             } @else {
                 @if modes.len() > 1 {
-                    nav.tabs aria-label="Mode" {
+                    nav.section-tabs aria-label="Mode" {
                         @for (k, l) in &modes {
                             a href=(if *k == "clicks" { base.clone() } else { format!("{base}&mode={k}") }) aria-current=[(*k == mode).then_some("page")] { (l) }
                         }

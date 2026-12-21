@@ -134,7 +134,10 @@ mod tests {
         );
         assert!(html.contains("/p/d/uptime") && html.contains("/p/d/settings/install"));
         assert!(!html.contains("Nothing in the last 30 minutes"));
-        assert!(!html.contains("style=") && !html.contains("<script"));
+        assert!(
+            !html.contains("style=")
+                && !crate::palette_script::without_palette(&html).contains("<script")
+        );
         // Traffic: no empty state, and the dot is on.
         let busy = openlens_engine::Live {
             users_5m: 1,

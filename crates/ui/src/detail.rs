@@ -335,7 +335,10 @@ mod tests {
                 "{confirm:?}: {}",
                 &html[last..]
             );
-            assert!(!html.contains("style=") && !html.contains("<script"));
+            assert!(
+                !html.contains("style=")
+                    && !crate::palette_script::without_palette(&html).contains("<script")
+            );
         }
     }
 

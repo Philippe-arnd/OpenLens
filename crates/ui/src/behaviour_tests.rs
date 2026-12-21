@@ -65,7 +65,9 @@ fn hot(label: &str, clicks: i64, rage: i64) -> Hotspot {
 
 fn clean(html: &str) {
     assert!(!html.contains("style="), "inline style");
-    assert!(!html.contains("<script"), "script");
+    // Only the Ctrl K palette's own file (#1028 B3, D-136).
+    let rest = html.replace(crate::palette_tag(), "");
+    assert!(!rest.contains("<script"), "script");
 }
 
 #[test]

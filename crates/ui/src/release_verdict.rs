@@ -265,7 +265,10 @@ mod tests {
             "{table}"
         );
         assert!(!table.contains("/replays/plain-session"), "{table}");
-        assert!(!html.contains("style=") && !html.contains("<script"));
+        assert!(
+            !html.contains("style=")
+                && !crate::palette_script::without_palette(&html).contains("<script")
+        );
     }
 
     #[test]

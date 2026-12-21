@@ -268,7 +268,10 @@ mod tests {
         assert!(new < old, "the newer day comes first");
         // Each entry is typed in words, not only by colour.
         assert!(html.contains("release") && html.contains("regression") && html.contains("note"));
-        assert!(!html.contains("style=") && !html.contains("<script"));
+        assert!(
+            !html.contains("style=")
+                && !crate::palette_script::without_palette(&html).contains("<script")
+        );
     }
 
     #[test]
@@ -294,7 +297,10 @@ mod tests {
         for h in [&admin, &viewer] {
             assert_eq!(h.matches("class=\"card empty\"").count(), 1);
             assert!(!h.contains("textarea"), "no question field while off");
-            assert!(!h.contains("style=") && !h.contains("<script"));
+            assert!(
+                !h.contains("style=")
+                    && !crate::palette_script::without_palette(h).contains("<script")
+            );
         }
         assert!(admin.contains("Set up AI"));
         assert!(!viewer.contains("Set up AI"));

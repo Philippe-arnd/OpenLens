@@ -49,11 +49,13 @@ mod maintenance;
 mod manage;
 mod my_tokens;
 mod next_actions;
+mod palette_script;
 mod password_toggle;
 mod player_assets;
 pub use browser_zone::{TZ_JS, tz_file, tz_src, tz_tag, with_tz_script};
 pub use copy_button::{COPY_JS, copy_file, copy_src, copy_tag};
 pub use dialog_script::{DIALOG_JS, dialog_file, dialog_src, dialog_tag};
+pub use palette_script::{PALETTE_JS, palette_file, palette_src, palette_tag};
 pub use password_toggle::{
     PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
 };

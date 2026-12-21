@@ -529,7 +529,9 @@ fn heat_cells_are_shaded_by_tenths() {
 fn the_board_has_no_inline_style_or_script() {
     for html in [page(&full()), shared_page(&full())] {
         assert!(!html.contains(" style="), "{html}");
-        assert!(!html.contains("<script"), "{html}");
+        // Only the Ctrl K palette's own file (#1028 B3, D-136).
+        let rest = html.replace(crate::palette_tag(), "");
+        assert!(!rest.contains("<script"), "{html}");
     }
 }
 

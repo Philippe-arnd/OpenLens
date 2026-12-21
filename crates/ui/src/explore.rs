@@ -170,7 +170,7 @@ pub fn breakdown(
                 h1 { "Break down by " (label.to_lowercase()) }
                 p.muted { "Last 30 days, " @if by == "environment" { "every environment" } @else { strong { (f.environment) } } ". Role: the one each event was sent with." }
             } }
-            nav.tabs aria-label="Dimension" {
+            nav.section-tabs aria-label="Dimension" {
                 @for (k, l) in BREAKDOWNS {
                     a href=(filtered_href(p.id, "/breakdown", f, &[("by", k)])) aria-current=[(*k == by).then_some("page")] { (l) }
                 }

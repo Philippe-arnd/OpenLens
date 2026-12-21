@@ -70,15 +70,77 @@ pub fn goto_sections(id: &str, q: &str) -> (Vec<GotoPlace>, Vec<GotoPlace>) {
 /// The sidebar's field: a plain GET form, its suggestions rendered by the
 /// server. Only the section names are suggested: the layout has no feature
 /// map at hand, and reading one for every page would cost every page a
-/// lookup (features are still found when typed, by the route).
+/// lookup (features are still found when typed, by the route). It reads
+/// "Search" on one line (#1028 B3); the Ctrl K hint is rendered hidden and
+/// shown by the palette's script, the only thing that makes it true.
 pub(crate) fn goto_form(p: &ProjectInfo<'_>) -> Markup {
     html! {
         form.goto method="get" action={ "/p/" (p.id) "/go" } role="search" {
-            label.sr-only for="goto-q" { "Go to a section, feature or person" }
-            input #goto-q type="search" name="q" list="goto-list" maxlength=(GOTO_MAX) placeholder="Go to…" autocomplete="off";
+            label.sr-only for="goto-q" { "Search: go to a section, feature or person" }
+            input #goto-q type="search" name="q" list="goto-list" maxlength=(GOTO_MAX) placeholder="Search" autocomplete="off";
+            kbd.kbd-hint hidden aria-hidden="true" { "Ctrl K" }
             datalist #goto-list {
                 @for (label, _) in places().into_iter().take(LIST_MAX) {
                     option value=(label) {}
+                }
+            }
+        }
+    }
+}
+
+/// Actions anyone in a project can take: (what, page and dialog id).
+/// Each link opens the page that holds the dialog, and the dialog script
+/// opens the dialog the `#id` names; without script the page is one click
+/// from it. Only actions whose dialog the reader is sure to find are
+/// listed.
+const PROJECT_ACTIONS: &[(&str, &str)] = &[("Add a note to the timeline", "/timeline#add-note")];
+
+/// The project actions only admins can take: their dialogs are rendered
+/// for admins only. Set an objective also needs a goal to group, which
+/// the layout cannot know; an admin without one lands on Goals, where
+/// setting a goal comes first.
+const PROJECT_ADMIN_ACTIONS: &[(&str, &str)] = &[
+    ("Set an objective", "/goals#set-objective"),
+    ("Set an availability target", "/uptime#set-target"),
+    ("Plan a maintenance window", "/uptime#plan-maintenance"),
+];
+
+/// The actions only admins can take, on the instance's pages.
+const ADMIN_ACTIONS: &[(&str, &str)] = &[
+    ("Invite someone", "/users#invite"),
+    ("Create an API token", "/settings/tokens#create-token"),
+    ("Add an alert channel", "/settings/alerts#add-channel"),
+];
+
+/// The Ctrl K / ⌘K palette (#1028 B3): a native popover with the Go to…
+/// form and the links it can open, all rendered here: every section and
+/// tab, the projects, and the actions. The phone's Search button opens it
+/// without script; `palette.js` adds the shortcut, filtering and the arrow
+/// keys over these links (it renders no data of its own).
+pub(crate) fn palette(p: &ProjectInfo<'_>, admin: bool) -> Markup {
+    let kind = |k: &'static str| html! { " " small.muted { (k) } };
+    html! {
+        div.palette #palette popover role="dialog" aria-label="Search" {
+            form method="get" action={ "/p/" (p.id) "/go" } role="search" {
+                label.sr-only for="palette-q" { "Search pages and actions, or type a feature or a person" }
+                input #palette-q type="search" name="q" maxlength=(GOTO_MAX) placeholder="Search pages, actions, features, people…" autocomplete="off";
+            }
+            ul #palette-list aria-label="Pages and actions" {
+                @for (label, path) in places() {
+                    li { a href={ "/p/" (p.id) (path) } { (label) (kind("Page")) } }
+                }
+                li { a href="/projects" { "Projects" (kind("Page")) } }
+                li { a href="/me" { "My profile" (kind("Page")) } }
+                @for (label, path) in PROJECT_ACTIONS {
+                    li { a href={ "/p/" (p.id) (path) } { (label) (kind("Action")) } }
+                }
+                @if admin {
+                    @for (label, path) in PROJECT_ADMIN_ACTIONS {
+                        li { a href={ "/p/" (p.id) (path) } { (label) (kind("Action")) } }
+                    }
+                    @for (label, path) in ADMIN_ACTIONS {
+                        li { a href=(path) { (label) (kind("Action")) } }
+                    }
                 }
             }
         }
@@ -117,6 +179,65 @@ pub fn goto_results(p: &ProjectInfo<'_>, q: &str, places: &[GotoPlace], exact: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn demo() -> ProjectInfo<'static> {
+        ProjectInfo {
+            id: "app",
+            name: "App",
+            key: "k",
+        }
+    }
+
+    /// #1028 B3: the palette's data is links already in the page, every
+    /// section and tab among them; the admins' actions only for admins;
+    /// without script its form still looks a name up.
+    #[test]
+    fn the_palette_lists_every_place_and_the_actions_as_links() {
+        let html = palette(&demo(), false).into_string();
+        assert!(html.contains(r#"id="palette" popover"#), "{html}");
+        assert!(html.contains(r#"<form method="get" action="/p/app/go""#));
+        let list = &html[html.find(r#"id="palette-list""#).unwrap_or(0)..];
+        for (label, path) in places() {
+            assert!(
+                list.contains(&format!(r#"href="/p/app{path}">{label} "#)),
+                "{label}"
+            );
+        }
+        assert!(list.contains(r#"href="/p/app/timeline#add-note""#));
+        // A viewer is offered no action whose dialog only admins get.
+        for (_, path) in PROJECT_ADMIN_ACTIONS.iter().chain(ADMIN_ACTIONS) {
+            assert!(!list.contains(&format!("{path}\"")), "{path}: {list}");
+        }
+        let admin = palette(&demo(), true).into_string();
+        assert!(admin.contains(r#"href="/users#invite">Invite someone"#));
+        assert!(admin.contains(r#"href="/p/app/goals#set-objective">Set an objective"#));
+        // The shortcut hint is hidden until the script shows it.
+        let form = goto_form(&demo()).into_string();
+        assert!(form.contains(r#"<kbd class="kbd-hint" hidden"#), "{form}");
+        assert!(form.contains(r#"placeholder="Search""#), "{form}");
+    }
+
+    /// Every action names a dialog that exists, so the `#id` opens it.
+    #[test]
+    fn every_palette_action_names_an_existing_dialog() {
+        let src = [
+            include_str!("goals.rs"),
+            include_str!("slo.rs"),
+            include_str!("maintenance.rs"),
+            include_str!("team.rs"),
+            include_str!("settings.rs"),
+            include_str!("alert_channels.rs"),
+        ]
+        .concat();
+        for (_, path) in PROJECT_ACTIONS
+            .iter()
+            .chain(PROJECT_ADMIN_ACTIONS)
+            .chain(ADMIN_ACTIONS)
+        {
+            let id = path.split('#').nth(1).unwrap_or_default();
+            assert!(src.contains(&format!("id: \"{id}\"")), "{path}");
+        }
+    }
 
     #[test]
     fn a_section_or_tab_name_is_found_whatever_its_case() {
