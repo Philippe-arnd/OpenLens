@@ -260,7 +260,10 @@ impl Side {
             "tasks_per_session" => Some((self.tasks_per_session(), self.enough())),
             "task_completion" => {
                 let v = self.value();
-                Some((v.rate?, v.started >= MIN_SESSIONS)).filter(|_| v.completion)
+                if !v.completion {
+                    return None;
+                }
+                Some((v.rate?, v.started >= MIN_SESSIONS))
             }
             "lcp_p75" => vital("LCP"),
             "inp_p75" => vital("INP"),

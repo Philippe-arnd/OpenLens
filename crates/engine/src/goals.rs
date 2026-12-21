@@ -827,9 +827,10 @@ pub fn kpi_values(b: &Board, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
         // Task completion (D-165) only: a map without success events has
         // no task started, and its share of sessions is not this KPI.
         "task_completion" => (
-            Some(b.sessions.value)
-                .filter(|v| v.completion)
-                .and_then(|v| v.rate),
+            b.sessions
+                .value
+                .rate
+                .filter(|_| b.sessions.value.completion),
             rel.iter()
                 .filter(|r| r.value.completion)
                 .filter_map(|r| {
