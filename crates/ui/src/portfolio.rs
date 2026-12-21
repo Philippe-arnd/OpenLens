@@ -85,7 +85,7 @@ fn row(r: &Row) -> Markup {
                 Some(o) => {
                     td.num { (compact(o.reach)) }
                     td.num { (compact(o.visitors)) }
-                    td.num { (rate(o.value.map(|v| html! { (format!("{v:.2}")) }), o.not_enough_data.as_deref())) }
+                    td.num { (rate(o.value.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
                     td.num { (share(o.retention)) }
                     td.num { (rate(o.quality.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
                     td.num { @match o.speed_ms { Some(ms) => { (format!("{:.1}", ms / 1000.0)) " s" }, None => span.muted { "—" } } }

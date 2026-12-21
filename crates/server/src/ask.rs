@@ -119,7 +119,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "propose_goal",
-            description: "Propose a goal (the person confirms it): kpi key (error_rate, bounce_rate, avg_secs, tasks_per_session, stickiness, dau, mau, success:<feature>), target in KPI units (a share as 0-1), deadline YYYY-MM-DD.",
+            description: "Propose a goal (the person confirms it): kpi key (error_rate, bounce_rate, avg_secs, task_completion, stickiness, dau, mau, success:<feature>), target in KPI units (a share as 0-1), deadline YYYY-MM-DD.",
             schema: obj(
                 json!({ "kpi": { "type": "string" }, "target": { "type": "number" }, "deadline": { "type": "string" } }),
                 &["kpi", "target", "deadline"],
@@ -303,7 +303,7 @@ async fn run_tool(
             match ask_cmd::Board::run(state, &caller, input).await {
                 Ok(b) => {
                     let mut t = format!(
-                        "dau\twau\tmau\tstickiness\tsessions\tbounce\terror_rate\tavg_secs\n{}\t{}\t{}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.0}\n\nrelease\tfirst_seen\tusers\tsessions\terror_rate\tbounce\ttasks_per_session",
+                        "dau\twau\tmau\tstickiness\tsessions\tbounce\terror_rate\tavg_secs\t{}\n{}\t{}\t{}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.0}\t{}\n\nrelease\tfirst_seen\tusers\tsessions\terror_rate\tbounce\ttasks_per_session (shown, not judged)\t{}",
                         b.users.dau,
                         b.users.wau,
                         b.users.mau,
@@ -311,18 +311,22 @@ async fn run_tool(
                         b.sessions.count,
                         b.sessions.bounce_rate,
                         b.sessions.error_rate,
-                        b.sessions.avg_secs
+                        b.sessions.avg_secs,
+                        value_name(&b.sessions.value),
+                        value_cell(&b.sessions.value),
+                        value_name(&b.sessions.value)
                     );
                     for r in b.releases.iter().take(MAX_ROWS) {
                         t.push_str(&format!(
-                            "\n{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.2}",
+                            "\n{}\t{}\t{}\t{}\t{:.3}\t{:.3}\t{:.2}\t{}",
                             r.release,
                             r.first_seen.get(..10).unwrap_or(&r.first_seen),
                             r.users,
                             r.sessions,
                             r.error_rate,
                             r.bounce_rate,
-                            r.tasks_per_session
+                            r.tasks_per_session,
+                            value_cell(&r.value)
                         ));
                     }
                     t.push_str("\n\nfeature\tuses\tusers\tcompleted_users");
@@ -915,6 +919,20 @@ pub(crate) async fn export(
         axum::http::HeaderValue::from_static("text/markdown; charset=utf-8"),
     );
     r
+}
+
+/// The column name of the value number (D-165).
+fn value_name(v: &openlens_engine::TaskValue) -> &'static str {
+    if v.completion {
+        "task_completion"
+    } else {
+        "sessions_with_a_task"
+    }
+}
+
+/// The value number as a share, or `-` with no task started.
+fn value_cell(v: &openlens_engine::TaskValue) -> String {
+    v.rate.map_or_else(|| "-".to_owned(), |r| format!("{r:.3}"))
 }
 
 #[cfg(test)]

@@ -170,6 +170,11 @@ pub struct Side {
     pub task_sessions: i64,
     /// Completed tasks.
     pub tasks: i64,
+    /// The map declares success events: the value is task completion over
+    /// [`Side::features`], else the share of sessions with a completed
+    /// task (D-165).
+    #[serde(default)]
+    pub completion: bool,
     /// Mean length of the sessions that are not bounces, seconds.
     pub avg_secs: f64,
     /// LCP, INP and CLS at p75.
@@ -214,10 +219,24 @@ impl Side {
     pub fn task_rate(&self) -> f64 {
         share(self.task_sessions, self.sessions)
     }
-    /// Completed tasks per session.
+    /// Completed tasks per session: shown, not judged (D-165).
     #[must_use]
     pub fn tasks_per_session(&self) -> f64 {
         share(self.tasks, self.sessions)
+    }
+    /// The value number (D-165): task completion over the features with a
+    /// success event, else the share of sessions with a completed task.
+    #[must_use]
+    pub fn value(&self) -> crate::TaskValue {
+        if self.completion {
+            crate::TaskValue::new(
+                self.features.iter().map(|f| f.sessions).sum(),
+                self.features.iter().map(|f| f.succeeded).sum(),
+                true,
+            )
+        } else {
+            crate::TaskValue::new(self.sessions, self.task_sessions, false)
+        }
     }
     /// Enough sessions to test a share.
     fn enough(&self) -> bool {
@@ -239,6 +258,10 @@ impl Side {
             "bounce_rate" => Some((self.bounce_rate(), self.enough())),
             "avg_secs" => Some((self.avg_secs, self.enough())),
             "tasks_per_session" => Some((self.tasks_per_session(), self.enough())),
+            "task_completion" => {
+                let v = self.value();
+                Some((v.rate?, v.started >= MIN_SESSIONS)).filter(|_| v.completion)
+            }
             "lcp_p75" => vital("LCP"),
             "inp_p75" => vital("INP"),
             "cls_p75" => vital("CLS"),
@@ -344,6 +367,17 @@ pub fn errors_regressed(new_sessions: i64, new_bad: i64, old_sessions: i64, old_
     new_sessions >= 2 * MIN_GROUP && rn > ro * 1.5 && rn - ro > 0.03
 }
 
+/// The check key of a value number (D-165): `task_completion`, else
+/// `task_rate` (the share of sessions with a completed task).
+#[must_use]
+pub fn value_key(v: &crate::TaskValue) -> &'static str {
+    if v.completion {
+        "task_completion"
+    } else {
+        "task_rate"
+    }
+}
+
 fn pct(r: f64) -> String {
     format!("{:.1}%", r * 100.0)
 }
@@ -444,11 +478,14 @@ pub fn compare_for(
             MIN_MOVE,
             &|pv| pv < ALPHA,
         ));
+        // The value number (D-165): task completion, else the share of
+        // sessions with a completed task.
+        let (cv, pv) = (c.value(), p.value());
         checks.push(share_check(
-            "task_rate",
-            "Sessions with a completed task",
-            (c.task_rate(), c.sessions),
-            (p.task_rate(), p.sessions),
+            value_key(&cv),
+            cv.label(),
+            (cv.rate.unwrap_or(0.0), cv.started),
+            (pv.rate.unwrap_or(0.0), pv.started),
             true,
             MIN_MOVE,
             &|pv| pv < ALPHA,
@@ -805,6 +842,46 @@ mod tests {
         );
         assert_eq!(r.verdict, Some(Verdict::Healthy), "{:?}", r.reasons);
         assert!(r.checks.iter().all(|c| c.outcome != Outcome::Worse));
+    }
+
+    /// With success events, the value checked is task completion (D-165):
+    /// fewer started tasks completed is worse even when as many sessions
+    /// complete one.
+    #[test]
+    fn with_success_events_fewer_completed_tasks_is_worse_whatever_the_sessions() {
+        let with = |release: &str, succeeded: i64| Side {
+            completion: true,
+            features: vec![FeatureUse {
+                feature: "checkout".into(),
+                sessions: 400,
+                succeeded,
+            }],
+            ..side(release, 150, 500, 10)
+        };
+        let r = compare(
+            "production",
+            &with("v2", 200),
+            Some(&with("v1", 320)),
+            30,
+            &[],
+        );
+        let value = r.checks.iter().find(|c| c.key == "task_completion");
+        assert!(
+            value.is_some_and(|c| c.judged && c.outcome == Outcome::Worse),
+            "{:?}",
+            r.checks
+        );
+        assert!(r.checks.iter().all(|c| c.key != "task_rate"));
+        assert_eq!(r.verdict, Some(Verdict::Regressed), "{:?}", r.reasons);
+        // Without success events, the share of sessions is checked.
+        let r = compare(
+            "production",
+            &side("v2", 120, 400, 8),
+            Some(&side("v1", 150, 500, 10)),
+            30,
+            &[],
+        );
+        assert!(r.checks.iter().any(|c| c.key == "task_rate"));
     }
 
     #[test]

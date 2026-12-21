@@ -672,7 +672,7 @@ pub async fn board_reusing(
     ) = futures::try_join!(
         insights::compute(q, project, &card_rows, f, ident, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
-        insights::flag_cohorts(q, project, &src, f),
+        insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
         insights::funnels(q, project, &src, f, &funnel_defs),
         tasks::task_times(q, project, map.map(|(m, _)| m), f, &successes),
         tasks::resurrected(q, project, &p90, f, churn),

@@ -204,7 +204,10 @@ fn flag(r: &Running) -> Markup {
                 @match &r.cohort {
                     Some(c) => {
                         "Sessions with errors " (pct(c.with.error_rate)) " with it, " (pct(c.without.error_rate)) " without; "
-                        "tasks per session " (format!("{:.2}", c.with.tasks_per_session)) " vs " (format!("{:.2}", c.without.tasks_per_session)) " · "
+                        @if let (Some(w), Some(o)) = (c.with.value.rate, c.without.value.rate) {
+                            (if c.with.value.completion { "task completion " } else { "sessions with a completed task " })
+                            (pct(w)) " vs " (pct(o)) " · "
+                        }
                         (confidence(r.p()))
                     }
                     None => { span.muted { "No session carried it in the last 30 days yet." } }
@@ -360,6 +363,7 @@ mod tests {
             without: stats(0.034, 2.4),
             p_errors: Some(p),
             p_tasks: None,
+            p_value: None,
         };
         let b = Board {
             in_flight: InFlight {

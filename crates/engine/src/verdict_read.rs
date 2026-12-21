@@ -195,6 +195,7 @@ async fn sides(
                 error_sessions: int(r, "bad"),
                 task_sessions: int(r, "with_task"),
                 tasks: int(r, "tasks"),
+                completion: !successes.is_empty(),
                 avg_secs: float(r, "avg_secs"),
                 ..Side::default()
             },

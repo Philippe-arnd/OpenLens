@@ -191,7 +191,7 @@ A goal targets one of the KPIs below (#235, #272). Goals read the fixed windows,
 
 | Goal KPI | Definition | Weekly trend |
 | --- | --- | --- |
-| Engagement and technical | Sessions with errors, bounce rate, average session, tasks per session, stickiness, DAU, MAU, LCP, INP and CLS at p75, and `success:<feature>` (the share of a feature's users who reach its success event), as defined above. | Per release, else per week. |
+| Engagement and technical | Sessions with errors, bounce rate, average session, task completion (D-165; goals set on tasks per session before it keep it, new ones cannot), stickiness, DAU, MAU, LCP, INP and CLS at p75, and `success:<feature>` (the share of a feature's users who reach its success event), as defined above. | Per release, else per week. |
 | **Revenue** (`revenue`) | Revenue (see Users) of the last 30 days, in the map's display currency, or in the single currency events use. Refused when amounts come in several currencies that the map's `revenue:` rates do not convert into one, and when no success event carries an amount. | The revenue of the 30 days ending each week (16 weeks read, plus 30 days). |
 | **Free → paid conversion** (`paid_conversion`) | The free → paid conversion of the Plans section. Needs `plans:` with a free plan and a paid one, and a free user old enough to judge. | Per week of first visit: the share of that week's free users who converted. |
 | **Visitor → account rate** (`signup_rate`) | The lifecycle's visitor → account rate over the last 30 days, its lower bound. Needs anonymous traffic, and is refused in cookieless mode. | None: a goal on it shows its gap and *no trend yet*. |

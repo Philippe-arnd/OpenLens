@@ -61,9 +61,13 @@ pub struct Outcomes {
     pub visitors: i64,
     /// Sessions of the last 7 days, what value and quality are rates of.
     pub sessions: i64,
-    /// Value: completed tasks per session; none with fewer than
-    /// [`MIN_SESSIONS`] sessions (see `not_enough_data`).
+    /// Value (D-165): the task completion rate, else the share of
+    /// sessions with a completed task (`value_is_completion` says which);
+    /// none with fewer than [`MIN_SESSIONS`] sessions (see
+    /// `not_enough_data`) or no task started.
     pub value: Option<f64>,
+    /// Whether `value` is the task completion rate.
+    pub value_is_completion: bool,
     /// Retention: the churn rate (share of users who left).
     pub retention: Option<f64>,
     /// Quality: the share of sessions with an error; none with fewer than
@@ -98,7 +102,8 @@ impl Outcomes {
             reach: b.users.wau,
             visitors: b.users.mau + b.users.anonymous,
             sessions: s.count,
-            value: enough.then_some(s.tasks_per_session),
+            value: s.value.rate.filter(|_| enough),
+            value_is_completion: s.value.completion,
             retention: b.churn.as_ref().and_then(crate::churn::ChurnLine::rate),
             quality: enough.then_some(s.error_rate),
             speed_ms: b
