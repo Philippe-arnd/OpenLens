@@ -11,10 +11,10 @@ const SCRIPTS: &[(&str, &str)] = &[
     ("tz.js", crate::TZ_JS),
 ];
 
-/// Each file, gzipped (D-136).
-const FILE_BUDGET_GZ: usize = 2 * 1024;
-/// All of them together, gzipped (D-136).
-const TOTAL_BUDGET_GZ: usize = 8 * 1024;
+/// Each file, gzipped (D-136, D-164).
+const FILE_BUDGET_GZ: usize = 4 * 1024;
+/// All of them together, gzipped (D-136, D-164).
+const TOTAL_BUDGET_GZ: usize = 20 * 1024;
 
 fn gzip_best(s: &str) -> usize {
     use std::io::Write;
