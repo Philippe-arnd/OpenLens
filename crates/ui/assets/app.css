@@ -24,10 +24,9 @@
     --tint: 11%;
     --r-l: 16px; --r: 12px; --r-s: 8px; --r-pill: 999px;
     --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-    --step--1: 12.5px; --step-0: 14px; --step-1: 15.5px; --step-2: 19px; --step-3: 26px; --step-4: 34px;
-    --shadow: 0 0 0 1px light-dark(transparent, oklch(100% 0 0 / .02)),
-              0 1px 2px light-dark(oklch(20% 0.02 285 / .04), transparent),
-              0 6px 20px -12px light-dark(oklch(20% 0.02 285 / .12), transparent);
+    --step--1: 12.5px; --step-0: 14px; --step-1: 15px; --step-2: 16px; --step-3: 20px; --step-4: 24px;
+    /* v3 (#1028): flat cards, a hairline and the faintest lift. */
+    --shadow: 0 1px 2px light-dark(oklch(20% 0.02 285 / .04), transparent);
     /* Earlier names, kept as aliases until the components move to v2. */
     --violet: var(--accent); --mint: var(--good); --sky: var(--info); --sun: var(--warn); --coral: var(--bad);
     /* The logo keeps the v1 colours exactly (the aliases above follow the v2 status tones). */
@@ -50,15 +49,15 @@
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
   a { color: var(--violet); text-decoration: none; }
   a:hover { text-decoration: underline; text-underline-offset: 3px; }
-  /* Type scale (v2): page title --step-4, card title --step-2, sub-heading --step-1. */
+  /* Type scale (v3, #1028): page title 24 px, section and card title 16 px, sub-heading 15 px. */
   h1, h2, h3 { text-wrap: balance; letter-spacing: -.018em; }
-  h1 { font-size: var(--step-4); line-height: 1.1; font-weight: 600; letter-spacing: -.03em; margin: 0; }
+  h1 { font-size: var(--step-4); line-height: 1.2; font-weight: 600; letter-spacing: -.02em; margin: 0; }
   h2 { font-size: var(--step-2); line-height: 1.3; font-weight: 600; margin: 0 0 14px; display: flex; align-items: center; gap: 8px; color: var(--ink); }
   h3 { font-size: var(--step-1); font-weight: 600; }
   p { text-wrap: pretty; }
   code, .mono, pre { font-family: var(--mono); font-size: .92em; }
   .muted { color: var(--muted); } .small { font-size: var(--step--1); } .center { text-align: center; }
-  .icon { width: 16px; height: 16px; flex: none; vertical-align: -3px; }
+  .icon { width: 16px; height: 16px; flex: none; vertical-align: -3px; stroke-width: 1.75; }
   button { font: inherit; font-weight: 500; font-size: 13px; border: 1px solid var(--ink); border-radius: var(--r-s); padding: 7px 14px;
     cursor: pointer; background: var(--ink); color: var(--bg); }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -96,7 +95,7 @@
   /* Small text links are still 24 × 24 px targets (WCAG 2.5.8, #303). */
   .small a, a.small { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; }
   /* The sidebar, collapsible to icons by a cookie (#170); hidden on a phone (#801). */
-  .side { position: sticky; top: 0; flex: none; box-sizing: border-box; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; overflow-x: hidden; z-index: 2; }
+  .side { position: sticky; top: 0; flex: none; box-sizing: border-box; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--bg); overflow-y: auto; overflow-x: hidden; z-index: 2; }
   :is(.side, .drawer) .switch { display: flex; align-items: center; border: 1px solid var(--line); color: var(--ink); font-weight: 500; margin-bottom: 6px; }
   .side .switch:hover { text-decoration: none; }
   img.picon { flex: none; width: 24px; height: 24px; border-radius: 7px; object-fit: contain; }
@@ -143,6 +142,8 @@
   .btn.danger-solid:hover { background: color-mix(in oklab, var(--bad) 85%, var(--ink)); border-color: transparent; }
   :is(.btn, button)[disabled] { opacity: .55; cursor: not-allowed; }
   :is(.btn, button)[hidden] { display: none; }
+  /* Touch targets of 44 px on touch screens (v3, #1028). */
+  @media (pointer: coarse) { .btn, .side-nav a, .section-tabs a { min-height: 44px; } }
   .pw-toggle { grid-column: 1 / -1; justify-self: start; align-self: start; }
 
   /* Page heading (the v2 page head): title, one muted line, actions at the end. */
@@ -595,7 +596,8 @@
   .side form.goto input { height: 36px; padding: 0 10px; border-radius: var(--r-s); background: var(--bg); font-size: 13px; }
   .side form.goto input::placeholder { color: var(--muted); }
   .side-nav a { min-height: 36px; padding: 0 10px; border-radius: var(--r-s); font-size: var(--step-0); font-weight: 450; }
-  .side-nav a[aria-current="page"] { color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); font-weight: 550; }
+  .side-nav a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }
+  .side-nav a[aria-current="page"] .icon { color: var(--accent); }
   .side-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); }
   .me { anchor-name: --me; display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-s);
     background: transparent; color: var(--ink); font-size: var(--step-0); font-weight: 500; text-align: left; }
@@ -953,7 +955,7 @@
 
   /* Page head */
   .page-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px 24px; }
-  .page-head h1 { margin: 0; font-size: var(--step-4); font-weight: 600; line-height: 1.1; letter-spacing: -.03em; }
+  .page-head h1 { margin: 0; font-size: var(--step-4); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
   .page-head p { margin: 6px 0 0; max-width: 72ch; color: var(--muted); }
   .page-head > div > p:first-of-type { font-size: var(--step-1); }
   .page-head p strong { color: var(--ink); font-weight: 550; }

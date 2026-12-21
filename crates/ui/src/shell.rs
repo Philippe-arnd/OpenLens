@@ -74,7 +74,7 @@ pub(crate) const NAV: &[NavGroup] = &[
     },
     NavGroup {
         label: "People",
-        icon: "globe",
+        icon: "people",
         tabs: &[
             ("/audience", "Audience", &["Audience", "Person"]),
             ("/retention", "Retention", &["Retention"]),
@@ -389,7 +389,7 @@ fn user_menu(title: &str, signed: bool) -> Markup {
     let scope = scope_of(title).map(|s| s.1);
     let fold = html! {
         a.nav-toggle.collapse href="/nav/collapsed" title="Collapse the menu" aria-label="Collapse the menu" { (icon("sidebar")) }
-        a.nav-toggle.expand href="/nav/expanded" title="Expand the menu" aria-label="Expand the menu" { (icon("sidebar")) }
+        a.nav-toggle.expand href="/nav/expanded" title="Expand the menu" aria-label="Expand the menu" { (icon("sidebar-open")) }
     };
     html! {
         @if signed {
