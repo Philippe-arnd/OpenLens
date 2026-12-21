@@ -90,6 +90,8 @@ async fn sides(
         task: &task,
         rolled: rolled_sessions,
         now,
+        // Task completion comes from the features query below.
+        completion: None,
     };
     // Users are people (#950, D-150): the identified ones, as on the
     // board, unless the project never identified anyone. The sessions are

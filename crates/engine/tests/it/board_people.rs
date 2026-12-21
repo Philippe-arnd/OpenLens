@@ -17,7 +17,7 @@ fn map(version: i64) -> FeatureMap {
     let billing = if version == 1 { "/billing" } else { "/pay" };
     parse(&format!(
         "roles:\n  - key: staff\n    match: [admin]\n  - key: member\n    match: [member]\n\
-         features:\n  - key: search\n    name: Search\n    entry: {{ routes: ['/search'] }}\n\
+         features:\n  - key: search\n    name: Search\n    entry: {{ routes: ['/search'] }}\n    success: search_done\n\
          \x20 - key: billing\n    name: Billing\n    entry: {{ routes: ['{billing}'] }}\n"
     ))
     .map
@@ -54,8 +54,12 @@ fn seed() -> tempfile::TempDir {
                     - Duration::days(k)
                     - Duration::minutes(60 * (1 + n as i64 + i as i64) + 30);
                 let path = paths[(k as usize + i + n) % paths.len()];
+                // Search's success event on every other day: some of its
+                // tasks complete, some do not (D-165).
                 let (event, feature) = if n == 2 {
                     ("$click", Some("search"))
+                } else if n == 1 && k % 2 == 0 {
+                    ("search_done", None)
                 } else {
                     ("$pageview", None)
                 };
@@ -170,15 +174,22 @@ fn people(b: &Board) -> String {
 fn sessions(b: &Board) -> String {
     let s = &b.sessions;
     let sessions = format!(
-        "sessions {} {:.3} {:.6} {:.6} {:.6}",
-        s.count, s.avg_secs, s.bounce_rate, s.error_rate, s.tasks_per_user_day
+        "sessions {} {:.3} {:.6} {:.6} {:.6} value {} {} {}",
+        s.count,
+        s.avg_secs,
+        s.bounce_rate,
+        s.error_rate,
+        s.tasks_per_user_day,
+        s.value.started,
+        s.value.completed,
+        s.value.completion
     );
     let releases: Vec<String> = b
         .releases
         .iter()
         .map(|r| {
             format!(
-                "{} {} {} {} {:.6} {:.3} {:.6} {:.6}",
+                "{} {} {} {} {:.6} {:.3} {:.6} {:.6} value {} {}",
                 r.release,
                 r.first_seen,
                 r.users,
@@ -186,7 +197,9 @@ fn sessions(b: &Board) -> String {
                 r.error_rate,
                 r.avg_secs,
                 r.bounce_rate,
-                r.tasks_per_session
+                r.tasks_per_session,
+                r.value.started,
+                r.value.completed
             )
         })
         .collect();
@@ -332,6 +345,41 @@ async fn a_day_rolled_with_an_older_map_is_read_from_its_events() {
     );
     let b1 = board(&q, "p", &f, Some((&m1, 1))).await.unwrap();
     assert!(b1.unavailable_days.is_empty());
+}
+
+/// The value number (#1034, D-165): with a success event, task
+/// completion counts one task per session and feature with a success
+/// event, and only some complete; without one, it is the share of
+/// sessions with a completed task.
+#[tokio::test]
+async fn the_value_is_task_completion_with_a_success_event_else_the_share_of_sessions() {
+    let dir = seed();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let f = Filters::default();
+    let m = map(1);
+    let b = board(&q, "p", &f, Some((&m, 1))).await.unwrap();
+    let v = b.sessions.value;
+    assert!(v.completion, "{v:?}");
+    assert!(v.completed > 0 && v.completed < v.started, "{v:?}");
+    // One task per session at most: search is the one feature with a
+    // success event.
+    assert!(v.started <= b.sessions.count, "{v:?}");
+    assert!(
+        b.releases
+            .iter()
+            .any(|r| r.value.completion && r.value.started > 0)
+    );
+    // Without a success event: every session is counted, and a session
+    // with any feature use has a completed task.
+    let bare =
+        parse("features:\n  - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n")
+            .map
+            .unwrap();
+    let b = board(&q, "p", &f, Some((&bare, 1))).await.unwrap();
+    let v = b.sessions.value;
+    assert!(!v.completion, "{v:?}");
+    assert_eq!(v.started, b.sessions.count);
+    assert!(v.completed > 0, "{v:?}");
 }
 
 #[tokio::test]

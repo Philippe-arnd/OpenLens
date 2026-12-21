@@ -413,8 +413,60 @@ pub struct Sessions {
     /// Completed tasks (success events; feature uses without a map) per
     /// active user-day.
     pub tasks_per_user_day: f64,
-    /// Completed tasks per session, as the releases table counts them.
+    /// Completed tasks per session, as the releases table counts them:
+    /// shown, not judged (D-165).
     pub tasks_per_session: f64,
+    /// The value number (D-165): task completion, else the share of
+    /// sessions with a completed task.
+    pub value: TaskValue,
+}
+
+/// The value number of a period or a release (#1034, D-165).
+///
+/// With success events in the map, it is the **task completion rate**: a
+/// task is started by a session that uses a feature with a success event
+/// (one per session and feature), and completed when that session reaches
+/// the feature's success event. Without success events, it is the **share
+/// of sessions with a completed task** (any feature use), the release
+/// verdict's unit. Both are proportions, judged with the two-proportion
+/// test.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct TaskValue {
+    /// Tasks started, or sessions without success events.
+    pub started: i64,
+    /// Of those, completed (sessions with a completed task without success
+    /// events).
+    pub completed: i64,
+    /// Whether this is the task completion rate (the map declares success
+    /// events) rather than the share of sessions with a completed task.
+    pub completion: bool,
+    /// `completed / started`; none with nothing started.
+    pub rate: Option<f64>,
+}
+
+impl TaskValue {
+    /// From its counts.
+    #[must_use]
+    pub fn new(started: i64, completed: i64, completion: bool) -> Self {
+        let started = started.max(0);
+        let completed = completed.clamp(0, started);
+        Self {
+            started,
+            completed,
+            completion,
+            rate: (started > 0).then(|| completed as f64 / started as f64),
+        }
+    }
+
+    /// What it is, as a tile or a check names it.
+    #[must_use]
+    pub fn label(&self) -> &'static str {
+        if self.completion {
+            "Task completion"
+        } else {
+            "Sessions with a completed task"
+        }
+    }
 }
 
 /// One Web Vital at p75.
@@ -487,8 +539,10 @@ pub struct ReleaseRow {
     pub avg_secs: f64,
     /// Share of single-event sessions.
     pub bounce_rate: f64,
-    /// Feature uses per session.
+    /// Completed tasks per session: shown, not judged (D-165).
     pub tasks_per_session: f64,
+    /// The value number of the release (D-165).
+    pub value: TaskValue,
 }
 
 /// Everything the Focus board shows (M1 subset; insight cards come in M3).

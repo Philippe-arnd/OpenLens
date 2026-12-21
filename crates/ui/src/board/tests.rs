@@ -286,6 +286,7 @@ pub(super) fn full() -> Board {
         error_rate: 0.33,
         tasks_per_user_day: 2.0,
         tasks_per_session: 2.48,
+        ..Sessions::default()
     };
     Board {
         total_events: 100,
@@ -312,6 +313,7 @@ pub(super) fn full() -> Board {
                     error_rate: 0.03,
                     tasks_per_user_day: 2.0,
                     tasks_per_session: 2.6,
+                    ..Sessions::default()
                 },
             },
             ..BoardWindow::default()
@@ -331,6 +333,7 @@ pub(super) fn full() -> Board {
                 avg_secs: 237.0,
                 bounce_rate: 0.0,
                 tasks_per_session: 2.48,
+                ..ReleaseRow::default()
             },
             ReleaseRow {
                 release: "v1".into(),
@@ -341,6 +344,7 @@ pub(super) fn full() -> Board {
                 avg_secs: 272.0,
                 bounce_rate: 0.032,
                 tasks_per_session: 2.76,
+                ..ReleaseRow::default()
             },
         ],
         retention_trend: openlens_engine::retention_trend(&cohorts()),
