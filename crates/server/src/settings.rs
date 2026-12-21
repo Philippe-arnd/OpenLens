@@ -61,6 +61,9 @@ pub(crate) struct Notice {
     /// *Sharing*: `?confirm=revoke&item=<id>`, that link's (#681).
     #[serde(default)]
     item: Option<String>,
+    /// *Alerts*: an add just refused, never from the query (#1028 B2).
+    #[serde(skip)]
+    failed: Option<openlens_ui::ChannelAddFailed>,
 }
 
 /// The days of a re-labelling form: empty is the default, anything not a
@@ -154,6 +157,34 @@ pub(crate) async fn environments_page(
         nq,
         openlens_ui::SettingsTab::Environments,
         openlens_ui::FormErrors::new(),
+    )
+    .await
+}
+
+/// The *Alerts* tab after a refused *Add a channel* (#1028 B2): a 400,
+/// the add dialog open with the error and what was typed.
+pub(crate) async fn alerts_failed(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    failed: openlens_ui::ChannelAddFailed,
+) -> Response {
+    let Some(viewer) = crate::auth::viewer(&state, &headers) else {
+        return crate::web::to_login();
+    };
+    let errors = failed.errors.clone();
+    let nq = Notice {
+        failed: Some(failed),
+        ..Notice::default()
+    };
+    page_at(
+        crate::access::Signed(viewer),
+        State(state),
+        headers,
+        id,
+        Query(nq),
+        openlens_ui::SettingsTab::Alerts,
+        errors,
     )
     .await
 }
@@ -291,8 +322,15 @@ async fn page_at(
     let channels = if tab == openlens_ui::SettingsTab::Alerts {
         // `?confirm=remove&item=<id>`: a channel's removal dialog (#681).
         let pending = openlens_ui::Pending::parse(nq.confirm.as_deref(), nq.item.as_deref());
-        crate::alert_channels::project_card(&state, &headers, &p.id, viewer.admin, pending.as_ref())
-            .await
+        crate::alert_channels::project_card(
+            &state,
+            &headers,
+            &p.id,
+            viewer.admin,
+            pending.as_ref(),
+            nq.failed.as_ref(),
+        )
+        .await
     } else {
         None
     };

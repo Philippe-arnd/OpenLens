@@ -560,6 +560,8 @@ fn page(
     let (body, dialog) = lift_dialog(PreEscaped(crate::table_names::name_tables(
         body.into_string(),
     )));
+    // The focus script, only on pages with an action dialog (#1028 B2).
+    let dialogs = body.0.contains(crate::dialog_script::MARK);
     html! {
         (DOCTYPE)
         html lang="en" data-theme=[prefs.theme] data-nav=[prefs.nav_collapsed.then_some("collapsed")] {
@@ -572,6 +574,7 @@ fn page(
                 title { (title) @if let Some(p) = project.filter(|_| scope_of(title).is_none()) { " · " (p.name) } " · OpenLens" }
                 link rel="stylesheet" href=(crate::css_href());
                 link rel="icon" type="image/svg+xml" href="/assets/favicon.svg";
+                @if dialogs { (PreEscaped(crate::dialog_tag())) }
             }
             body {
                 // #680: the first Tab stop skips the sidebar (WCAG 2.4.1).

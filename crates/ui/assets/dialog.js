@@ -1,0 +1,41 @@
+// OpenLens: action dialogs (#1028 B2, D-136, D-164). No dependency, no
+// inline code. Each `dialog.action-dialog` is a native popover opened by its
+// button without any script; this file only adds comfort: the first field
+// takes the focus on open, the focus goes back to the opener on close, and
+// Escape (or Cancel) also closes a dialog the server rendered open after a
+// failed post, which the browser shows in the page rather than as a popover.
+(function () {
+  "use strict";
+  if (!HTMLElement.prototype.hasOwnProperty("popover")) return;
+  var FIELD = "input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])";
+  document.querySelectorAll("dialog.action-dialog").forEach(function (d) {
+    var opener = document.querySelector('[popovertarget="' + d.id + '"]:not([popovertargetaction=hide])');
+    d.addEventListener("toggle", function (e) {
+      if (e.newState === "open") {
+        var f = d.querySelector(FIELD);
+        if (f) f.focus();
+      } else if (opener && d.contains(document.activeElement)) {
+        opener.focus();
+      }
+    });
+    function shut() {
+      if (d.matches(":popover-open")) d.hidePopover();
+      else if (d.open) d.close();
+      if (opener) opener.focus();
+    }
+    d.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && d.open && !d.matches(":popover-open")) {
+        e.preventDefault();
+        shut();
+      }
+    });
+    // Cancel of a dialog rendered open closes it with `method=dialog`; once
+    // reopened as a popover, the same button hides the popover.
+    d.querySelectorAll("button[formmethod=dialog]").forEach(function (b) {
+      b.addEventListener("click", function (e) {
+        e.preventDefault();
+        shut();
+      });
+    });
+  });
+})();

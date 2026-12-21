@@ -170,3 +170,34 @@ async fn removing_a_channel_needs_its_confirmation() {
     );
     assert_eq!(count(&h), 0);
 }
+
+/// A refused add comes back as the page (#1028 B2), not an error page:
+/// the add dialog open, the error on the target, the label kept, the
+/// target (a secret) not echoed, nothing added.
+#[tokio::test]
+async fn a_refused_channel_comes_back_in_its_open_dialog() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    for uri in [
+        "/p/default/settings/alerts/channels",
+        "/settings/alerts/channels",
+    ] {
+        let (status, html) = post_form_body(
+            &h,
+            uri,
+            &owner,
+            "target=has+secret+space&label=phone&format=",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+        let open = html
+            .find("<dialog class=\"action-dialog\" id=\"add-channel\" popover open")
+            .unwrap_or_else(|| panic!("{uri}: {html}"));
+        let dialog = &html[open..open + html[open..].find("</dialog>").unwrap()];
+        assert!(dialog.contains(&format!("action=\"{uri}\"")), "{uri}");
+        assert!(dialog.contains("value=\"phone\""), "{uri}");
+        assert!(html.contains("href=\"#channel-target\""), "{uri}");
+        assert!(!html.contains("has secret space"), "{uri}");
+    }
+    assert!(h.state.meta.all_alert_channels().unwrap().is_empty());
+}

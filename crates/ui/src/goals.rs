@@ -285,30 +285,37 @@ pub fn goals(
                     }
                 }
                 @if admin && !rows.is_empty() {
-                    form.card.wide.form-card method="post" action={ "/p/" (p.id) "/objectives" } aria-labelledby="set-obj-h" {
-                        div.section-head {
-                            h2 id="set-obj-h" { (icon("flag")) "Set an objective" }
-                            p { "A few goals under one title, until a date." }
-                        }
-                        div.form-grid {
-                            label.field { "Objective"
-                                input type="text" name="title" required maxlength="140" placeholder="Make onboarding effortless";
-                            }
-                            @for (i, name) in ["goal1", "goal2", "goal3"].iter().enumerate() {
-                                label.field { "Key result " (i + 1)
-                                    select name=(name) {
-                                        option value="" { (if i == 0 { "key result…" } else { "(optional)" }) }
-                                        @for r in rows { option value=(r.goal.id) { (r.label) " → " (kpi_fmt(r.goal.target, r.share)) } }
+                    (crate::components::action_dialog(
+                        &crate::components::ActionDialog {
+                            id: "set-objective",
+                            icon: "flag",
+                            label: "Set an objective",
+                            action: &format!("/p/{}/objectives", p.id),
+                            submit: "Set the objective",
+                            note: html! { "It takes the status of its weakest key result." },
+                            open: false,
+                        },
+                        html! {
+                            p.muted { "A few goals under one title, until a date." }
+                            div.form-grid {
+                                label.field { "Objective"
+                                    input type="text" name="title" required maxlength="140" placeholder="Make onboarding effortless";
+                                }
+                                @for (i, name) in ["goal1", "goal2", "goal3"].iter().enumerate() {
+                                    label.field { "Key result " (i + 1)
+                                        select name=(name) {
+                                            option value="" { (if i == 0 { "key result…" } else { "(optional)" }) }
+                                            @for r in rows { option value=(r.goal.id) { (r.label) " → " (kpi_fmt(r.goal.target, r.share)) } }
+                                        }
                                     }
                                 }
+                                label.field { "Until"
+                                    input type="date" name="end" value=(deadline) required;
+                                    small { "The end of the period (YYYY-MM-DD)." }
+                                }
                             }
-                            label.field { "Until"
-                                input type="date" name="end" value=(deadline) required;
-                                small { "The end of the period (YYYY-MM-DD)." }
-                            }
-                        }
-                        (crate::project_settings::form_foot("Set the objective", html! { "It takes the status of its weakest key result." }))
-                    }
+                        },
+                    ))
                 }
                 @if !past.is_empty() {
                     section.card.pad.stack aria-labelledby="past-h" {
@@ -465,17 +472,23 @@ pub fn timeline(
                 h1 { "Timeline" }
                 p.muted { "What changed, last 90 days: releases, flag and survey changes, feature map pushes, alerts, and notes. Each day with a change is marked on the active users chart." }
             } }
-            form.card.form-card method="post" action={ "/p/" (p.id) "/timeline" } aria-labelledby="note-h" {
-                div.section-head {
-                    h2 #note-h { (icon("idea")) "Add a note" }
-                    p { "Anyone signed in can add one. It shows here and on the active users chart." }
-                }
-                div.form-grid {
-                    label.field { "Day" input type="date" name="day" value=(today) required; }
-                    label.field.wide { "Note" input type="text" name="body" required maxlength="500" placeholder="Pricing page redesign shipped"; small { "Up to 500 characters." } }
-                }
-                div.form-foot { button.btn.primary type="submit" { "Add the note" } }
-            }
+            (crate::components::action_dialog(
+                &crate::components::ActionDialog {
+                    id: "add-note",
+                    icon: "plus",
+                    label: "Add a note",
+                    action: &format!("/p/{}/timeline", p.id),
+                    submit: "Add the note",
+                    note: html! { "Anyone signed in can add one. It shows here and on the active users chart." },
+                    open: false,
+                },
+                html! {
+                    div.form-grid {
+                        label.field { "Day" input type="date" name="day" value=(today) required; }
+                        label.field.wide { "Note" input type="text" name="body" required maxlength="500" placeholder="Pricing page redesign shipped"; small { "Up to 500 characters." } }
+                    }
+                },
+            ))
             (crate::live_screens::timeline_table(p.id, marks, me, admin))
             @if let Some((m, id)) = deleting {
                 (crate::detail::word_dialog("Delete this note?", html! { "“" (m.text) "” leaves the timeline and the active users chart." },

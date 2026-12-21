@@ -91,6 +91,8 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
     let relabel = v.relabel.as_ref();
     let allow = v.allow.as_ref();
     let allow_preview = v.allow_preview.as_ref();
+    // Where the add dialogs post: the tab's handler.
+    let action = format!("{base}/environments");
     let mut seen: Vec<&str> = Vec::new();
     for h in &e.hosts {
         if !seen.contains(&h.environment.as_str()) {
@@ -110,19 +112,30 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
                 (unclassified(base, admin, e))
             }
             @if admin {
-                form.form-body method="post" action={ (base) "/environments" } {
-                    input type="hidden" name="action" value="rule";
-                    div.form-grid {
-                        label.field { "Host" (er.message("rule-host"))
-                            input #rule-host type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"
-                                value=[er.value("rule-host", None)] aria-invalid=[er.invalid("rule-host")] aria-describedby=[er.described_by("rule-host")];
-                            small { "A hostname, or *.example.com for its sub-domains." } }
-                        (env_select(&EnvPick { name: "env", id: "rule-env", label: "Environment", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
-                    }
-                    datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
-                    label.check { input type="checkbox" name="relabel" value="1" checked; " Also re-classify the host's events already received (last " (RELABEL_DAYS) " days; per host in " em { "Hosts seen" } " below)" }
-                    (form_foot("Save the rule", html! { "It applies to events received from now on, and to the past ones when ticked." }))
-                }
+                // Only the host rule reports errors on its fields (#683).
+                (crate::components::action_dialog(
+                    &crate::components::ActionDialog {
+                        id: "add-rule",
+                        icon: "plus",
+                        label: "Add a host rule",
+                        action: &action,
+                        submit: "Save the rule",
+                        note: html! { "It applies to events received from now on, and to the past ones when ticked." },
+                        open: !er.is_empty(),
+                    },
+                    html! {
+                        input type="hidden" name="action" value="rule";
+                        div.form-grid {
+                            label.field { "Host" (er.message("rule-host"))
+                                input #rule-host type="text" name="host" required maxlength="253" placeholder="app.example.com or *.example.com" list="env-hosts"
+                                    value=[er.value("rule-host", None)] aria-invalid=[er.invalid("rule-host")] aria-describedby=[er.described_by("rule-host")];
+                                small { "A hostname, or *.example.com for its sub-domains." } }
+                            (env_select(&EnvPick { name: "env", id: "rule-env", label: "Environment", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
+                        }
+                        datalist id="env-hosts" { @for h in &e.unclassified { option value=(h) {} } }
+                        label.check { input type="checkbox" name="relabel" value="1" checked; " Also re-classify the host's events already received (last " (RELABEL_DAYS) " days; per host in " em { "Hosts seen" } " below)" }
+                    },
+                ))
             }
             h3 { "Rules" }
             @if e.rules.is_empty() { p.muted.small { "No rule yet." } } @else {
@@ -158,14 +171,24 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
             h2.sky { (icon("route")) "Aliases and visibility" }
             p.small { "An alias stores an environment the app sends under another name (" code { "live-eu" } " → " code { "production" } "), on top of the usual ones (" code { "prod" } ", " code { "stage" } ", " code { "dev" } "); " code { "ignore" } " drops its events. A hidden environment keeps its events and stays readable by name (" code { "?env=" } "), but leaves the environment selector. Production is never aliased or hidden." }
             @if admin {
-                form.form-body method="post" action={ (base) "/environments" } {
-                    input type="hidden" name="action" value="alias";
-                    div.form-grid {
-                        label.field { "Sent as" input type="text" name="from" required maxlength="64" placeholder="live-eu"; small { "The name the app sends." } }
-                        (env_select(&EnvPick { name: "to", id: "alias-to", label: "Store as", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
-                    }
-                    (form_foot("Save the alias", html! { "It applies to events received from now on." }))
-                }
+                (crate::components::action_dialog(
+                    &crate::components::ActionDialog {
+                        id: "add-alias",
+                        icon: "plus",
+                        label: "Add an alias",
+                        action: &action,
+                        submit: "Save the alias",
+                        note: html! { "It applies to events received from now on." },
+                        open: false,
+                    },
+                    html! {
+                        input type="hidden" name="action" value="alias";
+                        div.form-grid {
+                            label.field { "Sent as" input type="text" name="from" required maxlength="64" placeholder="live-eu"; small { "The name the app sends." } }
+                            (env_select(&EnvPick { name: "to", id: "alias-to", label: "Store as", ignore: true, production: true }, e, er, html! { code { "ignore" } " drops its events." }))
+                        }
+                    },
+                ))
             }
             @if e.aliases.is_empty() { p.muted.small { "No alias." } } @else {
                 div.table-scroll { table.plain {
@@ -199,21 +222,31 @@ pub(crate) fn tab(base: &str, v: &crate::SettingsView<'_>, e: &Environments) -> 
             h2.coral { (icon("bolt")) "Checks per environment" }
             p.small { "Production is checked at the app address (General) and gets every alert. Give another environment its own address: it is checked every minute with the same health path, and its certificate daily. At " strong { "notify" } " its incidents are announced like production's; at " strong { "log" } " they are only recorded on Uptime." }
             @if admin {
-                form.form-body method="post" action={ (base) "/environments" } {
-                    input type="hidden" name="action" value="monitor";
-                    div.form-grid {
-                        (env_select(&EnvPick { name: "env", id: "monitor-env", label: "Environment", ignore: false, production: false }, e, er, html! { "Not production: it uses the app address." }))
-                        label.field { "Address" input type="url" name="url" required maxlength="200" placeholder="https://staging.example.com"; small { "Checked every minute, with the same health path." } }
-                        fieldset.field {
-                            legend { "Alerts" }
-                            div.seg {
-                                label { input type="radio" name="level" value=(LOG) checked; "log only" }
-                                label { input type="radio" name="level" value=(NOTIFY); "notify" }
+                (crate::components::action_dialog(
+                    &crate::components::ActionDialog {
+                        id: "add-check",
+                        icon: "plus",
+                        label: "Check an environment",
+                        action: &action,
+                        submit: "Save the check",
+                        note: html! { "Its incidents show on Uptime." },
+                        open: false,
+                    },
+                    html! {
+                        input type="hidden" name="action" value="monitor";
+                        div.form-grid {
+                            (env_select(&EnvPick { name: "env", id: "monitor-env", label: "Environment", ignore: false, production: false }, e, er, html! { "Not production: it uses the app address." }))
+                            label.field { "Address" input type="url" name="url" required maxlength="200" placeholder="https://staging.example.com"; small { "Checked every minute, with the same health path." } }
+                            fieldset.field {
+                                legend { "Alerts" }
+                                div.seg {
+                                    label { input type="radio" name="level" value=(LOG) checked; "log only" }
+                                    label { input type="radio" name="level" value=(NOTIFY); "notify" }
+                                }
                             }
                         }
-                    }
-                    (form_foot("Save the check", html! { "Its incidents show on Uptime." }))
-                }
+                    },
+                ))
             }
             @if e.monitors.is_empty() { p.muted.small { "No environment besides production is checked." } } @else {
                 div.table-scroll { table.plain {

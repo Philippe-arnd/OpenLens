@@ -889,8 +889,8 @@
   .card.form-card { padding: 22px; }
   .form-body { margin-top: 14px; }
   :is(.form-card, .form-body) > p, .form-card details { margin: 0; }
-  :is(.form-card, .form-body) fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 12px; }
-  :is(.form-card, .form-body) legend { padding: 0; margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+  :is(.form-card, .form-body, .action-dialog) fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 12px; }
+  :is(.form-card, .form-body, .action-dialog) legend { padding: 0; margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
   .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px 20px; align-items: start; }
   .copy-row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
   .app-hosts { display: grid; gap: 8px; margin: 8px 0 12px; } .app-host { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
@@ -1217,7 +1217,7 @@
       transition: opacity 180ms var(--ease-out), scale 220ms var(--ease-spring), translate 220ms var(--ease-out),
                   display 220ms allow-discrete, overlay 220ms allow-discrete;
     }
-    [popover]:not(:popover-open) { opacity: 0; scale: .96; translate: 0 -4px; }
+    [popover]:not(:popover-open, [open]) { opacity: 0; scale: .96; translate: 0 -4px; }
     @starting-style {
       [popover]:popover-open { opacity: 0; scale: .96; translate: 0 -4px; }
     }
@@ -1304,6 +1304,21 @@
   .dialog form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
   .dialog .field input { width: 100%; }
   .dialog .actions { justify-content: flex-end; }
+
+  /* Action dialogs (v3 B2): an add form behind a quiet button, a bottom sheet on a phone. */
+  .action-row { margin: 0 0 16px; }
+  .action-dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 22px; border: 1px solid var(--line);
+    border-radius: 14px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px -20px #0006; }
+  .action-dialog::backdrop { background: #0004; }
+  .action-dialog > h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; font-size: var(--step-2); }
+  .action-dialog form { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+  .action-dialog .form-grid { grid-template-columns: 1fr; }
+  /* Sent back with errors: open in the page, as a panel (no script needed). */
+  .action-dialog[open]:not(:popover-open) { position: static; inset: auto; margin: 0 0 24px; width: auto; max-width: 880px; max-height: none; box-shadow: var(--shadow); }
+  @media (max-width: 640px) {
+    .action-dialog:popover-open { inset: auto 0 0; margin: 0; width: 100%; max-width: none; border-radius: 14px 14px 0 0; }
+    .action-dialog .field :is(input, select, textarea) { font-size: 16px; }
+  }
 }
 
 /* Behaviour screens (#548) */

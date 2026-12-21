@@ -36,6 +36,7 @@ mod form_errors;
 pub use form_errors::FormErrors;
 mod browser_zone;
 mod copy_button;
+mod dialog_script;
 mod get_started;
 mod glossary;
 mod goals;
@@ -52,6 +53,7 @@ mod password_toggle;
 mod player_assets;
 pub use browser_zone::{TZ_JS, tz_file, tz_src, tz_tag, with_tz_script};
 pub use copy_button::{COPY_JS, copy_file, copy_src, copy_tag};
+pub use dialog_script::{DIALOG_JS, dialog_file, dialog_src, dialog_tag};
 pub use password_toggle::{
     PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
 };
@@ -87,7 +89,9 @@ mod vitals;
 mod waiting;
 pub use waiting::waiting_shell;
 mod world;
-pub use alert_channels::{ChannelsCard, alert_channels_card, alert_channels_page};
+pub use alert_channels::{
+    ChannelAddFailed, ChannelsCard, alert_channels_card, alert_channels_page,
+};
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
 };

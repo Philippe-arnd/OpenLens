@@ -506,37 +506,46 @@ pub fn tokens(v: &TokensView) -> Markup {
                     pre.snippet { code { (t) } }
                 }
             }
-            form.card.wide.form-card method="post" action="/settings/tokens" aria-labelledby="token-h" {
-                div.section-head { h2 #token-h { (icon("code")) "Create a token" } }
-                div.form-grid {
-                    label.field { "Label" input type="text" name="label" maxlength="100" placeholder="what it is for" required; small { "Shown in the table below, never the token itself." } }
-                    label.field { "Owner"
-                        select name="owner" {
-                            @for (id, name) in &v.members {
-                                option value=(id) selected[v.me.as_deref() == Some(id.as_str())] { (name) }
+            (crate::components::action_dialog(
+                &crate::components::ActionDialog {
+                    id: "create-token",
+                    icon: "key",
+                    label: "Create a token",
+                    action: "/settings/tokens",
+                    submit: "Create the token",
+                    note: html! { "The token is shown once, then stored hashed." },
+                    open: false,
+                },
+                html! {
+                    div.form-grid {
+                        label.field { "Label" input type="text" name="label" maxlength="100" placeholder="what it is for" required; small { "Shown in the table below, never the token itself." } }
+                        label.field { "Owner"
+                            select name="owner" {
+                                @for (id, name) in &v.members {
+                                    option value=(id) selected[v.me.as_deref() == Some(id.as_str())] { (name) }
+                                }
+                            }
+                            small { "The token reaches no further than its owner. A viewer may hold a write token on their projects." }
+                        }
+                        label.field { "Scope"
+                            select name="scope" {
+                                option value="read" { "read" }
+                                option value="write" { "write" }
+                                option value="admin" { "admin" }
+                            }
+                            small { "read is enough for " code { "openlens-cli mcp" } "." }
+                        }
+                        @if !v.projects.is_empty() {
+                            fieldset.field.wide {
+                                legend { "Projects (none ticked: all)" }
+                                @for (id, name) in &v.projects {
+                                    label.check { input type="checkbox" name="project" value=(id); " " (name) }
+                                }
                             }
                         }
-                        small { "The token reaches no further than its owner. A viewer may hold a write token on their projects." }
                     }
-                    label.field { "Scope"
-                        select name="scope" {
-                            option value="read" { "read" }
-                            option value="write" { "write" }
-                            option value="admin" { "admin" }
-                        }
-                        small { "read is enough for " code { "openlens-cli mcp" } "." }
-                    }
-                    @if !v.projects.is_empty() {
-                        fieldset.field.wide {
-                            legend { "Projects (none ticked: all)" }
-                            @for (id, name) in &v.projects {
-                                label.check { input type="checkbox" name="project" value=(id); " " (name) }
-                            }
-                        }
-                    }
-                }
-                (crate::project_settings::form_foot("Create the token", html! { "The token is shown once, then stored hashed." }))
-            }
+                },
+            ))
             (crate::tables::TableCard {
                 label: "Tokens",
                 head: html! {
