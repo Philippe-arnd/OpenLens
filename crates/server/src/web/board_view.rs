@@ -181,7 +181,9 @@ pub(crate) fn render_board(
         // Stored rows only (goals, tickets, flags), no query (#617).
         b.in_flight = openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, b);
         if admin {
-            b.setup = Some(crate::settings::setup_count(state, &p.id));
+            let (required, all) = crate::settings::setup_count(state, &p.id);
+            b.setup = Some(required);
+            b.setup_steps = Some(all);
         }
         // Read from the metadata, no query (#777).
         if everywhere {

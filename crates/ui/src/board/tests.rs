@@ -674,6 +674,32 @@ fn a_failing_alert_channel_is_flagged_but_never_on_a_share() {
     assert!(!shared_page(&b).contains("#ops Slack"));
 }
 
+/// Once the required setup steps are done, the setup is a chip in the
+/// page header, every step counted, linking to the checklist; while one
+/// is left, the strip's Setup cell says so and there is no chip (#1028 B6).
+#[test]
+fn the_setup_folds_into_a_header_chip_once_its_required_steps_are_done() {
+    let done = Board {
+        setup: Some((3, 3)),
+        setup_steps: Some((4, 6)),
+        ..full()
+    };
+    let html = page(&done);
+    let chip = html.find("Setup 4 of 6").unwrap();
+    assert!(html.find("Focus board</h1>").unwrap() < chip);
+    assert!(chip < html.find(r#"class="card lead""#).unwrap());
+    let link = &html[html[..chip].rfind("<a ").unwrap()..chip];
+    assert!(link.contains(r#"href="/p/p1/setup""#), "{link}");
+    // A shared board never shows it.
+    assert!(!shared_page(&done).contains("Setup 4 of 6"));
+    let left = Board {
+        setup: Some((1, 3)),
+        setup_steps: Some((2, 6)),
+        ..full()
+    };
+    assert!(!page(&left).contains("Setup 2 of 6"));
+}
+
 #[test]
 fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     let fine = Board {

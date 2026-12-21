@@ -64,17 +64,22 @@ pub fn me(
     pw: &MePassword,
     look: &MeLook<'_>,
 ) -> Markup {
+    use crate::components::{ActionDialog, Edit, summary_card};
     let e = &pw.errors;
+    // A failed password: its dialog opens (a second factor's error is a
+    // form error, its card shows it).
+    let pw_failed = ["pw-email", "pw-current", "pw-new", "pw-again"]
+        .iter()
+        .any(|id| e.error(id).is_some());
     layout(
         tab.title(),
         None,
         html! {
-            div.heading { div {
-                h1 { "My profile" }
-                p.muted { @if let Some(e) = email { (e) } @else { "Owner (admin token)" } }
-            } }
+            (crate::components::page_header("My profile",
+                html! { @if let Some(e) = email { (e) } @else { "Owner (admin token)" } }, html! {}))
             @if let Some(n) = notice { p.notice role="status" { (n) } }
-            (pw.errors.summary())
+            // The profile's errors are in its dialog, rendered open.
+            @if tab != MeTab::Profile { (pw.errors.summary()) }
             @if tab == MeTab::SignIn && !pw.enabled {
                 section.card { p.muted { "Password sign-in is turned off on this server: you sign in with a link or your identity provider." } }
             }
@@ -93,41 +98,67 @@ pub fn me(
                         (crate::project_settings::form_foot("Create my account", html! { "You then sign in with your email and this password." }))
                     }
                 } @else {
-                    form.card.wide.form-card #password method="post" action="/me/password" aria-labelledby="password-h" {
-                        div.section-head { h2 #password-h { (icon("shield")) (if pw.has_password { "Change password" } else { "Set a password" }) } }
-                        input type="email" name="email" value=[email] autocomplete="username" hidden;
-                        div.form-grid {
-                            @if pw.has_password {
-                                label.field.wide { "Current password" (e.message("pw-current"))
-                                    input #pw-current type="password" name="current" autocomplete="current-password" required maxlength="200"
-                                        aria-invalid=[e.invalid("pw-current")] aria-describedby=[e.described_by("pw-current")]; }
-                            }
-                            (new_password(e, "New password"))
-                            (crate::password_toggle::toggle(if pw.has_password { "pw-current pw-new pw-again" } else { "pw-new pw-again" }))
-                        }
-                        (crate::project_settings::form_foot("Save the password", html! { "Saving it signs out your other sessions." }))
-                    }
+                    (summary_card("password", "shield", "Password",
+                        &[("Password", html! { @if pw.has_password { "Set" } @else { span.muted { "Not set: you sign in with a link" } } })],
+                        Some(&Edit {
+                            dialog: ActionDialog {
+                                id: "password-edit",
+                                icon: "shield",
+                                label: if pw.has_password { "Change password" } else { "Set a password" },
+                                action: "/me/password",
+                                submit: "Save the password",
+                                note: html! { "Saving it signs out your other sessions." },
+                                open: pw_failed,
+                            },
+                            fields: html! {
+                                input type="email" name="email" value=[email] autocomplete="username" hidden;
+                                div.form-grid {
+                                    @if pw.has_password {
+                                        label.field.wide { "Current password" (e.message("pw-current"))
+                                            input #pw-current type="password" name="current" autocomplete="current-password" required maxlength="200"
+                                                aria-invalid=[e.invalid("pw-current")] aria-describedby=[e.described_by("pw-current")]; }
+                                    }
+                                    (new_password(e, "New password"))
+                                    (crate::password_toggle::toggle(if pw.has_password { "pw-current pw-new pw-again" } else { "pw-new pw-again" }))
+                                }
+                            },
+                            more: html! {},
+                        })))
                 }
                 (crate::password_toggle::script())
                 (crate::totp::totp_card(&pw.totp))
             }
             @if tab == MeTab::Appearance { (appearance(look)) }
             @if tab == MeTab::Profile {
-                form.card.wide.form-card method="post" action="/me" aria-labelledby="me-h" {
-                    div.section-head { h2 #me-h { (icon("users")) "Profile" } }
-                    div.form-grid {
-                        @if email.is_some() {
-                            label.field { "Name" (e.message("me-name"))
-                                input #me-name type="text" name="name" value=[e.value("me-name", name)] maxlength="80"
-                                    aria-invalid=[e.invalid("me-name")] aria-describedby=[e.described_by("me-name")]; }
+                @let zone = html! { @match tz.filter(|z| !z.is_empty()) { Some(z) => (z), None => span.muted { "Your browser's zone" } } };
+                @let name_row = html! { @match name.filter(|n| !n.is_empty()) { Some(n) => (n), None => span.muted { "Not set" } } };
+                @let rows: Vec<(&str, Markup)> = if email.is_some() { vec![("Name", name_row), ("Time zone", zone)] } else { vec![("Time zone", zone)] };
+                (summary_card("me", "users", "Profile", &rows, Some(&Edit {
+                    dialog: ActionDialog {
+                        id: "me-edit",
+                        icon: "edit",
+                        label: "Edit my profile",
+                        action: "/me",
+                        submit: "Save",
+                        note: html! { "Only you see the pages this way." },
+                        open: !e.is_empty(),
+                    },
+                    fields: html! {
+                        (e.summary())
+                        div.form-grid {
+                            @if email.is_some() {
+                                label.field { "Name" (e.message("me-name"))
+                                    input #me-name type="text" name="name" value=[e.value("me-name", name)] maxlength="80"
+                                        aria-invalid=[e.invalid("me-name")] aria-describedby=[e.described_by("me-name")]; }
+                            }
+                            label.field { "Time zone"
+                                (zone_field("timezone", "me-tz", e.value("me-tz", tz).unwrap_or_default(), Some("Your browser's zone"), e))
+                                small { "Times and days follow the zone your browser reports. This one counts when it does not (JavaScript off); with neither, UTC." }
+                            }
                         }
-                        label.field { "Time zone"
-                            (zone_field("timezone", "me-tz", e.value("me-tz", tz).unwrap_or_default(), Some("Your browser's zone"), e))
-                            small { "Times and days follow the zone your browser reports. This one counts when it does not (JavaScript off); with neither, UTC." }
-                        }
-                    }
-                    (crate::project_settings::form_foot("Save", html! { "Only you see the pages this way." }))
-                }
+                    },
+                    more: html! {},
+                })))
             }
         },
     )
@@ -157,36 +188,67 @@ fn theme_choice(look: &MeLook<'_>) -> &'static str {
     }
 }
 
-/// *Appearance* (#438, #546): the theme as a segmented control with a
-/// swatch per option, and the folded menu as a switch. The field names
-/// and values are the ones `/me/appearance` reads.
+/// *Appearance* (#438, #546): the theme and the menu as values; Edit
+/// opens the theme as a segmented control with a swatch per option and
+/// the folded menu as a switch (v3 B6). The field names and values are
+/// the ones `/me/appearance` reads.
 fn appearance(look: &MeLook<'_>) -> Markup {
+    use crate::components::{ActionDialog, Edit, summary_card};
     let current = theme_choice(look);
-    html! {
-        form.card.wide.form-card method="post" action="/me/appearance" aria-labelledby="look-h" {
-            div.section-head { h2 #look-h { (icon("sun")) "Appearance" } }
-            fieldset {
-                legend { "Theme" }
-                div.seg.themes {
-                    @for (value, label) in [("light", "Light"), ("dark", "Dark"), ("auto", "Follow the system")] {
-                        label {
-                            input type="radio" name="theme" value=(value) checked[current == value];
-                            span class={ "swatch " (value) } aria-hidden="true" {}
-                            (label)
+    const THEMES: [(&str, &str); 3] = [
+        ("light", "Light"),
+        ("dark", "Dark"),
+        ("auto", "Follow the system"),
+    ];
+    let theme = THEMES
+        .iter()
+        .find(|t| t.0 == current)
+        .map_or("Follow the system", |t| t.1);
+    summary_card(
+        "look",
+        "sun",
+        "Appearance",
+        &[
+            ("Theme", html! { (theme) }),
+            (
+                "Menu",
+                html! { (if look.nav_folded { "Starts folded: icons only" } else { "Starts open" }) },
+            ),
+        ],
+        Some(&Edit {
+            dialog: ActionDialog {
+                id: "look-edit",
+                icon: "edit",
+                label: "Edit the appearance",
+                action: "/me/appearance",
+                submit: "Save",
+                note: html! {
+                    @if look.per_account { "Saved with your account: it follows you to every browser you sign in from." }
+                    @else { "Saved in this browser (the admin token has no account)." }
+                },
+                open: false,
+            },
+            fields: html! {
+                fieldset {
+                    legend { "Theme" }
+                    div.seg.themes {
+                        @for (value, label) in THEMES {
+                            label {
+                                input type="radio" name="theme" value=(value) checked[current == value];
+                                span class={ "swatch " (value) } aria-hidden="true" {}
+                                (label)
+                            }
                         }
                     }
                 }
-            }
-            label.switch {
-                input type="checkbox" role="switch" name="nav_folded" value="on" checked[look.nav_folded];
-                span { b { "Start with the menu folded" } small { "Icons only." } }
-            }
-            (crate::project_settings::form_foot("Save", html! {
-                @if look.per_account { "Saved with your account: it follows you to every browser you sign in from." }
-                @else { "Saved in this browser (the admin token has no account)." }
-            }))
-        }
-    }
+                label.switch {
+                    input type="checkbox" role="switch" name="nav_folded" value="on" checked[look.nav_folded];
+                    span { b { "Start with the menu folded" } small { "Icons only." } }
+                }
+            },
+            more: html! {},
+        }),
+    )
 }
 
 #[cfg(test)]

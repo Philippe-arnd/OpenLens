@@ -74,7 +74,17 @@ pub fn person(
         Some(p),
         &crumbs,
         html! {
-            (entity(who, html! { span.mono { (who) } }, facts, html! { a.btn href=(all_events) { "All their events" } }))
+            // One action stays in view; the rest under ⋯ (v3 B6), the
+            // destructive one last, through its confirmation.
+            (entity(who, html! { span.mono { (who) } }, facts, html! {
+                a.btn href=(all_events) { "All their events" }
+                @if admin {
+                    (crate::components::more_menu("person-more", "More actions", html! {
+                        a href={ (page) "/export.json" } { (icon("down")) "Export their data" }
+                        a.danger href=(confirm_href(&page, Confirm::Forget)) { (icon("trash")) "Forget this person…" }
+                    }))
+                }
+            }))
             div.kpis {
                 section.card.mini aria-labelledby="p-role" {
                     h2 #p-role { (icon("users")) "Role over time" }
@@ -115,9 +125,7 @@ pub fn person(
                 ))
             }
             @if admin {
-                (danger_zone("p-priv", "Privacy", html! {
-                    (danger_item("Export their data", html! { "Every event, recording and profile field held for " span.mono { (who) } ", as JSON." },
-                        html! { a.btn href={ (page) "/export.json" } { (icon("down")) "Export JSON" } }))
+                (danger_zone("p-priv", "Danger zone", html! {
                     (danger_item("Forget this person", html! { "Removes their events (and those of the anonymous ids linked to them), their recordings and their profile, now, and drops anything they send later. There is no undo." },
                         html! { a.btn.danger-btn href=(confirm_href(&page, Confirm::Forget)) { "Forget this person…" } }))
                 }))

@@ -613,16 +613,110 @@ fn ai_terms(budget: i64) -> Markup {
     }
 }
 
-/// The AI settings page.
+/// The AI settings page: the model as values, edited in a dialog (v3
+/// B6); the key is never shown, only whether one is stored.
 pub fn ai_settings(v: &AiView<'_>) -> Markup {
+    use crate::components::{ActionDialog, Edit, summary_card};
+    let provider = match v.preset.as_str() {
+        "" => "Off".to_owned(),
+        "custom" => format!(
+            "Custom ({})",
+            if v.provider == "anthropic" {
+                "Anthropic Messages"
+            } else {
+                "OpenAI Chat Completions"
+            }
+        ),
+        id => v
+            .presets
+            .iter()
+            .find(|p| p.id == id)
+            .map_or_else(|| id.to_owned(), |p| p.label.to_owned()),
+    };
+    let models = html! {
+        @if v.model.is_empty() { span.muted { "Picked from the provider's list" } }
+        @else { (v.model) " · fast: " (if v.fast_model.is_empty() { v.model.as_str() } else { v.fast_model.as_str() }) }
+    };
+    let rows = [
+        ("Now", html! { (v.active.as_deref().unwrap_or("off")) }),
+        ("Provider", html! { (provider) }),
+        ("Models", models),
+        (
+            "API key",
+            html! { @if v.key_set { "Stored" } @else { span.muted { "None" } } },
+        ),
+    ];
+    // The provider stays a select: there are more presets than a
+    // segmented control holds. The key hint follows the chosen preset
+    // through :has() on `.ai-form` (no JavaScript).
+    let edit = Edit {
+        dialog: ActionDialog {
+            id: "ai-edit",
+            icon: "edit",
+            label: "Edit the model",
+            action: "/settings/ai",
+            submit: "Save and check",
+            note: html! { (ai_terms(v.budget)) },
+            open: false,
+        },
+        fields: html! {
+            div.ai-form {
+                div.form-grid {
+                    label.field { "Provider"
+                        select name="preset" {
+                            option value="off" selected[v.preset.is_empty()] { "off" }
+                            @for p in &v.presets {
+                                option value=(p.id) selected[v.preset == p.id] { (p.label) }
+                            }
+                            option value="custom" selected[v.preset == "custom"] { "Custom (any OpenAI-compatible server, Azure, LiteLLM, vLLM…)" }
+                        }
+                        small { "Off: Ask is turned off." }
+                    }
+                    label.field { "API key"
+                        input type="password" name="key" autocomplete="off" placeholder=(if v.key_set { "stored (leave empty to keep it)" } else { "paste it here" });
+                        small.key-help {
+                            @for p in &v.presets {
+                                span class={ "for-" (p.id) } { (p.label) " keys look like " code { (p.key_hint) } " · " a href=(p.key_url) rel="noopener" target="_blank" { "get one" } }
+                            }
+                        }
+                    }
+                    div.custom-only {
+                        label.field { "Protocol"
+                            select name="provider" {
+                                option value="openai-compatible" selected[v.provider != "anthropic"] { "OpenAI Chat Completions" }
+                                option value="anthropic" selected[v.provider == "anthropic"] { "Anthropic Messages" }
+                            }
+                            small { "What the server speaks." }
+                        }
+                    }
+                    div.url-field {
+                        label.field { "Base URL"
+                            input type="url" name="base_url" value=(v.base_url) placeholder="empty: the preset's address · http://ollama:11434/v1 · http://litellm:4000/v1" maxlength="300";
+                            small { "Empty: the preset's address." }
+                        }
+                    }
+                }
+                details.models open[v.preset == "custom"] {
+                    summary { "Models" @if !v.model.is_empty() { " · " (v.model) " / " (if v.fast_model.is_empty() { v.model.as_str() } else { v.fast_model.as_str() }) } }
+                    datalist id="ai-models" { @for m in &v.models { option value=(m) {} } }
+                    div.form-grid {
+                        label.field { "Model" input type="text" name="model" list="ai-models" value=(v.model) placeholder="picked from the provider's list" maxlength="120"; small { "For questions and investigations." } }
+                        label.field { "Fast model" input type="text" name="fast_model" list="ai-models" value=(v.fast_model) placeholder="for short lookups" maxlength="120"; small { "For short lookups." } }
+                    }
+                }
+            }
+        },
+        more: html! {
+            @if v.key_set { button.btn.ghost type="submit" name="action" value="forget" formnovalidate { "Remove the key" } }
+        },
+    };
     layout(
         "AI",
         None,
         html! {
-            div.heading { div {
-                h1 { "AI" }
-                p.muted { "The model behind Ask. One setting covers every mode: Anthropic, or any server that speaks the OpenAI Chat Completions API (OpenAI, a LiteLLM proxy, OpenRouter, Azure OpenAI, Mistral, vLLM, a local Ollama)." }
-            } }
+            (crate::components::page_header("AI",
+                html! { "The model behind Ask. One setting covers every mode: Anthropic, or any server that speaks the OpenAI Chat Completions API (OpenAI, a LiteLLM proxy, OpenRouter, Azure OpenAI, Mistral, vLLM, a local Ollama)." },
+                html! {}))
             @if let Some(n) = v.notice { p.notice role="status" { (n) } }
             @if let Some(e) = v.error { p.alert role="alert" { (e) } }
             @if v.from_env {
@@ -633,64 +727,11 @@ pub fn ai_settings(v: &AiView<'_>) -> Markup {
                     p.muted.small { (ai_terms(v.budget)) }
                 }
             } @else {
-                // The provider stays a select: there are more presets than a
-                // segmented control holds. The key hint follows the chosen
-                // preset through :has() (no JavaScript).
-                form.card.wide.form-card.ai-form method="post" action="/settings/ai" aria-labelledby="ai-h" {
-                    div.section-head {
-                        h2 #ai-h { (icon("spark")) "Model" }
-                        p { "Now: " strong { (v.active.as_deref().unwrap_or("off")) } }
-                    }
-                    div.form-grid {
-                        label.field { "Provider"
-                            select name="preset" {
-                                option value="off" selected[v.preset.is_empty()] { "off" }
-                                @for p in &v.presets {
-                                    option value=(p.id) selected[v.preset == p.id] { (p.label) }
-                                }
-                                option value="custom" selected[v.preset == "custom"] { "Custom (any OpenAI-compatible server, Azure, LiteLLM, vLLM…)" }
-                            }
-                            small { "Off: Ask is turned off." }
-                        }
-                        label.field { "API key"
-                            input type="password" name="key" autocomplete="off" placeholder=(if v.key_set { "stored (leave empty to keep it)".to_owned() } else { "paste it here".to_owned() });
-                            small.key-help {
-                                @for p in &v.presets {
-                                    span class={ "for-" (p.id) } { (p.label) " keys look like " code { (p.key_hint) } " · " a href=(p.key_url) rel="noopener" target="_blank" { "get one" } }
-                                }
-                            }
-                        }
-                        div.custom-only {
-                            label.field { "Protocol"
-                                select name="provider" {
-                                    option value="openai-compatible" selected[v.provider != "anthropic"] { "OpenAI Chat Completions" }
-                                    option value="anthropic" selected[v.provider == "anthropic"] { "Anthropic Messages" }
-                                }
-                                small { "What the server speaks." }
-                            }
-                        }
-                        div.url-field {
-                            label.field { "Base URL"
-                                input type="url" name="base_url" value=(v.base_url) placeholder="empty: the preset's address · http://ollama:11434/v1 · http://litellm:4000/v1" maxlength="300";
-                                small { "Empty: the preset's address." }
-                            }
-                        }
-                    }
-                    details.models open[v.preset == "custom"] {
-                        summary { "Models" @if !v.model.is_empty() { " · " (v.model) " / " (if v.fast_model.is_empty() { v.model.as_str() } else { v.fast_model.as_str() }) } }
-                        datalist id="ai-models" { @for m in &v.models { option value=(m) {} } }
-                        div.form-grid {
-                            label.field { "Model" input type="text" name="model" list="ai-models" value=(v.model) placeholder="picked from the provider's list" maxlength="120"; small { "For questions and investigations." } }
-                            label.field { "Fast model" input type="text" name="fast_model" list="ai-models" value=(v.fast_model) placeholder="for short lookups" maxlength="120"; small { "For short lookups." } }
-                        }
-                    }
-                    p.muted.small { (ai_terms(v.budget)) }
-                    div.form-foot {
-                        button.btn.primary type="submit" name="action" value="save" { "Save and check" }
-                        button.btn type="submit" name="action" value="test" { "Test" }
-                        @if v.key_set { button.btn.ghost type="submit" name="action" value="forget" { "Remove the key" } }
-                        p { "Test sends one short request to the provider to check the key." }
-                    }
+                (summary_card("ai", "spark", "Model", &rows, Some(&edit)))
+                // Test reads what is saved: one short request to the
+                // provider to check the key.
+                form.inline method="post" action="/settings/ai" {
+                    button.btn type="submit" name="action" value="test" { "Test the saved model" }
                 }
             }
         },
@@ -730,10 +771,12 @@ pub(crate) fn shown_path(path: &str, data_dir: &str) -> String {
 }
 
 /// Settings → Storage and backups (#218, #551): what the disk allows
-/// (#632), the S3 copy as a form card, the cold tier in its own card, the backup plan as a form card
-/// and its runs as a table, then how to restore. Local paths are printed
+/// (#632), the S3 copy, the cold tier and the backup plan as values,
+/// each edited in a dialog (v3 B6), the backup runs as a table, then how
+/// to restore. Local paths are printed
 /// from the data directory's name on, never in full.
 pub fn storage(v: &StorageView) -> Markup {
+    use crate::components::{ActionDialog, Edit, summary_card};
     let ro = v.from_env;
     let dir = data_dir_name(&v.data_dir);
     let folder = shown_path(&v.plan.folder, &v.data_dir);
@@ -750,84 +793,129 @@ pub fn storage(v: &StorageView) -> Markup {
         "Storage and backups",
         None,
         html! {
-            div.heading { div {
-                h1 { "Storage and backups" }
-                p.muted { "The local data directory (" code { (dir) } ") holds your data. S3 keeps a copy of closed days, and, only if you turn the cold tier on, becomes the only copy of days older than 120 days. Backups are point-in-time copies you can restore." }
-            } }
+            (crate::components::page_header("Storage and backups",
+                html! { "The local data directory (" code { (dir) } ") holds your data. S3 keeps a copy of closed days, and, only if you turn the cold tier on, becomes the only copy of days older than 120 days. Backups are point-in-time copies you can restore." },
+                html! {}))
             @if v.cold_days > 0 {
                 p.alert role="status" { strong { (v.cold_days) " event days live only on S3." } " Losing the bucket, or a lifecycle rule that expires its objects, loses them. Keep the bucket and its versioning." }
             }
             @if let Some(n) = &v.notice { p.notice role="status" { (n) } }
             @if let Some(e) = &v.error { p.alert role="alert" { (e) } }
             (crate::capacity::card(&v.capacity))
-            form.card.wide.form-card method="post" action="/settings/storage/s3" aria-labelledby="s3-h" {
-                div.section-head {
-                    h2 #s3-h { (icon("layers")) "S3-compatible copy" }
-                    p {
-                        @match &v.last_ok {
-                            Some(t) => { span.tag.tone-good { (icon("task")) "Last copy " (t.get(..16).unwrap_or(t).replace('T', " ")) " UTC" } @if let Some(n) = &v.last_objects { " " (n) " objects" } },
-                            None => span.tag { "No copy yet" },
-                        }
+            (summary_card("s3", "layers", "S3-compatible copy", &[
+                ("Bucket", html! { @match &v.bucket { Some(b) => code { (b) }, None => span.muted { "Not set: no copy is made" } } }),
+                ("Where", html! {
+                    (v.endpoint.as_deref().filter(|e| !e.is_empty()).unwrap_or("AWS"))
+                    @if let Some(r) = v.region.as_deref().filter(|r| !r.is_empty()) { " · " (r) }
+                    @if let Some(x) = v.prefix.as_deref().filter(|x| !x.is_empty()) { " · prefix " code { (x) } }
+                }),
+                ("Keys", html! {
+                    @if v.access_key.is_some() && v.secret_set { "Stored" } @else { span.muted { "Not set" } }
+                    @if ro { " " span.tag.tone-info { "set by environment" } }
+                }),
+                ("Last copy", html! {
+                    @match &v.last_ok {
+                        Some(t) => { span.tag.tone-good { (icon("task")) (t.get(..16).unwrap_or(t).replace('T', " ")) " UTC" } @if let Some(n) = &v.last_objects { " " (n) " objects" } },
+                        None => span.tag { "No copy yet" },
                     }
-                }
-                @if ro { p.small { span.tag.tone-info { "set by environment" } " The " code { "OPENLENS_S3_*" } " variables win; change them where the server runs." } }
-                div.form-grid {
-                    label.field { "Bucket" input type="text" name="bucket" value=[v.bucket.as_deref()] maxlength="63" disabled[ro] required; }
-                    label.field { "Region" input type="text" name="region" value=[v.region.as_deref()] placeholder="us-east-1" maxlength="40" disabled[ro]; }
-                    label.field { "Endpoint" input type="url" name="endpoint" value=[v.endpoint.as_deref()] placeholder="AWS: empty · R2, MinIO, Garage: https://…" maxlength="200" disabled[ro]; small { "Empty for AWS." } }
-                    label.field { "Prefix" input type="text" name="prefix" value=[v.prefix.as_deref()] placeholder="openlens" maxlength="100" disabled[ro]; }
-                    label.field { "Access key" input type="text" name="access_key" value=[v.access_key.as_deref()] maxlength="200" autocomplete="off" disabled[ro] required; }
-                    label.field { "Secret key" input type="password" name="secret" placeholder=(if v.secret_set { "stored · leave empty to keep" } else { "" }) maxlength="200" autocomplete="new-password" disabled[ro]; small { "Stored sealed and never shown again." } }
-                }
-                @if v.secret_set && !v.secret_ok && !ro { p.alert role="alert" { "The stored secret can't be opened (the server's secret key changed, or the store was restored): enter it again." } }
-                @if let Some(e) = &v.last_error { p.small { span.tag.tone-bad { (icon("alert")) "Last error" } " " (e) } }
-                div.form-foot {
-                    @if !ro { button.btn.primary type="submit" name="action" value="save" { "Save" } }
-                    @if v.bucket.is_some() { button.btn type="submit" name="action" value="test" formnovalidate { "Test the connection" } }
-                    @if !ro && v.bucket.is_some() { button.btn.ghost type="submit" name="action" value="remove" formnovalidate { "Remove" } }
-                    p { "Copied hourly: every closed day of events, and a daily snapshot of the metadata." }
-                }
-            }
-            section.card.wide.form-card #cold aria-labelledby="cold-h" {
-                div.section-head {
-                    h2 #cold-h { (icon("layers")) "Cold tier: old days on S3 only" }
-                    p { @if v.cold_on { span.tag.tone-warn { "on" } } @else { span.tag { "off" } } }
-                }
-                p.small { "Off by default. When on, event days older than 120 days leave the disk once S3 holds every file of them, checked. S3 then becomes their " strong { "only" } " copy (D-031). OpenLens first reads the bucket's lifecycle rules and moves nothing if one expires objects in under 400 days, or if they cannot be read." }
-                @if let Some(b) = &v.cold_blocked { p.alert role="alert" { "Nothing moves: " (b) "." } }
-                @if v.cold_from_env {
-                    p.small { span.tag.tone-info { "set by environment" } " " code { "OPENLENS_S3_COLD" } " is " strong { (if v.cold_on { "on" } else { "off" }) } "." }
-                } @else {
-                    form.form-body method="post" action="/settings/storage/cold" {
-                        label.switch {
-                            input type="checkbox" role="switch" name="on" checked[v.cold_on];
-                            span { b { "Move days older than 120 days to S3 and remove them from the disk" } small { "S3 becomes their only copy." } }
-                        }
-                        div.form-foot { button.btn.primary type="submit" { "Save" } }
+                    @if let Some(e) = &v.last_error { " " span.tag.tone-bad { (icon("alert")) "Last error" } " " (e) }
+                }),
+            ], (!ro).then_some(&Edit {
+                dialog: ActionDialog {
+                    id: "s3-edit",
+                    icon: "edit",
+                    label: "Edit the S3 copy",
+                    action: "/settings/storage/s3",
+                    submit: "Save",
+                    note: html! { "Copied hourly: every closed day of events, and a daily snapshot of the metadata." },
+                    open: false,
+                },
+                fields: html! {
+                    div.form-grid {
+                        label.field { "Bucket" input type="text" name="bucket" value=[v.bucket.as_deref()] maxlength="63" required; }
+                        label.field { "Region" input type="text" name="region" value=[v.region.as_deref()] placeholder="us-east-1" maxlength="40"; }
+                        label.field { "Endpoint" input type="url" name="endpoint" value=[v.endpoint.as_deref()] placeholder="AWS: empty · R2, MinIO, Garage: https://…" maxlength="200"; small { "Empty for AWS." } }
+                        label.field { "Prefix" input type="text" name="prefix" value=[v.prefix.as_deref()] placeholder="openlens" maxlength="100"; }
+                        label.field { "Access key" input type="text" name="access_key" value=[v.access_key.as_deref()] maxlength="200" autocomplete="off" required; }
+                        label.field { "Secret key" input type="password" name="secret" placeholder=(if v.secret_set { "stored · leave empty to keep" } else { "" }) maxlength="200" autocomplete="new-password"; small { "Stored sealed and never shown again." } }
                     }
-                }
+                },
+                more: html! {
+                    @if v.bucket.is_some() { button.btn.ghost type="submit" name="action" value="remove" formnovalidate { "Remove" } }
+                },
+            })))
+            @if ro { p.small { "The " code { "OPENLENS_S3_*" } " variables win; change them where the server runs." } }
+            @if v.secret_set && !v.secret_ok && !ro { p.alert role="alert" { "The stored secret can't be opened (the server's secret key changed, or the store was restored): enter it again." } }
+            // Test reads what is saved.
+            @if v.bucket.is_some() {
+                form.inline method="post" action="/settings/storage/s3" { button.btn type="submit" name="action" value="test" { "Test the connection" } }
             }
-            form.card.wide.form-card method="post" action="/settings/storage/backups" aria-labelledby="backups-h" {
-                div.section-head { h2 #backups-h { (icon("clock")) "Backups" } }
-                div.form-grid {
-                    label.field { "When"
-                        select name="schedule" {
-                            @for (k, l) in [("off", "Off"), ("daily", "Every day"), ("weekly", "Every week")] {
-                                option value=(k) selected[v.plan.schedule == k] { (l) }
+            (summary_card("cold", "layers", "Cold tier: old days on S3 only", &[
+                ("State", html! {
+                    @if v.cold_on { span.tag.tone-warn { "on" } " Days older than 120 days live on S3 only" } @else { span.tag { "off" } " Every day stays on the disk" }
+                    @if v.cold_from_env { " " span.tag.tone-info { "set by environment" } }
+                }),
+            ], (!v.cold_from_env).then_some(&Edit {
+                dialog: ActionDialog {
+                    id: "cold-edit",
+                    icon: "edit",
+                    label: "Edit the cold tier",
+                    action: "/settings/storage/cold",
+                    submit: "Save",
+                    note: html! {},
+                    open: false,
+                },
+                fields: html! {
+                    p.small { "When on, event days older than 120 days leave the disk once S3 holds every file of them, checked. S3 then becomes their " strong { "only" } " copy (D-031). OpenLens first reads the bucket's lifecycle rules and moves nothing if one expires objects in under 400 days, or if they cannot be read." }
+                    label.switch {
+                        input type="checkbox" role="switch" name="on" checked[v.cold_on];
+                        span { b { "Move days older than 120 days to S3 and remove them from the disk" } small { "S3 becomes their only copy." } }
+                    }
+                },
+                more: html! {},
+            })))
+            @if let Some(b) = &v.cold_blocked { p.alert role="alert" { "Nothing moves: " (b) "." } }
+            (summary_card("backups", "clock", "Backups", &[
+                ("When", html! {
+                    @match v.plan.schedule.as_str() {
+                        "daily" => { "Every day at " (format!("{:02}:00", v.plan.hour)) " UTC" },
+                        "weekly" => { "Every " (day.get(usize::from(v.plan.weekday).saturating_sub(1)).copied().unwrap_or("week")) " at " (format!("{:02}:00", v.plan.hour)) " UTC" },
+                        _ => span.muted { "Off" },
+                    }
+                }),
+                ("Keep", html! { (v.plan.keep) " copies" }),
+                ("Folder", html! { code { (folder) } @if v.plan.to_s3 { " · also to S3" } }),
+            ], Some(&Edit {
+                dialog: ActionDialog {
+                    id: "backups-edit",
+                    icon: "edit",
+                    label: "Edit the backups",
+                    action: "/settings/storage/backups",
+                    submit: "Save",
+                    note: html! { "Each copy is consistent while the server runs and takes as much room as the data. Failures are emailed to admins when SMTP is set." },
+                    open: false,
+                },
+                fields: html! {
+                    div.form-grid {
+                        label.field { "When"
+                            select name="schedule" {
+                                @for (k, l) in [("off", "Off"), ("daily", "Every day"), ("weekly", "Every week")] {
+                                    option value=(k) selected[v.plan.schedule == k] { (l) }
+                                }
                             }
                         }
+                        label.field { "At (UTC)" select name="hour" { @for h in 0u8..24 { option value=(h) selected[v.plan.hour == h] { (format!("{h:02}:00")) } } } }
+                        label.field { "On (weekly)" select name="weekday" { @for (i, d) in day.iter().enumerate() { option value=(i + 1) selected[usize::from(v.plan.weekday) == i + 1] { (d) } } } }
+                        label.field { "Keep" input type="number" name="keep" min="1" max="60" value=(v.plan.keep); small { "Copies, the oldest removed first." } }
+                        label.field { "Folder" input type="text" name="dir" value=(v.plan.dir) placeholder=(folder) maxlength="300"; small { "Empty: " code { (folder) } "." } }
                     }
-                    label.field { "At (UTC)" select name="hour" { @for h in 0u8..24 { option value=(h) selected[v.plan.hour == h] { (format!("{h:02}:00")) } } } }
-                    label.field { "On (weekly)" select name="weekday" { @for (i, d) in day.iter().enumerate() { option value=(i + 1) selected[usize::from(v.plan.weekday) == i + 1] { (d) } } } }
-                    label.field { "Keep" input type="number" name="keep" min="1" max="60" value=(v.plan.keep); small { "Copies, the oldest removed first." } }
-                    label.field { "Folder" input type="text" name="dir" value=(v.plan.dir) placeholder=(folder) maxlength="300"; small { "Empty: " code { (folder) } "." } }
-                }
-                label.switch {
-                    input type="checkbox" role="switch" name="to_s3" checked[v.plan.to_s3];
-                    span { b { "Also to S3 (.tar.gz)" } small { "Uses the S3 copy's bucket." } }
-                }
-                (crate::project_settings::form_foot("Save", html! { "Each copy is consistent while the server runs and takes as much room as the data. Failures are emailed to admins when SMTP is set." }))
-            }
+                    label.switch {
+                        input type="checkbox" role="switch" name="to_s3" checked[v.plan.to_s3];
+                        span { b { "Also to S3 (.tar.gz)" } small { "Uses the S3 copy's bucket." } }
+                    }
+                },
+                more: html! {},
+            })))
             div.actions.backup-actions {
                 form.inline method="post" action="/settings/storage/backups/run" {
                     button type="submit" disabled[v.running] { (if v.running { "Backing up…" } else { "Back up now" }) }

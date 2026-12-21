@@ -404,11 +404,15 @@ pub(crate) fn setup_steps(state: &AppState, project: &str) -> Vec<openlens_ui::S
     }
 }
 
-/// Required setup steps (done, total) (#403; the status strip, #614).
-pub(crate) fn setup_count(state: &AppState, project: &str) -> (usize, usize) {
+/// Required setup steps (done, total) (#403; the status strip, #614),
+/// then every step (done, total) (the board header's chip, #1028 B6).
+pub(crate) fn setup_count(state: &AppState, project: &str) -> ((usize, usize), (usize, usize)) {
     match openlens_engine::commands::setup::project_setup(state, project) {
-        Ok(Some(s)) => (s.done, s.total),
-        _ => (0, 0),
+        Ok(Some(s)) => (
+            (s.done, s.total),
+            (s.steps.iter().filter(|st| st.done).count(), s.steps.len()),
+        ),
+        _ => ((0, 0), (0, 0)),
     }
 }
 

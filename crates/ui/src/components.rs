@@ -668,15 +668,25 @@ pub(crate) struct ActionDialog<'a> {
 /// which closes an open `<dialog>` without script; once closed, the button
 /// opens it again as a popover.
 pub(crate) fn action_dialog(d: &ActionDialog<'_>, fields: Markup) -> Markup {
-    let heading = format!("{}-h", d.id);
     html! {
         div.action-row { button.btn type="button" popovertarget=(d.id) { (icon(d.icon)) (d.label) } }
+        (dialog_box(d, fields, html! {}))
+    }
+}
+
+/// The dialog of an [`action_dialog`] without its button: `more` goes in
+/// its foot after the submit button (another submit of the same form,
+/// such as *Test*).
+fn dialog_box(d: &ActionDialog<'_>, fields: Markup, more: Markup) -> Markup {
+    let heading = format!("{}-h", d.id);
+    html! {
         dialog.action-dialog id=(d.id) popover open[d.open] aria-labelledby=(heading) {
             h2 id=(heading) { (icon(d.icon)) (d.label) }
             form method="post" action=(d.action) {
                 (fields)
                 div.form-foot {
                     button.btn.primary type="submit" { (d.submit) }
+                    (more)
                     @if d.open {
                         button.btn.ghost type="submit" formmethod="dialog" formnovalidate { "Cancel" }
                     } @else {
@@ -686,6 +696,70 @@ pub(crate) fn action_dialog(d: &ActionDialog<'_>, fields: Markup) -> Markup {
                 }
             }
         }
+    }
+}
+
+/// A form behind a summary card's *Edit* (v3 B6, #1028): the dialog,
+/// its fields, and the other submit buttons of its foot (may be empty).
+pub(crate) struct Edit<'a> {
+    /// The dialog; its label reads as the verb ("Edit the project").
+    pub dialog: ActionDialog<'a>,
+    /// The form's fields, posted to the route the form always posted to.
+    pub fields: Markup,
+    /// More submit buttons beside the primary one.
+    pub more: Markup,
+}
+
+/// Settings as their values (v3 B6, #1028): a card with one row per
+/// setting, its label and its current value in plain words, and a quiet
+/// *Edit* opening the form in a dialog ([`action_dialog`]'s). A reader
+/// without the right to change them (`edit` is `None`) sees the same rows
+/// and no button. Secrets are never values: a row says "stored" at most.
+pub(crate) fn summary_card(
+    id: &str,
+    glyph: &str,
+    title: &str,
+    rows: &[(&str, Markup)],
+    edit: Option<&Edit<'_>>,
+) -> Markup {
+    let heading = format!("{id}-h");
+    html! {
+        section.card.wide.form-card id=(id) aria-labelledby=(heading) {
+            div.section-head {
+                h2 id=(heading) { (icon(glyph)) (title) }
+                @if let Some(e) = edit {
+                    button.btn.ghost.sm type="button" popovertarget=(e.dialog.id) {
+                        (icon("edit")) "Edit" span.sr-only { " " (title) }
+                    }
+                }
+            }
+            dl.facts { @for (label, value) in rows { dt { (label) } dd { (value) } } }
+        }
+        @if let Some(e) = edit { (dialog_box(&e.dialog, e.fields.clone(), e.more.clone())) }
+    }
+}
+
+/// A page's header (v3 B6, #1028): its title, one muted sentence, and on
+/// the right what stays visible of its actions (one primary at most; a
+/// [`more_menu`] for the rest).
+pub(crate) fn page_header(title: &str, line: Markup, actions: Markup) -> Markup {
+    html! {
+        div.heading {
+            div { h1 { (title) } @if !line.0.is_empty() { p.muted { (line) } } }
+            @if !actions.0.is_empty() { div.actions { (actions) } }
+        }
+    }
+}
+
+/// The ⋯ menu of a page header (v3 B6, #1028): a quiet icon button and
+/// a native popover holding the page's secondary actions, links or
+/// buttons, a destructive one last with the `danger` class (it still goes
+/// through its confirmation). No script. One per page: the stylesheet
+/// anchors the menu under its button by a fixed anchor name.
+pub(crate) fn more_menu(id: &str, label: &str, items: Markup) -> Markup {
+    html! {
+        button.btn.ghost.more-btn type="button" popovertarget=(id) aria-label=(label) title=(label) { (icon("more")) }
+        div.me-menu.more-menu id=(id) popover aria-label=(label) { (items) }
     }
 }
 
@@ -733,6 +807,83 @@ pub(crate) mod tests {
         assert!(dialog.contains(" open"), "{dialog}");
         assert!(dialog.contains(r#"formmethod="dialog""#));
         assert!(dialog.contains(r#"<form method="post" action="/users">"#));
+    }
+
+    /// A setting reads as its value; its Edit opens, by `popovertarget`,
+    /// the dialog holding the form, which posts to its route; a failed
+    /// post renders that dialog open (v3 B6). A reader without the right
+    /// gets the values and no button.
+    #[test]
+    fn a_summary_card_shows_values_and_edits_them_in_a_dialog() {
+        let edit = |open| Edit {
+            dialog: ActionDialog {
+                id: "zone-edit",
+                icon: "edit",
+                label: "Edit the zone",
+                action: "/me",
+                submit: "Save",
+                note: html! {},
+                open,
+            },
+            fields: html! { input name="timezone"; },
+            more: html! { button name="action" value="test" { "Test" } },
+        };
+        let rows = [("Time zone", html! { "Europe/Paris" })];
+        let html = summary_card("me", "users", "Profile", &rows, Some(&edit(false))).into_string();
+        let card = &html[..html.find("</section>").unwrap()];
+        assert!(
+            card.contains("<dt>Time zone</dt><dd>Europe/Paris</dd>"),
+            "{card}"
+        );
+        assert!(card.contains(r#"popovertarget="zone-edit""#) && !card.contains("<input"));
+        let dialog = dialog_of(&html, "zone-edit");
+        assert!(
+            dialog.contains(" popover") && !dialog.contains(" open"),
+            "{dialog}"
+        );
+        assert!(dialog.contains(r#"<form method="post" action="/me">"#));
+        assert!(dialog.contains(r#"name="timezone""#) && dialog.contains(r#"value="test""#));
+        let failed = summary_card("me", "users", "Profile", &rows, Some(&edit(true))).into_string();
+        let dialog = dialog_of(&failed, "zone-edit");
+        assert!(
+            dialog.contains(" open") && dialog.contains(r#"formmethod="dialog""#),
+            "{dialog}"
+        );
+        let read = summary_card("me", "users", "Profile", &rows, None).into_string();
+        assert!(
+            read.contains("Europe/Paris")
+                && !read.contains("popovertarget")
+                && !read.contains("<form")
+        );
+    }
+
+    /// The ⋯ menu: an icon button with a name opening, by
+    /// `popovertarget`, a native popover that holds the actions (no
+    /// dialog, no script).
+    #[test]
+    fn the_more_menu_is_a_named_button_and_a_popover_of_actions() {
+        let html = more_menu(
+            "p-more",
+            "More actions",
+            html! {
+                a href="/x.json" { "Export" }
+                a.danger href="?confirm=forget" { "Forget…" }
+            },
+        )
+        .into_string();
+        let button = &html[..html.find("</button>").unwrap()];
+        assert!(
+            button.contains(r#"popovertarget="p-more""#)
+                && button.contains(r#"aria-label="More actions""#)
+        );
+        assert!(button.contains("#i-more"));
+        let menu = &html[html.find(r#"id="p-more""#).unwrap()..];
+        assert!(menu.starts_with(r#"id="p-more" popover"#), "{menu}");
+        assert!(
+            menu.find("Export") < menu.find("Forget"),
+            "destructive last"
+        );
+        assert!(!html.contains("<dialog") && !html.contains("<script"));
     }
 
     /// The popover form labelled `label` in a rendered context bar.
