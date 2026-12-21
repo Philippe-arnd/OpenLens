@@ -54,6 +54,7 @@ fn with_everything() -> Board {
             without: openlens_engine::CohortStats::default(),
             p_errors: None,
             p_tasks: None,
+            p_value: None,
         }],
         features: vec![used("export", 10, 4)],
         latest_release: Some(judged(8)),

@@ -153,9 +153,38 @@ fn cohorts_measure_errors_and_tasks_only() {
         without: crate::CohortStats::default(),
         p_errors: Some(0.5),
         p_tasks: None,
+        p_value: None,
     };
     assert!(cohort_for(&c, "error_rate").is_some_and(|x| x.with_n == 40 && x.p == c.p_errors));
     assert!(cohort_for(&c, "avg_secs").is_none());
+}
+
+/// A ticket on the value (D-165), or on tasks per session from before
+/// it, is judged on the cohorts' task completion.
+#[test]
+fn a_ticket_on_tasks_per_session_reads_the_cohorts_task_completion() {
+    let side = |completed: i64| crate::CohortStats {
+        sessions: 400,
+        tasks_per_session: 2.0,
+        value: crate::TaskValue::new(300, completed, true),
+        ..Default::default()
+    };
+    let c = FlagCohort {
+        flag: "f".into(),
+        with: side(240),
+        without: side(150),
+        p_errors: None,
+        p_tasks: Some(0.9),
+        p_value: Some(0.001),
+    };
+    for metric in ["task_completion", "tasks_per_session"] {
+        let x = cohort_for(&c, metric);
+        assert!(
+            x.as_ref()
+                .is_some_and(|x| x.with > x.without && x.with_n == 300 && x.p == c.p_value),
+            "{metric}: {x:?}"
+        );
+    }
 }
 
 #[test]

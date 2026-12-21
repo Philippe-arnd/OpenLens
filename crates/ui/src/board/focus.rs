@@ -170,10 +170,13 @@ pub(super) fn compared(b: &Board, c: &Insight) -> Option<([Side; 2], bool)> {
             let (w, o) = (&x.with, &x.without);
             let side = |label: &str, s: &openlens_engine::CohortStats| {
                 if c.kind == "flag_win" {
+                    // The value number (D-165): task completion, else the
+                    // share of sessions with a completed task.
+                    let rate = s.value.rate.unwrap_or(0.0);
                     Side {
                         label: label.to_owned(),
-                        value: s.tasks_per_session,
-                        shown: format!("{:.2}", s.tasks_per_session),
+                        value: rate,
+                        shown: pct(rate),
                         base: sessions(s.sessions),
                     }
                 } else {
@@ -186,7 +189,7 @@ pub(super) fn compared(b: &Board, c: &Insight) -> Option<([Side; 2], bool)> {
                 }
             };
             let worse = if c.kind == "flag_win" {
-                w.tasks_per_session < o.tasks_per_session
+                w.value.rate < o.value.rate
             } else {
                 w.error_rate > o.error_rate
             };

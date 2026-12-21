@@ -251,7 +251,12 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
             }
         })
         .collect();
-    let mut keys: Vec<String> = goals::KPIS.iter().map(|k| k.0.to_owned()).collect();
+    let mut keys: Vec<String> = goals::KPIS
+        .iter()
+        .map(|k| k.0)
+        .filter(|k| !goals::RETIRED.contains(k))
+        .map(str::to_owned)
+        .collect();
     if let Some((m, _)) = &map {
         keys.extend(
             m.features
@@ -376,6 +381,11 @@ fn refusal(ev: &Evaluated, kpi: &str) -> String {
     if let Some(f) = kpi.strip_prefix("feature_adoption:") {
         return format!(
             "There is no feature `{f}` in the feature map: `feature_adoption:` takes the key of one of its features."
+        );
+    }
+    if goals::RETIRED.contains(&kpi) {
+        return format!(
+            "`{kpi}` is shown, not a goal any more (D-165): target `task_completion` instead."
         );
     }
     if kpi.strip_prefix("success:").is_none() && !goals::KPIS.iter().any(|k| k.0 == kpi) {

@@ -553,10 +553,11 @@ async fn cohort_on<H: Host>(
     metric: &str,
     days: i64,
 ) -> Option<Cohort> {
-    let c = crate::insights::flag_cohort(host.query(), &p.id, &crate::source(map), f, flag, days)
-        .await
-        .ok()
-        .flatten()?;
+    let c =
+        crate::insights::flag_cohort(host.query(), &p.id, &crate::source(map), map, f, flag, days)
+            .await
+            .ok()
+            .flatten()?;
     cohort_for(&c, metric)
 }
 

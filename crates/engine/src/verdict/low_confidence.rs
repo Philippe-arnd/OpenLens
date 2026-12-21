@@ -31,9 +31,10 @@ pub(super) fn low_reasons(c: &Side, mut low: Vec<String>, solo: bool) -> Vec<Str
 
 /// What got worse than on `p`, read on too few sessions to test (#952,
 /// D-151), the worst first: every error group first seen in the release
-/// (one user is enough), a Web Vital whose p75 rating dropped, and a share
-/// of sessions with a completed task lower by [`MIN_FEATURE_DROP`] or
-/// more, the last two with [`LOW_CONFIDENCE_MIN`] measurements per side.
+/// (one user is enough), a Web Vital whose p75 rating dropped, and a value
+/// number (task completion, else the share of sessions with a completed
+/// task, D-165) lower by [`MIN_FEATURE_DROP`] or more, the last two with
+/// [`LOW_CONFIDENCE_MIN`] measurements per side.
 /// Nothing is tested: the verdict says it is low confidence.
 #[must_use]
 pub fn low_confidence(c: &Side, p: &Side) -> Vec<String> {
@@ -66,15 +67,13 @@ pub fn low_confidence(c: &Side, p: &Side) -> Vec<String> {
             ));
         }
     }
-    if c.sessions >= LOW_CONFIDENCE_MIN
-        && p.sessions >= LOW_CONFIDENCE_MIN
-        && p.task_rate() - c.task_rate() >= MIN_FEATURE_DROP
+    let (cv, pv) = (c.value(), p.value());
+    if let (Some(cr), Some(pr)) = (cv.rate, pv.rate)
+        && cv.started >= LOW_CONFIDENCE_MIN
+        && pv.started >= LOW_CONFIDENCE_MIN
+        && pr - cr >= MIN_FEATURE_DROP
     {
-        out.push(format!(
-            "Sessions with a completed task: {} → {}",
-            pct(p.task_rate()),
-            pct(c.task_rate())
-        ));
+        out.push(format!("{}: {} → {}", cv.label(), pct(pr), pct(cr)));
     }
     out
 }

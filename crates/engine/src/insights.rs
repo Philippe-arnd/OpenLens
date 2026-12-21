@@ -14,7 +14,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Filters, Result, int, text};
+use crate::{Filters, Result, TaskValue, int, text};
 use openlens_query::QueryEngine;
 
 mod flags;
@@ -702,6 +702,9 @@ pub struct CohortStats {
     pub error_rate: f64,
     /// Standard deviation of feature uses per session.
     pub tasks_sd: f64,
+    /// The value number (D-165): task completion, else the share of
+    /// sessions with a completed task (any feature use).
+    pub value: TaskValue,
 }
 
 /// Users with a flag on, against everyone else (last 30 days).
@@ -715,8 +718,12 @@ pub struct FlagCohort {
     pub without: CohortStats,
     /// p-value of the difference in sessions with errors (`None`: too few sessions).
     pub p_errors: Option<f64>,
-    /// p-value of the difference in tasks per session.
+    /// p-value of the difference in tasks per session: shown, not judged
+    /// (D-165).
     pub p_tasks: Option<f64>,
+    /// p-value of the difference in the value number (two proportions,
+    /// D-165).
+    pub p_value: Option<f64>,
 }
 
 pub(crate) fn valid_flag(k: &str) -> bool {
@@ -739,7 +746,7 @@ pub(crate) fn flag_cards(cohorts: &[FlagCohort]) -> Vec<Insight> {
         let ps: Vec<f64> = judged.iter().filter_map(|c| pick(c)).collect();
         crate::stats::fdr_cutoff(&ps, crate::stats::FDR)
     };
-    let (cut_errors, cut_tasks) = (cutoff(|c| c.p_errors), cutoff(|c| c.p_tasks));
+    let (cut_errors, cut_value) = (cutoff(|c| c.p_errors), cutoff(|c| c.p_value));
     let sig =
         |cut: Option<f64>, p: Option<f64>| p.is_some_and(|p| crate::stats::discovered(cut, p));
     for c in judged {
@@ -772,27 +779,37 @@ pub(crate) fn flag_cards(cohorts: &[FlagCohort]) -> Vec<Insight> {
                 subject: c.flag.clone(),
                 figure: None,
             });
-        } else if o.tasks_per_session > 0.0
-            && w.tasks_per_session > o.tasks_per_session * 1.2
-            && sig(cut_tasks, c.p_tasks)
+        } else if let (Some(wr), Some(or)) = (w.value.rate, o.value.rate)
+            && wr - or >= crate::verdict::MIN_MOVE
+            && sig(cut_value, c.p_value)
         {
+            // The value number (D-165): more started tasks completed, or
+            // more sessions with a completed task without success events.
+            let what = if w.value.completion {
+                "task completion"
+            } else {
+                "sessions with a completed task"
+            };
             cards.push(Insight {
                 kind: "flag_win",
                 title: format!(
-                    "Flag {}: {:.0}% more tasks per session",
+                    "Flag {}: {what} {} vs {} without it",
                     c.flag,
-                    (w.tasks_per_session / o.tasks_per_session - 1.0) * 100.0
+                    pct(wr),
+                    pct(or)
                 ),
                 evidence: format!(
-                    "{:.2} vs {:.2} tasks per session ({} vs {} users, p = {:.3})",
-                    w.tasks_per_session,
-                    o.tasks_per_session,
+                    "{} of {} vs {} of {} ({} vs {} users, p = {:.3})",
+                    w.value.completed,
+                    w.value.started,
+                    o.value.completed,
+                    o.value.started,
                     w.users,
                     o.users,
-                    c.p_tasks.unwrap_or(1.0)
+                    c.p_value.unwrap_or(1.0)
                 ),
                 next_step: format!("Widen the {} rollout and keep watching errors.", c.flag),
-                score: (w.tasks_per_session / o.tasks_per_session - 1.0) * (w.users as f64).sqrt(),
+                score: (wr - or) * (w.users as f64).sqrt() * 2.5,
                 subject: c.flag.clone(),
                 figure: None,
             });

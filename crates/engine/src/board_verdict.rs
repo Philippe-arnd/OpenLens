@@ -298,6 +298,13 @@ fn wording(r: &Report, c: &Check) -> (String, String, Option<String>) {
             format!("Look at the entry pages on {rel}: find what makes people leave at once."),
             None,
         ),
+        ("kpi", "task_completion") => (
+            format!("{since}, fewer started tasks are completed: {}", from_to()),
+            format!(
+                "Check the features with a success event on {rel}: find the one people stopped finishing."
+            ),
+            None,
+        ),
         ("kpi", "task_rate") => (
             format!("{since}, fewer sessions complete a task: {}", from_to()),
             format!(

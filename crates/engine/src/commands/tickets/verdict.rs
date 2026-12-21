@@ -24,21 +24,34 @@ pub struct Cohort {
 }
 
 /// The cohorts of a flag on `metric`, for the metrics they measure with a
-/// test: sessions with errors and tasks per session (pure).
+/// test: sessions with errors, and the value number (D-165), which a
+/// ticket on `tasks_per_session` made before it is also judged on (pure).
 #[must_use]
 pub fn cohort_for(c: &FlagCohort, metric: &str) -> Option<Cohort> {
     let (w, o) = (&c.with, &c.without);
-    let (with, without, p) = match metric {
-        "error_rate" => (w.error_rate, o.error_rate, c.p_errors),
-        "tasks_per_session" => (w.tasks_per_session, o.tasks_per_session, c.p_tasks),
+    let (with, with_n, without, without_n, p) = match metric {
+        "error_rate" => (
+            w.error_rate,
+            w.sessions,
+            o.error_rate,
+            o.sessions,
+            c.p_errors,
+        ),
+        "task_completion" | "tasks_per_session" => (
+            w.value.rate?,
+            w.value.started,
+            o.value.rate?,
+            o.value.started,
+            c.p_value,
+        ),
         _ => return None,
     };
     Some(Cohort {
         flag: c.flag.clone(),
         with,
-        with_n: w.sessions,
+        with_n,
         without,
-        without_n: o.sessions,
+        without_n,
         p,
     })
 }

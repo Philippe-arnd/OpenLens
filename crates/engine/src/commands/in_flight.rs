@@ -139,11 +139,12 @@ pub struct Running {
 }
 
 impl Running {
-    /// The smaller p-value of the cohort's two tests (errors, tasks).
+    /// The smaller p-value of the cohort's two tests (errors, and the
+    /// value number, D-165).
     #[must_use]
     pub fn p(&self) -> Option<f64> {
         let c = self.cohort.as_ref()?;
-        match (c.p_errors, c.p_tasks) {
+        match (c.p_errors, c.p_value) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         }
@@ -344,6 +345,7 @@ mod tests {
             without: crate::CohortStats::default(),
             p_errors: Some(0.01),
             p_tasks: Some(0.2),
+            p_value: Some(0.2),
         };
         let b = Board {
             flag_cohorts: vec![cohort("seen"), cohort("off")],

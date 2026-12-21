@@ -25,6 +25,7 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("error_rate", "Sessions with errors", false, true),
     ("bounce_rate", "Bounce rate", false, true),
     ("avg_secs", "Average session (s)", true, false),
+    ("task_completion", "Task completion", true, true),
     ("tasks_per_session", "Tasks per session", true, false),
     ("stickiness", "Stickiness (DAU ÷ MAU)", true, true),
     ("dau", "Daily active users", true, false),
@@ -37,6 +38,10 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("signup_rate", "Visitor → account rate", true, true),
     ("weekly_retention", "Week-1 retention", true, true),
 ];
+
+/// KPIs kept for the goals set on them before, never offered for a new
+/// goal: tasks per session is shown, not judged (D-165).
+pub const RETIRED: &[&str] = &["tasks_per_session"];
 
 /// The business KPIs of #714 a project can have, the features' adoption
 /// included: those [`why_not`] explains when they are not offered.
@@ -818,6 +823,23 @@ pub fn kpi_values(b: &Board, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
         "tasks_per_session" => (
             b.releases.first().map(|r| r.tasks_per_session),
             series(&|r| r.tasks_per_session),
+        ),
+        // Task completion (D-165) only: a map without success events has
+        // no task started, and its share of sessions is not this KPI.
+        "task_completion" => (
+            b.sessions
+                .value
+                .rate
+                .filter(|_| b.sessions.value.completion),
+            rel.iter()
+                .filter(|r| r.value.completion)
+                .filter_map(|r| {
+                    Some((
+                        r.first_seen.get(..10).unwrap_or(&r.first_seen).to_owned(),
+                        r.value.rate?,
+                    ))
+                })
+                .collect(),
         ),
         "stickiness" => (Some(b.users.stickiness), Vec::new()),
         "dau" => (Some(b.users.dau as f64), Vec::new()),

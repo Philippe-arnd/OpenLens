@@ -175,6 +175,25 @@ impl SessionRows<'_> {
     }
 }
 
+/// The features with a success event as SQL literals (`'a', 'b'`) and the
+/// test of a success event (`event IN (…)`), for task completion (D-165);
+/// none when the map declares no success event.
+pub(crate) fn success_features(
+    map: Option<&openlens_featuremap::FeatureMap>,
+) -> Result<Option<(String, String)>> {
+    let Some(m) = map else {
+        return Ok(None);
+    };
+    let (mut keys, mut events) = (Vec::new(), Vec::new());
+    for x in &m.features {
+        if let Some(ev) = &x.success {
+            keys.push(lit(&x.key)?);
+            events.push(lit(ev)?);
+        }
+    }
+    Ok((!keys.is_empty()).then(|| (keys.join(", "), format!("event IN ({})", events.join(", ")))))
+}
+
 /// A table of the first use of each feature in each session over the last
 /// `days` days, for the filters `f` (#452, D-059): `session_id`,
 /// `distinct_id`, `feature` and `first_ts`. A closed day comes from
