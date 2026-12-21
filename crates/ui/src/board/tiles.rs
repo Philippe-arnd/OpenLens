@@ -243,34 +243,66 @@ pub(super) fn outcomes(
             more: None,
         },
     };
-    // Value: tasks per session against the previous release, else the
-    // window before.
-    let value = if now.count == 0 {
-        Kpi {
+    // Value (D-165): task completion, else the share of sessions with a
+    // completed task, against the previous release, else the window
+    // before. A share moves in points.
+    let v = now.value;
+    let value = match v.rate {
+        _ if now.count == 0 => Kpi {
             value: none_yet(),
             sub: format!("no session {}", period("in the last 7 days")),
             moved: None,
             graded: None,
             more: None,
-        }
-    } else {
-        let vs = match previous_release(b, f) {
-            Some(r) => delta(now.tasks_per_session, r.tasks_per_session, true, false)
-                .map(|d| (d, format!("{}: {:.2}", r.release, r.tasks_per_session))),
-            None => compared.and_then(|p| {
-                moved(
-                    now.tasks_per_session,
-                    p.previous.sessions.tasks_per_session,
-                    true,
-                )
-            }),
-        };
-        Kpi {
-            value: html! { (format!("{:.2}", now.tasks_per_session)) },
-            sub: format!("completed tasks, {}", period("last 7 days")),
-            moved: vs,
+        },
+        None => Kpi {
+            value: none_yet(),
+            sub: format!("no task started {}", period("in the last 7 days")),
+            moved: None,
             graded: None,
             more: None,
+        },
+        Some(rate) => {
+            let vs = match previous_release(b, f) {
+                Some(r) => r
+                    .value
+                    .rate
+                    .filter(|_| r.value.completion == v.completion)
+                    .and_then(|then| {
+                        Some((
+                            delta(rate, then, true, true)?,
+                            format!("{}: {}", r.release, pct(then)),
+                        ))
+                    }),
+                None => compared.and_then(|p| {
+                    let then = p.previous.sessions.value;
+                    then.rate
+                        .filter(|_| then.completion == v.completion)
+                        .and_then(|then| Some((delta(rate, then, true, true)?, against.clone()?)))
+                }),
+            };
+            let sub = if v.completion {
+                format!(
+                    "{} of {} started tasks completed, {}",
+                    compact(v.completed),
+                    compact(v.started),
+                    period("last 7 days")
+                )
+            } else {
+                format!(
+                    "{} of {} sessions, {} (no success event in the map)",
+                    compact(v.completed),
+                    compact(v.started),
+                    period("last 7 days")
+                )
+            };
+            Kpi {
+                value: html! { (pct(rate)) },
+                sub,
+                moved: vs,
+                graded: None,
+                more: None,
+            }
         }
     };
     // Retention: the Churn page's rate and median lifetime; no comparison.
@@ -388,7 +420,7 @@ pub(super) fn outcomes(
             h2.eyebrow id="out-h" { "Outcomes" } // no_detail: each tile opens its page
             div.kpis {
                 (kpi_to(&detail_url(pid, "/audience", f), "Active users", "Reach", reach, false))
-                (kpi_to(&detail_url(pid, "/features", f), "Tasks per session", "Value", value, false))
+                (kpi_to(&detail_url(pid, "/features", f), v.label(), "Value", value, false))
                 (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", "Retention", retention, false))
                 (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", "Quality", quality, true))
                 (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", "Speed", speed, false))
