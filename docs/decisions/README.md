@@ -137,7 +137,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-133](D-133.md) | 2026-11-29 | The query pool is 45 % of the memory limit, 768 MiB with none; hot queries at once follow it (#748) | accepted |
 | [D-134](D-134.md) | 2026-11-29 | A third role, App maintainer: wires their projects, holds their own write token | accepted |
 | [D-135](D-135.md) | 2026-11-29 | A copy button next to the blocks to paste: a third first-party script | amended by [D-136](D-136.md) |
-| [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | accepted |
+| [D-136](D-136.md) | 2026-11-30 | First-party enhancement scripts: one general rule instead of one decision per script | amended by [D-164](D-164.md) |
 | [D-137](D-137.md) | 2026-11-30 | Times follow the reader's browser; projects own no time zone | accepted |
 | [D-138](D-138.md) | 2026-11-30 | Free-form queries wait for their turn | accepted |
 | [D-139](D-139.md) | 2026-11-30 | Uptime: only 2xx and 3xx are up, and the health path finds itself | accepted |
@@ -162,3 +162,5 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | accepted |
 | [D-159](D-159.md) | 2026-12-16 | The lifecycle counts the existing users (signed up before the window, active in it) next to its signup cohort | accepted |
 | [D-160](D-160.md) | 2026-12-16 | A project with 2 identified users at most is a solo audience: releases are judged on sessions, per-person numbers are not enough people to tell | accepted |
+| [D-163](D-163.md) | 2026-12-21 | The dashboard's icons are a vendored subset of Lucide, not drawn by us | accepted |
+| [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
