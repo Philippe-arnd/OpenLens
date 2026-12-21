@@ -109,14 +109,9 @@ pub(crate) async fn person(
         Err(Error::NotFound) => return not_found("No such project."),
         Err(e) => return not_found(&e.to_string()),
     };
-    // Their events link a replay only where a recording exists (#1040).
-    let recorded: std::collections::HashSet<String> =
-        prof.replays.iter().map(|r| r.session_id.clone()).collect();
-    for e in &mut prof.events {
-        if e.session_id.as_ref().is_some_and(|s| !recorded.contains(s)) {
-            e.session_id = None;
-        }
-    }
+    // Their events link a replay only where a recording exists (#1040),
+    // including one made while they were still anonymous.
+    crate::replay::keep_recorded(&state, &p.id, &mut prof.events, |e| &mut e.session_id).await;
     let tz = auth::tz_for(&state, &headers);
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
@@ -380,7 +375,12 @@ pub(crate) async fn forms(
         key: &p.api_key,
     };
     match (b, list) {
-        (Ok(b), Ok(list)) => html_page(StatusCode::OK, openlens_ui::forms(&info, &b, &f, &list)),
+        (Ok(b), Ok(mut list)) => {
+            // "Replay a session that gave up" only when it was recorded (#1040).
+            crate::replay::keep_recorded(&state, &p.id, &mut list, |x| &mut x.abandoned_session)
+                .await;
+            html_page(StatusCode::OK, openlens_ui::forms(&info, &b, &f, &list))
+        }
         (Err(e), _) => cant_show(&e.to_string()),
         (_, Err(e)) => cant_show(&e.to_string()),
     }
@@ -926,7 +926,7 @@ pub(crate) async fn live(
     };
     match cmd::GetLive::run(&state, &Caller::default(), filtered(&p, &f)).await {
         Ok(mut l) => {
-            crate::replay::keep_recorded(&state, &p.id, &mut l.events, |r| &mut r.session_id);
+            crate::replay::keep_recorded(&state, &p.id, &mut l.events, |r| &mut r.session_id).await;
             let mut r = html_page(StatusCode::OK, openlens_ui::live(&info, &f, &l));
             if let Ok(v) = HeaderValue::from_str(&format!("10;url=/p/{}/live{query}", p.id)) {
                 r.headers_mut().insert(header::REFRESH, v);

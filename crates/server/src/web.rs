@@ -509,7 +509,7 @@ async fn events(
     match (b, rows) {
         (Ok(mut b), Ok(mut rows)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
-            crate::replay::keep_recorded(&state, &p.id, &mut rows, |r| &mut r.session_id);
+            crate::replay::keep_recorded(&state, &p.id, &mut rows, |r| &mut r.session_id).await;
             // The next page keeps every filter: a cursor when newest first,
             // an offset for the other sorts.
             let next = (rows.len() == eq.limit).then(|| {
@@ -766,10 +766,9 @@ async fn errors_content(
         openlens_engine::failed_requests(&state.query, &p.id, &src, &f)
     );
     match (b, groups) {
-        (Ok(mut b), Ok(g)) => {
+        (Ok(mut b), Ok(mut g)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
-            let mut g = with_replays(&state, &p.id, g).await;
-            crate::replay::keep_recorded(&state, &p.id, &mut g, |x| &mut x.last_session);
+            crate::replay::mark_groups(&state, &p.id, &mut g).await;
             let original = crate::resolve_frames(&state, &p.id, &g).await;
             html(
                 StatusCode::OK,

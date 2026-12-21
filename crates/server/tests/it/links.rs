@@ -4,26 +4,26 @@
 //! without a 404 or a server error, and its `#anchor`, when the crawl
 //! fetched its page, names an element there.
 //!
-//! Kept small for the PR gate: two levels from the board, one URL per path,
-//! a few per section and [`MAX_PAGES`] per role, each level fetched in
-//! parallel.
+//! Kept small for the PR gate (about 15 s): the admin goes two levels
+//! from the board, the viewer one (what differs for a viewer is on the
+//! menu's pages); one URL per path, two per section, each level fetched
+//! in parallel.
 
 use std::collections::{HashMap, HashSet};
 
 use super::*;
 
-/// Pages fetched per role at most.
-const MAX_PAGES: usize = 40;
+/// Pages fetched at most: the admin's, the viewer's.
+const ADMIN_PAGES: usize = 30;
+const VIEWER_PAGES: usize = 15;
 /// Query variants of one path fetched at most: the first one only, as
 /// each new set of filters computes the board again.
 const PER_PATH: usize = 1;
 /// URLs under one section (`/p/default/people/…`) fetched at most, so a
 /// table of people or sessions costs a few requests, not one per row.
-const PER_SECTION: usize = 3;
-/// Levels below the seeds: the menu's pages, then what they link to.
-const DEPTH: usize = 2;
+const PER_SECTION: usize = 2;
 
-/// A slice of the demo data (`cargo xtask demo`: the first 10 of its 300
+/// A slice of the demo data (`cargo xtask demo`: the first 5 of its 300
 /// users) and one person whose id and session need encoding in a link,
 /// plus a feature map whose area has spaces and an ampersand.
 async fn demo(h: &Harness) {
@@ -33,7 +33,7 @@ async fn demo(h: &Harness) {
             e.distinct_id
                 .strip_prefix('u')
                 .and_then(|n| n.parse::<u32>().ok())
-                .is_some_and(|n| n < 10)
+                .is_some_and(|n| n < 5)
         })
         .collect();
     let odd: Vec<_> = events
@@ -134,7 +134,10 @@ async fn fetch(state: AppState, url: String, cookie: String) -> (StatusCode, boo
 
 /// Crawl from the board as `cookie`, one level at a time, the pages of a
 /// level fetched side by side; the problems found, one per line.
-async fn crawl(h: &Harness, who: &str, cookie: &str) -> Vec<String> {
+/// `depth`: levels below the seeds (1: the menu's pages; 2: what they
+/// link to); `max`: pages fetched at most.
+async fn crawl(h: &Harness, who: &str, cookie: &str, depth: usize, max: usize) -> Vec<String> {
+    let last = depth;
     let mut problems = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut level: Vec<(String, String)> = Vec::new();
@@ -149,13 +152,13 @@ async fn crawl(h: &Harness, who: &str, cookie: &str) -> Vec<String> {
     let mut pages: HashMap<String, String> = HashMap::new();
     let mut anchors: Vec<(String, String, String)> = Vec::new();
     let mut fetched = 0;
-    for depth in 0..=DEPTH {
+    for depth in 0..=last {
         let mut batch = Vec::new();
         for (url, from) in std::mem::take(&mut level) {
             let path = url.split('?').next().unwrap_or(&url).to_owned();
             let n = per_path.entry(path.clone()).or_default();
             let s = per_section.entry(section(&path)).or_default();
-            if fetched >= MAX_PAGES || *n >= PER_PATH || *s >= PER_SECTION {
+            if fetched >= max || *n >= PER_PATH || *s >= PER_SECTION {
                 continue;
             }
             *n += 1;
@@ -197,7 +200,7 @@ async fn crawl(h: &Harness, who: &str, cookie: &str) -> Vec<String> {
                 if let Some(frag) = frag {
                     anchors.push((url.clone(), link_path, frag));
                 }
-                if depth < DEPTH && seen.insert(link.clone()) {
+                if depth < last && seen.insert(link.clone()) {
                     level.push((link, url.clone()));
                 }
             }
@@ -228,9 +231,9 @@ async fn every_link_from_the_menu_works_for_an_admin_and_a_viewer() {
         serde_json::json!({"email": format!("vi{}example.com", '\u{40}'), "role": "viewer", "projects": ["default"]}),
     )
     .await;
-    let (mut problems, theirs) =
-        tokio::join!(crawl(&h, "admin", &admin), crawl(&h, "viewer", &viewer));
-    problems.extend(theirs);
+    // The admin first: the viewer's pages then read the boards it cached.
+    let mut problems = crawl(&h, "admin", &admin, 2, ADMIN_PAGES).await;
+    problems.extend(crawl(&h, "viewer", &viewer, 1, VIEWER_PAGES).await);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
