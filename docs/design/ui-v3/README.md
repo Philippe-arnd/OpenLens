@@ -38,14 +38,14 @@ v2 gave OpenLens its visual language and v2.1 ordered the board around a PM's qu
 
   | Hue | Light | Dark | Used for |
   |---|---|---|---|
-  | Violet (accent) | `#5b4ef0` | `#8f84ff` | links, the current item, Focus board and Behaviour |
-  | Sky | `#2f8cf0` | `#58a8ff` | Releases, information |
-  | Mint | `#0e9f6e` | `#34c38f` | Live, Product, good news |
-  | Sun | `#d99400` | `#f2b544` | Ask, People, things to watch |
-  | Coral | `#e5486a` | `#ff6f8b` | Quality, things that broke |
+  | Violet (accent) | `#5b4ef0` | `#8f84ff` | links, focus, primary highlights |
+  | Sky | `#2f8cf0` | `#58a8ff` | releases, information |
+  | Mint | `#0e9f6e` | `#34c38f` | live, good news |
+  | Sun | `#d99400` | `#f2b544` | things to watch |
+  | Coral | `#e5486a` | `#ff6f8b` | things that broke |
 
 - **Where colour goes:**
-  - each menu section has its hue on its icon;
+  - the menu stays neutral: its icons take the text colour, and the current item is marked by its raised white background;
   - every icon in a tinted square (tiles, focus cards, empty states) takes the hue of what it is about;
   - chips and badges use a tint of their hue.
   - The page stays light: colour marks things, it does not fill areas.

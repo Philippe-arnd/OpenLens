@@ -599,14 +599,6 @@
   .side form.goto input::placeholder { color: var(--muted); }
   .side-nav a { min-height: 36px; padding: 0 10px; border-radius: var(--r-s); font-size: var(--step-0); font-weight: 450; }
   .side-nav a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }
-  /* One hue per section, from the logo (v3). */
-  :is(.side-nav, .drawer nav) a { --hue: var(--muted); }
-  :is(.side-nav, .drawer nav) a:has([href="#i-board"], [href="#i-events"]) { --hue: var(--violet); }
-  :is(.side-nav, .drawer nav) a:has([href="#i-spark"], [href="#i-people"]) { --hue: var(--sun); }
-  :is(.side-nav, .drawer nav) a:has([href="#i-release"]) { --hue: var(--sky); }
-  :is(.side-nav, .drawer nav) a:has([href="#i-pulse"], [href="#i-layers"]) { --hue: var(--mint); }
-  :is(.side-nav, .drawer nav) a:has([href="#i-alert"]) { --hue: var(--coral); }
-  :is(.side-nav, .drawer nav) a .icon { color: var(--hue); }
   .side-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); }
   .me { anchor-name: --me; display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-s);
     background: transparent; color: var(--ink); font-size: var(--step-0); font-weight: 500; text-align: left; }
