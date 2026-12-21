@@ -35,6 +35,7 @@ v2 gave OpenLens its visual language and v2.1 ordered the board around a PM's qu
 
 ### 2.1 Colour
 - **Kept from v2.** The oklch palette (`--bg`, `--surface`, `--ink`, `--accent`, `--good`, `--bad`, `--warn`, `--info`) and the v1 logo blob are kept exactly.
+- **The logo is the v1 blob**: the conic colour blob with its v1 colours (`--logo-*`) and its organic shape. It is never redrawn as a circle, a monogram or a new mark.
 - **Two tints mark state:**
   - the `--tint` mixes for chips and badges;
   - a full tinted cell for a cell that needs attention (a regressed release on the status strip).
