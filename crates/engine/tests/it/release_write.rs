@@ -223,6 +223,8 @@ fn judged(verdict: Verdict) -> Judged {
         sessions: 500,
         replays: vec!["s-1".into(), "../../evil".into()],
         metric: None,
+        batch: Vec::new(),
+        candidates: Vec::new(),
     }
 }
 

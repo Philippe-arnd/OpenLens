@@ -45,7 +45,7 @@ Control is meant in the Six Sigma sense. A change is judged against the normal v
 
    Every card shows the numbers and the cohort size behind it, plus a suggested next step.
 4. **Act.** The PM picks a card. An agent turns it into a change (fix the drop-off step, guide new users to the value moment, surface an unused sticky feature) and ships it as a new release, optionally behind a flag for one role.
-5. **Compare.** The board reads the last 7 days against the 7 before, with each release marked on the day it went out (D-161): with a deploy on every merge, a release can last minutes, so time is the axis and releases are change markers on it. The release verdict compares a release with the ones before it on the same KPIs, and the period picker reads one release alone. An environment is compared with another the same way. The board says whether the change moved the number. Then the loop starts again.
+5. **Compare.** The board reads the last 7 days against the 7 before, with each release marked on the day it went out (D-161): with a deploy on every merge, a release can last minutes, so time is the axis and releases are change markers on it. The release verdict compares each release with the 7 days before it (28 when those are quiet) on the same KPIs; releases too short to judge alone are judged together, as a batch, and a regression names the release it most likely came from (D-162). The period picker reads one release alone. An environment is compared with another the same way. The board says whether the change moved the number. Then the loop starts again.
 
 ## Day zero: no human setup
 

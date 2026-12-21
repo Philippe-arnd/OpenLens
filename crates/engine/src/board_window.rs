@@ -269,6 +269,8 @@ pub(crate) mod tests {
             verdict: None,
             reasons: Vec::new(),
             runtime: None,
+            batch: None,
+            baseline: None,
         }
     }
 

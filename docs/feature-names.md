@@ -18,7 +18,8 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Used with | On a feature page: the features used in the same sessions, which comes first, and whether the first leads to value in the second |
 | Automatic release | A release named `YYYY-MM-DD.N` by the server when a new build fingerprint arrives with no release |
 | Time in staging | On the Releases page: from a build's first event in staging to its first in production |
-| Release verdict | On the Releases page: healthy, regressed or inconclusive, a release against the one before it |
+| Release verdict | On the Releases page: healthy, regressed or inconclusive, a release (or its batch) against the 7 days before it (D-162) |
+| Release batch | Releases too short to judge alone, joined with the next ones until together they are due, judged as one; a regression names its candidate releases (#1031, D-162) |
 | Low confidence verdict | A release verdict on too few sessions to test (#952, D-151): *regressed (low confidence)* or *no regression seen (low confidence)*, from new error groups, Web Vital ratings and sessions with a completed task |
 | Solo audience | A project with 2 identified users at most over 30 days (#1002, D-160): every verdict, insight and map read says so first, judges releases on one person's sessions (*solo confidence*) and shows per-person numbers as *not enough people to tell* |
 | Server routes | Quality › Routes (#622) and `routes`: requests, 5xx share and response times per server route template, from the server SDK, with a ten-day p95 line and the move since the release before; the Errors page keeps one line and a link |

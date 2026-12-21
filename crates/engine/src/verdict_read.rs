@@ -1,7 +1,11 @@
 //! What the release verdict reads (#522, D-067): the numbers of every
 //! release of one environment over the last 90 days, in four grouped
-//! queries, then each release compared with the one before it
-//! ([`crate::verdict::compare`]).
+//! queries; the releases cut into batches (#1031, D-162: a release too
+//! short to judge alone is joined with the next ones,
+//! [`crate::verdict::cut`]), and each batch compared
+//! ([`crate::verdict::compare`]) with the 7 days before its first event,
+//! 28 when those are short (`verdict_read/grouped.rs`: two or three more grouped
+//! queries for every batch at once).
 //!
 //! - **Sessions** (users, bounces, errors, tasks): `session_day` for the
 //!   closed days rolled with the map in force, the events for the others
@@ -23,8 +27,9 @@
 //! users are the people identified in it (#950, D-150).
 
 use std::collections::HashMap;
+use std::ops::Range;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
@@ -36,10 +41,62 @@ use crate::releases::Release;
 use crate::verdict::{self, FeatureUse, NewError, Report, Side, VitalP75};
 use crate::{Filters, OCCURRENCES, Result, Span, float, int, lit, lookups, source, text};
 
+mod grouped;
+mod sample;
+
 /// Days read (the releases' window).
 const DAYS: i64 = crate::releases::WINDOW_DAYS;
 /// Rows read at most per query.
 const MAX_ROWS: usize = 5_000;
+
+/// The features with a success event (key, event) and what counts as a
+/// completed task, as the board counts them: the map's success events, or
+/// any feature use without them.
+fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, String)> {
+    let successes: Vec<(String, String)> = map
+        .map(|(m, _)| {
+            m.features
+                .iter()
+                .filter_map(|x| Some((x.key.clone(), x.success.clone()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let task = if successes.is_empty() {
+        "feature IS NOT NULL".to_owned()
+    } else {
+        let list = successes
+            .iter()
+            .map(|(_, e)| lit(e))
+            .collect::<Result<Vec<_>>>()?
+            .join(", ");
+        format!("event IN ({list})")
+    };
+    Ok((successes, task))
+}
+
+/// How users are counted over sessions `s` (with their first id `uid`):
+/// people (#950, D-150), the identified ones as on the board, unless the
+/// project never identified anyone; the join that needs; and a session's
+/// person (null when it counts as nobody). The sessions are grouped
+/// first, so the join is one lookup per session, not per event.
+async fn users(
+    q: &QueryEngine,
+    project: &str,
+) -> Result<(&'static str, &'static str, &'static str)> {
+    Ok(if crate::any_person(q, project).await? {
+        (
+            "count(DISTINCT p.person)",
+            " LEFT JOIN persons p ON p.person = s.uid",
+            "p.person",
+        )
+    } else {
+        (
+            "count(DISTINCT CASE WHEN s.uid <> '$server' THEN s.uid END)",
+            "",
+            "CASE WHEN s.uid <> '$server' THEN s.uid END",
+        )
+    })
+}
 
 /// The numbers of each release of `environment` over the last `days` days
 /// (at most 90), by release name.
@@ -59,26 +116,7 @@ async fn sides(
     let q = &q.with_params(&f.params()?);
     let src = source(map.map(|(m, _)| m));
     let role = map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0);
-    // Completed tasks as the board counts them: the map's success events,
-    // or any feature use without them.
-    let successes: Vec<(String, String)> = map
-        .map(|(m, _)| {
-            m.features
-                .iter()
-                .filter_map(|x| Some((x.key.clone(), x.success.clone()?)))
-                .collect()
-        })
-        .unwrap_or_default();
-    let task = if successes.is_empty() {
-        "feature IS NOT NULL".to_owned()
-    } else {
-        let list = successes
-            .iter()
-            .map(|(_, e)| lit(e))
-            .collect::<Result<Vec<_>>>()?
-            .join(", ");
-        format!("event IN ({list})")
-    };
+    let (successes, task) = tasks(map)?;
     let version = map.map(|(_, v)| v);
     let (rolled_sessions, rolled_features) = futures::try_join!(
         board_people::rolled_days(q, project, "session_day", version, now),
@@ -93,20 +131,7 @@ async fn sides(
         // Task completion comes from the features query below.
         completion: None,
     };
-    // Users are people (#950, D-150): the identified ones, as on the
-    // board, unless the project never identified anyone. The sessions are
-    // grouped first, so the join is one lookup per session, not per event.
-    let (users, people) = if crate::any_person(q, project).await? {
-        (
-            "count(DISTINCT p.person)",
-            " LEFT JOIN persons p ON p.person = s.uid",
-        )
-    } else {
-        (
-            "count(DISTINCT CASE WHEN s.uid <> '$server' THEN s.uid END)",
-            "",
-        )
-    };
+    let (users, people, _) = users(q, project).await?;
     let kpis_sql = format!(
         "SELECT s.release AS release, {users} AS users, count(*) AS sessions, \
          sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
@@ -184,26 +209,14 @@ async fn sides(
     );
     let mut out: HashMap<String, Side> = HashMap::new();
     for r in &kpis?.rows {
-        let release = text(r, "release").unwrap_or_default();
-        out.insert(
-            release.clone(),
-            Side {
-                release,
-                users: int(r, "users"),
-                sessions: int(r, "sessions"),
-                bounced: int(r, "bounced"),
-                error_sessions: int(r, "bad"),
-                task_sessions: int(r, "with_task"),
-                tasks: int(r, "tasks"),
-                completion: !successes.is_empty(),
-                avg_secs: float(r, "avg_secs"),
-                ..Side::default()
-            },
-        );
+        let mut side = kpis_side(r);
+        side.completion = !successes.is_empty();
+        out.insert(side.release.clone(), side);
     }
     for r in &errors?.rows {
         if let Some(s) = text(r, "release").and_then(|x| out.get_mut(&x)) {
             s.new_errors.push(NewError {
+                release: String::new(),
                 fingerprint: text(r, "fp").unwrap_or_default(),
                 sample: text(r, "sample").unwrap_or_else(|| "(no message)".into()),
                 users: int(r, "users"),
@@ -268,6 +281,22 @@ async fn sides(
     Ok(out)
 }
 
+/// One release's sessions, users, bounces, errors and tasks from a row of
+/// the sessions query.
+fn kpis_side(r: &serde_json::Map<String, serde_json::Value>) -> Side {
+    Side {
+        release: text(r, "release").unwrap_or_default(),
+        users: int(r, "users"),
+        sessions: int(r, "sessions"),
+        bounced: int(r, "bounced"),
+        error_sessions: int(r, "bad"),
+        task_sessions: int(r, "with_task"),
+        tasks: int(r, "tasks"),
+        avg_secs: float(r, "avg_secs"),
+        ..Side::default()
+    }
+}
+
 /// Which releases to judge and with what.
 #[derive(Clone, Copy)]
 pub struct Scope<'a> {
@@ -285,8 +314,9 @@ pub struct Scope<'a> {
 }
 
 /// Judge every release of the scope's environment with traffic in
-/// `releases` (as `releases.list` returns them) against the one before
-/// it, at `now`.
+/// `releases` (as `releases.list` returns them), at `now`: each with the
+/// verdict of its batch against the days before it (#1031, D-162), oldest
+/// first.
 ///
 /// # Errors
 /// A failed query.
@@ -300,11 +330,11 @@ pub async fn judge(
     judge_from(q, project, scope, releases, now, false).await
 }
 
-/// The verdict of the newest release with traffic only, against the one
-/// before it (#748): what the board shows. It reads the days since the
-/// release before it started (at most 90), not the 90 days every release
-/// needs: a new error group is then one not seen since the previous
-/// release started.
+/// The verdict of the newest release with traffic only, its batch's
+/// (#748, #1031): what the board shows. The batches are cut on the
+/// sessions of the 90 days, then it reads the days since the newest
+/// batch's baseline starts, not the 90 days every release needs: a new
+/// error group is then one not seen since then.
 ///
 /// The answer is kept for [`LATEST_FOR`] per data root, project,
 /// environment, map version, last closed day, the newest release and the
@@ -371,22 +401,24 @@ fn latest_key(
     releases: &[Release],
     now: DateTime<Utc>,
 ) -> Option<String> {
+    use std::hash::{Hash, Hasher};
     let ours = ordered(releases, scope.environment, scope.tz);
     let newest = ours.last()?.1;
-    let previous = ours
-        .len()
-        .checked_sub(2)
-        .and_then(|i| ours.get(i))
-        .map(|(_, r)| (&r.release, &r.first_seen));
+    // The newest batch depends on the releases before it (#1031): every
+    // release, its first event and the features it touched.
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (_, r) in &ours {
+        (&r.release, &r.first_seen, scope.touched.get(&r.release)).hash(&mut h);
+    }
     Some(format!(
-        "{}\u{0}{project}\u{0}{}\u{0}{:?}\u{0}{}\u{0}{:?}\u{0}{previous:?}\u{0}{:?}\u{0}{:?}",
+        "{}\u{0}{project}\u{0}{}\u{0}{:?}\u{0}{}\u{0}{:?}\u{0}{:x}\u{0}{:?}",
         q.root().display(),
         scope.environment,
         scope.map.map(|(_, v)| v),
         openlens_query::last_closed(now),
         (&newest.release, &newest.first_seen),
+        h.finish(),
         scope.goals,
-        scope.touched.get(&newest.release),
     ))
 }
 
@@ -449,57 +481,135 @@ async fn judge_from(
     if ours.is_empty() {
         return Ok(Vec::new());
     }
-    // The newest and the one before it: the days since the older of the
-    // two started, plus the day it started in.
-    let (skip, days) = if latest_only {
-        let skip = ours.len().saturating_sub(2);
-        let since = ours.get(skip).map_or(now, |(t, _)| *t);
-        (skip, (now - since).num_days() + 2)
+    let audience = crate::audience::read(q, project, now).await?;
+    let starts: Vec<DateTime<Utc>> = ours.iter().map(|(t, _)| *t).collect();
+    let solo = audience.is_solo();
+    let (days, per_release, cuts, befores) = if latest_only {
+        // The board (#748): a batch never spans two weeks, so the newest
+        // is cut from the newest release's week alone; then only it is
+        // read, from the start of its baseline.
+        let week = starts.last().map(Datelike::iso_week);
+        let from = starts
+            .iter()
+            .position(|t| Some(t.iso_week()) == week)
+            .unwrap_or_default();
+        let tail = ours.get(from..).unwrap_or_default();
+        let counted = sample::samples(q, project, environment, map, now, tail, solo).await?;
+        let cuts: Vec<Range<usize>> =
+            verdict::cut(starts.get(from..).unwrap_or_default(), &counted, solo, now)
+                .pop()
+                .map(|c| c.start + from..c.end + from)
+                .into_iter()
+                .collect();
+        let befores = grouped::baselines(q, project, environment, map, now, &starts, &cuts).await?;
+        let since = befores.iter().map(|b| b.from).min().unwrap_or(now);
+        let days = ((now - since).num_days() + 2).clamp(1, DAYS);
+        let per_release = sides(q, project, environment, map, now, days).await?;
+        (days, per_release, cuts, befores)
     } else {
-        (0, DAYS)
+        let (per_release, counted) = futures::try_join!(
+            sides(q, project, environment, map, now, DAYS),
+            sample::samples(q, project, environment, map, now, &ours, solo),
+        )?;
+        let cuts = verdict::cut(&starts, &counted, solo, now);
+        let befores = grouped::baselines(q, project, environment, map, now, &starts, &cuts).await?;
+        (DAYS, per_release, cuts, befores)
     };
-    let (sides, audience) = futures::try_join!(
-        sides(q, project, environment, map, now, days),
-        crate::audience::read(q, project, now)
-    )?;
+    // A batch of several releases: its users and Web Vitals read together.
+    let mut members: Vec<(String, usize)> = Vec::new();
+    for (i, c) in cuts.iter().enumerate().filter(|(_, c)| c.len() > 1) {
+        for (_, r) in ours.get(c.clone()).unwrap_or_default() {
+            members.push((r.release.clone(), i));
+        }
+    }
+    let together = grouped::grouped(
+        q,
+        project,
+        environment,
+        map,
+        now,
+        days,
+        grouped::Groups::Releases(&members),
+    )
+    .await?;
     let goals = if environment == crate::releases::PRODUCTION {
         goals
     } else {
         &[]
     };
-    let empty = |name: &str| Side {
-        release: name.to_owned(),
-        ..Side::default()
+    let side_of = |name: &str| {
+        let mut s = per_release.get(name).cloned().unwrap_or_else(|| Side {
+            release: name.to_owned(),
+            ..Side::default()
+        });
+        s.touched = touched.get(name).cloned().unwrap_or_default();
+        s
     };
     let mut out = Vec::with_capacity(ours.len());
-    for (i, (first, r)) in ours.iter().enumerate() {
-        if latest_only && i + 1 < ours.len() {
+    for (i, (c, before)) in cuts.iter().zip(&befores).enumerate() {
+        let names: Vec<String> = ours
+            .get(c.clone())
+            .unwrap_or_default()
+            .iter()
+            .map(|(_, r)| r.release.clone())
+            .collect();
+        let (Some(first), Some(last)) = (names.first().cloned(), names.last().cloned()) else {
             continue;
+        };
+        let mut current = verdict::merge(names.iter().map(|n| side_of(n)).collect());
+        if let Some(e) = together.get(&i) {
+            grouped::exact(&mut current, e);
         }
-        let mut current = sides
-            .get(&r.release)
-            .cloned()
-            .unwrap_or_else(|| empty(&r.release));
-        current.touched = touched.get(&r.release).cloned().unwrap_or_default();
-        let previous = i
-            .checked_sub(1)
-            .filter(|j| *j >= skip)
-            .and_then(|j| ours.get(j))
-            .map(|(_, p)| {
-                sides
-                    .get(&p.release)
-                    .cloned()
-                    .unwrap_or_else(|| empty(&p.release))
-            });
-        let age = (now - *first).num_hours().max(0);
-        out.push(verdict::compare_for(
+        // The days before the batch; its server routes, runtime and
+        // outgoing dependencies, measured per release, from the releases
+        // that ran in those days.
+        let mut previous = before.side.clone();
+        previous.release = format!("the {} days before", before.days);
+        let ran: Vec<Side> = ours
+            .iter()
+            .enumerate()
+            .take(c.start)
+            .filter(|(k, _)| starts.get(k + 1).copied().unwrap_or(now) > before.from)
+            .map(|(_, (_, r))| side_of(&r.release))
+            .collect();
+        verdict::server_side(&mut previous, &ran);
+        let compared =
+            previous.sessions > 0 || !previous.routes.is_empty() || previous.runtime.is_some();
+        let age = (now - before.to).num_hours().max(0);
+        let mut report = verdict::compare_for(
             audience,
             environment,
             &current,
-            previous.as_ref(),
+            compared.then_some(&previous),
             age,
             goals,
-        ));
+        );
+        let baseline = verdict::Baseline {
+            from: crate::releases::local(before.from.timestamp() as f64, tz),
+            to: crate::releases::local(before.to.timestamp() as f64, tz),
+            days: before.days,
+            sessions: before.side.sessions,
+        };
+        verdict::short_baseline(&mut report, &baseline);
+        report.batch = Some(verdict::Batch {
+            candidates: verdict::candidates(&report, &names),
+            first: first.clone(),
+            last: last.clone(),
+            releases: names.clone(),
+        });
+        report.baseline = Some(baseline);
+        for name in &names {
+            let mut r = report.clone();
+            r.release.clone_from(name);
+            if names.len() > 1 {
+                r.reasons.push(format!(
+                    "Judged with {} releases, {first} to {last}: too little traffic or time to \
+                     judge each alone.",
+                    names.len()
+                ));
+            }
+            out.push(r);
+        }
     }
     Ok(out)
 }

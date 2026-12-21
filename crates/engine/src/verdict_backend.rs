@@ -366,7 +366,16 @@ pub struct LatestVerdict {
 /// Per route name: its top server error and its linked sessions.
 type RouteErrors = HashMap<String, (Option<TopError>, Vec<RouteSession>)>;
 
-/// The server errors of `release` in `environment` per route (their
+/// The releases a verdict's routes were measured on: its batch's (#1031,
+/// D-162: their route stats are merged), else its release.
+fn measured(r: &Report) -> Vec<String> {
+    match &r.batch {
+        Some(b) if b.releases.len() > 1 => b.releases.clone(),
+        _ => vec![r.release.clone()],
+    }
+}
+
+/// The server errors of `releases` in `environment` per route (their
 /// `http.route` and `http.request.method`), with the browser sessions
 /// linked to them as on the Errors page (#624), over the releases'
 /// window. Bounded: 500 (route, group) pairs, 1000 sessions.
@@ -374,19 +383,28 @@ async fn route_errors(
     q: &QueryEngine,
     project: &str,
     environment: &str,
-    release: &str,
+    releases: &[String],
 ) -> Result<RouteErrors> {
     let mut params = openlens_sqlgen::Params::new();
     let env = params
         .set("env", environment)
         .map_err(|_| EngineError::InvalidFilter("environment"))?;
-    let rel = params
-        .set("rel", release)
-        .map_err(|_| EngineError::InvalidFilter("release"))?;
+    // A batch holds MAX_BATCH releases at most; one parameter each.
+    let mut rels = Vec::with_capacity(releases.len());
+    for (i, release) in releases.iter().take(crate::verdict::MAX_BATCH).enumerate() {
+        // Parameter names are lowercase letters: `rel_aa`, `rel_ab`…
+        let letter = |k: usize| char::from(b'a' + (k % 26) as u8);
+        let name = format!("rel_{}{}", letter(i / 26), letter(i));
+        rels.push(
+            params
+                .set(&name, release)
+                .map_err(|_| EngineError::InvalidFilter("release"))?,
+        );
+    }
     let since = (chrono::Utc::now() - chrono::Duration::days(crate::releases::WINDOW_DAYS))
         .format("%Y-%m-%d");
     let browser = format!("date >= '{since}' AND environment = {env}");
-    let w = format!("{browser} AND release = {rel}");
+    let w = format!("{browser} AND release IN ({})", rels.join(", "));
     let method = crate::routes::attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
     let route = crate::routes::attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
     let base = format!(
@@ -449,7 +467,7 @@ pub async fn latest(
     let mut routes = worse_routes(r);
     let mut note = None;
     if !routes.is_empty() {
-        match route_errors(q, project, environment, &r.release).await {
+        match route_errors(q, project, environment, &measured(r)).await {
             Ok(found) => {
                 for w in &mut routes {
                     if let Some((top, linked)) = found.get(&format!("{} {}", w.method, w.route)) {

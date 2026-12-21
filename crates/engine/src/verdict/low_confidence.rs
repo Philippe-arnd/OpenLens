@@ -43,11 +43,12 @@ pub fn low_confidence(c: &Side, p: &Side) -> Vec<String> {
         .iter()
         .map(|e| {
             format!(
-                "New {}error: {} ({} users, {} times)",
+                "New {}error: {} ({} users, {} times){}",
                 if e.server { "server " } else { "" },
                 e.sample,
                 e.users,
-                e.count
+                e.count,
+                super::batch::first_in(c, &e.release)
             )
         })
         .collect();
@@ -111,6 +112,7 @@ mod tests {
             users: 1,
             count: 1,
             server: false,
+            release: String::new(),
         });
         for age in [2, 30] {
             let r = compare("production", &broken, Some(&prev), age, &[]);

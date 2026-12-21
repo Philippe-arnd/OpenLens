@@ -102,6 +102,7 @@ pub async fn with_releases<H: Host>(
     let known = Known {
         first_commit,
         regressed: delivery::regressed(&listed.releases),
+        batches: delivery::regressed_batches(&listed.releases),
     };
     delivery::delivery(host.query(), &p.id, &tz, env, days, &deploys, &known)
         .await

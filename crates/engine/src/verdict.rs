@@ -6,6 +6,13 @@
 //! D-151): new error groups, a Web Vital rating that drops and fewer
 //! sessions with a completed task ([`low_confidence`]).
 //!
+//! Since #1031 (D-162) the releases read from the data are judged in
+//! **batches**: a release too short to judge alone is joined with the
+//! next ones until the group is due, and a batch is compared with the 7
+//! days before its first event (28 when those are short) instead of the
+//! release before (`verdict/batch.rs`). The comparison is the same: only its two
+//! sides change, and a check that got worse names its candidate releases.
+//!
 //! [`compare`] is the one release-versus-release comparison: the Releases
 //! page, `releases.list`, `releases.report`, the digest and the board's
 //! *release regression* card (which the hourly alerts turn into an
@@ -53,6 +60,12 @@ pub use low_confidence::low_confidence;
 use low_confidence::{few, low_reasons};
 mod solo;
 pub use solo::compare;
+mod batch;
+pub(crate) use batch::listed;
+pub use batch::{
+    BASELINE_DAYS, Baseline, Batch, MAX_BATCH, Sample, WIDE_BASELINE_DAYS, candidates, cut, label,
+    merge, server_side, short_baseline,
+};
 
 /// Hours after which a release is judged whatever its traffic.
 pub const DUE_HOURS: i64 = 24;
@@ -151,6 +164,10 @@ pub struct NewError {
     /// Raised on the server (`$kind: server`, #593).
     #[serde(default)]
     pub server: bool,
+    /// The release it first appeared in, when it was judged in a batch of
+    /// releases (#1031, D-162); empty otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release: String,
 }
 
 /// The numbers of one release in one environment, over the last 90 days.
@@ -197,6 +214,14 @@ pub struct Side {
     /// judged and listed first. Empty when not known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub touched: Vec<String>,
+    /// The releases summed in this side when it is a batch of several
+    /// (#1031, D-162), oldest first; empty for one release or a period.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub releases: Vec<String>,
+    /// The features each release of the batch touched (#576), in
+    /// [`Side::releases`] order: what a regression is attributed with.
+    #[serde(skip)]
+    pub touched_by: Vec<(String, Vec<String>)>,
 }
 
 fn share(n: i64, of: i64) -> f64 {
@@ -317,6 +342,12 @@ pub struct Check {
     /// a page to open the replay at that time. Never changes the outcome.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exemplar: Option<crate::routes::Exemplar>,
+    /// The releases a worse check is attributed to, in a batch of several
+    /// (#1031, D-162): the release a new error group first appeared in,
+    /// the releases that touched the feature or the route's feature, or
+    /// every release of the batch. Empty outside a batch.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<String>,
 }
 
 /// A release compared with the one before it.
@@ -328,7 +359,10 @@ pub struct Report {
     pub release: String,
     /// Environment.
     pub environment: String,
-    /// The release before it in the environment (by first event), if any.
+    /// What it was compared with: the release before it, or, as the
+    /// verdicts read from the data judge since #1031 (D-162), the days
+    /// before its batch (`the 7 days before`); none when nothing was
+    /// there.
     pub previous_release: Option<String>,
     /// The verdict; none until the release has enough traffic or is a day
     /// old.
@@ -358,6 +392,15 @@ pub struct Report {
     /// judged. Filled by `releases.report`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<crate::release_git::ReleaseNotes>,
+    /// The releases judged together with this one (#1031, D-162): a
+    /// release too short to judge alone is joined with the next ones.
+    /// Set by the verdicts read from the data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<Batch>,
+    /// The days the batch is compared with (#1031, D-162). Set by the
+    /// verdicts read from the data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Baseline>,
 }
 
 /// The board's *release regression* rule (#227), shared by the verdict:
@@ -411,6 +454,7 @@ fn share_check(
     };
     Check {
         exemplar: None,
+        candidates: Vec::new(),
         kind: "kpi",
         key: key.to_owned(),
         label: label.to_owned(),
@@ -451,6 +495,7 @@ pub fn compare_for(
             .is_some_and(|pv| pv < ALPHA && c.error_rate() < p.error_rate());
         checks.push(Check {
             exemplar: None,
+            candidates: Vec::new(),
             kind: "kpi",
             key: "error_rate".into(),
             label: "Sessions with errors".into(),
@@ -496,6 +541,7 @@ pub fn compare_for(
         let per_user = |s: &Side| share(s.sessions, s.users);
         checks.push(Check {
             exemplar: None,
+            candidates: Vec::new(),
             kind: "kpi",
             key: "sessions_per_user".into(),
             label: "Sessions per user".into(),
@@ -516,6 +562,7 @@ pub fn compare_for(
             let (rc, rp) = (rating_rank(name, cv.p75), rating_rank(name, pv.p75));
             checks.push(Check {
                 exemplar: None,
+                candidates: Vec::new(),
                 kind: "vital",
                 key: name.to_owned(),
                 label: format!("{name} p75"),
@@ -561,6 +608,7 @@ pub fn compare_for(
     for e in &new_errors {
         checks.push(Check {
             exemplar: None,
+            candidates: Vec::new(),
             kind: "errors",
             key: e.fingerprint.clone(),
             label: "New error".into(),
@@ -577,6 +625,7 @@ pub fn compare_for(
             ),
         });
     }
+    batch::attribute(c, &mut checks);
     let (verdict, mut reasons) = decide(c, previous, age_hours, &checks, audience.is_solo());
     solo::confide(audience, verdict, c, previous, &mut reasons);
     Report {
@@ -598,6 +647,8 @@ pub fn compare_for(
             .map(|p| crate::dependencies::shown(&c.dependencies, &p.dependencies))
             .unwrap_or_default(),
         notes: None,
+        batch: None,
+        baseline: None,
     }
 }
 
@@ -651,6 +702,7 @@ fn feature_checks(c: &Side, p: &Side) -> (Vec<Check>, Vec<Check>) {
             Some(ch) => out.push(ch),
             None => out.push(Check {
                 exemplar: None,
+                candidates: Vec::new(),
                 kind: "feature",
                 key: key.clone(),
                 label: format!("{key} (changed in this release)"),
@@ -693,6 +745,7 @@ fn goal_checks(g: &Goal, c: &Side, p: &Side, checks: &mut Vec<Check>) {
         };
         checks.push(Check {
             exemplar: None,
+            candidates: Vec::new(),
             kind: "guardrail",
             key: gr.kpi.clone(),
             label: label.clone(),
@@ -716,6 +769,7 @@ fn goal_checks(g: &Goal, c: &Side, p: &Side, checks: &mut Vec<Check>) {
     let gap = |v: f64| (g.target - v).abs();
     checks.push(Check {
         exemplar: None,
+        candidates: Vec::new(),
         kind: "goal",
         key: g.kpi.clone(),
         label: label.clone(),

@@ -115,6 +115,10 @@ pub struct Judged {
     pub replays: Vec<String>,
     /// The first KPI that got worse, for the issue's success metric.
     pub metric: Option<Metric>,
+    /// The releases judged with it (#1031, D-162), oldest first.
+    pub batch: Vec<String>,
+    /// Of those, the releases a regression can come from.
+    pub candidates: Vec<String>,
 }
 
 impl Judged {
@@ -160,6 +164,8 @@ impl Judged {
                 .filter_map(|c| c.exemplar.as_ref()?.session_id.clone())
                 .collect(),
             metric,
+            batch: batch::releases(r),
+            candidates: r.batch.clone().map(|b| b.candidates).unwrap_or_default(),
         })
     }
 }
@@ -236,6 +242,7 @@ fn summary(j: &Judged, base: Option<&str>) -> String {
     for r in j.reasons.iter().take(SHOWN_REASONS) {
         md.push_str(&format!("- {}\n", escape(r, 200)));
     }
+    md.push_str(&batch::summary_line(j));
     md.push_str(&match j.new_errors {
         0 => "- No new error.\n".to_owned(),
         1 => "- 1 new error group.\n".to_owned(),
@@ -306,9 +313,9 @@ fn status(j: &Judged) -> (&'static str, String) {
 /// the fingerprint of the board's "release" finding so a click on the
 /// board and this pass share one issue.
 fn issue_draft(project: &str, j: &Judged, prs: &[&GitPr], base: Option<&str>) -> Draft {
-    let subject = format!("{ENVIRONMENT}:{}", j.release);
-    let fp = crate::commands::short_hash(&format!("{project}|release|{subject}"));
-    let rel = escape(&j.release, 100);
+    let subject = format!("{ENVIRONMENT}:{}", j.subject());
+    let fp = batch::fingerprint(project, &subject);
+    let rel = escape(j.subject(), 100);
     let mut md = format!(
         "## Problem\n\n{rel} is judged **regressed**{} in {ENVIRONMENT}, {} h after its first event ({} sessions).\n\n## Evidence (OpenLens)\n\n",
         j.previous
@@ -326,6 +333,7 @@ fn issue_draft(project: &str, j: &Judged, prs: &[&GitPr], base: Option<&str>) ->
             j.new_errors
         ));
     }
+    md.push_str(&batch::issue_section(j));
     md.push_str("\n## Links\n\n");
     match base {
         Some(b) => {
@@ -358,7 +366,7 @@ fn issue_draft(project: &str, j: &Judged, prs: &[&GitPr], base: Option<&str>) ->
     md.push_str("`.</sub>\n");
     let title = format!(
         "Fix the regression of {}: {}",
-        plain(&j.release, 100),
+        plain(j.subject(), 100),
         j.reasons.first().map_or("see OpenLens", String::as_str)
     );
     let (metric, baseline, target, up) = match &j.metric {
@@ -562,7 +570,12 @@ async fn write_one<H: Host>(
     // The issue of a regressed release, or the news that it is healthy now.
     if issue_todo(w, v) {
         if j.verdict == Verdict::Regressed {
-            match tickets::file(host, project, issue_draft(project, j, prs, base)).await {
+            let draft = issue_draft(project, j, prs, base);
+            let filed = match batch::filed(host, project, j, &draft) {
+                Some(t) => Ok(t),
+                None => tickets::file(host, project, draft).await,
+            };
+            match filed {
                 Ok(t) => {
                     w.issue = t.issue.and_then(|(n, u)| {
                         Some((i64::try_from(n).ok()?, https(&u).unwrap_or_default()))
@@ -575,6 +588,8 @@ async fn write_one<H: Host>(
                 }
                 Err(e) => out.fail("issue", &e),
             }
+        } else if batch::left_to_last(host, project, j, w) {
+            w.issue_verdict = Some(v.to_owned());
         } else if let Some((n, _)) = w.issue.clone() {
             let u = format!("{api}/repos/{repo}/issues/{n}/comments");
             let body = format!(
@@ -976,6 +991,8 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
             .map(|d| d.to_rfc3339()),
     }
 }
+
+mod batch;
 
 #[cfg(test)]
 mod tests;
