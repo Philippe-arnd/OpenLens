@@ -301,6 +301,24 @@ mod tests {
         assert!(html.contains("class=\"path\""));
     }
 
+    /// A session id or a time with a space, `&` or `#` stays one value in
+    /// the replay link (#1040): unencoded, the link was cut or invalid.
+    #[test]
+    fn a_replay_link_encodes_its_session_and_time() {
+        let mut r = ev("2026-11-26 09:00:00", "$click");
+        r.session_id = Some("s 1&2#3".into());
+        let cols = EventCols {
+            user: true,
+            role: false,
+            groups: false,
+        };
+        let html = event_table("d", "E", html! {}, &[r], "UTC", cols, html! {}).into_string();
+        assert!(
+            html.contains("href=\"/p/d/replays/s%201%262%233?at=2026-11-26%2009%3A00%3A00\""),
+            "{html}"
+        );
+    }
+
     #[test]
     fn an_event_pill_in_a_table_never_breaks_inside_a_word() {
         // `overflow-wrap: anywhere` shrinks a cell's min-content width to

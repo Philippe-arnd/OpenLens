@@ -507,8 +507,9 @@ async fn events(
         openlens_engine::event_list(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m), &eq)
     );
     match (b, rows) {
-        (Ok(mut b), Ok(rows)) => {
+        (Ok(mut b), Ok(mut rows)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
+            keep_recorded(&state, &p.id, &mut rows, |r| &mut r.session_id);
             // The next page keeps every filter: a cursor when newest first,
             // an offset for the other sorts.
             let next = (rows.len() == eq.limit).then(|| {
@@ -767,7 +768,8 @@ async fn errors_content(
     match (b, groups) {
         (Ok(mut b), Ok(g)) => {
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
-            let g = with_replays(&state, &p.id, g).await;
+            let mut g = with_replays(&state, &p.id, g).await;
+            keep_recorded(&state, &p.id, &mut g, |x| &mut x.last_session);
             let original = crate::resolve_frames(&state, &p.id, &g).await;
             html(
                 StatusCode::OK,
@@ -966,6 +968,30 @@ pub(crate) async fn with_replays(
     })
     .await
     .unwrap_or(kept)
+}
+
+/// Forget the session of each item whose session has no recording, so
+/// a page's replay links never open an empty player (#1040). One file
+/// check per distinct session; the items are a page's rows.
+pub(crate) fn keep_recorded<T>(
+    state: &AppState,
+    project: &str,
+    items: &mut [T],
+    session: impl Fn(&mut T) -> &mut Option<String>,
+) {
+    let mut known: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for item in items.iter_mut() {
+        let s = session(item);
+        let unrecorded = match s.as_deref() {
+            Some(id) => !*known
+                .entry(id.to_owned())
+                .or_insert_with(|| openlens_replay::exists(&state.data_dir, project, id)),
+            None => false,
+        };
+        if unrecorded {
+            *s = None;
+        }
+    }
 }
 
 #[cfg(test)]

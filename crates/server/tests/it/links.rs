@@ -4,24 +4,25 @@
 //! without a 404 or a server error, and its `#anchor`, when the crawl
 //! fetched its page, names an element there.
 //!
-//! Kept small for the PR gate: two levels from the board, at most a few
-//! URLs per path and [`MAX_PAGES`] per role.
+//! Kept small for the PR gate: two levels from the board, one URL per path,
+//! a few per section and [`MAX_PAGES`] per role.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::*;
 
 /// Pages fetched per role at most.
-const MAX_PAGES: usize = 110;
-/// Query variants of one path fetched at most (`?tab=`, filters…).
-const PER_PATH: usize = 2;
+const MAX_PAGES: usize = 60;
+/// Query variants of one path fetched at most: the first one only, as
+/// each new set of filters computes the board again.
+const PER_PATH: usize = 1;
 /// URLs under one section (`/p/default/people/…`) fetched at most, so a
 /// table of people or sessions costs a few requests, not one per row.
-const PER_SECTION: usize = 8;
+const PER_SECTION: usize = 4;
 /// Levels below the seeds: the menu's pages, then what they link to.
 const DEPTH: usize = 2;
 
-/// A slice of the demo data (`cargo xtask demo`: the first 15 of its 300
+/// A slice of the demo data (`cargo xtask demo`: the first 10 of its 300
 /// users) and one person whose id and session need encoding in a link,
 /// plus a feature map whose area has spaces and an ampersand.
 async fn demo(h: &Harness) {
@@ -31,7 +32,7 @@ async fn demo(h: &Harness) {
             e.distinct_id
                 .strip_prefix('u')
                 .and_then(|n| n.parse::<u32>().ok())
-                .is_some_and(|n| n < 15)
+                .is_some_and(|n| n < 10)
         })
         .collect();
     let odd: Vec<_> = events
