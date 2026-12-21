@@ -94,6 +94,7 @@ fn filed(release: &str, n: u64) -> crate::commands::tickets::Ticket {
         outcome: None,
         flag: None,
         method: None,
+        recorded: false,
     }
 }
 

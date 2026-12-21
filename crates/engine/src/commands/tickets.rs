@@ -29,7 +29,7 @@ use crate::goals;
 
 mod record;
 mod verdict;
-use self::record::on_repo;
+use self::record::{Follow, follow};
 pub use self::record::{Record, RecordInput};
 pub use self::verdict::*;
 
@@ -112,6 +112,11 @@ pub struct Ticket {
     /// `before_after` or `none`.
     #[serde(default)]
     pub method: Option<String>,
+    /// Recorded by an agent with `tickets.record` (D-166). A ticket stored
+    /// before (`false`) was filed by OpenLens on the project's repository
+    /// and is followed there by its number, as it always was.
+    #[serde(default)]
+    pub recorded: bool,
 }
 
 /// A drafted ticket.
@@ -494,6 +499,7 @@ pub async fn draft<H: Host>(
             outcome: None,
             flag,
             method: None,
+            recorded: false,
         },
         markdown: md,
     })
@@ -519,17 +525,20 @@ async fn cohort_on<H: Host>(
 
 /// Hourly: follow recorded issues to their release, then measure and
 /// report (a schedule, not a command: the server's job calls it). An
-/// issue on the project's GitHub repository is read to know when it is
-/// closed, and gets the outcome as a comment; another one is followed
-/// from the closing day the agent recorded.
+/// issue on the project's GitHub repository (or filed there by OpenLens
+/// before D-166) is read to know when it is closed, and its outcome is
+/// kept once it is posted as a comment; an issue in another tracker is
+/// followed from the closing day the agent recorded ([`follow`]).
 pub async fn hourly<H: Host>(host: &H, p: &Project) {
     let mut all = load(host.meta(), &p.id);
     let gh = host.github(&p.id);
     let followed = |t: &Ticket| {
         t.outcome.is_none()
-            && t.issue.as_ref().is_some_and(|(n, url)| {
-                t.closed.is_some() || gh.as_ref().is_some_and(|g| on_repo(url, &g.repo, *n))
-            })
+            && match follow(t, gh.as_ref()) {
+                Follow::GitHub(_) => true,
+                Follow::Agent => t.closed.is_some(),
+                Follow::Wait => false,
+            }
     };
     if !all.iter().any(followed) {
         return;
@@ -548,10 +557,14 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
     let today = chrono::Utc::now().date_naive();
     let mut changed = false;
     for t in all.iter_mut().filter(|t| t.outcome.is_none()) {
-        let Some((n, issue_url)) = t.issue.clone() else {
+        let Some((n, _)) = t.issue.clone() else {
             continue;
         };
-        let on_gh = gh.as_ref().filter(|g| on_repo(&issue_url, &g.repo, n));
+        let on_gh = match follow(t, gh.as_ref()) {
+            Follow::GitHub(g) => Some(g),
+            Follow::Agent => None,
+            Follow::Wait => continue,
+        };
         if t.closed.is_none() {
             let Some(GitHub { api, repo, token }) = on_gh else {
                 continue;
@@ -636,8 +649,8 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
                 cohort,
             },
         );
-        // On the project's repository, the outcome is kept once GitHub
-        // took the comment (tried again next hour otherwise).
+        // On GitHub, the outcome is kept once GitHub took the comment
+        // (tried again next hour otherwise).
         if let Some(GitHub { api, repo, token }) = on_gh {
             let url = format!("{api}/repos/{repo}/issues/{n}/comments");
             let body = format!(

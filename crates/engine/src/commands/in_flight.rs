@@ -266,6 +266,7 @@ mod tests {
             outcome: None,
             flag: None,
             method: None,
+            recorded: false,
         }
     }
 

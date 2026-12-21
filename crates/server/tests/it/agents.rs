@@ -350,7 +350,9 @@ async fn a_recorded_issue_is_followed_and_its_effect_is_reported() {
         let s = record(serde_json::json!({
             "kind": "error",
             "subject": fp,
-            "url": "https://github.com/acme/app/issues/7",
+            // The issue on the project's repository, on the web host of
+            // the configured GitHub (here the fake's own address).
+            "url": format!("https://{}/acme/app/issues/7", api.trim_start_matches("http://")),
         }))
         .await;
         assert_eq!(s, StatusCode::OK);
