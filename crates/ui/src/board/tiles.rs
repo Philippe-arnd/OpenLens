@@ -420,7 +420,7 @@ pub(super) fn outcomes(
             h2.eyebrow id="out-h" { "Outcomes" } // no_detail: each tile opens its page
             div.kpis {
                 (kpi_to(&detail_url(pid, "/audience", f), "Active users", "Reach", reach, false))
-                (kpi_to(&detail_url(pid, "/features", f), v.label(), "Value", value, false))
+                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, "Value", value, false))
                 (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", "Retention", retention, false))
                 (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", "Quality", quality, true))
                 (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", "Speed", speed, false))
