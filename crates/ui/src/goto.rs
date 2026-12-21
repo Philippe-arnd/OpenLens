@@ -88,13 +88,19 @@ pub(crate) fn goto_form(p: &ProjectInfo<'_>) -> Markup {
     }
 }
 
-/// Actions the palette offers in a project: (what, page and dialog id).
+/// Actions anyone in a project can take: (what, page and dialog id).
 /// Each link opens the page that holds the dialog, and the dialog script
 /// opens the dialog the `#id` names; without script the page is one click
-/// from it.
-const PROJECT_ACTIONS: &[(&str, &str)] = &[
+/// from it. Only actions whose dialog the reader is sure to find are
+/// listed.
+const PROJECT_ACTIONS: &[(&str, &str)] = &[("Add a note to the timeline", "/timeline#add-note")];
+
+/// The project actions only admins can take: their dialogs are rendered
+/// for admins only. Set an objective also needs a goal to group, which
+/// the layout cannot know; an admin without one lands on Goals, where
+/// setting a goal comes first.
+const PROJECT_ADMIN_ACTIONS: &[(&str, &str)] = &[
     ("Set an objective", "/goals#set-objective"),
-    ("Add a note to the timeline", "/timeline#add-note"),
     ("Set an availability target", "/uptime#set-target"),
     ("Plan a maintenance window", "/uptime#plan-maintenance"),
 ];
@@ -129,6 +135,9 @@ pub(crate) fn palette(p: &ProjectInfo<'_>, admin: bool) -> Markup {
                     li { a href={ "/p/" (p.id) (path) } { (label) (kind("Action")) } }
                 }
                 @if admin {
+                    @for (label, path) in PROJECT_ADMIN_ACTIONS {
+                        li { a href={ "/p/" (p.id) (path) } { (label) (kind("Action")) } }
+                    }
                     @for (label, path) in ADMIN_ACTIONS {
                         li { a href=(path) { (label) (kind("Action")) } }
                     }
@@ -194,10 +203,14 @@ mod tests {
                 "{label}"
             );
         }
-        assert!(list.contains(r#"href="/p/app/goals#set-objective""#));
-        assert!(!list.contains("/users#invite"), "{list}");
+        assert!(list.contains(r#"href="/p/app/timeline#add-note""#));
+        // A viewer is offered no action whose dialog only admins get.
+        for (_, path) in PROJECT_ADMIN_ACTIONS.iter().chain(ADMIN_ACTIONS) {
+            assert!(!list.contains(&format!("{path}\"")), "{path}: {list}");
+        }
         let admin = palette(&demo(), true).into_string();
         assert!(admin.contains(r#"href="/users#invite">Invite someone"#));
+        assert!(admin.contains(r#"href="/p/app/goals#set-objective">Set an objective"#));
         // The shortcut hint is hidden until the script shows it.
         let form = goto_form(&demo()).into_string();
         assert!(form.contains(r#"<kbd class="kbd-hint" hidden"#), "{form}");
@@ -216,7 +229,11 @@ mod tests {
             include_str!("alert_channels.rs"),
         ]
         .concat();
-        for (_, path) in PROJECT_ACTIONS.iter().chain(ADMIN_ACTIONS) {
+        for (_, path) in PROJECT_ACTIONS
+            .iter()
+            .chain(PROJECT_ADMIN_ACTIONS)
+            .chain(ADMIN_ACTIONS)
+        {
             let id = path.split('#').nth(1).unwrap_or_default();
             assert!(src.contains(&format!("id: \"{id}\"")), "{path}");
         }

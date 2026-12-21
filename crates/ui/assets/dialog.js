@@ -38,10 +38,15 @@
       });
     });
   });
-  // A link to `page#<dialog id>` (the Ctrl K palette's actions) opens it.
+  // A link to `page#<dialog id>` (the Ctrl K palette's actions) opens it,
+  // then drops the fragment: a reload does not reopen it, and the same link
+  // followed again changes the address once more.
   function fromHash() {
     var d = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
-    if (d && d.matches("dialog.action-dialog") && !d.open) d.showPopover();
+    if (d && d.matches("dialog.action-dialog")) {
+      if (!d.open) d.showPopover();
+      history.replaceState(null, "", location.pathname + location.search);
+    }
   }
   fromHash();
   window.addEventListener("hashchange", fromHash);

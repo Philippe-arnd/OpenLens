@@ -80,8 +80,9 @@ fn kept_on_phone(cols: &[Col<'_>]) -> Vec<bool> {
 
 /// The rows of `body` with each cell's column name as its `data-label`
 /// (the stacked rows a phone shows, #1028 B3), and `data-more` on the
-/// cells a phone leaves out ([`kept_on_phone`]); a cell with a form or a
-/// button is always kept, so nothing can only be done on a wide screen.
+/// cells a phone leaves out ([`kept_on_phone`]); a cell with a form, a
+/// button or a link is always kept, so nothing can only be done on a wide
+/// screen.
 /// Day group rows (one cell spanning the row) are left alone. Done on the
 /// rendered rows, so every table card gets it without each page repeating
 /// the labels. Escaped text never holds a `<`, so every `<td`/`<th` found
@@ -128,8 +129,9 @@ fn label_cells(body: &str, cols: &[Col<'_>]) -> Markup {
             .unwrap_or(inner.len());
         let inner = inner.get(..close).unwrap_or("");
         let more = !keep.get(here).copied().unwrap_or(true)
-            && !inner.contains("<form")
-            && !inner.contains("<button");
+            && !["<form", "<button", "<a "]
+                .iter()
+                .any(|t| inner.contains(t));
         if name.is_none() && !more {
             continue;
         }
@@ -456,7 +458,7 @@ mod tests {
                     td { "Better" }
                     td { a href="/x" { "Open" } }
                 }
-                tr { th { "v1" } td { form { button { "Roll back" } } } td { "1" } td { "2" } td { "Same" } td {} }
+                tr { th { "v1" } td { form { button { "Roll back" } } } td { "1" } td { a href="/y" { "2" } } td { "Same" } td {} }
             },
             foot: html! {},
         }
@@ -486,7 +488,11 @@ mod tests {
         );
         // The actions column has no visible name and is always kept.
         assert!(html.contains(r#"<td><a href="/x">"#), "{html}");
-        // A cell holding a form stays on a phone, whatever its column.
+        // A cell holding a form or a link stays on a phone, whatever its column.
+        assert!(
+            html.contains(r#"<td data-label="Users"><a href="/y">"#),
+            "{html}"
+        );
         assert!(
             html.contains(r#"<td data-label="Environment"><form>"#),
             "{html}"

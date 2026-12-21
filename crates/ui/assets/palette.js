@@ -2,8 +2,9 @@
 // dependency, no inline code, no data of its own. The palette is a native
 // popover holding the Go to… form and the links the server rendered (pages
 // and actions); the phone's Search button opens it without any script. This
-// file adds the shortcut, filtering as you type and the arrow keys. Enter on
-// a highlighted link opens it; with none, the form looks the name up.
+// file adds the shortcut, filtering on the names as you type and the arrow
+// keys. Enter opens a link picked with the arrows, or the only one left;
+// otherwise the form looks the name up (features and people too).
 (function () {
   "use strict";
   var pal = document.getElementById("palette");
@@ -11,7 +12,9 @@
   var q = document.getElementById("palette-q");
   var list = document.getElementById("palette-list");
   var links = [].slice.call(list.querySelectorAll("a"));
-  var shown = links, at = -1;
+  var shown = links, at = -1, moved = false;
+  // The name only: the "Page" or "Action" after it is not matched.
+  var names = links.map(function (a) { return fold(a.firstChild ? a.firstChild.textContent : ""); });
   q.setAttribute("role", "combobox");
   q.setAttribute("aria-controls", list.id);
   q.setAttribute("aria-autocomplete", "list");
@@ -47,14 +50,32 @@
   function filter() {
     var words = fold(q.value).split(/\s+/).filter(Boolean);
     pick(-1);
-    shown = links.filter(function (a) {
-      var t = fold(a.textContent);
-      var ok = words.every(function (w) { return t.indexOf(w) >= 0; });
+    moved = false;
+    shown = links.filter(function (a, i) {
+      var ok = words.every(function (w) { return names[i].indexOf(w) >= 0; });
       a.parentNode.hidden = !ok;
       return ok;
     });
-    pick(words.length ? 0 : -1);
+    pick(words.length && shown.length === 1 ? 0 : -1);
   }
+  // An action whose dialog is on this page opens it here: following the
+  // same `#id` again would not reload the page.
+  function go(a) {
+    var d = a.pathname === location.pathname && a.hash.length > 1 && document.getElementById(a.hash.slice(1));
+    if (d && d.matches("dialog.action-dialog")) {
+      pal.hidePopover();
+      if (!d.open) d.showPopover();
+    } else {
+      location.assign(a.href);
+    }
+  }
+  list.addEventListener("click", function (e) {
+    var a = e.target.closest("a");
+    if (a && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+      e.preventDefault();
+      go(a);
+    }
+  });
   function open(text) {
     q.value = text;
     if (pal.matches(":popover-open")) {
@@ -75,13 +96,15 @@
     var n = shown.length;
     if (e.key === "ArrowDown" && n) {
       e.preventDefault();
+      moved = true;
       pick(at + 1 < n ? at + 1 : 0);
     } else if (e.key === "ArrowUp" && n) {
       e.preventDefault();
+      moved = true;
       pick(at > 0 ? at - 1 : n - 1);
-    } else if (e.key === "Enter" && shown[at]) {
+    } else if (e.key === "Enter" && shown[at] && (moved || n === 1)) {
       e.preventDefault();
-      location.assign(shown[at].href);
+      go(shown[at]);
     }
   });
   document.addEventListener("keydown", function (e) {
