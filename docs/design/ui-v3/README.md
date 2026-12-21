@@ -34,15 +34,27 @@ v2 gave OpenLens its visual language and v2.1 ordered the board around a PM's qu
 ## 2. Look
 
 ### 2.1 Colour
-- **Kept from v2.** The oklch palette (`--bg`, `--surface`, `--ink`, `--accent`, `--good`, `--bad`, `--warn`, `--info`) and the v1 logo blob are kept exactly.
+- **The v1 palette is back, more joyful than v2.** v2 had folded the five colours into muted status tones. v3 brings back the logo's five hues as the accents:
+
+  | Hue | Light | Dark | Used for |
+  |---|---|---|---|
+  | Violet (accent) | `#5b4ef0` | `#8f84ff` | links, the current item, Focus board and Behaviour |
+  | Sky | `#2f8cf0` | `#58a8ff` | Releases, information |
+  | Mint | `#0e9f6e` | `#34c38f` | Live, Product, good news |
+  | Sun | `#d99400` | `#f2b544` | Ask, People, things to watch |
+  | Coral | `#e5486a` | `#ff6f8b` | Quality, things that broke |
+
+- **Where colour goes:**
+  - each menu section has its hue on its icon;
+  - every icon in a tinted square (tiles, focus cards, empty states) takes the hue of what it is about;
+  - chips and badges use a tint of their hue.
+  - The page stays light: colour marks things, it does not fill areas.
+- **Text keeps the accessible status tones** (`--good`, `--warn`, `--bad`, `--info`, 4.5:1). Sun, sky and coral are too light to be text on white, so they colour icons, fills and tints only. The accent violet passes as text.
 - **The logo is the v1 blob**: the conic colour blob with its v1 colours (`--logo-*`) and its organic shape. It is never redrawn as a circle, a monogram or a new mark.
-- **Two tints mark state:**
-  - the `--tint` mixes for chips and badges;
-  - a full tinted cell for a cell that needs attention (a regressed release on the status strip).
-- **Two kinds of surface:**
-  - the page background for the shell, the sidebar included;
-  - `--surface` for cards.
-  - Cards lose their soft drop shadow and keep a hairline and the faintest lift.
+- **Surfaces:**
+  - the page background (`--bg`, a warm off-white) for the shell, the sidebar included;
+  - `--surface` (white) for cards.
+  - Cards are flat: a hairline and the faintest lift.
 
 ### 2.2 Type
 System UI font (no web font, nothing to download).

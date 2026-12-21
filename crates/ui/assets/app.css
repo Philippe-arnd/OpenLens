@@ -15,7 +15,7 @@
     --line-2:  light-dark(oklch(95% 0.005 85),    oklch(24% 0.012 285));
     /* Form control borders: >= 3:1 (WCAG 1.4.11, #680). */
     --field-line: light-dark(oklch(62% 0.008 85), oklch(54% 0.014 285));
-    --accent:  light-dark(oklch(51% 0.22 281),    oklch(73% 0.15 281));
+    --accent:  light-dark(#5b4ef0, #8f84ff);
     --on-accent: light-dark(oklch(99% 0 0),       oklch(17% 0.02 281));
     --good:    light-dark(oklch(49% 0.12 155),    oklch(76% 0.14 155));
     --bad:     light-dark(oklch(52% 0.19 18),     oklch(72% 0.16 18));
@@ -27,8 +27,10 @@
     --step--1: 12.5px; --step-0: 14px; --step-1: 15px; --step-2: 16px; --step-3: 20px; --step-4: 24px;
     /* v3 (#1028): flat cards, a hairline and the faintest lift. */
     --shadow: 0 1px 2px light-dark(oklch(20% 0.02 285 / .04), transparent);
-    /* Earlier names, kept as aliases until the components move to v2. */
-    --violet: var(--accent); --mint: var(--good); --sky: var(--info); --sun: var(--warn); --coral: var(--bad);
+    /* v3 (#1028): the v1 colours, the logo's five hues, back as the joyful accents of
+       icons, chips and tints. Text keeps the status tones above (contrast). */
+    --violet: var(--accent); --mint: light-dark(#0e9f6e, #34c38f); --sky: light-dark(#2f8cf0, #58a8ff);
+    --sun: light-dark(#d99400, #f2b544); --coral: light-dark(#e5486a, #ff6f8b);
     /* The logo keeps the v1 colours exactly (the aliases above follow the v2 status tones). */
     --logo-violet: light-dark(#5b4ef0, #8f84ff); --logo-sky: light-dark(#2f8cf0, #58a8ff); --logo-mint: light-dark(#0e9f6e, #34c38f);
     --logo-sun: light-dark(#d99400, #f2b544); --logo-coral: light-dark(#e5486a, #ff6f8b);
@@ -597,7 +599,14 @@
   .side form.goto input::placeholder { color: var(--muted); }
   .side-nav a { min-height: 36px; padding: 0 10px; border-radius: var(--r-s); font-size: var(--step-0); font-weight: 450; }
   .side-nav a[aria-current="page"] { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow); font-weight: 550; }
-  .side-nav a[aria-current="page"] .icon { color: var(--accent); }
+  /* One hue per section, from the logo (v3). */
+  :is(.side-nav, .drawer nav) a { --hue: var(--muted); }
+  :is(.side-nav, .drawer nav) a:has([href="#i-board"], [href="#i-events"]) { --hue: var(--violet); }
+  :is(.side-nav, .drawer nav) a:has([href="#i-spark"], [href="#i-people"]) { --hue: var(--sun); }
+  :is(.side-nav, .drawer nav) a:has([href="#i-release"]) { --hue: var(--sky); }
+  :is(.side-nav, .drawer nav) a:has([href="#i-pulse"], [href="#i-layers"]) { --hue: var(--mint); }
+  :is(.side-nav, .drawer nav) a:has([href="#i-alert"]) { --hue: var(--coral); }
+  :is(.side-nav, .drawer nav) a .icon { color: var(--hue); }
   .side-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-2); }
   .me { anchor-name: --me; display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-s);
     background: transparent; color: var(--ink); font-size: var(--step-0); font-weight: 500; text-align: left; }
@@ -851,7 +860,7 @@
   .steps .step.todo .state { border: 1.5px solid var(--accent); color: var(--accent); }
   .steps .step.next { background: color-mix(in oklab, var(--accent) 5%, transparent); }
   .steps .step.next .state { background: color-mix(in oklab, var(--accent) 14%, transparent); }
-  .steps .step.you .state { border-color: var(--sun); color: var(--sun); background: color-mix(in oklab, var(--sun) 12%, transparent); }
+  .steps .step.you .state { border-color: var(--warn); color: var(--sun); background: color-mix(in oklab, var(--sun) 12%, transparent); }
   /* #857: the steps, and what the agent does beside them (under on a phone). */
   .setup-grid { display: grid; gap: 16px; align-items: start; margin-bottom: 16px; }
   .setup-grid > .card { grid-column: auto; margin: 0; }
