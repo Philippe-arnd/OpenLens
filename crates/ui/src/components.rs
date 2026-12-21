@@ -64,7 +64,7 @@ pub(crate) fn kept_filters(f: &Filters, own: Ctx, page: &[(&str, &str)]) -> Vec<
                 v.push(("from".into(), from.to_string()));
                 v.push(("to".into(), to.to_string()));
             }
-            Window::Fixed | Window::Release => {}
+            Window::Fixed | Window::Rolling => {}
         }
     }
     v
@@ -197,9 +197,9 @@ pub(crate) fn context_bar_kept(
     }
 }
 
-/// The period chip (#513, D-060, #542): since a release of the
-/// environment, as a segmented control, or a date range, in a GET form so
-/// the URL can be shared.
+/// The period chip (#513, D-060, #542): the last 7 days (D-161), since a
+/// release of the environment, as a segmented control, or a date range,
+/// in a GET form so the URL can be shared.
 fn period_chip(to: &str, b: &Board, f: &Filters, page: &[(&str, &str)]) -> Markup {
     use openlens_engine::Window;
     let days = |d: i64| {
@@ -218,7 +218,7 @@ fn period_chip(to: &str, b: &Board, f: &Filters, page: &[(&str, &str)]) -> Marku
             None => (w.label.clone(), None),
         },
         (Window::Since { release }, None) => (format!("Since {release}"), None),
-        _ => ("Current release".to_owned(), None),
+        _ => ("Last 7 days".to_owned(), None),
     };
     let foot = b
         .window
@@ -250,12 +250,12 @@ fn period_fields(b: &Board, f: &Filters, hint: bool) -> Markup {
     let (since, from, to_day) = match &f.window {
         Window::Since { release } => (Some(release.as_str()), None, None),
         Window::Range { from, to } => (None, Some(from.to_string()), Some(to.to_string())),
-        Window::Fixed | Window::Release => (None, None, None),
+        Window::Fixed | Window::Rolling => (None, None, None),
     };
     html! {
         fieldset.seg {
-            legend.sr-only { "Release window" }
-            label { input type="radio" name="since" value="" checked[since.is_none()]; "Current release" }
+            legend.sr-only { "Period" }
+            label { input type="radio" name="since" value="" checked[since.is_none()]; "Last 7 days" }
             @for r in &releases {
                 label { input type="radio" name="since" value=(r) checked[since == Some(*r)]; "Since " (r) }
             }

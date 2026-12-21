@@ -1077,6 +1077,8 @@
   .chart .b:hover { fill: var(--accent); }
   .chart .b.now { fill: color-mix(in oklab, var(--accent) 14%, var(--surface)); stroke: color-mix(in oklab, var(--accent) 50%, var(--surface));
     stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
+  .chart .rel line { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; opacity: .55; }
+  .chart .rel:hover line { opacity: 1; }
   .axis { display: flex; margin-top: 8px; color: var(--muted); font: 12.5px/1 var(--mono); }
   .axis span { flex: 1 1 0; min-width: 0; text-align: center; }
   .markers { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; }

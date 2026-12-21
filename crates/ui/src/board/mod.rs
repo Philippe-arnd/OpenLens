@@ -75,7 +75,7 @@ pub fn board(
                 div.page-head {
                     div {
                         h1 { "Focus board" }
-                        (subtitle(b, f, &scope))
+                        (subtitle(p.id, b, f, &scope))
                         @if let Some(e) = b.window.as_ref().and_then(|w| w.estimate.as_ref()) {
                             (crate::cost::cost_line(e))
                         }
@@ -110,8 +110,8 @@ pub fn board(
     )
 }
 
-/// What a period block covers, in a sentence: the release window's label
-/// (D-055), or the block's fixed window `fixed` ("last 7 days").
+/// What a period block covers, in a sentence: the window's label
+/// (D-161, D-060), or the block's fixed window `fixed` ("last 7 days").
 pub(crate) fn period(b: &Board, fixed: &str) -> String {
     let Some(w) = &b.window else {
         return fixed.to_owned();
@@ -131,19 +131,42 @@ pub(crate) fn days_before(w: &openlens_engine::BoardWindow) -> String {
 }
 
 /// The page head's one line (#588): the window and what it is compared
-/// with (D-055), or what the board reads without one. The numbers are in
-/// the outcomes and the active users card, not repeated here.
-fn subtitle(b: &Board, f: &Filters, scope: &str) -> Markup {
+/// with (D-161), and for a window of time (not one release) how many
+/// releases went out in it, linked to the Releases page; or what the
+/// board reads without a window. The numbers are in the outcomes and the
+/// active users card, not repeated here.
+fn subtitle(pid: &str, b: &Board, f: &Filters, scope: &str) -> Markup {
     match &b.window {
         Some(w) => html! {
             p {
                 (w.label) " in " strong { (f.environment) } ", compared with the " (days_before(w)) " before."
+                @if w.release.is_none() {
+                    " " (releases_in_period(pid, f, w))
+                }
                 @if scope != "everyone" { " Only " strong { (scope) } "." }
             }
         },
         None => html! {
             p { "What " (scope) " did " (period(b, "lately")) " in " strong { (f.environment) } "." }
         },
+    }
+}
+
+/// "3 releases in this period", linked to the environment's Releases page
+/// (none on a share link): the releases marked on the daily chart
+/// (D-161).
+fn releases_in_period(pid: &str, f: &Filters, w: &openlens_engine::BoardWindow) -> Markup {
+    let text = match w.releases_in_window.len() {
+        0 => "No release in this period.".to_owned(),
+        1 => "1 release in this period.".to_owned(),
+        n => format!("{n} releases in this period."),
+    };
+    html! {
+        @if shared() {
+            (text)
+        } @else {
+            a href={ "/p/" (pid) "/releases?env=" (url_enc(&f.environment)) } { (text) }
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 //! The board's cost estimate as a command (#514, D-061): what a date
-//! range, a past release or the current release's window would read
+//! range, a past release or the default window (the last 7 days) would read
 //! before it runs. The rules are in [`crate::board_cost`].
 
 use serde::{Deserialize, Serialize};
@@ -37,8 +37,8 @@ pub struct EstimateInput {
 }
 
 /// `board.estimate`: days read from the rollups and from the events,
-/// bytes, rows and a rough time for the window asked (the current
-/// release's when none is), and whether it needs confirming. None: a
+/// bytes, rows and a rough time for the window asked (the last 7 days
+/// when none is, D-161), and whether it needs confirming. None: a
 /// board filtered on one release keeps the fixed windows, which have no
 /// estimate.
 pub struct GetEstimate;
@@ -66,7 +66,7 @@ impl Command for GetEstimate {
             chrono::Utc::now(),
         )
         .map_err(invalid)?
-        .unwrap_or(Window::Release);
+        .unwrap_or(Window::Rolling);
         let f = Filters {
             environment: some(input.environment).unwrap_or_else(|| "production".into()),
             role: some(input.role),

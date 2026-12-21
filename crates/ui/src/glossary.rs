@@ -30,7 +30,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Active users",
-        "Distinct identified users with at least one event over the board's period: since the current release (90 days at most; the last 14 days without a release), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out.",
+        "Distinct identified users with at least one event over the board's period: the last 7 days by default (a release or a date range when picked), or the last 30 days on a shared board or one release. Known users: identified users seen in the last 90 days. Today, so far: users with an event today. Robots and, unless ticked, the team are left out.",
     ),
     (
         "Stickiness",
@@ -38,11 +38,11 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Tasks per session",
-        "Completed tasks (success events of the feature map, else feature uses) per session over the board's period (since the current release, or the last 7 days), against the previous release's sessions, else the period before.",
+        "Completed tasks (success events of the feature map, else feature uses) per session over the board's period (the last 7 days by default), against the same length before, or the previous release's sessions when one release is picked.",
     ),
     (
         "Sessions with errors",
-        "Share of the board's period's sessions (since the current release, or the last 7 days) with at least one captured error.",
+        "Share of the board's period's sessions (the last 7 days by default) with at least one captured error.",
     ),
     (
         "Largest paint p75",

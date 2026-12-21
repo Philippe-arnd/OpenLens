@@ -45,7 +45,7 @@ Control is meant in the Six Sigma sense. A change is judged against the normal v
 
    Every card shows the numbers and the cohort size behind it, plus a suggested next step.
 4. **Act.** The PM picks a card. An agent turns it into a change (fix the drop-off step, guide new users to the value moment, surface an unused sticky feature) and ships it as a new release, optionally behind a flag for one role.
-5. **Compare.** OpenLens compares the new release with the previous one, and an environment with another, on the same KPIs. The board says whether the change moved the number. Then the loop starts again.
+5. **Compare.** The board reads the last 7 days against the 7 before, with each release marked on the day it went out (D-161): with a deploy on every merge, a release can last minutes, so time is the axis and releases are change markers on it. The release verdict compares a release with the ones before it on the same KPIs, and the period picker reads one release alone. An environment is compared with another the same way. The board says whether the change moved the number. Then the loop starts again.
 
 ## Day zero: no human setup
 
@@ -62,7 +62,7 @@ From then on, the app's agents keep the feature map in sync (a rule in the app's
 
 ## What the PM sees, and nothing more
 
-- **A KPI strip**, by role, per environment, and for the current release against the previous one:
+- **A KPI strip**, by role, per environment, over the last 7 days against the 7 before, with the releases of the period marked (or one release, picked):
   - *Users:* DAU/MAU, churn, average session duration, tasks per user
   - *Performance:* error rate, Web Vitals, failed requests
   - *Features:* most and least used, longest tasks

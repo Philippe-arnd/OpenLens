@@ -16,9 +16,34 @@ fn bar_height(v: i64, max: f64) -> f64 {
     h.max(if v > 0 { 2.0 } else { 1.0 })
 }
 
+/// The releases first seen on each day of `series`, in the order given
+/// (oldest first): `(index of the day, names)`, days without one left out.
+fn releases_by_day<'a>(
+    series: &[(String, i64)],
+    releases: &'a [openlens_engine::ReleaseMarker],
+) -> Vec<(usize, Vec<&'a str>)> {
+    series
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (day, _))| {
+            let names: Vec<&str> = releases
+                .iter()
+                .filter(|r| r.first_seen.get(..10) == Some(day.as_str()))
+                .map(|r| r.release.as_str())
+                .collect();
+            (!names.is_empty()).then_some((i, names))
+        })
+        .collect()
+}
+
 /// Active users per day, as bars with the day and the count in each
-/// bar's `<title>`, and the day numbers under them.
-pub(super) fn dau_chart(series: &[(String, i64)]) -> Markup {
+/// bar's `<title>`, and the day numbers under them. A day on which
+/// `releases` were first seen carries a marker line, its `<title>` naming
+/// them (D-161): time is the axis, releases are marks on it.
+pub(super) fn dau_chart(
+    series: &[(String, i64)],
+    releases: &[openlens_engine::ReleaseMarker],
+) -> Markup {
     let n = series.len().max(1) as f64;
     let max = series.iter().map(|(_, v)| *v).max().unwrap_or(0).max(1) as f64;
     let slot = CHART_W / n;
@@ -27,16 +52,42 @@ pub(super) fn dau_chart(series: &[(String, i64)]) -> Markup {
         .iter()
         .map(|(d, v)| format!("{d} {}", compact(*v)))
         .collect();
+    let marked = releases_by_day(series, releases);
+    let said = |i: usize, names: &[&str]| {
+        let day = series.get(i).map_or("", |(d, _)| d.as_str());
+        let kind = if names.len() == 1 {
+            "release"
+        } else {
+            "releases"
+        };
+        format!("{day}: {kind} {}", names.join(", "))
+    };
+    let aria = if marked.is_empty() {
+        String::new()
+    } else {
+        let days: Vec<String> = marked
+            .iter()
+            .map(|(i, names)| said(*i, names.as_slice()))
+            .collect();
+        format!(". {}", days.join("; "))
+    };
     html! {
         div.chart {
             svg.bars viewBox={ "0 0 " (CHART_W) " " (CHART_H) } preserveAspectRatio="none" role="img"
-                aria-label={ "Daily active users: " (label.join(", ")) } {
+                aria-label={ "Daily active users: " (label.join(", ")) (aria) } {
                 @for (i, (day, v)) in series.iter().enumerate() {
                     @let h = bar_height(*v, max);
                     rect class=(if i + 1 == series.len() { "b now" } else { "b" })
                         x=(format!("{:.1}", i as f64 * slot + (slot - bw) / 2.0)) y=(format!("{:.1}", CHART_H - h))
                         width=(format!("{bw:.1}")) height=(format!("{h:.1}")) rx="3" {
                         title { (day) ": " (compact(*v)) (if *v == 1 { " user" } else { " users" }) }
+                    }
+                }
+                @for (i, names) in &marked {
+                    @let x = format!("{:.1}", *i as f64 * slot + slot / 2.0);
+                    g.rel {
+                        title { (said(*i, names.as_slice())) }
+                        line x1=(x) x2=(x) y1="0" y2=(CHART_H) {}
                     }
                 }
             }
@@ -58,13 +109,19 @@ pub(super) fn active_users(pid: &str, f: &Filters, b: &Board, marks: &[Mark]) ->
         .filter(|m| b.dau_series.iter().any(|(d, _)| *d == m.day))
         .take(8)
         .collect();
+    // The releases that went out in the window (D-161).
+    let marked: &[openlens_engine::ReleaseMarker] = b
+        .window
+        .as_ref()
+        .map(|w| w.releases_in_window.as_slice())
+        .unwrap_or_default();
     html! {
         section.card.pad.stack aria-labelledby="au-h" {
             div.section-head {
                 h2 id="au-h" { (to(&detail_url(pid, "/audience", f), "Active users per day")) }
                 @if !shared() && !on.is_empty() { a.small href={ "/p/" (pid) "/timeline" } { "Timeline" } }
             }
-            (dau_chart(&b.dau_series))
+            (dau_chart(&b.dau_series, marked))
             @if !on.is_empty() {
                 div.markers {
                     @for m in &on {

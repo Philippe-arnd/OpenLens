@@ -57,7 +57,7 @@ async fn the_board_is_computed_once_and_follows_new_data() {
 }
 
 /// The board page as the `scale` job loads it (D-071): `GET /p/default`,
-/// whose window is the release window (D-055), twice with the same
+/// whose window is the last 7 days (D-161), twice with the same
 /// session. The second load computes nothing; new data computes it again.
 #[tokio::test]
 async fn the_release_window_board_page_is_computed_once() {

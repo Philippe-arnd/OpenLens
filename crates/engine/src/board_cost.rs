@@ -15,8 +15,8 @@
 //! - **Time**: bytes / [`READ_BYTES_PER_SEC`], a rough figure.
 //!
 //! A date range or a past release asks for confirmation above
-//! [`CONFIRM_DAYS`] days read from the events; the current release's
-//! window never asks, and the fixed windows have no estimate.
+//! [`CONFIRM_DAYS`] days read from the events; the default window (the
+//! last 7 days, D-161) never asks, and the fixed windows have no estimate.
 
 use std::collections::BTreeSet;
 
@@ -207,10 +207,7 @@ mod tests {
             ..Filters::default()
         };
         let r = crate::board_range::range("UTC", day(from), day(to), now);
-        (
-            r.unwrap_or_else(|_| crate::board_window::window(None, now)),
-            f,
-        )
+        (r.unwrap_or_else(|_| crate::board_window::window(now)), f)
     }
 
     #[test]
@@ -254,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_asks_above_30_days_from_the_events_and_the_release_window_never() {
+    fn a_range_asks_above_30_days_from_the_events_and_the_default_window_never() {
         let now = at("2026-11-26T12:00:00Z");
         let sizes = stored("2026-01-01", "2026-11-26");
         // 15 days against 15: 30 raw days, at the threshold.
@@ -269,13 +266,14 @@ mod tests {
         // The same range answered by the rollups runs at once.
         let all: BTreeSet<NaiveDate> = sizes.iter().map(|s| s.day).collect();
         assert!(!cost(&win, &f, &all, &sizes, now).confirm);
-        // The current release's window never asks, however much it reads.
-        let release = Filters {
-            window: Window::Release,
+        // The default window never asks, however much it reads: what
+        // asks is the window picked, not the days read (the 32 raw days
+        // above, read for the default window).
+        let rolling = Filters {
+            window: Window::Rolling,
             ..Filters::default()
         };
-        let win = crate::board_window::window(Some(("v1".into(), now - Duration::days(200))), now);
-        let e = cost(&win, &release, &BTreeSet::new(), &sizes, now);
+        let e = cost(&win, &rolling, &BTreeSet::new(), &sizes, now);
         assert!(e.raw_days > CONFIRM_DAYS && !e.confirm, "{e:?}");
     }
 

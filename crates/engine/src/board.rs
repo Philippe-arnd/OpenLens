@@ -10,9 +10,9 @@
 //!
 //! The period blocks (sessions, tasks, errors, the daily active series,
 //! features, roles, role × feature and success events) read 7, 14 or 30
-//! days, or, on the board pages, the release window and its comparison
-//! (#323, D-055, [`board_window`]), or a date range or past release
-//! (#513, D-060).
+//! days, or, on the board pages, the last 7 days and the 7 before (#1030,
+//! D-161, [`board_window`]), or a date range or past release (#513,
+//! D-060).
 
 use super::*;
 
@@ -138,8 +138,8 @@ pub async fn board_reusing(
     // The sessions block and the releases table do the same with
     // `session_day` (#498, D-047).
     let now = chrono::Utc::now();
-    // The board pages read their period blocks since the current release
-    // (D-055), or a date range or past release they ask for (D-060); a
+    // The board pages read their period blocks over the last 7 days
+    // (D-161), or a date range or past release they ask for (D-060); a
     // board filtered on one release already reads that release, and keeps
     // the fixed windows, as every other caller.
     let win = board_window::resolve(q, project, f, now).await?;
@@ -186,7 +186,7 @@ pub async fn board_reusing(
     // The server side (#623): the window and the one before, or the
     // Quality tile's 7 days.
     let server_spans = crate::board_backend::spans(win.as_ref().map(|w| (w.current, w.previous)));
-    // A period block's span: its fixed days, or the release window.
+    // A period block's span: its fixed days, or the board's window.
     let span = |days: i64| win.as_ref().map_or(Span::days(days), |w| w.current);
     let clause = |days: i64| match &win {
         Some(w) => f.clause_span(w.current, now),
@@ -284,10 +284,11 @@ pub async fn board_reusing(
     };
     let sessions_sql = sessions.sessions_sql(f, span(7))?;
     // The last 7 days whatever the window, for the portfolio (#953,
-    // D-149): only when the window is not those 7 days already.
+    // D-149): only when the window is not those 7 days already (the
+    // default window is, D-161).
     let week_sql = match &win {
-        Some(_) => Some(sessions.sessions_sql(f, Span::days(7))?),
-        None => None,
+        Some(w) if w.current != Span::days(7) => Some(sessions.sessions_sql(f, Span::days(7))?),
+        _ => None,
     };
     let week = async {
         match &week_sql {
@@ -372,7 +373,7 @@ pub async fn board_reusing(
     // what: they come from the segments, which are read once (#447), not
     // from a query.
 
-    // Success events: 30 days (or the release window) of the declared
+    // Success events: 30 days (or the board's window) of the declared
     // events only: `success_day` for the closed days, the events for the
     // rest (#502, D-062).
     let success_sql = if successes.is_empty() {
@@ -383,7 +384,7 @@ pub async fn board_reusing(
             success_reads.rows_in(f, span(30), &success_list)?
         )
     };
-    // The release window's comparison (D-055): users of the window and of
+    // The window's comparison (D-055, D-161): users of the window and of
     // the same length before it, and the sessions block before it.
     let compare = match &win {
         Some(w) if !reuse => {

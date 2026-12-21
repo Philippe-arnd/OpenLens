@@ -122,7 +122,7 @@ fn completion(pid: &str, b: &Board, x: &FeatureUse) -> (Markup, String) {
 /// The Features card (#618).
 pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
     // Adoption is over the active users of the same period: the last 30
-    // days (MAU), or the release window (D-055).
+    // days (MAU), or the board's window (D-161, D-060).
     let active = b
         .window
         .as_ref()

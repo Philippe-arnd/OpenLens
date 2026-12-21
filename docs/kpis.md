@@ -1,6 +1,6 @@
 # Key KPIs
 
-These are the metrics OpenLens computes with no setup. **Every KPI can be split by role**, and also by **environment** and **release** (D-012), account, plan, page and feature. The default view is production, current release compared with the previous one: on the board pages, sessions, tasks, errors, the daily active users chart, features and roles are read since the current release (the newest live one, else the newest rolling out; 90 days at most), against the same length before it, or over the last 14 days against the 14 before when no release is sent (D-055). DAU, WAU, MAU and known users keep their windows; alerts, goals, the digest, Ask and shared boards read the fixed 7-, 14- and 30-day windows. Definitions here are the contract: the UI, the MCP tools and the exports all use them, and a change to a definition is recorded in `docs/decisions.md`.
+These are the metrics OpenLens computes with no setup. **Every KPI can be split by role**, and also by **environment** and **release** (D-012), account, plan, page and feature. The default view is production, the last 7 days compared with the 7 days before: on the board pages, sessions, tasks, errors, the daily active users chart, features and roles are read over the last 7 × 24 hours against the 7 × 24 hours before, whatever the releases (D-161, as the portfolio, D-149). Releases are markers on that period: the ones that went out in it are drawn on the daily active users chart and counted under the board's title. One release (from its first event to the next release that took over) or a date range is a pick of the period picker (D-060). DAU, WAU, MAU and known users keep their windows; alerts, goals, the digest, Ask and shared boards read the fixed 7-, 14- and 30-day windows. Definitions here are the contract: the UI, the MCP tools and the exports all use them, and a change to a definition is recorded in `docs/decisions.md`.
 
 ## Roles: defined, matched, tracked
 
@@ -129,7 +129,7 @@ The SDK also says where each vital comes from (raw facts, no text): the element 
 
 ## Lifecycle
 
-Where people are on the way from a first visit to a customer who stays (#708, D-111). Read over the board's window: since the current release, a date range when asked, else the last 30 days. Each stage is shown only when its data exists, with no setting (D-014): an internal tool, where everyone logs in and nobody pays, sees *account created → activated → retained*.
+Where people are on the way from a first visit to a customer who stays (#708, D-111). Read over the board's window: the last 7 days (D-161), a date range or one release when asked, else the last 30 days. Each stage is shown only when its data exists, with no setting (D-014): an internal tool, where everyone logs in and nobody pays, sees *account created → activated → retained*.
 
 | Stage | Definition |
 | --- | --- |
