@@ -24,6 +24,7 @@ mod connect_app;
 mod cost;
 mod delivery;
 mod dependencies_table;
+mod page_parts;
 pub use dependencies_table::ErrorsBackend;
 mod detail;
 mod entry;
