@@ -950,10 +950,13 @@ pub(crate) mod tests {
             let rest =
                 crate::palette_script::without_palette(&html).replace(crate::dialog_tag(), "");
             assert!(!rest.contains("<script"), "{tab:?}");
+            // Each tab holds its settings, its dialogs, or (Install) the
+            // key's danger zone (v3 B6).
             assert!(
                 html.contains("form-card")
                     || html.contains("form-body")
-                    || html.contains(crate::dialog_script::MARK),
+                    || html.contains(crate::dialog_script::MARK)
+                    || html.contains("class=\"card danger\""),
                 "{tab:?}"
             );
         }
