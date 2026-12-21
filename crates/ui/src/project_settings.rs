@@ -799,9 +799,13 @@ pub(crate) mod tests {
         ] {
             let html = project_settings(&P, &view(tab)).into_string();
             assert!(!html.contains(" style="), "{tab:?}");
-            assert!(!html.contains("<script"), "{tab:?}");
+            // The one script allowed: the add dialogs' focus (#1028 B2).
+            let rest = html.replace(crate::dialog_tag(), "");
+            assert!(!rest.contains("<script"), "{tab:?}");
             assert!(
-                html.contains("form-card") || html.contains("form-body"),
+                html.contains("form-card")
+                    || html.contains("form-body")
+                    || html.contains(crate::dialog_script::MARK),
                 "{tab:?}"
             );
         }

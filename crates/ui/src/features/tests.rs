@@ -15,7 +15,9 @@ fn p() -> ProjectInfo<'static> {
 
 /// No inline style or script (the CSP).
 fn csp_clean(html: &str) {
-    assert!(!html.contains(" style=") && !html.contains("<script"));
+    // The one script a page may hold here: the add dialogs' (#1028 B2).
+    let rest = html.replace(crate::dialog_tag(), "");
+    assert!(!html.contains(" style=") && !rest.contains("<script"));
 }
 
 /// The field names a form posts: the `name=` of every control between

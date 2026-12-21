@@ -616,9 +616,105 @@ pub(crate) fn empty(p: &ProjectInfo<'_>, host: &str) -> Markup {
     }
 }
 
+/// An add or create form behind a quiet button (v3 B2, #1028): what
+/// [`action_dialog`] needs besides the form's fields.
+pub(crate) struct ActionDialog<'a> {
+    /// The dialog's element id; its heading is `<id>-h`.
+    pub id: &'a str,
+    /// The button's icon ([`crate::icon`] name).
+    pub icon: &'a str,
+    /// The button's label, also the dialog's heading ("Invite someone").
+    pub label: &'a str,
+    /// Where the form posts: the route it always posted to.
+    pub action: &'a str,
+    /// The submit button's label.
+    pub submit: &'a str,
+    /// The line beside the submit button (may be empty).
+    pub note: Markup,
+    /// The form just failed: render the dialog open, in the page.
+    pub open: bool,
+}
+
+/// A quiet button opening a dialog that holds a `POST` form (v3 B2,
+/// #1028): `fields` go inside the form, followed by the submit button and
+/// a Cancel. No script needed: the button opens the native popover, Cancel
+/// and Escape close it ([`crate::dialog_script`] only manages the focus).
+///
+/// After a failed post (`open`), the server cannot open a popover (that
+/// takes script), so the dialog is rendered with the `open` attribute: the
+/// browser shows it in the page's flow as a non-modal dialog (the
+/// stylesheet lays it out as a panel), with its errors and the values
+/// typed, readable and focusable like the rest of the page, and its error
+/// summary takes the focus. Its Cancel is then a `method=dialog` submit,
+/// which closes an open `<dialog>` without script; once closed, the button
+/// opens it again as a popover.
+pub(crate) fn action_dialog(d: &ActionDialog<'_>, fields: Markup) -> Markup {
+    let heading = format!("{}-h", d.id);
+    html! {
+        div.action-row { button.btn type="button" popovertarget=(d.id) { (icon(d.icon)) (d.label) } }
+        dialog.action-dialog id=(d.id) popover open[d.open] aria-labelledby=(heading) {
+            h2 id=(heading) { (icon(d.icon)) (d.label) }
+            form method="post" action=(d.action) {
+                (fields)
+                div.form-foot {
+                    button.btn.primary type="submit" { (d.submit) }
+                    @if d.open {
+                        button.btn.ghost type="submit" formmethod="dialog" formnovalidate { "Cancel" }
+                    } @else {
+                        button.btn.ghost type="button" popovertarget=(d.id) popovertargetaction="hide" { "Cancel" }
+                    }
+                    @if !d.note.0.is_empty() { p { (d.note) } }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The rendered element with this `id`, from its start tag to the end
+    /// of the dialog holding it.
+    pub(crate) fn dialog_of(html: &str, id: &str) -> String {
+        let at = format!("<dialog class=\"action-dialog\" id=\"{id}\"");
+        html.find(&at)
+            .and_then(|s| {
+                html[s..]
+                    .find("</dialog>")
+                    .map(|e| html[s..s + e].to_owned())
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_button_opens_the_dialog_and_the_form_keeps_its_route() {
+        let d = ActionDialog {
+            id: "invite",
+            icon: "user-plus",
+            label: "Invite someone",
+            action: "/users",
+            submit: "Create the login link",
+            note: html! {},
+            open: false,
+        };
+        let html = action_dialog(&d, html! { input name="email"; }).into_string();
+        assert!(html.contains(r#"<button class="btn" type="button" popovertarget="invite">"#));
+        let dialog = dialog_of(&html, "invite");
+        assert!(
+            dialog.contains(" popover") && !dialog.contains(" open"),
+            "{dialog}"
+        );
+        assert!(dialog.contains(r#"<form method="post" action="/users">"#));
+        assert!(dialog.contains(r#"name="email""#));
+        assert!(dialog.contains(r#"popovertargetaction="hide""#));
+        // A failed post: open in the page, Cancel closes it without script.
+        let open = action_dialog(&ActionDialog { open: true, ..d }, html! {}).into_string();
+        let dialog = dialog_of(&open, "invite");
+        assert!(dialog.contains(" open"), "{dialog}");
+        assert!(dialog.contains(r#"formmethod="dialog""#));
+        assert!(dialog.contains(r#"<form method="post" action="/users">"#));
+    }
 
     /// The popover form labelled `label` in a rendered context bar.
     pub(crate) fn pop_form(html: &str, label: &str) -> String {

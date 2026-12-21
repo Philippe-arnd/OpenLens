@@ -349,7 +349,11 @@ async fn the_timeline_gathers_changes_and_notes() {
     assert!(html.contains("class=\"shell\" inert"), "{html}");
     assert!(html.contains(&format!("action=\"{own_delete}\"")), "{html}");
     let html = body_text(get(&h, &page(api_note), Some(&viewer), false).await).await;
-    assert!(!html.contains("<dialog"), "not theirs to delete");
+    // The page's own *Add a note* dialog (#1028 B2) is not a confirmation.
+    assert!(
+        !html.contains("<dialog class=\"dialog\""),
+        "not theirs to delete"
+    );
     assert_eq!(
         post_form(&h, &own_delete, &viewer, "confirm=delete").await,
         StatusCode::SEE_OTHER

@@ -90,6 +90,7 @@ pub(crate) async fn project_card(
     project: &str,
     admin: bool,
     pending: Option<&openlens_ui::Pending>,
+    failed: Option<&openlens_ui::ChannelAddFailed>,
 ) -> Option<Markup> {
     let caller = crate::commands::caller(state, headers);
     let input = ListInput {
@@ -104,6 +105,7 @@ pub(crate) async fn project_card(
             admin,
             pending,
             projects: &[],
+            failed,
         },
     ))
 }
@@ -158,7 +160,18 @@ async fn page(
     headers: HeaderMap,
     Query(q): Query<Done>,
 ) -> Response {
-    let caller = crate::commands::caller(&state, &headers);
+    instance_page(&state, &headers, &q, None).await
+}
+
+/// The instance's page; `failed`: an add just refused (#1028 B2), the
+/// page then comes back as a 400 with its dialog open.
+async fn instance_page(
+    state: &AppState,
+    headers: &HeaderMap,
+    q: &Done,
+    failed: Option<&openlens_ui::ChannelAddFailed>,
+) -> Response {
+    let caller = crate::commands::caller(state, headers);
     let pending = openlens_ui::Pending::parse(q.confirm.as_deref(), q.item.as_deref());
     // The projects an instance channel's routing may be limited to.
     let projects: Vec<(String, String)> = state
@@ -168,13 +181,18 @@ async fn page(
         .into_iter()
         .map(|p| (p.id, p.name))
         .collect();
-    match cmd::List::run(&state, &caller, ListInput::default()).await {
+    let status = if failed.is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    match cmd::List::run(state, &caller, ListInput::default()).await {
         Ok(l) => html_page(
-            StatusCode::OK,
+            status,
             openlens_ui::alert_channels_page(
                 &l,
                 q.done.as_deref().and_then(notice),
-                None,
+                failed,
                 pending.as_ref(),
                 &projects,
             ),
@@ -241,6 +259,82 @@ fn typed_headers(text: &str) -> Result<Option<Vec<cmd::Header>>, Error> {
     cmd::parse_headers(text).map(Some).map_err(Error::Invalid)
 }
 
+/// The field of the add form an engine refusal is about (#1028 B2), by
+/// the start of its message (`check_add`'s and `validate_config`'s);
+/// none: the whole form.
+fn add_field(msg: &str) -> &'static str {
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| msg.starts_with(p));
+    if starts(&["the label"]) {
+        "channel-label"
+    } else if starts(&["the target", "the webhook", "ntfy"]) {
+        "channel-target"
+    } else if starts(&["the key", "the signing key"])
+        || (msg.starts_with("the ")
+            && (msg.ends_with("needs its key") || msg.ends_with("takes no key")))
+    {
+        "channel-key"
+    } else if starts(&["the format", "an ntfy topic takes"]) {
+        "channel-format"
+    } else if starts(&[
+        "Telegram needs the chat id",
+        "the chat id",
+        "only Telegram takes a chat id",
+    ]) {
+        "channel-chat"
+    } else if starts(&[
+        "at most 5 headers",
+        "a header name",
+        "the header ",
+        "headers:",
+    ]) {
+        "channel-headers"
+    } else {
+        ""
+    }
+}
+
+/// The header names typed, one `Name:` per line: shown back after a
+/// refusal, never their values (secrets).
+fn header_names(text: &str) -> String {
+    text.lines()
+        .filter_map(|l| l.split_once(':').map(|(n, _)| n.trim()))
+        .filter(|n| !n.is_empty())
+        .take(20)
+        .map(|n| format!("{n}: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a refused add brings back (#1028 B2): the error on its field and
+/// what was typed, never the target, key or header values (secrets).
+fn add_failed(f: &AddForm, field: &str, msg: &str) -> openlens_ui::ChannelAddFailed {
+    openlens_ui::ChannelAddFailed {
+        errors: openlens_ui::FormErrors::field(field, msg)
+            .keep("channel-label", &f.label)
+            .keep("channel-format", &f.format)
+            .keep("channel-chat", &f.chat_id)
+            .keep("channel-headers", &header_names(&f.headers)),
+        routing: crate::alert_routing::from_form(&f.rest).unwrap_or_default(),
+    }
+}
+
+/// An add the engine refused (`Invalid`): the page again, its dialog open
+/// with the error and what was typed (#1028 B2). Any other error stays the
+/// plain error page.
+async fn add_refused(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: Option<String>,
+    failed: openlens_ui::ChannelAddFailed,
+) -> Response {
+    match project {
+        Some(id) => {
+            crate::settings::alerts_failed(state.clone(), headers.clone(), id, failed).await
+        }
+        None => instance_page(state, headers, &Done::default(), Some(&failed)).await,
+    }
+}
+
 async fn add(
     state: &AppState,
     headers: &HeaderMap,
@@ -249,17 +343,21 @@ async fn add(
 ) -> Response {
     let typed = match typed_headers(&f.headers) {
         Ok(h) => h,
+        Err(Error::Invalid(m)) => {
+            let failed = add_failed(&f, "channel-headers", &m);
+            return add_refused(state, headers, project, failed).await;
+        }
         Err(e) => return oops(&e),
     };
     let input = AddInput {
         project: project.clone(),
-        target: f.target,
-        kind: filled(f.kind),
-        label: f.label,
-        format: filled(f.format),
-        chat_id: filled(f.chat_id),
+        target: f.target.clone(),
+        kind: filled(f.kind.clone()),
+        label: f.label.clone(),
+        format: filled(f.format.clone()),
+        chat_id: filled(f.chat_id.clone()),
         headers: typed,
-        key: filled(f.key),
+        key: filled(f.key.clone()),
         routing: crate::alert_routing::from_form(&f.rest),
     };
     let caller = crate::commands::caller(state, headers);
@@ -273,6 +371,10 @@ async fn add(
                 &named(&c),
             );
             back(project.as_deref(), "channel-added")
+        }
+        Err(Error::Invalid(m)) => {
+            let failed = add_failed(&f, add_field(&m), &m);
+            add_refused(state, headers, project, failed).await
         }
         Err(e) => oops(&e),
     }

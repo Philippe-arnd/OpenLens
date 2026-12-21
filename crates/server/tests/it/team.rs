@@ -931,5 +931,13 @@ async fn a_failed_invite_ties_the_error_to_the_email_field() {
     assert!(html.contains("aria-describedby=\"invite-email-error\""));
     assert!(html.contains("value=\"not-an-address\"") && html.contains("value=\"Ada\""));
     assert!(html.contains("value=\"admin\" checked"), "the role picked");
+    // The invite dialog (#1028 B2) comes back open in the page, the error
+    // summary inside it, and the page loads the dialog script.
+    let open = html
+        .find("<dialog class=\"action-dialog\" id=\"invite\" popover open")
+        .unwrap();
+    let rest = &html[open..];
+    assert!(rest.find("error-summary").unwrap() < rest.find("</dialog>").unwrap());
+    assert!(html.contains(openlens_ui::dialog_tag()));
     assert!(h.state.meta.users().unwrap().is_empty());
 }

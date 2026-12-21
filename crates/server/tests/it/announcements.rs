@@ -212,10 +212,12 @@ async fn deleting_an_announcement_needs_its_confirmation() {
     // The page's Delete opens the dialog; the page behind it is inert.
     let page = format!("/p/default/uptime/announcements/{id}");
     let edit = body_text(get(&h, &page, Some(&owner), false).await).await;
-    assert!(edit.contains("?confirm=delete") && !edit.contains("<dialog"));
+    // Its *Write an update* dialog (#1028 B2) is not the confirmation.
+    let confirm = "<dialog class=\"dialog\"";
+    assert!(edit.contains("?confirm=delete") && !edit.contains(confirm));
     let open = format!("{page}?confirm=delete");
     let dialog = body_text(get(&h, &open, Some(&owner), false).await).await;
-    assert!(dialog.contains("<dialog") && dialog.contains("class=\"shell\" inert"));
+    assert!(dialog.contains(confirm) && dialog.contains("class=\"shell\" inert"));
     // A post without the typed word, or with another word, deletes nothing.
     let delete = format!("{page}/delete");
     for body in ["", "confirm=", "confirm=yes"] {

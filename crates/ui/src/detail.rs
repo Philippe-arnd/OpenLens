@@ -279,6 +279,10 @@ mod tests {
         .into_string()
     }
 
+    /// A confirmation dialog's start, apart from the page's own add
+    /// dialogs (#1028 B2).
+    const CONFIRM: &str = "<dialog class=\"dialog\"";
+
     /// The `<form …>…</form>` blocks of `html` posting to `action`.
     fn forms_to<'a>(html: &'a str, action: &str) -> Vec<&'a str> {
         html.match_indices("<form ")
@@ -448,11 +452,11 @@ mod tests {
             without_owner: 0,
         };
         let plain = tokens(&v).into_string();
-        assert!(!plain.contains("<dialog"));
+        assert!(!plain.contains(CONFIRM));
         assert!(forms_to(&plain, "/settings/sessions/revoke").is_empty());
         v.confirm = Some(Confirm::SignOut);
         let open = tokens(&v).into_string();
-        let dialog = &open[open.find("<dialog").unwrap()..open.find("</dialog>").unwrap()];
+        let dialog = &open[open.find(CONFIRM).unwrap()..open.rfind("</dialog>").unwrap()];
         assert_eq!(forms_to(dialog, "/settings/sessions/revoke").len(), 1);
         let last = open.rfind("class=\"card").unwrap();
         assert!(open[last..].starts_with("class=\"card danger\""));
@@ -490,7 +494,7 @@ mod tests {
             without_owner: 0,
         };
         let plain = tokens(&v).into_string();
-        assert!(!plain.contains("<dialog") && !plain.contains(" inert"));
+        assert!(!plain.contains(CONFIRM) && !plain.contains(" inert"));
         for id in ["tok_a", "tok_b"] {
             assert!(forms_to(&plain, &format!("/settings/tokens/{id}/revoke")).is_empty());
             assert!(plain.contains(&format!(
@@ -499,7 +503,7 @@ mod tests {
         }
         v.pending = Pending::parse(Some("revoke"), Some("tok_b"));
         let open = tokens(&v).into_string();
-        assert_eq!(open.matches("<dialog").count(), 1);
+        assert_eq!(open.matches(CONFIRM).count(), 1);
         assert!(open.contains("<div class=\"shell\" inert>"));
         let form = forms_to(&open, "/settings/tokens/tok_b/revoke");
         assert_eq!(form.len(), 1);
@@ -519,7 +523,7 @@ mod tests {
         ] {
             v.pending = Pending::parse(Some(action), item);
             assert!(
-                !tokens(&v).into_string().contains("<dialog"),
+                !tokens(&v).into_string().contains(CONFIRM),
                 "{action} {item:?}"
             );
         }

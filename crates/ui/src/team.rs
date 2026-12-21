@@ -507,7 +507,8 @@ fn member_tone(status: &str) -> &'static str {
     }
 }
 
-/// The team (#216, #551): the invite form card, then the people as a
+/// The team (#216, #551): the *Invite someone* button and its dialog
+/// (#1028 B2), then the people as a
 /// table with role and status tags, its search in the table's head.
 /// `e`: a failed invite's errors (#683), on the fields `invite-email`,
 /// `invite-name`, `invite-role` and `invite-projects`.
@@ -537,35 +538,44 @@ pub fn users(
                     pre.snippet { code { (link) } }
                 }
             }
-            (e.summary())
-            form.card.wide.form-card method="post" action="/users" aria-labelledby="invite-h" {
-                div.section-head { h2 #invite-h { (icon("users")) "Invite someone" } }
-                div.form-grid {
-                    label.field { "Email" (e.message("invite-email"))
-                        input #invite-email type="email" name="email" required value=[e.value("invite-email", None)]
-                            aria-invalid=[e.invalid("invite-email")] aria-describedby=[e.described_by("invite-email")]; }
-                    label.field { "Name" (e.message("invite-name"))
-                        input #invite-name type="text" name="name" maxlength="80" value=[e.value("invite-name", None)]
-                            aria-invalid=[e.invalid("invite-name")] aria-describedby=[e.described_by("invite-name")]; }
-                    fieldset.field aria-describedby=[e.described_by("invite-role")] {
-                        legend { "Role" }
-                        (e.message("invite-role"))
-                        div.seg {
-                            label { input #invite-role type="radio" name="role" value="viewer" checked[picked == "viewer"] aria-invalid=[e.invalid("invite-role")]; "viewer" }
-                            label { input type="radio" name="role" value="maintainer" checked[picked == "maintainer"]; "App maintainer" }
-                            label { input type="radio" name="role" value="admin" checked[picked == "admin"]; "admin" }
+            (crate::components::action_dialog(
+                &crate::components::ActionDialog {
+                    id: "invite",
+                    icon: "user-plus",
+                    label: "Invite someone",
+                    action: "/users",
+                    submit: "Create the login link",
+                    note: html! { "The one-time link shows up at the top of this page, for you to send." },
+                    open: !e.is_empty(),
+                },
+                html! {
+                    (e.summary())
+                    div.form-grid {
+                        label.field { "Email" (e.message("invite-email"))
+                            input #invite-email type="email" name="email" required value=[e.value("invite-email", None)]
+                                aria-invalid=[e.invalid("invite-email")] aria-describedby=[e.described_by("invite-email")]; }
+                        label.field { "Name" (e.message("invite-name"))
+                            input #invite-name type="text" name="name" maxlength="80" value=[e.value("invite-name", None)]
+                                aria-invalid=[e.invalid("invite-name")] aria-describedby=[e.described_by("invite-name")]; }
+                        fieldset.field aria-describedby=[e.described_by("invite-role")] {
+                            legend { "Role" }
+                            (e.message("invite-role"))
+                            div.seg {
+                                label { input #invite-role type="radio" name="role" value="viewer" checked[picked == "viewer"] aria-invalid=[e.invalid("invite-role")]; "viewer" }
+                                label { input type="radio" name="role" value="maintainer" checked[picked == "maintainer"]; "App maintainer" }
+                                label { input type="radio" name="role" value="admin" checked[picked == "admin"]; "admin" }
+                            }
+                        }
+                        label.field { "Projects"
+                            (e.message("invite-projects"))
+                            input #invite-projects type="text" name="projects" placeholder="all" list="project-ids" value=[e.value("invite-projects", None)]
+                                aria-invalid=[e.invalid("invite-projects")] aria-describedby=[e.described_by("invite-projects")];
+                            small { "Comma-separated ids (" (projects.join(", ")) "), or empty for all. An App maintainer needs at least one." }
                         }
                     }
-                    label.field { "Projects"
-                        (e.message("invite-projects"))
-                        input #invite-projects type="text" name="projects" placeholder="all" list="project-ids" value=[e.value("invite-projects", None)]
-                            aria-invalid=[e.invalid("invite-projects")] aria-describedby=[e.described_by("invite-projects")];
-                        small { "Comma-separated ids (" (projects.join(", ")) "), or empty for all. An App maintainer needs at least one." }
-                    }
-                }
-                datalist #project-ids { @for p in projects { option value=(p) {} } }
-                (crate::project_settings::form_foot("Create the login link", html! { "The one-time link shows up at the top of this page, for you to send." }))
-            }
+                    datalist #project-ids { @for p in projects { option value=(p) {} } }
+                },
+            ))
             (crate::tables::TableCard {
                 label: "People",
                 head: html! {

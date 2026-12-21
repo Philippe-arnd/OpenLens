@@ -70,32 +70,38 @@ pub fn maintenance_card(project: &str, v: &MaintenanceView) -> Markup {
             }
         }
         @if v.admin {
-            form.card.form-card.wide method="post" action=(base) {
-                h2 { "Plan a maintenance window" }
-                div.form-grid {
-                    label.field { "Start"
-                        input type="datetime-local" name="start";
-                        small { "In " (v.tz) ". Empty: now." }
+            (crate::components::action_dialog(
+                &crate::components::ActionDialog {
+                    id: "plan-maintenance",
+                    icon: "clock",
+                    label: "Plan a maintenance window",
+                    action: &base,
+                    submit: "Schedule",
+                    note: html! { "From CI: " code { "openlens-cli maintenance schedule --minutes 15 --text \"Deploy\"" } },
+                    open: false,
+                },
+                html! {
+                    div.form-grid {
+                        label.field { "Start"
+                            input type="datetime-local" name="start";
+                            small { "In " (v.tz) ". Empty: now." }
+                        }
+                        label.field { "Length (minutes)"
+                            input type="number" name="minutes" min="1" max="4320" value="30" required;
+                            small { "At most 3 days. It can be extended or ended early." }
+                        }
+                        label.field { "Covers"
+                            input type="text" name="components" value="production" maxlength="700" placeholder="production, staging";
+                            small { "production or environment names, comma-separated." }
+                        }
+                        label.field { "What is done"
+                            input type="text" name="text" maxlength="500" required placeholder="Database migration";
+                            small { "Shown on the Uptime page and the status page." }
+                        }
                     }
-                    label.field { "Length (minutes)"
-                        input type="number" name="minutes" min="1" max="4320" value="30" required;
-                        small { "At most 3 days. It can be extended or ended early." }
-                    }
-                    label.field { "Covers"
-                        input type="text" name="components" value="production" maxlength="700" placeholder="production, staging";
-                        small { "production or environment names, comma-separated." }
-                    }
-                    label.field { "What is done"
-                        input type="text" name="text" maxlength="500" required placeholder="Database migration";
-                        small { "Shown on the Uptime page and the status page." }
-                    }
-                }
-                label.check { input type="checkbox" name="announce"; " Announce it once on the alert channels" }
-                div.form-foot {
-                    button.btn.primary type="submit" { "Schedule" }
-                    p { "From CI: " code { "openlens-cli maintenance schedule --minutes 15 --text \"Deploy\"" } }
-                }
-            }
+                    label.check { input type="checkbox" name="announce"; " Announce it once on the alert channels" }
+                },
+            ))
         }
     }
 }

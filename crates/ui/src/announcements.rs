@@ -215,24 +215,36 @@ pub fn notice_page(p: &ProjectInfo<'_>, f: &NoticeForm) -> Markup {
             @if let Some(e) = &f.error { p.alert role="alert" { (e) } }
             @if let Some(t) = &f.incident_text { p { "Follows the incident: " strong { (t) } } }
             @if f.id.is_some() {
-                form.card.form-card.wide method="post" action={ (action) "/updates" } {
-                    h2 { (icon("clock")) "Write an update" }
-                    @if !f.updates.is_empty() {
+                section.card.wide {
+                    h2 { (icon("clock")) "Updates" }
+                    @if f.updates.is_empty() { p.muted.small { "No update yet." } } @else {
                         ol.notice-updates { @for (t, state, text) in &f.updates {
                             li { strong { (state) } span.muted { " · " (t) } " — " span.comment-body { (linked(text)) } }
                         } }
                     }
-                    div.form-grid {
-                        label.field { "State"
-                            select name="state" { @for s in states { option value=(s) { (s) } } }
-                            small { "A resolved update also marks the announcement resolved and ends it." }
-                        }
-                        label.field.wide { "What is happening"
-                            textarea name="body" rows="4" required maxlength="4000" {}
-                            small { "Plain text; links are kept." }
-                        }
-                    }
-                    div.form-foot { button.btn.primary type="submit" { "Post the update" } }
+                    (crate::components::action_dialog(
+                        &crate::components::ActionDialog {
+                            id: "write-update",
+                            icon: "plus",
+                            label: "Write an update",
+                            action: &format!("{action}/updates"),
+                            submit: "Post the update",
+                            note: html! {},
+                            open: false,
+                        },
+                        html! {
+                            div.form-grid {
+                                label.field { "State"
+                                    select name="state" { @for s in states { option value=(s) { (s) } } }
+                                    small { "A resolved update also marks the announcement resolved and ends it." }
+                                }
+                                label.field.wide { "What is happening"
+                                    textarea name="body" rows="4" required maxlength="4000" {}
+                                    small { "Plain text; links are kept." }
+                                }
+                            }
+                        },
+                    ))
                 }
             }
             form.card.form-card.wide method="post" action=(action) {

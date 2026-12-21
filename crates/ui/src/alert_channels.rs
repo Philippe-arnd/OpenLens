@@ -28,6 +28,23 @@ pub struct ChannelsCard<'a> {
     /// The projects (id, name) an instance channel's routing may be
     /// limited to; empty on a project's card.
     pub projects: &'a [(String, String)],
+    /// A failed add (#1028 B2): its dialog comes back open with them.
+    pub failed: Option<&'a ChannelAddFailed>,
+}
+
+/// A failed *Add a channel*: the errors, on the fields `channel-target`,
+/// `channel-label`, `channel-format`, `channel-key`, `channel-chat` and
+/// `channel-headers` (or the whole form), and what was typed
+/// (`channel-label`, `channel-format`, `channel-chat`, the header names as
+/// `channel-headers`, and the routing). Never the target, the key or a
+/// header value: they are secrets, stored then never shown again, so they
+/// are typed again.
+#[derive(Debug, Clone, Default)]
+pub struct ChannelAddFailed {
+    /// The errors and the values kept.
+    pub errors: FormErrors,
+    /// The routing picked.
+    pub routing: Routing,
 }
 
 impl ChannelsCard<'_> {
@@ -97,9 +114,16 @@ fn format_name(f: &str) -> &str {
 
 /// The format choice; `current` is selected (none: detected).
 fn format_select(current: Option<&str>) -> Markup {
+    format_field(current, None, &FormErrors::new())
+}
+
+/// [`format_select`], with the element `id` its errors are tied to (the
+/// add form's, #1028 B2).
+fn format_field(current: Option<&str>, id: Option<&str>, e: &FormErrors) -> Markup {
+    let id = id.unwrap_or_default();
     html! {
-        label.field { "Format"
-            select name="format" {
+        label.field { "Format" (e.message(id))
+            select id=[(!id.is_empty()).then_some(id)] name="format" aria-invalid=[e.invalid(id)] aria-describedby=[e.described_by(id)] {
                 option value="" selected[current.is_none()] { "Detected from the address" }
                 @for f in FORMATS {
                     option value=(f) selected[current == Some(f)] { (format_name(f)) }
@@ -182,6 +206,50 @@ fn row(v: &ChannelsCard<'_>, c: &ChannelView) -> Markup {
 /// The add form and the inheritance switch.
 fn forms(v: &ChannelsCard<'_>) -> Markup {
     html! {
+        @let none = ChannelAddFailed::default();
+        @let failed = v.failed.unwrap_or(&none);
+        @let e = &failed.errors;
+        (crate::components::action_dialog(
+            &crate::components::ActionDialog {
+                id: "add-channel",
+                icon: "plus",
+                label: "Add a channel",
+                action: &v.action,
+                submit: "Add the channel",
+                note: html! { "The address, key and header values are stored, then never shown again. A person sets them: agents cannot. A failure with a 5xx or no answer is tried again twice within 5 minutes." },
+                open: !e.is_empty(),
+            },
+            html! {
+                div.form-grid {
+                    label.field { "Webhook URL or ntfy topic" (e.message("channel-target"))
+                        input #channel-target type="text" name="target" required maxlength="500" placeholder="https://hooks.slack.com/… or my-app-alerts"
+                            aria-invalid=[e.invalid("channel-target")] aria-describedby=[e.described_by("channel-target")];
+                        small { "Slack, Discord, Teams, Google Chat, Mattermost, any JSON webhook; https://api.telegram.org, https://events.pagerduty.com or https://api.opsgenie.com with their key; an ntfy topic on ntfy.sh, or an https:// topic URL on your own server." } }
+                    label.field { "Label" (e.message("channel-label"))
+                        input #channel-label type="text" name="label" maxlength="80" placeholder="what it is for" value=[e.value("channel-label", None)]
+                            aria-invalid=[e.invalid("channel-label")] aria-describedby=[e.described_by("channel-label")];
+                        small { "Optional." } }
+                    (format_field(e.value("channel-format", None).filter(|f| !f.is_empty()), Some("channel-format"), e))
+                }
+                details open[["channel-key", "channel-chat", "channel-headers"].iter().any(|id| e.error(id).is_some())] {
+                    summary { "Key, chat id and headers" }
+                    div.form-grid {
+                        label.field { "Key" (e.message("channel-key"))
+                            input #channel-key type="password" name="key" maxlength="1000" autocomplete="off"
+                                aria-invalid=[e.invalid("channel-key")] aria-describedby=[e.described_by("channel-key")];
+                            small { "Telegram: the bot token. PagerDuty: the routing key. Opsgenie: the API key. ntfy: an access token, for a server that needs one. JSON: a signing key (16 characters or more) for the X-OpenLens-Signature header." } }
+                        label.field { "Telegram chat id" (e.message("channel-chat"))
+                            input #channel-chat type="text" name="chat_id" maxlength="65" placeholder="-1001234567890 or @channel" value=[e.value("channel-chat", None)]
+                                aria-invalid=[e.invalid("channel-chat")] aria-describedby=[e.described_by("channel-chat")]; }
+                        label.field { "Headers" (e.message("channel-headers"))
+                            textarea #channel-headers name="headers" rows="2" maxlength="5200" placeholder="Authorization: Bearer …"
+                                aria-invalid=[e.invalid("channel-headers")] aria-describedby=[e.described_by("channel-headers")] { (e.value("channel-headers", None).unwrap_or_default()) }
+                            small { "One per line, Name: value; at most 5. For basic auth: Authorization: Basic followed by the base64 of user:password." } }
+                    }
+                }
+                (crate::alert_routing::routing_fields(&failed.routing, v.projects))
+            },
+        ))
         @if let (Some(_), Some(inherit)) = (v.project, v.listing.inherit) {
             form.card.wide.form-card method="post" action={ (v.action) "/inherit" } aria-labelledby="inherit-h" {
                 div.section-head { h2 #inherit-h { (icon("route")) "The instance's channels" } }
@@ -193,26 +261,6 @@ fn forms(v: &ChannelsCard<'_>) -> Markup {
                 }
                 (crate::project_settings::form_foot("Save", html! { "Instance channels are set in Settings → Alerts, by an admin." }))
             }
-        }
-        form.card.wide.form-card method="post" action=(v.action) aria-labelledby="channel-h" {
-            div.section-head { h2 #channel-h { (icon("bolt")) "Add a channel" } }
-            div.form-grid {
-                label.field { "Webhook URL or ntfy topic" input type="text" name="target" required maxlength="500" placeholder="https://hooks.slack.com/… or my-app-alerts"; small { "Slack, Discord, Teams, Google Chat, Mattermost, any JSON webhook; https://api.telegram.org, https://events.pagerduty.com or https://api.opsgenie.com with their key; an ntfy topic on ntfy.sh, or an https:// topic URL on your own server." } }
-                label.field { "Label" input type="text" name="label" maxlength="80" placeholder="what it is for"; small { "Optional." } }
-                (format_select(None))
-            }
-            details {
-                summary { "Key, chat id and headers" }
-                div.form-grid {
-                    label.field { "Key" input type="password" name="key" maxlength="1000" autocomplete="off";
-                        small { "Telegram: the bot token. PagerDuty: the routing key. Opsgenie: the API key. ntfy: an access token, for a server that needs one. JSON: a signing key (16 characters or more) for the X-OpenLens-Signature header." } }
-                    label.field { "Telegram chat id" input type="text" name="chat_id" maxlength="65" placeholder="-1001234567890 or @channel"; }
-                    label.field { "Headers" textarea name="headers" rows="2" maxlength="5200" placeholder="Authorization: Bearer …" {}
-                        small { "One per line, Name: value; at most 5. For basic auth: Authorization: Basic followed by the base64 of user:password." } }
-                }
-            }
-            (crate::alert_routing::routing_fields(&Routing::default(), v.projects))
-            (crate::project_settings::form_foot("Add the channel", html! { "The address, key and header values are stored, then never shown again. A person sets them: agents cannot. A failure with a 5xx or no answer is tried again twice within 5 minutes." }))
         }
     }
 }
@@ -256,10 +304,11 @@ pub fn alert_channels_card(v: &ChannelsCard<'_>) -> Markup {
 /// inherits unless it replaced them, and every project's own.
 /// `pending`: the channel whose removal dialog is open (#681).
 /// `projects` (id, name): those an instance channel may be limited to.
+/// `failed`: an add just refused, its dialog open (#1028 B2).
 pub fn alert_channels_page(
     listing: &Listing,
     notice: Option<&str>,
-    error: Option<&str>,
+    failed: Option<&ChannelAddFailed>,
     pending: Option<&Pending>,
     projects: &[(String, String)],
 ) -> Markup {
@@ -270,6 +319,7 @@ pub fn alert_channels_page(
         admin: true,
         pending,
         projects,
+        failed,
     };
     layout(
         "Alert channels",
@@ -280,7 +330,7 @@ pub fn alert_channels_page(
                 p.muted { "Webhooks and ntfy topics set once for the instance: every project uses them, unless it replaced them with its own (its Alerts tab). Projects' own channels are listed too. What raises an alert stays each project's choice." }
             } }
             @if let Some(n) = notice { p.notice role="status" { (n) } }
-            @if let Some(e) = error { p.alert role="alert" { (e) } }
+            @if let Some(f) = failed { (f.errors.summary()) }
             (alert_channels_card(&card))
         },
     )

@@ -159,9 +159,17 @@ fn budget_card(env: &str, s: &Slo, digits: usize) -> Markup {
 }
 
 fn target_form(project: &str, v: &AvailabilityView) -> Markup {
-    html! {
-        form.card.form-card method="post" action={ "/p/" (project) "/uptime/target" } aria-labelledby="target-h" {
-            div.section-head { h2 id="target-h" { "Availability target" } }
+    crate::components::action_dialog(
+        &crate::components::ActionDialog {
+            id: "set-target",
+            icon: "task",
+            label: "Set an availability target",
+            action: &format!("/p/{project}/uptime/target"),
+            submit: "Save",
+            note: html! { "With a target, Uptime shows the error budget, and alerts go out when it is spent or burning fast." },
+            open: false,
+        },
+        html! {
             div.form-grid {
                 label.field { "Environment"
                     select name="environment" {
@@ -174,12 +182,8 @@ fn target_form(project: &str, v: &AvailabilityView) -> Markup {
                     small { "Over a rolling 30 days, from 50 to 99.999. Empty removes the target." }
                 }
             }
-            div.form-foot {
-                button.btn.primary type="submit" { "Save" }
-                p { "With a target, Uptime shows the error budget, and alerts go out when it is spent or burning fast." }
-            }
-        }
-    }
+        },
+    )
 }
 
 /// The availability card.

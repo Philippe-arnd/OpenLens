@@ -170,3 +170,63 @@ async fn removing_a_channel_needs_its_confirmation() {
     );
     assert_eq!(count(&h), 0);
 }
+
+/// A refused add comes back as the page (#1028 B2), not an error page:
+/// the add dialog open, the error on the target, the label kept, the
+/// target (a secret) not echoed, nothing added.
+#[tokio::test]
+async fn a_refused_channel_comes_back_in_its_open_dialog() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    for uri in [
+        "/p/default/settings/alerts/channels",
+        "/settings/alerts/channels",
+    ] {
+        let (status, html) = post_form_body(
+            &h,
+            uri,
+            &owner,
+            "target=has+secret+space&label=phone&format=",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+        let open = html
+            .find("<dialog class=\"action-dialog\" id=\"add-channel\" popover open")
+            .unwrap_or_else(|| panic!("{uri}: {html}"));
+        let dialog = &html[open..open + html[open..].find("</dialog>").unwrap()];
+        assert!(dialog.contains(&format!("action=\"{uri}\"")), "{uri}");
+        assert!(dialog.contains("value=\"phone\""), "{uri}");
+        assert!(html.contains("href=\"#channel-target\""), "{uri}");
+        assert!(!html.contains("has secret space"), "{uri}");
+    }
+    assert!(h.state.meta.all_alert_channels().unwrap().is_empty());
+}
+
+/// A refusal about a field of the folded part (#1028 B2): Telegram without
+/// its chat id opens *Key, chat id and headers*, marks the chat id field,
+/// and keeps the header names typed, never their values.
+#[tokio::test]
+async fn a_missing_chat_id_marks_its_field_in_the_open_fold() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let (status, html) = post_form_body(
+        &h,
+        "/p/default/settings/alerts/channels",
+        &owner,
+        "target=https%3A%2F%2Fapi.telegram.org&format=telegram&key=123456%3AABCdef&chat_id=&headers=X-Team%3A+very-secret-value",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let open = html
+        .find("<dialog class=\"action-dialog\" id=\"add-channel\" popover open")
+        .unwrap();
+    let dialog = &html[open..open + html[open..].find("</dialog>").unwrap()];
+    assert!(dialog.contains("<details open>"), "{dialog}");
+    let chat = &dialog[dialog.find("id=\"channel-chat\"").unwrap()..];
+    let chat = &chat[..chat.find('>').unwrap()];
+    assert!(chat.contains("aria-invalid=\"true\""), "{chat}");
+    assert!(html.contains("href=\"#channel-chat\""));
+    assert!(dialog.contains("X-Team: </textarea>"), "{dialog}");
+    assert!(!html.contains("very-secret-value") && !html.contains("ABCdef"));
+    assert!(h.state.meta.all_alert_channels().unwrap().is_empty());
+}

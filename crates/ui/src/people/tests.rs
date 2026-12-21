@@ -262,8 +262,10 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
         )),
     ];
     for html in &pages {
+        // The one script allowed: the add dialogs' focus (#1028 B2).
+        let rest = html.replace(crate::dialog_tag(), "");
         assert!(
-            !html.contains("style=") && !html.contains("<script"),
+            !html.contains("style=") && !rest.contains("<script"),
             "{html}"
         );
     }
