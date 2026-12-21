@@ -33,10 +33,12 @@ pub struct ChannelsCard<'a> {
 }
 
 /// A failed *Add a channel*: the errors, on the fields `channel-target`,
-/// `channel-label` and `channel-headers` (or the whole form), and what was
-/// typed (`channel-label`, `channel-format`, `channel-chat` and the
-/// routing). Never the target, key or headers: they are secrets, stored
-/// then never shown again, so they are typed again.
+/// `channel-label`, `channel-format`, `channel-key`, `channel-chat` and
+/// `channel-headers` (or the whole form), and what was typed
+/// (`channel-label`, `channel-format`, `channel-chat`, the header names as
+/// `channel-headers`, and the routing). Never the target, the key or a
+/// header value: they are secrets, stored then never shown again, so they
+/// are typed again.
 #[derive(Debug, Clone, Default)]
 pub struct ChannelAddFailed {
     /// The errors and the values kept.
@@ -112,9 +114,16 @@ fn format_name(f: &str) -> &str {
 
 /// The format choice; `current` is selected (none: detected).
 fn format_select(current: Option<&str>) -> Markup {
+    format_field(current, None, &FormErrors::new())
+}
+
+/// [`format_select`], with the element `id` its errors are tied to (the
+/// add form's, #1028 B2).
+fn format_field(current: Option<&str>, id: Option<&str>, e: &FormErrors) -> Markup {
+    let id = id.unwrap_or_default();
     html! {
-        label.field { "Format"
-            select name="format" {
+        label.field { "Format" (e.message(id))
+            select id=[(!id.is_empty()).then_some(id)] name="format" aria-invalid=[e.invalid(id)] aria-describedby=[e.described_by(id)] {
                 option value="" selected[current.is_none()] { "Detected from the address" }
                 @for f in FORMATS {
                     option value=(f) selected[current == Some(f)] { (format_name(f)) }
@@ -220,17 +229,21 @@ fn forms(v: &ChannelsCard<'_>) -> Markup {
                         input #channel-label type="text" name="label" maxlength="80" placeholder="what it is for" value=[e.value("channel-label", None)]
                             aria-invalid=[e.invalid("channel-label")] aria-describedby=[e.described_by("channel-label")];
                         small { "Optional." } }
-                    (format_select(e.value("channel-format", None).filter(|f| !f.is_empty())))
+                    (format_field(e.value("channel-format", None).filter(|f| !f.is_empty()), Some("channel-format"), e))
                 }
-                details open[e.error("channel-headers").is_some()] {
+                details open[["channel-key", "channel-chat", "channel-headers"].iter().any(|id| e.error(id).is_some())] {
                     summary { "Key, chat id and headers" }
                     div.form-grid {
-                        label.field { "Key" input type="password" name="key" maxlength="1000" autocomplete="off";
+                        label.field { "Key" (e.message("channel-key"))
+                            input #channel-key type="password" name="key" maxlength="1000" autocomplete="off"
+                                aria-invalid=[e.invalid("channel-key")] aria-describedby=[e.described_by("channel-key")];
                             small { "Telegram: the bot token. PagerDuty: the routing key. Opsgenie: the API key. ntfy: an access token, for a server that needs one. JSON: a signing key (16 characters or more) for the X-OpenLens-Signature header." } }
-                        label.field { "Telegram chat id" input type="text" name="chat_id" maxlength="65" placeholder="-1001234567890 or @channel" value=[e.value("channel-chat", None)]; }
+                        label.field { "Telegram chat id" (e.message("channel-chat"))
+                            input #channel-chat type="text" name="chat_id" maxlength="65" placeholder="-1001234567890 or @channel" value=[e.value("channel-chat", None)]
+                                aria-invalid=[e.invalid("channel-chat")] aria-describedby=[e.described_by("channel-chat")]; }
                         label.field { "Headers" (e.message("channel-headers"))
                             textarea #channel-headers name="headers" rows="2" maxlength="5200" placeholder="Authorization: Bearer …"
-                                aria-invalid=[e.invalid("channel-headers")] aria-describedby=[e.described_by("channel-headers")] {}
+                                aria-invalid=[e.invalid("channel-headers")] aria-describedby=[e.described_by("channel-headers")] { (e.value("channel-headers", None).unwrap_or_default()) }
                             small { "One per line, Name: value; at most 5. For basic auth: Authorization: Basic followed by the base64 of user:password." } }
                     }
                 }

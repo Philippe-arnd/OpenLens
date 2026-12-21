@@ -260,28 +260,60 @@ fn typed_headers(text: &str) -> Result<Option<Vec<cmd::Header>>, Error> {
 }
 
 /// The field of the add form an engine refusal is about (#1028 B2), by
-/// the start of its message; none: the whole form.
+/// the start of its message (`check_add`'s and `validate_config`'s);
+/// none: the whole form.
 fn add_field(msg: &str) -> &'static str {
-    if msg.starts_with("the label") {
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| msg.starts_with(p));
+    if starts(&["the label"]) {
         "channel-label"
-    } else if msg.starts_with("the target")
-        || msg.starts_with("the webhook")
-        || msg.starts_with("ntfy")
-    {
+    } else if starts(&["the target", "the webhook", "ntfy"]) {
         "channel-target"
+    } else if starts(&["the key", "the signing key"])
+        || (msg.starts_with("the ")
+            && (msg.ends_with("needs its key") || msg.ends_with("takes no key")))
+    {
+        "channel-key"
+    } else if starts(&["the format", "an ntfy topic takes"]) {
+        "channel-format"
+    } else if starts(&[
+        "Telegram needs the chat id",
+        "the chat id",
+        "only Telegram takes a chat id",
+    ]) {
+        "channel-chat"
+    } else if starts(&[
+        "at most 5 headers",
+        "a header name",
+        "the header ",
+        "headers:",
+    ]) {
+        "channel-headers"
     } else {
         ""
     }
 }
 
+/// The header names typed, one `Name:` per line: shown back after a
+/// refusal, never their values (secrets).
+fn header_names(text: &str) -> String {
+    text.lines()
+        .filter_map(|l| l.split_once(':').map(|(n, _)| n.trim()))
+        .filter(|n| !n.is_empty())
+        .take(20)
+        .map(|n| format!("{n}: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What a refused add brings back (#1028 B2): the error on its field and
-/// what was typed, never the target, key or headers (secrets).
+/// what was typed, never the target, key or header values (secrets).
 fn add_failed(f: &AddForm, field: &str, msg: &str) -> openlens_ui::ChannelAddFailed {
     openlens_ui::ChannelAddFailed {
         errors: openlens_ui::FormErrors::field(field, msg)
             .keep("channel-label", &f.label)
             .keep("channel-format", &f.format)
-            .keep("channel-chat", &f.chat_id),
+            .keep("channel-chat", &f.chat_id)
+            .keep("channel-headers", &header_names(&f.headers)),
         routing: crate::alert_routing::from_form(&f.rest).unwrap_or_default(),
     }
 }

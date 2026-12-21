@@ -201,3 +201,32 @@ async fn a_refused_channel_comes_back_in_its_open_dialog() {
     }
     assert!(h.state.meta.all_alert_channels().unwrap().is_empty());
 }
+
+/// A refusal about a field of the folded part (#1028 B2): Telegram without
+/// its chat id opens *Key, chat id and headers*, marks the chat id field,
+/// and keeps the header names typed, never their values.
+#[tokio::test]
+async fn a_missing_chat_id_marks_its_field_in_the_open_fold() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let (status, html) = post_form_body(
+        &h,
+        "/p/default/settings/alerts/channels",
+        &owner,
+        "target=https%3A%2F%2Fapi.telegram.org&format=telegram&key=123456%3AABCdef&chat_id=&headers=X-Team%3A+very-secret-value",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let open = html
+        .find("<dialog class=\"action-dialog\" id=\"add-channel\" popover open")
+        .unwrap();
+    let dialog = &html[open..open + html[open..].find("</dialog>").unwrap()];
+    assert!(dialog.contains("<details open>"), "{dialog}");
+    let chat = &dialog[dialog.find("id=\"channel-chat\"").unwrap()..];
+    let chat = &chat[..chat.find('>').unwrap()];
+    assert!(chat.contains("aria-invalid=\"true\""), "{chat}");
+    assert!(html.contains("href=\"#channel-chat\""));
+    assert!(dialog.contains("X-Team: </textarea>"), "{dialog}");
+    assert!(!html.contains("very-secret-value") && !html.contains("ABCdef"));
+    assert!(h.state.meta.all_alert_channels().unwrap().is_empty());
+}
