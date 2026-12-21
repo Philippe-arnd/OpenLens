@@ -926,7 +926,7 @@ pub(crate) async fn live(
     };
     match cmd::GetLive::run(&state, &Caller::default(), filtered(&p, &f)).await {
         Ok(mut l) => {
-            crate::web::keep_recorded(&state, &p.id, &mut l.events, |r| &mut r.session_id);
+            crate::replay::keep_recorded(&state, &p.id, &mut l.events, |r| &mut r.session_id);
             let mut r = html_page(StatusCode::OK, openlens_ui::live(&info, &f, &l));
             if let Ok(v) = HeaderValue::from_str(&format!("10;url=/p/{}/live{query}", p.id)) {
                 r.headers_mut().insert(header::REFRESH, v);

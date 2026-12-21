@@ -5,9 +5,10 @@
 //! fetched its page, names an element there.
 //!
 //! Kept small for the PR gate: two levels from the board, one URL per path,
-//! a few per section and [`MAX_PAGES`] per role.
+//! a few per section and [`MAX_PAGES`] per role, each level fetched in
+//! parallel.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use super::*;
 
@@ -111,14 +112,35 @@ fn section(path: &str) -> String {
     path.split('/').take(4).collect::<Vec<_>>().join("/")
 }
 
-/// Crawl from the board as `cookie`; the problems found, one per line.
+/// One page: its status, whether it is HTML, and its body.
+async fn fetch(state: AppState, url: String, cookie: String) -> (StatusCode, bool, Vec<u8>) {
+    let req = Request::get(url.as_str())
+        .header("cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    let resp = router(state).oneshot(req).await.unwrap();
+    let status = resp.status();
+    let html = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|t| t.starts_with("text/html"));
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 24)
+        .await
+        .map(|b| b.to_vec())
+        .unwrap_or_default();
+    (status, html, body)
+}
+
+/// Crawl from the board as `cookie`, one level at a time, the pages of a
+/// level fetched side by side; the problems found, one per line.
 async fn crawl(h: &Harness, who: &str, cookie: &str) -> Vec<String> {
     let mut problems = Vec::new();
-    let mut queue: VecDeque<(String, usize, String)> = VecDeque::new();
     let mut seen: HashSet<String> = HashSet::new();
+    let mut level: Vec<(String, String)> = Vec::new();
     for seed in ["/p/default", "/projects"] {
         seen.insert(seed.to_owned());
-        queue.push_back((seed.to_owned(), 0, "(start)".to_owned()));
+        level.push((seed.to_owned(), "(start)".to_owned()));
     }
     let mut per_path: HashMap<String, usize> = HashMap::new();
     let mut per_section: HashMap<String, usize> = HashMap::new();
@@ -127,60 +149,60 @@ async fn crawl(h: &Harness, who: &str, cookie: &str) -> Vec<String> {
     let mut pages: HashMap<String, String> = HashMap::new();
     let mut anchors: Vec<(String, String, String)> = Vec::new();
     let mut fetched = 0;
-    while let Some((url, depth, from)) = queue.pop_front() {
-        if fetched >= MAX_PAGES {
-            break;
-        }
-        let path = url.split('?').next().unwrap_or(&url).to_owned();
-        let n = per_path.entry(path.clone()).or_default();
-        let s = per_section.entry(section(&path)).or_default();
-        if *n >= PER_PATH || *s >= PER_SECTION {
-            continue;
-        }
-        *n += 1;
-        *s += 1;
-        fetched += 1;
-        let resp = get(h, &url, Some(cookie), false).await;
-        let status = resp.status();
-        if status == StatusCode::NOT_FOUND || status.is_server_error() {
-            problems.push(format!(
-                "{who}: {url} (linked from {from}) answers {status}"
-            ));
-            continue;
-        }
-        let html_page = resp
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|t| t.starts_with("text/html"));
-        let Ok(bytes) = axum::body::to_bytes(resp.into_body(), 1 << 24).await else {
-            continue;
-        };
-        if !html_page {
-            continue;
-        }
-        let html = String::from_utf8_lossy(&bytes).into_owned();
-        for href in hrefs(&html) {
-            if let Some(frag) = href.strip_prefix('#').filter(|f| !f.is_empty()) {
-                anchors.push((url.clone(), path.clone(), frag.to_owned()));
+    for depth in 0..=DEPTH {
+        let mut batch = Vec::new();
+        for (url, from) in std::mem::take(&mut level) {
+            let path = url.split('?').next().unwrap_or(&url).to_owned();
+            let n = per_path.entry(path.clone()).or_default();
+            let s = per_section.entry(section(&path)).or_default();
+            if fetched >= MAX_PAGES || *n >= PER_PATH || *s >= PER_SECTION {
                 continue;
             }
-            let Some((link, frag)) = internal(&href) else {
-                continue;
-            };
-            if link.parse::<axum::http::Uri>().is_err() || link.contains(' ') {
-                problems.push(format!("{who}: {url} links to an invalid URL: {href}"));
-                continue;
-            }
-            let link_path = link.split('?').next().unwrap_or(&link).to_owned();
-            if let Some(frag) = frag {
-                anchors.push((url.clone(), link_path, frag));
-            }
-            if depth < DEPTH && seen.insert(link.clone()) {
-                queue.push_back((link, depth + 1, url.clone()));
-            }
+            *n += 1;
+            *s += 1;
+            fetched += 1;
+            batch.push((url, path, from));
         }
-        pages.entry(path).or_default().push_str(&html);
+        let mut set = tokio::task::JoinSet::new();
+        for (i, (url, _, _)) in batch.iter().enumerate() {
+            let (state, url, cookie) = (h.state.clone(), url.clone(), cookie.to_owned());
+            set.spawn(async move { (i, fetch(state, url, cookie).await) });
+        }
+        let mut answers: Vec<_> = set.join_all().await;
+        answers.sort_by_key(|(i, _)| *i);
+        for ((url, path, from), (_, (status, html_page, bytes))) in batch.into_iter().zip(answers) {
+            if status == StatusCode::NOT_FOUND || status.is_server_error() {
+                problems.push(format!(
+                    "{who}: {url} (linked from {from}) answers {status}"
+                ));
+                continue;
+            }
+            if !html_page {
+                continue;
+            }
+            let html = String::from_utf8_lossy(&bytes).into_owned();
+            for href in hrefs(&html) {
+                if let Some(frag) = href.strip_prefix('#').filter(|f| !f.is_empty()) {
+                    anchors.push((url.clone(), path.clone(), frag.to_owned()));
+                    continue;
+                }
+                let Some((link, frag)) = internal(&href) else {
+                    continue;
+                };
+                if link.parse::<axum::http::Uri>().is_err() || link.contains(' ') {
+                    problems.push(format!("{who}: {url} links to an invalid URL: {href}"));
+                    continue;
+                }
+                let link_path = link.split('?').next().unwrap_or(&link).to_owned();
+                if let Some(frag) = frag {
+                    anchors.push((url.clone(), link_path, frag));
+                }
+                if depth < DEPTH && seen.insert(link.clone()) {
+                    level.push((link, url.clone()));
+                }
+            }
+            pages.entry(path).or_default().push_str(&html);
+        }
     }
     for (from, path, frag) in anchors {
         if let Some(html) = pages.get(&path)
@@ -196,7 +218,7 @@ async fn crawl(h: &Harness, who: &str, cookie: &str) -> Vec<String> {
     problems
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_link_from_the_menu_works_for_an_admin_and_a_viewer() {
     let h = harness();
     demo(&h).await;
@@ -206,8 +228,9 @@ async fn every_link_from_the_menu_works_for_an_admin_and_a_viewer() {
         serde_json::json!({"email": format!("vi{}example.com", '\u{40}'), "role": "viewer", "projects": ["default"]}),
     )
     .await;
-    let mut problems = crawl(&h, "admin", &admin).await;
-    problems.extend(crawl(&h, "viewer", &viewer).await);
+    let (mut problems, theirs) =
+        tokio::join!(crawl(&h, "admin", &admin), crawl(&h, "viewer", &viewer));
+    problems.extend(theirs);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

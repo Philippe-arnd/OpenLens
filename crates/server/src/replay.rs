@@ -255,3 +255,27 @@ async fn one(
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "cannot read recording"),
     }
 }
+
+/// Forget the session of each item whose session has no recording, so
+/// a page's replay links never open an empty player (#1040). One file
+/// check per distinct session; the items are a page's rows.
+pub(crate) fn keep_recorded<T>(
+    state: &AppState,
+    project: &str,
+    items: &mut [T],
+    session: impl Fn(&mut T) -> &mut Option<String>,
+) {
+    let mut known: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for item in items.iter_mut() {
+        let s = session(item);
+        let unrecorded = match s.as_deref() {
+            Some(id) => !*known
+                .entry(id.to_owned())
+                .or_insert_with(|| openlens_replay::exists(&state.data_dir, project, id)),
+            None => false,
+        };
+        if unrecorded {
+            *s = None;
+        }
+    }
+}

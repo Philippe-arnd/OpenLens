@@ -349,7 +349,7 @@ pub(crate) async fn feature_or_download(
     };
     // An error's latest session links a replay only when recorded (#1040).
     if tab == "errors" {
-        crate::web::keep_recorded(&state, &p.id, &mut ctx.errors, |e| &mut e.last_session);
+        crate::replay::keep_recorded(&state, &p.id, &mut ctx.errors, |e| &mut e.last_session);
     }
     // The latest sessions that used it, kept when they have a recording.
     let recorded: std::collections::HashSet<String> = if tab == "replays" {
