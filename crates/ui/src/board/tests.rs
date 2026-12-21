@@ -408,7 +408,10 @@ fn the_first_insight_leads_and_the_others_are_ranked() {
     let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
     assert!(lead.contains(&b.insights[0].title), "{lead}");
     assert_eq!(lead.matches("btn primary").count(), 1, "one primary action");
-    assert!(lead.contains("Create ticket"), "{lead}");
+    assert!(
+        !lead.contains("Create ticket") && !lead.contains("/tickets/new"),
+        "OpenLens creates no ticket (D-166): {lead}"
+    );
     // The release table holds both error rates: the lead compares them.
     assert!(lead.contains(r#"<dl class="compare">"#), "{lead}");
     assert!(lead.contains("4,814 sessions"), "{lead}");
@@ -548,8 +551,6 @@ fn the_shared_board_hides_what_needs_a_login() {
     let shared = render_shared(render).into_string();
     assert!(shared.contains(&b.insights[0].title) && shared.contains("Outcomes"));
     for needle in [
-        "/tickets/new",
-        "Create ticket",
         "/digest",
         "/watch?",
         r#"<a class="card kpi"#,
@@ -756,12 +757,12 @@ fn a_regressed_release_leads_as_its_verdict_and_its_card_is_not_repeated() {
         "{lead}"
     );
     assert!(lead.contains(r#"aria-label="worse""#), "{lead}");
-    for action in ["Next step", "Create ticket", "Errors on v2", "Full verdict"] {
+    for action in ["Next step", "Errors on v2", "Full verdict"] {
         assert!(lead.contains(action), "{action}: {lead}");
     }
     assert!(
-        lead.contains("/tickets/new?kind=release&amp;subject=production%3Av2"),
-        "{lead}"
+        !lead.contains("/tickets/new"),
+        "no ticket button (D-166): {lead}"
     );
     // The release regression card is the lead now: not in the list.
     assert!(!html.contains(&b.insights[0].title), "no duplicate: {html}");

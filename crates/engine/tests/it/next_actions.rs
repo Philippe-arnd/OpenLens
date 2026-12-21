@@ -1,5 +1,6 @@
-//! Next actions (#715, D-114): an agent proposes, a person approves, and
-//! the ticket is filed once, however many times either clicks.
+//! Next actions (#715, D-114, D-166): an agent proposes, a person
+//! approves, the agent files the issue itself and records its link once,
+//! however many times either clicks. OpenLens posts nothing.
 
 use std::sync::Mutex;
 
@@ -128,7 +129,7 @@ async fn next(h: &Shop, p: &Project) -> Vec<actions::Action> {
 }
 
 #[tokio::test]
-async fn propose_then_approve_moves_the_state_and_files_one_ticket() {
+async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
     let (h, p) = Shop::new();
     let list = next(&h, &p).await;
     let card = list
@@ -170,21 +171,50 @@ async fn propose_then_approve_moves_the_state_and_files_one_ticket() {
             .await
             .unwrap();
         assert_eq!(a.state, State::Approved);
-        assert!(a.ticket.as_ref().is_some_and(|t| t.url.is_some()));
+        assert!(a.ticket.is_none(), "approving files nothing");
+        assert!(a.draft.is_some(), "the agent still has the draft to file");
     }
-    assert_eq!(h.posts(), 1, "approving twice files one issue");
+
+    // The agent filed the issue with its own tools, and records its link.
+    let url = "https://tracker.example/acme/shop/issues/42";
+    let record = || tickets::RecordInput {
+        project: p.id.clone(),
+        kind: "insight".into(),
+        subject: "friction:checkout".into(),
+        url: url.into(),
+        number: None,
+        flag: None,
+        closed: None,
+        host: "https://analytics.example".into(),
+    };
+    for _ in 0..2 {
+        let t = tickets::Record::run(&h, &Caller::default(), record())
+            .await
+            .unwrap();
+        assert_eq!(t.issue, Some((42, url.to_owned())));
+    }
+    assert_eq!(h.posts(), 0, "OpenLens files no issue (D-166)");
     let input = tickets::ProjectInput {
         project: p.id.clone(),
     };
-    let filed = tickets::List::run(&h, &Caller::default(), input)
+    let recorded = tickets::List::run(&h, &Caller::default(), input)
         .await
         .unwrap()
         .tickets;
-    assert_eq!(filed.iter().filter(|t| t.fp == id).count(), 1);
+    assert_eq!(recorded.iter().filter(|t| t.fp == id).count(), 1);
     let after = next(&h, &p).await;
+    assert!(after.iter().any(|a| a.id == id
+        && a.state == State::Approved
+        && a.ticket.as_ref().and_then(|t| t.url.as_deref()) == Some(url)));
+
+    // A malformed address is refused.
+    let bad = tickets::RecordInput {
+        url: "javascript:alert(1)".into(),
+        ..record()
+    };
     assert!(
-        after
-            .iter()
-            .any(|a| a.id == id && a.state == State::Approved)
+        tickets::Record::run(&h, &Caller::default(), bad)
+            .await
+            .is_err()
     );
 }

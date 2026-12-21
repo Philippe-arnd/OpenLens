@@ -114,18 +114,6 @@ fn health_tone(score: u8) -> (&'static str, &'static str) {
     }
 }
 
-/// Where a map finding's ticket is drafted.
-fn finding_ticket(pid: &str, f: &openlens_engine::maphealth::Finding) -> String {
-    format!(
-        "/p/{pid}/tickets/new?kind=map&subject={}",
-        url_enc(&format!(
-            "{}:{}",
-            f.kind,
-            f.feature.as_deref().unwrap_or("")
-        ))
-    )
-}
-
 /// A finding's message, its `backticked` words as code (the engine
 /// writes them for agents, in Markdown).
 fn ticks(text: &str) -> Markup {
@@ -156,7 +144,8 @@ pub(crate) fn finding_anchor(kind: &str, feature: Option<&str>) -> String {
 
 /// The measured health of the map (#240, #551): the score as a lead card,
 /// the findings as a ranked list in the order given (highest impact
-/// first), each with its suggested change folded and its ticket; then the
+/// first), each with its suggested change folded (the agent files the
+/// ticket and records its link, D-166); then the
 /// areas and the adoption ladder as tables.
 pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
     let (tone, word) = health_tone(h.score);
@@ -207,7 +196,6 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                                         @if let Some(fix) = &f.fix {
                                             details.fix { summary { "Suggested change" } pre.diff { (fix) } }
                                         }
-                                        div.links { a href=(finding_ticket(pid, f)) { "Create ticket" } }
                                     }
                                 }
                             }

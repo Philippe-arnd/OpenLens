@@ -49,13 +49,10 @@ pub(crate) async fn page(
         state: None,
     };
     match cmd::Next::run(&state, &Caller::default(), input).await {
-        Ok(out) => {
-            let github = state.github(&p.id).is_some();
-            html_page(
-                StatusCode::OK,
-                openlens_ui::next_actions(&info(&p), &out, v.admin, github),
-            )
-        }
+        Ok(out) => html_page(
+            StatusCode::OK,
+            openlens_ui::next_actions(&info(&p), &out, v.admin),
+        ),
         Err(e) => html_page(
             StatusCode::SERVICE_UNAVAILABLE,
             openlens_ui::message("Next actions are not available now", &e.to_string()),
@@ -63,7 +60,8 @@ pub(crate) async fn page(
     }
 }
 
-/// `POST /p/{id}/actions/{action}/approve` (admins): file its ticket.
+/// `POST /p/{id}/actions/{action}/approve` (admins): approve it; the
+/// agent files the issue and records its link (D-166).
 pub(crate) async fn approve(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,

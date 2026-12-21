@@ -150,11 +150,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/p/{project}/ask/privacy", post(crate::ask::privacy))
         .route("/p/{project}/ask/sent", get(crate::ask::sent))
         .route("/p/{project}/ask/export.md", get(crate::ask::export))
-        .route(
-            "/p/{project}/tickets",
-            get(crate::tickets::list).post(crate::tickets::create),
-        )
-        .route("/p/{project}/tickets/new", get(crate::tickets::new))
+        .route("/p/{project}/tickets", get(crate::tickets::list))
         .route("/p/{project}/tickets/target", post(crate::tickets::target))
         // Next actions (#715, D-114).
         .route("/p/{project}/actions", get(crate::next_actions::page))

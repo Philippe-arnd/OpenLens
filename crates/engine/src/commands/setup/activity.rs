@@ -250,6 +250,7 @@ pub fn sentence(action: &str, detail: &str) -> String {
         "status_page.set" => "Set the status page".to_owned(),
         "uptime.set_target" => "Set an availability target".to_owned(),
         "tickets.target" => "Chose the repository for tickets".to_owned(),
+        "ticket.record" => "Recorded the issue filed for a finding".to_owned(),
         "project.update" => "Changed the project's settings".to_owned(),
         "jobs.remove" | "jobs.set_availability" => "Changed a job check-in".to_owned(),
         _ => "Changed the project".to_owned(),

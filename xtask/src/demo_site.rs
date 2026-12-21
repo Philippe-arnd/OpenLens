@@ -37,7 +37,6 @@ const SKIP: &[&str] = &[
     "/watch",
     "/export",
     "/ask/export.md",
-    "/tickets/new",
     "/heatmap/overlay",
     "/heatmap.json",
     "/icon",

@@ -1,0 +1,329 @@
+//! `tickets.record` (D-166): the agent says which issue it filed for a
+//! finding, and OpenLens keeps it to measure its effect. OpenLens opens no
+//! issue.
+
+use chrono::NaiveDate;
+use openlens_meta::Meta;
+use serde::{Deserialize, Serialize};
+
+use super::{Draft, GitHub, MAX_TICKETS, MAX_URL, Ticket, draft, load, project, save};
+use crate::commands::actions::{self, Tracked};
+use crate::commands::{Access, Caller, Command, Error, Host, short_hash};
+
+/// The issue's number, from its address: the last path segment when it is
+/// all digits (`…/issues/12`, `…/-/issues/12`, `…/browse/APP-12` has none).
+pub(super) fn number_of(url: &str) -> u64 {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty() && n.len() <= 12 && n.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// The `host[:port]` of an `http(s)://` address, lowercase; `None` with
+/// user information or no host.
+fn authority(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let a = rest.split(['/', '?', '#']).next().unwrap_or("");
+    (!a.is_empty() && !a.contains('@')).then(|| a.to_ascii_lowercase())
+}
+
+/// The path of an address, without its query or fragment.
+fn path_of(url: &str) -> &str {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or("");
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    rest.find('/').map_or("", |i| &rest[i..])
+}
+
+/// The web host of a GitHub API base: `github.com` for `api.github.com`,
+/// else the base's own host (GitHub Enterprise serves both on one host).
+fn web_host(api: &str) -> Option<String> {
+    authority(api).map(|a| {
+        if a == "api.github.com" {
+            "github.com".to_owned()
+        } else {
+            a
+        }
+    })
+}
+
+/// Whether the issue `n` at `url` is on the GitHub repository `gh.repo`:
+/// an `https://` address on GitHub's web host for the configured API, with
+/// the path exactly `/<owner>/<name>/issues/<n>`. Only then does the
+/// hourly pass read an agent's issue and comment on it.
+pub(super) fn on_repo(url: &str, gh: &GitHub, n: u64) -> bool {
+    n > 0
+        && url.starts_with("https://")
+        && authority(url).is_some_and(|a| web_host(&gh.api).is_some_and(|w| a == w))
+        && path_of(url).trim_end_matches('/').to_ascii_lowercase()
+            == format!("/{}/issues/{n}", gh.repo.to_ascii_lowercase())
+}
+
+/// Whether `url` is a GitHub issue address (`/<owner>/<name>/issues/<n>`
+/// on `github.com` or on the configured GitHub's web host).
+fn github_style(url: &str, gh: Option<&GitHub>) -> bool {
+    let on_host = authority(url).is_some_and(|a| {
+        a == "github.com" || gh.and_then(|g| web_host(&g.api)).is_some_and(|w| a == w)
+    });
+    let parts: Vec<&str> = path_of(url).trim_end_matches('/').split('/').collect();
+    on_host
+        && matches!(parts.as_slice(), ["", o, r, "issues", n]
+            if !o.is_empty() && !r.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// How the hourly pass follows a ticket's issue.
+#[derive(Clone, Copy)]
+pub(super) enum Follow<'a> {
+    /// On the project's repository: read it to know when it closes, and
+    /// keep the outcome once the comment is posted.
+    GitHub(&'a GitHub),
+    /// A GitHub issue that cannot be commented on now (no repository set,
+    /// or another one): wait, the outcome needs its comment.
+    Wait,
+    /// Another tracker: followed from the closing day the agent recorded,
+    /// the outcome kept in OpenLens only.
+    Agent,
+}
+
+/// How the hourly pass follows `t` (D-166). A ticket OpenLens filed
+/// before D-166 is followed by its number on the configured repository,
+/// as it always was (the repository may have been renamed); an agent's
+/// one only when its address is on that repository.
+pub(super) fn follow<'a>(t: &Ticket, gh: Option<&'a GitHub>) -> Follow<'a> {
+    let Some((n, url)) = &t.issue else {
+        return Follow::Wait;
+    };
+    match gh {
+        Some(g) if !t.recorded && *n > 0 => Follow::GitHub(g),
+        _ if !t.recorded => Follow::Wait,
+        Some(g) if on_repo(url, g, *n) => Follow::GitHub(g),
+        _ if github_style(url, gh) => Follow::Wait,
+        _ => Follow::Agent,
+    }
+}
+
+/// An issue address fit to keep: `https://`, bounded, no space or control
+/// character.
+pub(super) fn valid_url(url: &str) -> bool {
+    url.starts_with("https://")
+        && url.len() > "https://".len()
+        && url.len() <= MAX_URL
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A day as `YYYY-MM-DD`.
+pub(super) fn valid_day(d: &str) -> bool {
+    NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()
+}
+
+/// Whether `closed` lies between the ticket's day and `today`.
+fn closed_ok(closed: &str, created: &str, today: NaiveDate) -> bool {
+    let (Ok(c), Ok(from)) = (
+        NaiveDate::parse_from_str(closed, "%Y-%m-%d"),
+        NaiveDate::parse_from_str(created, "%Y-%m-%d"),
+    ) else {
+        return false;
+    };
+    from <= c && c <= today
+}
+
+/// Tickets still followed: a measured one no longer counts toward
+/// [`MAX_TICKETS`].
+fn followed(all: &[Ticket]) -> usize {
+    all.iter().filter(|t| t.outcome.is_none()).count()
+}
+
+/// Record the issue filed for a drafted finding, or update the one still
+/// followed for it (its address, number, flag and closing day). A new
+/// address or closing day forgets the release found for the old one.
+pub(super) fn record(
+    meta: &Meta,
+    project: &str,
+    d: Draft,
+    issue: (u64, String),
+    closed: Option<String>,
+    today: NaiveDate,
+) -> Result<Ticket, String> {
+    let mut all = load(meta, project);
+    let open = all
+        .iter_mut()
+        .find(|t| t.fp == d.ticket.fp && t.outcome.is_none());
+    let created = open
+        .as_ref()
+        .map_or(d.ticket.created.clone(), |t| t.created.clone());
+    if let Some(c) = &closed
+        && !closed_ok(c, &created, today)
+    {
+        return Err(format!(
+            "closed is the day the issue was closed: not before the ticket's day ({created}), nor after today."
+        ));
+    }
+    let t = match open {
+        Some(t) => {
+            if t.issue.as_ref() != Some(&issue) {
+                // Another issue: what was found for the old one is gone.
+                t.shipped_in = None;
+                t.closed = None;
+            }
+            if let Some(c) = closed
+                && t.closed.as_ref() != Some(&c)
+            {
+                t.shipped_in = None;
+                t.closed = Some(c);
+            }
+            t.issue = Some(issue);
+            if d.ticket.flag.is_some() {
+                t.flag = d.ticket.flag;
+            }
+            t.recorded = true;
+            t.clone()
+        }
+        None => {
+            if followed(&all) >= MAX_TICKETS {
+                return Err(format!(
+                    "This project already follows {MAX_TICKETS} tickets; no more can be recorded until some are measured."
+                ));
+            }
+            let mut t = d.ticket;
+            t.issue = Some(issue);
+            t.closed = closed;
+            t.shipped_in = None;
+            t.outcome = None;
+            t.recorded = true;
+            all.push(t.clone());
+            t
+        }
+    };
+    save(meta, project, &all);
+    Ok(t)
+}
+
+/// The draft to record when the finding has left the findings: the ticket
+/// already recorded for it and still followed, else the one an agent's
+/// proposal drafted (pure).
+pub(super) fn fallback(fp: &str, tickets: &[Ticket], proposals: &[Tracked]) -> Option<Draft> {
+    tickets
+        .iter()
+        .find(|t| t.fp == fp && t.outcome.is_none())
+        .map(|t| Draft {
+            ticket: t.clone(),
+            markdown: String::new(),
+        })
+        .or_else(|| {
+            proposals
+                .iter()
+                .find(|a| a.id == fp)
+                .and_then(|a| a.proposed.as_ref())
+                .map(|p| p.draft.clone())
+        })
+}
+
+/// The input of `tickets.record`: a finding and the issue filed for it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordInput {
+    /// Project id.
+    pub project: String,
+    /// The finding's kind, as `tickets.draft` takes it.
+    pub kind: String,
+    /// The finding within its kind, as `tickets.draft` takes it.
+    pub subject: String,
+    /// The issue's address (`https://…`), as the agent's tracker gives it.
+    pub url: String,
+    /// The issue's number; read from the address's last segment when left
+    /// out (`…/issues/12`).
+    #[serde(default)]
+    pub number: Option<u64>,
+    /// The flag the change ships behind (#704).
+    #[serde(default)]
+    pub flag: Option<String>,
+    /// The day the issue was closed (`YYYY-MM-DD`, not before the ticket's
+    /// day nor after today), for an issue OpenLens does not read (not on
+    /// the project's GitHub repository).
+    #[serde(default)]
+    pub closed: Option<String>,
+    /// The app's public address, for the links of the draft kept with it.
+    #[serde(default)]
+    pub host: String,
+}
+
+/// `tickets.record`: the agent says which issue it filed for a finding
+/// (D-166). The ticket is drafted from the finding as it is now (metric,
+/// baseline, target) and kept with the issue's address, so the hourly pass
+/// measures it once the issue is closed and a release ships it. Recording
+/// the same finding again updates the ticket still followed. A finding
+/// that left the findings is recorded from the ticket already recorded or
+/// its proposal's draft. A finding with neither, a malformed address or
+/// day, or [`MAX_TICKETS`] tickets still followed is [`Error::Invalid`].
+pub struct Record;
+
+impl Command for Record {
+    const NAME: &'static str = "tickets.record";
+    const ACCESS: Access = Access::Write;
+    type Input = RecordInput;
+    type Output = Ticket;
+
+    async fn run<H: Host>(host: &H, _: &Caller, input: RecordInput) -> Result<Ticket, Error> {
+        let url = input.url.trim();
+        if !valid_url(url) {
+            return Err(Error::Invalid(format!(
+                "url is the issue's https:// address, {MAX_URL} characters at most."
+            )));
+        }
+        let closed = match input.closed.as_deref().map(str::trim) {
+            Some(d) if !d.is_empty() => {
+                if !valid_day(d) {
+                    return Err(Error::Invalid("closed is a day: YYYY-MM-DD.".into()));
+                }
+                Some(d.to_owned())
+            }
+            _ => None,
+        };
+        let number = input.number.unwrap_or_else(|| number_of(url));
+        let p = project(host, &input.project).await?;
+        let flag = input
+            .flag
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| !f.is_empty());
+        let d = match draft(host, &p, &input.kind, &input.subject, &input.host, flag).await {
+            Ok(d) => d,
+            // The finding has left the findings: the ticket recorded for
+            // it, or the draft of its proposal (as approving did, D-114).
+            Err(e) => {
+                let fp = short_hash(&format!("{}|{}|{}", p.id, input.kind, input.subject));
+                let mut d = fallback(
+                    &fp,
+                    &load(host.meta(), &p.id),
+                    &actions::load(host.meta(), &p.id),
+                )
+                .ok_or(Error::Invalid(e))?;
+                if let Some(f) = flag {
+                    if !crate::insights::valid_flag(f) {
+                        return Err(Error::Invalid(
+                            "A flag key is lowercase letters, digits, - and _.".into(),
+                        ));
+                    }
+                    d.ticket.flag = Some(f.to_owned());
+                }
+                d
+            }
+        };
+        let today = chrono::Utc::now().date_naive();
+        record(
+            host.meta(),
+            &p.id,
+            d,
+            (number, url.to_owned()),
+            closed,
+            today,
+        )
+        .map_err(Error::Invalid)
+    }
+}

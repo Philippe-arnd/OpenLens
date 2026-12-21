@@ -231,15 +231,21 @@ impl<A: Api> OpenLensTools<A> {
                 input_schema: json!({"type":"object","properties":with(json!({"release":{"description":"The release name, as the SDK sends it","type":"string"},"commit":{"type":"string","description":"7 to 64 hex digits"},"from":{"type":"string","description":"7 to 64 hex digits"},"first_commit_at":{"type":"integer","description":"Author time (Unix seconds) of the oldest commit of the range, for the lead time"},"environment":{"description":"The environment deployed to (default: production)","type":"string","default":"production"}})),"required":["release"]}),
             },
             ToolSpec {
-                name: "create_ticket",
+                name: "ticket_draft",
+                effect: Effect::ReadOnly,
+                description: "The ticket for a finding, for you to file in the app's tracker with your own tools (OpenLens files nothing): kind insight (subject '<card kind>:<card subject>'), release (subject '<environment>:<release>'), error (subject = the error group fingerprint), goal (subject = goal id), map (subject '<finding kind>:<feature>') or route (subject '<environment>:<METHOD> <route>'). Returns the title and the prefilled Markdown (problem, evidence, links, hypothesis, success metric with its check date, acceptance criteria), the metric with its baseline and target, `repo` (the project's GitHub repository, if set) and `existing` (an issue already recorded for this finding and still followed). Once filed, call `record_ticket` with the issue's address so OpenLens measures the effect. With flag (a flag key; a flag card fills it), the change is judged on the sessions with that flag against the others.",
+                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route"]},"subject":{"description":"Which one: '<card kind>:<card subject>', '<environment>:<release>', the error fingerprint, the goal id, '<finding kind>:<feature>' or '<environment>:<METHOD> <route>'","type":"string"},"flag":{"type":"string","description":"The flag the change ships behind"}})),"required":["kind","subject"]}),
+            },
+            ToolSpec {
+                name: "record_ticket",
                 effect: Effect::Additive,
-                description: "Turn a finding into a ticket for the app's backlog: kind insight (subject '<card kind>:<card subject>'), error (subject = the error group fingerprint), goal (subject = goal id) or map (subject '<finding kind>:<feature>'). Returns the prefilled Markdown (problem, evidence, hypothesis, success metric, acceptance criteria); with to='github', opens the GitHub issue, or updates the one already open for that finding. OpenLens then measures the metric 14 days after the release that ships it and comments on the issue: improved, worse or inconclusive. With flag (a flag key; a flag card fills it), the change is judged on the sessions with that flag against the others; otherwise on the metric's normal weekly range (mean ± 3σ of the 8 weeks before), else a before/after test for shares.",
-                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is: an insight card, an error group, a goal or a map finding","type":"string","enum":["insight","error","goal","map"]},"subject":{"description":"Which one: '<card kind>:<card subject>', the error fingerprint, the goal id or '<finding kind>:<feature>'","type":"string"},"flag":{"type":"string","description":"The flag the change ships behind"},"to":{"description":"markdown returns the text only; github opens or updates the GitHub issue (default: markdown)","type":"string","enum":["markdown","github"]}})),"required":["kind","subject"]}),
+                description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens measures its effect. OpenLens keeps the finding's metric and its value now, then 14 days after the release that ships the fix it judges the metric: improved, worse or inconclusive, in the learning log (`tickets`) and on the Focus board. An issue on the project's GitHub repository is read to know when it is closed and gets the outcome as a comment; for another tracker, record it again with closed (the day it was closed). Recording the same finding again updates the ticket still followed. With flag, the change is judged on the sessions with that flag against the others; otherwise on the metric's normal weekly range (mean ± 3σ of the 8 weeks before), else a before/after test for shares.",
+                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route"]},"subject":{"description":"Which one, as `ticket_draft` takes it","type":"string"},"url":{"description":"The issue's https:// address","type":"string"},"number":{"description":"The issue's number (default: the address's last segment when it is a number)","type":"integer","minimum":0},"flag":{"type":"string","description":"The flag the change ships behind"},"closed":{"description":"The day the issue was closed (YYYY-MM-DD), for a tracker OpenLens does not read","type":"string"}})),"required":["kind","subject","url"]}),
             },
             ToolSpec {
                 name: "tickets",
                 effect: Effect::ReadOnly,
-                description: "Tickets made from findings, the release that shipped each, and the measured effect (improved / worse / inconclusive) with how it was judged (method: flag, control_chart, before_after or none): the learning log and its counts.",
+                description: "Tickets recorded for findings (the issues agents filed), the release that shipped each, and the measured effect (improved / worse / inconclusive) with how it was judged (method: flag, control_chart, before_after or none): the learning log and its counts.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -535,7 +541,22 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 )?;
                 ok_or(st, v)
             }
-            "create_ticket" => {
+            "ticket_draft" => {
+                let mut q = Vec::new();
+                for k in ["kind", "subject", "flag"] {
+                    if let Some(v) = s(args, k) {
+                        q.push(format!("{k}={}", enc(&v)));
+                    }
+                }
+                let path = format!(
+                    "/api/projects/{}/tickets/draft?{}",
+                    project(args),
+                    q.join("&")
+                );
+                let (st, v) = c.call("GET", &path, None)?;
+                ok_or(st, v)
+            }
+            "record_ticket" => {
                 let mut body = args.clone();
                 if let Some(o) = body.as_object_mut() {
                     o.remove("project");

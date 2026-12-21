@@ -1,7 +1,8 @@
 //! In flight (#617): next to the usage chart, whether the last actions
 //! worked. Three rows: the goals and how far along they are (or the
-//! Goals page's suggested target), the tickets filed from findings with
-//! the release that shipped them and the effect measured 14 days later,
+//! Goals page's suggested target), the tickets the agent filed from
+//! findings and recorded (D-166) with the release that shipped them and
+//! the effect measured 14 days later,
 //! and the flags running with their cohort result. An empty row says how
 //! the loop works in one sentence and offers one action; when all three
 //! are empty, one row says it for the three. On a share link
@@ -21,7 +22,7 @@ pub(super) fn in_flight(pid: &str, b: &Board) -> Markup {
             }
             div.loop {
                 @if d.goals.is_empty() && d.suggestion.is_none() && d.tickets.is_empty() && d.flags.is_empty() {
-                    (nothing_yet(pid, b))
+                    (nothing_yet(pid))
                 } @else {
                     (goals(pid, d))
                     (tickets(pid, b))
@@ -35,21 +36,17 @@ pub(super) fn in_flight(pid: &str, b: &Board) -> Markup {
 /// Nothing in flight at all: one row, one sentence, the three actions,
 /// instead of three empty rows each explaining itself (~60 words that
 /// read the same every visit).
-fn nothing_yet(pid: &str, b: &Board) -> Markup {
-    let ticket = match b.insights.first() {
-        Some(c) => (super::focus::ticket(pid, c), "Ticket from card 1"),
-        None => (format!("/p/{pid}/tickets"), "Tickets"),
-    };
+fn nothing_yet(pid: &str) -> Markup {
     html! {
         div.loop-item {
             span.chip-icon { (icon("flag")) }
             div {
                 b { "Nothing in flight yet" }
-                p.muted.small { "Set a goal, file a card as a ticket or run a flag: each shows here with its effect." }
+                p.muted.small { "Set a goal, ask your agent to file a card as an issue, or run a flag: each shows here with its effect." }
                 @if !shared() {
                     div.actions {
                         a.btn.sm href={ "/p/" (pid) "/goals#set-goal-h" } { "Set goal" }
-                        a.btn.sm href=(ticket.0) { (ticket.1) }
+                        a.btn.sm href={ "/p/" (pid) "/tickets" } { "Tickets" }
                         a.btn.sm href={ "/p/" (pid) "/flags" } { "Flags" }
                     }
                 }
@@ -182,16 +179,12 @@ fn tickets(pid: &str, b: &Board) -> Markup {
             Some((format!("/p/{pid}/tickets"), "Tickets")),
         );
     }
-    // The first card of the board, when there is one, becomes the ticket.
-    let action = match b.insights.first() {
-        Some(c) => (super::focus::ticket(pid, c), "Ticket from card 1"),
-        None => (format!("/p/{pid}/tickets"), "Tickets"),
-    };
+    // OpenLens files no ticket (D-166): the agent files it and records it.
     row(
         "task",
         "No ticket being measured",
-        html! { p.muted.small { "File a card as a ticket: 14 days after the release that ships it, its effect shows here." } },
-        Some(action),
+        html! { p.muted.small { "Ask your agent to file a card as an issue; it will appear here, and 14 days after the release that ships it, its effect." } },
+        Some((format!("/p/{pid}/tickets"), "Tickets")),
     )
 }
 
@@ -282,7 +275,8 @@ mod tests {
         }
         assert_eq!(r.matches(r#"class="btn sm""#).count(), 3, "{r}");
         assert!(!r.contains('%') && !r.contains("<ul"), "{r}");
-        // With a card on the board, the ticket action drafts it.
+        // With a card on the board, nothing offers to create a ticket
+        // (D-166): the agent files it.
         let b = Board {
             insights: vec![Insight {
                 kind: "churn_point",
@@ -298,10 +292,7 @@ mod tests {
         let html = card(&b);
         let rs = rows(&html);
         let r = &rs[0];
-        assert!(
-            r.contains("/p/p1/tickets/new?kind=insight&amp;subject=churn_point%3Abilling"),
-            "{r}"
-        );
+        assert!(!r.contains("/tickets/new"), "{r}");
         // A share link keeps the sentence and drops the actions.
         let shared = render_shared(|| in_flight("p1", &b)).into_string();
         assert_eq!(rows(&shared).len(), 1);

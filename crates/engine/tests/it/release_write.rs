@@ -1,8 +1,8 @@
 //! The git host link, write side (#575, D-096): a release's final verdict
 //! is written back to GitHub once (commit status, the GitHub release's
-//! notes, one comment per pull request, an issue when regressed), a
-//! changed verdict edits what is there, a refusing token is recorded and
-//! given up on, and outside text is escaped.
+//! notes, one comment per pull request; no issue since D-166), a changed
+//! verdict edits what is there, a refusing token is recorded and given up
+//! on, and outside text is escaped.
 
 use std::sync::Mutex;
 
@@ -171,9 +171,6 @@ impl Host for WriteHost {
         }
         let mut id = self.next_id.lock().unwrap();
         *id += 1;
-        if url.ends_with("/repos/o/r/issues") {
-            return Ok(json!({ "number": 12, "html_url": "https://github.com/o/r/issues/12" }));
-        }
         Ok(json!({ "id": *id }))
     }
     fn set_github_token(&self, _: &str) -> Result<(), String> {
@@ -221,8 +218,6 @@ fn judged(verdict: Verdict) -> Judged {
         new_errors: 0,
         age_hours: 30,
         sessions: 500,
-        replays: vec!["s-1".into(), "../../evil".into()],
-        metric: None,
         batch: Vec::new(),
         candidates: Vec::new(),
     }
@@ -312,7 +307,7 @@ async fn a_healthy_verdict_is_written_once_and_a_second_pass_writes_nothing() {
 }
 
 #[tokio::test]
-async fn a_changed_verdict_edits_the_comments_and_opens_one_issue() {
+async fn a_changed_verdict_edits_the_comments_and_opens_no_issue() {
     let (h, p) = read_release(false).await;
     release_write::write(&h, &p.id, &[judged(Verdict::Healthy)]).await;
     let first = h.writes().len();
@@ -339,16 +334,20 @@ async fn a_changed_verdict_edits_the_comments_and_opens_one_issue() {
             .filter(|c| c.url.ends_with("/repos/o/r/issues"))
             .count()
     };
-    assert_eq!(issues(&w), 1, "a regressed release opens an issue");
+    assert_eq!(
+        issues(&w),
+        0,
+        "OpenLens opens no issue (D-166): the agent files it"
+    );
     let shown = write_back(&h, &p).await;
     assert_eq!(shown.state, WriteState::Written);
-    assert!(shown.issue_url.is_some());
+    assert!(shown.issue_url.is_none());
 
-    // The same verdict again: nothing more, not a second issue.
+    // The same verdict again: nothing more.
     let before = h.calls();
     release_write::write(&h, &p.id, &[judged(Verdict::Regressed)]).await;
     assert_eq!(h.calls(), before);
-    assert_eq!(issues(&h.writes()), 1);
+    assert_eq!(issues(&h.writes()), 0);
 }
 
 #[tokio::test]
@@ -377,30 +376,20 @@ async fn outside_text_sent_to_github_is_escaped() {
     let (h, p) = read_release(false).await;
     release_write::write(&h, &p.id, &[judged(Verdict::Regressed)]).await;
     let w = h.writes();
-    let issue = w
+    // The pull request comments and the GitHub release's note are
+    // Markdown: the verdict's reasons in them are escaped.
+    let markdown: Vec<String> = w
         .iter()
-        .find(|c| c.url.ends_with("/repos/o/r/issues"))
-        .expect("an issue");
-    let body = issue.body.as_ref().unwrap()["body"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(body.contains("click"), "the title is listed");
-    for raw in [
-        "@everyone",
-        "@admin",
-        " <img",
-        "](https://evil",
-        "`<script>`",
-        "#1",
-    ] {
-        assert!(!body.contains(raw), "{raw:?} reached GitHub as is:\n{body}");
+        .filter(|c| !c.url.contains("/statuses/"))
+        .filter_map(|c| c.body.as_ref()?["body"].as_str().map(str::to_owned))
+        .collect();
+    assert!(!markdown.is_empty(), "comments and the note are written");
+    for body in &markdown {
+        assert!(body.contains("script"), "the reason is listed:\n{body}");
+        for raw in ["`<script>`", "@admin", "@everyone", "](https://evil"] {
+            assert!(!body.contains(raw), "{raw:?} reached GitHub as is:\n{body}");
+        }
     }
-    assert!(body.contains("/replays/s-1"));
-    assert!(
-        !body.contains("/replays/.."),
-        "a session id that is not one is left out"
-    );
     for c in &w {
         let text = c.body.as_ref().map(Value::to_string).unwrap_or_default();
         assert!(!text.contains("@everyone") && !text.contains("@admin"));

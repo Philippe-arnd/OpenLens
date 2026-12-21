@@ -8,7 +8,7 @@
 //! `new` → `proposed` → `approved` → `shipped` → `learned`, or `dismissed`.
 //!
 //! The state comes from the data that already exists: a finding with a
-//! filed ticket is `approved`, its issue closed and seen in a release is
+//! recorded ticket is `approved`, its issue closed and seen in a release is
 //! `shipped`, and its outcome recorded by the hourly pass is `learned`.
 //! Measuring and writing the outcome in the learning log are one step of
 //! that pass, so `measured` and `learned` are one state, `learned`. What
@@ -18,9 +18,10 @@
 //! board while `new` leaves the list; one that went further stays until
 //! it is learned.
 //!
-//! An agent proposes ([`Propose`]); a person approves ([`Approve`]), which
-//! files the ticket as the Tickets page's *Create ticket* does. Proposing
-//! twice, or approving twice, does nothing more.
+//! An agent proposes ([`Propose`]); a person approves ([`Approve`]). OpenLens
+//! files nothing (D-166): the agent files the issue with its own tools and
+//! records its link (`tickets.record`), which the hourly pass then
+//! follows. Proposing twice, or approving twice, does nothing more.
 
 use std::collections::BTreeMap;
 
@@ -57,8 +58,8 @@ pub enum State {
     New,
     /// An agent proposes to work on it: its ticket is drafted, not filed.
     Proposed,
-    /// A person filed its ticket (approved a proposal, or created the
-    /// ticket on the Tickets page).
+    /// A person approved it, or its issue's link is recorded
+    /// (`tickets.record`, D-166).
     Approved,
     /// Its issue is closed and a release shipped it.
     Shipped,
@@ -199,10 +200,11 @@ pub struct Action {
     pub current: bool,
     /// The agent's proposal: day and note.
     pub proposed: Option<(String, String)>,
-    /// The drafted ticket of a proposal waiting for approval, in Markdown.
+    /// The drafted ticket of a proposal, in Markdown, until the issue's
+    /// link is recorded: what the agent files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
-    /// The filed ticket.
+    /// The recorded ticket.
     pub ticket: Option<TicketLink>,
     /// The dismissal, while it lasts.
     pub dismissed: Option<Dismissal>,
@@ -222,8 +224,8 @@ pub struct NextActions {
     pub unavailable: Vec<String>,
 }
 
-/// The id of a finding: the ticket's fingerprint, so a ticket filed on
-/// the Tickets page belongs to the same action.
+/// The id of a finding: the ticket's fingerprint, so a ticket recorded
+/// for the finding belongs to the same action.
 #[must_use]
 pub fn id_of(project: &str, kind: &str, subject: &str) -> String {
     short_hash(&format!("{project}|{kind}|{subject}"))
@@ -422,7 +424,7 @@ fn action(
         current,
         proposed: proposal.map(|p| (p.day.clone(), p.note.clone())),
         draft: proposal
-            .filter(|_| state == State::Proposed)
+            .filter(|_| state == State::Proposed || (state == State::Approved && ticket.is_none()))
             .map(|p| p.draft.markdown.clone()),
         ticket: ticket.map(|k| TicketLink {
             url: k.issue.as_ref().map(|i| i.1.clone()),
@@ -572,7 +574,7 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
             map.as_ref().map(|(m, _)| m),
         ),
         // The `friction` cards `insights` adds to the board's (#1000),
-        // over the window `create_ticket` rebuilds them from.
+        // over the window `tickets.draft` rebuilds them from.
         Box::pin(super::frictions::try_cards(host, p, None))
     );
     match errors {
@@ -796,17 +798,16 @@ pub struct ApproveInput {
     pub project: String,
     /// The action's id.
     pub id: String,
-    /// The app's public address, for the links of the ticket.
+    /// Accepted and unused since D-166 (it gave the links of the ticket
+    /// OpenLens filed); kept so older callers still work.
     #[serde(default)]
     pub host: String,
 }
 
-/// `actions.approve`: a person approves an action, and its ticket is
-/// filed as *Create ticket* files it (with fresh numbers while the
-/// finding is there, else as proposed). An action already approved or
-/// further is given back unchanged, so the ticket is filed once. No
-/// repository set or GitHub's refusal is [`Error::Unavailable`], and the
-/// action stays as it was.
+/// `actions.approve`: a person approves an action, so the agent may file
+/// its issue. OpenLens files nothing (D-166): the agent files the issue
+/// with its own tools and records its link with `tickets.record`. An
+/// action already approved or further is given back unchanged.
 pub struct Approve;
 
 impl Command for Approve {
@@ -823,49 +824,16 @@ impl Command for Approve {
             return Ok(a);
         }
         let mut t = record(&a, &tracked);
-        // A ticket filed already (a dismissed action): approving files
-        // nothing more.
-        let k = tickets::load(host.meta(), &p.id);
-        if let Some(filed) = tickets_by_fp(&k).get(a.id.as_str()).copied() {
-            t.approved = Some(ymd(today()));
-            t.dismissed = None;
-            let out = action(
-                a.id.clone(),
-                a.finding.clone(),
-                a.current,
-                Some(&t),
-                Some(filed),
-                today(),
-            );
-            store(host, &p.id, tracked, t)?;
-            return Ok(out);
-        }
-        let stored = t.proposed.as_ref().map(|x| x.draft.clone());
-        let flag = stored.as_ref().and_then(|d| d.ticket.flag.clone());
-        let fresh = tickets::draft(
-            host,
-            &p,
-            &a.finding.kind,
-            &a.finding.subject,
-            &input.host,
-            flag.as_deref(),
-        )
-        .await;
-        let d = match (fresh, stored) {
-            (Ok(d), _) | (Err(_), Some(d)) => d,
-            (Err(e), None) => return Err(Error::Invalid(e)),
-        };
-        let filed = tickets::file(host, &p.id, d)
-            .await
-            .map_err(Error::Unavailable)?;
         t.approved = Some(ymd(today()));
         t.dismissed = None;
+        let k = tickets::load(host.meta(), &p.id);
+        let recorded = tickets_by_fp(&k).get(a.id.as_str()).copied();
         let out = action(
             a.id.clone(),
             a.finding.clone(),
             a.current,
             Some(&t),
-            Some(&filed),
+            recorded,
             today(),
         );
         store(host, &p.id, tracked, t)?;

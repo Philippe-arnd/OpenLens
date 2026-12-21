@@ -25,7 +25,7 @@ OpenLens needs **no setting** to run (D-014): every variable below is optional, 
 
 | Variable | Default | What it changes | Decision |
 | --- | --- | --- | --- |
-| `OPENLENS_GITHUB_TOKEN` | none (or the token saved in Settings) | *Create ticket*, release notes from pull requests and the release verdict written back to GitHub. | D-016 |
+| `OPENLENS_GITHUB_TOKEN` | none (or the token saved in Settings) | Following the issues agents record (closed state, outcome comment), release notes from pull requests and the release verdict written back to GitHub. OpenLens opens no issue (D-166). | D-016 |
 | `OPENLENS_LLM_PROVIDER` | `anthropic` when an API key is set, else off | `anthropic` or `openai-compatible`: turns **Ask** on. | D-016 |
 | `OPENLENS_LLM_BASE_URL` | the provider's own URL | Base URL of an OpenAI-compatible endpoint (LiteLLM, Ollama). | D-016 |
 | `OPENLENS_LLM_API_KEY` | none | The provider's API key. | D-016 |

@@ -92,7 +92,7 @@ pub(crate) const NAV: &[NavGroup] = &[
             ("/flags", "Flags", &["Flags"]),
             ("/surveys", "Surveys", &["Surveys"]),
             ("/actions", "Next actions", &["Next actions"]),
-            ("/tickets", "Tickets", &["Tickets", "New ticket"]),
+            ("/tickets", "Tickets", &["Tickets"]),
             ("/digest", "Digest", &["Weekly digest"]),
         ],
     },

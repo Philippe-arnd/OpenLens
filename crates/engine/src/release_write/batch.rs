@@ -1,14 +1,18 @@
 //! A batch of releases written back (#1031, D-162): every release of it
-//! is written, with one issue for the batch, filed under its last release
-//! (the one the board leads with) and listing the releases judged
-//! together, the candidates marked.
+//! is written, its summary listing the releases judged together, the
+//! candidates marked. OpenLens opens no issue (D-166); an issue an earlier
+//! version filed under the batch's last release still gets the news that
+//! it is healthy now, once.
 
 use openlens_meta::release_writes::ReleaseWrite;
 
-use super::{ISSUE_PRS, Judged, escape};
+use super::{Judged, escape};
 use crate::commands::Host;
-use crate::commands::tickets::{self, Draft, Ticket};
+use crate::commands::tickets::{self, Ticket};
 use crate::verdict::Report;
+
+/// Releases of a batch named in its line.
+const SHOWN: usize = 30;
 
 /// The releases judged together with `r`, oldest first.
 pub(super) fn releases(r: &Report) -> Vec<String> {
@@ -21,8 +25,8 @@ impl Judged {
         self.batch.len() > 1
     }
 
-    /// The release a batch's issue is filed under: the batch's last, the
-    /// one the board leads with; the release itself when judged alone.
+    /// The release a batch's issue is under: the batch's last, the one
+    /// the board leads with; the release itself when judged alone.
     pub(super) fn subject(&self) -> &str {
         self.batch
             .last()
@@ -37,7 +41,7 @@ fn batch_line(j: &Judged) -> String {
     let names: Vec<String> = j
         .batch
         .iter()
-        .take(ISSUE_PRS)
+        .take(SHOWN)
         .map(|r| {
             let r2 = escape(r, 100);
             if j.candidates.contains(r) {
@@ -47,7 +51,7 @@ fn batch_line(j: &Judged) -> String {
             }
         })
         .collect();
-    let more = j.batch.len().saturating_sub(ISSUE_PRS);
+    let more = j.batch.len().saturating_sub(SHOWN);
     let more = if more > 0 {
         format!(" and {more} more")
     } else {
@@ -60,17 +64,6 @@ fn batch_line(j: &Judged) -> String {
     )
 }
 
-/// The open issue a release of a batch links instead of filing one: the
-/// batch's, when another release of it filed it.
-pub(super) fn filed<H: Host>(host: &H, project: &str, j: &Judged, draft: &Draft) -> Option<Ticket> {
-    if !j.batched() {
-        return None;
-    }
-    tickets::load(host.meta(), project)
-        .into_iter()
-        .find(|t| t.fp == draft.ticket.fp && t.issue.is_some() && t.closed.is_none())
-}
-
 /// The batch's line in a verdict summary; empty for a release judged
 /// alone.
 pub(super) fn summary_line(j: &Judged) -> String {
@@ -81,19 +74,9 @@ pub(super) fn summary_line(j: &Judged) -> String {
     }
 }
 
-/// The batch's section in a regression issue; empty for a release judged
-/// alone.
-pub(super) fn issue_section(j: &Judged) -> String {
-    if j.batched() {
-        format!("\n## Releases judged together\n\n{}\n", batch_line(j))
-    } else {
-        String::new()
-    }
-}
-
 /// The fingerprint of a release's issue, `subject` being
-/// `environment:release`: the board's "release" finding's, so a click on
-/// the board and the write-back share one issue.
+/// `environment:release`: the board's "release" finding's, as the issue
+/// an earlier version filed and an agent's recorded one carry.
 pub(super) fn fingerprint(project: &str, subject: &str) -> String {
     crate::commands::short_hash(&format!("{project}|release|{subject}"))
 }

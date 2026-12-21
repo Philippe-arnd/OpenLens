@@ -485,7 +485,6 @@ pub fn errors(
                                 " " (origin_tag(g.server))
                                 br;
                                 @if g.server { (linked_sessions(p.id, g)) br; }
-                                a.small href={ "/p/" (p.id) "/tickets/new?kind=error&subject=" (url_enc(&g.fingerprint)) } { "Create ticket →" } br;
                                 @if let Some(Some(o)) = original.get(i) {
                                     span.small.mono title="Resolved with the release's source map" {
                                         (icon("route")) " " (o.source) ":" (o.line) @if let Some(n) = &o.name { " · " (n) }

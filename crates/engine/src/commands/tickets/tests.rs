@@ -1,3 +1,4 @@
+use super::record::{Follow, fallback, follow, number_of, on_repo, record, valid_url};
 use super::*;
 use crate::FlagCohort;
 
@@ -19,6 +20,7 @@ fn t(baseline: f64, n: i64, up: bool) -> Ticket {
         outcome: None,
         flag: None,
         method: None,
+        recorded: false,
     }
 }
 
@@ -237,4 +239,221 @@ fn the_learning_log_counts_the_new_words_and_reads_the_old_one() {
         l.measured < all.len(),
         "no metric and waiting are not measured"
     );
+}
+
+fn gh(api: &str) -> GitHub {
+    GitHub {
+        api: api.into(),
+        repo: "acme/shop".into(),
+        token: "t".into(),
+    }
+}
+
+/// D-166: only an issue on the project's own repository, on GitHub's web
+/// host for the configured API and with the same number, is read and
+/// commented by the hourly pass; any other address is never written to.
+#[test]
+fn only_an_issue_on_the_projects_repository_is_read_and_commented() {
+    let com = gh("https://api.github.com");
+    let url = "https://github.com/Acme/Shop/issues/12";
+    assert_eq!(number_of(url), 12);
+    assert!(on_repo(url, &com, 12));
+    assert!(on_repo(
+        "https://github.com/acme/shop/issues/12/#top",
+        &com,
+        12
+    ));
+    let ghe = gh("https://ghe.example/api/v3");
+    assert!(on_repo("https://ghe.example/acme/shop/issues/12", &ghe, 12));
+    for (u, n) in [
+        ("https://github.com/acme/shop/issues/12", 13),
+        ("https://github.com/other/shop/issues/12", 12),
+        ("https://github.com/acme/shopping/issues/12", 12),
+        ("https://evil.example/acme/shop/issues/12", 12),
+        ("https://github.com.evil.example/acme/shop/issues/12", 12),
+        ("https://user@github.com/acme/shop/issues/12", 12),
+        ("https://github.com/x/acme/shop/issues/12", 12),
+        ("https://gitlab.example/acme/shop/-/issues/12", 0),
+    ] {
+        assert!(!on_repo(u, &com, n), "{u} #{n}");
+    }
+    assert!(!on_repo("https://github.com/acme/shop/issues/12", &ghe, 12));
+    assert_eq!(number_of("https://tracker.example/browse/APP-12"), 0);
+    assert!(!valid_url("javascript:alert(1)"));
+    assert!(!valid_url("https://a.example/x y"));
+}
+
+fn issue(url: &str, recorded: bool) -> Ticket {
+    Ticket {
+        issue: Some((number_of(url), url.into())),
+        recorded,
+        ..t(0.1, 1, false)
+    }
+}
+
+/// A ticket OpenLens filed before D-166 is followed by its number on the
+/// configured repository, as before (renamed repository included), and
+/// waits without one; an agent's GitHub issue that cannot be commented
+/// waits for its comment; another tracker is followed from the agent.
+#[test]
+fn old_tickets_keep_their_repository_and_github_issues_wait_for_their_comment() {
+    let com = gh("https://api.github.com");
+    let old = issue("https://github.com/acme/old-name/issues/7", false);
+    assert!(matches!(follow(&old, Some(&com)), Follow::GitHub(_)));
+    assert!(matches!(follow(&old, None), Follow::Wait));
+    let ours = issue("https://github.com/acme/shop/issues/7", true);
+    assert!(matches!(follow(&ours, Some(&com)), Follow::GitHub(_)));
+    assert!(matches!(follow(&ours, None), Follow::Wait));
+    let elsewhere = issue("https://github.com/other/repo/issues/7", true);
+    assert!(matches!(follow(&elsewhere, Some(&com)), Follow::Wait));
+    let tracker = issue("https://tracker.example/browse/APP-7", true);
+    assert!(matches!(follow(&tracker, Some(&com)), Follow::Agent));
+    assert!(matches!(follow(&tracker, None), Follow::Agent));
+}
+
+fn store() -> (Meta, String) {
+    let meta = Meta::in_memory().unwrap();
+    let p = meta.create_project("shop", None).unwrap();
+    (meta, p.id)
+}
+
+fn draft_on(day: &str) -> Draft {
+    Draft {
+        ticket: Ticket {
+            created: day.into(),
+            ..t(0.1, 1, false)
+        },
+        markdown: String::new(),
+    }
+}
+
+/// `closed` lies between the ticket's day and today; a new address or a
+/// new closing day forgets the release found for the old one.
+#[test]
+fn recording_checks_the_closing_day_and_forgets_the_old_issues_release() {
+    let (meta, p) = store();
+    let today = d("2026-12-20");
+    let a = (1, "https://tracker.example/1".to_owned());
+    for bad in ["2026-11-30", "2026-12-21"] {
+        let r = record(
+            &meta,
+            &p,
+            draft_on("2026-12-01"),
+            a.clone(),
+            Some(bad.into()),
+            today,
+        );
+        assert!(r.is_err(), "{bad}");
+    }
+    let t = record(
+        &meta,
+        &p,
+        draft_on("2026-12-01"),
+        a.clone(),
+        Some("2026-12-05".into()),
+        today,
+    )
+    .unwrap();
+    assert!(t.recorded && t.closed.is_some());
+    let mut all = load(&meta, &p);
+    all[0].shipped_in = Some("v2|2026-12-06".into());
+    save(&meta, &p, &all);
+    // A new closing day: the release found for the old one is forgotten.
+    let t = record(
+        &meta,
+        &p,
+        draft_on("2026-12-01"),
+        a.clone(),
+        Some("2026-12-07".into()),
+        today,
+    )
+    .unwrap();
+    assert!(t.shipped_in.is_none() && t.closed.as_deref() == Some("2026-12-07"));
+    let mut all = load(&meta, &p);
+    all[0].shipped_in = Some("v2|2026-12-08".into());
+    save(&meta, &p, &all);
+    // Another issue: its closing day and release are its own.
+    let b = (2, "https://tracker.example/2".to_owned());
+    let t = record(&meta, &p, draft_on("2026-12-01"), b, None, today).unwrap();
+    assert!(t.shipped_in.is_none() && t.closed.is_none());
+    assert_eq!(load(&meta, &p).len(), 1, "one ticket for the finding");
+}
+
+/// Measured tickets do not count toward the limit: only those still
+/// followed do.
+#[test]
+fn measured_tickets_leave_room_for_new_ones() {
+    let (meta, p) = store();
+    let measured: Vec<Ticket> = (0..MAX_TICKETS)
+        .map(|i| Ticket {
+            fp: format!("m{i}"),
+            outcome: Some((IMPROVED.into(), String::new())),
+            ..t(0.1, 1, false)
+        })
+        .collect();
+    save(&meta, &p, &measured);
+    let today = d("2026-12-20");
+    let a = (1, "https://tracker.example/1".to_owned());
+    assert!(record(&meta, &p, draft_on("2026-12-20"), a.clone(), None, today).is_ok());
+    let open: Vec<Ticket> = (0..MAX_TICKETS)
+        .map(|i| Ticket {
+            fp: format!("o{i}"),
+            ..t(0.1, 1, false)
+        })
+        .collect();
+    save(&meta, &p, &open);
+    assert!(record(&meta, &p, draft_on("2026-12-20"), a, None, today).is_err());
+}
+
+/// A finding that left the findings is recorded from its ticket still
+/// followed, else from its proposal's draft (D-114's fallback).
+#[test]
+fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
+    let followed = Ticket {
+        fp: "f1".into(),
+        title: "followed".into(),
+        ..t(0.1, 1, false)
+    };
+    let measured = Ticket {
+        fp: "f2".into(),
+        outcome: Some((IMPROVED.into(), String::new())),
+        ..t(0.1, 1, false)
+    };
+    let proposal = crate::commands::actions::Tracked {
+        id: "f2".into(),
+        finding: crate::commands::actions::Finding {
+            kind: "error".into(),
+            subject: "s".into(),
+            title: "t".into(),
+            evidence: Vec::new(),
+            links: Vec::new(),
+            impact: 0.0,
+            confidence: 0.0,
+        },
+        since: "2026-12-01".into(),
+        proposed: Some(crate::commands::actions::Proposal {
+            day: "2026-12-01".into(),
+            note: String::new(),
+            draft: Draft {
+                ticket: Ticket {
+                    title: "proposed".into(),
+                    ..t(0.1, 1, false)
+                },
+                markdown: "md".into(),
+            },
+        }),
+        approved: None,
+        dismissed: None,
+    };
+    let tickets = [followed, measured];
+    let props = [proposal];
+    assert_eq!(
+        fallback("f1", &tickets, &props).unwrap().ticket.title,
+        "followed"
+    );
+    assert_eq!(
+        fallback("f2", &tickets, &props).unwrap().ticket.title,
+        "proposed"
+    );
+    assert!(fallback("f3", &tickets, &props).is_none());
 }

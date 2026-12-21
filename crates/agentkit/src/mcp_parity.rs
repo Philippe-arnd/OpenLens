@@ -43,8 +43,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("setup.activity", "onboarding"),
     ("setup.note", "post_onboarding_note"),
     ("tickets.list", "tickets"),
-    ("tickets.draft", "create_ticket"),
-    ("tickets.file", "create_ticket"),
+    ("tickets.draft", "ticket_draft"),
+    // OpenLens files no issue (D-166): the agent records the one it filed.
+    ("tickets.record", "record_ticket"),
     ("deploys.rotate_hook", "rotate_deploy_hook"),
     // #525: the tools of `mcp_commands.rs`, and the existing tools whose
     // REST route runs the command.
@@ -424,8 +425,10 @@ fn tool_names_put_the_verb_first() {
 }
 
 /// Tool names removed in 0.13.0 (#947): the names before #689 and
-/// `set_timezone` (#858, D-137). Each is an unknown tool in every profile,
-/// with the usual error, and no description still points to it.
+/// `set_timezone` (#858, D-137); and `create_ticket` (D-166: OpenLens files
+/// no issue, `ticket_draft` and `record_ticket` replace it). Each is an
+/// unknown tool in every profile, with the usual error, and no description
+/// still points to it.
 const REMOVED: &[&str] = &[
     "alert_set",
     "announcement_close",
@@ -437,6 +440,7 @@ const REMOVED: &[&str] = &[
     "approval_request",
     "availability_target",
     "board_job",
+    "create_ticket",
     "deploy_hook",
     "environments",
     "feature_map_lint",
@@ -471,7 +475,7 @@ fn a_removed_tool_name_is_an_unknown_tool() {
             let message = reply["error"]["message"].as_str().unwrap_or_default();
             assert!(
                 message.contains("unknown tool"),
-                "`{old}` was removed in 0.13.0: {reply}"
+                "`{old}` was removed: {reply}"
             );
         }
     }

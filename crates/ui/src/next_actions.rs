@@ -1,8 +1,8 @@
 //! Next actions (#715, D-114): the findings of the board, the errors, the
 //! goals and the feature map, ranked in one list with where each stands
 //! (new, proposed by an agent, approved, shipped, learned). An admin
-//! approves an action, which files its ticket, or dismisses it for 30
-//! days.
+//! approves an action or dismisses it for 30 days. OpenLens files no
+//! ticket (D-166): the agent files the issue and records its link.
 
 use crate::*;
 use openlens_engine::commands::actions::{Action, NextActions, State};
@@ -32,7 +32,7 @@ fn label(link: &str) -> &str {
     }
 }
 
-fn row(pid: &str, a: &Action, admin: bool, github: bool) -> Markup {
+fn row(a: &Action, pid: &str, admin: bool) -> Markup {
     let base = format!("/p/{pid}/actions/{}", a.id);
     html! {
         tr {
@@ -52,8 +52,11 @@ fn row(pid: &str, a: &Action, admin: bool, github: bool) -> Markup {
                         a href=(l) { (label(l)) }
                     }
                     @if let Some(u) = a.ticket.as_ref().and_then(|t| t.url.as_ref()) {
-                        " · " a href=(u) { "Issue" }
+                        " · " a href=(u) rel="noopener noreferrer" { "Issue" }
                     }
+                }
+                @if a.state == State::Approved && a.ticket.is_none() {
+                    br; span.muted.small { "Ask your agent to file it; it will appear here." }
                 }
             }
             td { span.tag.tone-info { (a.finding.kind) } }
@@ -66,12 +69,8 @@ fn row(pid: &str, a: &Action, admin: bool, github: bool) -> Markup {
             @if admin {
                 td.small {
                     @if matches!(a.state, State::New | State::Proposed) {
-                        @if github {
-                            form method="post" action={ (base) "/approve" } {
-                                button.btn.primary type="submit" { "Approve and file the ticket" }
-                            }
-                        } @else {
-                            span.muted { "Set the GitHub repository on " a href={ "/p/" (pid) "/tickets" } { "Tickets" } " to approve." }
+                        form method="post" action={ (base) "/approve" } {
+                            button.btn.primary type="submit" { "Approve" }
                         }
                     }
                     form method="post" action={ (base) "/dismiss" } {
@@ -85,9 +84,8 @@ fn row(pid: &str, a: &Action, admin: bool, github: bool) -> Markup {
     }
 }
 
-/// The page: the ranked actions, with Approve and Dismiss for admins
-/// (`github`: a repository and a token are set, so approving can file).
-pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool, github: bool) -> Markup {
+/// The page: the ranked actions, with Approve and Dismiss for admins.
+pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool) -> Markup {
     let cols: Vec<crate::tables::Col<'_>> = [
         crate::tables::Col::Shown("Action"),
         crate::tables::Col::Shown("From"),
@@ -103,7 +101,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool, github: b
         html! {
             div.heading { div {
                 h1 { "Next actions" }
-                p.muted { "What to work on next: the board's findings, the errors, the goals at risk and the feature map's errors in one list, ranked by impact × confidence. An agent proposes to take one (its ticket is drafted, nothing is posted); an admin approves it, which files the ticket; OpenLens then follows it to the release that ships it and to its measured effect." }
+                p.muted { "What to work on next: the board's findings, the errors, the goals at risk and the feature map's errors in one list, ranked by impact × confidence. An agent proposes to take one (its ticket is drafted, nothing is posted); an admin approves it; the agent files the issue with its own tools and records its link; OpenLens then follows it to the release that ships it and to its measured effect." }
             } }
             @if !v.unavailable.is_empty() {
                 p.muted.small { "Not read now, so missing from the list: " (v.unavailable.join("; ")) }
@@ -126,7 +124,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool, github: b
                     label: "Next actions",
                     head: html! { h2 { (icon("task")) "Ranked" } },
                     cols: &cols,
-                    body: html! { @for a in &v.actions { (row(p.id, a, admin, github)) } },
+                    body: html! { @for a in &v.actions { (row(a, p.id, admin)) } },
                     foot: html! {
                         @if v.more > 0 || v.dismissed > 0 {
                             p.muted.small {
