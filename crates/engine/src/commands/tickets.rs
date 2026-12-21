@@ -29,6 +29,7 @@ use crate::goals;
 
 mod record;
 mod verdict;
+use self::record::on_repo;
 pub use self::record::{Record, RecordInput};
 pub use self::verdict::*;
 
