@@ -14,8 +14,8 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 
 /// Pages fetched at most: the admin's, the viewer's.
-const ADMIN_PAGES: usize = 30;
-const VIEWER_PAGES: usize = 15;
+const ADMIN_PAGES: usize = 18;
+const VIEWER_PAGES: usize = 10;
 /// Query variants of one path fetched at most: the first one only, as
 /// each new set of filters computes the board again.
 const PER_PATH: usize = 1;
