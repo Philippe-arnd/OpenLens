@@ -1,29 +1,30 @@
-//! The board's release window (#323, D-055): the board pages read their
+//! The board's default window (#1030, D-161): the board pages read their
 //! period blocks (sessions, tasks, errors, the daily active series,
-//! features, roles and role × feature) since the current release of the
-//! environment, and compare them with the same length before it.
+//! features, roles and role × feature) over the **last 7 × 24 hours**, and
+//! compare them with the 7 × 24 hours before, as the portfolio (D-149)
+//! and the digest count their week.
 //!
-//! - **Current release**: the newest live release of the environment
-//!   (D-049, `releases.list`), or the newest rolling out when none is live.
-//! - **Window**: from its first event to now, 90 days at most.
-//! - **Comparison**: the same length just before the window starts.
-//! - **No release**: the last 14 days against the 14 before.
+//! Releases are markers on that axis, not its unit: a project that deploys
+//! on every merge has releases of a few minutes, and a window "since the
+//! current release" (D-055, which this replaces) was near empty after each
+//! deploy. The releases of the environment first seen in the window, once
+//! they went out ([`marker_state`]), are listed with it
+//! ([`BoardWindow::releases_in_window`]) and drawn on the daily chart.
 //!
 //! Alerts, goals, the digest, Ask and shared boards keep the fixed windows
-//! ([`Window::Fixed`]), so their numbers do not move with each deploy.
-//!
-//! A board page or the API may also ask for a date range or a past
-//! release instead (#513, D-060, [`crate::board_range`]).
+//! ([`Window::Fixed`]). A board page or the API may also ask for a date
+//! range or one release instead (#513, D-060, [`crate::board_range`]).
+//! Drift (D-070) still reads the current release ([`current_release`]).
 
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 
 use super::*;
 use crate::releases::{Release, State};
 
-/// The longest release window, in days.
+/// The default window, in days of 24 hours (D-161, as D-149).
+pub const DAYS: i64 = 7;
+/// The longest window since one release, in days (D-060).
 pub const MAX_DAYS: i64 = 90;
-/// The window when the environment has no release, in days.
-pub const FALLBACK_DAYS: i64 = 14;
 
 pub(crate) const DAY: i64 = 86_400;
 
@@ -37,11 +38,22 @@ pub struct Period {
     pub sessions: Sessions,
 }
 
-/// The board's release window and its comparison (D-055).
+/// A release first seen in the board's window: a marker on its daily
+/// chart (D-161).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ReleaseMarker {
+    /// The release.
+    pub release: String,
+    /// Its first event in the environment, in the reader's zone
+    /// (`YYYY-MM-DD HH:MM`, as `releases.list` writes it).
+    pub first_seen: String,
+}
+
+/// The board's window and its comparison (D-161, D-060).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct BoardWindow {
-    /// The release the window starts at; none: the environment has no
-    /// release, and the window is the last 14 days.
+    /// The release a window asked with `since` reads (D-060); none for
+    /// the last 7 days and for a date range.
     pub release: Option<String>,
     /// When the window starts (UTC, `YYYY-MM-DD HH:MM`).
     pub since: String,
@@ -52,7 +64,7 @@ pub struct BoardWindow {
     /// The release is at least as old as the longest window (90 days),
     /// which the window was cut to.
     pub capped: bool,
-    /// As shown: "Since v1.2 (5 days)", or "Last 14 days".
+    /// As shown: "Last 7 days", "Since v1.2 (5 days)" or a date range.
     pub label: String,
     /// The window's numbers.
     pub current: Period,
@@ -61,9 +73,14 @@ pub struct BoardWindow {
     /// The environment's releases a window can be asked since, newest
     /// first (`releases.list`): the board page's picker (D-060).
     pub releases: Vec<String>,
+    /// The environment's releases first seen in the window that went out
+    /// (live, superseded or rolled back; not a canary still rolling out),
+    /// oldest first: the markers on the daily chart (D-161). From the
+    /// release states the window already reads, no query of their own.
+    pub releases_in_window: Vec<ReleaseMarker>,
     /// What a date range or a past release read (D-061): days from the
     /// rollups and from the events, bytes and a rough time; none for the
-    /// current release's window.
+    /// default window.
     pub estimate: Option<crate::Estimate>,
 }
 
@@ -72,14 +89,15 @@ pub struct BoardWindow {
 pub(crate) struct Resolved {
     /// What the board returns (the periods are filled by the board).
     pub window: BoardWindow,
-    /// From the window's start to now.
+    /// From the window's start to its end (now, but for a past range or
+    /// release).
     pub current: Span,
     /// The same length before it.
     pub previous: Span,
 }
 
 /// The window of the period blocks `f` asks for at `now`; none: the
-/// fixed windows. The release window (and a past release's) needs no
+/// fixed windows. The default window and a past release's need no
 /// release filter: a board filtered on one release already reads that
 /// release, and keeps the fixed windows (D-055). A date range applies
 /// with any filter (D-060).
@@ -96,17 +114,19 @@ pub(crate) async fn resolve(
     // A range is checked before any query runs.
     let range = match &f.window {
         Window::Fixed => return Ok(None),
-        Window::Release | Window::Since { .. } if f.release.is_some() => return Ok(None),
+        Window::Rolling | Window::Since { .. } if f.release.is_some() => return Ok(None),
         Window::Range { from, to } => Some(crate::board_range::range(&f.tz, *from, *to, now)?),
-        Window::Release | Window::Since { .. } => None,
+        Window::Rolling | Window::Since { .. } => None,
     };
+    // The release states (D-049): the picker, a past release's bounds and
+    // the markers, all from this one read.
     let rs = crate::releases::releases(q, project, &f.tz, Some(&f.environment), &[], &[]).await?;
     let mut r = match (range, &f.window) {
         (Some(r), _) => r,
         (None, Window::Since { release }) => {
             crate::board_range::since(&rs.releases, &f.environment, &f.tz, release, now)?
         }
-        (None, _) => window(current_release(&rs.releases, &f.environment, &f.tz), now),
+        (None, _) => window(now),
     };
     r.window.releases = rs
         .releases
@@ -114,12 +134,53 @@ pub(crate) async fn resolve(
         .filter(|x| x.environment == f.environment)
         .map(|x| x.release.clone())
         .collect();
+    r.window.releases_in_window = markers(&rs.releases, &f.environment, &f.tz, r.current, now);
     Ok(Some(r))
+}
+
+/// Whether a release in `state` counts as one that went out, for a
+/// marker: it reached the environment's users (live, or replaced since,
+/// or rolled back), unlike a canary still rolling out or a deploy with no
+/// traffic.
+pub(crate) fn marker_state(state: State) -> bool {
+    matches!(state, State::Live | State::Superseded | State::RolledBack)
+}
+
+/// The releases of `environment` in `releases` (times in `tz`) first seen
+/// in the span `s` at `now` and that went out, oldest first (D-161).
+pub(crate) fn markers(
+    releases: &[Release],
+    environment: &str,
+    tz: &str,
+    s: Span,
+    now: DateTime<Utc>,
+) -> Vec<ReleaseMarker> {
+    let (from, to) = (
+        now - Duration::seconds(s.start),
+        now - Duration::seconds(s.end),
+    );
+    let mut out: Vec<(DateTime<Utc>, ReleaseMarker)> = releases
+        .iter()
+        .filter(|r| r.environment == environment && marker_state(r.state))
+        .filter_map(|r| Some((parse_local(&r.first_seen, tz)?, r)))
+        .filter(|(t, _)| *t >= from && *t <= to)
+        .map(|(t, r)| {
+            (
+                t,
+                ReleaseMarker {
+                    release: r.release.clone(),
+                    first_seen: r.first_seen.clone(),
+                },
+            )
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));
+    out.into_iter().map(|(_, m)| m).collect()
 }
 
 /// The current release of `environment` and its first event: the newest
 /// live release, or the newest rolling out when none is live. `tz` is the
-/// zone `releases` wrote its times in.
+/// zone `releases` wrote its times in. Drift reads it (D-070).
 pub(crate) fn current_release(
     releases: &[Release],
     environment: &str,
@@ -152,40 +213,22 @@ pub(crate) fn whole_seconds_up(d: Duration) -> i64 {
     whole + i64::from(d > Duration::seconds(whole))
 }
 
-/// The window at `now` from the current release `(name, first event)`, or
-/// the last 14 days without one.
-pub(crate) fn window(current: Option<(String, DateTime<Utc>)>, now: DateTime<Utc>) -> Resolved {
-    let (release, len, capped) = match current {
-        None => (None, FALLBACK_DAYS * DAY, false),
-        Some((name, start)) => {
-            // At least a minute, so a release first seen "now" (or a clock
-            // ahead of ours) still gives a span. Rounded up to the second,
-            // so the window starts at or before the release's first event
-            // and holds it (#568).
-            let age = whole_seconds_up(now - start).max(60);
-            let capped = age >= MAX_DAYS * DAY;
-            (Some(name), age.min(MAX_DAYS * DAY), capped)
-        }
-    };
-    let days = len / DAY + i64::from(len % DAY != 0);
-    let plural = if days == 1 { "day" } else { "days" };
-    let label = match &release {
-        None => format!("Last {days} days"),
-        Some(r) if capped => format!("Since {r} (the last {days} days)"),
-        Some(r) => format!("Since {r} ({days} {plural})"),
-    };
+/// The default window at `now`: the last [`DAYS`] × 24 hours against the
+/// [`DAYS`] × 24 hours before, whatever the releases (D-161). The same
+/// span as the fixed 7-day sessions block, so the portfolio's week
+/// (D-149) needs no read of its own.
+pub(crate) fn window(now: DateTime<Utc>) -> Resolved {
+    let len = DAYS * DAY;
     Resolved {
         window: BoardWindow {
-            release,
             since: (now - Duration::seconds(len))
                 .format("%Y-%m-%d %H:%M")
                 .to_string(),
-            days,
-            capped,
-            label,
+            days: DAYS,
+            label: format!("Last {DAYS} days"),
             ..BoardWindow::default()
         },
-        current: Span { start: len, end: 0 },
+        current: Span::days(DAYS),
         previous: Span {
             start: 2 * len,
             end: len,
@@ -266,56 +309,44 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_window_holds_the_release_s_first_event_to_the_microsecond() {
-        // The release's first event is on a whole second, `now` is not.
-        let start = at("2026-10-22T21:59:59Z");
-        let now = start + Duration::hours(70) + Duration::milliseconds(400);
-        let w = window(Some(("v2".into(), start)), now);
-        assert!(now - Duration::seconds(w.current.start) <= start);
-        assert!(now - Duration::seconds(w.previous.end) <= start);
-    }
-
-    #[test]
-    fn the_window_runs_from_the_release_and_compares_the_same_length_before() {
+    fn the_window_is_the_last_7_days_against_the_7_before() {
         let now = clock();
-        let w = window(Some(("v2".into(), now - Duration::hours(80))), now);
-        assert_eq!(w.current.end, 0);
-        assert_eq!(w.current.start, 80 * 3600);
+        let w = window(now);
+        assert_eq!(w.current, Span::days(DAYS));
         assert_eq!(w.previous.end, w.current.start);
-        assert_eq!(w.previous.start - w.previous.end, w.current.start);
-        assert_eq!(w.window.days, 4, "rounded up");
-        assert_eq!(w.window.label, "Since v2 (4 days)");
-        assert!(!w.window.capped);
-    }
-
-    #[test]
-    fn without_a_release_it_is_14_days_against_the_14_before() {
-        let now = clock();
-        let w = window(None, now);
-        assert_eq!(w.current, Span::days(FALLBACK_DAYS));
         assert_eq!(
-            w.previous,
-            Span {
-                start: 2 * FALLBACK_DAYS * DAY,
-                end: FALLBACK_DAYS * DAY
-            }
+            w.previous.start - w.previous.end,
+            w.current.start - w.current.end
         );
         assert!(w.window.release.is_none());
-        assert_eq!(w.window.label, "Last 14 days");
+        assert_eq!(w.window.label, "Last 7 days");
     }
 
     #[test]
-    fn an_old_release_is_cut_to_90_days() {
-        let now = clock();
-        let w = window(Some(("v1".into(), now - Duration::days(200))), now);
-        assert_eq!(w.current, Span::days(MAX_DAYS));
-        assert_eq!(w.previous.start, 2 * MAX_DAYS * DAY);
-        assert!(w.window.capped);
-        assert_eq!(w.window.days, MAX_DAYS);
-        // A release first seen now still has a span.
-        let w = window(Some(("v3".into(), now + Duration::minutes(5))), now);
-        assert!(w.current.start > 0);
-        assert_eq!(w.window.days, 1);
-        assert_eq!(w.window.label, "Since v3 (1 day)");
+    fn markers_are_the_releases_that_went_out_in_the_window() {
+        let now = at("2026-01-20T12:00:00Z");
+        let rs = [
+            rel("v1", "production", State::Superseded, "2026-01-01 10:00"),
+            rel("v3", "production", State::Live, "2026-01-18 10:00"),
+            rel("v2", "production", State::Superseded, "2026-01-15 09:00"),
+            rel("v4", "production", State::RollingOut, "2026-01-20 11:00"),
+            rel("v2b", "production", State::RolledBack, "2026-01-16 09:00"),
+            rel("v9", "staging", State::Live, "2026-01-19 10:00"),
+        ];
+        let m = markers(&rs, "production", "UTC", Span::days(DAYS), now);
+        let names: Vec<&str> = m.iter().map(|m| m.release.as_str()).collect();
+        // Oldest first; not v1 (before the window), not the canary v4,
+        // not another environment's.
+        assert_eq!(names, ["v2", "v2b", "v3"]);
+        // A past span holds only its own.
+        let past = Span {
+            start: 5 * DAY,
+            end: 3 * DAY,
+        };
+        let m = markers(&rs, "production", "UTC", past, now);
+        assert_eq!(
+            m.iter().map(|m| m.release.as_str()).collect::<Vec<_>>(),
+            ["v2b"]
+        );
     }
 }

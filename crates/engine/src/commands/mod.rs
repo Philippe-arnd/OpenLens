@@ -407,7 +407,7 @@ pub trait Host: Sync {
     fn public_url(&self) -> Option<String> {
         None
     }
-    /// The default board of `project` (production, the release window, no
+    /// The default board of `project` (production, the last 7 days, no
     /// role or release, in `tz` or else UTC) when the host
     /// keeps it already, and how long it took last time (#717, D-118).
     /// Never computes it. Nothing is kept by default.

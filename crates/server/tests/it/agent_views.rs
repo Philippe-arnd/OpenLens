@@ -71,10 +71,10 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         .create_api_token("read", None, "agent", openlens_meta::OWNER)
         .unwrap();
     // The filters the routes build with no parameter: the map's fixed
-    // windows, the board's release window, days in UTC (D-137).
+    // windows, the board's last 7 days (D-161), days in UTC (D-137).
     let map_filters = Filters::default();
     let board_filters = Filters {
-        window: Window::Release,
+        window: Window::Rolling,
         ..map_filters.clone()
     };
     let caller = Caller::default();

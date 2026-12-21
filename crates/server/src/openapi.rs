@@ -68,7 +68,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/board",
         "read",
-        "The Focus board as JSON: its period blocks since the current release, against the same length before (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`.",
+        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`.",
     ),
     (
         "GET",
@@ -717,7 +717,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/portfolio",
         "read",
-        "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, goals off track, open incidents, then activity), with the board's Outcomes over the last 7 days (rolling, whatever the release window; `value` and `quality` null with fewer than 5 sessions, `not_enough_data` says why), the latest production release and verdict, goals at risk or off track, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
+        "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, goals off track, open incidents, then activity), with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null with fewer than 5 sessions, `not_enough_data` says why), the latest production release and verdict, goals at risk or off track, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
     ),
     (
         "GET",

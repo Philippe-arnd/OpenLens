@@ -67,7 +67,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | accepted |
 | [D-053](D-053.md) | 2026-11-26 | A per-project deploy hook: one secret URL, formats told apart by shape, deploys tied to releases by name, commit or time | accepted |
 | [D-054](D-054.md) | 2026-11-27 | Feature relations from a per-session, per-feature daily rollup; map numbers from `person_day` | accepted |
-| [D-055](D-055.md) | 2026-11-27 | The board pages read since the current release, against the same length before; every other caller keeps the fixed windows | accepted |
+| [D-055](D-055.md) | 2026-11-27 | The board pages read since the current release, against the same length before; every other caller keeps the fixed windows | amended by [D-161](D-161.md) (its default window is superseded) |
 | [D-057](D-057.md) | 2026-11-27 | Ask's tools are `ask.*` commands; the flag change Ask applies is `flags.update` | accepted |
 | [D-058](D-058.md) | 2026-11-27 | No SQL in the server, checked by a lint; MCP parity checked by a test | accepted |
 | [D-059](D-059.md) | 2026-11-27 | The board's insight cards, retention, resurrected users and journeys read the daily rollups | accepted |
@@ -162,5 +162,6 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | accepted |
 | [D-159](D-159.md) | 2026-12-16 | The lifecycle counts the existing users (signed up before the window, active in it) next to its signup cohort | accepted |
 | [D-160](D-160.md) | 2026-12-16 | A project with 2 identified users at most is a solo audience: releases are judged on sessions, per-person numbers are not enough people to tell | accepted |
+| [D-161](D-161.md) | 2026-12-21 | The board's default window is the last 7 days, releases are markers on it | accepted |
 | [D-163](D-163.md) | 2026-12-21 | The dashboard's icons are a vendored subset of Lucide, not drawn by us | accepted |
 | [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |

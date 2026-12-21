@@ -105,11 +105,67 @@ fn the_board_names_the_window_it_reads() {
     });
     assert_eq!(period(&b, "last 7 days"), "since v2.1 (4 days)");
     // One line under the title (#588), the users in the chart card.
-    let head = subtitle(&b, &Filters::default(), "everyone").into_string();
+    let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
     assert!(head.contains("Since v2.1 (4 days)"), "{head}");
     assert!(head.contains("compared with the 4 days before."), "{head}");
+    // One release read: no count of the releases in it.
+    assert!(!head.contains("in this period"), "{head}");
     let users = b.window.as_ref().map(window_users).unwrap_or_default();
     assert_eq!(users, "12 users, +20% against the 4 days before");
+}
+
+/// The default window (D-161): the last 7 days, how many releases went
+/// out in them with a link to the Releases page, and a marker per release
+/// on the day it was first seen.
+#[test]
+fn the_last_7_days_count_and_mark_their_releases() {
+    let marker = |r: &str, at: &str| openlens_engine::ReleaseMarker {
+        release: r.into(),
+        first_seen: at.into(),
+    };
+    let mut b = Board {
+        dau_series: vec![
+            ("2026-11-16".into(), 8),
+            ("2026-11-17".into(), 80),
+            ("2026-11-18".into(), 40),
+        ],
+        ..Board::default()
+    };
+    b.window = Some(BoardWindow {
+        days: 7,
+        label: "Last 7 days".into(),
+        releases_in_window: vec![
+            marker("2026-11-17.1", "2026-11-17 09:12"),
+            marker("2026-11-17.2", "2026-11-17 15:40"),
+            marker("2026-11-18.1", "2026-11-18 08:05"),
+        ],
+        ..BoardWindow::default()
+    });
+    let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
+    assert!(head.contains("Last 7 days"), "{head}");
+    assert!(head.contains("compared with the 7 days before."), "{head}");
+    assert!(
+        head.contains(r#"href="/p/p1/releases?env=production">3 releases in this period."#),
+        "{head}"
+    );
+    // One marker per day with a release, naming them all; none on a day
+    // without one.
+    let w = b.window.as_ref().map(|w| w.releases_in_window.as_slice());
+    let chart = charts::dau_chart(&b.dau_series, w.unwrap_or_default()).into_string();
+    assert_eq!(chart.matches(r#"class="rel""#).count(), 2, "{chart}");
+    assert!(
+        chart.contains("2026-11-17: releases 2026-11-17.1, 2026-11-17.2"),
+        "{chart}"
+    );
+    assert!(!chart.contains("2026-11-16: release"), "{chart}");
+    // Without a release in the window, the line says so.
+    b.window = Some(BoardWindow {
+        days: 7,
+        label: "Last 7 days".into(),
+        ..BoardWindow::default()
+    });
+    let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
+    assert!(head.contains("No release in this period."), "{head}");
 }
 
 #[test]
@@ -429,7 +485,7 @@ fn a_bigger_day_has_a_taller_bar() {
         .enumerate()
         .map(|(i, n)| (format!("2026-11-{:02}", i + 10), *n))
         .collect();
-    let html = charts::dau_chart(&series).into_string();
+    let html = charts::dau_chart(&series, &[]).into_string();
     let heights: Vec<f64> = html
         .split(" height=\"")
         .skip(1)

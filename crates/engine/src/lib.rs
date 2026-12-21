@@ -103,7 +103,7 @@ pub use acquisition::{AcquisitionRow, Touch, acquisition};
 pub use board::{board, board_reusing, filter_options};
 pub use board_cost::{Estimate, estimate};
 pub use board_kept::PeriodBlocks;
-pub use board_window::{BoardWindow, Period};
+pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{AtRisk, ChurnLine, ChurnReport, churn};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, digest, digest_markdown, digests_markdown,
@@ -151,7 +151,7 @@ pub enum EngineError {
 /// Result alias.
 pub type Result<T> = std::result::Result<T, EngineError>;
 
-/// The time window of the board's period blocks (D-055, D-060).
+/// The time window of the board's period blocks (D-161, D-060).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Window {
@@ -159,10 +159,13 @@ pub enum Window {
     /// goals, the digest, Ask and shared boards read.
     #[default]
     Fixed,
-    /// Since the current release of the environment (90 days at most),
-    /// against the same length before it; the last 14 days against the 14
-    /// before when the environment has no release: the board pages.
-    Release,
+    /// The last 7 × 24 hours against the 7 × 24 hours before, whatever
+    /// the releases (D-161, as the portfolio's D-149): the board pages.
+    /// The releases first seen in it are markers on its daily chart.
+    /// It was "since the current release" (D-055), named `release`, which
+    /// still reads as this one.
+    #[serde(alias = "release")]
+    Rolling,
     /// From the first day to the last, both included, in the reader's
     /// days (D-137), against the same length before (D-060). At most 400
     /// days, none in the future, within the 400 days kept (D-015).
@@ -195,8 +198,8 @@ pub struct Filters {
     /// The time zone (IANA name) where a day and a week start: the
     /// reader's, else UTC (D-137). A project owns none.
     pub tz: String,
-    /// The window of the board's period blocks (D-055): fixed unless a
-    /// board page asks for the release window.
+    /// The window of the board's period blocks (D-161): fixed unless a
+    /// board page asks for the rolling 7 days.
     #[serde(default)]
     pub window: Window,
 }
@@ -321,7 +324,7 @@ impl Filters {
 
 /// A span of time before now: from `start` seconds ago to `end` seconds
 /// ago (`end` 0: until now). The fixed windows are spans of whole days
-/// ending now; the release window and its comparison are any span (D-055).
+/// ending now; a board window and its comparison are any span (D-055, D-060).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Span {
     /// Seconds before now the span starts.
@@ -582,8 +585,8 @@ pub struct Board {
     pub flag_cohorts: Vec<FlagCohort>,
     /// Funnels from the feature map's declared steps.
     pub funnels: Vec<Funnel>,
-    /// The release window of the period blocks and its comparison, when
-    /// the board was asked for it (D-055); none: the fixed windows.
+    /// The window of the period blocks and its comparison, when the
+    /// board was asked for one (D-161, D-060); none: the fixed windows.
     pub window: Option<BoardWindow>,
     /// The sessions block over the last 7 days (rolling), whatever the
     /// window, when the period blocks read another window: the portfolio's

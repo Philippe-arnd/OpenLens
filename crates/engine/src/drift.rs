@@ -1,7 +1,7 @@
 //! Drift between the pushed map and what the app does (#283): routes that
 //! appear with the current release and that no feature claims. The
 //! current release is the one the release states give (D-049, #483 item 3,
-//! D-070), as the board's window takes it (D-055): the environment's newest
+//! D-070), as the board's window took it before D-161: the environment's newest
 //! live release, or its newest rolling out when none is live, so a canary,
 //! a release rolled back or one already superseded is not the one drift
 //! reads. A route is new when no page of it was seen before that release's

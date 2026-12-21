@@ -1,6 +1,6 @@
 //! An explicit window on the board (#513, D-060): a date range or a past
 //! release, picked on the board page or asked of the API, instead of the
-//! release window of D-055.
+//! default last 7 days (D-161).
 //!
 //! - **Range**: from the first day's midnight to the midnight after the
 //!   last day (now, for today), in the reader's zone (D-017), so a day
@@ -12,7 +12,7 @@
 //!   *rolling out*: a canary does not end it), or now.
 //!
 //! Both are compared with the same length just before, and read through
-//! the same spans as the release window, so the per-day choice between
+//! the same spans as the default window, so the per-day choice between
 //! the rollups and the events (D-040, D-047) holds.
 
 use chrono::{DateTime, NaiveDate, NaiveTime, TimeZone, Utc};
@@ -358,7 +358,7 @@ mod tests {
         // Yesterday is closed; today is not, nor anything but a range.
         assert!(range("UTC", "2026-11-25", "2026-11-25").is_some());
         assert!(range("UTC", "2026-11-20", "2026-11-26").is_none());
-        assert!(Window::Release.closed_utc_days("UTC", now).is_none());
+        assert!(Window::Rolling.closed_utc_days("UTC", now).is_none());
         // It is already the 27th in Kiritimati (UTC+14): its 26th is over,
         // at 10:00 UTC today, so it reaches today's UTC day.
         assert!(

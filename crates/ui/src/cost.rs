@@ -89,7 +89,7 @@ pub fn board_confirm(p: &ProjectInfo<'_>, e: &Estimate, run: &[(&str, String)]) 
                         input type="hidden" name=(k) value=(v);
                     }
                     button type="submit" { "Run it" } " "
-                    a href={ "/p/" (p.id) } { "Back to the current release" }
+                    a href={ "/p/" (p.id) } { "Back to the last 7 days" }
                 }
             }
         },

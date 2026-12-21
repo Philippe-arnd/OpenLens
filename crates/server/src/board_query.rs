@@ -1,4 +1,4 @@
-//! The board's query string (D-055, D-060), shared by the board page and
+//! The board's query string (D-161, D-060), shared by the board page and
 //! `GET /api/projects/{id}/board`, and the confirmation a long window
 //! needs before it runs (#514, D-061): a date range or a past release
 //! that reads more than 30 days of events answers with its estimate (a
@@ -19,7 +19,7 @@ use crate::AppState;
 use crate::api::FilterQuery;
 
 /// The board's query: the filters, and `window=fixed` for the fixed 7-,
-/// 14- and 30-day windows instead of the release window (D-055), or
+/// 14- and 30-day windows instead of the last 7 days (D-161), or
 /// `since=<release>` or `from=&to=` (`YYYY-MM-DD`, the reader's days) for
 /// a past release or a date range (D-060). The board page reads the same.
 #[derive(Deserialize, Default)]
@@ -35,7 +35,7 @@ pub(crate) struct BoardQuery {
 }
 
 impl BoardQuery {
-    /// The board's filters: the window asked for, else the release window
+    /// The board's filters: the window asked for, else the last 7 days
     /// unless `window=fixed`.
     pub(crate) fn filters(&self, tz: &str) -> Result<Filters, openlens_engine::EngineError> {
         let f = self.f.filters(tz);
@@ -49,7 +49,7 @@ impl BoardQuery {
         Ok(Filters {
             window: asked.unwrap_or(match self.window.as_deref().map(str::trim) {
                 Some("fixed") => openlens_engine::Window::Fixed,
-                _ => openlens_engine::Window::Release,
+                _ => openlens_engine::Window::Rolling,
             }),
             ..f
         })

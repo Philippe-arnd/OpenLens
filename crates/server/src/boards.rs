@@ -23,7 +23,7 @@
 //!   an intermittent failure (a query out of memory beside the others)
 //!   looked like a cache that never served the second request. A board
 //!   that failed for memory is first computed once more, alone (D-074).
-//! - the default board page of each project (production, release window,
+//! - the default board page of each project (production, the last 7 days,
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
 //!   boards were asked for in the last [`WATCHED`], so the page is served
@@ -237,7 +237,7 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 }
 
 /// Compute the default board page of each project ahead (#452, D-072):
-/// production, the release window (D-055), no role or release, as
+/// production, the last 7 days (D-161), no role or release, as
 /// `GET /p/{id}` asks for it. A project's board is computed once after
 /// startup, in UTC, then after new data only while its boards were asked
 /// for in the last [`WATCHED`], in the zone of the last reader who asked

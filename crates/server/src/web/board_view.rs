@@ -16,8 +16,8 @@ pub(super) async fn board(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    // The board page reads its period blocks since the current release
-    // (D-055), or the date range or past release its picker asked for
+    // The board page reads its period blocks over the last 7 days
+    // (D-161), or the date range or past release its picker asked for
     // (D-060).
     let f = match q.filters(&auth::tz_for(&state, &headers)) {
         Ok(f) => f,
@@ -199,17 +199,25 @@ pub(crate) fn render_board(
             &p.id,
         ));
     }
+    // The releases marked on the chart: those of the board's environment
+    // that went out in its window (D-161), else the releases table's.
     let releases: Vec<(String, String)> = board
         .as_ref()
-        .map(|b| {
-            b.releases
+        .map(|b| match &b.window {
+            Some(w) => w
+                .releases_in_window
                 .iter()
                 .map(|r| (r.release.clone(), r.first_seen.clone()))
-                .collect()
+                .collect(),
+            None => b
+                .releases
+                .iter()
+                .map(|r| (r.release.clone(), r.first_seen.clone()))
+                .collect(),
         })
         .unwrap_or_default();
     // The marks cover the active-users chart: from the window's start to
-    // now (D-055; a range may end in the past, D-060).
+    // now (D-161; a range may end in the past, D-060).
     let days = board
         .as_ref()
         .ok()
