@@ -208,7 +208,55 @@ fn the_phone_menu_names_every_section_without_a_script() {
         html.contains(r#"<form id="logout" method="post""#),
         "{html}"
     );
-    assert!(!html.contains("<script"));
+    // The only script is the Ctrl K palette's (#1028 B3): the drawer
+    // opens and closes without one.
+    assert!(!html.replace(crate::palette_tag(), "").contains("<script"));
+}
+
+/// #1028 B3: the phone's bar holds the logo, the title, Search and Menu,
+/// each a 44 px button the browser opens without script: Menu the
+/// drawer, Search the palette, both native popovers.
+#[test]
+fn the_phone_bar_opens_the_drawer_and_the_palette_as_popovers() {
+    let html = layout("Events", Some(&demo()), html! {}).into_string();
+    let bar = &html[html.find("<header class=\"topbar\"").unwrap()..];
+    let bar = &bar[..bar.find("</header>").unwrap()];
+    let logo = bar.find(r#"<a class="logo-btn" href="/""#).unwrap();
+    let title = bar.find(r#"class="short-title">Events<"#).unwrap();
+    let search = bar
+        .find(
+            r#"<button class="bar-btn" type="button" popovertarget="palette" aria-label="Search""#,
+        )
+        .unwrap();
+    let menu = bar
+        .find(
+            r#"<button class="bar-btn" type="button" popovertarget="nav-drawer" aria-label="Menu""#,
+        )
+        .unwrap();
+    assert!(logo < title && title < search && search < menu, "{bar}");
+    // Both targets are popovers; the drawer comes right after its button.
+    assert!(bar[menu..].contains(r#"id="nav-drawer" popover role="dialog""#));
+    let palette = html
+        .find(r#"<div class="palette" id="palette" popover role="dialog""#)
+        .unwrap();
+    // The palette is out of the shell, so a dialog's `inert` page never
+    // swallows it, and it holds the Go to… form and the page's links.
+    assert!(palette > html.find("</footer>").unwrap());
+    let pal = &html[palette..];
+    assert!(pal.contains(r#"action="/p/d/go""#) && pal.contains(r#"href="/p/d/events""#));
+    assert_eq!(html.matches(crate::palette_tag()).count(), 1);
+    // The sidebar's search entry: one word and the hidden shortcut hint.
+    let side = &html[html.find(r#"<aside class="side""#).unwrap()..html.find("</aside>").unwrap()];
+    assert!(
+        side.contains(r#"placeholder="Search""#) && side.contains("Ctrl K"),
+        "{side}"
+    );
+    // No project, no palette (Go to… looks names up in one) and no script.
+    let bare = crate::message("Not found", "Nothing here.").into_string();
+    assert!(
+        !bare.contains("palette") && !bare.contains("<script"),
+        "{bare}"
+    );
 }
 
 /// On a phone the top bar is the only chrome (#801): a page with no
@@ -371,7 +419,9 @@ fn pages_carry_no_inline_style_and_no_script() {
     ];
     for html in pages {
         assert!(!html.contains("style="), "inline style");
-        assert!(!html.contains("<script"), "script");
+        // Only the Ctrl K palette's own file (#1028 B3, D-136).
+        let rest = html.replace(crate::palette_tag(), "");
+        assert!(!rest.contains("<script"), "script");
     }
 }
 

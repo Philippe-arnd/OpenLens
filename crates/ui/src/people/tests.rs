@@ -157,8 +157,10 @@ fn acquisition_tabs_mark_one_current_tab_each_and_keep_the_filters() {
             last,
         ));
         let navs: Vec<&str> = html
-            .split("<nav class=\"tabs\"")
+            .split("<nav class=\"section-tabs\"")
             .skip(1)
+            // The section's own tabs, under the top bar, are not the page's.
+            .filter(|s| !s.starts_with(" aria-label=\"People\""))
             .map(|s| &s[..s.find("</nav>").unwrap()])
             .collect();
         assert_eq!(navs.len(), 2, "group by, then touch");
@@ -263,7 +265,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
     ];
     for html in &pages {
         // The one script allowed: the add dialogs' focus (#1028 B2).
-        let rest = html.replace(crate::dialog_tag(), "");
+        let rest = crate::palette_script::without_palette(html).replace(crate::dialog_tag(), "");
         assert!(
             !html.contains("style=") && !rest.contains("<script"),
             "{html}"
@@ -284,7 +286,10 @@ fn revenue_without_payments_shows_the_snippet() {
     assert_eq!(html.matches("class=\"card empty\"").count(), 1);
     let block = &html[html.find("<pre").unwrap_or(0)..];
     assert!(block.starts_with("<pre") && block.contains("<code>openlens.track("));
-    assert!(!html.contains("style=") && !html.contains("<script"));
+    assert!(
+        !html.contains("style=")
+            && !crate::palette_script::without_palette(&html).contains("<script")
+    );
 }
 
 /// A board with two cohorts, and a churn report with a falling curve.

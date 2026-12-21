@@ -839,7 +839,7 @@ pub fn storage(v: &StorageView) -> Markup {
                     label: "Backup runs",
                     head: html! { h2 { (icon("clock")) "Backup runs" } },
                     cols: &[
-                        crate::tables::Col::Shown("When (UTC)"), crate::tables::Col::Shown("Result"),
+                        crate::tables::Col::Shown("When (UTC)"), crate::tables::Col::Signal("Result"),
                         crate::tables::Col::Num("Size"), crate::tables::Col::Num("Files"),
                         crate::tables::Col::Num("Took"), crate::tables::Col::Shown("Where"),
                     ],

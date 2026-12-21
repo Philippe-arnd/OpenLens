@@ -462,7 +462,7 @@ pub fn errors(
             div.heading {
                 div { h1 { "Errors" } p.muted { "Uncaught errors grouped by cause, most users first, last 30 days. A server error links to the browser sessions that made the request." } }
             }
-            nav.tabs aria-label="Origin" {
+            nav.section-tabs aria-label="Origin" {
                 @for (o, label) in [(Origin::All, "All"), (Origin::Browser, "Browser"), (Origin::Server, "Server")] {
                     a href=(origin_href(o)) aria-current=[(o == origin).then_some("page")] { (label) }
                 }

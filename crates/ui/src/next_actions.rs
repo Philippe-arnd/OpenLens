@@ -89,7 +89,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool) -> Markup
     let cols: Vec<crate::tables::Col<'_>> = [
         crate::tables::Col::Shown("Action"),
         crate::tables::Col::Shown("From"),
-        crate::tables::Col::Shown("State"),
+        crate::tables::Col::Signal("State"),
         crate::tables::Col::Num("Rank"),
     ]
     .into_iter()

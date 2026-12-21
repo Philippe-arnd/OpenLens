@@ -4,8 +4,9 @@
 //!
 //! Progressive enhancement: the dialogs open and close with native
 //! `popover` and `<dialog>` alone; the script moves the focus to the first
-//! field and back to the button, and lets Escape close a dialog the server
-//! rendered open after a failed post.
+//! field and back to the button, lets Escape close a dialog the server
+//! rendered open after a failed post, and opens the dialog a link's
+//! `#id` names (the Ctrl K palette's actions, #1028 B3).
 
 /// The script, served at [`dialog_src`].
 pub const DIALOG_JS: &str = include_str!("../assets/dialog.js");

@@ -241,7 +241,10 @@ mod tests {
         assert!(
             html.contains("class=\"card refine\"") && html.contains("class=\"card table-card\"")
         );
-        assert!(!html.contains("style=") && !html.contains("<script"));
+        assert!(
+            !html.contains("style=")
+                && !crate::palette_script::without_palette(&html).contains("<script")
+        );
     }
 
     /// The `name=value` pairs of the hidden fields of the form whose

@@ -111,6 +111,8 @@ mod tests {
         let html = board_job(&p, &j).into_string();
         assert!(!html.contains("/cancel"), "{html}");
         assert!(html.contains(r#"href="/p/p1?from=2026-01-01""#), "{html}");
-        assert!(!html.contains("<script"), "no JavaScript");
+        // Only the Ctrl K palette's own file (#1028 B3, D-136).
+        let rest = html.replace(crate::palette_tag(), "");
+        assert!(!rest.contains("<script"), "no other JavaScript");
     }
 }

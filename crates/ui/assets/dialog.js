@@ -38,4 +38,11 @@
       });
     });
   });
+  // A link to `page#<dialog id>` (the Ctrl K palette's actions) opens it.
+  function fromHash() {
+    var d = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+    if (d && d.matches("dialog.action-dialog") && !d.open) d.showPopover();
+  }
+  fromHash();
+  window.addEventListener("hashchange", fromHash);
 })();

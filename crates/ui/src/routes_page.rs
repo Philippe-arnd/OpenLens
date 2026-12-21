@@ -239,7 +239,7 @@ pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> M
     if with_stores {
         cols.push(Col::Shown("Data stores"));
     }
-    cols.push(Col::Shown("p95, 10 days"));
+    cols.push(Col::Signal("p95, 10 days"));
     layout_in(
         "Routes",
         Some(p),

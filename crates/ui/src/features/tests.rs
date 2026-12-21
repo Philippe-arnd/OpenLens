@@ -16,7 +16,7 @@ fn p() -> ProjectInfo<'static> {
 /// No inline style or script (the CSP).
 fn csp_clean(html: &str) {
     // The one script a page may hold here: the add dialogs' (#1028 B2).
-    let rest = html.replace(crate::dialog_tag(), "");
+    let rest = crate::palette_script::without_palette(html).replace(crate::dialog_tag(), "");
     assert!(!html.contains(" style=") && !rest.contains("<script"));
 }
 

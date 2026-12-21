@@ -402,8 +402,11 @@ async fn confirm_dialogs_post_the_same_forms_and_an_empty_confirmation_is_refuse
             "{uri}: {dialog}"
         );
         assert!(dialog.contains("name=\"confirm\""), "{uri}");
-        // No script but the browser-zone one every dashboard page loads (#858).
-        let rest = html.replace(openlens_ui::tz_tag(), "");
+        // No script but the browser-zone one every dashboard page loads (#858)
+        // and the Ctrl K palette's (#1028 B3).
+        let rest = html
+            .replace(openlens_ui::tz_tag(), "")
+            .replace(openlens_ui::palette_tag(), "");
         assert!(
             !html.contains("style=") && !rest.contains("<script"),
             "{uri}"

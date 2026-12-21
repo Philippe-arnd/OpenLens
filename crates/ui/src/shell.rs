@@ -1,7 +1,7 @@
 //! The shell (#540): the sidebar (brand, project switcher, Go to…, the
 //! nine sections, the user menu), the sticky top bar with the breadcrumb
-//! and a place for the page's context, and the section tabs under it. No
-//! script: the user menu is a native `popover`, the
+//! and a place for the page's context, and the section tabs under it. It
+//! works without script: the user menu is a native `popover`, the
 //! sections come in the v2.1 order (#621); no `accesskey`, which can collide with
 //! screen reader shortcuts (#685): the "Go to" form is the keyboard way.
 //!
@@ -413,27 +413,25 @@ fn user_menu(title: &str, signed: bool) -> Markup {
     }
 }
 
-/// The phone menu (#801, replacing the #684 rail button): on a phone the
-/// sidebar is gone, and the logo at the start of the top bar opens this
-/// drawer from the left. A native popover, so no script: Esc and a tap
-/// outside close it, the browser exposes the button's expanded state, and
-/// Tab goes from the button into the drawer. Hidden on wider screens,
-/// where the sidebar holds the same links. Outside a project there is no
-/// menu to open (as in the sidebar): the logo leads home. Its "Log out"
-/// submits the user menu's form, so the page keeps one way out.
+/// The phone menu (#801; #1028 B3 gives it its own Menu button at the
+/// end of the top bar, the logo now leads home): on a phone the sidebar
+/// is gone, and this drawer slides in from the left. A native popover, so
+/// no script: Esc and a tap outside close it, the focus goes back to the
+/// button, the browser exposes the button's expanded state, and Tab goes
+/// from the button into the drawer. A link loads another page, which
+/// closes it. Hidden on wider screens, where the sidebar holds the same
+/// links. Outside a project and signed out there is no menu to open (as
+/// in the sidebar). Its "Log out" submits the user menu's form, so the
+/// page keeps one way out.
 fn drawer(title: &str, project: Option<&ProjectInfo<'_>>, current: Option<&str>) -> Markup {
     let scope = scope_of(title).map(|s| s.1);
     // Signed in with no project in the page (#843): the menu still holds
     // the projects and the account.
     if project.is_none() && !viewer_is_signed() {
-        return html! {
-            a.logo-btn href="/" aria-label="OpenLens home" title="OpenLens home" { span.blob aria-hidden="true" {} }
-        };
+        return html! {};
     }
     html! {
-        button.logo-btn type="button" popovertarget="nav-drawer" aria-label="Menu" title="Menu" {
-            span.blob aria-hidden="true" {}
-        }
+        button.bar-btn type="button" popovertarget="nav-drawer" aria-label="Menu" title="Menu" { (icon("menu")) }
         div.drawer.me-menu #nav-drawer popover role="dialog" aria-label="Menu" {
             a.brand href="/" { span.blob aria-hidden="true" {} "OpenLens" }
             @if let Some(p) = project {
@@ -562,6 +560,9 @@ fn page(
     )));
     // The focus script, only on pages with an action dialog (#1028 B2).
     let dialogs = body.0.contains(crate::dialog_script::MARK);
+    // The Ctrl K palette (#1028 B3) needs a project: Go to… looks names
+    // up in one.
+    let palette = project.map(|p| goto::palette(p, viewer_is_admin()));
     html! {
         (DOCTYPE)
         html lang="en" data-theme=[prefs.theme] data-nav=[prefs.nav_collapsed.then_some("collapsed")] {
@@ -575,6 +576,7 @@ fn page(
                 link rel="stylesheet" href=(crate::css_href());
                 link rel="icon" type="image/svg+xml" href="/assets/favicon.svg";
                 @if dialogs { (PreEscaped(crate::dialog_tag())) }
+                @if palette.is_some() { (PreEscaped(crate::palette_tag())) }
             }
             body {
                 // #680: the first Tab stop skips the sidebar (WCAG 2.4.1).
@@ -615,14 +617,19 @@ fn page(
                         div.side-foot { (user_menu(title, signed)) }
                     }
                     div.content {
-                        // On a phone (#801) the bar is the only chrome: the logo
-                        // opens the menu, so it shows even with nothing else in it.
+                        // On a phone (#801, #1028 B3) the bar is the only chrome, so
+                        // it shows even with nothing else in it: the logo, the
+                        // page's title, its filters, Search and Menu.
                         header.topbar.is-empty[trail.0.is_empty() && context.0.is_empty()] {
                             div.bar {
-                                (drawer(title, project, current))
+                                a.logo-btn href="/" aria-label="OpenLens home" title="OpenLens home" { span.blob aria-hidden="true" {} }
                                 span.short-title { (title) }
                                 (trail)
                                 (context)
+                                @if palette.is_some() {
+                                    button.bar-btn type="button" popovertarget="palette" aria-label="Search" title="Search" { (icon("search")) }
+                                }
+                                (drawer(title, project, current))
                             }
                         }
                         @if !tabs.0.is_empty() { div.subnav { (tabs) } }
@@ -636,6 +643,7 @@ fn page(
                     }
                 }
                 @if let Some(d) = dialog { (d) }
+                @if let Some(p) = palette { (p) }
             }
         }
     }
