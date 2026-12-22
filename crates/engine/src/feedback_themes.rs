@@ -103,6 +103,9 @@ pub struct ThemeView {
     pub halves: (i64, i64),
     /// Its latest texts, at most [`EXAMPLES`].
     pub examples: Vec<FeedbackItem>,
+    /// How its people behaved against the feature's other users (#1128).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behaviour: Option<crate::feedback_behaviour::Behaviour>,
 }
 
 /// The switch and the last pass, as an admin sees them.
@@ -436,6 +439,7 @@ pub fn views(ft: &FeatureThemes, held: &[FeedbackItem], middle: &str) -> Vec<The
                 count,
                 halves: (count - later, later),
                 examples: mine.into_iter().take(EXAMPLES).cloned().collect(),
+                behaviour: None,
             })
         })
         .collect();

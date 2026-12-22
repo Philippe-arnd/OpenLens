@@ -5,6 +5,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **How each feedback theme's people behave** (#1128, D-185): each theme in `feedback` and on the Feedback page compares its people with the feature's other users. It covers who completed the task, who met an error, who rage-clicked, and who has gone quiet for the churn window, with both rates and both group sizes. A gap is called clear with the floors and the false discovery control of the unhappy sessions' cards (D-181). A theme of fewer than 5 people is not compared and says why. Admins and the automation token only.
 - **Feedback themes** (#1127, D-184): while a project's admin has them on (off by default, on the Feedback page; a token cannot turn them on), the configured AI model groups each feature's texts into themes, once a day.
   - Only the texts are sent, never who wrote them, and the pass uses half of the project's daily AI budget at most. The model's answer is checked whole and refused otherwise, with the reason on the page.
   - Admins and the automation token see each theme's name, count, first and second half and latest texts, on the Feedback page and in `feedback`; viewers see none. *What was sent last* shows the last request. Turning them off removes them.

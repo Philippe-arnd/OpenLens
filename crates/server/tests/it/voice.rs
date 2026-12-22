@@ -1,7 +1,8 @@
 //! What users say (#718): feedback per feature, texts for admins and the
 //! automation token only, grouped by the feature they name, their page's
 //! or the users' words (#1126); what agents recorded, second-hand
-//! (#1130); the themes the model groups them into, for admins (#1127).
+//! (#1130); the themes the model groups them into, for admins (#1127),
+//! and how each theme's people behave against the others (#1128).
 //! Account health (#719): an account whose active users drop is at risk,
 //! small accounts are grouped.
 
@@ -595,4 +596,166 @@ async fn the_model_groups_a_features_texts_into_themes_for_admins_only() {
     assert_eq!(api["total"], 12, "{api}");
     let sent = body_text(get(&h, "/p/default/feedback/sent", Some(&owner), false).await).await;
     assert!(!sent.contains("Export number"), "{sent}");
+}
+
+/// A fake model that groups by a word (#1128): the texts with "Dark" in
+/// one theme, the others in another.
+async fn sorting_model() -> String {
+    let app = axum::Router::new()
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(|body: String| async move {
+                let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let data = v["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|m| m["content"].as_str())
+                    .find(|c| c.contains("<texts>"))
+                    .unwrap_or("")
+                    .to_owned();
+                let (mut export, mut dark) = (Vec::new(), Vec::new());
+                for line in data.lines() {
+                    if let Some((n, said)) = line.split_once(": ")
+                        && let Ok(i) = n.parse::<usize>()
+                    {
+                        if said.contains("Dark") {
+                            dark.push(i)
+                        } else {
+                            export.push(i)
+                        }
+                    }
+                }
+                let answer = serde_json::json!({"themes": [
+                    {"id": "new", "name": "Exports that never finish", "texts": export},
+                    {"id": "new", "name": "Wants a dark theme", "texts": dark}
+                ]});
+                axum::Json(serde_json::json!({
+                    "choices": [{"message": {"content": answer.to_string()}}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 10}
+                }))
+            }),
+        )
+        .route(
+            "/v1/models",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"data": [{"id": "qwen3"}]}))
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    format!("http://{addr}/v1")
+}
+
+/// #1128: the people of a theme who fail a feature more often than its
+/// other users are said to, with both rates and both group sizes; a theme
+/// of fewer than 5 people is not compared, and says why.
+#[tokio::test]
+async fn a_themes_people_are_compared_with_the_features_other_users() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    success: export_done\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    let page = |who: String| serde_json::json!({"event": "$pageview", "distinct_id": who, "properties": {"$pathname": "/export"}});
+    let mut events = Vec::new();
+    // 12 people write that exports never finish, and never complete one.
+    for i in 0..12 {
+        events.push(page(format!("stuck-{i}")));
+        events.push(
+            serde_json::json!({"event": "$feedback", "distinct_id": format!("stuck-{i}"),
+            "properties": {"$text": format!("Export {i} never finishes"), "$about": "export"}}),
+        );
+    }
+    // 3 people want a dark theme.
+    for i in 0..3 {
+        events.push(page(format!("night-{i}")));
+        events.push(
+            serde_json::json!({"event": "$feedback", "distinct_id": format!("night-{i}"),
+            "properties": {"$text": format!("Dark mode {i} please"), "$about": "export"}}),
+        );
+    }
+    // 20 other users complete their export.
+    for i in 0..20 {
+        events.push(page(format!("fine-{i}")));
+        events.push(
+            serde_json::json!({"event": "export_done", "distinct_id": format!("fine-{i}"),
+            "properties": {"$pathname": "/export"}}),
+        );
+    }
+    capture(&h, events).await;
+    let base = sorting_model().await;
+    let owner = login_cookie(&h).await;
+    let (s, body) = post_form_body(
+        &h,
+        "/settings/ai",
+        &owner,
+        &format!("action=save&preset=ollama&base_url={base}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        post_form(&h, "/p/default/feedback/themes", &owner, "on=on").await,
+        StatusCode::SEE_OTHER
+    );
+    openlens_server::feedback_themes_now(&h.state).await;
+
+    let api = read(&h, "/api/projects/default/feedback").await;
+    let themes = api["groups"][0]["themes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let named = |name: &str| {
+        themes
+            .iter()
+            .find(|t| t["name"] == name)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let stuck = named("Exports that never finish");
+    let b = &stuck["behaviour"];
+    assert!(b.is_object(), "{api}");
+    assert_eq!(
+        (
+            b["people"].as_i64(),
+            b["users"].as_i64(),
+            b["others"].as_i64()
+        ),
+        (Some(12), Some(12), Some(23)),
+        "{b}"
+    );
+    let done = b["measures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["measure"] == "succeeded")
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(done["theme"], serde_json::json!([0, 12]), "{b}");
+    assert_eq!(done["others"], serde_json::json!([20, 23]), "{b}");
+    assert_eq!(done["clear"], true, "{b}");
+    // Three people: no comparison, and why.
+    let night = named("Wants a dark theme");
+    assert!(
+        night["behaviour"]["measures"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{night}"
+    );
+    assert!(
+        night["behaviour"]["why"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Fewer than 5 people"),
+        "{night}"
+    );
+    // The page says it too, for admins only.
+    let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
+    assert!(
+        page.contains("Completed the task: 0.0% against 87.0%") && page.contains("clear gap"),
+        "{page}"
+    );
 }
