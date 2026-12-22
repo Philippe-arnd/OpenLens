@@ -6,9 +6,12 @@
 //! board: Features, Errors, Churn and the pages their cards link to, within
 //! a page cap and a depth cap. Each page is saved as a static file with
 //! relative links, so the folder works anywhere (`/demo/` on the project
-//! site). Forms are disabled or replaced with a note, scripts are dropped,
-//! and nothing in the output calls an OpenLens server. Session replays,
-//! settings and exports are not crawled: their links open a note page.
+//! site). Forms are disabled or replaced with a note, and nothing in the
+//! output calls an OpenLens server: only the first-party scripts that work
+//! on the page in front of them are kept ([`SCRIPTS`]), every other script
+//! is dropped. A page is saved once its content is computed, without the
+//! setup prompts of a project not yet set up. Session replays, settings
+//! and exports are not crawled: their links open a note page.
 //! The server is stopped and the data dir removed at the end, error or not.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -41,6 +44,17 @@ const SKIP: &[&str] = &[
     "/heatmap.json",
     "/icon",
 ];
+
+/// The first-party enhancement scripts (D-136) the demo keeps, by their
+/// folder under `/assets/`: each only reads and changes the page in front
+/// of it (the action dialogs, the Ctrl K palette, the filters, the toasts,
+/// the copy buttons), so they work on a static copy. Left out: `tz`, which
+/// only sets a cookie for the server; `password-toggle`, on sign-in pages
+/// the demo never shows; the replay player; anything else (the SDK).
+const SCRIPTS: &[&str] = &["dialog", "palette", "filters", "toast", "copy"];
+
+/// How many times a page still being computed is asked again, 2 s apart.
+const WAIT_TRIES: usize = 60;
 
 pub(crate) fn demo_site(args: &[String]) -> Result<(), String> {
     let mut out = None;
@@ -183,6 +197,23 @@ impl Server {
             .map(str::to_owned)
             .ok_or_else(|| format!("sign-in failed (HTTP {})", resp.status().as_u16()))
     }
+
+    /// `path` once its content is computed. A background board's page
+    /// (#515) refreshes itself until the board is there, and a streamed
+    /// page whose waiting panel came last has no content yet: both are
+    /// asked again, 2 s apart, a bounded number of times.
+    fn get_computed(&self, path: &str, cookie: &str) -> Result<Resp, String> {
+        let mut r = self.get(path, Some(cookie))?;
+        for _ in 0..WAIT_TRIES {
+            let job = r.refresh && path.contains("/board/jobs/");
+            if r.status != 200 || !(job || still_computing(&String::from_utf8_lossy(&r.body))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            r = self.get(path, Some(cookie))?;
+        }
+        Ok(r)
+    }
 }
 
 impl Drop for Server {
@@ -201,6 +232,8 @@ struct Resp {
     status: u16,
     content_type: String,
     location: Option<String>,
+    /// The page refreshes itself (a `Refresh` header).
+    refresh: bool,
     body: Vec<u8>,
 }
 
@@ -215,6 +248,7 @@ impl Resp {
         let status = resp.status().as_u16();
         let content_type = header("content-type").unwrap_or_default();
         let location = header("location");
+        let refresh = header("refresh").is_some();
         let body = resp
             .into_body()
             .with_config()
@@ -225,6 +259,7 @@ impl Resp {
             status,
             content_type,
             location,
+            refresh,
             body,
         })
     }
@@ -264,7 +299,7 @@ fn crawl(server: &Server) -> Result<Site, String> {
         if site.pages.len() >= MAX_PAGES {
             break;
         }
-        let r = server.get(&url, Some(&cookie))?;
+        let r = server.get_computed(&url, &cookie)?;
         if (300..400).contains(&r.status) {
             if let Some(to) = r.location.and_then(|l| absolute(&l, &url, &site.origin))
                 && follow(&to)
@@ -284,9 +319,13 @@ fn crawl(server: &Server) -> Result<Site, String> {
             continue;
         }
         let html = String::from_utf8_lossy(&r.body).into_owned();
+        if still_computing(&html) || (r.refresh && url.contains("/board/jobs/")) {
+            eprintln!("xtask: skipped {url} (still computing)");
+            continue;
+        }
         // A POST form's action is a write, not a page.
         for link in links(&disable_forms(&html), &url, &site.origin) {
-            if link.starts_with("/assets/") && !link.ends_with(".js") {
+            if is_asset(&link) {
                 asset_urls.insert(link);
             } else if depth < MAX_DEPTH && follow(&link) && seen.insert(link.clone()) {
                 queue.push_back((link, depth + 1));
@@ -417,8 +456,41 @@ fn rewrite_attrs(html: &str, mut f: impl FnMut(&str) -> String) -> String {
     out
 }
 
+/// A `/assets/…` URL the demo copies: a stylesheet, an image, or one of
+/// the kept [`SCRIPTS`].
+fn is_asset(url: &str) -> bool {
+    url.starts_with("/assets/") && (!url.ends_with(".js") || kept_script(url))
+}
+
+/// `/assets/<one of SCRIPTS>/<hashed name>.js`.
+fn kept_script(src: &str) -> bool {
+    let Some((dir, file)) = src.strip_prefix("/assets/").and_then(|r| r.split_once('/')) else {
+        return false;
+    };
+    SCRIPTS.contains(&dir)
+        && file.len() > ".js".len()
+        && file.ends_with(".js")
+        && file.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
+}
+
+/// The waiting panel of a streamed page (`waiting::waiting_shell`) is the
+/// last thing in `<main>`: its content has not come (yet).
+fn still_computing(html: &str) -> bool {
+    let Some(at) = html.find(WAITING) else {
+        return false;
+    };
+    html[at..].find(WAITING_END).is_none_or(|end| {
+        html[at + end + WAITING_END.len()..]
+            .trim_start()
+            .starts_with("</main>")
+    })
+}
+
+const WAITING: &str = "<div class=\"board-waiting\"";
+const WAITING_END: &str = "</div></div>";
+
 /// One saved page, ready for a static host: links relative, forms off,
-/// no script, no refresh, and the server's address nowhere.
+/// only the kept scripts, no refresh, and the server's address nowhere.
 fn rewrite(
     html: &str,
     page: &str,
@@ -426,8 +498,24 @@ fn rewrite(
     target: &dyn Fn(&str) -> Option<String>,
 ) -> String {
     let html = disable_forms(html);
-    let html = strip_element(&html, "<script", "</script>");
-    let html = strip_element(&html, "<meta http-equiv=\"refresh\"", "");
+    // A kept script is exactly `<script src="…" defer></script>`, with no
+    // code of its own, and its file is in the demo.
+    let html = strip_where(&html, "<script", "</script>", |el, _| {
+        let kept = el
+            .strip_prefix("<script src=\"")
+            .and_then(|r| r.split_once('"'))
+            .is_some_and(|(src, rest)| {
+                rest == " defer></script>" && kept_script(src) && target(src).is_some()
+            });
+        !kept
+    });
+    let html = strip_where(&html, "<meta http-equiv=\"refresh\"", "", |_, _| true);
+    // The panel is hidden by `app.css` once the content follows it: a
+    // saved page never shows nor holds it.
+    let html = strip_where(&html, WAITING, WAITING_END, |_, after| {
+        !after.trim_start().starts_with("</main>")
+    });
+    let html = drop_setup_prompts(&html);
     let html = rewrite_attrs(&html, |v| {
         let fragment = v.find('#').map_or("", |i| &v[i..]);
         if v.starts_with('#') || v.starts_with("data:") {
@@ -444,8 +532,28 @@ fn rewrite(
     add_banner(&html)
 }
 
+/// The demo project is not set up (no app address, no feature map), so
+/// its board asks an admin to finish the setup twice: the *Get started*
+/// line and the *Setup* cell of *Production right now*, both leading to
+/// admin pages the demo leaves out. A set-up project shows neither, and
+/// the demo is a tour of one: both go.
+fn drop_setup_prompts(html: &str) -> String {
+    let html = strip_where(
+        html,
+        "<a class=\"card get-started-line\"",
+        "</a>",
+        |_, _| true,
+    );
+    strip_where(&html, "<a class=\"tone-", "</a>", |el, _| {
+        el.contains("</span>Setup</span>") && el.contains("/settings\"")
+    })
+}
+
 /// POST forms change data: each becomes a short note (sign-out disappears).
-/// GET forms (filters) stay visible inside a disabled fieldset.
+/// GET forms (filters) stay visible inside a disabled fieldset, except
+/// *Go to…* (the sidebar's and the Ctrl K palette's): the palette filters
+/// the links of the page as one types, and a name it cannot open leads to
+/// the note page.
 fn disable_forms(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
@@ -462,6 +570,15 @@ fn disable_forms(html: &str) -> String {
             if !open.contains("action=\"/logout\"") {
                 out.push_str("<p class=\"demo-note\"><small>Read-only demo</small></p>");
             }
+        } else if let Some((head, after)) = go_to(open) {
+            // Go to…: its action becomes the note page, its field stays on.
+            out.push_str(head);
+            out.push_str(" action=\"");
+            out.push_str(NOTE);
+            out.push('"');
+            out.push_str(after);
+            out.push_str(inner);
+            out.push_str("</form>");
         } else {
             out.push_str(open);
             out.push_str("<fieldset disabled style=\"display:contents\">");
@@ -474,9 +591,19 @@ fn disable_forms(html: &str) -> String {
     out
 }
 
+/// The opening tag of a *Go to…* form, split around its action: what
+/// comes before the attribute and after its value.
+fn go_to(open: &str) -> Option<(&str, &str)> {
+    let (head, v) = open.split_once(" action=\"")?;
+    let (action, after) = v.split_once('"')?;
+    action.ends_with("/go").then_some((head, after))
+}
+
 /// Removes every element that starts with `open` up to the end of `close`
-/// (or of its opening tag when `close` is empty).
-fn strip_element(html: &str, open: &str, close: &str) -> String {
+/// (or of its opening tag when `close` is empty) for which `drop`, given
+/// the element and what follows it, says so. An element never closed ends
+/// the page.
+fn strip_where(html: &str, open: &str, close: &str, drop: impl Fn(&str, &str) -> bool) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(start) = rest.find(open) {
@@ -487,7 +614,14 @@ fn strip_element(html: &str, open: &str, close: &str) -> String {
         } else {
             tail.find(close).map(|i| i + close.len())
         };
-        rest = end.map_or("", |e| &tail[e..]);
+        let Some(end) = end else {
+            rest = "";
+            break;
+        };
+        if !drop(&tail[..end], &tail[end..]) {
+            out.push_str(&tail[..end]);
+        }
+        rest = &tail[end..];
     }
     out.push_str(rest);
     out
@@ -634,6 +768,67 @@ mod tests {
         assert!(out.contains("href=\"#i-gear\""));
         assert!(out.contains("Read-only demo"));
         assert!(out.contains("<fieldset disabled"));
+    }
+
+    /// #1065: the UI v3 scripts that only work on the page come along, as
+    /// relative files; the others, the setup prompts and the hidden
+    /// waiting panel do not; Go to… stays usable.
+    #[test]
+    fn a_saved_page_keeps_the_page_scripts_and_drops_what_needs_a_server() {
+        let origin = "http://127.0.0.1:4242";
+        let palette = "/assets/palette/0123456789abcdef.js";
+        let html = format!(
+            "<html><head><script src=\"{palette}\" defer></script>\
+             <script src=\"/assets/tz/fedcba9876543210.js\" defer></script>\
+             <script src=\"/assets/player/aa.js\" defer></script>\
+             <script src=\"/assets/dialog/bb.js\" defer>alert(1)</script></head>\
+             <body><main id=\"main\"><div class=\"board-waiting\" role=\"status\"><span class=\"spinner\"></span>\
+             <div><strong>Computing the board…</strong></div></div>\
+             <div class=\"board\"><a class=\"card get-started-line\" href=\"/setup\"><b>Get started</b></a>\
+             <section class=\"card now\"><a class=\"tone-bad\" href=\"/p/default/releases\"><span class=\"k\">\
+             <span class=\"state-dot\"></span>Release v2</span></a>\
+             <a class=\"tone-warn\" href=\"/p/default/settings\"><span class=\"k\"><span class=\"state-dot\">\
+             </span>Setup</span><strong class=\"v\">1 of 5 done</strong></a></section>\
+             <form class=\"goto\" method=\"get\" action=\"/p/default/go\" role=\"search\"><input id=\"goto-q\" name=\"q\"></form>\
+             </div></main></body></html>"
+        );
+        assert!(!still_computing(&html));
+        let out = rewrite(&html, "/p/default", origin, &site_target);
+        assert!(
+            out.contains(&format!(
+                "<script src=\"{}\" defer></script>",
+                asset_name(palette)
+            )),
+            "{out}"
+        );
+        assert_eq!(out.matches("<script").count(), 1, "{out}");
+        for gone in [
+            "Computing the board",
+            "Get started",
+            "1 of 5 done",
+            "fieldset",
+        ] {
+            assert!(!out.contains(gone), "{gone} left in {out}");
+        }
+        assert!(out.contains("Release v2"), "{out}");
+        assert!(
+            out.contains(&format!(
+                "<form class=\"goto\" method=\"get\" action=\"{NOTE}\" role=\"search\"><input id=\"goto-q\""
+            )),
+            "{out}"
+        );
+        assert!(is_asset(palette) && !is_asset("/assets/tz/fedcba9876543210.js"));
+    }
+
+    /// #1065: a page whose waiting panel is last in `<main>` has no
+    /// content yet, and is not saved as such.
+    #[test]
+    fn a_page_with_only_its_waiting_panel_is_still_computing() {
+        let panel = "<main><div class=\"board-waiting\"><span></span><div><strong>Computing…</strong></div></div>";
+        assert!(still_computing(&format!("{panel}\n</main>")));
+        assert!(!still_computing(&format!(
+            "{panel}<div class=\"board\">x</div></main>"
+        )));
     }
 
     #[test]
