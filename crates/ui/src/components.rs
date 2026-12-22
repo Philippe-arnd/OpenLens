@@ -90,7 +90,7 @@ fn chip_pop(
             span.sr-only { (title) ": " } (label) span.chev aria-hidden="true" { "▾" }
         }
         div.pop popover="auto" id={ "ctx-" (id) } {
-            form method="get" action=(action) aria-label=(title) {
+            form method="get" action=(action) aria-label=(title) data-autosubmit {
                 h3 { (title) }
                 (body)
                 (hidden_fields(keep))
@@ -369,6 +369,25 @@ pub(crate) fn tile(accent: &str, glyph: &str, label: &str, value: &str, hint: &s
             div.label { span.chip-icon { (icon(glyph)) } (label) (crate::glossary::info(label)) }
             div.value { (value) }
             div.hint { (hint) }
+        }
+    }
+}
+
+/// The message after a post ("Saved.", "Invitation sent."): an inline
+/// banner, which `toast.js` turns into a toast (#1028 B4). Only for good
+/// news: an error stays inline, next to what failed, never a toast.
+pub(crate) fn flash(text: &str) -> Markup {
+    html! { p.notice.flash role="status" { (text) } }
+}
+
+/// An empty list (#1028 B4): one icon in a tinted square, one sentence,
+/// and at most one action, a link given as `(label, href)`.
+pub(crate) fn empty_state(glyph: &str, text: &str, cta: Option<(&str, &str)>) -> Markup {
+    html! {
+        div.card.empty-state {
+            span.chip-icon { (icon(glyph)) }
+            p { (text) }
+            @if let Some((label, href)) = cta { a.btn href=(href) { (label) } }
         }
     }
 }

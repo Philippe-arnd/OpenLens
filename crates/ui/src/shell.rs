@@ -560,6 +560,11 @@ fn page(
     )));
     // The focus script, only on pages with an action dialog (#1028 B2).
     let dialogs = body.0.contains(crate::dialog_script::MARK);
+    // A flash message becomes a toast, and filter forms apply themselves
+    // (#1028 B4): each script only where its markup is.
+    let toast = body.0.contains(crate::toast_script::MARK);
+    let filters = body.0.contains(crate::filters_script::MARK)
+        || context.0.contains(crate::filters_script::MARK);
     // The Ctrl K palette (#1028 B3) needs a project: Go to… looks names
     // up in one.
     let palette = project.map(|p| goto::palette(p, viewer_is_admin()));
@@ -577,6 +582,8 @@ fn page(
                 link rel="icon" type="image/svg+xml" href="/assets/favicon.svg";
                 @if dialogs { (PreEscaped(crate::dialog_tag())) }
                 @if palette.is_some() { (PreEscaped(crate::palette_tag())) }
+                @if filters { (PreEscaped(crate::filters_tag())) }
+                @if toast { (PreEscaped(crate::toast_tag())) }
             }
             body {
                 // #680: the first Tab stop skips the sidebar (WCAG 2.4.1).

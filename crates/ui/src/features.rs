@@ -386,7 +386,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                         " " a.btn href={ "/p/" (p.id) "/features/map.json" (v.version.map(|n| format!("?v={n}")).unwrap_or_default()) } { "JSON" } }
                 }
             }
-            @if let Some(n) = v.notice { p.notice role="status" { (n) } }
+            @if let Some(n) = v.notice { (flash(n)) }
             @if !v.issues.is_empty() {
                 section.card.wide {
                     h2.coral { (icon("alert")) (errors) (if errors == 1 { " error · " } else { " errors · " }) (v.issues.len() - errors) (if v.issues.len() - errors == 1 { " warning" } else { " warnings" }) }

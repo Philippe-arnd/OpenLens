@@ -37,6 +37,7 @@ pub use form_errors::FormErrors;
 mod browser_zone;
 mod copy_button;
 mod dialog_script;
+mod filters_script;
 mod get_started;
 mod glossary;
 mod goals;
@@ -52,9 +53,11 @@ mod next_actions;
 mod palette_script;
 mod password_toggle;
 mod player_assets;
+mod toast_script;
 pub use browser_zone::{TZ_JS, tz_file, tz_src, tz_tag, with_tz_script};
 pub use copy_button::{COPY_JS, copy_file, copy_src, copy_tag};
 pub use dialog_script::{DIALOG_JS, dialog_file, dialog_src, dialog_tag};
+pub use filters_script::{FILTERS_JS, filters_file, filters_src, filters_tag};
 pub use palette_script::{PALETTE_JS, palette_file, palette_src, palette_tag};
 pub use password_toggle::{
     PASSWORD_TOGGLE_JS, password_toggle_file, password_toggle_src, password_toggle_tag,
@@ -62,6 +65,7 @@ pub use password_toggle::{
 pub use player_assets::{
     PLAYER_CSS, PLAYER_JS, player_css_file, player_css_href, player_js_file, player_js_src,
 };
+pub use toast_script::{TOAST_JS, toast_file, toast_src, toast_tag};
 mod people;
 mod portfolio;
 mod profile;
@@ -92,7 +96,7 @@ mod waiting;
 pub use waiting::waiting_shell;
 mod world;
 pub use alert_channels::{
-    ChannelAddFailed, ChannelsCard, alert_channels_card, alert_channels_page,
+    CHANNEL_TEST_FAILED, ChannelAddFailed, ChannelsCard, alert_channels_card, alert_channels_page,
 };
 pub use announcements::{
     NOTICE_DELETE_WORD, NoticeForm, NoticeRow, NoticesView, OfferRow, linked, notice_page, notices,
@@ -510,6 +514,9 @@ mod diff_tests {
         assert!(super::line_diff("", "").is_empty());
     }
 }
+
+#[cfg(test)]
+mod feedback_tests;
 
 #[cfg(test)]
 mod motion_tests;

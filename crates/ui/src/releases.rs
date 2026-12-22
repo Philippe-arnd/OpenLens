@@ -168,13 +168,7 @@ pub fn releases(
                 p.muted { "Last " (r.days) " days, times in " (r.timezone) ". Each release is compared with the 7 days before it in its environment (28 when those are quiet); releases too short to judge alone are judged together, in a batch. Production is judged unless one environment is picked." }
             } }
             @if r.releases.is_empty() {
-                section.card.empty aria-labelledby="rel-empty-h" {
-                    (crate::tables::empty_art())
-                    div {
-                        h2 #rel-empty-h { "No release seen yet" }
-                        p { "Pass a release to the SDK, or let the browser SDK name builds on its own (D-044). Deploys reported by the hook below show up here too." }
-                    }
-                }
+                (empty_state("release", "No release seen yet: pass one to the SDK or let the browser SDK name builds, and deploys from the hook below show up too.", None))
             } @else {
                 (crate::tables::TableCard {
                     label: "Releases",

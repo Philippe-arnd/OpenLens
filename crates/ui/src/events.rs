@@ -100,7 +100,7 @@ pub fn events(
                 }
                 a.btn href={ "/p/" (p.id) "/settings/data" } { (icon("down")) "Export" }
             }
-            form.card.refine method="get" action={ "/p/" (p.id) "/events" } aria-label="Refine the events" {
+            form.card.refine method="get" action={ "/p/" (p.id) "/events" } aria-label="Refine the events" data-autosubmit {
                 @for (k, v) in &context { input type="hidden" name=(k) value=(v); }
                 label.sm { "Family "
                     select name="family" {
@@ -142,14 +142,9 @@ pub fn events(
                 }
             }
             @if rows.is_empty() {
-                section.card.empty {
-                    (crate::tables::empty_art())
-                    div {
-                        h2 { "Nothing matches" }
-                        p { "Widen the period or clear a filter." }
-                        @if !active.is_empty() || later_page { p { a.btn href=(events_url(p.id, f, &openlens_engine::EventQuery::default(), "")) { "Clear the filters" } } }
-                    }
-                }
+                @let clear = events_url(p.id, f, &openlens_engine::EventQuery::default(), "");
+                @let cta = (!active.is_empty() || later_page).then_some(("Clear the filters", clear.as_str()));
+                (empty_state("events", "Nothing matches: widen the period or clear a filter.", cta))
             } @else {
                 (event_table(
                     p.id,

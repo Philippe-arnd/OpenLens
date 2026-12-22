@@ -30,9 +30,13 @@ pub fn palette_tag() -> &'static str {
     TAG.get_or_init(|| format!("<script src=\"{}\" defer></script>", palette_src()))
 }
 
-/// `page` without the palette's `<script>` element: the tests that check
-/// a page runs no other script (D-136) look at the rest.
+/// `page` without the `<script>` elements the shell adds to any page that
+/// holds what they enhance: the palette's, the self-applying filters' and
+/// the toasts' (#1028 B4). The tests that check a page runs no other
+/// script (D-136) look at the rest.
 #[cfg(test)]
 pub(crate) fn without_palette(page: &str) -> String {
     page.replace(palette_tag(), "")
+        .replace(crate::filters_tag(), "")
+        .replace(crate::toast_tag(), "")
 }

@@ -114,6 +114,45 @@ pub(super) async fn palette_js(Path(file): Path<String>) -> Response {
         .into_response()
 }
 
+/// The toasts' script (#1028 B4, D-136), like [`password_toggle_js`].
+pub(super) async fn toast_js(Path(file): Path<String>) -> Response {
+    if file != openlens_ui::toast_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        openlens_ui::TOAST_JS,
+    )
+        .into_response()
+}
+
+/// The self-applying filters' script (#1028 B4, D-136), like
+/// [`password_toggle_js`].
+pub(super) async fn filters_js(Path(file): Path<String>) -> Response {
+    if file != openlens_ui::filters_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        openlens_ui::FILTERS_JS,
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +228,20 @@ mod tests {
         let ok = dialog_js(Path(openlens_ui::dialog_file().to_owned())).await;
         assert_eq!(ok.status(), StatusCode::OK);
         let old = dialog_js(Path("0000000000000000.js".to_owned())).await;
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// #1028 B4: the toast and filter scripts answer at their hashed
+    /// names only.
+    #[tokio::test]
+    async fn the_toast_and_filter_scripts_answer_at_their_hashed_names_only() {
+        let ok = toast_js(Path(openlens_ui::toast_file().to_owned())).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let old = toast_js(Path("0000000000000000.js".to_owned())).await;
+        assert_eq!(old.status(), StatusCode::NOT_FOUND);
+        let ok = filters_js(Path(openlens_ui::filters_file().to_owned())).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        let old = filters_js(Path(openlens_ui::filters_file().replace(".js", "0.js"))).await;
         assert_eq!(old.status(), StatusCode::NOT_FOUND);
     }
 

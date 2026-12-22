@@ -265,7 +265,7 @@ pub fn goals(
                     }
                 }
                 @if rows.is_empty() {
-                    div.card.pad { p.muted { "No goal yet." @if admin { " Pick a KPI below: the suggested target is the best release so far or a 10% step, whichever is closer." } } }
+                    (empty_state("flag", if admin { "No goal yet: pick a KPI below, its suggested target is the best release so far or a 10% step, whichever is closer." } else { "No goal yet." }, None))
                 } @else {
                     section aria-labelledby="goals-h" {
                         h2.eyebrow id="goals-h" { "Goals" span.count { (rows.len()) } }
@@ -356,7 +356,7 @@ pub fn audit(rows: &[(String, String, Option<String>, String, String)]) -> Marku
                 h1 { "Audit log" }
                 p.muted { "Every admin action: users, keys, settings, flags, surveys, feature maps, storage, exports and erasures. It can't be edited or deleted." }
             } }
-            @if rows.is_empty() { section.card.wide { p.muted { "Nothing yet." } } }
+            @if rows.is_empty() { (empty_state("shield", "Nothing logged yet: admin actions show up here as they happen.", None)) }
             @else {
                 // The times are UTC (the log spans every project and its zone).
                 (crate::tables::TableCard {
@@ -400,7 +400,7 @@ pub fn forms(
                 h1 { "Forms" }
                 p.muted { "Last 30 days, " strong { (f.environment) } ". A form starts when someone leaves one of its fields, and is abandoned when the session ends without sending it. Field values are never sent; passwords and masked fields send nothing." }
             } }
-            @if list.is_empty() { section.card.wide { p.muted { "No form filled yet (SDK builds from 2026-11-23 on send field events)." } } }
+            @if list.is_empty() { (empty_state("edit", "No form filled yet: SDK builds from 2026-11-23 on send field events.", None)) }
             @for fm in list {
                 // One table per form (#548): each field's funnel bar is the
                 // share of the starts that reached it.
