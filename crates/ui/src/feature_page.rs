@@ -247,7 +247,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     }
                 }
                 (paths(f, v.paths))
-                @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
+                @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
                 }
@@ -266,20 +266,21 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
     )
 }
 
-/// What its users said (#718): the feedbacks per rating and the texts
-/// after a *Not great* mood check (#1126), then the latest texts with
-/// their rating, date and how they were placed here for admins (and who
-/// sent them); a viewer sees the counts only.
+/// What its users said (#718): the feedbacks per rating, the texts after
+/// a *Not great* mood check (#1126) and what agents recorded (#1130),
+/// then the latest texts with their rating, date and how they were placed
+/// here for admins (and who sent them); a viewer sees the counts only.
 fn feedback(pid: &str, tz: &str, x: &openlens_engine::feedback::FeedbackReport) -> Markup {
     let most = x.by_rating.iter().map(|r| r.1).max().unwrap_or(0).max(1) as f64;
     html! {
         section.card.wide aria-labelledby="said-h" {
-            h2 id="said-h" { (icon("idea")) "What users say" " " span.count { (compact(x.total + x.not_great)) } }
+            h2 id="said-h" { (icon("idea")) "What users say" " " span.count { (compact(x.total + x.not_great + x.recorded)) } }
             p.muted.small {
                 (compact(x.total)) " feedback in the last " (x.days) " days"
                 @if let Some(m) = x.mean_rating { ", rated " (format!("{m:.1}")) " out of 5 on average" }
                 @if x.unrated > 0 { ", " (compact(x.unrated)) " without a rating" }
-                @if x.not_great > 0 { ", and " (compact(x.not_great)) " text" @if x.not_great != 1 { "s" } " after Not great" }
+                @if x.not_great > 0 { ", " (compact(x.not_great)) " text" @if x.not_great != 1 { "s" } " after Not great" }
+                @if x.recorded > 0 { ", " (compact(x.recorded)) " recorded by agents" }
                 ". " a href={ "/p/" (pid) "/feedback" } { "All feedback" }
             }
             @if x.total > 0 {

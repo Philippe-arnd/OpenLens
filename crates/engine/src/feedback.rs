@@ -11,11 +11,16 @@
 //! was sent from, else the one feature whose users' words (`says`, #1080)
 //! it uses. Each key is the feature's current one, so a renamed feature
 //! keeps its texts. No model groups them further.
+//!
+//! What agents recorded (`$feedback_recorded`, #1130, D-183) is listed
+//! with its source. It is second-hand: counted apart (`recorded`), its
+//! rating in no count or mean, and read from `raw_events`, since the
+//! `events` view leaves it out.
 
 use std::collections::BTreeMap;
 
-use openlens_event::feedback::{ABOUT, RATING, TEXT, TEXT_DAYS};
-use openlens_event::names::{FEEDBACK, MOOD};
+use openlens_event::feedback::{ABOUT, NO_PERSON, RATING, SOURCE, TEXT, TEXT_DAYS};
+use openlens_event::names::{FEEDBACK, FEEDBACK_RECORDED, MOOD};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
@@ -56,6 +61,20 @@ pub enum Source {
     Feedback,
     /// The mood check's text after a *Not great* answer (#1083).
     MoodCheck,
+    /// Heard in a conversation and recorded by an agent (#1130).
+    Conversation,
+    /// Read in an email and recorded by an agent (#1130).
+    Email,
+    /// Read in a support thread and recorded by an agent (#1130).
+    Support,
+}
+
+impl Source {
+    /// Recorded by an agent: second-hand (#1130).
+    #[must_use]
+    pub fn recorded(self) -> bool {
+        matches!(self, Self::Conversation | Self::Email | Self::Support)
+    }
 }
 
 /// One feedback, as an admin reads it.
@@ -74,7 +93,7 @@ pub struct FeedbackItem {
     pub rating: Option<i64>,
     /// What the user wrote; empty for a rating alone.
     pub text: String,
-    /// Who sent it.
+    /// Who sent it; empty for a recorded feedback that names no one.
     pub distinct_id: String,
 }
 
@@ -91,6 +110,8 @@ pub struct FeedbackGroup {
     pub unrated: i64,
     /// The mood check's texts after *Not great*.
     pub not_great: i64,
+    /// What agents recorded (#1130).
+    pub recorded: i64,
     /// Its latest texts, newest first, at most [`GROUP_LATEST`] (empty
     /// when the caller may not read them).
     pub latest: Vec<FeedbackItem>,
@@ -118,6 +139,8 @@ pub struct FeedbackReport {
     pub by_feature: Vec<(String, i64)>,
     /// The mood check's texts after *Not great* in the period (#1126).
     pub not_great: i64,
+    /// What agents recorded in the period (#1130): in no other count.
+    pub recorded: i64,
     /// Every feedback and mood check text grouped by feature, the most
     /// first, the group without a feature last (#1126).
     pub groups: Vec<FeedbackGroup>,
@@ -143,19 +166,27 @@ fn base(f: &Filters, days: i64) -> Result<String> {
     ))
 }
 
-/// The feedbacks and the mood check's texts after *Not great* of `f`'s
-/// environment over `days` in `src` (an event source), newest first, one
-/// more than [`MAX_ROWS`] at most: with the feature they name, their
-/// page's and their rating.
+/// The feedbacks, the mood check's texts after *Not great* (both in
+/// `src`, an event source) and what agents recorded (in `raw_events`) of
+/// `f`'s environment over `days`, newest first, one more than
+/// [`MAX_ROWS`] at most: with the feature they name, their page's and
+/// their rating.
 fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
     let w = f.clause(days)?;
+    let cols = |page: &str| {
+        format!(
+            "timestamp AS t, CAST(timestamp AS VARCHAR) AS ts, event, distinct_id, properties, {page} AS page, \
+             regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1] AS about, \
+             TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT) AS rating"
+        )
+    };
     Ok(format!(
-        "SELECT CAST(timestamp AS VARCHAR) AS ts, event, distinct_id, properties, feature AS page, \
-                regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1] AS about, \
-                TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT) AS rating \
-         FROM {src} WHERE {w} AND (event = '{FEEDBACK}' \
+        "SELECT {said} FROM {src} WHERE {w} AND (event = '{FEEDBACK}' \
            OR (event = '{MOOD}' AND {level} = 1 AND strpos(properties, '\"{TEXT}\":') > 0)) \
-         ORDER BY timestamp DESC LIMIT {limit}",
+         UNION ALL SELECT {heard} FROM raw_events WHERE {w} AND event = '{FEEDBACK_RECORDED}' \
+         ORDER BY t DESC LIMIT {limit}",
+        said = cols("feature"),
+        heard = cols("CAST(NULL AS VARCHAR)"),
         level = crate::mood_score::level(),
         limit = MAX_ROWS + 1,
     ))
@@ -204,15 +235,22 @@ fn uses(text: &str, word: &str) -> bool {
 
 /// One row of [`rows_sql`] as a feedback, its feature placed with `map`.
 fn item(map: Option<&FeatureMap>, r: &Map<String, Value>) -> FeedbackItem {
-    let source = if text(r, "event").as_deref() == Some(MOOD) {
-        Source::MoodCheck
-    } else {
-        Source::Feedback
+    let props = text(r, "properties").and_then(|p| serde_json::from_str::<Value>(&p).ok());
+    let field = |k: &str| {
+        props
+            .as_ref()
+            .and_then(|v| v.get(k).and_then(Value::as_str).map(str::to_owned))
     };
-    let said = text(r, "properties")
-        .and_then(|p| serde_json::from_str::<Value>(&p).ok())
-        .and_then(|v| v.get(TEXT).and_then(Value::as_str).map(str::to_owned))
-        .unwrap_or_default();
+    let source = match text(r, "event").as_deref() {
+        Some(MOOD) => Source::MoodCheck,
+        Some(FEEDBACK_RECORDED) => match field(SOURCE).as_deref() {
+            Some("email") => Source::Email,
+            Some("support") => Source::Support,
+            _ => Source::Conversation,
+        },
+        _ => Source::Feedback,
+    };
+    let said = field(TEXT).unwrap_or_default();
     let placed = place(
         map,
         text(r, "about").as_deref(),
@@ -227,11 +265,13 @@ fn item(map: Option<&FeatureMap>, r: &Map<String, Value>) -> FeedbackItem {
         found: placed.map(|(_, how)| how),
         source,
         rating: match source {
-            Source::Feedback => r.get("rating").and_then(Value::as_i64),
             Source::MoodCheck => None,
+            _ => r.get("rating").and_then(Value::as_i64),
         },
         text: said,
-        distinct_id: text(r, "distinct_id").unwrap_or_default(),
+        distinct_id: text(r, "distinct_id")
+            .filter(|id| id != NO_PERSON)
+            .unwrap_or_default(),
     }
 }
 
@@ -291,6 +331,10 @@ pub async fn feedback(
                 ..FeedbackGroup::default()
             });
         match i.source {
+            s if s.recorded() => {
+                out.recorded += 1;
+                g.recorded += 1;
+            }
             Source::Feedback => {
                 out.total += 1;
                 count(&mut out.by_rating, &mut out.unrated, i.rating);
@@ -300,7 +344,7 @@ pub async fn feedback(
                     *features.entry(k.clone()).or_default() += 1;
                 }
             }
-            Source::MoodCheck => {
+            _ => {
                 out.not_great += 1;
                 g.not_great += 1;
             }
@@ -325,7 +369,7 @@ pub async fn feedback(
         a.feature
             .is_none()
             .cmp(&b.feature.is_none())
-            .then((b.total + b.not_great).cmp(&(a.total + a.not_great)))
+            .then((b.total + b.not_great + b.recorded).cmp(&(a.total + a.not_great + a.recorded)))
             .then(a.feature.cmp(&b.feature))
     });
     Ok(out)

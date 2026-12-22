@@ -226,6 +226,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<portfolio::Get>(),
     // What users say (#718).
     spec::<feedback::List>(),
+    spec::<feedback::Record>(),
     // Account health (#719).
     spec::<accounts::List>(),
     // Get started, the instance's first setup (#777).
@@ -415,6 +416,16 @@ pub trait Host: Sync {
     /// OpenLens (#575). None by default, and then no link is written.
     fn public_url(&self) -> Option<String> {
         None
+    }
+    /// Store `events` and wait until they are durable (#1130): what a
+    /// write command records as an event, such as a feedback someone
+    /// heard. A host without storage stores nothing and says why.
+    fn store_events(
+        &self,
+        events: Vec<openlens_event::Event>,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = events;
+        async { Err("this host stores no events".to_owned()) }
     }
     /// Every feature's health for the handbook (#1081, D-174), as the host
     /// keeps it for map `version`; none while it is being read, and the

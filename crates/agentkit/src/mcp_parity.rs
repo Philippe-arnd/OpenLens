@@ -46,6 +46,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("tickets.draft", "ticket_draft"),
     // OpenLens files no issue (D-166): the agent records the one it filed.
     ("tickets.record", "record_ticket"),
+    // What someone heard, recorded by the agent (#1130).
+    ("feedback.record", "record_feedback"),
     ("deploys.rotate_hook", "rotate_deploy_hook"),
     // #525: the tools of `mcp_commands.rs`, and the existing tools whose
     // REST route runs the command.

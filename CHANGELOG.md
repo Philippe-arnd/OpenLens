@@ -5,6 +5,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **Recorded conversations** (#1130, D-183): an agent records what someone said in a call, an email or a support thread, with `record_feedback` (MCP), `POST /api/projects/{id}/feedback` or `feedback.record`. A recording holds the text, where it was heard and the feature, and optionally the person's own rating and distinct id.
+  - `feedback` and the Feedback page list it with where it was heard, and count it in `recorded`. It never counts in the counts per rating or the mean, nor as the person's activity.
+  - Its text is kept 90 days and read by admins and the automation token only.
+  - Erasing the person removes it, and recording for an erased person is refused. Public capture refuses the event.
 - **Feedback grouped by feature and rating** (#1126, D-182): a *Feedback* tab under Product lists what users wrote over the period, grouped by feature, then by rating. That covers every feedback and every text written after a *Not great* answer to the mood check.
   - A text's feature is the one it names, else the one whose routes hold the page it was sent from, else the one feature whose users' words (`says`) it uses. A renamed feature keeps its texts.
   - No model groups them further.

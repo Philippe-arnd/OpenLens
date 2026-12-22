@@ -95,6 +95,12 @@ pub mod names {
     /// The mood check was shown (#1083, D-177): what the share who answer
     /// is measured against.
     pub const MOOD_SHOWN: &str = "$mood_shown";
+    /// A feedback someone heard and an agent recorded (#1130, D-183):
+    /// `$text`, `$source` (`conversation`, `email` or `support`), and
+    /// optionally `$about` and `$rating`. Written by `feedback.record`
+    /// only: capture refuses it. Second-hand, so no user activity: the
+    /// `events` view leaves it out. See [`crate::feedback::recorded`].
+    pub const FEEDBACK_RECORDED: &str = "$feedback_recorded";
     /// Distinct id of server events tied to no user (#593): left out of
     /// release shares.
     pub const SERVER_ID: &str = "$server";
@@ -333,6 +339,9 @@ pub enum EventError {
     /// A `$mood` without a level from 1 to 3 (#1083).
     #[error("mood has no level from 1 to 3")]
     NoMoodLevel,
+    /// An event only OpenLens writes, sent to capture (#1130).
+    #[error("{0} is written by OpenLens only")]
+    Reserved(&'static str),
 }
 
 /// Outcome of normalizing a batch: accepted events plus per-event rejections
@@ -412,6 +421,11 @@ fn normalize_event(
         if depth(v, 1) > limits::MAX_DEPTH {
             return Err(EventError::TooDeep);
         }
+    }
+    // A recorded feedback comes from `feedback.record` only (#1130): no
+    // one forges one with the public key.
+    if name == names::FEEDBACK_RECORDED {
+        return Err(EventError::Reserved(names::FEEDBACK_RECORDED));
     }
     // Before `$feature` is promoted: a feedback names its feature as a
     // property, it is no use of it (#718).

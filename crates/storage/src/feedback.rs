@@ -11,15 +11,15 @@ use std::sync::Arc;
 use arrow::array::{Array, ArrayRef, RecordBatch, StringArray};
 use chrono::{DateTime, Utc};
 use openlens_event::feedback::{TEXT, TEXT_DAYS};
-use openlens_event::names::{FEEDBACK, MOOD};
+use openlens_event::names::{FEEDBACK, FEEDBACK_RECORDED, MOOD};
 
 use crate::{Result, project_dir, rewrite_day};
 
 /// The marker of a day already trimmed: its file listing then.
 const TRIMMED: &str = ".feedback-trimmed";
 
-/// The events whose `$text` a person wrote.
-const WITH_TEXT: [&str; 2] = [FEEDBACK, MOOD];
+/// The events whose `$text` a person wrote, or said and an agent recorded.
+const WITH_TEXT: [&str; 3] = [FEEDBACK, MOOD, FEEDBACK_RECORDED];
 
 /// Remove the text of every `$feedback` and `$mood` stored on a day older than
 /// [`TEXT_DAYS`]. Returns the feedbacks trimmed. A day is read again only

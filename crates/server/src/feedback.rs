@@ -3,14 +3,15 @@
 //! automation token); the Feedback page (#1126, D-182), the feature page
 //! and the board's insight cards read the same command, the texts for
 //! admins only; and the hourly pass that removes the texts older than 90
-//! days from the files.
+//! days from the files. `POST` on the same address records what someone
+//! heard (`feedback.record`, #1130, D-183).
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use openlens_engine::commands::feedback::{List, ListInput};
+use openlens_engine::commands::feedback::{List, ListInput, Record, RecordInput};
 use openlens_engine::commands::{Caller, Command, Error};
 use openlens_engine::feedback::FeedbackReport;
 use serde::Deserialize;
@@ -19,7 +20,7 @@ use crate::web::html_page;
 use crate::{AppState, auth};
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/api/projects/{project}/feedback", get(api))
+    Router::new().route("/api/projects/{project}/feedback", get(api).post(record))
 }
 
 #[derive(Deserialize, Default)]
@@ -64,6 +65,31 @@ pub(crate) async fn api(
         Ok(d) => Json(d).into_response(),
         Err(Error::NotFound) => crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
         Err(Error::Invalid(m)) => crate::apierr::json(StatusCode::BAD_REQUEST, m),
+        Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    }
+}
+
+/// `POST /api/projects/{id}/feedback` (bearer, write): `feedback.record`,
+/// what someone heard, recorded by the agent. The audit log names the
+/// source and the feature, never the text.
+pub(crate) async fn record(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(mut input): Json<RecordInput>,
+) -> Response {
+    if !auth::has_bearer(&state, &headers) {
+        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
+    }
+    input.project = id.clone();
+    match Record::run(&state, &Caller::default(), input).await {
+        Ok(r) => {
+            let what = format!("{} {}", r.source, r.feature.as_deref().unwrap_or("-"));
+            crate::privacy::audit(&state, &headers, Some(&id), "feedback.record", &what);
+            Json(r).into_response()
+        }
+        Err(Error::NotFound) => crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
+        Err(Error::Invalid(m)) => crate::apierr::json(StatusCode::UNPROCESSABLE_ENTITY, m),
         Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
 }

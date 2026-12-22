@@ -356,12 +356,24 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "feedback",
             effect: Effect::ReadOnly,
-            description: "What users said ($feedback events, from openlens.feedback(text, { feature, rating }), a server SDK or a support tool, and the mood check's texts after Not great) over `days` (1 to 90, default 30), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great` (the mood check's texts), and the latest texts (newest first, `limit` 1 to 200, default 20) with rating, date, feature, `found` (how the feature was found: `named` by the feedback, its `page`, or the users' `words` of the map's `says`), `source` (`feedback` or `mood_check`) and who sent it. `groups` holds every feature's counts and its 5 latest texts, the most first, the texts no feature was found for last: no model groups them further. Texts are personal data: quote them only as needed, never in a public place; they are removed after 90 days (the rating stays). Read it next to the feature's numbers (feature_context) to see why users struggle.",
+            description: "What users said ($feedback events, from openlens.feedback(text, { feature, rating }), a server SDK or a support tool, and the mood check's texts after Not great) over `days` (1 to 90, default 30), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great` (the mood check's texts), and the latest texts (newest first, `limit` 1 to 200, default 20) with rating, date, feature, `found` (how the feature was found: `named` by the feedback, its `page`, or the users' `words` of the map's `says`), `source` (`feedback`, `mood_check`, or where an agent heard it) and who sent it. `recorded` counts what agents recorded with record_feedback (`source` conversation, email or support: second-hand, in no other count or mean). `groups` holds every feature's counts and its 5 latest texts, the most first, the texts no feature was found for last: no model groups them further. Texts are personal data: quote them only as needed, never in a public place; they are removed after 90 days (the rating stays). Read it next to the feature's numbers (feature_context) to see why users struggle.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "feature":{"description":"One feature key of the map (default: every feature)","type":"string"},
                 "days":{"description":"Days of the period, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},
                 "limit":{"description":"Latest texts listed, 1 to 200 (default: 20)","type":"integer","minimum":1,"maximum":200}
             }))}),
+        },
+        ToolSpec {
+            name: "record_feedback",
+            effect: Effect::Additive,
+            description: "Record what someone said that OpenLens could not capture: in a call or a meeting (`source` conversation), an email or a support thread. It becomes a feedback with its feature (a key of the map) and, if the person gave one, their rating 1 to 5. Pass `distinct_id` whenever you know who said it, as OpenLens knows them (user_timeline), so it is erased with them; recording for an erased person is refused. Write what was said, not who said it: no names, emails or phone numbers in the text. `feedback` lists it with its source; admins and the automation token read it, and the text is removed after 90 days. It is second-hand: it never counts as the person's activity, and its rating is in no mean.",
+            input_schema: json!({"type":"object","properties":with(json!({
+                "text":{"description":"What was said, without names or contact details (1,000 characters at most)","type":"string"},
+                "source":{"description":"Where it was heard","type":"string","enum":["conversation","email","support"]},
+                "feature":{"description":"The feature it is about: a key of the map","type":"string"},
+                "rating":{"description":"The person's own rating, 1 to 5, if they gave one","type":"integer","minimum":1,"maximum":5},
+                "distinct_id":{"description":"Who said it, as OpenLens knows them, when known","type":"string"}
+            })),"required":["text","source"]}),
         },
         ToolSpec {
             name: "accounts",
@@ -450,6 +462,16 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
 
 fn required(args: &Value, k: &str) -> Result<String, String> {
     s(args, k).ok_or_else(|| format!("{k} is required"))
+}
+
+/// `feedback.record` (#1130): the arguments as the body, without the
+/// project, which the address names.
+fn record_feedback(c: &dyn Api, args: &Value) -> Result<Value, String> {
+    let mut body = args.clone();
+    if let Some(o) = body.as_object_mut() {
+        o.remove("project");
+    }
+    send(c, "POST", &at(args, "/feedback"), Some(body))
 }
 
 fn set_objective(c: &dyn Api, args: &Value) -> Result<Value, String> {
@@ -831,6 +853,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             }
             get(c, &path)
         }
+        "record_feedback" => record_feedback(c, args),
         "pages" => pages(c, args),
         "session_digest" => session_digest(c, args),
         "frictions" => frictions(c, args),

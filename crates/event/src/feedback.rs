@@ -12,7 +12,10 @@
 //! [`TEXT_DAYS`] (`openlens_storage::trim_feedback`), and erased with the
 //! person.
 
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
+
+use crate::{Event, limits, names};
 
 /// The free text.
 pub const TEXT: &str = "$text";
@@ -27,6 +30,84 @@ pub const MAX_CHARS: usize = 1_000;
 pub const TEXT_DAYS: i64 = 90;
 /// Longest feature key accepted, in bytes.
 const MAX_KEY: usize = 100;
+/// Where a recorded feedback was heard (#1130, D-183).
+pub const SOURCE: &str = "$source";
+/// The places a recorded feedback can be heard.
+pub const SOURCES: [&str; 3] = ["conversation", "email", "support"];
+/// The distinct id of a recorded feedback tied to no known person.
+pub const NO_PERSON: &str = "$nobody";
+
+/// A feedback someone heard, before [`recorded`] checks it (#1130).
+#[derive(Debug, Clone, Copy)]
+pub struct Heard<'a> {
+    /// The project it belongs to.
+    pub project: &'a str,
+    /// What was said.
+    pub text: &'a str,
+    /// Where it was heard: one of [`SOURCES`].
+    pub source: &'a str,
+    /// The feature it is about (a key of the map), when known.
+    pub about: Option<&'a str>,
+    /// Its rating, 1 to 5, when one was given.
+    pub rating: Option<i64>,
+    /// The person who said it, when known.
+    pub distinct_id: Option<&'a str>,
+}
+
+/// The `$feedback_recorded` event of `h`, stored at `now` in production:
+/// its text cleaned like a feedback's, and [`NO_PERSON`] when no one is
+/// named. Why it cannot be stored otherwise: an empty text, an unknown
+/// source, a feature that is no key, a rating outside 1 to 5 or a
+/// distinct id too long.
+pub fn recorded(h: &Heard<'_>, now: DateTime<Utc>) -> Result<Event, &'static str> {
+    let text = clean_text(h.text);
+    if text.is_empty() {
+        return Err("the text is empty");
+    }
+    if !SOURCES.contains(&h.source) {
+        return Err("the source is conversation, email or support");
+    }
+    let about = match h.about.map(str::trim).filter(|k| !k.is_empty()) {
+        Some(k) => Some(key(&Value::from(k)).ok_or("the feature is not a key of the map")?),
+        None => None,
+    };
+    if h.rating.is_some_and(|n| !(1..=5).contains(&n)) {
+        return Err("the rating is from 1 to 5");
+    }
+    let who = match h.distinct_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) if id.len() > limits::MAX_ID => return Err("the distinct id is too long"),
+        Some(id) => id.to_owned(),
+        None => NO_PERSON.to_owned(),
+    };
+    let mut props = Map::new();
+    props.insert(TEXT.into(), Value::String(text));
+    props.insert(SOURCE.into(), Value::String(h.source.to_owned()));
+    if let Some(k) = about {
+        props.insert(ABOUT.into(), Value::String(k));
+    }
+    if let Some(n) = h.rating {
+        props.insert(RATING.into(), Value::from(n));
+    }
+    Ok(Event {
+        uuid: uuid::Uuid::now_v7().to_string(),
+        project: h.project.to_owned(),
+        event: names::FEEDBACK_RECORDED.to_owned(),
+        distinct_id: who,
+        session_id: None,
+        timestamp: now,
+        received_at: now,
+        url: None,
+        path: None,
+        feature: None,
+        role: None,
+        account: None,
+        plan: None,
+        environment: crate::default_environment(),
+        release: None,
+        flags: None,
+        properties: Value::Object(props).to_string(),
+    })
+}
 
 /// The text as kept: control characters removed (line breaks and tabs
 /// become spaces), trimmed, and cut to [`MAX_CHARS`] characters.

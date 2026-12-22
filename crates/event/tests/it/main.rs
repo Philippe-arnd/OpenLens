@@ -412,3 +412,77 @@ fn a_mood_answer_is_no_use_of_its_feature() {
     assert!(shown.get("$level").is_none(), "{shown}");
     assert_eq!(shown["$about"], "editor");
 }
+
+/// What someone heard is built by `feedback.record` only (#1130): capture
+/// refuses the name, and the builder cleans the text, checks the source,
+/// feature and rating, and names no one when no person is known.
+#[test]
+fn a_recorded_feedback_is_built_by_openlens_and_refused_from_capture() {
+    use openlens_event::feedback::{Heard, NO_PERSON, recorded};
+    let batch = CaptureBatch {
+        batch: vec![raw(
+            "$feedback_recorded",
+            json!({"$text": "Forged", "$source": "email"}),
+        )],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    assert!(out.events.is_empty());
+    assert!(
+        out.rejected
+            .iter()
+            .any(|(_, e)| *e == EventError::Reserved("$feedback_recorded"))
+    );
+
+    let heard = Heard {
+        project: "p",
+        text: " Export\ttimes out ",
+        source: "email",
+        about: Some("export"),
+        rating: Some(2),
+        distinct_id: None,
+    };
+    let e = recorded(&heard, Utc::now()).unwrap();
+    assert_eq!(
+        (
+            e.event.as_str(),
+            e.distinct_id.as_str(),
+            e.environment.as_str()
+        ),
+        ("$feedback_recorded", NO_PERSON, "production")
+    );
+    let props: serde_json::Value = serde_json::from_str(&e.properties).unwrap();
+    assert_eq!(props["$text"], "Export times out");
+    assert_eq!(props["$source"], "email");
+    assert_eq!(props["$about"], "export");
+    assert_eq!(props["$rating"], 2);
+    let named = recorded(
+        &Heard {
+            distinct_id: Some(" ana "),
+            ..heard
+        },
+        Utc::now(),
+    )
+    .unwrap();
+    assert_eq!(named.distinct_id, "ana");
+    for bad in [
+        Heard {
+            text: " \n ",
+            ..heard
+        },
+        Heard {
+            source: "chat",
+            ..heard
+        },
+        Heard {
+            rating: Some(6),
+            ..heard
+        },
+        Heard {
+            about: Some("not a key"),
+            ..heard
+        },
+    ] {
+        assert!(recorded(&bad, Utc::now()).is_err(), "{bad:?}");
+    }
+}

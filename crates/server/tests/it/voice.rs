@@ -1,7 +1,8 @@
 //! What users say (#718): feedback per feature, texts for admins and the
 //! automation token only, grouped by the feature they name, their page's
-//! or the users' words (#1126). Account health (#719): an account whose
-//! active users drop is at risk, small accounts are grouped.
+//! or the users' words (#1126); what agents recorded, second-hand
+//! (#1130). Account health (#719): an account whose active users drop is
+//! at risk, small accounts are grouped.
 
 use super::*;
 
@@ -221,6 +222,154 @@ async fn feedback_is_grouped_by_the_feature_it_names_its_page_or_the_users_words
         !page.contains(mood) && !page.contains("Named by its old key"),
         "{page}"
     );
+}
+
+/// `POST /api/projects/default/feedback` with the admin token: its status
+/// and answer.
+async fn record(h: &Harness, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::post("/api/projects/default/feedback")
+                .header("authorization", "Bearer adm_test")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = r.status();
+    let text = body_text(r).await;
+    (status, serde_json::from_str(&text).unwrap_or_default())
+}
+
+/// #1130: what someone heard, recorded by the agent, is listed with its
+/// source, never counts as activity and goes with the person.
+#[tokio::test]
+async fn an_agent_records_what_someone_heard_and_it_never_counts_as_activity() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    renamed_from: [exports]\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    let heard = "The export times out on big reports";
+    let (status, r) = record(
+        &h,
+        serde_json::json!({"text": heard, "source": "email", "feature": "exports", "rating": 1, "distinct_id": "ana"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(
+        (r["feature"].as_str(), r["source"].as_str()),
+        (Some("export"), Some("email")),
+        "{r}"
+    );
+    let (status, r) = record(
+        &h,
+        serde_json::json!({"text": "Support asked for a CSV export", "source": "support"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    for bad in [
+        serde_json::json!({"text": "x", "source": "email", "feature": "nope"}),
+        serde_json::json!({"text": "x", "source": "chat"}),
+        serde_json::json!({"text": "  ", "source": "email"}),
+    ] {
+        assert_eq!(
+            record(&h, bad.clone()).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}"
+        );
+    }
+    // The public key cannot forge one.
+    capture(
+        &h,
+        vec![serde_json::json!({"event": "$feedback_recorded", "distinct_id": "eve", "properties": {"$text": "Forged", "$source": "email"}})],
+    )
+    .await;
+
+    let all = read(&h, "/api/projects/default/feedback").await;
+    assert_eq!(
+        (all["total"].as_i64(), all["recorded"].as_i64()),
+        (Some(0), Some(2)),
+        "{all}"
+    );
+    // Second-hand: its rating is in no mean.
+    assert!(all["mean_rating"].is_null(), "{all}");
+    assert!(!all.to_string().contains("Forged"), "{all}");
+    let item = |said: &str| {
+        all["latest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["text"] == said)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let email = item(heard);
+    assert_eq!(
+        (
+            email["source"].as_str(),
+            email["feature"].as_str(),
+            email["found"].as_str(),
+            email["rating"].as_i64(),
+            email["distinct_id"].as_str()
+        ),
+        (
+            Some("email"),
+            Some("export"),
+            Some("named"),
+            Some(1),
+            Some("ana")
+        ),
+        "{all}"
+    );
+    let support = item("Support asked for a CSV export");
+    assert_eq!(
+        (support["source"].as_str(), support["distinct_id"].as_str()),
+        (Some("support"), Some("")),
+        "{all}"
+    );
+    // The Feedback page says where an admin's texts were heard.
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
+    assert!(
+        page.contains(heard) && page.contains("(from an email)"),
+        "{page}"
+    );
+
+    // Not activity: the events view never holds it.
+    let n = |sql: &'static str| {
+        let q = h.state.query.clone();
+        async move {
+            q.sql("default", sql).await.unwrap().rows[0]["n"]
+                .as_i64()
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        n("SELECT count(*) AS n FROM events WHERE distinct_id = 'ana'").await,
+        0
+    );
+    assert_eq!(
+        n("SELECT count(*) AS n FROM raw_events WHERE distinct_id = 'ana'").await,
+        1
+    );
+
+    // Erasing the person takes it, and nothing more is recorded for them.
+    assert_eq!(
+        post_form(&h, "/p/default/people/ana/forget", &owner, "confirm=ana").await,
+        StatusCode::OK
+    );
+    let after = read(&h, "/api/projects/default/feedback").await;
+    assert_eq!(after["recorded"].as_i64(), Some(1), "{after}");
+    assert!(!after.to_string().contains(heard), "{after}");
+    let (status, r) = record(
+        &h,
+        serde_json::json!({"text": "Again", "source": "conversation", "distinct_id": "ana"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
 }
 
 #[tokio::test]
