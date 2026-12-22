@@ -13,7 +13,7 @@ pub const FAMILIES: &[(&str, &str, &[&str])] = &[
     ("identify", "Logins", &["$identify"]),
     ("error", "Errors", &["$error", "$request_failed"]),
     ("vital", "Web vitals", &["$vital"]),
-    ("survey", "Surveys", &["$survey"]),
+    ("survey", "Surveys", &["$survey", "$mood", "$mood_shown"]),
     ("custom", "App events", &[]),
     ("other", "Other", &[]),
 ];

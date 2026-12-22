@@ -132,6 +132,12 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
                 "In the deploy step of {name} (OpenLens project `{id}`), upload each build's source maps with its release: `openlens-cli release <version> --project {id} --sourcemaps <build dir>`, or the `openlens-release` GitHub Action."
             )),
         ),
+        "mood" => (
+            "Optional: the app asks its users one question, \"How's it going today?\", with three answers, at most once a month in each browser. It changes what users see, so a person approves it; it is off until then.",
+            prompt(format!(
+                "Propose the mood check for {name} (OpenLens project `{id}`): call `request_approval` with command `mood.set`, input {{\"on\": true}} and a one-sentence why, then send me to approve it at `approve_at`."
+            )),
+        ),
         "s3" => (
             "A second copy of the data on S3-compatible storage, in case the server's disk is lost.",
             link(

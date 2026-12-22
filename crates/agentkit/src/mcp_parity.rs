@@ -112,6 +112,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("announcements.close", "close_announcement"),
     ("announcements.delete", "delete_announcement"),
     ("announcements.send", "set_announcement_sending"),
+    // The mood check (#1083, D-177): read here; `mood.set` is filed with
+    // `request_approval` (below).
+    ("mood.get", "mood_check"),
     // The public status page (#561).
     ("status_page.get", "status_page"),
     ("status_page.set", "set_status_page"),
@@ -181,6 +184,9 @@ const PENDING: &[&str] = &[
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",
+    // The mood check changes what the app's users see (#1083, D-177): an
+    // agent files it with `request_approval`, a person approves it.
+    "mood.set",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind

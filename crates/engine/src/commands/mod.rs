@@ -40,6 +40,7 @@ pub mod in_flight;
 pub mod instance_status_page;
 pub mod jobs;
 pub mod maintenance;
+pub mod mood;
 pub mod pages;
 pub mod portfolio;
 pub mod release_notes;
@@ -201,6 +202,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<announcements::Close>(),
     spec::<announcements::Delete>(),
     spec::<announcements::SetSend>(),
+    // The mood check (#1083, D-177): on and off through an approval.
+    spec::<mood::Get>(),
+    spec::<mood::Set>(),
     // The sidebar's Go to… field (#541).
     spec::<goto::Lookup>(),
     // The public status page (#561).

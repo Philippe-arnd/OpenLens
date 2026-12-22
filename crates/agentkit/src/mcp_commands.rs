@@ -431,6 +431,12 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }))}),
         },
         ToolSpec {
+            name: "mood_check",
+            effect: Effect::ReadOnly,
+            description: "The mood check (#1083): whether the browser SDK asks the app's users \"How's it going today?\" with three answers (not great, okay, great), and how. `on`, `every_days` (30: at most one prompt per browser in that time, counted from when it shows), `languages` (the page's `<html lang>`; English otherwise), `after` (the map's success events the prompt may follow; with none, it only shows at a quiet moment) and `how` to change it. Off by default: it changes what users see, so propose it to your user with `request_approval` (command `mood.set`, input {\"on\": true}) and let a person approve it; never turn it on for them. It never shows during typing, in cookieless mode, without consent, or to someone identified as internal. Answers arrive as `$mood` events (`$level` 1 to 3, an optional `$text` kept 90 days and read by admins only); the prompt shown is `$mood_shown`.",
+            input_schema: json!({"type":"object","properties":with(json!({}))}),
+        },
+        ToolSpec {
             name: "flows",
             effect: Effect::ReadOnly,
             description: "How sessions move between features, step by step: the nodes of each step and the links between them with their sessions, and how many sessions reached a success event. `from` (a feature key) starts at its first use; `to: success` keeps the sessions that reached one.",
@@ -831,6 +837,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "feature_health" => feature_health(c, args),
         "handbook" => get(c, &query(args, "/handbook", &["env"])),
         "subtraction_review" => get(c, &query(args, "/subtraction", &["env"])),
+        "mood_check" => get(c, &at(args, "/mood")),
         "flows" => {
             let keys = ["env", "role", "release", "from", "to"];
             get(c, &query(args, "/flows", &keys))

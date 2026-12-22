@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 
 pub mod facts;
 pub mod feedback;
+pub mod mood;
 pub mod vital;
 pub use facts::{Facts, facts};
 pub use vital::{Vital, vital};
@@ -88,6 +89,12 @@ pub mod names {
     /// What a user says (#718, D-116): `$text`, and optionally `$about`
     /// (a feature key) and `$rating` (1 to 5). See [`crate::feedback`].
     pub const FEEDBACK: &str = "$feedback";
+    /// The answer to the mood check (#1083, D-177): `$level` (1 to 3), and
+    /// optionally `$text`, `$after` and `$about`. See [`crate::mood`].
+    pub const MOOD: &str = "$mood";
+    /// The mood check was shown (#1083, D-177): what the share who answer
+    /// is measured against.
+    pub const MOOD_SHOWN: &str = "$mood_shown";
     /// Distinct id of server events tied to no user (#593): left out of
     /// release shares.
     pub const SERVER_ID: &str = "$server";
@@ -323,6 +330,9 @@ pub enum EventError {
     /// A `$feedback` with neither a text nor a rating (#718).
     #[error("feedback has no text and no rating")]
     EmptyFeedback,
+    /// A `$mood` without a level from 1 to 3 (#1083).
+    #[error("mood has no level from 1 to 3")]
+    NoMoodLevel,
 }
 
 /// Outcome of normalizing a batch: accepted events plus per-event rejections
@@ -407,6 +417,12 @@ fn normalize_event(
     // property, it is no use of it (#718).
     if name == names::FEEDBACK && !feedback::clean(&mut props) {
         return Err(EventError::EmptyFeedback);
+    }
+    // The same for the mood check's events (#1083, D-177).
+    if (name == names::MOOD || name == names::MOOD_SHOWN)
+        && !mood::clean(&mut props, name == names::MOOD)
+    {
+        return Err(EventError::NoMoodLevel);
     }
     let url = take_dim(&mut props, "$current_url")?.map(|u| clean_url(&u));
     let path = take_dim(&mut props, "$pathname")?;

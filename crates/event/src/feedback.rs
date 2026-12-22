@@ -59,7 +59,7 @@ fn rating(v: &Value) -> Option<i64> {
 }
 
 /// A feature key as the map writes them: letters, digits, `-`, `_`, `.`.
-fn key(v: &Value) -> Option<String> {
+pub(crate) fn key(v: &Value) -> Option<String> {
     let k = v.as_str()?.trim();
     let ok = !k.is_empty()
         && k.len() <= MAX_KEY

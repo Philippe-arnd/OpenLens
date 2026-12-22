@@ -4,6 +4,7 @@
 // `npm install playwright@1` in scripts/e2e; ESM ignores NODE_PATH).
 import { chromium } from "playwright";
 import http from "node:http";
+import { createRequire } from "node:module";
 
 const [server, key, admin] = process.argv.slice(2);
 // A micro-survey shown after any click, to check the widget end to end.
@@ -36,6 +37,12 @@ const proxied = `<!doctype html><html><body><button data-feature="export">Export
 // The privacy profiles of docs/privacy.md (#316): what each one keeps on
 // the device and sends, checked below.
 const profiles = { exempt: 'data-cookieless data-replay="off"', standard: 'data-replay="off"' };
+// The mood check's page (#1083): served under a strict CSP, no inline
+// script or style, its scripts from the server only.
+const moodPage = `<!doctype html><html lang="en"><head><title>Notes</title></head><body><main>
+<h1>Notes</h1><button data-feature="export">Export</button>
+<script src="${server}/c.js" data-key="${key}" data-replay="off"></script></main></body></html>`;
+const moodCsp = `default-src 'none'; script-src ${server}; connect-src ${server}; style-src 'self'; img-src 'self'`;
 const profilePage = (attrs) => `<!doctype html><html><body><button data-feature="export">Export</button>
 <script src="${server}/c.js" data-key="${key}" ${attrs}></script></body></html>`;
 const site = http
@@ -47,6 +54,10 @@ const site = http
       });
       req.pipe(up);
       return;
+    }
+    if (req.url === "/mood") {
+      res.setHeader("content-security-policy", moodCsp);
+      return res.end(moodPage);
     }
     if (profiles[req.url.slice(1)]) return res.end(profilePage(profiles[req.url.slice(1)]));
     res.end(req.url === "/proxied" ? proxied : page);
@@ -203,6 +214,59 @@ if (admin) {
     console.log(`privacy profile "${name}" ok: ${stored} localStorage item(s), no cookie, no replay`);
   }
   await b.close();
+}
+// The mood check (#1083, D-177): turned on, with a success event to
+// follow. Under the strict CSP it shows after that event, styled, and its
+// answer is one event, no click; under reduced motion it does not move,
+// and axe finds no WCAG 2.2 AA violation in it.
+if (admin) {
+  const api = (path, body, type) =>
+    fetch(`${server}${path}`, { method: "PUT", headers: { authorization: `Bearer ${admin}`, "content-type": type }, body });
+  const map = "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/mood'] }\n    success: export_done\n";
+  if (!(await api("/api/projects/default/feature-map", map, "text/plain")).ok) throw new Error("map push failed");
+  if (!(await api("/api/projects/default/mood", JSON.stringify({ on: true }), "application/json")).ok) throw new Error("mood check not turned on");
+  const b = await chromium.launch();
+  const open = async (opts) => {
+    const ctx = await b.newContext(opts);
+    const p = await ctx.newPage();
+    const out = { ctx, p, sent: [], refused: [] };
+    p.on("request", (r) => r.url().includes("/capture") && out.sent.push(r.postData()));
+    p.on("console", (m) => /Content Security Policy/i.test(m.text()) && /script|style/i.test(m.text()) && out.refused.push(m.text()));
+    await p.goto(`http://localhost:${port}/mood`);
+    await p.waitForFunction(() => !!window.__openlensMood?.seen, null, { timeout: 15000 });
+    await p.evaluate(() => openlens.track("export_done"));
+    await p.locator("#openlens-mood .card").waitFor({ timeout: 15000 });
+    return out;
+  };
+  const problems = [];
+  const strict = await open({});
+  const position = await strict.p.evaluate(() => getComputedStyle(document.querySelector("#openlens-mood").shadowRoot.querySelector(".card")).position);
+  if (position !== "fixed") problems.push(`not styled under the strict CSP (position ${position})`);
+  if (strict.refused.length) problems.push(`CSP refusals: ${strict.refused.join(" | ")}`);
+  await strict.p.locator("#openlens-mood button", { hasText: "Not great" }).click();
+  await strict.p.locator("#openlens-mood textarea").fill("Search is slow");
+  await strict.p.locator("#openlens-mood button", { hasText: "Send" }).click();
+  await strict.p.waitForTimeout(1500);
+  const batch = strict.sent.flatMap((x) => JSON.parse(x).batch);
+  const answer = batch.find((e) => e.event === "$mood");
+  if (!batch.some((e) => e.event === "$mood_shown" && e.properties.$after === "export_done")) problems.push("no $mood_shown after the success event");
+  if (answer?.properties?.$level !== 1 || answer.properties.$text !== "Search is slow") problems.push(`answer sent as ${JSON.stringify(answer?.properties)}`);
+  if (batch.filter((e) => e.event === "$mood").length !== 1) problems.push("more than one $mood event");
+  if (batch.some((e) => e.event === "$click" && ["Not great", "Send"].includes(e.properties.$text))) problems.push("the prompt's buttons were captured as clicks");
+  await strict.ctx.close();
+  const calm = await open({ bypassCSP: true, reducedMotion: "reduce" });
+  const moving = await calm.p.evaluate(() => getComputedStyle(document.querySelector("#openlens-mood").shadowRoot.querySelector(".card")).animationName);
+  if (moving !== "none") problems.push(`it moves under reduced motion (${moving})`);
+  await calm.p.addScriptTag({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
+  const res = await calm.p.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"], resultTypes: ["violations"] }));
+  for (const v of res.violations) problems.push(`axe: ${v.id} (${v.impact}) ${v.help}; e.g. ${v.nodes[0]?.target?.join(" ")}`);
+  await calm.ctx.close();
+  await b.close();
+  if (problems.length) {
+    console.error(`mood check: ${problems.join("; ")}`);
+    process.exit(1);
+  }
+  console.log("mood check: shown after a success under a strict CSP, one answer, still under reduced motion, no axe violation");
 }
 site.close();
 

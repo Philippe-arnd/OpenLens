@@ -138,6 +138,13 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .strip_prefix("/api/projects/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "approvals");
+    // The mood check changes what the app's users see (#1083, D-177): an
+    // instance admin turns it on or off, or approves an agent's request.
+    let mood = !matches!(*method, Method::GET | Method::HEAD)
+        && path
+            .strip_prefix("/api/projects/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, tail)| tail == "mood");
     let instance_channels = (path == "/api/alert-channels"
         || path.starts_with("/api/alert-channels/"))
         && !matches!(*method, Method::GET | Method::HEAD);
@@ -147,6 +154,7 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         || (project_itself && *method != Method::GET)
         || relabel
         || approvals
+        || mood
     {
         return Scope::Admin;
     }
@@ -381,6 +389,8 @@ mod tests {
             required(&Method::POST, "/api/projects/a/approvals"),
             Scope::Write
         );
+        assert_eq!(required(&Method::PUT, "/api/projects/a/mood"), Scope::Admin);
+        assert_eq!(required(&Method::GET, "/api/projects/a/mood"), Scope::Read);
         assert_eq!(required(&Method::GET, "/api/tokens"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/status-page"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/projects"), Scope::Read);

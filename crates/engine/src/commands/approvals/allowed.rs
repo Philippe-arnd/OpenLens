@@ -1,6 +1,7 @@
 //! What an approval request may hold (#804, D-130): a fixed allow-list of
-//! commands, as small as possible: only what makes something public or
-//! sends data outside. Each request is checked by the target command's
+//! commands, as small as possible: only what makes something public,
+//! sends data outside or changes what the app's users see (the mood
+//! check, #1083, D-177). Each request is checked by the target command's
 //! own parser and checks when it is filed and again when a person
 //! approves it, described in one plain sentence written here (never the
 //! agent's words), and run as the approving person.
@@ -17,7 +18,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::super::{
-    Caller, Command, Error, Host, alert_channels, announcements, instance_status_page, status_page,
+    Caller, Command, Error, Host, alert_channels, announcements, instance_status_page, mood,
+    status_page,
 };
 
 /// The commands a request may hold, and nothing else.
@@ -26,6 +28,7 @@ pub const ALLOWED: &[&str] = &[
     "instance_status_page.set",
     "alert_channels.add",
     "announcements.send",
+    "mood.set",
 ];
 
 /// Input fields that carry a secret, besides the alert channels' own
@@ -191,6 +194,23 @@ pub(super) fn prepare<H: Host>(
                 target: "send".into(),
             })
         }
+        "mood.set" => {
+            let i: mood::SetInput = parse(command, &in_project(input, &p.id))?;
+            let description = if i.on {
+                format!(
+                    "Ask this app's users \"How's it going today?\" with three answers (not great, okay, great), at most once every {} days in each browser, after a success or at a quiet moment. Never during typing, never to the team once signed in, never without consent. An optional text after \"not great\" is kept {} days and read by admins only.",
+                    mood::EVERY_DAYS,
+                    openlens_event::feedback::TEXT_DAYS
+                )
+            } else {
+                "Stop asking this app's users how it is going (the mood check).".to_owned()
+            };
+            Ok(Prepared {
+                description,
+                input: value(&i)?,
+                target: "mood".into(),
+            })
+        }
         _ => Err(Error::Invalid(format!(
             "`{}` cannot be requested: a request holds one of {}",
             command.chars().take(64).collect::<String>(),
@@ -234,6 +254,14 @@ pub(super) async fn run<H: Host>(
                 "Announcements are no longer sent to the alert channels.".into()
             })
         }
+        "mood.set" => {
+            let on = mood::Set::run(host, caller, parse(command, input)?).await?;
+            Ok(if on {
+                "The mood check is on: the SDK asks the app's users how it is going.".into()
+            } else {
+                "The mood check is off.".into()
+            })
+        }
         _ => Err(Error::Invalid(format!(
             "`{}` cannot be run from a request",
             command.chars().take(64).collect::<String>()
@@ -263,6 +291,6 @@ mod tests {
         ] {
             assert!(!ALLOWED.contains(&gone), "{gone}");
         }
-        assert_eq!(ALLOWED.len(), 4);
+        assert_eq!(ALLOWED.len(), 5);
     }
 }

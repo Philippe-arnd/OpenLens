@@ -185,6 +185,8 @@ pub fn router(state: AppState) -> Router {
         .route("/s.js", get(sdk_bundles::survey_widget))
         .route("/sdk/r/{file}", get(sdk_bundles::recorder_hashed))
         .route("/sdk/s/{file}", get(sdk_bundles::survey_hashed))
+        .route("/m.js", get(sdk_bundles::mood_widget))
+        .route("/sdk/m/{file}", get(sdk_bundles::mood_hashed))
         .route("/agents.md", get(agents_guide))
         .route("/api/projects/{project}/digest", get(digest::api))
         .route("/api/digest", get(digest::api_all))

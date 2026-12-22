@@ -496,6 +496,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
     let status_page = super::status_page::load(meta, &w.id).is_ok_and(|s| s.enabled);
     let flags = meta.flags(&w.id).is_ok_and(|f| !f.is_empty());
     let surveys = meta.surveys(&w.id).is_ok_and(|s| !s.is_empty());
+    let mood = w.f.mood;
     let s = |key, why, tool, profile, needs_operator| Suggestion {
         key,
         why,
@@ -542,6 +543,16 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
                 Some("set_survey"),
                 None,
                 false,
+            ),
+        ),
+        (
+            mood,
+            s(
+                "mood",
+                "Ask users how it is going, in one tap, at most once a month each (the mood check): a person approves it, since users see it.",
+                Some("request_approval"),
+                None,
+                true,
             ),
         ),
         (

@@ -1,6 +1,7 @@
 //! The browser SDK's scripts: `/c.js` at its stable, pasted address,
-//! and the recorder and survey widget it loads lazily, at their stable
-//! and content-hashed URLs (#675). Moved out of lib.rs as is.
+//! and the recorder, survey widget and mood check it loads lazily, at
+//! their stable and content-hashed URLs (#675, #1083). Moved out of
+//! lib.rs as is.
 
 /// The browser SDK, embedded at build time (`sdk/js/dist`, committed).
 const SDK_JS: &str = include_str!("../../../sdk/js/dist/openlens.min.js");
@@ -18,6 +19,7 @@ fn sdk_body() -> &'static str {
         SDK_JS
             .replace("/r.js", &recorder_src())
             .replace("/s.js", &survey_src())
+            .replace("/m.js", &mood_src())
             .replace(SDK_VERSION_TOKEN, env!("CARGO_PKG_VERSION"))
     })
 }
@@ -62,6 +64,16 @@ fn survey_src() -> String {
     format!("/sdk/s/{}", survey_file())
 }
 
+/// The mood check's file name under `/sdk/m/` (#1083).
+fn mood_file() -> &'static str {
+    static FILE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| openlens_ui::hashed_name(MOOD_JS, "js"))
+}
+
+fn mood_src() -> String {
+    format!("/sdk/m/{}", mood_file())
+}
+
 /// A lazy SDK bundle at its hashed URL: cached a year and immutable. A
 /// `/c.js` cached before an upgrade asks for the previous name for up to
 /// an hour: it is sent to the stable URL, which serves the current bundle.
@@ -101,6 +113,13 @@ pub(crate) async fn survey_hashed(
     hashed_bundle(&file, survey_file(), SURVEY_JS, "/s.js")
 }
 
+/// `GET /sdk/m/{file}`: the mood check at its hashed URL (#1083).
+pub(crate) async fn mood_hashed(
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> axum::response::Response {
+    hashed_bundle(&file, mood_file(), MOOD_JS, "/m.js")
+}
+
 /// The replay recorder (rrweb, MIT), loaded lazily by the SDK.
 const RECORDER_JS: &str = include_str!("../../../sdk/js/dist/openlens-replay.min.js");
 
@@ -131,5 +150,22 @@ pub(crate) async fn survey_widget() -> impl axum::response::IntoResponse {
             ("x-content-type-options", "nosniff"),
         ],
         SURVEY_JS,
+    )
+}
+
+/// The mood check (#1083, D-177), loaded by the SDK only while the
+/// project has it on and the browser is due to be asked.
+const MOOD_JS: &str = include_str!("../../../sdk/js/dist/openlens-mood.min.js");
+
+/// `GET /m.js`: the mood check bundle, at its stable URL (see `/r.js`).
+pub(crate) async fn mood_widget() -> impl axum::response::IntoResponse {
+    (
+        [
+            ("content-type", "application/javascript; charset=utf-8"),
+            ("cache-control", "public, max-age=3600"),
+            ("access-control-allow-origin", "*"),
+            ("x-content-type-options", "nosniff"),
+        ],
+        MOOD_JS,
     )
 }

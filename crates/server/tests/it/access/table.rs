@@ -209,6 +209,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/s.js", Public),
     ("GET", "/sdk/r/{file}", Public),
     ("GET", "/sdk/s/{file}", Public),
+    ("GET", "/m.js", Public),
+    ("GET", "/sdk/m/{file}", Public),
     ("GET", "/agents.md", Public),
     ("GET", "/api/projects/{project}/digest", Api),
     // The portfolio and the digest across projects (#717).
@@ -236,6 +238,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/projects/{project}/features/{key}/health", Api),
     ("GET", "/api/projects/{project}/handbook", Api),
     ("GET", "/api/projects/{project}/subtraction", Api),
+    ("GET", "/api/projects/{project}/mood", Api),
+    ("PUT", "/api/projects/{project}/mood", Api),
     ("GET", "/api/projects/{project}/surveys", Api),
     ("DELETE", "/api/projects/{project}/surveys/{key}", Api),
     ("PUT", "/api/projects/{project}/surveys/{key}", Api),

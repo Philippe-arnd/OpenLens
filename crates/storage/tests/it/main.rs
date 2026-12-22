@@ -517,3 +517,20 @@ fn old_feedback_loses_its_text_but_keeps_its_row() {
     );
     assert_eq!(count_rows(root, "p").unwrap(), before);
 }
+
+/// A mood check's answer loses its text after 90 days like a feedback,
+/// and keeps its level (#1083, D-177).
+#[test]
+fn an_old_mood_answer_loses_its_text_and_keeps_its_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let now = Utc::now();
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    let mut e = ev("p", now - Duration::days(100));
+    e.event = "$mood".into();
+    e.properties = r#"{"$level":1,"$text":"Search is slow"}"#.into();
+    w.append(&[e]).unwrap();
+    w.flush().unwrap();
+    assert_eq!(openlens_storage::trim_feedback(root, "p", now).unwrap(), 1);
+    assert_eq!(all_properties(root), [r#"{"$level":1}"#.to_owned()]);
+}

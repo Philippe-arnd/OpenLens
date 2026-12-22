@@ -383,3 +383,32 @@ fn a_signup_date_is_ignored_when_it_cannot_be_one() {
     }
     assert!(openlens_event::signup_of(r#"{"$created_at":12}"#, now).is_none());
 }
+
+/// The mood check's answer keeps its level and names its feature as a
+/// property, never the `feature` column; one without a level is refused
+/// (#1083, D-177).
+#[test]
+fn a_mood_answer_is_no_use_of_its_feature() {
+    let batch = CaptureBatch {
+        batch: vec![
+            raw("$mood", json!({"$level": 2, "$feature": "editor"})),
+            raw("$mood", json!({"$text": "no level"})),
+            raw("$mood_shown", json!({"$feature": "editor", "$level": 3})),
+        ],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    assert_eq!(out.events.len(), 2);
+    assert!(
+        out.rejected
+            .iter()
+            .any(|(i, e)| *i == 1 && *e == EventError::NoMoodLevel)
+    );
+    assert!(out.events.iter().all(|e| e.feature.is_none()));
+    let answer: serde_json::Value = serde_json::from_str(&out.events[0].properties).unwrap();
+    assert_eq!(answer["$level"], 2);
+    assert_eq!(answer["$about"], "editor");
+    let shown: serde_json::Value = serde_json::from_str(&out.events[1].properties).unwrap();
+    assert!(shown.get("$level").is_none(), "{shown}");
+    assert_eq!(shown["$about"], "editor");
+}

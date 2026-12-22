@@ -40,6 +40,7 @@ mod maintainers;
 mod manage;
 mod mcp_http;
 mod menus;
+mod mood;
 mod my_tokens;
 mod next_actions_frictions;
 mod otlp;
