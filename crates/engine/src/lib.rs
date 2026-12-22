@@ -55,12 +55,16 @@ mod feature_paths;
 mod feature_signals;
 /// What users say: `$feedback` per rating and feature (#718, D-116).
 pub mod feedback;
+/// Feedback themes: what the configured model grouped each feature's
+/// texts into, while a project admin has it on (#1127, D-184).
+pub mod feedback_themes;
 pub mod flows;
 pub mod forms;
 /// The session digest's friction moments grouped across recorded
 /// sessions (#961, D-155).
 pub mod frictions;
 pub mod goals;
+pub mod handbook;
 pub mod inforce;
 mod insights;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
@@ -71,6 +75,9 @@ mod mapdays;
 pub mod maphealth;
 pub mod mapsessions;
 pub mod mapshape;
+/// How people feel: the mood check's net score with its range (#1118, D-178).
+pub mod mood_score;
+pub mod outcomes;
 mod pages;
 mod people;
 pub mod person_story;
@@ -96,9 +103,13 @@ pub mod runtime;
 pub mod session_digest;
 pub mod slo;
 pub mod stats;
+/// What each feature costs against what it gives (#1082, D-176).
+pub mod subtraction;
 mod tasks;
+pub mod tracking;
 pub mod ttfb;
 mod unavailable;
+pub mod unhappy;
 mod variants;
 pub mod verdict;
 /// The backend of a release verdict, ready to show (#623).
@@ -661,8 +672,18 @@ pub struct Board {
     /// nothing about them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plans: Option<plans::PlanMoves>,
+    /// How people feel (#1118, D-178): the mood check's answers over the
+    /// window (else the last 7 days) against the window before, counts
+    /// only; none when neither showed a prompt or got an answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<mood_score::MoodScore>,
     /// Version of the feature map in use, if any.
     pub map_version: Option<i64>,
+    /// Declared features whose quiet spell the map expects (#1080, D-172),
+    /// with why (`retiring`, `occasional` or `monthly`): the "Not used"
+    /// tag of the Features table reads it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quiet: Vec<(String, &'static str)>,
     /// Ranked insight cards (at most 7).
     pub insights: Vec<Insight>,
     /// How close the project is to retention insights.

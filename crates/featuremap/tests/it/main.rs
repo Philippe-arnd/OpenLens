@@ -4,7 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use openlens_featuremap::{
-    MAX_CHANGED_FILES, MAX_PATHS, code_path_matches, parse, route_regex, to_yaml, touched_features,
+    MAX_CHANGED_FILES, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PATHS, MAX_PROPS, MAX_REQUIRED,
+    code_path_matches, parse, route_regex, to_yaml, touched_features, valid_prop,
 };
 
 const EXAMPLE: &str = include_str!("../../../../docs/schema/features.example.yaml");
@@ -296,4 +297,458 @@ fn the_matcher_bounds_hostile_inputs() {
     let mut bad = m.clone();
     bad.features[0].paths = vec!["../**".into(), "/**".into()];
     assert!(touched_features(&bad, &["a/b"]).features.is_empty());
+}
+
+/// App outcomes (#1077, D-171): `serves` names declared outcomes, each
+/// measure is a KPI OpenLens computes, and the refusal lists the valid
+/// ones; an outcome nobody serves warns, a feature serving none is only
+/// information, and a map without outcomes gets neither.
+#[test]
+fn outcomes_name_computed_measures_and_features_serve_declared_ones() {
+    let base = "features:\n  - key: write\n    name: Write\n    success: saved\n    serves: [reflect]\n  - key: export\n    name: Export\n    renamed_from: [pdf]\n";
+    let with = |measure: &str| {
+        parse(&format!(
+            "outcomes:\n  - key: reflect\n    name: People reflect on their day\n    measure: {measure}\n{base}"
+        ))
+    };
+    for good in [
+        "weekly_retention",
+        "success:write",
+        "feature_adoption:export",
+    ] {
+        let p = with(good);
+        assert!(p.map.is_some(), "{good}: {:?}", p.issues);
+    }
+    for bad in [
+        "page_views",
+        "tasks_per_session",
+        "success:export",
+        "success:ghost",
+        "feature_adoption:ghost",
+    ] {
+        let p = with(bad);
+        assert!(p.map.is_none(), "{bad} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && i.path == "outcomes[0].measure"),
+            "{bad}: {:?}",
+            p.issues
+        );
+    }
+    let unknown = with("page_views");
+    assert!(
+        unknown
+            .issues
+            .iter()
+            .any(|i| i.message.contains("weekly_retention")),
+        "the refusal lists the valid measures: {:?}",
+        unknown.issues
+    );
+    let p = with("weekly_retention");
+    let infos: Vec<_> = p.issues.iter().filter(|i| i.level == "info").collect();
+    assert_eq!(
+        infos.len(),
+        1,
+        "one issue for every unserved feature: {infos:?}"
+    );
+    assert!(infos[0].message.contains("export"));
+    let m = p.map.unwrap();
+    assert_eq!(m.outcomes_of("write").len(), 1);
+    assert!(m.outcomes_of("pdf").is_empty(), "export serves none");
+    assert_eq!(m.outcomes_measured_by("weekly_retention").len(), 1);
+    // `serves` must name a declared outcome, once.
+    let stray = parse(&base.replace("serves: [reflect]", "serves: [reflect, reflect]"));
+    assert!(stray.map.is_none(), "no outcomes declared at all");
+    let twice = parse(&format!(
+        "outcomes:\n  - key: reflect\n    name: R\n    measure: dau\n{}",
+        base.replace("serves: [reflect]", "serves: [reflect, reflect]")
+    ));
+    assert!(
+        twice
+            .issues
+            .iter()
+            .any(|i| i.path == "features[0].serves[1]")
+    );
+    // An outcome no feature serves is a warning, not an error.
+    let lonely = parse(&format!(
+        "outcomes:\n  - key: reflect\n    name: R\n    measure: dau\n  - key: share\n    name: S\n    measure: mau\n{base}"
+    ));
+    assert!(lonely.map.is_some(), "{:?}", lonely.issues);
+    assert!(
+        lonely
+            .issues
+            .iter()
+            .any(|i| i.level == "warning" && i.path == "outcomes[1]")
+    );
+    // Without `outcomes:`, nothing is said about them.
+    let plain = parse("features:\n  - key: a\n    name: A\n    success: x\n");
+    assert!(
+        plain.issues.iter().all(|i| i.level != "info"),
+        "{:?}",
+        plain.issues
+    );
+}
+
+/// Cadence, stage and the users' words (#1080, D-172): each value is
+/// checked where it is written, words go one per line into a prompt, and a
+/// map without them reads back as it was.
+#[test]
+fn cadence_stage_and_words_are_checked_and_optional() {
+    let with = |extra: &str| {
+        parse(&format!(
+            "features:\n  - key: report\n    name: Monthly report\n    success: sent\n{extra}"
+        ))
+    };
+    let p = with("    cadence: monthly\n    stage: retiring\n    says: [\"my report\", invoice]\n");
+    let m = p.map.as_ref().unwrap_or_else(|| panic!("{:?}", p.issues));
+    let f = &m.features[0];
+    assert_eq!(f.cadence.as_deref(), Some("monthly"));
+    assert!(f.is_retiring() && !f.is_beta());
+    assert_eq!(f.says, ["my report", "invoice"]);
+    assert_eq!(parse(&to_yaml(m).unwrap()).map.as_ref(), Some(m));
+    for (extra, path) in [
+        ("    cadence: hourly\n", "features[0].cadence"),
+        ("    stage: alpha\n", "features[0].stage"),
+        ("    says: [\"\"]\n", "features[0].says[0]"),
+        ("    says: [\"tab\\there\"]\n", "features[0].says[0]"),
+        ("    says: [\"line\\nbreak\"]\n", "features[0].says[0]"),
+        (
+            "    says: [\"a phrase far longer than forty characters in all\"]\n",
+            "features[0].says[0]",
+        ),
+        (
+            "    says: [a, b, c, d, e, f, g, h, i, j, k]\n",
+            "features[0].says",
+        ),
+    ] {
+        let p = with(extra);
+        assert!(p.map.is_none(), "{extra} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && i.path == path),
+            "{extra}: {:?}",
+            p.issues
+        );
+    }
+    // A word said twice is a warning, case aside.
+    let twice = with("    says: [Calendar, calendar]\n");
+    assert!(twice.map.is_some(), "{:?}", twice.issues);
+    assert!(
+        twice
+            .issues
+            .iter()
+            .any(|i| i.level == "warning" && i.path == "features[0].says[1]")
+    );
+    // Without them: live, no cadence, no words, and nothing written back.
+    let plain = with("");
+    let m = plain.map.unwrap();
+    assert!(!m.features[0].is_beta() && !m.features[0].is_retiring());
+    let yaml = to_yaml(&m).unwrap();
+    for key in ["cadence", "stage", "says"] {
+        assert!(!yaml.contains(key), "{key} written: {yaml}");
+    }
+}
+
+/// #1078 (D-173): quality targets per feature, from a fixed list of
+/// measures, each in its range.
+#[test]
+fn targets_are_checked_and_optional() {
+    let with = |success: &str, extra: &str| {
+        parse(&format!(
+            "features:\n  - key: checkout\n    name: Checkout\n{success}{extra}"
+        ))
+    };
+    let ok = "    success: paid\n";
+    let p = with(
+        ok,
+        "    targets: { completion: 0.8, error_free_sessions: 0.99, lcp_p75_ms: 2500, inp_p75_ms: 200, rating: 4 }\n",
+    );
+    let m = p.map.as_ref().unwrap_or_else(|| panic!("{:?}", p.issues));
+    let t = m.features[0].targets;
+    assert_eq!(
+        (t.completion, t.lcp_p75_ms, t.rating),
+        (Some(0.8), Some(2500.0), Some(4.0))
+    );
+    assert_eq!(
+        t.entries().iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        [
+            "completion",
+            "error_free_sessions",
+            "lcp_p75_ms",
+            "inp_p75_ms",
+            "rating"
+        ]
+    );
+    assert_eq!(parse(&to_yaml(m).unwrap()).map.as_ref(), Some(m));
+    for (success, extra, path) in [
+        (
+            ok,
+            "    targets: { completion: 0 }\n",
+            "features[0].targets.completion",
+        ),
+        (
+            ok,
+            "    targets: { completion: 1.2 }\n",
+            "features[0].targets.completion",
+        ),
+        (
+            ok,
+            "    targets: { error_free_sessions: -0.5 }\n",
+            "features[0].targets.error_free_sessions",
+        ),
+        (
+            ok,
+            "    targets: { lcp_p75_ms: 0 }\n",
+            "features[0].targets.lcp_p75_ms",
+        ),
+        (
+            ok,
+            "    targets: { inp_p75_ms: 90000 }\n",
+            "features[0].targets.inp_p75_ms",
+        ),
+        (
+            ok,
+            "    targets: { rating: 6 }\n",
+            "features[0].targets.rating",
+        ),
+        (
+            ok,
+            "    targets: { rating: .nan }\n",
+            "features[0].targets.rating",
+        ),
+        // Completion is judged on its success event.
+        (
+            "",
+            "    targets: { completion: 0.8 }\n",
+            "features[0].targets.completion",
+        ),
+    ] {
+        let p = with(success, extra);
+        assert!(p.map.is_none(), "{extra} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && i.path == path),
+            "{extra}: {:?}",
+            p.issues
+        );
+    }
+    // A measure OpenLens does not compute is refused.
+    assert!(
+        with(ok, "    targets: { bounce_rate: 0.3 }\n")
+            .map
+            .is_none()
+    );
+    // Without them: nothing written back.
+    let m = with(ok, "").map.unwrap();
+    assert!(m.features[0].targets.is_empty());
+    assert!(!to_yaml(&m).unwrap().contains("targets"));
+}
+
+/// #1079 (D-175): the map as the tracking plan. Each feature lists the
+/// custom events it sends with their properties; a name belongs to one
+/// feature, and the bounds keep map health's queries small.
+#[test]
+fn declared_events_are_checked_and_read_back() {
+    let head = "churn_event: subscription_cancelled\nfeatures:\n";
+    let write =
+        "  - key: write\n    name: Write\n    steps: [open_editor]\n    success: entry_saved\n";
+    let export = "  - key: export\n    name: Export\n    success: pdf_downloaded\n";
+    let with = |events: &str, more: &str| parse(&format!("{head}{write}{events}{export}{more}"));
+    let p = with(
+        "    events:\n      - name: entry_tagged\n        props: [tag_count, source]\n        required: [tag_count, lang]\n      - name: entry_saved\n        required: [sections]\n",
+        "",
+    );
+    let m = p.map.as_ref().unwrap_or_else(|| panic!("{:?}", p.issues));
+    assert!(
+        p.issues.iter().all(|i| i.level != "error"),
+        "{:?}",
+        p.issues
+    );
+    assert!(m.has_tracking_plan());
+    let declared: Vec<(&str, &str)> = m
+        .declared_events()
+        .map(|(k, e)| (k, e.name.as_str()))
+        .collect();
+    assert_eq!(
+        declared,
+        [("write", "entry_tagged"), ("write", "entry_saved")],
+        "its own success event may be listed, for its properties"
+    );
+    assert_eq!(
+        m.features[0].events[0].all_props(),
+        ["tag_count", "source", "lang"]
+    );
+    let known = m.known_events();
+    for e in [
+        "entry_tagged",
+        "entry_saved",
+        "open_editor",
+        "pdf_downloaded",
+        "subscription_cancelled",
+    ] {
+        assert!(known.contains(e), "{e} is declared");
+    }
+    assert!(!known.contains("page_printed"));
+    assert_eq!(parse(&to_yaml(m).unwrap()).map.as_ref(), Some(m));
+
+    // Without `events:`, nothing changes: no plan, nothing written back.
+    let none = with("", "").map.unwrap();
+    assert!(!none.has_tracking_plan());
+    assert!(!to_yaml(&none).unwrap().contains("events"));
+
+    let ev = |list: &str| format!("    events:\n{list}");
+    let one = |name: &str| ev(&format!("      - name: {name}\n"));
+    let many = |n: usize, prefix: &str| {
+        ev(&(0..n)
+            .map(|i| format!("      - name: {prefix}{i}\n"))
+            .collect::<String>())
+    };
+    let props = |n: usize| {
+        ev(&format!(
+            "      - name: tagged\n        props: [{}]\n",
+            (0..n)
+                .map(|i| format!("p{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    };
+    let refused = [
+        (one("'$pageview'"), "", "features[0].events[0].name"),
+        (one("' tagged'"), "", "features[0].events[0].name"),
+        (one("''"), "", "features[0].events[0].name"),
+        (one(&"e".repeat(201)), "", "features[0].events[0].name"),
+        (
+            ev("      - name: tagged\n      - name: tagged\n"),
+            "",
+            "features[0].events[1].name",
+        ),
+        (
+            one("tagged"),
+            "    events:\n      - name: tagged\n",
+            "features[1].events[0].name",
+        ),
+        (one("pdf_downloaded"), "", "features[0].events[0].name"),
+        (
+            ev("      - name: tagged\n        props: [tag count]\n"),
+            "",
+            "features[0].events[0].props[0]",
+        ),
+        (
+            ev("      - name: tagged\n        required: [$lib]\n"),
+            "",
+            "features[0].events[0].required[0]",
+        ),
+        (
+            ev(&format!(
+                "      - name: tagged\n        props: [{}]\n",
+                "p".repeat(65)
+            )),
+            "",
+            "features[0].events[0].props[0]",
+        ),
+        (props(MAX_PROPS + 1), "", "features[0].events[0].props"),
+        (many(MAX_FEATURE_EVENTS + 1, "e"), "", "features[0].events"),
+    ];
+    for (events, more, path) in &refused {
+        let p = with(events, more);
+        assert!(p.map.is_none(), "{events}{more} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && &i.path == path),
+            "{events}{more}: {:?}",
+            p.issues
+        );
+    }
+    assert!(with(&props(MAX_PROPS), "").map.is_some());
+    // An event is a name and its properties, nothing else.
+    assert!(
+        with(&ev("      - name: tagged\n        type: track\n"), "")
+            .map
+            .is_none()
+    );
+    // A property listed twice is said, not refused.
+    let twice = with(&ev("      - name: tagged\n        props: [a, a]\n"), "");
+    assert!(twice.map.is_some());
+    assert!(
+        twice
+            .issues
+            .iter()
+            .any(|i| i.level == "warning" && i.path == "features[0].events[0].props[1]")
+    );
+
+    // The bounds of the whole map.
+    let features = |n: usize, per: usize| {
+        (0..n)
+            .map(|f| {
+                format!(
+                    "  - key: f{f}\n    name: F{f}\n    events:\n{}",
+                    (0..per)
+                        .map(|i| format!("      - name: f{f}_e{i}\n"))
+                        .collect::<String>()
+                )
+            })
+            .collect::<String>()
+    };
+    let n = MAX_EVENTS / MAX_FEATURE_EVENTS + 1;
+    let p = parse(&format!("features:\n{}", features(n, MAX_FEATURE_EVENTS)));
+    assert!(p.map.is_none());
+    assert!(
+        p.issues.iter().any(|i| i.path == "features"),
+        "{:?}",
+        p.issues
+    );
+    assert!(
+        parse(&format!(
+            "features:\n{}",
+            features(MAX_EVENTS / MAX_FEATURE_EVENTS, MAX_FEATURE_EVENTS)
+        ))
+        .map
+        .is_some()
+    );
+    let required = (0..MAX_REQUIRED + 1)
+        .map(|i| format!("      - name: e{i}\n        required: [r{i}]\n"))
+        .collect::<String>();
+    let p = parse(&format!(
+        "features:\n  - key: a\n    name: A\n    events:\n{}",
+        required
+            .lines()
+            .take(2 * MAX_FEATURE_EVENTS)
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+    ));
+    assert!(p.map.is_some(), "{:?}", p.issues);
+    let p = parse(&format!(
+        "features:\n  - key: a\n    name: A\n    events:\n{}  - key: b\n    name: B\n    events:\n{}",
+        required
+            .lines()
+            .take(2 * MAX_FEATURE_EVENTS)
+            .map(|l| format!("{l}\n"))
+            .collect::<String>(),
+        required
+            .lines()
+            .skip(2 * MAX_FEATURE_EVENTS)
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+    ));
+    assert!(
+        p.map.is_none(),
+        "{} distinct required properties",
+        MAX_REQUIRED + 1
+    );
+    assert!(
+        p.issues.iter().any(|i| i.path == "features"),
+        "{:?}",
+        p.issues
+    );
+
+    for ok in ["tag_count", "user.plan", "a-b", "X9"] {
+        assert!(valid_prop(ok), "{ok}");
+    }
+    for bad in ["", "tag count", "$lib", "é", "a\"b"] {
+        assert!(!valid_prop(bad), "{bad}");
+    }
 }

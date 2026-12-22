@@ -7,9 +7,11 @@
  * No cookies. Input values are never captured.
  */
 import type { Bridge } from "./replay";
+import { type MoodBridge } from "./mood-rules";
 declare global {
     interface Window {
         __openlensReplay?: Bridge;
+        __openlensMood?: MoodBridge;
     }
 }
 export type Props = Record<string, unknown>;

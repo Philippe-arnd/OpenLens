@@ -869,6 +869,7 @@ async fn person(
         project: p.id.clone(),
         distinct_id: distinct_id.clone(),
     };
+    // No caller here may read a person's answers (#1120): `mood` is empty.
     let explore::Profile {
         person,
         roles,
@@ -876,6 +877,7 @@ async fn person(
         replays,
         events,
         story,
+        ..
     } = match explore::GetPerson::run(&state, &Caller::default(), input).await {
         Ok(prof) => prof,
         Err(Error::Invalid(_)) => {

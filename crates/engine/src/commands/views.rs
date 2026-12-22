@@ -145,7 +145,12 @@ pub(crate) async fn ranked_cards<H: Host>(
     b: &Board,
     release: Option<&str>,
 ) -> Vec<Insight> {
-    rank(b, super::frictions::cards(host, p, release).await)
+    let mut extra = super::frictions::cards(host, p, release).await;
+    // The board's cards name their app outcomes already (#1077, D-171).
+    if let Some((m, _)) = host.feature_map(&p.id).await {
+        crate::outcomes::tag(&m, &mut extra);
+    }
+    rank(b, extra)
 }
 
 /// The overview of map health `h`: score, coverage, features, areas and
@@ -232,11 +237,17 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
         report["plans"] = b["plans"].clone();
         report["plan_rule"] = json!("plan at event time");
     }
+    // How people feel (#1118, D-178): only when the mood check asked
+    // someone or got an answer.
+    if !b["mood"].is_null() {
+        report["mood"] = b["mood"].clone();
+    }
     report
 }
 
 /// `featuremap.overview`: map health's score, coverage, features, areas
-/// and adoption ladder.
+/// and adoption ladder, and the features grouped by app outcome when the
+/// map declares some (#1077).
 pub struct MapOverview;
 
 impl Command for MapOverview {
@@ -246,9 +257,13 @@ impl Command for MapOverview {
     type Output = Value;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: FilteredInput) -> Result<Value, Error> {
-        Ok(overview(
-            &health(host, &input.project, &input.filters).await?,
-        ))
+        let (_, m, _) = with_map(host, &input.project).await?;
+        let mut v = overview(&health(host, &input.project, &input.filters).await?);
+        // The features grouped by app outcome (#1077, D-171).
+        if let Some(g) = crate::outcomes::grouped(&m) {
+            v["app_outcomes"] = as_value(&g)?;
+        }
+        Ok(v)
     }
 }
 
@@ -317,9 +332,33 @@ impl Command for Insights {
         let (p, b) = board_of(host, &input.project, &input.filters).await?;
         let mut v = insights(&as_value(&b)?);
         // The board's ranked cards and the `friction` cards (#961, D-155,
-        // subject `<page>:<element>`), as `portfolio` ranks them (#1012).
+        // subject `<page>:<element>`), as `portfolio` ranks them (#1012),
+        // and the `unhappy` cards (#1085, D-181): what the sessions whose
+        // latest answer was *Not great* have in common. Those are extra:
+        // when they cannot be read, `readiness.unhappy.why` says so.
         let release = input.filters.release.as_deref();
-        v["insights"] = as_value(&ranked_cards(host, &p, &b, release).await)?;
+        let (mut cards, unhappy) = futures::join!(
+            ranked_cards(host, &p, &b, release),
+            crate::unhappy::read::cards(host, &p, &input.filters)
+        );
+        let ready = match unhappy {
+            Ok((extra, ready)) => {
+                cards.extend(extra);
+                // Stable: on a tie, the board's cards come first.
+                cards.sort_by(|x, y| y.score.total_cmp(&x.score));
+                ready
+            }
+            Err(e) => crate::unhappy::Readiness {
+                needed: crate::insights::MIN_GROUP,
+                why: Some(format!("The answers cannot be read now: {e}")),
+                ..crate::unhappy::Readiness::default()
+            },
+        };
+        v["insights"] = as_value(&cards)?;
+        // A solo audience has no readiness (D-160).
+        if v["readiness"].is_object() {
+            v["readiness"]["unhappy"] = as_value(&ready)?;
+        }
         Ok(v)
     }
 }
@@ -401,6 +440,8 @@ mod tests {
             score,
             subject: title.into(),
             figure: None,
+            app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         };
         let b = Board {
             insights: vec![

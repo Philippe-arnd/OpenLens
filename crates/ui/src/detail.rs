@@ -245,6 +245,7 @@ mod tests {
                 events: &[],
                 plans: &[],
                 story: None,
+                mood: &[],
             },
             "UTC",
             true,
@@ -342,6 +343,7 @@ mod tests {
                 events: &rows,
                 plans: &[],
                 story: None,
+                mood: &[],
             },
             "UTC",
             true,
@@ -390,6 +392,7 @@ mod tests {
                 events: &[],
                 plans: &[],
                 story: None,
+                mood: &[],
             },
             "UTC",
             false,
@@ -398,6 +401,41 @@ mod tests {
         .into_string();
         assert!(!html.contains("card danger") && !html.contains("<dialog"));
         assert!(!html.contains("person-more") && !html.contains("export.json"));
+    }
+
+    #[test]
+    fn a_persons_mood_answers_show_to_an_admin_only() {
+        // #1120: their own answers, with what they wrote, for an admin.
+        let answers = [openlens_engine::mood_score::PersonAnswer {
+            at: "2026-12-20 14:00:00".into(),
+            level: 1,
+            text: Some("The export ate my notes".into()),
+            feature: Some("export".into()),
+        }];
+        let page = |admin| {
+            person(
+                &P,
+                crate::PersonPage {
+                    who: "ana",
+                    person: None,
+                    roles: &[],
+                    replays: &[],
+                    events: &[],
+                    plans: &[],
+                    story: None,
+                    mood: &answers,
+                },
+                "UTC",
+                admin,
+                None,
+            )
+            .into_string()
+        };
+        let html = page(true);
+        assert!(html.contains("Mood check"), "{html}");
+        assert!(html.contains("Not great") && html.contains("The export ate my notes"));
+        let viewer = page(false);
+        assert!(!viewer.contains("Mood check") && !viewer.contains("The export ate my notes"));
     }
 
     #[test]

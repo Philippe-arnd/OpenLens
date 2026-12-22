@@ -83,6 +83,7 @@ Flags are fetched at init and after an `identify` that sends `$identify`. The ac
 - `data-openlens-mask` masks text, both in replays and in the `$text`/`$href` of clicks. Outside `data-feature`, a click text with an `@` or more than 6 digits in a row is not sent.
 - Clicks carry the element's author label as `$label`: its `aria-label` or `title`, or those of its nearest labelled ancestor within 3 levels, cut to 60 characters, never with an `@` or more than 6 digits in a row. It is sent even under a bare `data-openlens-mask`, since the app's authors write it. If your app puts user data in `title` or `aria-label`, use `data-openlens-mask="all"` (masks as before and drops `$label` too) or `data-openlens-ignore` on that part.
 - `data-openlens-block` subtrees are not recorded at all.
+- **The mood check** (#1083), only when the project has it on (a person approves it in OpenLens): one question, *How's it going today?*, with three answers, at most once every 30 days in a browser (the time it was last asked is kept in `localStorage`), after a success event or at a quiet moment. It loads `/m.js` from your OpenLens server only then; never in cookieless mode, without consent, or after `identify` with `internal: true`. Its answer is a `$mood` event; the optional text after *Not great* is kept 90 days.
 - To turn replay off, pass `replay: false` or add `data-replay="off"` to the script tag.
 
 ## Develop

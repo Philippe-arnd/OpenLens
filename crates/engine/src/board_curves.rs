@@ -9,8 +9,9 @@
 //! hours: a day is never split between the two lines, so the curves and
 //! each feature's change compare the same days, and the board says so.
 //! The reads are the board's own (D-040, D-047): the sessions block's
-//! per-session rows, the people rows, and the `$vital` rows of the Speed
-//! tile, grouped by day instead of summed. A window longer than
+//! per-session rows, the people rows, the `$vital` rows of the Speed
+//! tile and the `$mood` answers of *How people feel* (#1118), grouped by
+//! day instead of summed. A window longer than
 //! [`MAX_DAYS`] draws no curve: a point a day would no longer read, and
 //! the board says so.
 
@@ -37,6 +38,9 @@ pub struct CurveDay {
     pub value: TaskValue,
     /// Largest paint at p75 that day, ms; none without a measurement.
     pub lcp_p75: Option<f64>,
+    /// The mood check's answers that day (#1118): *Not great*, *Okay*,
+    /// *Great*.
+    pub mood: [i64; 3],
 }
 
 impl CurveDay {
@@ -44,6 +48,17 @@ impl CurveDay {
     #[must_use]
     pub fn error_rate(&self) -> Option<f64> {
         (self.sessions > 0).then(|| self.errored as f64 / self.sessions as f64)
+    }
+
+    /// The day's net score, −100 to +100 (D-178); none with fewer than
+    /// [`crate::mood_score::MIN_ANSWERS`] answers that day.
+    #[must_use]
+    pub fn mood_net(&self) -> Option<f64> {
+        let a = crate::mood_score::Answers {
+            levels: self.mood,
+            shown: 0,
+        };
+        a.net().map(|n| n.score)
     }
 }
 
@@ -213,15 +228,18 @@ pub(crate) async fn read(
         r.src,
         vitals::waited()
     );
-    let (sessions, users, lcp) = futures::try_join!(
+    let mood_sql = crate::mood_score::daily_sql(r.src, &w, &day);
+    let (sessions, users, lcp, mood) = futures::try_join!(
         q.sql(project, &sessions_sql),
         q.sql(project, &users_sql),
         q.sql(project, &lcp_sql),
+        q.sql(project, &mood_sql),
     )?;
-    let (s, u, l) = (
+    let (s, u, l, m) = (
         plan.by_day(&sessions.rows),
         plan.by_day(&users.rows),
         plan.by_day(&lcp.rows),
+        plan.by_day(&mood.rows),
     );
     let series = plan
         .days
@@ -241,6 +259,11 @@ pub(crate) async fn read(
                     .copied()
                     .flatten()
                     .and_then(|r| r.get("p75").and_then(Value::as_f64)),
+                mood: m
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .map_or([0; 3], |r| crate::mood_score::answers_of(r).levels),
             }
         })
         .collect();

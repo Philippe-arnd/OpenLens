@@ -5,6 +5,16 @@
 //! The feature page, `GET /api/projects/{id}/features/{key}/health`,
 //! `openlens-cli feature-health` and the MCP `feature_health` tool run it.
 //! The rules are in [`crate::feature_health`].
+//!
+//! `features.handbook` (#1081, D-174) is the product handbook: every
+//! feature of the map with its facts, its health as the feature page
+//! judges it (read by the host in the background), the releases that
+//! touched its code and the tickets that name it. Written in
+//! [`crate::handbook`].
+//!
+//! `features.subtraction` (#1082, D-176) is the subtraction review: what
+//! each feature costs against what it gives, the features to retire or
+//! simplify first. Written in [`crate::subtraction`].
 
 use serde::{Deserialize, Serialize};
 
@@ -99,13 +109,34 @@ impl Command for Health {
             environment: Some(env.clone()),
             ..Filter::default()
         };
-        let (usage, errors, roles, speed, found, said) = futures::join!(
+        // Its tasks (D-165), for a completion target and its draft: only
+        // with a success event declared.
+        let completion = async {
+            match feature.success.as_deref() {
+                Some(ok) => Some(read::completion(q, &p.id, &src, &f, &key, ok).await),
+                None => None,
+            }
+        };
+        let (usage, errors, roles, speed, found, said, completion, mood) = futures::join!(
             read::usage(q, &p.id, &src, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &src, &f, &key, &paths),
             read::roles(q, &p.id, &src, &f, &key),
             read::speed(q, &p.id, &src, &f, &pages),
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
-            crate::feedback::feedback(q, &p.id, &f, Some(key.as_str()), DAYS, caller.detail, 1),
+            crate::feedback::feedback(
+                q,
+                &p.id,
+                Some(&map),
+                &f,
+                Some(key.as_str()),
+                DAYS,
+                caller.detail,
+                1,
+                None
+            ),
+            completion,
+            // How people feel on its pages (#1120): said, never weighed.
+            crate::mood_score::feature(q, &p.id, &src, &f, &key, DAYS),
         );
         let (mut pages, speed) = speed.unwrap_or_else(|_| {
             unread.push(Unread::Speed);
@@ -171,6 +202,14 @@ impl Command for Health {
             unread.push(Unread::Roles);
             Vec::new()
         });
+        let completion = match completion {
+            Some(Ok(c)) => Some(c),
+            Some(Err(_)) => {
+                unread.push(Unread::Completion);
+                None
+            }
+            None => None,
+        };
         let m = Measures {
             use_,
             errors,
@@ -180,7 +219,101 @@ impl Command for Health {
             said,
             roles,
             unread,
+            retiring: feature.is_retiring(),
+            completion,
+            targets: feature.targets,
+            mood: mood.ok().flatten(),
         };
         Ok(feature_health::judge(&key, &feature.name, &env, m))
+    }
+}
+
+/// The input of `features.handbook`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct HandbookInput {
+    /// Project id.
+    pub project: String,
+    /// The environment the health is read in (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+}
+
+/// `features.handbook`: the product handbook (#1081, D-174).
+pub struct Handbook;
+
+impl Command for Handbook {
+    const NAME: &'static str = "features.handbook";
+    const ACCESS: Access = Access::Read;
+    type Input = HandbookInput;
+    type Output = crate::handbook::Handbook;
+
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: HandbookInput,
+    ) -> Result<crate::handbook::Handbook, Error> {
+        let env = environment(input.environment.as_deref())?;
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let Some((map, version)) = host.feature_map(&p.id).await else {
+            return Err(no_map());
+        };
+        let health = host.handbook_health(&p.id, &env, version).await;
+        let tickets = super::tickets::load(host.meta(), &p.id);
+        let history = crate::inforce::History::load(host.meta(), &p.id, &env);
+        let users = host.meta().users().unwrap_or_default();
+        Ok(crate::handbook::build(&crate::handbook::Sources {
+            project: &p.id,
+            environment: &env,
+            map: &map,
+            version,
+            health: health.as_ref(),
+            tickets: &tickets,
+            history: &history,
+            users: &users,
+        }))
+    }
+}
+
+/// The environment asked for: production when absent.
+fn environment(asked: Option<&str>) -> Result<String, Error> {
+    match asked.map(str::trim) {
+        None | Some("") => Ok(crate::releases::PRODUCTION.to_owned()),
+        Some(e) if e.len() > MAX_TEXT => Err(Error::Invalid(format!(
+            "environment is longer than {MAX_TEXT} bytes"
+        ))),
+        Some(e) => Ok(e.to_owned()),
+    }
+}
+
+fn no_map() -> Error {
+    Error::Invalid("no feature map: declare the features first".to_owned())
+}
+
+/// `features.subtraction`: the subtraction review (#1082, D-176). Takes
+/// the handbook's input.
+pub struct Subtraction;
+
+impl Command for Subtraction {
+    const NAME: &'static str = "features.subtraction";
+    const ACCESS: Access = Access::Read;
+    type Input = HandbookInput;
+    type Output = crate::subtraction::Subtraction;
+
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: HandbookInput,
+    ) -> Result<crate::subtraction::Subtraction, Error> {
+        let env = environment(input.environment.as_deref())?;
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let Some((map, version)) = host.feature_map(&p.id).await else {
+            return Err(no_map());
+        };
+        crate::subtraction::read(host, &p.id, &env, &map, version)
+            .await
+            .map_err(|e| match e {
+                crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+                crate::EngineError::Query(_) => Error::Unavailable(e.to_string()),
+            })
     }
 }

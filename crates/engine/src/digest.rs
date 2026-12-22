@@ -88,6 +88,11 @@ pub struct Digest {
     /// when there was none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feedback: Option<crate::digest_week::FeedbackWeek>,
+    /// How people feel this week against the week before (#1118, D-178):
+    /// the mood check's net score with its range, counts only. None when
+    /// nobody was asked and nobody answered in the two weeks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<crate::mood_score::MoodScore>,
 }
 
 /// A feature map push inside the digest's 14 days (#1001).
@@ -400,6 +405,9 @@ pub async fn digest(
         d.tasks.sort_by_key(|t| std::cmp::Reverse(t.1.now));
     }
     let board = crate::board(q, project, &f, map).await?;
+    // How people feel (#1118): the board's own read, over its last 7 days
+    // and the 7 before, as every number of the digest.
+    d.mood = board.mood;
     d.insights = board.insights.into_iter().take(3).collect();
     Ok(d)
 }

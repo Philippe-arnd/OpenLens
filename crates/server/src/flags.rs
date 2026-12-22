@@ -168,19 +168,24 @@ pub(crate) async fn public(
     let replay = crate::replay::rate(&state, &project.id, "UTC").await;
     // The project's other hosts in this page's environment (#710, D-112).
     let sisters = crate::environments::sister_hosts(&state, &project.id, &headers);
-    (
-        StatusCode::OK,
-        cors,
-        Json(json!({
-            "flags": on,
-            "variants": variants,
-            "surveys": surveys,
-            "replay_rate": replay.rate,
-            "sample_rate": replay.sample_rate,
-            "sister_hosts": sisters,
-        })),
-    )
-        .into_response()
+    let mut body = json!({
+        "flags": on,
+        "variants": variants,
+        "surveys": surveys,
+        "replay_rate": replay.rate,
+        "sample_rate": replay.sample_rate,
+        "sister_hosts": sisters,
+    });
+    // The mood check (#1083, D-177), only while it is on: the map's
+    // success events, which the prompt may follow.
+    if openlens_engine::commands::mood::is_on(&state.meta, &project.id) {
+        let after = map
+            .as_ref()
+            .map(|(m, _)| openlens_engine::commands::mood::success_events(m))
+            .unwrap_or_default();
+        body["mood"] = json!(after);
+    }
+    (StatusCode::OK, cors, Json(body)).into_response()
 }
 
 fn guard(state: &AppState, headers: &HeaderMap) -> Option<Response> {

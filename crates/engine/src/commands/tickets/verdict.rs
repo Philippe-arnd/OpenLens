@@ -173,7 +173,7 @@ pub(super) fn sd(v: &[f64]) -> f64 {
 pub(super) fn flag_verdict(t: &Ticket, c: &Cohort, share: bool) -> Verdict {
     let delta = c.with - c.without;
     let clear = c.p.is_some_and(|p| p < crate::stats::ALPHA);
-    let ev = format!(
+    let mut ev = format!(
         "Flag cohorts: {} with `{}` ({} sessions) vs {} without it ({} sessions) since the release · {}",
         fmt(c.with, share),
         c.flag,
@@ -188,6 +188,14 @@ pub(super) fn flag_verdict(t: &Ticket, c: &Cohort, share: bool) -> Verdict {
             |p| format!("p = {p:.3}")
         )
     );
+    // A retirement (#1082, D-176): say what the cohorts leave out.
+    if let Some(gone) = crate::subtraction::retired_by(&c.flag) {
+        ev.push_str(&format!(
+            " · `{gone}` is hidden with the flag and left out of task completion on both sides. \
+             Retention and feedback are not measured: read what users say too. \
+             No clear change does not prove that removing it is safe."
+        ));
+    }
     Verdict::new(word(clear, delta, t.up), "flag", ev)
 }
 

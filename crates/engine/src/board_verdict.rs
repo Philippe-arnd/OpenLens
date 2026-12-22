@@ -470,6 +470,8 @@ mod tests {
             score: 1.0,
             subject: subject.into(),
             figure: None,
+            app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         }
     }
 

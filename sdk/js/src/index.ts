@@ -16,10 +16,12 @@ import { Repeats, errorKey } from "./repeats";
 import { type Decision, type Draw, decide, drawEvents, sample, validRate } from "./sampling";
 import { type Sender, type Store, UnloadBudget, clearParked, park, takeParked } from "./unload";
 import { mayAdopt, takeAnon, validSisters, withAnon } from "./link";
+import { type MoodBridge, due } from "./mood-rules";
 
 declare global {
   interface Window {
     __openlensReplay?: Bridge;
+    __openlensMood?: MoodBridge;
   }
 }
 
@@ -280,11 +282,44 @@ export function track(event: string, props?: Props): void {
     window.__openlensReplay?.wake?.();
   }
   maybeSurvey(event);
+  window.__openlensMood?.seen?.(event);
+}
+
+/** Load one of OpenLens's lazy bundles (`/r.js`, `/s.js`, `/m.js`: the
+ * server serves `/c.js` with their hashed URLs in their place). */
+function script(host: string, file: string): void {
+  const s = document.createElement("script");
+  s.src = host.replace(/\/$/, "") + file;
+  s.async = true;
+  document.head.appendChild(s);
+}
+
+/** The mood check (#1083, D-177): `/flags` lists the success events it may
+ * follow while the project has it on. Its prompt (`/m.js`) loads only when
+ * it may show: consent granted, not cookieless, not internal, and this
+ * browser due (asked 30 days ago or more). */
+function startMood(after: unknown): void {
+  if (!cfg || cfg.cookieless || consent !== "granted" || state.dims.internal || !Array.isArray(after) || window.__openlensMood) return;
+  const key = storageKey();
+  try {
+    if (!due(localStorage.getItem(`${key}_mood`), Date.now())) return;
+  } catch {
+    return;
+  }
+  window.__openlensMood = {
+    after: after.filter((e): e is string => typeof e === "string"),
+    key,
+    allowed: () => consent === "granted" && !state.dims.internal,
+    busy: () => surveyOpen,
+    track,
+    flush,
+  };
+  script(cfg.host, "/m.js");
 }
 
 /** Show a micro-survey after its trigger event, once per user. */
 function maybeSurvey(event: string): void {
-  if (surveyOpen || consent !== "granted" || !cfg) return;
+  if (surveyOpen || window.__openlensMood?.open || consent !== "granted" || !cfg) return;
   const done = (k: string) => {
     try {
       return store().getItem(`${storageKey()}_survey_${k}`) === "1";
@@ -310,15 +345,10 @@ function maybeSurvey(event: string): void {
     __openlensSurveyShow?: () => void;
   };
   w.__openlensSurvey = { survey: s, answer: (v) => close({ $answer: v }), dismiss: () => close({ $dismissed: true }) };
-  const host = cfg.host.replace(/\/$/, "");
+  const host = cfg.host;
   setTimeout(() => {
     if (w.__openlensSurveyShow) w.__openlensSurveyShow();
-    else {
-      const el = document.createElement("script");
-      el.src = `${host}/s.js`;
-      el.async = true;
-      document.head.appendChild(el);
-    }
+    else script(host, "/s.js");
   }, 1200);
 }
 
@@ -349,6 +379,7 @@ function loadFlags(): void {
     .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown; sample_rate?: unknown } | null) => {
       if (Array.isArray(j?.surveys)) activeSurveys = j.surveys;
       if (j) sisterHosts = validSisters((j as Record<string, unknown>).sister_hosts);
+      if (j) startMood((j as Record<string, unknown>).mood);
       // A server without sampling (no `replay_rate`) records every session.
       const rate = j ? (validRate(j.replay_rate) ?? 1) : undefined;
       // And without a budget (no `sample_rate`) every session sends all.
@@ -948,12 +979,7 @@ function startReplay(): void {
       return d?.on;
     },
   };
-  const load = () => {
-    const s = document.createElement("script");
-    s.src = `${c.host.replace(/\/$/, "")}/r.js`;
-    s.async = true;
-    document.head.appendChild(s);
-  };
+  const load = () => script(c.host, "/r.js");
   const idle = (window as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
   if (document.readyState === "complete") (idle ?? setTimeout)(load);
   else addEventListener("load", () => (idle ?? setTimeout)(load));

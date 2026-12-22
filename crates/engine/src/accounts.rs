@@ -3,8 +3,10 @@
 //! known users, the active ones and their share, the weekly return of its
 //! users, the users it lost, its plan, and a state (healthy, at risk,
 //! inactive). Accounts with fewer than 3 known users are counted together
-//! as small accounts, never named. For an internal tool an account reads
-//! as a team; the code says account. Definitions in `docs/kpis.md`.
+//! as small accounts, never named. How its people feel (#1120) shows only
+//! once 3 different people in it answered the mood check. For an internal
+//! tool an account reads as a team; the code says account. Definitions in
+//! `docs/kpis.md`.
 
 use std::collections::BTreeMap;
 
@@ -91,6 +93,11 @@ pub struct AccountHealth {
     pub last_active: Option<String>,
     /// Its state.
     pub state: AccountState,
+    /// How its people feel (#1120): the mood check's answers of the last
+    /// [`DAYS`] days, only when at least
+    /// [`crate::mood_score::MIN_PEOPLE`] different people in it answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<crate::mood_score::GroupMood>,
 }
 
 /// The accounts with fewer than [`MIN_USERS`] known users, together.
@@ -222,6 +229,8 @@ pub fn assemble(
             plan,
             last_active: a.last.clone(),
             state: state(users, a),
+            // Read by `accounts.list` (#1120).
+            mood: None,
         });
     }
     out.sort_by(|x, y| {

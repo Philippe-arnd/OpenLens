@@ -3,11 +3,13 @@
 //! can apply: coverage (pages and clicks no feature claims), overlapping
 //! routes, dead features, success events that never fire or fire on every
 //! use, `data-feature` values the map does not declare, and `requires`
-//! that usage contradicts. Plus the per-feature numbers (30 days against
-//! the 30 before), roll-ups by area and the adoption ladder. Since #283,
-//! also features cut too big or too small and steps out of order
-//! (`mapshape`), routes new in the latest release that no feature claims
-//! (`drift`) and the relations inferred between features (`relations`).
+//! that usage contradicts; a feature's `stage` and `cadence` say when a
+//! quiet spell is expected (#1080, D-172). Plus the per-feature numbers
+//! (30 days against the 30 before), roll-ups by area and the adoption
+//! ladder. Since #283, also features cut too big or too small and steps
+//! out of order (`mapshape`), routes new in the latest release that no
+//! feature claims (`drift`) and the relations inferred between features
+//! (`relations`).
 //!
 //! Scoring (documented in docs/agents/analyze.md): 100, minus up to 40
 //! for coverage (40 × the share of pages and clicks without a feature),
@@ -19,7 +21,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, OCCURRENCES, Result, int, source, text};
+use crate::{Filters, Result, int, source, text};
 
 /// Below this many users, rates are not judged.
 const MIN_USERS: i64 = 20;
@@ -36,7 +38,8 @@ const FALLBACK_LABELS: usize = 5;
 pub struct Finding {
     /// `coverage`, `overlap`, `dead`, `success_never`, `success_always`,
     /// `undeclared`, `requires`, `too_big`, `too_small`, `step_order`, `drift`,
-    /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999).
+    /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999),
+    /// `event_missing`, `prop_missing`, `event_undeclared` (#1079).
     pub kind: &'static str,
     /// `error` or `warning`, which lower the score, or `info`, which
     /// does not.
@@ -74,7 +77,8 @@ pub struct FeatureHealth {
     pub prev_users: i64,
     /// Users who reached success, the 30 days before.
     pub prev_success_users: i64,
-    /// `ok`, `dead`, `no_success`, `low_sample` or `issues`.
+    /// `ok`, `dead`, `quiet` (unused, as its stage or cadence allows,
+    /// #1080), `no_success`, `low_sample` or `issues`.
     pub status: &'static str,
     /// Why it is `low_sample` and not `dead` with a solo audience (#1002).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,6 +148,10 @@ pub struct MapHealth {
     pub relations: Vec<crate::relations::Relation>,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
     pub unavailable_days: Vec<String>,
+    /// The events the map declares, with what arrived in 30 days (#1079,
+    /// D-175); empty when it declares none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub declared_events: Vec<crate::tracking::Declared>,
 }
 
 /// Turn a path into a route pattern: ids (digits, long hex, uuids) become `:id`.
@@ -212,6 +220,9 @@ pub struct Usage {
     /// not a `data-feature` of their element (#988): (feature, author
     /// label, clicks), most clicked first.
     pub fallback: Vec<(String, Option<String>, i64)>,
+    /// What arrived of the declared events (#1079): read only when the
+    /// map declares some.
+    pub tracking: crate::tracking::Observed,
 }
 
 fn finding(
@@ -231,6 +242,21 @@ fn finding(
         evidence,
         fix,
         impact,
+    }
+}
+
+/// How a feature nobody used in 30 days is reported, from what the map
+/// says of it (#1080, D-172): not at all when it is retiring (its fall is
+/// expected), `info` when it is occasional or monthly with use the 30 days
+/// before (one quiet month may be normal), else a `warning`.
+fn unused_level(f: &openlens_featuremap::Feature, prev_uses: i64) -> Option<&'static str> {
+    if f.is_retiring() {
+        return None;
+    }
+    match f.cadence.as_deref() {
+        Some("occasional") => Some("info"),
+        Some("monthly") if prev_uses > 0 => Some("info"),
+        _ => Some("warning"),
     }
 }
 
@@ -301,22 +327,55 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             continue;
         }
         if r.uses == 0 {
-            r.status = "dead";
+            // What the map says of it (#1080, D-172): a retiring feature's
+            // quiet spell is expected; an occasional one's, or a monthly
+            // one's after a month with use, may be normal.
+            let level = unused_level(f, r.prev_uses);
+            r.status = if level == Some("warning") {
+                "dead"
+            } else {
+                "quiet"
+            };
+            let Some(level) = level else {
+                continue;
+            };
             let had = if r.prev_uses > 0 {
                 format!("{} events the 30 days before", r.prev_uses)
             } else {
                 "none the 30 days before either".to_owned()
             };
+            let (message, fix) = if level == "info" {
+                (
+                    format!(
+                        "`{}` was not used in 30 days, which can be normal for {} feature",
+                        f.key,
+                        if f.cadence.as_deref() == Some("occasional") {
+                            "an occasional"
+                        } else {
+                            "a monthly"
+                        }
+                    ),
+                    format!(
+                        "# If people should have used it, check the wiring (routes {:?}, data-feature=\"{}\")",
+                        f.entry.routes, f.key
+                    ),
+                )
+            } else {
+                (
+                    format!("`{}` was not used in 30 days", f.key),
+                    format!(
+                        "# Check the wiring (routes {:?}, data-feature=\"{}\"), or remove the feature if it is gone:\n- key: {}   # delete this entry",
+                        f.entry.routes, f.key, f.key
+                    ),
+                )
+            };
             findings.push(finding(
                 "dead",
-                "warning",
+                level,
                 Some(&f.key),
-                format!("`{}` was not used in 30 days", f.key),
+                message,
                 format!("0 events in 30 days, {had}"),
-                Some(format!(
-                    "# Check the wiring (routes {:?}, data-feature=\"{}\"), or remove the feature if it is gone:\n- key: {}   # delete this entry",
-                    f.entry.routes, f.key, f.key
-                )),
+                Some(fix),
                 r.prev_uses.max(1),
             ));
             continue;
@@ -361,6 +420,30 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             ));
         }
     }
+    // The tracking plan (#1079, D-175): an `event_missing` on a success
+    // event replaces its `success_never`.
+    let used: HashSet<&str> = rows
+        .iter()
+        .filter(|r| r.uses > 0)
+        .map(|r| r.key.as_str())
+        .collect();
+    let tracked = crate::tracking::findings(m, &u.tracking, &used, u.audience.is_solo());
+    let replaced: HashSet<String> = tracked
+        .iter()
+        .filter(|(event, f)| {
+            f.kind == "event_missing"
+                && m.features.iter().any(|x| {
+                    f.feature.as_deref() == Some(x.key.as_str())
+                        && x.success.as_deref() == Some(event.as_str())
+                })
+        })
+        .filter_map(|(_, f)| f.feature.clone())
+        .collect();
+    findings.retain(|f| {
+        !(f.kind == "success_never" && f.feature.as_ref().is_some_and(|k| replaced.contains(k)))
+    });
+    findings.extend(tracked.into_iter().map(|(_, f)| f));
+    out.declared_events = crate::tracking::declared(m, &u.tracking);
     // Coverage and unmapped pages.
     let total: i64 = u.paths.iter().map(|(_, n, _)| n).sum();
     let mapped: i64 = u
@@ -752,239 +835,15 @@ async fn measure(
         crate::audience::read(q, project, chrono::Utc::now())
     );
     (u.sessions, u.drift, u.relations, u.audience) = (s?, d?, Some(rel?), who?);
+    let release = u.drift.release.clone().zip(u.drift.since);
+    u.tracking = crate::tracking::load(q, project, m, f, release).await?;
     let mut h = assess(m, &u);
     h.unavailable_days = gone?;
     Ok(h)
 }
 
-/// One feature in depth (#240): its definition, health, numbers by role,
-/// top pages and where it sits on the ladder. Bounded, for agents.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct FeatureContext {
-    /// The feature as declared.
-    pub definition: Option<openlens_featuremap::Feature>,
-    /// Its numbers (30 days vs the 30 before).
-    pub health: Option<FeatureHealth>,
-    /// Findings about it.
-    pub findings: Vec<Finding>,
-    /// (canonical role, users, success users), last 30 days.
-    pub roles: Vec<(String, i64, i64)>,
-    /// (path, events), top 10, last 30 days.
-    pub pages: Vec<(String, i64)>,
-    /// Rungs where it is the prerequisite or the next step.
-    pub ladder: Vec<Rung>,
-    /// Features that require it.
-    pub required_by: Vec<String>,
-    /// Other features in its area.
-    pub area_peers: Vec<String>,
-    /// Use per release, newest first (#411), last 90 days, each counted
-    /// with the map version in force (#283).
-    pub releases: Vec<FeatureRelease>,
-    /// The releases whose code change touched it (#576), newest first:
-    /// `(release, changed files matching its code paths)`. Empty when no
-    /// release was matched (no git host link, or no `paths` declared).
-    pub touched_by: Vec<(String, i64)>,
-    /// Inferred relations it is part of (#283).
-    pub relations: Vec<crate::relations::Relation>,
-    /// Errors in the sessions that used it (#411), most users first, last 30 days.
-    pub errors: Vec<FeatureError>,
-    /// Latest sessions that used it (#411; the page keeps those with a replay).
-    pub sessions: Vec<FeatureSession>,
-    /// Flags active while it was used (#411, from `$flags`), last 30 days.
-    pub flags: Vec<FeatureFlag>,
-}
-
 pub use crate::inforce::FeatureRelease;
-
-/// An error message seen in sessions that used a feature.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct FeatureError {
-    /// One message.
-    pub message: String,
-    /// Occurrences.
-    pub count: i64,
-    /// Users hit.
-    pub users: i64,
-    /// The session of the latest one.
-    pub last_session: Option<String>,
-}
-
-/// A session that used a feature.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct FeatureSession {
-    /// Session id.
-    pub session_id: String,
-    /// Who.
-    pub distinct_id: String,
-    /// When it last used the feature.
-    pub at: String,
-    /// It reached the success event.
-    pub succeeded: bool,
-}
-
-/// A flag active while a feature was used.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct FeatureFlag {
-    /// Flag key.
-    pub flag: String,
-    /// Users of the feature with it on.
-    pub users: i64,
-    /// Of whom reached the success event.
-    pub success_users: i64,
-}
-
-/// [`FeatureContext`] for `key` (its current key or a former one).
-/// `history` holds the stored map versions and the recorded releases, for
-/// the releases (#283, D-070); record what they derived with
-/// [`crate::inforce::record`].
-pub async fn feature_context(
-    q: &QueryEngine,
-    project: &str,
-    m: &FeatureMap,
-    history: &crate::inforce::History,
-    f: &Filters,
-    key: &str,
-) -> Result<Option<FeatureContext>> {
-    let q = &q.with_params(&f.params()?);
-    let Some(key) = m.current_key(key).map(str::to_owned) else {
-        return Ok(None);
-    };
-    let def = m.features.iter().find(|x| x.key == key).cloned();
-    // The map's stored version, when `m` is one: its rolled-up days are
-    // read from the rollups (#483, D-054).
-    let version = history
-        .versions
-        .iter()
-        .filter(|h| h.map == *m)
-        .map(|h| h.version)
-        .max();
-    let days = crate::mapdays::MapDays::load(q, project, version).await?;
-    let health = measure(q, project, m, &days, f).await?;
-    let src = source(Some(m));
-    let w30 = f.clause(30)?;
-    let k = crate::lit(&key)?;
-    let succ = def
-        .as_ref()
-        .and_then(|d| d.success.as_deref())
-        .and_then(|s| crate::lit(s).ok());
-    let roles = days.roles_sql(m, f, &key, succ.is_some())?;
-    let pages = format!(
-        "SELECT path, count(*) AS n FROM {src} WHERE {w30} AND feature = {k} AND path IS NOT NULL \
-         GROUP BY path ORDER BY n DESC LIMIT 10"
-    );
-    let ok = succ.as_deref().unwrap_or("NULL");
-    let errors = format!(
-        "SELECT coalesce(error_message, '(no message)') AS msg, \
-         sum({OCCURRENCES}) AS n, count(DISTINCT distinct_id) AS u, last_value(session_id ORDER BY timestamp) AS last_session \
-         FROM {src} WHERE {w30} AND event = '$error' AND session_id IN \
-         (SELECT DISTINCT session_id FROM {src} WHERE {w30} AND feature = {k}) \
-         GROUP BY 1 ORDER BY u DESC, n DESC LIMIT 10"
-    );
-    let sessions = format!(
-        "SELECT session_id, min(distinct_id) AS who, CAST(max(timestamp) AS VARCHAR) AS at, \
-         max(CASE WHEN event = {ok} THEN 1 ELSE 0 END) AS ok \
-         FROM {src} WHERE {w30} AND feature = {k} AND session_id IS NOT NULL \
-         GROUP BY session_id ORDER BY at DESC LIMIT 50"
-    );
-    let flags = format!(
-        "WITH y AS (SELECT distinct_id, event, unnest(string_to_array(flags, ',')) AS flag \
-           FROM {src} WHERE {w30} AND feature = {k} AND flags IS NOT NULL) \
-         SELECT flag, count(DISTINCT distinct_id) AS u, \
-         count(DISTINCT CASE WHEN event = {ok} THEN distinct_id END) AS s \
-         FROM y WHERE flag <> '' GROUP BY flag ORDER BY u DESC LIMIT 10"
-    );
-    let (r, p, rel, err, ses, fl) = futures::join!(
-        q.sql(project, &roles),
-        q.sql(project, &pages),
-        crate::inforce::releases(q, project, m, history, f, &key),
-        q.sql(project, &errors),
-        q.sql(project, &sessions),
-        q.sql(project, &flags)
-    );
-    let area = def.as_ref().and_then(|d| d.area.clone());
-    Ok(Some(FeatureContext {
-        health: health.features.iter().find(|x| x.key == key).cloned(),
-        findings: health
-            .findings
-            .iter()
-            .filter(|x| x.feature.as_deref() == Some(key.as_str()))
-            .cloned()
-            .collect(),
-        roles: r?
-            .rows
-            .iter()
-            .filter_map(|x| Some((text(x, "role")?, int(x, "u"), int(x, "s"))))
-            .collect(),
-        pages: p?
-            .rows
-            .iter()
-            .filter_map(|x| Some((text(x, "path")?, int(x, "n"))))
-            .collect(),
-        ladder: health
-            .ladder
-            .iter()
-            .filter(|x| x.from == key || x.to == key)
-            .cloned()
-            .collect(),
-        required_by: m
-            .features
-            .iter()
-            .filter(|x| x.requires.contains(&key))
-            .map(|x| x.key.clone())
-            .collect(),
-        area_peers: m
-            .features
-            .iter()
-            .filter(|x| area.is_some() && x.area == area && x.key != key)
-            .map(|x| x.key.clone())
-            .collect(),
-        releases: rel?,
-        touched_by: crate::release_features::touched_by(history, &key, def.as_ref()),
-        relations: health
-            .relations
-            .iter()
-            .filter(|x| x.first == key || x.then == key)
-            .cloned()
-            .collect(),
-        errors: err?
-            .rows
-            .iter()
-            .map(|x| FeatureError {
-                // A JSON string body: undo its escapes.
-                message: text(x, "msg")
-                    .map(|m| serde_json::from_str(&format!("\"{m}\"")).unwrap_or(m))
-                    .unwrap_or_default(),
-                count: int(x, "n"),
-                users: int(x, "u"),
-                last_session: text(x, "last_session"),
-            })
-            .collect(),
-        sessions: ses?
-            .rows
-            .iter()
-            .filter_map(|x| {
-                Some(FeatureSession {
-                    session_id: text(x, "session_id")?,
-                    distinct_id: text(x, "who").unwrap_or_default(),
-                    at: text(x, "at").unwrap_or_default(),
-                    succeeded: int(x, "ok") > 0,
-                })
-            })
-            .collect(),
-        flags: fl?
-            .rows
-            .iter()
-            .filter_map(|x| {
-                Some(FeatureFlag {
-                    flag: text(x, "flag")?,
-                    users: int(x, "u"),
-                    success_users: int(x, "s"),
-                })
-            })
-            .collect(),
-        definition: def,
-    }))
-}
+pub use context::{FeatureContext, FeatureError, FeatureFlag, FeatureSession, feature_context};
 
 /// One feature's clicks that fell back to it from the route (#988): all of
 /// them, by author label, and those with no label.
@@ -995,6 +854,7 @@ struct Fallback<'a> {
     bare: i64,
 }
 
+mod context;
 mod shared;
 #[cfg(test)]
 mod tests;

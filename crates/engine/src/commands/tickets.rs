@@ -67,7 +67,7 @@ pub const INCONCLUSIVE: &str = "inconclusive";
 pub struct Ticket {
     /// Stable id of the finding: kind + subject + project, not its numbers.
     pub fp: String,
-    /// `insight`, `error`, `goal` or `map`.
+    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire`.
     pub kind: String,
     /// What the finding is about, within its kind.
     pub subject: String,
@@ -126,6 +126,10 @@ pub struct Draft {
     pub ticket: Ticket,
     /// Its body, in Markdown.
     pub markdown: String,
+    /// The app outcomes the change serves (#1077, D-171), also named in
+    /// the body; none when the map declares none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Named>,
 }
 
 /// The project's GitHub repository, as the host sets it: GitHub's API
@@ -203,6 +207,9 @@ pub async fn draft<H: Host>(
             {
                 Some(key.to_owned())
             }
+            // A retirement (#1082): the flag that hides the feature.
+            ("retire", _) => Some(crate::subtraction::retire_flag(subject))
+                .filter(|f| crate::insights::valid_flag(f)),
             _ => None,
         },
     };
@@ -252,18 +259,42 @@ pub async fn draft<H: Host>(
                         .find(|c| c.subject == s)
                         .ok_or("This card is not among the insights any more.")?
                 }
+                // What unhappy sessions have in common (#1085, D-181):
+                // `unhappy:<family>:<what>`, from the insights' cards.
+                None if k == "unhappy" => crate::unhappy::read::cards(host, p, &f)
+                    .await
+                    .map(|(cards, _)| cards)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|c| c.subject == s)
+                    .ok_or("This card is not among the insights any more.")?,
                 None => return Err("This card is not on the board any more.".into()),
             };
-            let metric = feature_of(&c.subject)
+            // An `unhappy` card measures its feature's success when it has
+            // one: the feature used, or the page of the friction or the
+            // poor vital.
+            let about = match (c.kind, &map) {
+                ("unhappy", Some((m, _))) => crate::outcomes::card_feature(m, c.kind, &c.subject)
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => c.subject.clone(),
+            };
+            let metric = feature_of(&about)
                 .map_or_else(|| "error_rate".to_owned(), |f| format!("success:{f}"));
+            let mut links = vec![
+                format!("Focus board: {base}"),
+                format!("Replays: {base}/replays"),
+            ];
+            links.extend(
+                c.sessions
+                    .iter()
+                    .map(|id| format!("Not great session: {base}/replays/{id}")),
+            );
             (
                 c.title.clone(),
                 c.title.clone(),
                 vec![c.evidence.clone()],
-                vec![
-                    format!("Focus board: {base}"),
-                    format!("Replays: {base}/replays"),
-                ],
+                links,
                 Some(metric),
                 format!(
                     "If we act on it ({}), the metric below improves.",
@@ -433,6 +464,45 @@ pub async fn draft<H: Host>(
                 ),
             )
         }
+        // A candidate of the subtraction review (#1082, D-176): `<feature>`.
+        "retire" => {
+            let (m, v) = map.as_ref().ok_or("No feature map.")?;
+            let x = crate::subtraction::read(host, &p.id, &f.environment, m, *v)
+                .await
+                .map_err(|e| e.to_string())?
+                .features
+                .into_iter()
+                .find(|x| x.key == subject && matches!(x.verdict, "retire" | "simplify"))
+                .ok_or("The subtraction review does not list this feature to retire any more.")?;
+            let plan = x
+                .retire
+                .as_ref()
+                .ok_or("Its key is too long for a flag key (64 characters).")?;
+            let steps: String = plan
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| format!("{}. {s}\n", i + 1))
+                .collect();
+            (
+                format!(
+                    "Retire {}: hide it behind `{}`, then remove it",
+                    x.name,
+                    flag.as_deref().unwrap_or(&plan.flag)
+                ),
+                format!("{}\n\nRetire it as a measured change:\n\n{steps}", x.why),
+                x.evidence(),
+                vec![
+                    format!("Feature: {base}/features/{}", x.key),
+                    format!("Feature map: {base}/features"),
+                ],
+                Some("task_completion".to_owned()),
+                format!(
+                    "If nobody needs {}, hiding it changes neither task completion (without it) nor sessions with errors, and its code can go.",
+                    x.name
+                ),
+            )
+        }
         _ => return Err("Unknown kind of finding.".into()),
     };
     let (current, n) = match metric.as_deref() {
@@ -453,8 +523,23 @@ pub async fn draft<H: Host>(
         if share { t.clamp(0.0, 1.0) } else { t.max(0.0) }
     });
     let check = (chrono::Utc::now() + chrono::Duration::days(CHECK_DAYS)).format("%Y-%m-%d");
-    let mut md =
-        format!("## Problem\n\n{problem}\n\n## Evidence (OpenLens, current release {release})\n\n");
+    // The app outcomes behind the finding (#1077, D-171): a goal's KPI's,
+    // else its feature's.
+    let app_outcomes = match &map {
+        Some((m, _)) if kind == "goal" => metric
+            .as_deref()
+            .map(|k| crate::outcomes::of_kpi(m, k))
+            .unwrap_or_default(),
+        Some((m, _)) => crate::outcomes::of_finding(m, kind, subject),
+        None => Vec::new(),
+    };
+    let mut md = format!("## Problem\n\n{problem}\n");
+    if let Some((m, _)) = &map {
+        md.push_str(&crate::outcomes::markdown(m, &app_outcomes));
+    }
+    md.push_str(&format!(
+        "\n## Evidence (OpenLens, current release {release})\n\n"
+    ));
     for e in &evidence {
         md.push_str(&format!("- {e}\n"));
     }
@@ -477,7 +562,13 @@ pub async fn draft<H: Host>(
             None => "- Judged against the metric's normal weekly range before the release (mean ± 3σ of 8 weeks) when it has a weekly series, else before against after with a significance test for shares. A change within normal variation is inconclusive.\n".to_owned(),
         });
     }
-    md.push_str("\n## Acceptance criteria\n\n- [ ] This issue's link is recorded in OpenLens (`record_ticket`), so it measures the change.\n- [ ] The cause is found (replay or error trace) and fixed.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] No guardrail KPI gets worse.\n\n<sub>Drafted by OpenLens. Fingerprint `");
+    md.push_str("\n## Acceptance criteria\n\n- [ ] This issue's link is recorded in OpenLens (`record_ticket`), so it measures the change.\n");
+    md.push_str(if kind == "retire" {
+        "- [ ] `stage: retiring` is set on the feature in the map.\n- [ ] The feature is hidden while its flag is on, and the flag is on for a share of users first.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] Once the verdict is in and nothing got worse, the feature, its code and the flag are removed.\n"
+    } else {
+        "- [ ] The cause is found (replay or error trace) and fixed.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] No guardrail KPI gets worse.\n"
+    });
+    md.push_str("\n<sub>Drafted by OpenLens. Fingerprint `");
     let fp = short_hash(&format!("{}|{kind}|{subject}", p.id));
     md.push_str(&fp);
     md.push_str("`.</sub>\n");
@@ -502,6 +593,7 @@ pub async fn draft<H: Host>(
             recorded: false,
         },
         markdown: md,
+        app_outcomes,
     })
 }
 
@@ -771,7 +863,7 @@ impl Command for List {
 pub struct FindingInput {
     /// Project id.
     pub project: String,
-    /// `insight`, `error`, `goal` or `map`.
+    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire`.
     pub kind: String,
     /// The finding within its kind (`<kind>:<subject>` of an insight
     /// card, an error fingerprint, a goal id, `<kind>:<feature>` of a map

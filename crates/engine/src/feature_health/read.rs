@@ -1,7 +1,8 @@
 //! The measures of a feature's health (#1062, D-169), read from the
-//! events: its pages, who used it, the errors on its pages, its use per
-//! role and the speed of its pages with the cause of a slow one. Every
-//! query runs over [`crate::source`] with the filters' parameters.
+//! events: its pages, who used it, its tasks, the errors on its pages,
+//! its use per role and the speed of its pages (main content shown with
+//! the cause of a slow one, and the response to a click). Every query
+//! runs over [`crate::source`] with the filters' parameters.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +10,9 @@ use chrono::Utc;
 use openlens_query::QueryEngine;
 use serde_json::{Map, Value};
 
-use super::{DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, Use, rate, slow_cause};
+use super::{
+    Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, Use, rate, slow_cause,
+};
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
 use crate::{Filters, Result, float, int, text};
@@ -96,6 +99,42 @@ pub(crate) async fn usage(
         active: int(&row, "active"),
         prev_active: int(&row, "prev_active"),
         success: success.map(|_| (int(&row, "success"), int(&row, "prev_success"))),
+    })
+}
+
+/// Its tasks (#1078, D-165): the sessions that used it and those that
+/// reached its success event `success` (a success event counts for the
+/// feature it resolves to), now and before. A session crossing the cut
+/// counts in both windows, as with the errors.
+pub(crate) async fn completion(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    key: &str,
+    success: &str,
+) -> Result<Completion> {
+    let q = q.with_params(&f.params()?);
+    let (w, k, ok, cut) = (
+        f.clause(2 * DAYS)?,
+        crate::lit(key)?,
+        crate::lit(success)?,
+        cut(),
+    );
+    let sql = format!(
+        "SELECT count(DISTINCT CASE WHEN timestamp >= {cut} THEN session_id END) AS sessions, \
+         count(DISTINCT CASE WHEN timestamp >= {cut} AND event = {ok} THEN session_id END) AS completed, \
+         count(DISTINCT CASE WHEN timestamp < {cut} THEN session_id END) AS prev_sessions, \
+         count(DISTINCT CASE WHEN timestamp < {cut} AND event = {ok} THEN session_id END) AS prev_completed \
+         FROM {src} WHERE {w} AND feature = {k} AND session_id IS NOT NULL"
+    );
+    let r = q.sql(project, &sql).await?;
+    let row = r.rows.first().cloned().unwrap_or_default();
+    Ok(Completion {
+        sessions: int(&row, "sessions"),
+        completed: int(&row, "completed"),
+        prev_sessions: int(&row, "prev_sessions"),
+        prev_completed: int(&row, "prev_completed"),
     })
 }
 
@@ -187,7 +226,8 @@ fn part(r: &Map<String, Value>, k: &str) -> Option<f64> {
 }
 
 /// The speed of each page (LCP p75, last [`DAYS`] days) with the cause
-/// of a slow one, and the p75 over all of them with its measurements.
+/// of a slow one and its INP p75 (#1078), and the LCP p75 over all of
+/// them with its measurements.
 pub(crate) async fn speed(
     q: &QueryEngine,
     project: &str,
@@ -224,8 +264,23 @@ pub(crate) async fn speed(
     );
     let all =
         format!("SELECT approx_percentile_cont(v, 0.75) AS p75, count(*) AS n FROM ({base}) x");
-    let (rows, total) = futures::join!(q.sql(project, &per_page), q.sql(project, &all));
+    let inp = format!(
+        "SELECT path, approx_percentile_cont(v, 0.75) AS p75, count(*) AS n FROM \
+         (SELECT path, vital_value AS v FROM {src} WHERE {w} AND event = '$vital' \
+         AND vital_name = 'INP' AND vital_value IS NOT NULL AND path IN ({l})) x GROUP BY path"
+    );
+    let (rows, total, inp) = futures::join!(
+        q.sql(project, &per_page),
+        q.sql(project, &all),
+        q.sql(project, &inp)
+    );
     let rows = rows?.rows;
+    // The response to a click per page, for its targets and their drafts.
+    let inp: BTreeMap<String, (f64, i64)> = inp?
+        .rows
+        .iter()
+        .filter_map(|r| Some((text(r, "path")?, (part(r, "p75")?, int(r, "n")))))
+        .collect();
     let total = total?
         .rows
         .first()
@@ -287,6 +342,7 @@ pub(crate) async fn speed(
                         .and_then(|b| Some((b.leading()?, b.median_ms.as_ref().map(|x| x.server))));
                     slow_cause(m.phase, t, m.first_byte)
                 });
+            let (inp_p75, inp_samples) = inp.get(path).map_or((None, 0), |(v, n)| (Some(*v), *n));
             PageHealth {
                 path: path.clone(),
                 events: *events,
@@ -294,6 +350,8 @@ pub(crate) async fn speed(
                 samples,
                 rating,
                 cause,
+                inp_p75,
+                inp_samples,
                 ..PageHealth::default()
             }
         })

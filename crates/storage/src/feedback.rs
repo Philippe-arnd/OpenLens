@@ -1,6 +1,8 @@
 //! A feedback's text leaves the files after 90 days (#718, D-116): the
 //! `$feedback` row stays, with its feature and rating, so the counts per
-//! rating hold; the words a person wrote do not.
+//! rating hold; the words a person wrote do not. The mood check's answers
+//! (`$mood`, #1083, D-177) lose their text the same way, and keep their
+//! level.
 
 use std::fs;
 use std::path::Path;
@@ -9,14 +11,17 @@ use std::sync::Arc;
 use arrow::array::{Array, ArrayRef, RecordBatch, StringArray};
 use chrono::{DateTime, Utc};
 use openlens_event::feedback::{TEXT, TEXT_DAYS};
-use openlens_event::names::FEEDBACK;
+use openlens_event::names::{FEEDBACK, FEEDBACK_RECORDED, MOOD};
 
 use crate::{Result, project_dir, rewrite_day};
 
 /// The marker of a day already trimmed: its file listing then.
 const TRIMMED: &str = ".feedback-trimmed";
 
-/// Remove the text of every `$feedback` stored on a day older than
+/// The events whose `$text` a person wrote, or said and an agent recorded.
+const WITH_TEXT: [&str; 3] = [FEEDBACK, MOOD, FEEDBACK_RECORDED];
+
+/// Remove the text of every `$feedback` and `$mood` stored on a day older than
 /// [`TEXT_DAYS`]. Returns the feedbacks trimmed. A day is read again only
 /// when its files changed. Same preconditions as [`crate::erase`].
 pub fn trim_feedback(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
@@ -59,7 +64,7 @@ fn listing(date: &Path) -> Result<String> {
     Ok(names.join("\n"))
 }
 
-/// `b` with the text removed from `$feedback` properties.
+/// `b` with the text removed from the properties of [`WITH_TEXT`] events.
 fn without_text(b: &RecordBatch) -> Result<(RecordBatch, usize)> {
     let (Some(ev), Some((idx, props))) = (
         b.column_by_name("event")
@@ -80,7 +85,7 @@ fn without_text(b: &RecordBatch) -> Result<(RecordBatch, usize)> {
                 return None;
             }
             let raw = props.value(i);
-            if ev.is_null(i) || ev.value(i) != FEEDBACK {
+            if ev.is_null(i) || !WITH_TEXT.contains(&ev.value(i)) {
                 return Some(raw.to_owned());
             }
             let Ok(serde_json::Value::Object(mut m)) = serde_json::from_str(raw) else {

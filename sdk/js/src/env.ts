@@ -37,7 +37,7 @@ export function detectRelease(script?: HTMLScriptElement | null): string | undef
 
 /** OpenLens's own bundles, left out of the build fingerprint: an OpenLens
  * upgrade is not a release of the app. */
-const OWN_BUNDLES = ["/c.js", "/r.js", "/s.js"];
+const OWN_BUNDLES = ["/c.js", "/r.js", "/s.js", "/m.js"];
 
 /**
  * A short fingerprint of the build a page runs (#495): FNV-1a (32 bits, 8 hex

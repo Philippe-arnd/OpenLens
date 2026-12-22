@@ -146,7 +146,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",
-        "Map health: score and defects.",
+        "Map health: score and defects, each with a YAML fix, and the events the map declares with what arrived in 30 days (`declared_events`).",
     ),
     (
         "GET",
@@ -218,7 +218,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -314,7 +314,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feedback",
         "read",
-        "What users said (`$feedback`) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, and the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature and who sent them. Texts are removed after 90 days; the ratings stay.",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127). Texts are removed after 90 days; the ratings stay.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/feedback",
+        "write",
+        "Record what someone heard (`feedback.record`): `text` (no names or contact details), `source` (`conversation`, `email` or `support`), optional `feature` (a key of the map), `rating` (1 to 5) and `distinct_id` (the person, when known: then erased with them; refused for an erased person). Stored as a recorded feedback: listed by `feedback` with its source, never counted as the person's activity, its rating in no mean; the text is removed after 90 days.",
     ),
     (
         "POST",
@@ -754,6 +760,30 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/features/{key}/health",
         "read",
         "A feature's health in words (#1062): Healthy, Used but painful, Unused, Broken or Not enough data, from its adoption, the sessions with an error on its pages and its success event (last 30 days against the 30 before), where people struggle on it (frictions of its recorded sessions, last 14 days), the speed of its pages with the cause of a slow one, and its feedback. `reasons` gives each rule that holds with its window, `unchecked` the signals that could not be read, `signals` the five tiles, `pages`, `roles` and `frictions` the evidence. `env` picks the environment (production by default).",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/handbook",
+        "read",
+        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page judges it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/subtraction",
+        "read",
+        "The subtraction review (#1082): what each feature costs against what it gives. Effort: per feature, the releases of the environment deployed in the last 60 days that changed its code and the files they changed (matched through its `paths`, following `renamed_from`), or `effort_unknown` with why (no GitHub link, no release, none matched, no `paths`). Value: map health's uses, users and success over 30 days (and the 30 before), the share of the active users, accounts, the revenue of its success event and whether the board calls it a stick driver. `verdict`: `retire` (unused when its cadence and stage say it should be used), `simplify` (among the third most changed by 2 releases or more, used by under 10% of the active users, no stick driver, no revenue), `retiring`, `keep` or `not_judged` (beta, added in the last 30 days, a solo audience), with `why`; candidates first, with `retire` (the flag `retire-<key>`, the map change and the steps). Counts only, no commit author. `env` picks the environment (production by default).",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/mood",
+        "read",
+        "The mood check (#1083): `on` (the browser SDK asks the app's users \"How's it going today?\" with three answers), `every_days` (30: at most one prompt per browser in that time), `languages` (the page languages it speaks, English otherwise), `after` (the map's success events it may follow; with none, only quiet moments) and `how` to change it. Off by default.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/mood",
+        "admin",
+        "Turn the mood check on or off (`{\"on\": true}`). It changes what the app's users see, so it needs an admin: an agent files `mood.set` with `POST /api/projects/{project}/approvals` instead, and a person approves it.",
     ),
     ("GET", "/api/audit", "admin", "The audit log."),
     (

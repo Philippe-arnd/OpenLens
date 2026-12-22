@@ -63,7 +63,7 @@ fn the_filter_forms_keep_their_apply_button_without_script() {
         limit: 100,
         ..Default::default()
     };
-    let html = events(&demo(), &Board::default(), &[], &f, &eq, None).into_string();
+    let html = events(&demo(), &Board::default(), &[], &[], &f, &eq, None).into_string();
     let forms = marked_forms(&html);
     // The chips' forms and the refine form apply themselves with script.
     assert!(forms.len() > 1, "{html}");
@@ -101,7 +101,7 @@ fn an_empty_event_list_offers_to_clear_only_an_active_filter() {
             limit: 100,
             ..Default::default()
         };
-        events(&demo(), &Board::default(), &[], &f, &eq, None).into_string()
+        events(&demo(), &Board::default(), &[], &[], &f, &eq, None).into_string()
     };
     let plain = page(None);
     let filtered = page(Some("error"));

@@ -9,6 +9,18 @@
   `success` event. Add `data-feature="<key>"` to the feature's main control.
 - When you move, add or delete code, keep the `paths` of the features it belongs to current:
   each release's changed files are matched against them to say which features it touched.
+- When you add, rename or remove an `openlens.track()` call, update its feature's `events:` in the
+  same change: the event's name as the code sends it, `props` (its property names) and `required`
+  (those every one must carry). `openlens-cli features lint` warns when a declared event is not in
+  the code, and map health says when one stops arriving. Property names only, never a value.
+- When a person decides to retire a feature, retire it as a measured change rather than deleting it
+  at once: set its `stage: retiring`, hide it while the flag `retire-<key>` is on, roll that flag out
+  to a share of users, and record its ticket (`ticket_draft` with kind `retire`). Remove the feature,
+  its code and the flag once the verdict shows nothing got worse. The MCP tool `subtraction_review`
+  lists the candidates; never remove a feature on it alone.
+- Never turn on the mood check (the SDK asking users "How's it going today?") yourself: it changes
+  what the app's users see. Propose it with `request_approval` (command `mood.set`), and a person
+  approves it. `mood` says whether it is on.
 - When you add or rename a user role, map its raw value under `roles:`.
 - If the app sells plans and sends `plan` to `identify()`, keep `plans:` current like `roles:`:
   the canonical plans from lowest to highest, each with the raw values the code uses under `match`,

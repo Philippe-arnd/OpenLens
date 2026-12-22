@@ -46,6 +46,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("tickets.draft", "ticket_draft"),
     // OpenLens files no issue (D-166): the agent records the one it filed.
     ("tickets.record", "record_ticket"),
+    // What someone heard, recorded by the agent (#1130).
+    ("feedback.record", "record_feedback"),
     ("deploys.rotate_hook", "rotate_deploy_hook"),
     // #525: the tools of `mcp_commands.rs`, and the existing tools whose
     // REST route runs the command.
@@ -112,6 +114,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("announcements.close", "close_announcement"),
     ("announcements.delete", "delete_announcement"),
     ("announcements.send", "set_announcement_sending"),
+    // The mood check (#1083, D-177): read here; `mood.set` is filed with
+    // `request_approval` (below).
+    ("mood.get", "mood"),
     // The public status page (#561).
     ("status_page.get", "status_page"),
     ("status_page.set", "set_status_page"),
@@ -146,6 +151,10 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("frictions.list", "frictions"),
     // A feature's health in words (#1062).
     ("features.health", "feature_health"),
+    // The product handbook (#1081).
+    ("features.handbook", "handbook"),
+    // The subtraction review (#1082).
+    ("features.subtraction", "subtraction_review"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.
@@ -177,6 +186,9 @@ const PENDING: &[&str] = &[
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
     "approvals.decide",
+    // The mood check changes what the app's users see (#1083, D-177): an
+    // agent files it with `request_approval`, a person approves it.
+    "mood.set",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind

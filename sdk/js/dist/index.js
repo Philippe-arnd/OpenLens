@@ -10,8 +10,8 @@ function detectEnvironment(host) {
   }
   return "unknown";
 }
-function detectRelease(script) {
-  const fromScript = script == null ? void 0 : script.dataset.release;
+function detectRelease(script2) {
+  const fromScript = script2 == null ? void 0 : script2.dataset.release;
   if (fromScript) return fromScript;
   for (const name of ["openlens-release", "release"]) {
     const meta = document.querySelector(`meta[name="${name}"]`);
@@ -19,7 +19,7 @@ function detectRelease(script) {
   }
   return void 0;
 }
-var OWN_BUNDLES = ["/c.js", "/r.js", "/s.js"];
+var OWN_BUNDLES = ["/c.js", "/r.js", "/s.js", "/m.js"];
 function buildFingerprint(urls, origin, host) {
   const own = host ? OWN_BUNDLES.map((b) => host.replace(/\/$/, "") + b) : [];
   const kept = /* @__PURE__ */ new Set();
@@ -517,6 +517,15 @@ function mayAdopt(s) {
   return !s.uid && !s.last;
 }
 
+// src/mood-rules.ts
+var EVERY_DAYS = 30;
+var DAY_MS = 864e5;
+function due(last, now) {
+  const t = Number(last);
+  if (!last || !Number.isFinite(t)) return true;
+  return now - t >= EVERY_DAYS * DAY_MS;
+}
+
 // src/index.ts
 var VERSION = "0.0.0-openlens-version";
 var SESSION_GAP = 30 * 60 * 1e3;
@@ -643,7 +652,7 @@ function enqueue(event, sid, props) {
   if (queue.length > MAX_QUEUE) queue = queue.slice(-MAX_QUEUE);
 }
 function track(event, props) {
-  var _a, _b;
+  var _a, _b, _c, _d;
   if (!cfg || consent === "denied") return;
   touch();
   const d = drawEvents(state.es, state.sid, sampleRate, Math.random);
@@ -660,9 +669,35 @@ function track(event, props) {
     (_b = (_a = window.__openlensReplay) == null ? void 0 : _a.wake) == null ? void 0 : _b.call(_a);
   }
   maybeSurvey(event);
+  (_d = (_c = window.__openlensMood) == null ? void 0 : _c.seen) == null ? void 0 : _d.call(_c, event);
+}
+function script(host, file) {
+  const s = document.createElement("script");
+  s.src = host.replace(/\/$/, "") + file;
+  s.async = true;
+  document.head.appendChild(s);
+}
+function startMood(after) {
+  if (!cfg || cfg.cookieless || consent !== "granted" || state.dims.internal || !Array.isArray(after) || window.__openlensMood) return;
+  const key = storageKey();
+  try {
+    if (!due(localStorage.getItem(`${key}_mood`), Date.now())) return;
+  } catch {
+    return;
+  }
+  window.__openlensMood = {
+    after: after.filter((e) => typeof e === "string"),
+    key,
+    allowed: () => consent === "granted" && !state.dims.internal,
+    busy: () => surveyOpen,
+    track,
+    flush
+  };
+  script(cfg.host, "/m.js");
 }
 function maybeSurvey(event) {
-  if (surveyOpen || consent !== "granted" || !cfg) return;
+  var _a;
+  if (surveyOpen || ((_a = window.__openlensMood) == null ? void 0 : _a.open) || consent !== "granted" || !cfg) return;
   const done = (k) => {
     try {
       return store().getItem(`${storageKey()}_survey_${k}`) === "1";
@@ -684,15 +719,10 @@ function maybeSurvey(event) {
   };
   const w = window;
   w.__openlensSurvey = { survey: s, answer: (v) => close({ $answer: v }), dismiss: () => close({ $dismissed: true }) };
-  const host = cfg.host.replace(/\/$/, "");
+  const host = cfg.host;
   setTimeout(() => {
     if (w.__openlensSurveyShow) w.__openlensSurveyShow();
-    else {
-      const el2 = document.createElement("script");
-      el2.src = `${host}/s.js`;
-      el2.async = true;
-      document.head.appendChild(el2);
-    }
+    else script(host, "/s.js");
   }, 1200);
 }
 function feature(key, props) {
@@ -716,6 +746,7 @@ function loadFlags() {
     var _a2, _b2, _c, _d, _e;
     if (Array.isArray(j == null ? void 0 : j.surveys)) activeSurveys = j.surveys;
     if (j) sisterHosts = validSisters(j.sister_hosts);
+    if (j) startMood(j.mood);
     const rate2 = j ? (_a2 = validRate(j.replay_rate)) != null ? _a2 : 1 : void 0;
     if (j) {
       sampleRate = (_b2 = validRate(j.sample_rate)) != null ? _b2 : 1;
@@ -1202,12 +1233,7 @@ function startReplay() {
       return d == null ? void 0 : d.on;
     }
   };
-  const load2 = () => {
-    const s = document.createElement("script");
-    s.src = `${c.host.replace(/\/$/, "")}/r.js`;
-    s.async = true;
-    document.head.appendChild(s);
-  };
+  const load2 = () => script(c.host, "/r.js");
   const idle = window.requestIdleCallback;
   if (document.readyState === "complete") (idle != null ? idle : setTimeout)(load2);
   else addEventListener("load", () => (idle != null ? idle : setTimeout)(load2));

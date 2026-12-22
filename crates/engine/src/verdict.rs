@@ -47,6 +47,17 @@
 //! - **Outgoing dependencies** (#608, D-090): a host that fails more or
 //!   got slower is listed in [`Report::dependencies`], shown, never
 //!   judged: a dependency's trouble is usually not the release's fault.
+//!
+//! The map's stages (#1080, D-172, `verdict/stages.rs`): a retiring
+//! feature's success rate is shown, not judged; when only beta features
+//! got worse, the verdict is *regressed (low confidence)*; and a drop of
+//! the value number that came from them alone is shown, not judged.
+//!
+//! The answers to the mood check (#1119, D-179, `verdict/mood.rs`): the
+//! share of *Not great* answers, with floors of its own. Under 3 answers a
+//! side it is not judged, and the verdict says so; up to 30, a rise of 10
+//! points gives at most *regressed (low confidence)*, at once; from 30 a
+//! side, a rise of 10 points that is significant makes it regressed.
 
 use serde::Serialize;
 
@@ -60,12 +71,16 @@ pub use low_confidence::low_confidence;
 use low_confidence::{few, low_reasons};
 mod solo;
 pub use solo::compare;
+mod stages;
+pub use stages::set_stages;
 mod batch;
+mod mood;
 pub(crate) use batch::listed;
 pub use batch::{
     BASELINE_DAYS, Baseline, Batch, MAX_BATCH, Sample, WIDE_BASELINE_DAYS, candidates, cut, label,
     merge, server_side, short_baseline,
 };
+pub use mood::MIN_MOOD_RISE;
 
 /// Hours after which a release is judged whatever its traffic.
 pub const DUE_HOURS: i64 = 24;
@@ -222,6 +237,23 @@ pub struct Side {
     /// [`Side::releases`] order: what a regression is attributed with.
     #[serde(skip)]
     pub touched_by: Vec<(String, Vec<String>)>,
+    /// The features the map says are in beta (#1080, D-172): when only
+    /// their success rates got worse, the verdict is low confidence.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub beta: Vec<String>,
+    /// The features the map says are retiring (#1080, D-172): their
+    /// success rates are shown, not judged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub retiring: Vec<String>,
+    /// The answers to the mood check (#1119, D-179): *Not great*, *Okay*,
+    /// *Great*; summed over a batch.
+    #[serde(skip_serializing_if = "no_answers")]
+    pub mood: [i64; 3],
+}
+
+/// No answer to the mood check: not serialized.
+fn no_answers(mood: &[i64; 3]) -> bool {
+    mood.iter().all(|n| *n == 0)
 }
 
 fn share(n: i64, of: i64) -> f64 {
@@ -401,6 +433,10 @@ pub struct Report {
     /// verdicts read from the data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<Baseline>,
+    /// The app outcomes behind the features it touched (#1077, D-171),
+    /// each with those features. Filled by `releases.report`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Served>,
 }
 
 /// The board's *release regression* rule (#227), shared by the verdict:
@@ -529,7 +565,7 @@ pub fn compare_for(
         // The value number (D-165): task completion, else the share of
         // sessions with a completed task.
         let (cv, pv) = (c.value(), p.value());
-        checks.push(share_check(
+        let mut value = share_check(
             value_key(&cv),
             cv.label(),
             (cv.rate.unwrap_or(0.0), cv.started),
@@ -537,7 +573,12 @@ pub fn compare_for(
             true,
             MIN_MOVE,
             &|pv| pv < ALPHA,
-        ));
+        );
+        // A drop that came from beta or retiring features alone (#1080).
+        stages::settle(&mut value, c, p);
+        checks.push(value);
+        // How people feel (#1119, D-179): with floors of its own.
+        checks.extend(mood::check(c, p));
         let per_user = |s: &Side| share(s.sessions, s.users);
         checks.push(Check {
             exemplar: None,
@@ -626,7 +667,9 @@ pub fn compare_for(
         });
     }
     batch::attribute(c, &mut checks);
-    let (verdict, mut reasons) = decide(c, previous, age_hours, &checks, audience.is_solo());
+    let (verdict, reasons) = decide(c, previous, age_hours, &checks, audience.is_solo());
+    let (verdict, mut reasons) =
+        mood::settle(verdict, reasons, &checks, c, previous, audience.is_solo());
     solo::confide(audience, verdict, c, previous, &mut reasons);
     Report {
         audience,
@@ -649,6 +692,7 @@ pub fn compare_for(
         notes: None,
         batch: None,
         baseline: None,
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -694,6 +738,7 @@ fn feature_checks(c: &Side, p: &Side) -> (Vec<Check>, Vec<Check>) {
             &|pv| stats::discovered(cut, pv),
         );
         ch.kind = "feature";
+        stages::mark(c, &mut ch);
         Some(ch)
     };
     let mut out = Vec::new();
@@ -814,13 +859,18 @@ fn decide(
         }
         return (None, vec![solo::waiting(c, age_hours, solo)]);
     }
-    let worse: Vec<String> = checks
+    let worse: Vec<&Check> = checks
         .iter()
         .filter(|x| x.judged && x.outcome == Outcome::Worse)
-        .map(|x| x.note.clone())
         .collect();
     if !worse.is_empty() {
-        return (Some(Verdict::Regressed), worse);
+        let mut reasons: Vec<String> = worse.iter().map(|x| x.note.clone()).collect();
+        // Only features in beta got worse (#1080, D-172).
+        if stages::beta_only(c, &worse) {
+            reasons.push(stages::BETA_ONLY.to_owned());
+            return (Some(Verdict::RegressedLowConfidence), reasons);
+        }
+        return (Some(Verdict::Regressed), reasons);
     }
     let Some(p) = previous else {
         return (

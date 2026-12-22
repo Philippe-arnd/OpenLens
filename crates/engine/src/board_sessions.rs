@@ -206,15 +206,18 @@ impl SessionRows<'_> {
 
 /// The features with a success event as SQL literals (`'a', 'b'`) and the
 /// test of a success event (`event IN (…)`), for task completion (D-165);
-/// none when the map declares no success event.
+/// none when the map declares no success event. Feature `skip` is left
+/// out: the cohorts of a retirement flag leave the feature it hides out
+/// (#1082, D-176).
 pub(crate) fn success_features(
     map: Option<&openlens_featuremap::FeatureMap>,
+    skip: Option<&str>,
 ) -> Result<Option<(String, String)>> {
     let Some(m) = map else {
         return Ok(None);
     };
     let (mut keys, mut events) = (Vec::new(), Vec::new());
-    for x in &m.features {
+    for x in m.features.iter().filter(|x| Some(x.key.as_str()) != skip) {
         if let Some(ev) = &x.success {
             keys.push(lit(&x.key)?);
             events.push(lit(ev)?);

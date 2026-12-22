@@ -121,7 +121,7 @@ pub(crate) fn bytes(n: u64) -> String {
 pub struct TicketRow {
     /// Title.
     pub title: String,
-    /// insight, release, error, goal, map or route.
+    /// insight, release, error, goal, map, route or retire.
     pub kind: String,
     /// Day recorded.
     pub created: String,
@@ -625,7 +625,7 @@ pub struct AiPreset {
 /// How the key and the token budget are handled, under the AI form.
 fn ai_terms(budget: i64) -> Markup {
     html! {
-        "The key is stored encrypted and never shown again; it only travels in a header to the provider. Each project may use " (compact(budget)) " tokens a day (" code { "OPENLENS_LLM_DAILY_TOKENS" } "), and each person 30 questions an hour. See docs/ai.md for LiteLLM and Ollama."
+        "The key is stored encrypted and never shown again; it only travels in a header to the provider. Each project may use " (compact(budget)) " tokens a day (" code { "OPENLENS_LLM_DAILY_TOKENS" } "), and each person 30 questions an hour. Feedback themes, when a project's admin turns them on, use half of it at most. See docs/ai.md for LiteLLM and Ollama."
     }
 }
 

@@ -53,6 +53,10 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Largest Contentful Paint at the 75th percentile, last 7 days: how long until the main content is on screen. Good up to 2.5 s, poor over 4 s (the public thresholds).",
     ),
     (
+        "How people feel",
+        "The mood check's answers to \"How's it going today?\" over the period: the share of Great minus the share of Not great, from −100 to +100, with the range it is likely in (95%). A score needs 10 answers; with fewer, the tile says how many came. It is compared with the period before only when both had 10 answers, and called better or worse only beyond chance. Counts only: no answer's text.",
+    ),
+    (
         "Changes that moved their metric",
         "Changes judged improved: their metric moved the expected way beyond chance, against the flag's other sessions when they shipped behind one, else beyond the normal weekly range of the 8 weeks before (mean ± 3σ), measured 14 days after they shipped. The others are worse or inconclusive.",
     ),
@@ -151,6 +155,11 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     (
         "All visitors",
         "Everyone who came in the last 30 days, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
+    ),
+    // Declared events (#1079, D-175).
+    (
+        "Events (30 d)",
+        "Times the declared event arrived in the last 30 days, whatever the period chosen above.",
     ),
     (
         "Signup rate",

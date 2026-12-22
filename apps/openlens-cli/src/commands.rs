@@ -328,6 +328,15 @@ pub(super) enum Command {
     /// painful, Unused, Broken or Not enough data, with its reasons, its
     /// five signals, its pages' speed and where people struggle on it.
     FeatureHealth(crate::frictions::FeatureHealthArgs),
+    /// The product handbook (#1081, JSON; --markdown for its Markdown):
+    /// every feature of the map by area, with its purpose, owner, outcomes,
+    /// targets, health, the releases that touched it and its tickets.
+    Handbook(crate::handbook::HandbookArgs),
+    /// The subtraction review (#1082, JSON): what each feature costs (the
+    /// releases that changed its code) against what it gives (use,
+    /// success, accounts, revenue), the features to retire or simplify
+    /// first.
+    Subtraction(crate::subtraction::SubtractionArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::tables::{EventCols, event_table, pager};
+use openlens_engine::tracking::Declared;
 
 /// The events page's own filters as query pairs, minus `drop` (env, role,
 /// release and team come first, as on every page). Never the cursor.
@@ -28,11 +29,13 @@ fn events_url(pid: &str, f: &Filters, eq: &openlens_engine::EventQuery, drop: &s
     url
 }
 
-/// Recent events.
+/// Recent events, after the events the map declares (#1079), when it
+/// declares some.
 pub fn events(
     p: &ProjectInfo<'_>,
     b: &Board,
     rows: &[EventRow],
+    declared: &[Declared],
     f: &Filters,
     eq: &openlens_engine::EventQuery,
     next: Option<&str>,
@@ -141,6 +144,7 @@ pub fn events(
                     }
                 }
             }
+            @if !declared.is_empty() { (declared_card(p.id, declared, &f.tz)) }
             @if rows.is_empty() {
                 @let clear = events_url(p.id, f, &openlens_engine::EventQuery::default(), "");
                 @let cta = (!active.is_empty() || later_page).then_some(("Clear the filters", clear.as_str()));
@@ -158,6 +162,42 @@ pub fn events(
             }
         },
     )
+}
+
+/// The events the map declares (#1079, D-175), each with its feature,
+/// its properties, how many arrived in 30 days and when the last did.
+fn declared_card(pid: &str, declared: &[Declared], tz: &str) -> Markup {
+    html! {
+        section.card.wide aria-labelledby="declared-h" {
+            h2 #declared-h { (icon("task")) "Declared events" " " span.count { (declared.len()) } }
+            table.plain {
+                thead { tr { th { "Event" } th { "Feature" } th { "Properties" } (th_num("Events (30 d)")) th { "Last seen" } } }
+                tbody {
+                    @for d in declared {
+                        tr {
+                            td { a href={ "/p/" (pid) "/events?event=" (url_enc(&d.name)) } { code { (d.name) } } }
+                            td { a href={ "/p/" (pid) "/features/" (url_enc(&d.feature)) } { (d.feature) } }
+                            td {
+                                @for (i, prop) in d.props.iter().enumerate() {
+                                    @if i > 0 { ", " }
+                                    code { (prop) }
+                                    @if d.required.contains(prop) { span.muted { " (required)" } }
+                                }
+                            }
+                            td.num { (compact(d.events)) }
+                            td {
+                                @match &d.last_seen {
+                                    Some(t) => { (local_time(t, tz, false)) }
+                                    None => { span.muted { "None in 30 days" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            p.muted.small { "Declared under " code { "events:" } " in the feature map. Map health says when one stops arriving, arrives without a required property, or when the app sends an event no feature declares." }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -206,6 +246,7 @@ mod tests {
             &p,
             &Board::default(),
             &[row("2026-11-26 08:00:00"), row("2026-11-25 08:00:00")],
+            &[],
             &f,
             &eq,
             Some("/p/d/events?next"),
@@ -284,7 +325,7 @@ mod tests {
             limit: 100,
             ..Default::default()
         };
-        let html = render(events(&p, &Board::default(), &[], &f, &eq, None));
+        let html = render(events(&p, &Board::default(), &[], &[], &f, &eq, None));
         let own = [
             ("family", "error"),
             ("event", "a&amp;b c"),

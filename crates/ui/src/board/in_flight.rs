@@ -286,6 +286,8 @@ mod tests {
                 score: 1.0,
                 subject: "billing".into(),
                 figure: None,
+                app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             }],
             ..Board::default()
         };

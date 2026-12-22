@@ -23,23 +23,49 @@ plans:
     match: ["pro", "pro_*"]
   - key: team
     match: ["team", "business"]
+# Optional (#1077, D-171): what the app is for, in its users' terms, each with
+# the KPI that measures it (a goal KPI, success:<feature> or
+# feature_adoption:<feature>). Features name the ones they move in `serves`.
+outcomes:
+  - key: daily-reflection
+    name: People reflect on their day, most days
+    measure: weekly_retention
+  - key: self-insight
+    name: People learn from what they wrote
+    measure: success:ai-insights
 features:
   - key: write-entry
     name: Write a journal entry
     purpose: The core loop; users capture their day in four sections.
     owner: product
+    serves: [daily-reflection]   # optional: the outcomes it moves (keys of outcomes:)
+    cadence: daily           # optional: daily | weekly | monthly | occasional (how often it should serve)
+    says: ["my journal", "my day"]  # optional: words users call it by (at most 10; never a name)
     entry:
       routes: ["/entries/new", "/entries/:id/edit"]
       selectors: ['[data-feature="write-entry"]']
     steps: [open_editor, fill_section, save_entry]
     success: entry_saved
+    events:                  # optional: its tracking plan (D-175), the custom events it sends; map health says when one stops arriving
+      - name: entry_tagged
+        props: [tag_count]
+      - name: entry_saved    # its own success event: listed here only to declare its properties
+        required: [sections] # sent with every one; map health says when more than a tenth come without
     area: Journal            # optional: one-level group for the board and the map
     renamed_from: [editor]   # optional: former keys; their events count here
     server: ["POST /api/entries"]  # optional: key actions on the server (route stats, #594)
     paths: ["src/entries/**", "src/editor/*.ts"]  # optional: code paths, so a release's changed files name the features it touched (#576)
+    targets:                 # optional: the bar it is held to (D-173); feature_health drafts them from its last 30 days
+      completion: 0.8        # share of its sessions that reach its success event
+      error_free_sessions: 0.98  # share of its sessions without an error on its pages
+      lcp_p75_ms: 2500       # each page's main content shown, p75, in ms (inp_p75_ms: a click's response)
+      rating: 4              # mean rating, 1 to 5
   - key: ai-insights
     name: AI insights
     purpose: Weekly reflection generated from past entries.
+    serves: [self-insight]
+    cadence: weekly
+    stage: beta              # optional: beta | live | retiring (absent: live)
     entry:
       routes: ["/insights"]
       calls: ["openlens.feature('ai-insights')"]

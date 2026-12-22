@@ -2,11 +2,13 @@
 //! the ones that need attention first. Each row shows the board's
 //! Outcomes in compact form, the newest production release and its
 //! verdict, goals at risk or off track, open incidents and the top
-//! insight card, read from the board as last computed. A project whose
+//! insight card, read from the board as last computed, and how people
+//! feel when the app asks (#1120). A project whose
 //! board is not kept yet says *computing* (with the last compute time,
 //! D-073) instead of numbers.
 
 use openlens_engine::commands::portfolio::{Portfolio, ReleaseLine, Row};
+use openlens_engine::mood_score::{MoodScore, show};
 
 use crate::tables::{Col, TableCard};
 use crate::*;
@@ -33,6 +35,22 @@ fn rate(v: Option<Markup>, why: Option<&str>) -> Markup {
             (Some(v), _) => (v),
             (None, Some(why)) => { span.muted { "—" } br; span.muted.small { (why) } }
             (None, None) => span.muted { "—" },
+        }
+    }
+}
+
+/// How people feel (#1120): the net score with its range, or how many
+/// answers it has; a dash when the app never asked.
+fn felt(m: Option<&MoodScore>) -> Markup {
+    html! {
+        @match m {
+            Some(MoodScore { net: Some(n), .. }) => {
+                (show(n.score)) br; span.muted.small { (show(n.low)) " to " (show(n.high)) }
+            }
+            Some(m) => {
+                span.muted { "—" } br; span.muted.small { (m.answers) " of " (m.needed) " answers" }
+            }
+            None => span.muted { "—" },
         }
     }
 }
@@ -89,8 +107,9 @@ fn row(r: &Row) -> Markup {
                     td.num { (share(o.retention)) }
                     td.num { (rate(o.quality.map(|v| html! { (pct(v)) }), o.not_enough_data.as_deref())) }
                     td.num { @match o.speed_ms { Some(ms) => { (format!("{:.1}", ms / 1000.0)) " s" }, None => span.muted { "—" } } }
+                    td.num { (felt(o.mood.as_ref())) }
                 }
-                None => td colspan="6" {
+                None => td colspan="7" {
                     span.tag { (icon("clock")) "Computing" }
                     " "
                     span.muted.small {
@@ -124,7 +143,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
         html! {
             div.heading { div {
                 h1 { "Portfolio" }
-                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals off track, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality and speed cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
+                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals off track, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality, speed and how people feel cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
             } }
             @if p.projects.is_empty() {
                 section.card.empty { div {
@@ -137,7 +156,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
                     head: html! {},
                     cols: &[
                         Col::Shown("Project"), Col::Num("Reach"), Col::Num("All visitors (30 d)"), Col::Num("Value"), Col::Num("Retention"),
-                        Col::Num("Quality"), Col::Num("Speed"), Col::Shown("Latest release"), Col::Shown("Goals"),
+                        Col::Num("Quality"), Col::Num("Speed"), Col::Num("How people feel"), Col::Shown("Latest release"), Col::Shown("Goals"),
                         Col::Num("Incidents"), Col::Shown("Top action"),
                     ],
                     body: html! { @for r in &p.projects { (row(r)) } },
@@ -189,6 +208,42 @@ mod tests {
         .into_string();
         assert!(html.contains("not enough data: 2 sessions"), "{html}");
         assert!(!html.contains("0.00"), "no zero value is shown");
+    }
+
+    #[test]
+    fn how_people_feel_shows_its_range_or_how_many_answers_it_has() {
+        use openlens_engine::mood_score::Answers;
+        let mut shop = r("shop", true);
+        shop.outcomes = Some(Outcomes {
+            reach: 42,
+            mood: MoodScore::of(
+                Answers {
+                    levels: [2, 3, 7],
+                    shown: 20,
+                },
+                Answers::default(),
+            ),
+            ..Outcomes::default()
+        });
+        let mut blog = r("blog", true);
+        blog.outcomes = Some(Outcomes {
+            reach: 3,
+            mood: MoodScore::of(
+                Answers {
+                    levels: [1, 1, 2],
+                    shown: 9,
+                },
+                Answers::default(),
+            ),
+            ..Outcomes::default()
+        });
+        let html = portfolio(&Portfolio {
+            projects: vec![shop, blog, r("docs", true)],
+        })
+        .into_string();
+        assert!(html.contains("How people feel"), "{html}");
+        assert!(html.contains("+42"), "{html}");
+        assert!(html.contains("4 of 10 answers"), "{html}");
     }
 
     #[test]

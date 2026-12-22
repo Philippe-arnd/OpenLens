@@ -26,7 +26,7 @@ pub const MIN_GROUP: i64 = 8;
 /// One insight card.
 #[derive(Debug, Clone, Serialize)]
 pub struct Insight {
-    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713).
+    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713), subtraction (#1082: the server's board page adds it), unhappy (#1085: `insights` and `next_actions` add it).
     pub kind: &'static str,
     /// Headline in plain language.
     pub title: String,
@@ -44,6 +44,17 @@ pub struct Insight {
     /// blind spot role's adoption, a friction card's finish rate.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub figure: Option<f64>,
+    /// The app outcomes behind the card's feature (#1077, D-171), named
+    /// once the board is computed ([`crate::outcomes::tag`]); none when the
+    /// map declares none or the card is about no feature.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Named>,
+    /// Example sessions, at most three: their ids, for their replays and
+    /// `session_digest`. An `unhappy` card's are recorded sessions whose
+    /// latest answer was *Not great* (#1085, D-181); none for the other
+    /// kinds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
 }
 
 /// Why the board has no (or few) insights yet.
@@ -257,6 +268,8 @@ pub(crate) async fn compute(
                     score: (ra - rb) * (with.min(without) as f64).sqrt() * 2.0,
                     subject: feat.clone(),
                     figure: (rb > 0.0).then(|| ra / rb),
+                    app_outcomes: Vec::new(),
+                    sessions: Vec::new(),
                 });
                 // Value moment: the repetition threshold with the best gap.
                 let mut best: Option<(i64, f64, f64, i64)> = None;
@@ -288,6 +301,8 @@ pub(crate) async fn compute(
                         score: (a - b) * (wk as f64).sqrt() * 2.2,
                         subject: feat.clone(),
                         figure: None,
+                        app_outcomes: Vec::new(),
+                        sessions: Vec::new(),
                     });
                 }
                 found.push((p, these));
@@ -331,6 +346,8 @@ pub(crate) async fn compute(
                 score: share * (n_churned as f64).sqrt() * 1.8,
                 subject: place,
                 figure: Some(share),
+                app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             });
         }
     }
@@ -387,6 +404,8 @@ pub(crate) async fn compute(
                     score: (theirs - mine) * (*n as f64).sqrt() * 1.2,
                     subject: format!("{role}:{feat}"),
                     figure: Some(mine),
+                    app_outcomes: Vec::new(),
+                    sessions: Vec::new(),
                 }));
             }
         }
@@ -432,6 +451,8 @@ pub(crate) async fn compute(
                 score: (rn - ro) * (int(new, "sessions") as f64).sqrt() * 2.5,
                 subject: name,
                 figure: None,
+                app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             });
         }
     }
@@ -461,6 +482,8 @@ pub(crate) async fn compute(
                     score: (1.0 - rate) * (started as f64).sqrt(),
                     subject: feat,
                     figure: Some(rate),
+                    app_outcomes: Vec::new(),
+                    sessions: Vec::new(),
                 });
             }
         }
@@ -513,6 +536,8 @@ pub(crate) fn slow_pages(vitals: &[crate::Vital], why: &[crate::VitalReport]) ->
         score: (v.samples as f64).sqrt() * if not_app { 0.2 } else { 0.5 },
         subject: v.name.clone(),
         figure: None,
+        app_outcomes: Vec::new(),
+        sessions: Vec::new(),
     })
 }
 
@@ -778,6 +803,8 @@ pub(crate) fn flag_cards(cohorts: &[FlagCohort]) -> Vec<Insight> {
                 score: (w.error_rate - o.error_rate) * (w.sessions as f64).sqrt() * 2.5,
                 subject: c.flag.clone(),
                 figure: None,
+                app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             });
         } else if let (Some(wr), Some(or)) = (w.value.rate, o.value.rate)
             && wr - or >= crate::verdict::MIN_MOVE
@@ -812,6 +839,8 @@ pub(crate) fn flag_cards(cohorts: &[FlagCohort]) -> Vec<Insight> {
                 score: (wr - or) * (w.users as f64).sqrt() * 2.5,
                 subject: c.flag.clone(),
                 figure: None,
+                app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             });
         }
     }
@@ -953,6 +982,8 @@ pub(crate) fn funnel_cards(funnels: &[Funnel]) -> Vec<Insight> {
                 score: drop * (base as f64).sqrt() * 1.4,
                 subject: format!("{}:{to}", fun.feature),
                 figure: None,
+                app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             });
         }
     }

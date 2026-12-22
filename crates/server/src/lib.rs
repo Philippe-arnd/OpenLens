@@ -40,8 +40,10 @@ mod errpages;
 mod explore;
 mod features;
 mod feedback;
+mod feedback_themes;
 mod flags;
 mod goals;
+mod handbook;
 mod hooks;
 mod icon;
 pub mod identity;
@@ -83,6 +85,7 @@ mod status_page;
 mod storage;
 mod stored_urls;
 mod streamed;
+mod subtraction;
 mod surveys;
 mod tickets;
 mod timeline;
@@ -183,6 +186,8 @@ pub fn router(state: AppState) -> Router {
         .route("/s.js", get(sdk_bundles::survey_widget))
         .route("/sdk/r/{file}", get(sdk_bundles::recorder_hashed))
         .route("/sdk/s/{file}", get(sdk_bundles::survey_hashed))
+        .route("/m.js", get(sdk_bundles::mood_widget))
+        .route("/sdk/m/{file}", get(sdk_bundles::mood_hashed))
         .route("/agents.md", get(agents_guide))
         .route("/api/projects/{project}/digest", get(digest::api))
         .route("/api/digest", get(digest::api_all))
@@ -453,6 +458,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             tokio::spawn(async move { alerts::tick(&s, minute).await });
         }
     });
+    // Feedback themes (#1127): checked every 10 minutes.
+    feedback_themes::spawn(state.clone());
     // Weekly digest: checked every 10 minutes.
     let st = state;
     let mut t = every(digest_first, Duration::from_secs(600));
@@ -815,6 +822,13 @@ pub(crate) async fn record_release_maps(
 #[doc(hidden)]
 pub async fn alert_tick(state: &AppState, minute: u64) {
     alerts::tick(state, minute).await;
+}
+
+/// Run one feedback themes pass now (tests; the server runs it every 10
+/// minutes by itself).
+#[doc(hidden)]
+pub async fn feedback_themes_now(state: &AppState) {
+    feedback_themes::pass(state).await;
 }
 
 /// Stop the per-client rate-limit buckets from refilling, so a test sees

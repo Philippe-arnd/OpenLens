@@ -113,6 +113,27 @@ pub fn two_proportions_min(p1: f64, n1: i64, p2: f64, n2: i64, min: i64) -> Opti
     two_proportions_from(min, p1, n1, p2, n2)
 }
 
+/// The 95% Wilson interval of `k` successes out of `n`: honest with a few
+/// dozen sessions, where the plain normal interval runs past 0 or 1. None
+/// without a trial. Quality targets draft their shares from its lower
+/// bound (#1078, D-173).
+#[must_use]
+pub fn wilson(k: i64, n: i64) -> Option<(f64, f64)> {
+    if n <= 0 {
+        return None;
+    }
+    let (k, n) = (k.clamp(0, n) as f64, n as f64);
+    let z2 = 1.96_f64 * 1.96;
+    let p = k / n;
+    let centre = p + z2 / (2.0 * n);
+    let margin = 1.96 * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
+    let d = 1.0 + z2 / n;
+    Some((
+        ((centre - margin) / d).clamp(0.0, 1.0),
+        ((centre + margin) / d).clamp(0.0, 1.0),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,6 +143,27 @@ mod tests {
         assert!((p_from_z(1.96) - 0.05).abs() < 1e-3);
         assert!((p_from_z(0.0) - 1.0).abs() < 1e-6);
         assert!((p_from_z(-2.576) - 0.01).abs() < 1e-3);
+    }
+
+    #[test]
+    fn wilson_matches_its_tables_and_stays_in_bounds() {
+        // 8 of 10: [0.490, 0.943] (Wilson 1927, Newcombe 1998).
+        let (lo, hi) = wilson(8, 10).unwrap();
+        assert!(
+            (lo - 0.490).abs() < 1e-3 && (hi - 0.943).abs() < 1e-3,
+            "{lo} {hi}"
+        );
+        // All of 100: the lower bound leaves room for one failure in 27.
+        let (lo, hi) = wilson(100, 100).unwrap();
+        assert!(
+            (lo - 0.963).abs() < 1e-3 && (hi - 1.0).abs() < 1e-9,
+            "{lo} {hi}"
+        );
+        let (lo, _) = wilson(0, 5).unwrap();
+        assert!(lo.abs() < 1e-12);
+        // More successes than trials count as all of them.
+        assert_eq!(wilson(12, 10), wilson(10, 10));
+        assert!(wilson(3, 0).is_none());
     }
 
     #[test]

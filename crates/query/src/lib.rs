@@ -54,6 +54,9 @@ const RUNTIME_STATS: &str = "$runtime_stats";
 const CLIENT_STATS: &str = "$client_stats";
 /// `openlens_event::names::TRACE_FILTER` (#959), not user activity.
 const TRACE_FILTER: &str = "$trace_filter";
+/// `openlens_event::names::FEEDBACK_RECORDED` (#1130), what someone heard
+/// and an agent recorded: second-hand, not user activity.
+const FEEDBACK_RECORDED: &str = "$feedback_recorded";
 
 /// The `events` table as callers see it: `raw_events` with every
 /// anonymous id found in `person_aliases` replaced by its user, through
@@ -80,14 +83,16 @@ fn events_view_sql(merge: bool) -> String {
     cols.extend(typed::audience());
     // Server request, runtime and client stats (#593, #610, #608) and
     // trace filters (#959) are aggregates, not user activity: the board, the rollups and every KPI read `events`,
-    // so they never see them. Their readers query `raw_events`.
+    // so they never see them. Nor recorded feedback (#1130), which is
+    // second-hand. Their readers query `raw_events`.
     format!(
-        "SELECT {}, r.date FROM raw_events r WHERE r.event NOT IN ('{}', '{}', '{}', '{}')",
+        "SELECT {}, r.date FROM raw_events r WHERE r.event NOT IN ('{}', '{}', '{}', '{}', '{}')",
         cols.join(", "),
         REQUEST_STATS,
         RUNTIME_STATS,
         CLIENT_STATS,
-        TRACE_FILTER
+        TRACE_FILTER,
+        FEEDBACK_RECORDED
     )
 }
 

@@ -112,6 +112,8 @@ pub(super) struct Facts {
     /// messages (#800): their label or masked target.
     pub(super) alerts_failing: Vec<String>,
     pub(super) source_maps: bool,
+    /// The mood check is on (#1083, D-177): a person approved it.
+    pub(super) mood: bool,
     pub(super) instance: InstanceFacts,
 }
 
@@ -151,6 +153,7 @@ pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
         alerts_inherited: served && !own,
         alerts_failing: crate::commands::alert_channels::routing::failing(meta, project),
         source_maps: dir("sourcemaps"),
+        mood: crate::commands::mood::is_on(meta, project),
         instance,
     }
 }
@@ -273,6 +276,14 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             By::Agent,
             false,
             f.source_maps,
+            None,
+        ),
+        step(
+            "mood",
+            "Mood check on (approved by a person)",
+            By::Human,
+            false,
+            f.mood,
             None,
         ),
         step(

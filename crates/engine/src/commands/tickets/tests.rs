@@ -143,6 +143,33 @@ fn a_flagged_ticket_is_judged_on_its_cohorts() {
     assert_ne!(verdict(&tk, &m).method, "flag");
 }
 
+/// A retirement flag (#1082): the verdict says what its cohorts leave
+/// out and what they do not measure.
+#[test]
+fn a_retirement_flag_says_what_its_verdict_leaves_out() {
+    let mut tk = t(0.6, 500, true);
+    tk.metric = Some("task_completion".into());
+    tk.flag = Some("retire-export".into());
+    let w = series(&NORMAL, &[100.0, 101.0]);
+    let mut m = on(&w, 0.6, 500, true);
+    let mut c = cohort(0.61, 2000, 0.60, 2000);
+    c.flag = "retire-export".into();
+    m.cohort = Some(c);
+    let v = verdict(&tk, &m);
+    assert_eq!((v.word.as_str(), v.method.as_str()), (INCONCLUSIVE, "flag"));
+    assert!(
+        v.evidence.contains("`export` is hidden with the flag")
+            && v.evidence
+                .contains("Retention and feedback are not measured")
+            && v.evidence.contains("does not prove"),
+        "{}",
+        v.evidence
+    );
+    // Any other flag: no such note.
+    m.cohort = Some(cohort(0.61, 2000, 0.60, 2000));
+    assert!(!verdict(&tk, &m).evidence.contains("not measured"));
+}
+
 #[test]
 fn cohorts_measure_errors_and_tasks_only() {
     let c = FlagCohort {
@@ -324,6 +351,7 @@ fn draft_on(day: &str) -> Draft {
             ..t(0.1, 1, false)
         },
         markdown: String::new(),
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -429,6 +457,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
             links: Vec::new(),
             impact: 0.0,
             confidence: 0.0,
+            app_outcomes: Vec::new(),
         },
         since: "2026-12-01".into(),
         proposed: Some(crate::commands::actions::Proposal {
@@ -440,6 +469,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
                     ..t(0.1, 1, false)
                 },
                 markdown: "md".into(),
+                app_outcomes: Vec::new(),
             },
         }),
         approved: None,

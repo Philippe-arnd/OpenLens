@@ -104,7 +104,13 @@ pub(crate) async fn person(
         project: p.id.clone(),
         distinct_id: who.clone(),
     };
-    let mut prof = match cmd::GetPerson::run(&state, &Caller::default(), input).await {
+    // Their answers to the mood check are read for an admin only (#1120).
+    let admin = auth::viewer(&state, &headers).is_some_and(|v| v.admin);
+    let caller = Caller {
+        detail: admin,
+        ..Caller::default()
+    };
+    let mut prof = match cmd::GetPerson::run(&state, &caller, input).await {
         Ok(prof) => prof,
         Err(Error::NotFound) => return not_found("No such project."),
         Err(e) => return not_found(&e.to_string()),
@@ -130,9 +136,10 @@ pub(crate) async fn person(
                 events: &prof.events,
                 plans: &prof.plans,
                 story: prof.story.as_ref(),
+                mood: &prof.mood,
             },
             &tz,
-            auth::viewer(&state, &headers).is_some_and(|v| v.admin),
+            admin,
             q.action(),
         ),
     )

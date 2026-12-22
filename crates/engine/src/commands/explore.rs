@@ -72,6 +72,9 @@ pub struct Profile {
     /// At risk and why, stage, first touch, account health, latest
     /// session and features (#1063); none when it could not be read.
     pub story: Option<crate::person_story::Story>,
+    /// Their answers to the mood check, newest first (#1120): only for a
+    /// caller who may read what users wrote (an admin, D-116), else empty.
+    pub mood: Vec<crate::mood_score::PersonAnswer>,
 }
 
 impl Serialize for Profile {
@@ -87,6 +90,7 @@ impl Serialize for Profile {
             "replays": self.replays,
             "events": self.events,
             "story": self.story,
+            "mood": self.mood,
         })
         .serialize(s)
     }
@@ -101,7 +105,7 @@ impl Command for GetPerson {
     type Input = PersonInput;
     type Output = Profile;
 
-    async fn run<H: Host>(host: &H, _: &Caller, input: PersonInput) -> Result<Profile, Error> {
+    async fn run<H: Host>(host: &H, caller: &Caller, input: PersonInput) -> Result<Profile, Error> {
         let p = project(host, &input.project).await?;
         let who = input.distinct_id;
         if who.is_empty() || who.len() > 200 {
@@ -135,6 +139,15 @@ impl Command for GetPerson {
         )
         .await
         .ok();
+        // Their answers to the mood check (#1120): only for who may read
+        // what users wrote (an admin, D-116).
+        let mood = if caller.detail {
+            crate::mood_score::person(host.query(), &p.id, &crate::source(map), &who)
+                .await
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Ok(Profile {
             person,
             roles,
@@ -142,6 +155,7 @@ impl Command for GetPerson {
             replays,
             events,
             story,
+            mood,
         })
     }
 }

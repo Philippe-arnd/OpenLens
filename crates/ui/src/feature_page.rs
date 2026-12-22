@@ -110,7 +110,15 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     div { dt { "Key" } dd { code { (f.key) } } }
                     div { dt { "Area" } dd { (area) } }
                     @if let Some(o) = &f.owner { div { dt { "Owner" } dd { (o) } } }
+                    @if !v.ctx.app_outcomes.is_empty() {
+                        div { dt { "Serves" } dd { @for (i, o) in v.ctx.app_outcomes.iter().enumerate() { @if i > 0 { ", " } (o.name) } } }
+                    }
                     @if let Some(s) = &f.success { div { dt { "Success event" } dd { code { (s) } } } }
+                    @if let Some(st) = f.stage.as_deref().filter(|s| *s != "live") { div { dt { "Stage" } dd { (capital(st)) } } }
+                    @if let Some(c) = &f.cadence { div { dt { "Expected use" } dd { (capital(c)) } } }
+                    @if !f.says.is_empty() {
+                        div { dt { "Users call it" } dd { @for (i, w) in f.says.iter().enumerate() { @if i > 0 { ", " } "“" (w) "”" } } }
+                    }
                 }
             }, html! {}))
             (components::tabs(&f.name, &tabs))
@@ -217,6 +225,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                 @match health {
                     Some(h) => {
                         (crate::feature_health::signals(h))
+                        (crate::feature_health::targets(h))
                         (crate::feature_health::struggle(pid, h))
                         (crate::feature_health::pages(h))
                         (crate::feature_health::people_and_changes(pid, h, v.ctx))
@@ -238,7 +247,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     }
                 }
                 (paths(f, v.paths))
-                @if let Some(x) = v.feedback.filter(|x| x.total > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
+                @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
                 }
@@ -257,34 +266,31 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
     )
 }
 
-/// What its users said (#718): the feedbacks per rating, then the latest
-/// texts with their rating and date for admins (and who sent them); a
-/// viewer sees the counts only.
+/// What its users said (#718): the feedbacks per rating, the texts after
+/// a *Not great* mood check (#1126) and what agents recorded (#1130),
+/// then the latest texts with their rating, date and how they were placed
+/// here for admins (and who sent them); a viewer sees the counts only.
 fn feedback(pid: &str, tz: &str, x: &openlens_engine::feedback::FeedbackReport) -> Markup {
     let most = x.by_rating.iter().map(|r| r.1).max().unwrap_or(0).max(1) as f64;
     html! {
         section.card.wide aria-labelledby="said-h" {
-            h2 id="said-h" { (icon("idea")) "What users say" " " span.count { (compact(x.total)) } }
+            h2 id="said-h" { (icon("idea")) "What users say" " " span.count { (compact(x.total + x.not_great + x.recorded)) } }
             p.muted.small {
                 (compact(x.total)) " feedback in the last " (x.days) " days"
                 @if let Some(m) = x.mean_rating { ", rated " (format!("{m:.1}")) " out of 5 on average" }
                 @if x.unrated > 0 { ", " (compact(x.unrated)) " without a rating" }
-                "."
+                @if x.not_great > 0 { ", " (compact(x.not_great)) " text" @if x.not_great != 1 { "s" } " after Not great" }
+                @if x.recorded > 0 { ", " (compact(x.recorded)) " recorded by agents" }
+                ". " a href={ "/p/" (pid) "/feedback" } { "All feedback" }
             }
-            table.share-bars aria-label="Feedback per rating" { tbody { @for (r, n) in x.by_rating.iter().rev() {
-                tr { th scope="row" { (r) " / 5" } td.bar { (crate::board::barcell(*n as f64 / most)) } td.num.muted { (compact(*n)) } }
-            } } }
+            @if x.total > 0 {
+                table.share-bars aria-label="Feedback per rating" { tbody { @for (r, n) in x.by_rating.iter().rev() {
+                    tr { th scope="row" { (r) " / 5" } td.bar { (crate::board::barcell(*n as f64 / most)) } td.num.muted { (compact(*n)) } }
+                } } }
+            }
             @if x.texts {
                 @if !x.latest.is_empty() {
-                    table.plain {
-                        thead { tr { th { "Sent" } th { "Rating" } th { "What they wrote" } th { "User" } } }
-                        tbody { @for i in &x.latest {
-                            tr { td.mono { (local_time(&i.at, tz, false)) }
-                                 td.num { @match i.rating { Some(r) => { (r) " / 5" }, None => span.muted { "—" } } }
-                                 td { @if i.text.is_empty() { span.muted { "No text" } } @else { (i.text) } }
-                                 td.mono { a href={ "/p/" (pid) "/people/" (url_enc(&i.distinct_id)) } { (i.distinct_id) } } }
-                        } }
-                    }
+                    (crate::feedback_page::texts(pid, &x.latest, tz))
                     p.muted.small { "The latest " (x.latest.len()) ". Texts are removed after 90 days; the rating stays." }
                 }
             } @else {
@@ -337,6 +343,13 @@ fn paths(f: &openlens_featuremap::Feature, x: Option<&openlens_engine::FeaturePa
     }
 }
 
+/// `weekly` → `Weekly`: a map value (#1080) as the page shows it.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |first| first.to_uppercase().chain(c).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,12 +368,18 @@ mod tests {
             name: "Export".into(),
             purpose: None,
             owner: None,
+            serves: vec![],
+            cadence: None,
+            stage: None,
+            says: vec![],
+            targets: Default::default(),
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,
             area: None,
             requires: vec![],
             renamed_from: vec![],
+            events: vec![],
             server: vec![],
             paths: vec![],
         };
@@ -408,12 +427,18 @@ mod tests {
             name: "Export".into(),
             purpose: None,
             owner: None,
+            serves: vec![],
+            cadence: None,
+            stage: None,
+            says: vec![],
+            targets: Default::default(),
             entry: openlens_featuremap::Entry::default(),
             steps: vec!["export_open".into()],
             success: Some("export_done".into()),
             area: None,
             requires: vec![],
             renamed_from: vec![],
+            events: vec![],
             server: vec![],
             paths: vec![],
         };
@@ -474,13 +499,24 @@ mod tests {
         // Nothing declared: each block says what to declare.
         feature.steps.clear();
         feature.success = None;
-        let html = render(
-            &feature,
-            "overview",
-            Some(&openlens_engine::FeaturePaths::default()),
-        );
+        let empty = openlens_engine::FeaturePaths::default();
+        let html = render(&feature, "overview", Some(&empty));
         assert!(html.contains("No funnel: it needs 2 to 8 steps"), "{html}");
         assert!(html.contains("No success event declared"), "{html}");
+        // What the map says of it (#1080, D-172): its stage unless live,
+        // the use expected and the users' words.
+        feature.stage = Some("beta".into());
+        feature.cadence = Some("weekly".into());
+        feature.says = vec!["my exports".into()];
+        let html = render(&feature, "errors", None);
+        assert!(html.contains("<dt>Stage</dt><dd>Beta</dd>"), "{html}");
+        assert!(
+            html.contains("<dt>Expected use</dt><dd>Weekly</dd>"),
+            "{html}"
+        );
+        assert!(html.contains("“my exports”"), "{html}");
+        feature.stage = Some("live".into());
+        assert!(!render(&feature, "errors", None).contains("<dt>Stage</dt>"));
     }
 
     #[test]
@@ -498,12 +534,18 @@ mod tests {
             name: "Checkout".into(),
             purpose: Some("Pay for the cart".into()),
             owner: None,
+            serves: vec![],
+            cadence: None,
+            stage: None,
+            says: vec![],
+            targets: Default::default(),
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,
             area: None,
             requires: vec![],
             renamed_from: vec![],
+            events: vec![],
             server: vec![],
             paths: vec![],
         };
@@ -537,6 +579,10 @@ mod tests {
                 users: 30,
                 active: 34,
             }],
+            targets: openlens_featuremap::Targets {
+                error_free_sessions: Some(0.99),
+                ..Default::default()
+            },
             ..Measures::default()
         };
         let h = fh::judge("checkout", "Checkout", "production", m);
@@ -565,7 +611,13 @@ mod tests {
             html.find(s)
                 .unwrap_or_else(|| panic!("{s} missing: {html}"))
         };
-        assert!(at("Sessions with errors") < at("Where people struggle"));
+        assert!(at("Sessions with errors") < at("Its targets"));
+        assert!(at("Its targets") < at("Where people struggle"));
+        // #1078: the target with its state, from the map's key.
+        assert!(
+            html.contains("Sessions without an error: missed, its target is 99%"),
+            "{html}"
+        );
         assert!(at("Where people struggle") < at("Its pages"));
         assert!(at("Its pages") < at("Who uses it"));
         assert!(at("Who uses it") < at(">Changes<"));

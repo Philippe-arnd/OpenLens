@@ -17,6 +17,7 @@ struct Shop {
     meta: Meta,
     query: QueryEngine,
     calls: Mutex<Vec<(String, String)>>,
+    map: Option<FeatureMap>,
 }
 
 impl Shop {
@@ -30,6 +31,7 @@ impl Shop {
             meta,
             query,
             calls: Mutex::default(),
+            map: None,
         };
         (host, p)
     }
@@ -51,7 +53,7 @@ impl Host for Shop {
         self.meta.project(id).ok().flatten()
     }
     async fn feature_map(&self, _: &str) -> Option<(FeatureMap, i64)> {
-        None
+        self.map.clone().map(|m| (m, 1))
     }
     async fn board(
         &self,
@@ -68,6 +70,8 @@ impl Host for Shop {
                 score: 4.0,
                 subject: "checkout".into(),
                 figure: None,
+                app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             }],
             ..Board::default()
         })
@@ -217,4 +221,50 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
             .await
             .is_err()
     );
+}
+
+/// With app outcomes in the map (#1077, D-171), the action of a card about
+/// a feature and its drafted ticket name the outcome the feature serves;
+/// without them, neither names any.
+#[tokio::test]
+async fn the_action_and_its_ticket_name_the_outcome_of_the_cards_feature() {
+    let (mut h, p) = Shop::new();
+    let named = |list: Vec<actions::Action>| -> Vec<String> {
+        list.iter()
+            .find(|a| a.finding.subject == "friction:checkout")
+            .map(|a| {
+                a.finding
+                    .app_outcomes
+                    .iter()
+                    .map(|o| o.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert!(
+        named(next(&h, &p).await).is_empty(),
+        "no outcomes, no names"
+    );
+    h.map = openlens_featuremap::parse(
+        "outcomes:\n  - key: buy\n    name: People buy what they came for\n    measure: success:checkout\nfeatures:\n  - key: checkout\n    name: Checkout\n    success: order_placed\n    serves: [buy]\n",
+    )
+    .map;
+    assert!(h.map.is_some());
+    assert_eq!(named(next(&h, &p).await), ["People buy what they came for"]);
+    let d = tickets::draft(
+        &h,
+        &p,
+        "insight",
+        "friction:checkout",
+        "https://o.example",
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        d.markdown.contains("People buy what they came for"),
+        "{}",
+        d.markdown
+    );
+    assert_eq!(d.app_outcomes.len(), 1);
 }

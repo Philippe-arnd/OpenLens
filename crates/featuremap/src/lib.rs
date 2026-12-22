@@ -8,13 +8,24 @@
 //!
 //! Layer: L2 (see `docs/architecture.md`).
 
+mod events;
+mod facts;
+mod outcomes;
 mod paths;
 mod resolver;
+mod targets;
+pub use events::{
+    DeclaredEvent, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PROP_CHARS, MAX_PROPS, MAX_REQUIRED,
+    valid_prop,
+};
+pub use facts::{CADENCES, MAX_SAY_CHARS, MAX_SAYS, STAGES};
+pub use outcomes::{MAX_OUTCOMES, MEASURES, Outcome, check_measure};
 pub use paths::{
     MAX_CHANGED_FILES, MAX_FILE_PATH_LEN, MAX_GLOB_CHECKS, MAX_PATH_LEN, MAX_PATHS, Touched,
     TouchedFeature, check_code_path, code_path_matches, touched_features,
 };
 pub use resolver::Resolver;
+pub use targets::{MAX_TARGET_MS, Targets};
 
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +63,11 @@ pub struct FeatureMap {
     /// downgrades and paid or free are unknown and not shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plans: Vec<Plan>,
+    /// Optional (#1077, D-171): what the app is for, each outcome with the
+    /// KPI that measures it. Features name the ones they move in `serves`.
+    /// Shown to people as *App outcomes*.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<Outcome>,
     /// Declared features.
     #[serde(default)]
     pub features: Vec<Feature>,
@@ -110,7 +126,7 @@ fn paid_default() -> bool {
 }
 
 /// A declared feature.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Feature {
     /// Stable key, e.g. `export-pdf`.
@@ -123,6 +139,29 @@ pub struct Feature {
     /// Owner (team or person).
     #[serde(default)]
     pub owner: Option<String>,
+    /// The app outcomes it moves (#1077, D-171): keys of the map's
+    /// `outcomes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub serves: Vec<String>,
+    /// How often it should serve its users (#1080, D-172): one of
+    /// [`CADENCES`]. A quiet spell is read against it: a monthly report is
+    /// not unused after two quiet weeks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cadence: Option<String>,
+    /// Where it is in its life (#1080, D-172): one of [`STAGES`]; absent
+    /// means `live`. A beta's drop alone gives a low-confidence release
+    /// verdict; a retiring feature's fall in use raises nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    /// What its users call it, in their words (#1080, D-172): at most
+    /// [`MAX_SAYS`] words or short phrases (`my calendar`), never a name or
+    /// other personal data. Ask's brief lists them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says: Vec<String>,
+    /// Quality targets (#1078, D-173): the bar feature health holds it to,
+    /// in place of D-169's fixed rule for each one set.
+    #[serde(default, skip_serializing_if = "Targets::is_empty")]
+    pub targets: Targets,
     /// Where the feature starts.
     #[serde(default)]
     pub entry: Entry,
@@ -132,6 +171,10 @@ pub struct Feature {
     /// Event that means "the user got value".
     #[serde(default)]
     pub success: Option<String>,
+    /// Optional (#1079, D-175): the custom events it sends, with their
+    /// properties: the tracking plan, checked against what arrives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<DeclaredEvent>,
     /// Optional group shown on the board and the map (one level, e.g.
     /// `Writing`), #240.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,7 +219,8 @@ pub struct Entry {
 /// A problem found in a map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Issue {
-    /// `error` (map refused) or `warning` (accepted, but fix it).
+    /// `error` (map refused), `warning` (accepted, but fix it) or `info`
+    /// (accepted, worth a look; #1077).
     pub level: &'static str,
     /// Where, e.g. `features[2].success`.
     pub path: String,
@@ -203,6 +247,13 @@ fn err(path: impl Into<String>, message: impl Into<String>) -> Issue {
 fn warn(path: impl Into<String>, message: impl Into<String>) -> Issue {
     Issue {
         level: "warning",
+        path: path.into(),
+        message: message.into(),
+    }
+}
+fn info(path: impl Into<String>, message: impl Into<String>) -> Issue {
+    Issue {
+        level: "info",
         path: path.into(),
         message: message.into(),
     }
@@ -368,6 +419,8 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
                 "an area is a short name (1-60 characters), one level: `Writing`, not `Writing/Editor`",
             ));
         }
+        facts::validate(f, &p, &mut v);
+        targets::validate(f, &p, &mut v);
         for (j, old) in f.renamed_from.iter().enumerate() {
             if !valid_key(old) {
                 v.push(err(
@@ -426,6 +479,8 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
         }
     }
     relations(m, &keys, &mut v);
+    outcomes::validate(m, &mut v);
+    events::validate(m, &mut v);
     // Every value below goes into the board's queries (#310): one rule.
     // (Routes have their own, stricter one above: no quote at all.)
     let mut in_sql: Vec<(String, &str)> = Vec::new();

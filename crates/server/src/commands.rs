@@ -32,6 +32,18 @@ impl Host for AppState {
         crate::load_map(self, project).await
     }
 
+    /// Written like captured events, and durable when this returns
+    /// (#1130): off the async workers, since storing waits for the disk.
+    async fn store_events(&self, events: Vec<openlens_event::Event>) -> Result<(), String> {
+        if crate::capture::disk_full(self).is_some() {
+            return Err("the data volume is almost full: nothing is written".to_owned());
+        }
+        let state = self.clone();
+        tokio::task::spawn_blocking(move || crate::capture::store(&state, &events))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
     async fn board(
         &self,
         project: &str,
@@ -127,6 +139,15 @@ impl Host for AppState {
             s3: crate::s3::configured(&self.meta, &self.data_dir).is_some(),
             ai: crate::llm::config(self).is_some(),
         }
+    }
+
+    async fn handbook_health(
+        &self,
+        project: &str,
+        environment: &str,
+        version: i64,
+    ) -> Option<openlens_engine::handbook::Read> {
+        crate::handbook::health(self, project, environment, version)
     }
 
     async fn cached_board(

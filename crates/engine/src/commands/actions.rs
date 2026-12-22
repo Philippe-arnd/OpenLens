@@ -1,7 +1,7 @@
 //! Next actions (#715, D-114): one queue of findings that the PM and the
 //! agents share. The findings of the board (insight cards, the regressed
-//! latest release), the `friction` cards `insights` adds (#1000), the
-//! error groups, the goals at risk or off track and
+//! latest release), the `friction` and `unhappy` cards `insights` adds
+//! (#1000, #1085), the error groups, the goals at risk or off track and
 //! the map health errors and the routes slowing down over weeks (#771)
 //! are ranked, deduplicated and given a state:
 //!
@@ -103,7 +103,7 @@ impl State {
 /// A finding as it is now, ranked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
-    /// `insight`, `release`, `error`, `goal`, `map` or `route` (the kinds of
+    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire` (the kinds of
     /// `tickets.draft`).
     pub kind: String,
     /// The finding within its kind, as `tickets.draft` takes it.
@@ -118,6 +118,11 @@ pub struct Finding {
     pub impact: f64,
     /// How sure the finding is, 0–1.
     pub confidence: f64,
+    /// The app outcomes behind it (#1077, D-171): those its feature
+    /// serves, or a goal's KPI's. At equal rank, a finding with some comes
+    /// first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Named>,
 }
 
 impl Finding {
@@ -241,6 +246,8 @@ pub fn id_of(project: &str, kind: &str, subject: &str) -> String {
 // | insight | score / (score + 5)                         | 0.6        |
 // | map     | log10(1 + affected) / 8, at most 0.5        | 0.8        |
 // | route   | 0.9 for a key action, else 0.7 (#771)       | 0.7        |
+//
+// At equal rank, a finding linked to an app outcome comes first (#1077).
 
 /// The regressed latest release of `env` (pure).
 #[must_use]
@@ -253,6 +260,7 @@ pub fn from_lead(pid: &str, env: &str, l: &Lead) -> Finding {
         links: vec![format!("/p/{pid}/releases?env={env}"), format!("/p/{pid}")],
         impact: 1.0,
         confidence: 0.9,
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -269,9 +277,15 @@ pub fn from_card(pid: &str, c: &Insight) -> Finding {
         subject: format!("{}:{}", c.kind, c.subject),
         title: c.title.clone(),
         evidence: vec![c.evidence.clone(), format!("Next step: {}", c.next_step)],
-        links: vec![format!("/p/{pid}"), format!("/p/{pid}/replays")],
+        // An `unhappy` card's example sessions (#1085) after the board and
+        // the replays.
+        links: [format!("/p/{pid}"), format!("/p/{pid}/replays")]
+            .into_iter()
+            .chain(c.sessions.iter().map(|s| format!("/p/{pid}/replays/{s}")))
+            .collect(),
         impact: score / (score + 5.0),
         confidence: 0.6,
+        app_outcomes: c.app_outcomes.clone(),
     }
 }
 
@@ -290,6 +304,7 @@ pub fn from_error(pid: &str, g: &ErrorGroup) -> Finding {
         links: vec![format!("/p/{pid}/errors")],
         impact: ((1.0 + users).log10() / 3.0).min(1.0),
         confidence: 0.9,
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -325,6 +340,7 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
         links: vec![format!("/p/{pid}/goals")],
         impact,
         confidence: 0.7,
+        app_outcomes: r.app_outcomes.clone(),
     })
 }
 
@@ -343,6 +359,7 @@ pub fn from_map(pid: &str, x: &crate::maphealth::Finding) -> Option<Finding> {
         links: vec![format!("/p/{pid}/features")],
         impact: ((1.0 + affected).log10() / 8.0).min(0.5),
         confidence: 0.8,
+        app_outcomes: Vec::new(),
     })
 }
 
@@ -497,10 +514,22 @@ pub fn assemble(
             links: vec![format!("/p/{project}/tickets")],
             impact: 0.0,
             confidence: 0.0,
+            app_outcomes: Vec::new(),
         };
         out.push(action(k.fp.clone(), f, false, None, Some(*k), today));
     }
-    out.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.id.cmp(&b.id)));
+    // At equal rank, a finding linked to an app outcome first (#1077, D-171).
+    out.sort_by(|a, b| {
+        b.rank
+            .total_cmp(&a.rank)
+            .then_with(|| {
+                a.finding
+                    .app_outcomes
+                    .is_empty()
+                    .cmp(&b.finding.app_outcomes.is_empty())
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
     out
 }
 
@@ -557,7 +586,7 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     let mut out = from_board(&p.id, &f.environment, &b);
     let mut unavailable = Vec::new();
     let src = crate::source(map.as_ref().map(|(m, _)| m));
-    let (errors, goals, health, drift, friction) = futures::join!(
+    let (errors, goals, health, drift, friction, unhappy) = futures::join!(
         crate::error_groups(host.query(), &p.id, &src, &f),
         Box::pin(super::goals::evaluate(host, p, "UTC")),
         async {
@@ -575,7 +604,9 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
         ),
         // The `friction` cards `insights` adds to the board's (#1000),
         // over the window `tickets.draft` rebuilds them from.
-        Box::pin(super::frictions::try_cards(host, p, None))
+        Box::pin(super::frictions::try_cards(host, p, None)),
+        // And its `unhappy` cards (#1085, D-181), with the same filters.
+        Box::pin(crate::unhappy::read::cards(host, p, &f))
     );
     match errors {
         Ok(mut g) => {
@@ -605,6 +636,17 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     match friction {
         Ok(cards) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
         Err(e) => unavailable.push(format!("frictions: {e}")),
+    }
+    match unhappy {
+        Ok((cards, _)) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
+        Err(e) => unavailable.push(format!("unhappy sessions: {e}")),
+    }
+    // The app outcomes behind each finding (#1077, D-171); a goal's come
+    // with its row.
+    if let Some((m, _)) = &map {
+        for x in out.iter_mut().filter(|x| x.app_outcomes.is_empty()) {
+            x.app_outcomes = crate::outcomes::of_finding(m, &x.kind, &x.subject);
+        }
     }
     Ok((out, unavailable))
 }

@@ -78,6 +78,11 @@ pub struct Outcomes {
     pub speed_ms: Option<f64>,
     /// Why value and quality are none: too few sessions in the window.
     pub not_enough_data: Option<String>,
+    /// How people feel (#1120): the mood check's net score with its range
+    /// over the same 7 days, the board's own (D-178); none when the app
+    /// never asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<crate::mood_score::MoodScore>,
 }
 
 impl Outcomes {
@@ -112,6 +117,7 @@ impl Outcomes {
                 .find(|v| v.name == "LCP" && v.samples > 0)
                 .map(|v| v.p75),
             not_enough_data,
+            mood: b.mood.clone(),
         }
     }
 }

@@ -1,0 +1,192 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use super::*;
+
+fn user(email: &str, name: Option<&str>) -> User {
+    User {
+        id: email.to_owned(),
+        email: email.to_owned(),
+        role: "viewer".to_owned(),
+        projects: None,
+        created_at: "2026-12-01T00:00:00Z".to_owned(),
+        name: name.map(str::to_owned),
+        timezone: None,
+        disabled: false,
+        last_sign_in: None,
+        oidc_iss: None,
+        oidc_sub: None,
+    }
+}
+
+#[test]
+fn an_owner_maps_to_one_team_member_or_says_why_not() {
+    let mut team = vec![
+        user("ana@example.com", Some("Ana Lima")),
+        user("bo@example.com", Some("Bo")),
+        user("bo2@example.com", Some("bo")),
+        user("cy@example.com", None),
+    ];
+    // By email or a unique display name, case aside: the name is shown,
+    // never the email.
+    let o = owner_of("ANA@example.com", &team, "default");
+    assert_eq!(o.member.as_deref(), Some("Ana Lima"));
+    assert_eq!(
+        owner_of("ana lima", &team, "default").member.as_deref(),
+        Some("Ana Lima")
+    );
+    assert_eq!(
+        owner_of("cy@example.com", &team, "default")
+            .member
+            .as_deref(),
+        Some("a team member")
+    );
+    // A team name, an ambiguous name: not routed, and why.
+    let why = |w: &str, team: &[User]| owner_of(w, team, "default").not_routed;
+    assert_eq!(
+        why("product", &team),
+        Some("no team member has this email or display name")
+    );
+    assert_eq!(
+        why("Bo", &team),
+        Some("several team members have this display name")
+    );
+    // Disabled, or not on the project.
+    team[0].disabled = true;
+    assert_eq!(why("Ana Lima", &team), Some("this team member is disabled"));
+    team[0].disabled = false;
+    team[0].projects = Some(vec!["other".to_owned()]);
+    assert_eq!(
+        why("ana@example.com", &team),
+        Some("this team member cannot see the project")
+    );
+}
+
+fn ticket(title: &str, subject: &str, metric: Option<&str>, closed: bool) -> Ticket {
+    serde_json::from_value(serde_json::json!({
+        "fp": title, "kind": "insight", "subject": subject, "title": title,
+        "metric": metric, "created": "2026-12-01",
+        "closed": closed.then_some("2026-12-10"),
+        "outcome": closed.then_some(["improved", "+6 pts"]),
+    }))
+    .unwrap()
+}
+
+fn brief(label: &'static str) -> HealthBrief {
+    HealthBrief {
+        verdict: Verdict::Healthy,
+        label,
+        tone: "good",
+        summary: "Most people use it.".to_owned(),
+        users: 40,
+        active: 50,
+        completion: Some((60, 100)),
+        feedback: Some((12, Some(4.2))),
+        targets: Vec::new(),
+    }
+}
+
+#[test]
+fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
+    let map = openlens_featuremap::parse(
+        "features:
+  - key: checkout
+    name: Checkout
+    area: Buying
+    owner: ana@example.com
+    success: paid
+    purpose: Pay for the cart
+    targets: { completion: 0.8 }
+  - key: settings
+    name: Settings
+    owner: product
+  - key: cart
+    name: Cart
+    area: Buying
+",
+    )
+    .map
+    .unwrap();
+    let team = vec![user("ana@example.com", Some("Ana Lima"))];
+    let tickets = vec![
+        ticket(
+            "Make paying faster",
+            "drop:checkout",
+            Some("success:checkout"),
+            true,
+        ),
+        ticket("Unrelated", "fp-123", None, false),
+    ];
+    let history = crate::inforce::History::default();
+    let mut read = Read {
+        at: Utc::now(),
+        version: 3,
+        features: BTreeMap::new(),
+    };
+    read.features
+        .insert("checkout".to_owned(), brief("Healthy"));
+    let sources = |health| Sources {
+        project: "default",
+        environment: "production",
+        map: &map,
+        version: 3,
+        health,
+        tickets: &tickets,
+        history: &history,
+        users: &team,
+    };
+
+    // While the verdicts are being read: every feature, said so.
+    let h = build(&sources(None));
+    assert_eq!(h.features, 3);
+    let names: Vec<Option<&str>> = h.areas.iter().map(|a| a.name.as_deref()).collect();
+    assert_eq!(
+        names,
+        [Some("Buying"), None],
+        "the features without an area last"
+    );
+    let keys: Vec<&str> = h.areas[0].features.iter().map(|e| e.key.as_str()).collect();
+    assert_eq!(keys, ["checkout", "cart"], "the map's order");
+    assert!(h.health_read_at.is_none());
+    assert!(h.notes[0].contains("being read"), "{:?}", h.notes);
+    assert!(
+        h.markdown.contains("- **Health:** Being read."),
+        "{}",
+        h.markdown
+    );
+    assert_eq!((h.owners_routed, h.owners_not_routed), (1, 1));
+    assert!(
+        h.notes
+            .iter()
+            .any(|n| n.starts_with("1 owner is not routed"))
+    );
+
+    // Once read: the verdict, the numbers and the targets.
+    let h = build(&sources(Some(&read)));
+    let checkout = &h.areas[0].features[0];
+    assert_eq!(checkout.health.as_ref().map(|x| x.label), Some("Healthy"));
+    assert_eq!(checkout.tickets.len(), 1, "only the ticket naming it");
+    assert_eq!(checkout.tickets[0].state, "closed");
+    assert_eq!(checkout.tickets[0].learned.as_deref(), Some("improved"));
+    assert_eq!(
+        checkout.owner.as_ref().and_then(|o| o.member.as_deref()),
+        Some("Ana Lima")
+    );
+    let md = &h.markdown;
+    for line in [
+        "## Buying",
+        "### Checkout (`checkout`)",
+        "Pay for the cart",
+        "- **Health:** Healthy. Most people use it.",
+        "- **Numbers:** used by 40 of 50 active users · task completion 60% (60 of 100 sessions) · 12 feedbacks, 4.2 / 5",
+        "- **Owner:** ana@example.com (Ana Lima)",
+        "- **Targets:** completion 80% (not read yet)",
+        "- **Tickets:** “Make paying faster” (closed, improved)",
+        "## No area",
+        "- **Owner:** product (not routed: no team member has this email or display name)",
+        "- **Health:** Could not be read right now: see its page.",
+    ] {
+        assert!(md.contains(line), "{line} missing:\n{md}");
+    }
+    // Never a team member's email beyond what the map wrote.
+    assert!(!md.contains("bo@"), "{md}");
+}

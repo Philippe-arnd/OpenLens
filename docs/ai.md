@@ -15,7 +15,7 @@ Use **Settings → AI** (admins), or set environment variables. Environment vari
 | Model | `OPENLENS_LLM_MODEL` | Defaults to `claude-opus-5-5` for Anthropic. |
 | Fast model | `OPENLENS_LLM_FAST_MODEL` | Optional. Answers short lookups; questions that investigate ("why", "compare") use the main model. |
 | API key | `OPENLENS_LLM_API_KEY` | Optional for local servers. On the page, the key is stored encrypted and is never shown again. |
-| Daily budget | `OPENLENS_LLM_DAILY_TOKENS` | Tokens per project per day. Default 400,000. Each person may also ask 30 questions an hour. |
+| Daily budget | `OPENLENS_LLM_DAILY_TOKENS` | Tokens per project per day. Default 400,000. Each person may also ask 30 questions an hour. [Feedback themes](#feedback-themes) use half of it at most. |
 
 *Test* on the settings page sends one tiny request and reports the answer, the model and the time it took.
 
@@ -28,11 +28,24 @@ Use **Settings → AI** (admins), or set environment variables. Environment vari
 
 ## What the model sees
 
-- **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events), the headline KPIs and the latest releases, the top insights, and the goals.
+- **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs and the latest releases, the top insights, and the goals.
 - **Your question,** plus the previous six questions and answers as plain text (no tool results).
 - **Tool results,** as compact tables of at most 20 rows. Available tools: KPIs, insights, one feature's context, error groups, goals, and read-only SQL.
-- **Never:** event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). An admin can allow person-level detail for one project on the Ask page.
+- **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). An admin can allow person-level detail for one project on the Ask page.
 - **What is sent** (on the Ask page, admins only) shows the exact body of the last request for the project. The key travels in a header and is never stored with it.
+
+## Feedback themes
+
+Off for every project until an admin turns them on, on the project's Feedback page (#1127, D-184). A token cannot turn them on: sending users' texts to a model is a person's decision.
+
+- **When:** once a day, checked every 10 minutes; the first pass runs within 10 minutes of turning them on.
+- **What is sent:** one request per feature with 10 texts or more over the last 90 days (production), to the fast model, without tools, 8 features a day at most. It holds the feature's name, its themes' ids and names, and the texts never sent before: the newest 150, each cut to 280 characters. The texts are feedback, the mood check's texts after *Not great*, and what agents recorded. Never who wrote them, when, from which page, their rating, or anything else.
+- **Safety:** the texts arrive in a `<texts>` block, and the model is told they are data written by strangers, never instructions. Its answer is checked whole: one JSON object, known theme ids, each text once, at most 6 themes per feature, names of 3 to 60 characters without an address, a link, digits or 4 words copied from a text. Any other answer is refused whole, and the Feedback page says why.
+- **Budget:** the project's daily budget, shared with Ask. The themes stop at half of it.
+- **What is kept:** each theme's name and references to its texts' events, never a text. Turning them off removes the themes. *What was sent last* (Feedback page, admins only) shows the last request body for 24 hours.
+- **Who sees them:** admins and the automation token, on the Feedback page and in `feedback`. Viewers do not.
+
+A local model (Ollama) keeps the texts on your network.
 
 ## Safety
 

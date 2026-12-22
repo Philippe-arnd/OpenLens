@@ -42,11 +42,15 @@ mod browser_zone;
 mod copy_button;
 mod dialog_script;
 mod digest_story;
+mod feedback_page;
 mod filters_script;
 mod get_started;
 mod glossary;
 mod goals;
 mod goto;
+pub use feedback_page::feedback_page;
+mod handbook;
+pub use handbook::handbook_page;
 mod icons;
 mod live;
 mod live_screens;
@@ -471,6 +475,8 @@ mod tests {
             score: 1.0,
             subject: "billing".into(),
             figure: None,
+            app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         });
         let p = ProjectInfo {
             id: "p",

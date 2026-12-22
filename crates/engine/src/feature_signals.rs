@@ -81,9 +81,32 @@ fn from_insight(card: &Insight, feature: &str) -> Option<Signal> {
     }
 }
 
+/// The declared features whose quiet spell the map expects (#1080, D-172),
+/// with why: `retiring`, `occasional` or `monthly`, in map order.
+#[must_use]
+pub fn expected_quiet(m: &openlens_featuremap::FeatureMap) -> Vec<(String, &'static str)> {
+    m.features
+        .iter()
+        .filter_map(|f| {
+            let why = if f.is_retiring() {
+                "retiring"
+            } else {
+                match f.cadence.as_deref() {
+                    Some("occasional") => "occasional",
+                    Some("monthly") => "monthly",
+                    _ => return None,
+                }
+            };
+            Some((f.key.clone(), why))
+        })
+        .collect()
+}
+
 impl Board {
     /// The signals on `feature`'s row: the insight cards about it, and
-    /// "not used" for a declared feature nobody used in the period.
+    /// "not used" for a declared feature nobody used in the period: a
+    /// warning, information for a monthly feature, and nothing for a
+    /// retiring or occasional one (#1080, D-172).
     #[must_use]
     pub fn feature_signals(&self, feature: &FeatureUse) -> Vec<Signal> {
         let mut out: Vec<Signal> = self
@@ -91,7 +114,15 @@ impl Board {
             .iter()
             .filter_map(|c| from_insight(c, &feature.key))
             .collect();
-        if feature.declared && feature.users == 0 {
+        let quiet = self
+            .quiet
+            .iter()
+            .find(|(k, _)| *k == feature.key)
+            .map(|(_, why)| *why);
+        if feature.declared
+            && feature.users == 0
+            && !matches!(quiet, Some("retiring" | "occasional"))
+        {
             out.push(Signal {
                 label: if self.window.is_some() {
                     "Not used in the window"
@@ -99,8 +130,8 @@ impl Board {
                     "Not used in 30 days"
                 }
                 .to_owned(),
-                tone: "warn",
-                severity: 2,
+                tone: if quiet.is_some() { "info" } else { "warn" },
+                severity: if quiet.is_some() { 1 } else { 2 },
             });
         }
         out.sort_by_key(|a| std::cmp::Reverse(a.severity));
@@ -143,6 +174,8 @@ mod tests {
             score: 1.0,
             subject: subject.into(),
             figure,
+            app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         }
     }
 
@@ -199,5 +232,33 @@ mod tests {
         assert_eq!(keys.last(), Some(&"home"), "{keys:?}");
         let pos = |k: &str| keys.iter().position(|x| *x == k);
         assert!(pos("billing") < pos("reports") && pos("reports") < pos("export"));
+    }
+
+    /// #1080 (D-172): a retiring or occasional feature nobody used is not
+    /// tagged, a monthly one only as information.
+    #[test]
+    fn a_quiet_spell_the_map_expects_is_not_a_warning() {
+        let m = openlens_featuremap::parse(
+            "features:\n  - key: old\n    name: Old\n    stage: retiring\n  - key: yearly\n    name: Yearly\n    cadence: occasional\n  - key: report\n    name: Report\n    cadence: monthly\n  - key: daily\n    name: Daily\n    cadence: daily\n",
+        )
+        .map
+        .unwrap_or_default();
+        let b = Board {
+            features: ["old", "yearly", "report", "daily", "plain"]
+                .iter()
+                .map(|k| feature(k, 0, true))
+                .collect(),
+            quiet: expected_quiet(&m),
+            ..Board::default()
+        };
+        let tone = |k: &str| {
+            let f = feature(k, 0, true);
+            b.feature_signals(&f).first().map(|s| s.tone)
+        };
+        assert_eq!(tone("old"), None);
+        assert_eq!(tone("yearly"), None);
+        assert_eq!(tone("report"), Some("info"));
+        assert_eq!(tone("daily"), Some("warn"));
+        assert_eq!(tone("plain"), Some("warn"));
     }
 }

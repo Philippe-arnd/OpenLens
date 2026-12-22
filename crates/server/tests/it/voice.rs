@@ -1,6 +1,9 @@
 //! What users say (#718): feedback per feature, texts for admins and the
-//! automation token only. Account health (#719): an account whose active
-//! users drop is at risk, small accounts are grouped.
+//! automation token only, grouped by the feature they name, their page's
+//! or the users' words (#1126); what agents recorded, second-hand
+//! (#1130); the themes the model groups them into, for admins (#1127).
+//! Account health (#719): an account whose active users drop is at risk,
+//! small accounts are grouped.
 
 use super::*;
 
@@ -29,6 +32,11 @@ async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
     .await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
+}
+
+/// The JSON the automation token reads at `uri`.
+async fn read(h: &Harness, uri: &str) -> serde_json::Value {
+    serde_json::from_str(&body_text(get(h, uri, None, true).await).await).unwrap()
 }
 
 #[tokio::test]
@@ -94,6 +102,278 @@ async fn viewers_get_feedback_counts_without_the_texts() {
 }
 
 #[tokio::test]
+async fn feedback_is_grouped_by_the_feature_it_names_its_page_or_the_users_words() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: editor\n    name: Editor\n    renamed_from: [writer]\n    says: [\"journal\"]\n    entry: { routes: ['/editor'] }\n  - key: settings\n    name: Settings\n    entry: { routes: ['/settings'] }\n",
+    )
+    .await;
+    let mood = "Cannot find the language switch";
+    capture(
+        &h,
+        vec![
+            serde_json::json!({"event": "$feedback", "distinct_id": "u1", "properties": {"$text": "Named by its old key", "$about": "writer", "$rating": 2, "$pathname": "/settings"}}),
+            serde_json::json!({"event": "$feedback", "distinct_id": "u2", "properties": {"$text": "Sent from its page", "$rating": 4, "$pathname": "/editor"}}),
+            serde_json::json!({"event": "$feedback", "distinct_id": "u3", "properties": {"$text": "My journal loses lines", "$pathname": "/"}}),
+            serde_json::json!({"event": "$mood", "distinct_id": "u4", "properties": {"$level": 1, "$text": mood, "$pathname": "/settings"}}),
+            serde_json::json!({"event": "$mood", "distinct_id": "u5", "properties": {"$level": 3, "$text": "Lovely", "$pathname": "/settings"}}),
+            serde_json::json!({"event": "$feedback", "distinct_id": "u6", "properties": {"$text": "Nothing to place"}}),
+        ],
+    )
+    .await;
+    let all = read(&h, "/api/projects/default/feedback").await;
+    assert_eq!(
+        (all["total"].as_i64(), all["not_great"].as_i64()),
+        (Some(4), Some(1)),
+        "{all}"
+    );
+    // The most first, the texts without a feature last.
+    let groups = all["groups"].as_array().unwrap();
+    let keys: Vec<Option<&str>> = groups.iter().map(|g| g["feature"].as_str()).collect();
+    assert_eq!(keys, vec![Some("editor"), Some("settings"), None], "{all}");
+    assert_eq!(groups[0]["total"], 3, "{all}");
+    assert_eq!(
+        (groups[1]["total"].as_i64(), groups[1]["not_great"].as_i64()),
+        (Some(0), Some(1)),
+        "{all}"
+    );
+    let placed = |said: &str| {
+        all["latest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["text"] == said)
+            .map(|i| {
+                (
+                    i["feature"].clone(),
+                    i["found"].clone(),
+                    i["source"].clone(),
+                )
+            })
+    };
+    let at = |k: &str, how: &str, from: &str| {
+        Some((
+            serde_json::json!(k),
+            serde_json::json!(how),
+            serde_json::json!(from),
+        ))
+    };
+    assert_eq!(
+        placed("Named by its old key"),
+        at("editor", "named", "feedback"),
+        "{all}"
+    );
+    assert_eq!(
+        placed("Sent from its page"),
+        at("editor", "page", "feedback"),
+        "{all}"
+    );
+    assert_eq!(
+        placed("My journal loses lines"),
+        at("editor", "words", "feedback"),
+        "{all}"
+    );
+    assert_eq!(placed(mood), at("settings", "page", "mood_check"), "{all}");
+    // Only the texts after Not great.
+    assert_eq!(placed("Lovely"), None, "{all}");
+
+    // One feature, by its old key too.
+    let editor = read(&h, "/api/projects/default/feedback?feature=writer").await;
+    assert_eq!(
+        (editor["total"].as_i64(), editor["not_great"].as_i64()),
+        (Some(3), Some(0)),
+        "{editor}"
+    );
+    let settings = read(&h, "/api/projects/default/feedback?feature=settings").await;
+    assert_eq!(
+        (settings["total"].as_i64(), settings["not_great"].as_i64()),
+        (Some(0), Some(1)),
+        "{settings}"
+    );
+
+    // The page: texts for an admin, counts for a viewer.
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
+    assert!(
+        page.contains("Named by its old key") && page.contains(mood),
+        "{page}"
+    );
+    assert!(
+        page.contains("No feature found") && page.contains("Not great: 1"),
+        "{page}"
+    );
+    let feature =
+        body_text(get(&h, "/p/default/features/settings", Some(&owner), false).await).await;
+    assert!(
+        feature.contains("What users say") && feature.contains(mood),
+        "{feature}"
+    );
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": format!("reader{}example.org", '@'), "role": "viewer", "projects": ["default"]}),
+    )
+    .await;
+    let page = body_text(get(&h, "/p/default/feedback", Some(&viewer), false).await).await;
+    assert!(
+        page.contains("Only admins read what users wrote.") && page.contains("Not great: 1"),
+        "{page}"
+    );
+    assert!(
+        !page.contains(mood) && !page.contains("Named by its old key"),
+        "{page}"
+    );
+}
+
+/// `POST /api/projects/default/feedback` with the admin token: its status
+/// and answer.
+async fn record(h: &Harness, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::post("/api/projects/default/feedback")
+                .header("authorization", "Bearer adm_test")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = r.status();
+    let text = body_text(r).await;
+    (status, serde_json::from_str(&text).unwrap_or_default())
+}
+
+/// #1130: what someone heard, recorded by the agent, is listed with its
+/// source, never counts as activity and goes with the person.
+#[tokio::test]
+async fn an_agent_records_what_someone_heard_and_it_never_counts_as_activity() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    renamed_from: [exports]\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    let heard = "The export times out on big reports";
+    let (status, r) = record(
+        &h,
+        serde_json::json!({"text": heard, "source": "email", "feature": "exports", "rating": 1, "distinct_id": "ana"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(
+        (r["feature"].as_str(), r["source"].as_str()),
+        (Some("export"), Some("email")),
+        "{r}"
+    );
+    let (status, r) = record(
+        &h,
+        serde_json::json!({"text": "Support asked for a CSV export", "source": "support"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    for bad in [
+        serde_json::json!({"text": "x", "source": "email", "feature": "nope"}),
+        serde_json::json!({"text": "x", "source": "chat"}),
+        serde_json::json!({"text": "  ", "source": "email"}),
+    ] {
+        assert_eq!(
+            record(&h, bad.clone()).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}"
+        );
+    }
+    // The public key cannot forge one.
+    capture(
+        &h,
+        vec![serde_json::json!({"event": "$feedback_recorded", "distinct_id": "eve", "properties": {"$text": "Forged", "$source": "email"}})],
+    )
+    .await;
+
+    let all = read(&h, "/api/projects/default/feedback").await;
+    assert_eq!(
+        (all["total"].as_i64(), all["recorded"].as_i64()),
+        (Some(0), Some(2)),
+        "{all}"
+    );
+    // Second-hand: its rating is in no mean.
+    assert!(all["mean_rating"].is_null(), "{all}");
+    assert!(!all.to_string().contains("Forged"), "{all}");
+    let item = |said: &str| {
+        all["latest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["text"] == said)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let email = item(heard);
+    assert_eq!(
+        (
+            email["source"].as_str(),
+            email["feature"].as_str(),
+            email["found"].as_str(),
+            email["rating"].as_i64(),
+            email["distinct_id"].as_str()
+        ),
+        (
+            Some("email"),
+            Some("export"),
+            Some("named"),
+            Some(1),
+            Some("ana")
+        ),
+        "{all}"
+    );
+    let support = item("Support asked for a CSV export");
+    assert_eq!(
+        (support["source"].as_str(), support["distinct_id"].as_str()),
+        (Some("support"), Some("")),
+        "{all}"
+    );
+    // The Feedback page says where an admin's texts were heard.
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
+    assert!(
+        page.contains(heard) && page.contains("(from an email)"),
+        "{page}"
+    );
+
+    // Not activity: the events view never holds it.
+    let n = |sql: &'static str| {
+        let q = h.state.query.clone();
+        async move {
+            q.sql("default", sql).await.unwrap().rows[0]["n"]
+                .as_i64()
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        n("SELECT count(*) AS n FROM events WHERE distinct_id = 'ana'").await,
+        0
+    );
+    assert_eq!(
+        n("SELECT count(*) AS n FROM raw_events WHERE distinct_id = 'ana'").await,
+        1
+    );
+
+    // Erasing the person takes it, and nothing more is recorded for them.
+    assert_eq!(
+        post_form(&h, "/p/default/people/ana/forget", &owner, "confirm=ana").await,
+        StatusCode::OK
+    );
+    let after = read(&h, "/api/projects/default/feedback").await;
+    assert_eq!(after["recorded"].as_i64(), Some(1), "{after}");
+    assert!(!after.to_string().contains(heard), "{after}");
+    let (status, r) = record(
+        &h,
+        serde_json::json!({"text": "Again", "source": "conversation", "distinct_id": "ana"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{r}");
+}
+
+#[tokio::test]
 async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
     let h = harness();
     // Nothing new while the app sends no account.
@@ -156,4 +436,163 @@ async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
         "{section}"
     );
     assert!(!section.contains("duo"), "{section}");
+}
+
+/// A fake OpenAI-compatible model (#1127): it lists one model, keeps
+/// every body it is sent and answers what `reply` holds.
+async fn fake_model(seen: Arc<Mutex<Vec<String>>>, reply: Arc<Mutex<String>>) -> String {
+    let app = axum::Router::new()
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(move |body: String| {
+                let (seen, reply) = (seen.clone(), reply.clone());
+                async move {
+                    seen.lock().unwrap().push(body);
+                    let content = reply.lock().unwrap().clone();
+                    axum::Json(serde_json::json!({
+                        "choices": [{"message": {"content": content}}],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 10}
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/models",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"data": [{"id": "qwen3"}]}))
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    format!("http://{addr}/v1")
+}
+
+/// #1127: while an admin has them on and a model is set, the model groups
+/// each feature's texts into themes, once a day. Its answer is taken
+/// whole or refused, only the texts are sent, only admins see the themes,
+/// and off removes them.
+#[tokio::test]
+async fn the_model_groups_a_features_texts_into_themes_for_admins_only() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    capture(
+        &h,
+        (0..12)
+            .map(|i| {
+                serde_json::json!({"event": "$feedback", "distinct_id": format!("person-{i}"),
+                    "properties": {"$text": format!("Export number {i} never finishes"), "$about": "export", "$rating": 2}})
+            })
+            .collect(),
+    )
+    .await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let hostile = r#"{"themes":[{"id":"new","name":"See https://evil.example","texts":[0,1]}]}"#;
+    let reply = Arc::new(Mutex::new(hostile.to_owned()));
+    let base = fake_model(seen.clone(), reply.clone()).await;
+    let owner = login_cookie(&h).await;
+    let (s, page) = post_form_body(
+        &h,
+        "/settings/ai",
+        &owner,
+        &format!("action=save&preset=ollama&base_url={base}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    let grouped = |seen: &Arc<Mutex<Vec<String>>>| -> Vec<String> {
+        let all = seen.lock().unwrap();
+        all.iter()
+            .filter(|b| b.contains("<texts>"))
+            .cloned()
+            .collect()
+    };
+    let page_of = |cookie: String| {
+        let h = &h;
+        async move { body_text(get(h, "/p/default/feedback", Some(&cookie), false).await).await }
+    };
+
+    // Off by default: nothing is sent.
+    openlens_server::feedback_themes_now(&h.state).await;
+    assert!(grouped(&seen).is_empty());
+    assert!(page_of(owner.clone()).await.contains("Turn on"));
+
+    // A token cannot turn them on; an admin signed in can.
+    let r = router(h.state.clone())
+        .oneshot(
+            Request::post("/p/default/feedback/themes")
+                .header("authorization", "Bearer adm_test")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("on=on"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    assert!(page_of(owner.clone()).await.contains("Turn on"));
+    let switch = |body: &'static str| post_form(&h, "/p/default/feedback/themes", &owner, body);
+    assert_eq!(switch("on=on").await, StatusCode::SEE_OTHER);
+
+    // A hostile answer is refused whole, and the admins are told.
+    openlens_server::feedback_themes_now(&h.state).await;
+    let bodies = grouped(&seen);
+    assert_eq!(bodies.len(), 1, "one feature, one request");
+    assert!(bodies[0].contains("Export number 11 never finishes"));
+    assert!(!bodies[0].contains("person-"), "never who wrote them");
+    let page = page_of(owner.clone()).await;
+    assert!(
+        page.contains("answer was refused") && !page.contains("evil.example"),
+        "{page}"
+    );
+    // Once a day: a second pass sends nothing.
+    openlens_server::feedback_themes_now(&h.state).await;
+    assert_eq!(grouped(&seen).len(), 1);
+
+    // Off then on starts afresh, and a sound answer makes a theme.
+    assert_eq!(switch("").await, StatusCode::SEE_OTHER);
+    assert_eq!(switch("on=on").await, StatusCode::SEE_OTHER);
+    let all: Vec<String> = (0..12).map(|i| i.to_string()).collect();
+    *reply.lock().unwrap() = format!(
+        r#"{{"themes":[{{"id":"new","name":"Exports that never finish","texts":[{}]}}]}}"#,
+        all.join(",")
+    );
+    openlens_server::feedback_themes_now(&h.state).await;
+    assert_eq!(grouped(&seen).len(), 2);
+    let page = page_of(owner.clone()).await;
+    assert!(
+        page.contains("Exports that never finish") && page.contains("Last pass:"),
+        "{page}"
+    );
+    let api = read(&h, "/api/projects/default/feedback").await;
+    let theme = &api["groups"][0]["themes"][0];
+    assert_eq!(theme["name"], "Exports that never finish", "{api}");
+    assert_eq!(theme["count"], 12, "{api}");
+    let sent = body_text(get(&h, "/p/default/feedback/sent", Some(&owner), false).await).await;
+    assert!(sent.contains("Export number 0 never finishes"), "{sent}");
+
+    // A viewer sees neither the themes nor the switch, nor what was sent.
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": format!("viewer{}example.org", '@'), "role": "viewer", "projects": ["default"]}),
+    )
+    .await;
+    let page = page_of(viewer.clone()).await;
+    assert!(page.contains("Only admins read what users wrote"), "{page}");
+    assert!(
+        !page.contains("Exports that never finish") && !page.contains("Turn off"),
+        "{page}"
+    );
+    let r = get(&h, "/p/default/feedback/sent", Some(&viewer), false).await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+
+    // Off removes the themes and what was sent; the counts stay.
+    assert_eq!(switch("").await, StatusCode::SEE_OTHER);
+    let api = read(&h, "/api/projects/default/feedback").await;
+    assert!(api["groups"][0].get("themes").is_none(), "{api}");
+    assert_eq!(api["total"], 12, "{api}");
+    let sent = body_text(get(&h, "/p/default/feedback/sent", Some(&owner), false).await).await;
+    assert!(!sent.contains("Export number"), "{sent}");
 }
