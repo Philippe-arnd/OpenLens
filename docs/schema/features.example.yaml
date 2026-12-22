@@ -46,6 +46,11 @@ features:
       selectors: ['[data-feature="write-entry"]']
     steps: [open_editor, fill_section, save_entry]
     success: entry_saved
+    events:                  # optional: its tracking plan (D-175), the custom events it sends; map health says when one stops arriving
+      - name: entry_tagged
+        props: [tag_count]
+      - name: entry_saved    # its own success event: listed here only to declare its properties
+        required: [sections] # sent with every one; map health says when more than a tenth come without
     area: Journal            # optional: one-level group for the board and the map
     renamed_from: [editor]   # optional: former keys; their events count here
     server: ["POST /api/entries"]  # optional: key actions on the server (route stats, #594)

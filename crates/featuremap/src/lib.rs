@@ -8,11 +8,16 @@
 //!
 //! Layer: L2 (see `docs/architecture.md`).
 
+mod events;
 mod facts;
 mod outcomes;
 mod paths;
 mod resolver;
 mod targets;
+pub use events::{
+    DeclaredEvent, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PROP_CHARS, MAX_PROPS, MAX_REQUIRED,
+    valid_prop,
+};
 pub use facts::{CADENCES, MAX_SAY_CHARS, MAX_SAYS, STAGES};
 pub use outcomes::{MAX_OUTCOMES, MEASURES, Outcome, check_measure};
 pub use paths::{
@@ -166,6 +171,10 @@ pub struct Feature {
     /// Event that means "the user got value".
     #[serde(default)]
     pub success: Option<String>,
+    /// Optional (#1079, D-175): the custom events it sends, with their
+    /// properties: the tracking plan, checked against what arrives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<DeclaredEvent>,
     /// Optional group shown on the board and the map (one level, e.g.
     /// `Writing`), #240.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -471,6 +480,7 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
     }
     relations(m, &keys, &mut v);
     outcomes::validate(m, &mut v);
+    events::validate(m, &mut v);
     // Every value below goes into the board's queries (#310): one rule.
     // (Routes have their own, stricter one above: no quote at all.)
     let mut in_sql: Vec<(String, &str)> = Vec::new();

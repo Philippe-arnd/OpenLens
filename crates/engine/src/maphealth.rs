@@ -38,7 +38,8 @@ const FALLBACK_LABELS: usize = 5;
 pub struct Finding {
     /// `coverage`, `overlap`, `dead`, `success_never`, `success_always`,
     /// `undeclared`, `requires`, `too_big`, `too_small`, `step_order`, `drift`,
-    /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999).
+    /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999),
+    /// `event_missing`, `prop_missing`, `event_undeclared` (#1079).
     pub kind: &'static str,
     /// `error` or `warning`, which lower the score, or `info`, which
     /// does not.
@@ -147,6 +148,10 @@ pub struct MapHealth {
     pub relations: Vec<crate::relations::Relation>,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
     pub unavailable_days: Vec<String>,
+    /// The events the map declares, with what arrived in 30 days (#1079,
+    /// D-175); empty when it declares none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub declared_events: Vec<crate::tracking::Declared>,
 }
 
 /// Turn a path into a route pattern: ids (digits, long hex, uuids) become `:id`.
@@ -215,6 +220,9 @@ pub struct Usage {
     /// not a `data-feature` of their element (#988): (feature, author
     /// label, clicks), most clicked first.
     pub fallback: Vec<(String, Option<String>, i64)>,
+    /// What arrived of the declared events (#1079): read only when the
+    /// map declares some.
+    pub tracking: crate::tracking::Observed,
 }
 
 fn finding(
@@ -412,6 +420,30 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             ));
         }
     }
+    // The tracking plan (#1079, D-175): an `event_missing` on a success
+    // event replaces its `success_never`.
+    let used: HashSet<&str> = rows
+        .iter()
+        .filter(|r| r.uses > 0)
+        .map(|r| r.key.as_str())
+        .collect();
+    let tracked = crate::tracking::findings(m, &u.tracking, &used, u.audience.is_solo());
+    let replaced: HashSet<String> = tracked
+        .iter()
+        .filter(|(event, f)| {
+            f.kind == "event_missing"
+                && m.features.iter().any(|x| {
+                    f.feature.as_deref() == Some(x.key.as_str())
+                        && x.success.as_deref() == Some(event.as_str())
+                })
+        })
+        .filter_map(|(_, f)| f.feature.clone())
+        .collect();
+    findings.retain(|f| {
+        !(f.kind == "success_never" && f.feature.as_ref().is_some_and(|k| replaced.contains(k)))
+    });
+    findings.extend(tracked.into_iter().map(|(_, f)| f));
+    out.declared_events = crate::tracking::declared(m, &u.tracking);
     // Coverage and unmapped pages.
     let total: i64 = u.paths.iter().map(|(_, n, _)| n).sum();
     let mapped: i64 = u
@@ -803,6 +835,8 @@ async fn measure(
         crate::audience::read(q, project, chrono::Utc::now())
     );
     (u.sessions, u.drift, u.relations, u.audience) = (s?, d?, Some(rel?), who?);
+    let release = u.drift.release.clone().zip(u.drift.since);
+    u.tracking = crate::tracking::load(q, project, m, f, release).await?;
     let mut h = assess(m, &u);
     h.unavailable_days = gone?;
     Ok(h)

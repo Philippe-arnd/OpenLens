@@ -9,6 +9,10 @@
   `success` event. Add `data-feature="<key>"` to the feature's main control.
 - When you move, add or delete code, keep the `paths` of the features it belongs to current:
   each release's changed files are matched against them to say which features it touched.
+- When you add, rename or remove an `openlens.track()` call, update its feature's `events:` in the
+  same change: the event's name as the code sends it, `props` (its property names) and `required`
+  (those every one must carry). `openlens-cli features lint` warns when a declared event is not in
+  the code, and map health says when one stops arriving. Property names only, never a value.
 - When you add or rename a user role, map its raw value under `roles:`.
 - If the app sells plans and sends `plan` to `identify()`, keep `plans:` current like `roles:`:
   the canonical plans from lowest to highest, each with the raw values the code uses under `match`,

@@ -34,6 +34,9 @@ pub struct Observed {
     /// Route patterns seen before its first event, or None when there were
     /// too many to read them all (then nothing is called new).
     pub earlier: Option<HashSet<String>>,
+    /// Its first event, in seconds since the epoch: the tracking plan
+    /// judges the release from it (#1079).
+    pub since: Option<i64>,
 }
 
 /// Read the current release's paths and the routes seen before it.
@@ -98,6 +101,7 @@ pub(crate) async fn load(
         release: Some(release),
         paths,
         earlier,
+        since: Some(t),
     })
 }
 
@@ -157,6 +161,7 @@ mod tests {
                 ("/docs".into(), 80, true),
             ],
             earlier: Some(["/old".to_owned(), "/docs".to_owned()].into()),
+            since: None,
         };
         let f = findings(&o);
         assert_eq!(f.len(), 1, "{f:?}");

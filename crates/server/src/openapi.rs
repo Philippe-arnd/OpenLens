@@ -146,7 +146,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",
-        "Map health: score and defects.",
+        "Map health: score and defects, each with a YAML fix, and the events the map declares with what arrived in 30 days (`declared_events`).",
     ),
     (
         "GET",

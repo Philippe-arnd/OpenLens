@@ -6,7 +6,6 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use maud::Markup;
-use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::FilterQuery;
@@ -14,6 +13,7 @@ use crate::{AppState, auth};
 
 mod appearance;
 mod board_view;
+mod events_page;
 mod goto;
 mod heatmap;
 mod login;
@@ -27,6 +27,7 @@ pub(crate) use appearance::{
 };
 pub(crate) use board_view::render_board;
 use board_view::*;
+use events_page::*;
 use heatmap::*;
 use login::*;
 use replays::*;
@@ -449,106 +450,6 @@ async fn project(state: &AppState, id: String) -> Option<openlens_meta::Project>
         .await
         .ok()?
         .ok()?
-}
-
-#[derive(Deserialize)]
-struct EventsQuery {
-    #[serde(flatten)]
-    f: FilterQuery,
-    family: Option<String>,
-    person: Option<String>,
-    path: Option<String>,
-    days: Option<String>,
-    sort: Option<String>,
-    before: Option<String>,
-    skip: Option<String>,
-}
-
-async fn events(
-    _: crate::access::Session,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    axum::extract::RawQuery(raw): axum::extract::RawQuery,
-) -> Response {
-    let Some(p) = project(&state, id).await else {
-        return html(
-            StatusCode::NOT_FOUND,
-            openlens_ui::message("Not found", "No such project."),
-        );
-    };
-    let raw = raw.unwrap_or_default();
-    let Ok(q) = serde_urlencoded::from_str::<EventsQuery>(&raw) else {
-        return html(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't show that", "Unreadable filters."),
-        );
-    };
-    let some = |v: &Option<String>| {
-        v.as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
-    let f = q.f.filters(&auth::tz_for(&state, &headers));
-    let eq = openlens_engine::EventQuery {
-        event: some(&q.f.event),
-        family: some(&q.family),
-        person: some(&q.person),
-        path: some(&q.path),
-        days: some(&q.days).and_then(|d| d.parse().ok()),
-        sort: some(&q.sort).filter(|s| s == "event" || s == "person"),
-        before: some(&q.before),
-        skip: some(&q.skip).and_then(|d| d.parse().ok()).unwrap_or(0),
-        limit: 100,
-    };
-    let info = openlens_ui::ProjectInfo {
-        id: &p.id,
-        name: &p.name,
-        key: &p.api_key,
-    };
-    let map = crate::load_map(&state, &p.id).await;
-    let (b, rows) = tokio::join!(
-        openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        openlens_engine::event_list(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m), &eq)
-    );
-    match (b, rows) {
-        (Ok(mut b), Ok(mut rows)) => {
-            crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
-            crate::replay::keep_recorded(&state, &p.id, &mut rows, |r| &mut r.session_id).await;
-            // The next page keeps every filter: a cursor when newest first,
-            // an offset for the other sorts.
-            let next = (rows.len() == eq.limit).then(|| {
-                let kept: Vec<(String, String)> =
-                    serde_urlencoded::from_str::<Vec<(String, String)>>(&raw)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|(k, _)| k != "before" && k != "skip")
-                        .collect();
-                let mut kept = kept;
-                match eq.sort {
-                    Some(_) => kept.push(("skip".into(), (eq.skip + eq.limit).to_string())),
-                    None => kept.push((
-                        "before".into(),
-                        rows.last().map(|r| r.timestamp.clone()).unwrap_or_default(),
-                    )),
-                }
-                format!(
-                    "/p/{}/events?{}",
-                    p.id,
-                    serde_urlencoded::to_string(&kept).unwrap_or_default()
-                )
-            });
-            html(
-                StatusCode::OK,
-                openlens_ui::events(&info, &b, &rows, &f, &eq, next.as_deref()),
-            )
-        }
-        (Err(e), _) | (_, Err(e)) => html(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't show that", &e.to_string()),
-        ),
-    }
 }
 
 /// The page the user came from, as a same-origin path, else `/`. A path

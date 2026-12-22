@@ -4,7 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use openlens_featuremap::{
-    MAX_CHANGED_FILES, MAX_PATHS, code_path_matches, parse, route_regex, to_yaml, touched_features,
+    MAX_CHANGED_FILES, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PATHS, MAX_PROPS, MAX_REQUIRED,
+    code_path_matches, parse, route_regex, to_yaml, touched_features, valid_prop,
 };
 
 const EXAMPLE: &str = include_str!("../../../../docs/schema/features.example.yaml");
@@ -544,4 +545,210 @@ fn targets_are_checked_and_optional() {
     let m = with(ok, "").map.unwrap();
     assert!(m.features[0].targets.is_empty());
     assert!(!to_yaml(&m).unwrap().contains("targets"));
+}
+
+/// #1079 (D-175): the map as the tracking plan. Each feature lists the
+/// custom events it sends with their properties; a name belongs to one
+/// feature, and the bounds keep map health's queries small.
+#[test]
+fn declared_events_are_checked_and_read_back() {
+    let head = "churn_event: subscription_cancelled\nfeatures:\n";
+    let write =
+        "  - key: write\n    name: Write\n    steps: [open_editor]\n    success: entry_saved\n";
+    let export = "  - key: export\n    name: Export\n    success: pdf_downloaded\n";
+    let with = |events: &str, more: &str| parse(&format!("{head}{write}{events}{export}{more}"));
+    let p = with(
+        "    events:\n      - name: entry_tagged\n        props: [tag_count, source]\n        required: [tag_count, lang]\n      - name: entry_saved\n        required: [sections]\n",
+        "",
+    );
+    let m = p.map.as_ref().unwrap_or_else(|| panic!("{:?}", p.issues));
+    assert!(
+        p.issues.iter().all(|i| i.level != "error"),
+        "{:?}",
+        p.issues
+    );
+    assert!(m.has_tracking_plan());
+    let declared: Vec<(&str, &str)> = m
+        .declared_events()
+        .map(|(k, e)| (k, e.name.as_str()))
+        .collect();
+    assert_eq!(
+        declared,
+        [("write", "entry_tagged"), ("write", "entry_saved")],
+        "its own success event may be listed, for its properties"
+    );
+    assert_eq!(
+        m.features[0].events[0].all_props(),
+        ["tag_count", "source", "lang"]
+    );
+    let known = m.known_events();
+    for e in [
+        "entry_tagged",
+        "entry_saved",
+        "open_editor",
+        "pdf_downloaded",
+        "subscription_cancelled",
+    ] {
+        assert!(known.contains(e), "{e} is declared");
+    }
+    assert!(!known.contains("page_printed"));
+    assert_eq!(parse(&to_yaml(m).unwrap()).map.as_ref(), Some(m));
+
+    // Without `events:`, nothing changes: no plan, nothing written back.
+    let none = with("", "").map.unwrap();
+    assert!(!none.has_tracking_plan());
+    assert!(!to_yaml(&none).unwrap().contains("events"));
+
+    let ev = |list: &str| format!("    events:\n{list}");
+    let one = |name: &str| ev(&format!("      - name: {name}\n"));
+    let many = |n: usize, prefix: &str| {
+        ev(&(0..n)
+            .map(|i| format!("      - name: {prefix}{i}\n"))
+            .collect::<String>())
+    };
+    let props = |n: usize| {
+        ev(&format!(
+            "      - name: tagged\n        props: [{}]\n",
+            (0..n)
+                .map(|i| format!("p{i}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    };
+    let refused = [
+        (one("'$pageview'"), "", "features[0].events[0].name"),
+        (one("' tagged'"), "", "features[0].events[0].name"),
+        (one("''"), "", "features[0].events[0].name"),
+        (one(&"e".repeat(201)), "", "features[0].events[0].name"),
+        (
+            ev("      - name: tagged\n      - name: tagged\n"),
+            "",
+            "features[0].events[1].name",
+        ),
+        (
+            one("tagged"),
+            "    events:\n      - name: tagged\n",
+            "features[1].events[0].name",
+        ),
+        (one("pdf_downloaded"), "", "features[0].events[0].name"),
+        (
+            ev("      - name: tagged\n        props: [tag count]\n"),
+            "",
+            "features[0].events[0].props[0]",
+        ),
+        (
+            ev("      - name: tagged\n        required: [$lib]\n"),
+            "",
+            "features[0].events[0].required[0]",
+        ),
+        (
+            ev(&format!(
+                "      - name: tagged\n        props: [{}]\n",
+                "p".repeat(65)
+            )),
+            "",
+            "features[0].events[0].props[0]",
+        ),
+        (props(MAX_PROPS + 1), "", "features[0].events[0].props"),
+        (many(MAX_FEATURE_EVENTS + 1, "e"), "", "features[0].events"),
+    ];
+    for (events, more, path) in &refused {
+        let p = with(events, more);
+        assert!(p.map.is_none(), "{events}{more} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && &i.path == path),
+            "{events}{more}: {:?}",
+            p.issues
+        );
+    }
+    assert!(with(&props(MAX_PROPS), "").map.is_some());
+    // An event is a name and its properties, nothing else.
+    assert!(
+        with(&ev("      - name: tagged\n        type: track\n"), "")
+            .map
+            .is_none()
+    );
+    // A property listed twice is said, not refused.
+    let twice = with(&ev("      - name: tagged\n        props: [a, a]\n"), "");
+    assert!(twice.map.is_some());
+    assert!(
+        twice
+            .issues
+            .iter()
+            .any(|i| i.level == "warning" && i.path == "features[0].events[0].props[1]")
+    );
+
+    // The bounds of the whole map.
+    let features = |n: usize, per: usize| {
+        (0..n)
+            .map(|f| {
+                format!(
+                    "  - key: f{f}\n    name: F{f}\n    events:\n{}",
+                    (0..per)
+                        .map(|i| format!("      - name: f{f}_e{i}\n"))
+                        .collect::<String>()
+                )
+            })
+            .collect::<String>()
+    };
+    let n = MAX_EVENTS / MAX_FEATURE_EVENTS + 1;
+    let p = parse(&format!("features:\n{}", features(n, MAX_FEATURE_EVENTS)));
+    assert!(p.map.is_none());
+    assert!(
+        p.issues.iter().any(|i| i.path == "features"),
+        "{:?}",
+        p.issues
+    );
+    assert!(
+        parse(&format!(
+            "features:\n{}",
+            features(MAX_EVENTS / MAX_FEATURE_EVENTS, MAX_FEATURE_EVENTS)
+        ))
+        .map
+        .is_some()
+    );
+    let required = (0..MAX_REQUIRED + 1)
+        .map(|i| format!("      - name: e{i}\n        required: [r{i}]\n"))
+        .collect::<String>();
+    let p = parse(&format!(
+        "features:\n  - key: a\n    name: A\n    events:\n{}",
+        required
+            .lines()
+            .take(2 * MAX_FEATURE_EVENTS)
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+    ));
+    assert!(p.map.is_some(), "{:?}", p.issues);
+    let p = parse(&format!(
+        "features:\n  - key: a\n    name: A\n    events:\n{}  - key: b\n    name: B\n    events:\n{}",
+        required
+            .lines()
+            .take(2 * MAX_FEATURE_EVENTS)
+            .map(|l| format!("{l}\n"))
+            .collect::<String>(),
+        required
+            .lines()
+            .skip(2 * MAX_FEATURE_EVENTS)
+            .map(|l| format!("{l}\n"))
+            .collect::<String>()
+    ));
+    assert!(
+        p.map.is_none(),
+        "{} distinct required properties",
+        MAX_REQUIRED + 1
+    );
+    assert!(
+        p.issues.iter().any(|i| i.path == "features"),
+        "{:?}",
+        p.issues
+    );
+
+    for ok in ["tag_count", "user.plan", "a-b", "X9"] {
+        assert!(valid_prop(ok), "{ok}");
+    }
+    for bad in ["", "tag count", "$lib", "é", "a\"b"] {
+        assert!(!valid_prop(bad), "{bad}");
+    }
 }

@@ -382,6 +382,7 @@ mod tests {
             area: None,
             requires: vec![],
             renamed_from: vec![],
+            events: vec![],
             server: vec![],
             paths: vec![],
         };
@@ -440,6 +441,7 @@ mod tests {
             area: None,
             requires: vec![],
             renamed_from: vec![],
+            events: vec![],
             server: vec![],
             paths: vec![],
         };
@@ -546,6 +548,7 @@ mod tests {
             area: None,
             requires: vec![],
             renamed_from: vec![],
+            events: vec![],
             server: vec![],
             paths: vec![],
         };

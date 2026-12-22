@@ -99,6 +99,7 @@ pub mod session_digest;
 pub mod slo;
 pub mod stats;
 mod tasks;
+pub mod tracking;
 pub mod ttfb;
 mod unavailable;
 mod variants;

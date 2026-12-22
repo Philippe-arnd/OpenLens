@@ -65,6 +65,14 @@ fn scan(root: &Path) -> String {
     out
 }
 
+/// Whether `code` holds `name` as a quoted string: `"name"`, `'name'` or
+/// `` `name` ``.
+fn sent(code: &str, name: &str) -> bool {
+    ['"', '\'', '`']
+        .iter()
+        .any(|q| code.contains(&format!("{q}{name}{q}")))
+}
+
 /// Issues per level: (errors, warnings, info). `info` is worth a look
 /// and never needs fixing (#1077).
 fn counts(issues: &[Value]) -> (usize, usize, usize) {
@@ -114,6 +122,15 @@ pub fn lint(map_text: &str, src: &Path) -> Value {
                 issues.push(json!({ "level": "warning", "path": format!("features[{i}].success"),
                     "message": format!("`{s}` is never sent by the code: add openlens.track(\"{s}\") where the user gets value") }));
             }
+            // Declared events (#1079): the name itself, quoted, so a
+            // rename (`entry_saved` to `entry_save`) is not hidden by a
+            // longer name that contains it. Properties are checked live.
+            for (j, e) in f.events.iter().enumerate() {
+                if !sent(&code, &e.name) {
+                    issues.push(json!({ "level": "warning", "path": format!("features[{i}].events[{j}].name"),
+                        "message": format!("`{}` is declared but no quoted `{}` is in the code: send it with openlens.track(\"{}\"), or drop it from the map if the app no longer sends it", e.name, e.name, e.name) }));
+                }
+            }
         }
     }
     let (errors, warnings, info) = counts(&issues);
@@ -161,5 +178,30 @@ mod tests {
             "node_modules is not the app's code"
         );
         assert!(paths.contains(&"features[1].success".to_owned()));
+    }
+
+    #[test]
+    fn a_declared_event_must_be_sent_by_its_own_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("app.ts"),
+            r#"openlens.track('entry_saved'); openlens.track(`entry_tagged`, { tag_count })"#,
+        )
+        .unwrap();
+        let with = |name: &str| {
+            let map = format!(
+                "features:\n  - key: write\n    name: Write\n    entry: {{ routes: ['/write'] }}\n    events:\n      - name: {name}\n"
+            );
+            let r = lint(&map, dir.path());
+            r["issues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["path"] == "features[0].events[0].name")
+        };
+        assert!(!with("entry_saved"));
+        assert!(!with("entry_tagged"));
+        // A shorter name inside the one the code sends is not sent.
+        assert!(with("entry_save"));
     }
 }
