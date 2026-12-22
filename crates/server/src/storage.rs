@@ -13,11 +13,37 @@ use crate::AppState;
 use crate::web::html_page;
 
 async fn render(state: &AppState, notice: Option<String>, error: Option<String>) -> Response {
+    html_page(
+        StatusCode::OK,
+        openlens_ui::storage(&view(state, notice, error).await),
+    )
+}
+
+/// The page after a refused save of the S3 copy (v3 B6): a 400, its
+/// dialog open with the error and what was typed (never the secret).
+async fn s3_failed(state: &AppState, f: &S3Form, error: String) -> Response {
+    let mut v = view(state, None, Some(error)).await;
+    let typed = |x: &str| Some(x.trim().to_owned()).filter(|x| !x.is_empty());
+    v.bucket = typed(&f.bucket);
+    v.region = typed(&f.region);
+    v.endpoint = typed(&f.endpoint);
+    v.prefix = typed(&f.prefix);
+    v.access_key = typed(&f.access_key);
+    v.failed = Some(openlens_ui::StorageForm::S3);
+    html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v))
+}
+
+/// What the storage page shows.
+async fn view(
+    state: &AppState,
+    notice: Option<String>,
+    error: Option<String>,
+) -> openlens_ui::StorageView {
     let meta = &state.meta;
     let s = |k: &str| meta.setting(k).ok().flatten().filter(|v| !v.is_empty());
     let from_env = crate::s3::config().is_some();
     let env_cfg = crate::s3::config();
-    let view = openlens_ui::StorageView {
+    openlens_ui::StorageView {
         from_env,
         bucket: env_cfg
             .as_ref()
@@ -86,8 +112,8 @@ async fn render(state: &AppState, notice: Option<String>, error: Option<String>)
         .map_err(|e| e.to_string()),
         notice,
         error,
-    };
-    html_page(StatusCode::OK, openlens_ui::storage(&view))
+        failed: None,
+    }
 }
 
 /// `GET /settings/storage`.
@@ -210,21 +236,16 @@ pub(crate) async fn s3(
             let bucket = f.bucket.trim();
             let endpoint = f.endpoint.trim().trim_end_matches('/');
             if bucket.is_empty() || f.access_key.trim().is_empty() {
-                return render(
-                    &state,
-                    None,
-                    Some("Bucket and access key are required.".into()),
-                )
-                .await;
+                return s3_failed(&state, &f, "Bucket and access key are required.".into()).await;
             }
             if !bucket
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
             {
-                return render(
+                return s3_failed(
                     &state,
-                    None,
-                    Some("The bucket name has characters S3 does not accept.".into()),
+                    &f,
+                    "The bucket name has characters S3 does not accept.".into(),
                 )
                 .await;
             }
@@ -232,13 +253,10 @@ pub(crate) async fn s3(
                 && !endpoint.starts_with("https://")
                 && !endpoint.starts_with("http://")
             {
-                return render(
+                return s3_failed(
                     &state,
-                    None,
-                    Some(
-                        "The endpoint starts with https:// (or http:// on a private network)."
-                            .into(),
-                    ),
+                    &f,
+                    "The endpoint starts with https:// (or http:// on a private network).".into(),
                 )
                 .await;
             }
@@ -249,7 +267,7 @@ pub(crate) async fn s3(
                 .flatten()
                 .is_some_and(|s| !s.is_empty());
             if f.secret.is_empty() && !had_secret {
-                return render(&state, None, Some("Enter the secret key.".into())).await;
+                return s3_failed(&state, &f, "Enter the secret key.".into()).await;
             }
             let m = &state.meta;
             let _ = m.set_setting("s3:bucket", bucket);
@@ -262,7 +280,7 @@ pub(crate) async fn s3(
                     Ok(sealed) => {
                         let _ = m.set_setting("s3:secret", &sealed);
                     }
-                    Err(e) => return render(&state, None, Some(e)).await,
+                    Err(e) => return s3_failed(&state, &f, e).await,
                 }
             }
             crate::privacy::audit(&state, &headers, None, "storage.s3_save", bucket);
@@ -300,7 +318,19 @@ pub(crate) async fn plan(
         to_s3: f.to_s3.as_deref() == Some("on"),
     };
     if let Err(e) = p.validate() {
-        return render(&state, None, Some(e)).await;
+        // The plan's dialog comes back open with what was typed (v3 B6).
+        let mut v = view(&state, None, Some(e)).await;
+        v.plan = openlens_ui::BackupPlan {
+            schedule: p.schedule.clone(),
+            hour: p.hour,
+            weekday: p.weekday,
+            keep: p.keep,
+            dir: p.dir.clone(),
+            folder: p.folder(&state.data_dir).display().to_string(),
+            to_s3: p.to_s3,
+        };
+        v.failed = Some(openlens_ui::StorageForm::Backups);
+        return html_page(StatusCode::BAD_REQUEST, openlens_ui::storage(&v));
     }
     match serde_json::to_string(&p) {
         Ok(j) => {

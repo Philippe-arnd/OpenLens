@@ -237,6 +237,7 @@ fn storage_view(data_dir: &str) -> StorageView {
         )),
         notice: None,
         error: None,
+        failed: None,
     }
 }
 

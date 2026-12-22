@@ -189,6 +189,30 @@ pub(crate) async fn alerts_failed(
     .await
 }
 
+/// A settings tab after its form was refused (v3 B6): a 400, the form's
+/// dialog open with `errors` and the values they keep.
+pub(crate) async fn tab_failed(
+    state: AppState,
+    headers: HeaderMap,
+    id: String,
+    tab: openlens_ui::SettingsTab,
+    errors: openlens_ui::FormErrors,
+) -> Response {
+    let Some(viewer) = crate::auth::viewer(&state, &headers) else {
+        return crate::web::to_login();
+    };
+    page_at(
+        crate::access::Signed(viewer),
+        State(state),
+        headers,
+        id,
+        Query(Notice::default()),
+        tab,
+        errors,
+    )
+    .await
+}
+
 /// A settings tab; with `errors`, the form just posted failed: the page
 /// comes back as a 400 with each error tied to its field (#683).
 async fn page_at(
@@ -404,11 +428,15 @@ pub(crate) fn setup_steps(state: &AppState, project: &str) -> Vec<openlens_ui::S
     }
 }
 
-/// Required setup steps (done, total) (#403; the status strip, #614).
-pub(crate) fn setup_count(state: &AppState, project: &str) -> (usize, usize) {
+/// Required setup steps (done, total) (#403; the status strip, #614),
+/// then every step (done, total) (the board header's chip, #1028 B6).
+pub(crate) fn setup_count(state: &AppState, project: &str) -> ((usize, usize), (usize, usize)) {
     match openlens_engine::commands::setup::project_setup(state, project) {
-        Ok(Some(s)) => (s.done, s.total),
-        _ => (0, 0),
+        Ok(Some(s)) => (
+            (s.done, s.total),
+            (s.steps.iter().filter(|st| st.done).count(), s.steps.len()),
+        ),
+        _ => ((0, 0), (0, 0)),
     }
 }
 
@@ -732,7 +760,26 @@ pub(crate) async fn alerts(
             Redirect::to(&format!("/p/{id}/settings/alerts?done=alerts")).into_response()
         }
         Err(Error::NotFound) => oops("No such project."),
-        Err(e) => oops(&e.to_string()),
+        // Refused (v3 B6): the dialog comes back open with what was typed,
+        // kept as `alerts-<field>`.
+        Err(e) => {
+            let on = |x: &Option<String>| if x.as_deref() == Some("on") { "on" } else { "" };
+            let wait = f.down_wait.map(|w| w.to_string()).unwrap_or_default();
+            let errors = openlens_ui::FormErrors::form(&e.to_string())
+                .keep("alerts-down", on(&f.down))
+                .keep("alerts-down_wait", &wait)
+                .keep("alerts-traffic", on(&f.traffic))
+                .keep("alerts-regressions", on(&f.regressions))
+                .keep("alerts-cert", on(&f.cert))
+                .keep("alerts-failing", on(&f.failing))
+                .keep("alerts-budget_spent", on(&f.budget_spent))
+                .keep("alerts-budget_burn", on(&f.budget_burn))
+                .keep("alerts-quiet_start", f.quiet_start.trim())
+                .keep("alerts-quiet_end", f.quiet_end.trim())
+                .keep("alerts-health_path", path)
+                .keep("alerts-email", on(&f.email));
+            tab_failed(state, headers, id, openlens_ui::SettingsTab::Alerts, errors).await
+        }
     }
 }
 

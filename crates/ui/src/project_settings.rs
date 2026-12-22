@@ -138,21 +138,29 @@ pub struct AlertsView {
 }
 
 /// A project's settings: name, app address, time zone, capture key and
-/// snippets, wiring check, export, and deletion (#219). Every form is a
-/// form card (#546): fields in a grid, help under each, Save in the foot.
+/// snippets, wiring check, export, and deletion (#219). A setting reads
+/// as its value with an *Edit* opening its form in a dialog (v3 B6); the
+/// danger zone comes last. Once the required setup steps are done, the
+/// setup folds into a chip in the page header.
 pub fn project_settings(p: &ProjectInfo<'_>, v: &SettingsView<'_>) -> Markup {
     let base = format!("/p/{}/settings", p.id);
     let tab = v.tab;
+    let chip = if tab == SettingsTab::General {
+        setup_chip(&v.setup, &format!("/p/{}/setup", url_enc(p.id)))
+    } else {
+        None
+    };
     layout(
         tab.title(),
         Some(p),
         html! {
-            div.heading { div {
-                h1 { "Project settings" }
-                p.muted { "Everything agents do with " code { "openlens-cli" } " for this project, here too." }
-            } }
-            @if let Some(n) = v.notice { p.notice role="status" { (n) } }
-            (v.errors.summary())
+            (crate::components::page_header("Project settings",
+                html! { "Everything agents do with " code { "openlens-cli" } " for this project, here too." },
+                html! { @if let Some(c) = chip { (c) } }))
+            @if let Some(n) = v.notice { (crate::components::flash(n)) }
+            // The errors of General and Sharing are in their dialogs,
+            // rendered open; the other tabs' above their forms.
+            @if !matches!(tab, SettingsTab::General | SettingsTab::Sharing) { (v.errors.summary()) }
             @match tab {
                 SettingsTab::General => (general(p, v, &base)),
                 SettingsTab::Install => (install(p, v, &base)),
@@ -181,57 +189,66 @@ pub(crate) fn form_foot(button: &str, line: Markup) -> Markup {
     }
 }
 
+/// Every required setup step is done (and there is one).
+fn setup_complete(steps: &[SetupStep]) -> bool {
+    steps.iter().any(|s| s.required) && steps.iter().all(|s| s.done || !s.required)
+}
+
+/// The setup once its required steps are done (v3 B6, #1028): a small
+/// chip for the page header, "Setup 4 of 6" over every step, optional
+/// ones included, linking to the checklist (`href`). Nothing while a
+/// required step is left: the checklist itself shows then.
+fn setup_chip(steps: &[SetupStep], href: &str) -> Option<Markup> {
+    setup_complete(steps).then(|| {
+        let done = steps.iter().filter(|s| s.done).count();
+        steps_chip(done, steps.len(), href)
+    })
+}
+
+/// The chip of [`setup_chip`] from its counts (the Focus board keeps only
+/// them).
+pub(crate) fn steps_chip(done: usize, total: usize, href: &str) -> Markup {
+    html! {
+        a.tag.tone-good href=(href) title="The setup checklist" { (icon("task")) "Setup " (done) " of " (total) }
+    }
+}
+
 /// The setup of a project (#403, #546) as numbered steps: the required
 /// ones with a progress bar, the optional ones folded below. A done step
 /// is ticked; a step to do keeps its one action. `watch`: the project's
-/// *Setup progress* page (#799). Once every required step is done the
-/// whole card folds to its one-line head: the list says the same every
-/// visit, and stays one click away.
+/// *Setup progress* page (#799). Shown while a required step is left;
+/// then [`setup_chip`] takes its place.
 pub(crate) fn setup_progress(steps: &[SetupStep], watch: Option<&str>) -> Markup {
     let req: Vec<&SetupStep> = steps.iter().filter(|s| s.required).collect();
     let opt: Vec<&SetupStep> = steps.iter().filter(|s| !s.required).collect();
     let done = req.iter().filter(|s| s.done).count();
     let opt_done = opt.iter().filter(|s| s.done).count();
     let first_todo = req.iter().position(|s| !s.done);
-    let complete = !req.is_empty() && done == req.len();
-    let head = html! {
-        div.section-head {
-            h2 { (if complete { "Set up" } else { "Finish the setup" }) }
-            span.muted.num { (done) " of " (req.len()) " required · " (opt_done) " of " (opt.len()) " optional" }
-        }
-        (progress_bar(done, req.len(), &format!("{done} of {} required steps done", req.len())))
-    };
-    let body = html! {
-        div.steps {
-            @for (i, st) in req.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
-            @if !opt.is_empty() {
-                details {
-                    summary {
-                        (opt.len()) " optional steps"
-                        span { @for (i, st) in opt.iter().enumerate() { @if i > 0 { " · " } (st.label) } }
-                    }
-                    div.steps {
-                        @for (i, st) in opt.iter().enumerate() { (setup_step(req.len() + i + 1, st, false)) }
-                    }
-                }
-            }
-        }
-    };
     html! {
-        @if complete {
-            details.card.wide.setup.setup-done aria-label="Setup" {
-                summary.setup-head { (head) }
-                (body)
+        section.card.wide.setup aria-label="Setup" {
+            div.setup-head {
+                div.section-head {
+                    h2 { "Finish the setup" }
+                    span.muted.num { (done) " of " (req.len()) " required · " (opt_done) " of " (opt.len()) " optional" }
+                }
+                (progress_bar(done, req.len(), &format!("{done} of {} required steps done", req.len())))
+                @if let Some(w) = watch {
+                    p.small { "What your coding agent does and what waits for you: " a href=(w) { "Setup progress" } "." }
+                }
             }
-        } @else {
-            section.card.wide.setup aria-label="Setup" {
-                div.setup-head {
-                    (head)
-                    @if let Some(w) = watch {
-                        p.small { "What your coding agent does and what waits for you: " a href=(w) { "Setup progress" } "." }
+            div.steps {
+                @for (i, st) in req.iter().enumerate() { (setup_step(i + 1, st, first_todo == Some(i))) }
+                @if !opt.is_empty() {
+                    details {
+                        summary {
+                            (opt.len()) " optional steps"
+                            span { @for (i, st) in opt.iter().enumerate() { @if i > 0 { " · " } (st.label) } }
+                        }
+                        div.steps {
+                            @for (i, st) in opt.iter().enumerate() { (setup_step(req.len() + i + 1, st, false)) }
+                        }
                     }
                 }
-                (body)
             }
         }
     }
@@ -281,42 +298,54 @@ pub(crate) fn setup_step(n: usize, st: &SetupStep, next: bool) -> Markup {
     }
 }
 
-/// *General*: the setup steps and the project's name, address and zone.
+/// *General*: the setup steps while some are left, then the project's
+/// name and address as values, edited in a dialog (v3 B6).
 fn general(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
+    use crate::components::{ActionDialog, Edit, summary_card};
     let er = &v.errors;
     let detected = html! {
         "The app address gives the project its icon (the app's favicon). Empty: "
         @match v.detected_url { Some(u) => { "detected from pageviews, " span.mono { (u) } "." }, None => "detected from pageviews once some arrive." }
     };
-    html! {
-        @if !v.setup.is_empty() { (setup_progress(&v.setup, Some(&format!("/p/{}/setup", url_enc(p.id))))) }
-        @if v.admin {
-            form.card.wide.form-card #project method="post" action=(base) aria-labelledby="project-h" {
-                div.section-head { h2 #project-h { (icon("gear")) "Project" } }
-                div.form-grid {
-                    label.field { "Name" (er.message("project-name"))
-                        input #project-name type="text" name="name" value=[er.value("project-name", Some(p.name))] required maxlength="80"
-                            aria-invalid=[er.invalid("project-name")] aria-describedby=[er.described_by("project-name")]; }
-                    label.field { "App address"
-                        (er.message("project-url"))
-                        input #project-url type="url" name="app_url" value=[er.value("project-url", v.app_url)] placeholder=(v.detected_url.unwrap_or("https://app.example.com")) maxlength="200"
-                            aria-invalid=[er.invalid("project-url")] aria-describedby=[er.described_by("project-url")];
-                        small { (detected) }
-                    }
-                }
-                (form_foot("Save", html! { "Changes apply to every board of this project." }))
-            }
-        } @else {
-            // Same id as the admin's form: links to `#project` land here.
-            section.card.wide #project {
-                h2.violet { (icon("gear")) "Project" }
-                dl.facts {
-                    dt { "Name" } dd { (p.name) }
-                    dt { "App address" } dd { (v.app_url.or(v.detected_url).unwrap_or("—")) }
-                }
-                p.muted.small { (detected) }
-            }
+    let address = html! {
+        @match (v.app_url, v.detected_url) {
+            (Some(u), _) => span.mono { (u) },
+            (None, Some(u)) => { span.mono { (u) } span.muted { " · detected from pageviews" } },
+            (None, None) => span.muted { "Not known yet: detected once pageviews arrive" },
         }
+    };
+    let edit = v.admin.then(|| Edit {
+        dialog: ActionDialog {
+            id: "project-edit",
+            icon: "edit",
+            label: "Edit the project",
+            action: base,
+            submit: "Save",
+            note: html! { "Changes apply to every board of this project." },
+            open: !er.is_empty(),
+        },
+        fields: html! {
+            (er.summary())
+            div.form-grid {
+                label.field { "Name" (er.message("project-name"))
+                    input #project-name type="text" name="name" value=[er.value("project-name", Some(p.name))] required maxlength="80"
+                        aria-invalid=[er.invalid("project-name")] aria-describedby=[er.described_by("project-name")]; }
+                label.field { "App address"
+                    (er.message("project-url"))
+                    input #project-url type="url" name="app_url" value=[er.value("project-url", v.app_url)] placeholder=(v.detected_url.unwrap_or("https://app.example.com")) maxlength="200"
+                        aria-invalid=[er.invalid("project-url")] aria-describedby=[er.described_by("project-url")];
+                    small { (detected) }
+                }
+            }
+        },
+        more: html! {},
+    });
+    html! {
+        @if !v.setup.is_empty() && !setup_complete(&v.setup) {
+            (setup_progress(&v.setup, Some(&format!("/p/{}/setup", url_enc(p.id)))))
+        }
+        // Links to `#project` land on the card, for admins and viewers.
+        (summary_card("project", "gear", "Project", &[("Name", html! { (p.name) }), ("App address", address)], edit.as_ref()))
     }
 }
 
@@ -386,14 +415,9 @@ fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             // action (#681): `?confirm=rotate`, then `rotate` typed.
             @let page = format!("{base}/install");
             @let what = "The old key stops working at once: every app must get the new one. Events sent with the old key are refused from then on.";
-            section.card.wide.form-card.danger aria-labelledby="key-h" {
-                div.section-head { h2 #key-h { (icon("alert")) "Capture key" } }
-                p.small { "Now " code.mono { (p.key) } ". A new key replaces it everywhere at once." }
-                div.form-foot {
-                    a.btn.danger href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the key…" }
-                    p { "Events sent with the old key are refused from then on." }
-                }
-            }
+            (crate::detail::danger_zone("key-h", "Danger zone", crate::detail::danger_item("Rotate the capture key",
+                html! { "Now " code.mono { (p.key) } ". A new key replaces it everywhere at once; events sent with the old one are refused from then on." },
+                html! { a.btn.danger-btn href=(crate::detail::confirm_href(&page, Confirm::Rotate)) { "Rotate the key…" } })))
             @if v.confirm == Some(Confirm::Rotate) {
                 (crate::detail::word_dialog("Rotate the capture key?", html! { (what) },
                     &format!("{base}/rotate-key"), Confirm::Rotate, "Rotate the key", &page))
@@ -415,57 +439,144 @@ fn alert_row(name: &str, on: bool, label: &str, help: &str, fields: Markup) -> M
     }
 }
 
-/// *Alerts* (#256): one row per alert type, quiet hours, the channels.
+/// *Alerts* (#256): what is watched, the quiet hours and email as values,
+/// edited in a dialog (v3 B6) with one row per alert type; the channels.
 fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
+    use crate::components::{ActionDialog, Edit, summary_card};
     let a = &v.alerts;
-    let intro = html! {
-        p.small { "Know when the app is down: OpenLens checks the app address every minute (" a href={ "/p/" (p.id) "/uptime" } { "Uptime" } "), notices when the traffic stops for much longer than usual (after four weeks of history), and, every hour, when the board finds a regression (a release or flag with more errors, pages turning slow) or a new error hits several users. One message when an incident starts, one when it ends." }
-    };
-    html! {
-        @if !v.admin {
-            section.card.wide #alerts {
-                h2.coral { (icon("bolt")) "Alerts" }
-                (intro)
-            }
-            @if let Some(c) = &a.channels { (c) }
+    let mut watched = [
+        (a.down, "app down"),
+        (a.traffic, "traffic stopped"),
+        (a.regressions, "regressions and new errors"),
+        (a.failing, "failing requests"),
+        (a.cert, "certificate expiring"),
+        (a.budget_spent, "error budget spent"),
+        (a.budget_burn, "error budget burning fast"),
+    ]
+    .into_iter()
+    .filter_map(|(on, name)| on.then_some(name))
+    .collect::<Vec<_>>()
+    .join(", ");
+    if let Some(c) = watched.get_mut(..1) {
+        c.make_ascii_uppercase();
+    }
+    let watching = html! {
+        @if watched.is_empty() { span.muted { "Nothing" } }
+        @else {
+            (watched)
+            @if a.down { span.muted { " · down announced after " (a.down_wait) " min" } }
         }
-        @if v.admin {
-            form.card.wide.form-card #alerts method="post" action={ (base) "/alerts" } aria-labelledby="alerts-h" {
-                div.section-head { h2 #alerts-h { (icon("bolt")) "Alerts" } }
-                // Each row says what it watches, and the foot how often
-                // it speaks: the reader's intro would say both again.
-                p.small { "OpenLens checks the app address every minute (" a href={ "/p/" (p.id) "/uptime" } { "Uptime" } ") and reads the board every hour." }
-                ul.alert-rows {
-                    (alert_row("down", a.down, "App down", "Checked every minute at the app address (needed).", html! {
-                        label.field { "Announce after (min)" input type="number" name="down_wait" min="1" max="60" value=(a.down_wait); small { "A shorter outage stays quiet." } }
-                        label.field { "Health path" input type="text" name="health_path" value=(a.health_path) maxlength="200" list="health-paths"; small { @if let Some(d) = &a.health_detected { "Auto: " code { (d) } ". Set a path to override it." } @else { "Leave / to let OpenLens find a health route. A 4xx counts as down." } } }
-                    }))
-                    (alert_row("traffic", a.traffic, "Traffic stopped", "Much longer than usual, after four weeks of history.", html! {}))
-                    (alert_row("regressions", a.regressions, "Regressions and new errors", "Checked every hour: more errors after a release or a flag, pages turning slow, a new error hitting several users.", html! {}))
-                    (alert_row("failing", a.failing, "Failing requests spike", "Many more failed requests than usual.", html! {}))
-                    (alert_row("cert", a.cert, "Certificate expiring", "14 days before it ends.", html! {}))
-                    (alert_row("budget_spent", a.budget_spent, "Error budget spent", "With an availability target (Uptime): once, when its 30-day budget is used up.", html! {}))
-                    (alert_row("budget_burn", a.budget_burn, "Error budget burning fast", "At the last day's rate, what is left of the budget is gone within 2 days.", html! {}))
-                }
-                datalist id="health-paths" { option value="/api/health" {} option value="/health" {} option value="/healthz" {} option value="/readyz" {} option value="/" {} }
-                fieldset {
-                    legend { "Quiet hours" }
-                    div.form-grid {
-                        label.field { "From" (hour_select("quiet_start", a.quiet.map(|q| q.0))) small { "In UTC." } }
-                        label.field { "To" (hour_select("quiet_end", a.quiet.map(|q| q.1))) small { "Down and an expired certificate always go out." } }
-                    }
-                }
-                fieldset {
-                    legend { "Channels" }
-                    label.switch {
-                        input type="checkbox" role="switch" name="email" checked[a.email];
-                        span { b { "Email" } small { @if a.smtp { "To the alert list, the digest list, or the admins." } @else { "SMTP not set: no email goes out." } } }
-                    }
-                    p.small.muted { "Webhooks and ntfy topics are alert channels, in their card below." }
-                }
-                (form_foot("Save", html! { "One message when an incident starts, one when it ends." }))
+    };
+    let health = html! {
+        @match (&a.health_detected, a.health_path.as_str()) {
+            (Some(d), "" | "/") => { code { (d) } span.muted { " · found on the app" } },
+            (_, path) => code { (if path.is_empty() { "/" } else { path }) },
+        }
+    };
+    let quiet = html! {
+        @match a.quiet {
+            Some((from, to)) => (format!("{from:02}:00 to {to:02}:00 UTC")),
+            None => span.muted { "None" },
+        }
+    };
+    let email = html! {
+        @match (a.email, a.smtp) {
+            (true, true) => "On",
+            (true, false) => { "On" span.muted { " · SMTP not set: no email goes out" } },
+            (false, _) => "Off",
+        }
+    };
+    let action = format!("{base}/alerts");
+    // A refused save (v3 B6) keeps what was typed under `alerts-<name>`:
+    // the dialog comes back open with it, the rows above still say what
+    // is saved.
+    let er = &v.errors;
+    let failed = er.value("alerts-down_wait", None).is_some();
+    let typed;
+    let a = if failed {
+        let on = |name: &str| er.value(&format!("alerts-{name}"), None) == Some("on");
+        let hour = |name: &str| {
+            er.value(&format!("alerts-{name}"), None)
+                .and_then(|h| h.parse::<u8>().ok())
+        };
+        typed = AlertsView {
+            down: on("down"),
+            down_wait: er
+                .value("alerts-down_wait", None)
+                .and_then(|w| w.parse().ok())
+                .unwrap_or(a.down_wait),
+            traffic: on("traffic"),
+            regressions: on("regressions"),
+            cert: on("cert"),
+            failing: on("failing"),
+            budget_spent: on("budget_spent"),
+            budget_burn: on("budget_burn"),
+            quiet: hour("quiet_start").zip(hour("quiet_end")),
+            health_path: er
+                .value("alerts-health_path", None)
+                .unwrap_or_default()
+                .to_owned(),
+            email: on("email"),
+            channels: None,
+            ..a.clone()
+        };
+        &typed
+    } else {
+        a
+    };
+    let edit = v.admin.then(|| Edit {
+        dialog: ActionDialog {
+            id: "alerts-edit",
+            icon: "edit",
+            label: "Edit the alerts",
+            action: &action,
+            submit: "Save",
+            note: html! { "One message when an incident starts, one when it ends." },
+            open: failed,
+        },
+        fields: html! {
+            ul.alert-rows {
+                (alert_row("down", a.down, "App down", "Checked every minute at the app address (needed).", html! {
+                    label.field { "Announce after (min)" input type="number" name="down_wait" min="1" max="60" value=(a.down_wait); small { "A shorter outage stays quiet." } }
+                    label.field { "Health path" input type="text" name="health_path" value=(a.health_path) maxlength="200" list="health-paths"; small { @if let Some(d) = &a.health_detected { "Auto: " code { (d) } ". Set a path to override it." } @else { "Leave / to let OpenLens find a health route. A 4xx counts as down." } } }
+                }))
+                (alert_row("traffic", a.traffic, "Traffic stopped", "Much longer than usual, after four weeks of history.", html! {}))
+                (alert_row("regressions", a.regressions, "Regressions and new errors", "Checked every hour: more errors after a release or a flag, pages turning slow, a new error hitting several users.", html! {}))
+                (alert_row("failing", a.failing, "Failing requests spike", "Many more failed requests than usual.", html! {}))
+                (alert_row("cert", a.cert, "Certificate expiring", "14 days before it ends.", html! {}))
+                (alert_row("budget_spent", a.budget_spent, "Error budget spent", "With an availability target (Uptime): once, when its 30-day budget is used up.", html! {}))
+                (alert_row("budget_burn", a.budget_burn, "Error budget burning fast", "At the last day's rate, what is left of the budget is gone within 2 days.", html! {}))
             }
-            @if let Some(c) = &a.channels { (c) }
+            datalist id="health-paths" { option value="/api/health" {} option value="/health" {} option value="/healthz" {} option value="/readyz" {} option value="/" {} }
+            fieldset {
+                legend { "Quiet hours" }
+                div.form-grid {
+                    label.field { "From" (hour_select("quiet_start", a.quiet.map(|q| q.0))) small { "In UTC." } }
+                    label.field { "To" (hour_select("quiet_end", a.quiet.map(|q| q.1))) small { "Down and an expired certificate always go out." } }
+                }
+            }
+            fieldset {
+                legend { "Channels" }
+                label.switch {
+                    input type="checkbox" role="switch" name="email" checked[a.email];
+                    span { b { "Email" } small { @if a.smtp { "To the alert list, the digest list, or the admins." } @else { "SMTP not set: no email goes out." } } }
+                }
+                p.small.muted { "Webhooks and ntfy topics are alert channels, in their card below." }
+            }
+        },
+        more: html! {},
+    });
+    html! {
+        // Each value says what is watched; the line, how often.
+        (summary_card("alerts", "bolt", "Alerts", &[
+            ("Watching", watching),
+            ("Health path", health),
+            ("Quiet hours", quiet),
+            ("Email", email),
+        ], edit.as_ref()))
+        p.small.muted { "OpenLens checks the app address every minute (" a href={ "/p/" (p.id) "/uptime" } { "Uptime" } ") and reads the board every hour. One message when an incident starts, one when it ends." }
+        @if let Some(c) = &a.channels { (c) }
+        @if v.admin {
             section.card.wide {
                 form.inline method="post" action={ (base) "/alerts/test" } { button.soft type="submit" { "Send a test alert on every channel" } }
                 details {
@@ -477,32 +588,55 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
     }
 }
 
-/// *Sharing* (#229): the form card, then the links as a table.
+/// *Sharing* (#229): the share links as a table, a new one made in a
+/// dialog (v3 B6).
 fn sharing(v: &SettingsView<'_>, base: &str) -> Markup {
     let page = format!("{base}/sharing");
+    let make = format!("{base}/share");
+    // A refused link (v3 B6) comes back with its dialog open, the error
+    // inside and what was typed.
+    let er = &v.errors;
+    let failed = !er.is_empty();
+    let scope = er.value("share-scope", None).unwrap_or("board");
     html! {
         @if let Some(card) = &v.status_page { (card) }
         @if !v.admin { section.card { p.muted { "Admins make and revoke share links." } } }
         @if v.admin {
-            form.card.wide.form-card #share method="post" action={ (base) "/share" } aria-labelledby="share-h" {
-                div.section-head { h2 #share-h { (icon("route")) "Share links" } }
-                p.small { "A read-only link to the Focus board or the weekly digest, for people without an account: no SQL, people, replays or settings behind it. Filters are fixed when the link is made." }
-                div.form-grid {
-                    fieldset.field {
-                        legend { "What" }
-                        div.seg {
-                            label { input type="radio" name="scope" value="board" checked; "Focus board" }
-                            label { input type="radio" name="scope" value="digest"; "Weekly digest" }
+            p.small #share { "A read-only link to the Focus board or the weekly digest, for people without an account: no SQL, people, replays or settings behind it. Filters are fixed when the link is made." }
+            (crate::components::action_dialog(
+                &crate::components::ActionDialog {
+                    id: "share-new",
+                    icon: "plus",
+                    label: "Make a share link",
+                    action: &make,
+                    submit: "Make a link",
+                    note: html! { "Anyone with the link reads what it shows, until it expires or is revoked." },
+                    open: failed,
+                },
+                html! {
+                    (er.summary())
+                    div.form-grid {
+                        fieldset.field {
+                            legend { "What" }
+                            div.seg {
+                                label { input type="radio" name="scope" value="board" checked[scope != "digest"]; "Focus board" }
+                                label { input type="radio" name="scope" value="digest" checked[scope == "digest"]; "Weekly digest" }
+                            }
                         }
+                        label.field { "Release" input #share-release type="text" name="release" placeholder="all" maxlength="100" list="share-releases" value=[er.value("share-release", None)]; small { "Empty: every release." } }
+                        label.field { "Expires after (days)" (er.message("share-days"))
+                            input #share-days type="number" name="days" min="0" max="366" value=(er.value("share-days", None).unwrap_or("30"))
+                                aria-invalid=[er.invalid("share-days")] aria-describedby=[er.described_by("share-days")];
+                            small { "0: never." } }
+                        label.field { "May be embedded on" (er.message("share-embed"))
+                            input #share-embed type="text" name="embed" placeholder="https://intranet.example.com" maxlength="500" list="embed-on" value=[er.value("share-embed", None)]
+                                aria-invalid=[er.invalid("share-embed")] aria-describedby=[er.described_by("share-embed")];
+                            small { "Empty: it cannot be embedded in another site." } }
                     }
-                    label.field { "Release" input type="text" name="release" placeholder="all" maxlength="100" list="share-releases"; small { "Empty: every release." } }
-                    label.field { "Expires after (days)" input type="number" name="days" min="0" max="366" value="30"; small { "0: never." } }
-                    label.field { "May be embedded on" input type="text" name="embed" placeholder="https://intranet.example.com" maxlength="500" list="embed-on"; small { "Empty: it cannot be embedded in another site." } }
-                }
-                datalist id="share-releases" { @for r in v.releases { option value=(r) {} } }
-                datalist id="embed-on" { @if let Some(u) = v.app_url.or(v.detected_url) { option value=(u) {} } }
-                (form_foot("Make a link", html! { "Anyone with the link reads what it shows, until it expires or is revoked." }))
-            }
+                    datalist id="share-releases" { @for r in v.releases { option value=(r) {} } }
+                    datalist id="embed-on" { @if let Some(u) = v.app_url.or(v.detected_url) { option value=(u) {} } }
+                },
+            ))
             @if !v.shares.is_empty() {
                 section.card.wide {
                     h2.sky { (icon("route")) "Links" }
@@ -560,275 +694,5 @@ fn data(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    /// The `<input …>` tags of `html`, without their `<input `.
-    pub(crate) fn inputs(html: &str) -> Vec<&str> {
-        html.split("<input ")
-            .skip(1)
-            .map(|t| &t[..t.find('>').unwrap_or(t.len())])
-            .collect()
-    }
-
-    /// A failed save (#683): the summary links each field at fault, the
-    /// field says so, and what was typed replaces the stored value.
-    #[test]
-    fn failed_settings_forms_tie_each_error_to_its_field() {
-        let mut v = view(SettingsTab::General);
-        v.errors = crate::FormErrors::field("project-url", "bad address")
-            .keep("project-url", "ftp://shop")
-            .keep("project-name", "Shop 2");
-        let html = project_settings(&P, &v).into_string();
-        assert!(html.contains("href=\"#project-url\""));
-        let url = inputs(&html)
-            .into_iter()
-            .find(|t| t.contains("id=\"project-url\""))
-            .unwrap();
-        assert!(url.contains("aria-invalid=\"true\"") && url.contains("value=\"ftp://shop\""));
-        assert!(url.contains("aria-describedby=\"project-url-error\""));
-        assert!(html.contains("id=\"project-url-error\""));
-        let name = inputs(&html)
-            .into_iter()
-            .find(|t| t.contains("id=\"project-name\""))
-            .unwrap();
-        assert!(name.contains("value=\"Shop 2\"") && !name.contains("aria-invalid"));
-        // Projects own no time zone (D-137): the form has no zone field.
-        assert!(!html.contains("name=\"timezone\""));
-        // The host rule of Environments, both fields at once.
-        let mut v = view(SettingsTab::Environments);
-        v.errors =
-            crate::FormErrors::field("rule-host", "bad host").with_field("rule-env", "bad env");
-        let html = project_settings(&P, &v).into_string();
-        for id in ["rule-host", "rule-env"] {
-            assert!(html.contains(&format!("href=\"#{id}\"")), "{id}");
-            assert!(
-                html.contains(&format!("aria-describedby=\"{id}-error\"")),
-                "{id}"
-            );
-        }
-        // No error, no summary.
-        let fresh = project_settings(&P, &view(SettingsTab::General)).into_string();
-        assert!(!fresh.contains("error-summary") && !fresh.contains("aria-invalid"));
-    }
-
-    /// Three required steps, `done` of them done, and two optional ones.
-    fn steps(done: usize) -> Vec<SetupStep> {
-        let s = |label, done, required, href: &str| SetupStep {
-            label,
-            done,
-            required,
-            href: href.into(),
-            detail: None,
-            by: None,
-        };
-        vec![
-            s("First event received", done > 0, true, "/s/install"),
-            s("App address known", done > 1, true, "/s/general"),
-            s("An alert channel", done > 2, true, "/s/alerts"),
-            s("Releases detected", false, false, "/s/releases"),
-            s("SMTP for emails", true, false, "/s/smtp"),
-        ]
-    }
-
-    /// The `width` of the `<rect class="{class}">` in `html`.
-    fn rect_width(html: &str, class: &str) -> f64 {
-        let at = html.find(&format!(r#"<rect class="{class}""#)).unwrap();
-        let tag = &html[at..at + html[at..].find('>').unwrap()];
-        let w = tag.split(r#"width=""#).nth(1).unwrap();
-        w[..w.find('"').unwrap()].parse().unwrap()
-    }
-
-    /// The markup of the step labelled `label`.
-    fn step_block<'a>(html: &'a str, label: &str) -> &'a str {
-        let at = html.find(&format!("<b>{label}</b>")).unwrap();
-        let start = html[..at].rfind(r#"<div class="step "#).unwrap();
-        let end = [r#"<div class="step "#, "<details", "</details>"]
-            .iter()
-            .filter_map(|m| html[at..].find(m))
-            .min()
-            .map_or(html.len(), |e| at + e);
-        &html[start..end]
-    }
-
-    pub(crate) fn view(tab: SettingsTab) -> SettingsView<'static> {
-        SettingsView {
-            tab,
-            timezone: "Europe/Paris",
-            app_url: None,
-            detected_url: Some("https://app.example.com"),
-            host: "https://lens.example.com",
-            checks: &[],
-            map_version: None,
-            admin: true,
-            notice: None,
-            yesterday: "2026-11-25",
-            alerts: AlertsView::default(),
-            shares: vec![],
-            setup: steps(1),
-            releases: &[],
-            environments: Some(openlens_engine::environments::Environments {
-                days: 30,
-                hosts: vec![],
-                rules: vec![],
-                unclassified: vec![],
-                aliases: vec![],
-                hidden: vec![],
-                monitors: vec![],
-            }),
-            relabel: None,
-            allow: None,
-            allow_preview: None,
-            status_page: None,
-            confirm: None,
-            errors: crate::FormErrors::new(),
-            pending: None,
-        }
-    }
-
-    const P: ProjectInfo<'static> = ProjectInfo {
-        id: "p1",
-        name: "Shop",
-        key: "pk_test",
-    };
-
-    #[test]
-    fn the_setup_bar_grows_with_the_steps_done_and_stays_in_its_track() {
-        let mut last = -1.0;
-        for done in 0..=3 {
-            let html = setup_progress(&steps(done), None).into_string();
-            let (bar, track) = (rect_width(&html, "bar"), rect_width(&html, "track"));
-            assert!(bar > last, "{done} done: {bar} after {last}");
-            assert!((0.0..=track).contains(&bar), "{bar} in {track}");
-            last = bar;
-        }
-        let all = setup_progress(&steps(3), None).into_string();
-        assert!(rect_width(&all, "track") - rect_width(&all, "bar") < 1e-9);
-        // Only optional steps: the bar is full, never past its track.
-        let optional: Vec<SetupStep> = steps(0).into_iter().filter(|s| !s.required).collect();
-        let html = setup_progress(&optional, None).into_string();
-        assert!(rect_width(&html, "bar") <= rect_width(&html, "track"));
-    }
-
-    #[test]
-    fn done_steps_are_ticked_and_steps_to_do_keep_their_action() {
-        for done in 0..=3 {
-            let list = steps(done);
-            let html = setup_progress(&list, None).into_string();
-            for st in &list {
-                let block = step_block(&html, st.label);
-                let link = format!(r#"href="{}""#, st.href);
-                if st.done {
-                    assert!(block.contains(r#"class="step done""#), "{block}");
-                    assert!(!block.contains(&link), "{block}");
-                } else {
-                    // The next step also carries `next` (#841).
-                    assert!(block.contains(r#"class="step todo"#), "{block}");
-                    assert!(block.contains(&link), "{block}");
-                }
-            }
-            assert_eq!(
-                html.matches("step todo next").count(),
-                usize::from(done < 3)
-            );
-            // One primary action at most: the next required step.
-            let primary = html.matches("btn primary").count();
-            assert_eq!(primary, usize::from(done < 3), "{done} done");
-            // The optional steps are folded.
-            let fold = html.find("<details").unwrap();
-            assert!(html.find("<b>SMTP for emails</b>").unwrap() > fold);
-            // Once every required step is done, the whole card folds.
-            assert_eq!(html.contains("setup-done"), done == 3, "{done} done");
-        }
-    }
-
-    #[test]
-    fn install_snippets_fold_under_the_check_once_events_arrive() {
-        let waiting = project_settings(&P, &view(SettingsTab::Install)).into_string();
-        assert!(!waiting.contains("install-more"));
-        assert!(waiting.find("Script tag") < waiting.find("Wiring check"));
-        let mut v = view(SettingsTab::Install);
-        v.checks = &[("Pageviews", 12, "add the script tag")];
-        let live = project_settings(&P, &v).into_string();
-        let fold = live.find("<details class=\"install-more\"").unwrap();
-        assert!(live.find("Wiring check").unwrap() < fold);
-        assert!(live.find("Script tag").unwrap() > fold);
-    }
-
-    #[test]
-    fn every_alert_type_is_a_switch_in_the_form_that_posts_the_alerts() {
-        let html = project_settings(&P, &view(SettingsTab::Alerts)).into_string();
-        let at = html.find(r#"action="/p/p1/settings/alerts""#).unwrap();
-        let form = &html[at..at + html[at..].find("</form>").unwrap()];
-        for name in [
-            "down",
-            "traffic",
-            "regressions",
-            "failing",
-            "cert",
-            "budget_spent",
-            "budget_burn",
-            "email",
-        ] {
-            let tag = inputs(form)
-                .into_iter()
-                .find(|t| t.contains(&format!(r#"name="{name}""#)))
-                .unwrap();
-            assert!(
-                tag.contains(r#"type="checkbox""#) && tag.contains(r#"role="switch""#),
-                "{name}: {tag}"
-            );
-        }
-        // A threshold sits in the row of its alert type.
-        let down = form
-            .split("<li>")
-            .find(|r| r.contains(r#"name="down""#))
-            .unwrap();
-        assert!(down.contains(r#"name="down_wait""#) && down.contains(r#"name="health_path""#));
-    }
-
-    #[test]
-    fn the_settings_tabs_need_no_inline_style_or_script() {
-        for tab in [
-            SettingsTab::General,
-            SettingsTab::Install,
-            SettingsTab::Alerts,
-            SettingsTab::Sharing,
-            SettingsTab::Environments,
-            SettingsTab::Data,
-        ] {
-            let html = project_settings(&P, &view(tab)).into_string();
-            assert!(!html.contains(" style="), "{tab:?}");
-            // The one script allowed: the add dialogs' focus (#1028 B2).
-            let rest =
-                crate::palette_script::without_palette(&html).replace(crate::dialog_tag(), "");
-            assert!(!rest.contains("<script"), "{tab:?}");
-            assert!(
-                html.contains("form-card")
-                    || html.contains("form-body")
-                    || html.contains(crate::dialog_script::MARK),
-                "{tab:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_two_option_choices_keep_one_checked_radio() {
-        // Sharing's "What" and an environment check's alert level.
-        for (tab, name) in [
-            (SettingsTab::Sharing, "scope"),
-            (SettingsTab::Environments, "level"),
-        ] {
-            let html = project_settings(&P, &view(tab)).into_string();
-            let field = format!(r#"name="{name}""#);
-            let radios: Vec<&str> = inputs(&html)
-                .into_iter()
-                .filter(|t| t.contains(r#"type="radio""#) && t.contains(&field))
-                .collect();
-            assert!(radios.len() >= 2, "{name}");
-            let checked = radios.iter().filter(|t| t.contains(" checked")).count();
-            assert_eq!(checked, 1, "{name}");
-        }
-    }
-}
+#[path = "project_settings_tests.rs"]
+pub(crate) mod tests;

@@ -579,7 +579,10 @@
   .me-menu[popover]:popover-open { display: flex; }
   @supports (position-area: block-start) {
     .me-menu[popover] { position-anchor: --me; position-area: block-start span-inline-end; margin: 0 0 6px; }
+    .more-menu[popover] { position-anchor: --more; position-area: block-end span-inline-start; margin: 6px 0 0; }
   }
+  .more-btn { anchor-name: --more; }
+  .more-menu .danger { color: var(--bad); }
   .me-menu a, .me-menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px; border: 0;
     border-radius: var(--r-s); background: none; color: var(--ink-2); font-size: var(--step-0); font-weight: 450; text-align: left; }
   .me-menu a:hover, .me-menu button:hover { background: var(--line-2); color: var(--ink); text-decoration: none; }
@@ -711,13 +714,8 @@
   :is(.context .pop, .sheet) form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
   :is(.context .pop, .sheet) h3 { margin: 0; font-size: 12.5px; font-weight: 550; color: var(--muted); letter-spacing: 0; }
   :is(.context .pop, .sheet) p { margin: 0; }
-  :is(.context, .sheet) .seg { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; margin: 0; padding: 3px; border: 0;
-    border-radius: 10px; background: var(--line-2); }
-  :is(.context, .sheet) .seg label { position: relative; display: grid; place-items: center; min-height: 32px; padding: 0 6px; border-radius: 8px;
-    font-size: 12.5px; color: var(--ink-2); cursor: pointer; text-align: center; }
-  :is(.context, .sheet) .seg label:has(input:checked) { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow); }
-  :is(.context, .sheet) .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-  :is(.context, .sheet) .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  :is(.context, .sheet) .seg { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+  :is(.context, .sheet) .seg label { padding: 0 6px; font-size: 12.5px; font-weight: 400; }
   :is(.context, .sheet) .range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   :is(.context, .sheet) .field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
   :is(.context, .sheet) .field :is(input, select) { height: auto; min-height: 34px; width: 100%; font-size: 13px; }
@@ -820,10 +818,6 @@
   details.empty-fold > summary h2 { margin: 0; font-size: var(--step-1); }
   details.install-more { margin-bottom: 16px; }
   details.install-more > summary { cursor: pointer; padding: 12px 4px; color: var(--muted); font-size: 13px; }
-  /* Setup done: the card folds to its head, one click to the list. */
-  details.setup-done > summary.setup-head { cursor: pointer; list-style: none; }
-  details.setup-done > summary.setup-head::-webkit-details-marker { display: none; }
-  details.setup-done:not([open]) > summary.setup-head { padding-bottom: 18px; }
   svg.progress { display: block; width: 100%; height: 6px; border-radius: var(--r-pill); overflow: hidden; }
   svg.progress .track { fill: var(--line-2); }
   svg.progress .bar { fill: var(--accent); }
@@ -881,19 +875,19 @@
   .form-grid fieldset.field legend { margin-bottom: 6px; font-weight: 500; color: var(--ink); }
   .form-grid .field :is(input:not([type=checkbox], [type=radio]), select) { width: 100%; min-height: 38px; box-sizing: border-box;
     font-size: 14px; }
-  .form-card details.models > summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ink-2); }
-  .form-card details.models[open] > summary { margin-bottom: 14px; }
+  details.models > summary { cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+  details.models[open] > summary { margin-bottom: 14px; }
   .form-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line-2); }
   .form-foot p { margin: 0; color: var(--muted); font-size: var(--step--1); }
 
-  /* Segmented control: radio inputs, the checked one raised. */
-  :is(.form-card, .form-body) .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 4px; padding: 3px;
+  /* Segmented control: radio inputs, the checked one raised (forms, dialogs, the context bar). */
+  .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 4px; margin: 0; padding: 3px; border: 0;
     border-radius: 10px; background: var(--line-2); }
-  :is(.form-card, .form-body) .seg label { position: relative; display: grid; place-items: center; gap: 6px; min-height: 32px; padding: 4px 8px;
+  .seg label { position: relative; display: grid; place-items: center; gap: 6px; min-height: 32px; padding: 4px 8px;
     border-radius: 8px; font-size: 13px; font-weight: 450; color: var(--ink-2); text-align: center; cursor: pointer; }
-  :is(.form-card, .form-body) .seg label:has(input:checked) { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow); }
-  :is(.form-card, .form-body) .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-  :is(.form-card, .form-body) .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg label:has(input:checked) { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: var(--shadow); }
+  .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
   .seg.themes { max-width: 520px; }
   .seg.themes label { padding: 10px 8px; }
   .seg .swatch { display: block; width: 56px; height: 34px; border-radius: 6px; border: 1px solid var(--line); position: relative; overflow: hidden; }

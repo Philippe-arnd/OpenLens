@@ -3,7 +3,27 @@
 use super::*;
 
 pub(super) fn ai_view(state: &AppState, notice: Option<String>, error: Option<String>) -> Response {
+    ai_render(state, notice, error, None)
+}
+
+/// The page after a refused save (v3 B6): its dialog open with the error
+/// and what was typed (never the key).
+fn ai_failed(state: &AppState, f: &AiForm, error: String) -> Response {
+    ai_render(state, None, Some(error), Some(f))
+}
+
+/// The AI page; `typed`, the form just refused, replaces the stored values.
+fn ai_render(
+    state: &AppState,
+    notice: Option<String>,
+    error: Option<String>,
+    typed: Option<&AiForm>,
+) -> Response {
     let s = |k: &str| state.meta.setting(k).ok().flatten().unwrap_or_default();
+    let t = |k: &str, v: fn(&AiForm) -> &str| match typed {
+        Some(f) => v(f).trim().to_owned(),
+        None => s(k),
+    };
     let cfg = llm::config(state);
     html_page(
         if error.is_some() {
@@ -21,12 +41,18 @@ pub(super) fn ai_view(state: &AppState, notice: Option<String>, error: Option<St
                     c.fast_model
                 )
             }),
-            preset: crate::llm_presets::detect(
-                &s("ai_preset"),
-                &s("ai_provider"),
-                &s("ai_base_url"),
-            )
-            .to_owned(),
+            preset: match typed {
+                Some(f) => match f.preset.as_str() {
+                    "" | "off" => String::new(),
+                    p => p.to_owned(),
+                },
+                None => crate::llm_presets::detect(
+                    &s("ai_preset"),
+                    &s("ai_provider"),
+                    &s("ai_base_url"),
+                )
+                .to_owned(),
+            },
             presets: crate::llm_presets::PRESETS
                 .iter()
                 .map(|p| openlens_ui::AiPreset {
@@ -37,14 +63,15 @@ pub(super) fn ai_view(state: &AppState, notice: Option<String>, error: Option<St
                 })
                 .collect(),
             models: s("ai_models").lines().map(str::to_owned).collect(),
-            provider: s("ai_provider"),
-            base_url: s("ai_base_url"),
-            model: s("ai_model"),
-            fast_model: s("ai_fast_model"),
+            provider: t("ai_provider", |f| f.provider.as_str()),
+            base_url: t("ai_base_url", |f| f.base_url.as_str()),
+            model: t("ai_model", |f| f.model.as_str()),
+            fast_model: t("ai_fast_model", |f| f.fast_model.as_str()),
             key_set: !s("ai_key").is_empty() || cfg.as_ref().is_some_and(llm::Config::has_key),
             budget: budget(),
             notice: notice.as_deref(),
             error: error.as_deref(),
+            failed: typed.is_some(),
         }),
     )
 }
@@ -136,17 +163,22 @@ pub(crate) async fn ai_save(
                 "" | "off" => "",
                 "anthropic" => "anthropic",
                 "openai-compatible" => "openai-compatible",
-                _ => return ai_view(&state, None, Some("Pick a provider.".into())),
+                _ => return ai_failed(&state, &f, "Pick a provider.".into()),
             };
             let base = f.base_url.trim();
             if !base.is_empty() && !(base.starts_with("https://") || base.starts_with("http://")) {
-                return ai_view(&state, None, Some("The base URL starts with https:// (or http:// for a server on this network).".into()));
+                return ai_failed(
+                    &state,
+                    &f,
+                    "The base URL starts with https:// (or http:// for a server on this network)."
+                        .into(),
+                );
             }
             if provider == "openai-compatible" && (base.is_empty() || f.model.trim().is_empty()) {
-                return ai_view(
+                return ai_failed(
                     &state,
-                    None,
-                    Some("An OpenAI-compatible server needs its base URL and a model.".into()),
+                    &f,
+                    "An OpenAI-compatible server needs its base URL and a model.".into(),
                 );
             }
             for (k, v) in [
@@ -164,7 +196,7 @@ pub(crate) async fn ai_save(
                     Ok(sealed) => {
                         let _ = state.meta.set_setting("ai_key", &sealed);
                     }
-                    Err(e) => return ai_view(&state, None, Some(e)),
+                    Err(e) => return ai_failed(&state, &f, e),
                 }
             }
             crate::privacy::audit(&state, &headers, None, "ai.settings", provider);
@@ -178,21 +210,20 @@ pub(crate) async fn ai_save(
 /// list (the form's model fields, when filled, win).
 async fn save_preset(state: &AppState, headers: &HeaderMap, f: AiForm) -> Response {
     let Some(p) = crate::llm_presets::preset(&f.preset) else {
-        return ai_view(state, None, Some("Pick a provider.".into()));
+        return ai_failed(state, &f, "Pick a provider.".into());
     };
-    let base =
-        match f.base_url.trim() {
-            "" => p.base.to_owned(),
-            b if b.starts_with("https://") || b.starts_with("http://") => b.to_owned(),
-            _ => return ai_view(
+    let base = match f.base_url.trim() {
+        "" => p.base.to_owned(),
+        b if b.starts_with("https://") || b.starts_with("http://") => b.to_owned(),
+        _ => {
+            return ai_failed(
                 state,
-                None,
-                Some(
-                    "The base URL starts with https:// (or http:// for a server on this network)."
-                        .into(),
-                ),
-            ),
-        };
+                &f,
+                "The base URL starts with https:// (or http:// for a server on this network)."
+                    .into(),
+            );
+        }
+    };
     let stored = state
         .meta
         .setting("ai_key")
@@ -205,10 +236,10 @@ async fn save_preset(state: &AppState, headers: &HeaderMap, f: AiForm) -> Respon
         k => Some(k.to_owned()),
     };
     if key.is_none() && p.id != "ollama" {
-        return ai_view(
+        return ai_failed(
             state,
-            None,
-            Some(format!("Paste the {} API key ({}).", p.label, p.key_hint)),
+            &f,
+            format!("Paste the {} API key ({}).", p.label, p.key_hint),
         );
     }
     let (protocol, b2, k2) = (p.protocol, base.clone(), key.clone());

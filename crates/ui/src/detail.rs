@@ -389,6 +389,17 @@ mod tests {
         assert!(trail.contains("href=\"/p/p1/audience\""), "{trail}");
         let last = html.rfind("class=\"card").unwrap();
         assert!(html[last..].starts_with("class=\"card danger\""));
+        // One action in view; export and forget under ⋯, forget last
+        // and through its confirmation (v3 B6).
+        let head = &html[html.find("class=\"entity\"").unwrap()..];
+        let head = &head[..head.find("class=\"kpis\"").unwrap()];
+        assert_eq!(head.matches("class=\"btn\"").count(), 1, "{head}");
+        let menu = &head[head.find("id=\"person-more\" popover").unwrap()..];
+        let export = menu.find("href=\"/p/p1/people/ana/export.json\"").unwrap();
+        let forget = menu
+            .find("href=\"/p/p1/people/ana?confirm=forget\"")
+            .unwrap();
+        assert!(export < forget, "{menu}");
     }
 
     #[test]
@@ -408,6 +419,7 @@ mod tests {
         )
         .into_string();
         assert!(!html.contains("card danger") && !html.contains("<dialog"));
+        assert!(!html.contains("person-more") && !html.contains("export.json"));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! Moved out of `lib.rs` as is (#307).
 
 use super::*;
+pub(crate) use crate::page_parts::{Edit, more_menu, page_header, summary_card};
 
 /// Which part of the context bar a form sets (#542): its own field is
 /// left out of the hidden ones the form carries.
@@ -668,15 +669,25 @@ pub(crate) struct ActionDialog<'a> {
 /// which closes an open `<dialog>` without script; once closed, the button
 /// opens it again as a popover.
 pub(crate) fn action_dialog(d: &ActionDialog<'_>, fields: Markup) -> Markup {
-    let heading = format!("{}-h", d.id);
     html! {
         div.action-row { button.btn type="button" popovertarget=(d.id) { (icon(d.icon)) (d.label) } }
+        (dialog_box(d, fields, html! {}))
+    }
+}
+
+/// The dialog of an [`action_dialog`] without its button: `more` goes in
+/// its foot after the submit button (another submit of the same form,
+/// such as *Test*).
+pub(crate) fn dialog_box(d: &ActionDialog<'_>, fields: Markup, more: Markup) -> Markup {
+    let heading = format!("{}-h", d.id);
+    html! {
         dialog.action-dialog id=(d.id) popover open[d.open] aria-labelledby=(heading) {
             h2 id=(heading) { (icon(d.icon)) (d.label) }
             form method="post" action=(d.action) {
                 (fields)
                 div.form-foot {
                     button.btn.primary type="submit" { (d.submit) }
+                    (more)
                     @if d.open {
                         button.btn.ghost type="submit" formmethod="dialog" formnovalidate { "Cancel" }
                     } @else {

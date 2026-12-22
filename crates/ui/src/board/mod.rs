@@ -83,6 +83,13 @@ pub fn board(
                     }
                     @if !shared() {
                         div.actions {
+                            // The setup once its required steps are done
+                            // (#1028 B6): a chip to the checklist.
+                            @if let (Some((d, t)), Some((done, total))) = (b.setup, b.setup_steps) {
+                                @if t > 0 && d == t {
+                                    (crate::project_settings::steps_chip(done, total, &format!("/p/{}/setup", url_enc(p.id))))
+                                }
+                            }
                             a.btn href={ "/p/" (p.id) "/digest" } { "This week vs last" }
                             a.btn href=(detail_url(p.id, "/breakdown?by=role", f)) { "Break down" }
                         }

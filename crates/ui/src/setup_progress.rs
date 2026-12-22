@@ -298,7 +298,7 @@ pub fn setup_progress_page(p: &ProjectInfo<'_>, s: &ProjectSetup, v: &SetupProgr
                 h1 { (icon("route")) "Setup progress" }
                 p.muted { "What your coding agent does for " (s.name) " and what waits for you. Each step ticks itself when OpenLens sees it done." }
             } }
-            @if let Some(n) = v.notice { p.notice role="status" { (n) } }
+            @if let Some(n) = v.notice { (crate::components::flash(n)) }
             @if !v.approvals.is_empty() { (crate::approvals_card(p.id, v.approvals)) }
             // #857: what the agent does sits to the right of the steps on a
             // wide screen, under them on a phone (CSS only).

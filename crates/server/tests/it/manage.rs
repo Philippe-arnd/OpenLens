@@ -311,6 +311,28 @@ async fn storage_and_backups_from_the_dashboard() {
     )
     .await;
     assert_eq!(h.state.meta.setting("s3:secret").unwrap().unwrap(), sealed);
+    // A refused save (#1028 B6): a 400 with the S3 dialog open, the error
+    // inside, the endpoint as typed; the secret is never echoed nor kept.
+    let (status, page) = post_form_body(
+        &h,
+        "/settings/storage/s3",
+        &owner,
+        "bucket=other-bucket&endpoint=ftp%3A%2F%2Fminio.local&access_key=AKID3&secret=Hush123456",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let at = page.find(r#"id="s3-edit""#).unwrap();
+    let dialog = &page[page[..at].rfind("<dialog").unwrap()..];
+    let dialog = &dialog[..dialog.find("</dialog>").unwrap()];
+    assert!(dialog.contains(" open"), "{dialog}");
+    assert!(
+        dialog.contains("The endpoint starts with https://"),
+        "{dialog}"
+    );
+    assert!(dialog.contains(r#"value="ftp://minio.local""#), "{dialog}");
+    assert!(dialog.contains(r#"value="other-bucket""#), "{dialog}");
+    assert!(!page.contains("Hush123456"));
+    assert_eq!(h.state.meta.setting("s3:secret").unwrap().unwrap(), sealed);
     let test = router(h.state.clone())
         .oneshot(
             Request::post("/settings/storage/s3")

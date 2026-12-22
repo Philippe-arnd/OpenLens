@@ -166,14 +166,23 @@ async fn share_links_open_without_login_and_stop_when_revoked() {
         get(&h, "/s/sh_nope", None, false).await.status(),
         StatusCode::NOT_FOUND
     );
-    let (s, _) = post_form_body(
+    let (s, refused) = post_form_body(
         &h,
         "/p/default/settings/share",
         &owner,
-        "scope=board&embed=http%3A%2F%2Fevil.example",
+        "scope=digest&embed=http%3A%2F%2Fevil.example",
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "http origins refused");
+    // The Sharing tab, its dialog open with what was typed (#1028 B6).
+    let at = refused.find(r#"id="share-new" popover open"#).unwrap();
+    let dialog = &refused[at..at + refused[at..].find("</dialog>").unwrap()];
+    assert!(
+        dialog.contains(r#"value="http://evil.example""#),
+        "{dialog}"
+    );
+    assert!(dialog.contains(r#"aria-invalid="true""#), "{dialog}");
+    assert!(dialog.contains(r#"value="digest" checked"#), "{dialog}");
     let viewer = invite(
         &h,
         serde_json::json!({"email": "v@example.com", "role": "viewer"}),
