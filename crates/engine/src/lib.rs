@@ -37,6 +37,9 @@ mod board_window;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
 pub mod churn;
+/// The people a follow-up question asks: a cohort chosen by behaviour
+/// (#1131, D-186).
+pub mod cohorts;
 pub mod commands;
 pub mod delivery;
 /// Outgoing dependencies per external host (#608, D-090).

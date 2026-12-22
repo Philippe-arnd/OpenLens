@@ -121,7 +121,17 @@ fn the_survey_editor_posts_the_same_fields_with_one_answer_type_checked() {
     assert_eq!(
         names(&html, "action=\"/p/d/surveys-edit\""),
         set(&[
-            "original", "key", "question", "kind", "choices", "trigger", "sample", "roles",
+            "original",
+            "key",
+            "question",
+            "kind",
+            "choices",
+            "trigger",
+            "sample",
+            "roles",
+            "cohort",
+            "target_feature",
+            "target_step",
             "enabled"
         ])
     );

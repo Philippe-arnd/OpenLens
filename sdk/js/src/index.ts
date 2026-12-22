@@ -129,6 +129,9 @@ export interface SurveyDef {
 }
 let activeSurveys: SurveyDef[] = [];
 let surveyOpen = false;
+/** A page view was sent: `$pageview` surveys are checked again once
+ * `/flags` answers (#1131). */
+let sawPage = false;
 
 function uuid(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -281,6 +284,7 @@ export function track(event: string, props?: Props): void {
     save();
     window.__openlensReplay?.wake?.();
   }
+  if (event === "$pageview") sawPage = true;
   maybeSurvey(event);
   window.__openlensMood?.seen?.(event);
 }
@@ -317,9 +321,10 @@ function startMood(after: unknown): void {
   script(cfg.host, "/m.js");
 }
 
-/** Show a micro-survey after its trigger event, once per user. */
+/** Show a micro-survey after its trigger event, once per user, never to
+ * the team (#1131). */
 function maybeSurvey(event: string): void {
-  if (surveyOpen || window.__openlensMood?.open || consent !== "granted" || !cfg) return;
+  if (surveyOpen || window.__openlensMood?.open || consent !== "granted" || !cfg || state.dims.internal) return;
   const done = (k: string) => {
     try {
       return store().getItem(`${storageKey()}_survey_${k}`) === "1";
@@ -377,7 +382,11 @@ function loadFlags(): void {
   origFetch(`${cfg.host.replace(/\/$/, "")}/flags?${q}`)
     .then((r) => (r.ok ? r.json() : null))
     .then((j: { flags?: string[]; variants?: Record<string, string>; surveys?: SurveyDef[]; replay_rate?: unknown; sample_rate?: unknown } | null) => {
-      if (Array.isArray(j?.surveys)) activeSurveys = j.surveys;
+      if (Array.isArray(j?.surveys)) {
+        activeSurveys = j.surveys;
+        // The page view may have gone before the answer (#1131).
+        if (sawPage) maybeSurvey("$pageview");
+      }
       if (j) sisterHosts = validSisters((j as Record<string, unknown>).sister_hosts);
       if (j) startMood((j as Record<string, unknown>).mood);
       // A server without sampling (no `replay_rate`) records every session.

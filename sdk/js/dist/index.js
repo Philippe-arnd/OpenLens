@@ -545,6 +545,7 @@ var build;
 var sisterHosts = [];
 var activeSurveys = [];
 var surveyOpen = false;
+var sawPage = false;
 function uuid() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
@@ -668,6 +669,7 @@ function track(event, props) {
     save();
     (_b = (_a = window.__openlensReplay) == null ? void 0 : _a.wake) == null ? void 0 : _b.call(_a);
   }
+  if (event === "$pageview") sawPage = true;
   maybeSurvey(event);
   (_d = (_c = window.__openlensMood) == null ? void 0 : _c.seen) == null ? void 0 : _d.call(_c, event);
 }
@@ -697,7 +699,7 @@ function startMood(after) {
 }
 function maybeSurvey(event) {
   var _a;
-  if (surveyOpen || ((_a = window.__openlensMood) == null ? void 0 : _a.open) || consent !== "granted" || !cfg) return;
+  if (surveyOpen || ((_a = window.__openlensMood) == null ? void 0 : _a.open) || consent !== "granted" || !cfg || state.dims.internal) return;
   const done = (k) => {
     try {
       return store().getItem(`${storageKey()}_survey_${k}`) === "1";
@@ -744,7 +746,10 @@ function loadFlags() {
   }
   origFetch(`${cfg.host.replace(/\/$/, "")}/flags?${q}`).then((r) => r.ok ? r.json() : null).then((j) => {
     var _a2, _b2, _c, _d, _e;
-    if (Array.isArray(j == null ? void 0 : j.surveys)) activeSurveys = j.surveys;
+    if (Array.isArray(j == null ? void 0 : j.surveys)) {
+      activeSurveys = j.surveys;
+      if (sawPage) maybeSurvey("$pageview");
+    }
     if (j) sisterHosts = validSisters(j.sister_hosts);
     if (j) startMood(j.mood);
     const rate2 = j ? (_a2 = validRate(j.replay_rate)) != null ? _a2 : 1 : void 0;

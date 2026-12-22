@@ -5,6 +5,10 @@
 //! - Public: eligible surveys ride along with `GET /flags` (see `flags.rs`).
 //! - Dashboard: `/p/{id}/surveys` (results), `POST /p/{id}/surveys/{key}`
 //!   (admins: switch on/off, sample).
+//! - A survey with a target, a follow-up question (#1131, D-186), is
+//!   switched on by an admin signed in, on the Surveys page only: a token
+//!   or an edit never switches it on, and changing its question or target
+//!   switches it off ([`Survey::held_off`]).
 
 use axum::extract::{Form, Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -106,6 +110,8 @@ async fn admin_put(
         return err(StatusCode::NOT_FOUND, "unknown project");
     }
     s.key = key;
+    let old = load(&state, &id).await.into_iter().find(|x| x.key == s.key);
+    let s = s.held_off(old.as_ref());
     match save(&state, &id, &s).await {
         Ok(()) => Json(json!({ "survey": s })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
@@ -134,6 +140,7 @@ async fn admin_delete(
 async fn page(
     _: crate::access::Session,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
     let Some(p) = project(&state, &id).await else {
@@ -143,12 +150,17 @@ async fn page(
         );
     };
     let (surveys, res) = (load(&state, &p.id).await, results(&state, &p.id).await);
+    let sizes = crate::cohorts::sizes(&state, &p.id, &surveys).await;
+    let admin = auth::viewer(&state, &headers).is_some_and(|v| v.admin);
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
         key: &p.api_key,
     };
-    crate::web::html_page(StatusCode::OK, openlens_ui::surveys(&info, &surveys, &res))
+    crate::web::html_page(
+        StatusCode::OK,
+        openlens_ui::surveys(&info, &surveys, &res, &sizes, admin),
+    )
 }
 
 #[derive(Deserialize)]
@@ -161,20 +173,35 @@ async fn page_update(
     _: crate::access::Session,
     _: crate::access::ProjectWire,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<SurveyForm>,
 ) -> Response {
-    let mut all = load(&state, &id).await;
-    let Some(s) = all.iter_mut().find(|s| s.key == key) else {
+    let all = load(&state, &id).await;
+    let Some(old) = all.into_iter().find(|s| s.key == key) else {
         return err(StatusCode::NOT_FOUND, "no such survey");
     };
+    let mut s = old.clone();
     s.enabled = form.enabled.as_deref() == Some("on");
     if let Some(n) = form.sample {
         s.sample = n.min(100);
     }
-    let s = s.clone();
+    // A follow-up question is switched on by an admin (#1131, D-186).
+    let admin = auth::viewer(&state, &headers).is_some_and(|v| v.admin);
+    if s.target.is_some() && s.enabled && !old.enabled && !admin {
+        return err(
+            StatusCode::FORBIDDEN,
+            "only an admin can switch a follow-up question on",
+        );
+    }
     match save(&state, &id, &s).await {
-        Ok(()) => Redirect::to(&format!("/p/{id}/surveys")).into_response(),
+        Ok(()) => {
+            // Its cohort is read at once, not at the next pass.
+            if s.target.is_some() {
+                crate::cohorts::refresh(&state, &id).await;
+            }
+            Redirect::to(&format!("/p/{id}/surveys")).into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, &e),
     }
 }

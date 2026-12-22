@@ -351,7 +351,8 @@ pub fn evaluate(flags: &[Flag], s: &Subject<'_>) -> Vec<String> {
 /// In-app micro-surveys (D-016): one short question shown right after a
 /// trigger event, to a sample of users, once per user. Answers come back as
 /// `$survey` events. Targeting works like flags (canonical roles, a
-/// deterministic sample).
+/// deterministic sample). A follow-up question also has a [`survey::Target`]
+/// (#1131, D-186): the server offers it only to the people of that cohort.
 pub mod survey {
     use serde::{Deserialize, Serialize};
 
@@ -378,6 +379,54 @@ pub mod survey {
         /// Only these canonical roles (empty: every role).
         #[serde(default)]
         pub roles: Vec<String>,
+        /// Only the people of a cohort chosen by behaviour (#1131, D-186):
+        /// a follow-up question. Such a survey is switched on by an admin
+        /// signed in, never by a token or an edit ([`Survey::held_off`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub target: Option<Target>,
+    }
+
+    /// The cohorts a follow-up question can ask (#1131, D-186).
+    pub const COHORTS: [&str; 4] = ["abandoned", "at_risk", "churned", "not_great"];
+
+    /// Who a follow-up question asks: the people of one cohort, read from
+    /// their behaviour by the server.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Target {
+        /// `abandoned` (left a task of `feature` unfinished), `at_risk`
+        /// (a user of an account at risk), `churned` (sent the map's
+        /// churn event) or `not_great` (answered *Not great* to the mood
+        /// check last).
+        pub cohort: String,
+        /// With `abandoned`: the feature's key in the map.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub feature: Option<String>,
+        /// With `abandoned`, optionally: the step event they stopped
+        /// after, instead of any use of the feature.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub step: Option<String>,
+    }
+
+    impl Target {
+        fn validate(&self) -> Result<(), String> {
+            let abandoned = self.cohort == "abandoned";
+            if !COHORTS.contains(&self.cohort.as_str()) {
+                return Err("target.cohort: abandoned, at_risk, churned or not_great".into());
+            }
+            match (&self.feature, abandoned) {
+                (Some(f), true) if valid_key(f) => {}
+                (_, true) => return Err("target.feature: the key of a feature of the map".into()),
+                (Some(_), false) => return Err("target.feature: only with abandoned".into()),
+                (None, false) => {}
+            }
+            match &self.step {
+                Some(_) if !abandoned => Err("target.step: only with abandoned".into()),
+                Some(e) if !valid_event(e) => {
+                    Err("target.step: an event of the feature, e.g. export_started".into())
+                }
+                _ => Ok(()),
+            }
+        }
     }
 
     /// What the browser receives (no targeting details).
@@ -399,6 +448,11 @@ pub mod survey {
         (1..=64).contains(&k.len())
             && k.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    }
+
+    /// An event name: 1–100 characters, no control character or quote.
+    fn valid_event(e: &str) -> bool {
+        (1..=100).contains(&e.len()) && !e.chars().any(|c| c.is_control() || c == '"')
     }
 
     impl Survey {
@@ -424,16 +478,38 @@ pub mod survey {
                 }
                 _ => return Err("kind: rating, yes_no, choice or text".into()),
             }
-            if self.trigger.is_empty()
-                || self.trigger.len() > 100
-                || self.trigger.chars().any(|c| c.is_control() || c == '"')
-            {
+            if !valid_event(&self.trigger) {
                 return Err("trigger: an event name, e.g. entry_saved".into());
             }
             if self.sample > 100 {
                 return Err("sample: 0–100".into());
             }
-            Ok(())
+            self.target.as_ref().map_or(Ok(()), Target::validate)
+        }
+
+        /// Whether `self` asks the same thing of the same people as `old`:
+        /// the same question, kind, choices and target.
+        #[must_use]
+        pub fn same_ask(&self, old: &Survey) -> bool {
+            self.question == old.question
+                && self.kind == old.kind
+                && self.choices == old.choices
+                && self.target == old.target
+        }
+
+        /// `self` as saved by anyone but an admin on the Surveys page, over
+        /// `old` (#1131, D-186): a targeted survey stays on only if it was
+        /// on, keeps its key (answers are counted by key) and still asks the
+        /// same thing of the same people, so a token or an edit never
+        /// switches one on, and changing its question or target switches it
+        /// off. Any other survey is left as it is.
+        #[must_use]
+        pub fn held_off(mut self, old: Option<&Survey>) -> Survey {
+            if self.target.is_some() {
+                self.enabled = self.enabled
+                    && old.is_some_and(|o| o.enabled && o.key == self.key && self.same_ask(o));
+            }
+            self
         }
 
         /// Should this subject be asked?
@@ -472,7 +548,68 @@ pub mod survey {
                 enabled: true,
                 sample: 100,
                 roles: vec![],
+                target: None,
             }
+        }
+
+        fn target(cohort: &str, feature: Option<&str>, step: Option<&str>) -> Option<Target> {
+            Some(Target {
+                cohort: cohort.into(),
+                feature: feature.map(Into::into),
+                step: step.map(Into::into),
+            })
+        }
+
+        #[test]
+        fn a_target_names_a_known_cohort_and_only_its_own_details() {
+            let with = |t| Survey { target: t, ..s() }.validate();
+            assert!(with(target("abandoned", Some("export"), None)).is_ok());
+            assert!(with(target("abandoned", Some("export"), Some("export_started"))).is_ok());
+            assert!(with(target("at_risk", None, None)).is_ok());
+            assert!(with(target("abandoned", None, None)).is_err());
+            assert!(with(target("abandoned", Some("Export!"), None)).is_err());
+            assert!(with(target("churned", Some("export"), None)).is_err());
+            assert!(with(target("not_great", None, Some("x"))).is_err());
+            assert!(with(target("everyone", None, None)).is_err());
+            // Stored before #1131: no target, read as untargeted.
+            let old = r#"{"key":"k","question":"Q?","kind":"rating","trigger":"e","enabled":true,"sample":5}"#;
+            let parsed: Survey = serde_json::from_str(old).unwrap();
+            assert_eq!(parsed.target, None);
+            assert!(!serde_json::to_string(&parsed).unwrap().contains("target"));
+        }
+
+        #[test]
+        fn only_an_admin_switches_a_targeted_survey_on() {
+            let t = Survey {
+                target: target("churned", None, None),
+                ..s()
+            };
+            let off = Survey {
+                enabled: false,
+                ..t.clone()
+            };
+            // Never on from nothing or from off.
+            assert!(!t.clone().held_off(None).enabled);
+            assert!(!t.clone().held_off(Some(&off)).enabled);
+            // On stays on while it asks the same thing of the same people.
+            let fewer = Survey {
+                sample: 20,
+                ..t.clone()
+            };
+            assert!(fewer.held_off(Some(&t)).enabled);
+            let reworded = Survey {
+                question: "What made you leave?".into(),
+                ..t.clone()
+            };
+            assert!(!reworded.held_off(Some(&t)).enabled);
+            let others = Survey {
+                target: target("at_risk", None, None),
+                ..t.clone()
+            };
+            assert!(!others.held_off(Some(&t)).enabled);
+            // Off is always allowed; an untargeted survey is left alone.
+            assert!(!off.clone().held_off(Some(&t)).enabled);
+            assert!(s().held_off(None).enabled);
         }
 
         #[test]

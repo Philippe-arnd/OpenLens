@@ -7,7 +7,8 @@
 //!   from their start (#327), `sample_rate`, the share of sessions
 //!   that send the distribution-only events (`$vital`, `$scroll`,
 //!   `$field`; #702, D-107), and `sister_hosts`, the project's other
-//!   hosts in the asking page's environment (#710, D-112).
+//!   hosts in the asking page's environment (#710, D-112). A survey with a
+//!   target goes only to its cohort's members (#1131, D-186).
 //! - Admin (bearer): `GET /api/projects/{id}/flags`,
 //!   `PUT|DELETE /api/projects/{id}/flags/{key}`, and `PATCH` to switch a
 //!   flag on or off or change its rollout (`flags.update`).
@@ -157,9 +158,11 @@ pub(crate) async fn public(
     let on = openlens_flags::evaluate(&flags, &subject);
     let variants = openlens_flags::variants(&flags, &subject);
     let all = crate::surveys::load(&state, &project.id).await;
+    // A follow-up question (#1131, D-186) asks its cohort's members only.
     let surveys: Vec<_> = all
         .iter()
         .filter(|s| s.eligible(&subject))
+        .filter(|s| s.target.is_none() || crate::cohorts::asks(&state, &project.id, &s.key, id))
         .map(|s| s.public())
         .collect();
     // The share of sessions to record from their start (#327, D-035), and

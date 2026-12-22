@@ -687,7 +687,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PUT",
         "/api/projects/{project}/surveys/{key}",
         "write",
-        "Create or change a survey.",
+        "Create or change a survey. One with a `target` (a follow-up question) is saved switched off: an admin switches it on from the Surveys page.",
     ),
     (
         "DELETE",
