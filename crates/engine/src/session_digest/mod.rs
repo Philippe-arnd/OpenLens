@@ -238,7 +238,10 @@ fn any_within(sorted: &[i64], t: i64, ms: i64) -> bool {
 /// failed request. Only clicks on something clickable count, or clicks
 /// the SDK reported (it reports only clickable elements). A double-click
 /// is one gesture (#998): answered when either click is, and dead at its
-/// 1st click only.
+/// 1st click only. A click in a field (#1045) is never dead: it puts the
+/// focus there, or the focus already was, and typing may start seconds
+/// later. It is told by the clicked element itself, not by the
+/// `data-feature` ancestor the SDK names (a form around the field).
 fn dead_clicks(rec: &Recording, events: &[Tracked]) -> Vec<usize> {
     let mut answers: Vec<i64> = events
         .iter()
@@ -255,7 +258,8 @@ fn dead_clicks(rec: &Recording, events: &[Tracked]) -> Vec<usize> {
     let counts =
         |c: &rrweb::Click| c.clickable || reported.iter().any(|t| (t - c.t).abs() <= DEAD_MS);
     let answered = |c: &rrweb::Click| {
-        any_within(&answers, c.t, DEAD_MS)
+        c.field
+            || any_within(&answers, c.t, DEAD_MS)
             // A focus moved to another element answers the click.
             || rec
                 .focuses
