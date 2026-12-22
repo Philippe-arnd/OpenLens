@@ -360,14 +360,21 @@ fn chart(
 /// The Trends card (#1059): one metric at a time, the window against the
 /// days before it, the releases marked. The metric is a radio button
 /// styled as a tab; without CSS every chart shows, one under the other.
-/// The timeline's link when some of its marks fall on these days.
+/// The timeline's marks of these days are listed under it, with its link.
 pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
     let days: Vec<&str> = b
         .curves
         .as_ref()
         .map(|c| c.current().iter().map(|d| d.day.as_str()).collect())
         .unwrap_or_default();
-    let timeline = !shared() && marks.iter().any(|m| days.contains(&m.day.as_str()));
+    // The timeline's marks of these days (changes, notes, alerts), listed
+    // under the chart.
+    let on: Vec<&Mark> = marks
+        .iter()
+        .filter(|m| days.contains(&m.day.as_str()))
+        .take(8)
+        .collect();
+    let timeline = !shared() && !on.is_empty();
     html! {
         section.card.pad.stack aria-labelledby="trend-h" {
             div.section-head {
@@ -399,6 +406,14 @@ pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
                         @for m in metrics(b).iter() {
                             div { (chart(m, c, &rel, (&now, &before))) }
                         }
+                    }
+                }
+            }
+            @if !on.is_empty() {
+                div.markers {
+                    @for m in &on {
+                        @let kind = if m.kind == "alert" { "alert" } else if m.kind == "release" { "release" } else { "change" };
+                        span class={ "marker " (kind) } { i aria-hidden="true" {} (m.day) ": " (m.text) }
                     }
                 }
             }

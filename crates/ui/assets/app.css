@@ -1092,6 +1092,10 @@
   .tr > div { display: none; }
   .tr > :nth-of-type(1):checked ~ div:nth-of-type(1), .tr > :nth-of-type(2):checked ~ div:nth-of-type(2),
   .tr > :nth-of-type(3):checked ~ div:nth-of-type(3), .tr > :nth-of-type(4):checked ~ div:nth-of-type(4) { display: block; }
+  .markers { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+  .marker { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .marker i { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); rotate: 45deg; }
+  .marker.alert i { background: var(--bad); } .marker.change i { background: var(--info); }
   .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .tchart { display: block; width: 100%; height: auto; overflow: visible; }
