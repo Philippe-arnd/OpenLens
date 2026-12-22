@@ -1079,7 +1079,7 @@
   .barcell .num { min-width: 3.5em; }
   .delta.warn { color: var(--warn); }
   /* Daily curves (#1059): sparklines; Trends, one metric per radio, a day's values on hover. */
-  .spl { display: block; overflow: visible; }
+  .spl { display: block; max-width: 100%; height: auto; overflow: visible; }
   :is(.spl polyline, .tr .cur) { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   :is(.spl circle, .tr .hc) { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
   :is(.spl, .tr, .legend) .rel line, :is(.spl, .legend) line.rel { stroke: var(--muted); stroke-dasharray: 2 2; }
@@ -1106,7 +1106,8 @@
   .tchart .hp { fill: var(--muted); stroke: var(--surface); stroke-width: 2; }
   .tchart .tip { fill: var(--surface); stroke: var(--line); }
   .tchart :is(.tip-d, .tip-v) { font-size: 12.5px; fill: var(--ink-2); } .tchart .tip-d { font-weight: 600; fill: var(--ink); }
-  @media (max-width: 640px) { .tchart text { font-size: 20px; } .tr > label { height: 36px; } }
+  @media (max-width: 640px) { .tchart text { font-size: 20px; } .tr > label { height: 36px; }
+    .board .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .board .kpi-value { font-size: 22px; } }
   /* What people use most, the most done tasks beside it. */
   .use { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; }
   .use > .table-card { flex: 3 1 560px; min-width: 0; }
