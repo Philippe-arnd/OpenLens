@@ -37,7 +37,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Counted with | On a feature's releases: the map version in force when the release came out |
 | Production right now | The status strip at the top of the board: the app, the latest release's verdict, open incidents and the setup left, each in a word |
 | Outcomes | On the board, under *Is the product getting better?*: one tile per question (active users, task completion, churn, sessions with errors, page speed, and revenue when there is some), each with what it compares with and, when it has a daily series, its curve over the window and the days before (#1059) |
-| Trends | The board card that draws one outcome per day, the window solid against the days before dashed, with the releases marked, a day's values on hover and the same numbers as a table (#1059) |
+| Trends | The board card that draws one outcome per whole day (from midnight, today so far), the last days solid against the days before dashed, with the releases marked, a day's values on hover and the same numbers as a table (#1059) |
 | What people use most | The board's five most used features: share of the active users, curve, change against the days before and the one signal worth knowing (#1059) |
 | Most done tasks | Beside *What people use most*: the features with a success event, by successes reached, with how often their users succeed (#1059) |
 | Portfolio | `/portfolio` (linked in the sidebar for a person who can open two projects or more) and `portfolio`: one row per project with its Outcomes, latest release verdict, goals at risk, open incidents and top insight, the ones needing attention first; the weekly digest across projects follows its order |

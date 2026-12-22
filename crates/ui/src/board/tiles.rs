@@ -418,7 +418,7 @@ pub(super) fn outcomes(
                 h2 id="out-h" { "Is the product getting better?" } // no_detail: each tile opens its page
                 @if let Some(c) = &b.curves {
                     span.legend aria-hidden="true" {
-                        "Curves: the last " (c.series.len()) " days"
+                        "Curves: the last " (c.series.len()) " whole days"
                         svg width="14" height="12" { line.rel x1="7" x2="7" y1="0" y2="12" {} }
                         "releases"
                     }

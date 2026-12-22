@@ -138,7 +138,7 @@ fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
     assert!(!row(&html, "home").contains(r#"class="tag "#));
     // Every feature is one link away.
     assert!(
-        between(&html, r#"id="use-h""#, "</div>").contains("All 7 features"),
+        between(&html, r#"id="use-h""#, "</div>").contains(">All features</a>"),
         "{html}"
     );
 }
@@ -166,7 +166,12 @@ fn each_feature_compares_its_users_with_the_days_before() {
         c.features.push(openlens_engine::FeatureCurve {
             key: key.into(),
             daily: (0..20).collect(),
-            before: Some(before),
+            now: b
+                .features
+                .iter()
+                .find(|x| x.key == key)
+                .map_or(0, |x| x.users),
+            before,
         });
     }
     b.curves = Some(c);
@@ -179,10 +184,8 @@ fn each_feature_compares_its_users_with_the_days_before() {
     assert!(cell("fresh").contains("New"), "{}", cell("fresh"));
     // Each row draws its curve.
     assert!(row(&html, "grew").contains(r#"<svg class="spl""#));
-    // Nothing to compare with: a dash, not a change.
-    for x in b.curves.iter_mut().flat_map(|c| c.features.iter_mut()) {
-        x.before = None;
-    }
+    // No curve to compare with: a dash, not a change.
+    b.curves = None;
     let html = page(&b);
     let grew = between(row(&html, "grew"), r#"<td class="num">"#, "</td>");
     assert!(grew.contains('—') && !grew.contains('↑'), "{grew}");

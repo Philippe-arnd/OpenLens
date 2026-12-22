@@ -112,12 +112,12 @@ fn the_board_names_the_window_it_reads() {
     assert!(head.contains("compared with the 4 days before."), "{head}");
     // One release read: no count of the releases in it.
     assert!(!head.contains("in this period"), "{head}");
-    // The Trends card names its two lines after the same window.
+    // The Trends card names its two lines in whole days (#1059).
     b.curves = Some(curves(4));
     let card = charts::trends("p1", &b, &[]).into_string();
     let legend = between(&card, r#"class="legend""#, "</p>");
     assert!(
-        legend.contains("Since v2.1 (4 days)") && legend.contains("4 days before"),
+        legend.contains("Last 4 days") && legend.contains("The 4 days before"),
         "{legend}"
     );
 }

@@ -1,14 +1,18 @@
 //! The board's daily curves (#1059): the outcome tiles' sparklines, the
 //! Trends card and the 14-day curve of the most used features.
 //!
-//! One point per day of the reader's zone (D-017), over the window and
-//! the same length before it (D-161, D-060): the window's last day and
-//! the `2 × days − 1` days before it, every day present (a quiet day is
-//! zeros, not a gap in the list). The reads are the board's own (D-040,
-//! D-047): the sessions block's per-session rows, the people rows, and the
-//! `$vital` rows of the Speed tile, grouped by day instead of summed. A
-//! window longer than [`MAX_DAYS`] draws no curve: a point a day would no
-//! longer read, and the board says so.
+//! One point per whole day of the reader's zone (D-017), over the
+//! window's length and as many days before it (D-161, D-060): the
+//! window's last day (today, so far) and the `2 × days − 1` days before
+//! it, every day present (a quiet day is zeros, not a gap in the list).
+//! The curves read whole days, from midnight, not the window's rolling
+//! hours: a day is never split between the two lines, so the curves and
+//! each feature's change compare the same days, and the board says so.
+//! The reads are the board's own (D-040, D-047): the sessions block's
+//! per-session rows, the people rows, and the `$vital` rows of the Speed
+//! tile, grouped by day instead of summed. A window longer than
+//! [`MAX_DAYS`] draws no curve: a point a day would no longer read, and
+//! the board says so.
 
 use chrono::{DateTime, NaiveDate, Utc};
 
@@ -43,16 +47,18 @@ impl CurveDay {
     }
 }
 
-/// A feature's users per day, and over the period before the window.
+/// A feature's users per day, over the curves' last days and over the
+/// days before them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct FeatureCurve {
     /// The feature's key.
     pub key: String,
     /// Distinct users per day, one per day of [`Curves::series`].
     pub daily: Vec<i64>,
-    /// Distinct users over the same length before the window; none
-    /// without a window to compare with (the fixed windows).
-    pub before: Option<i64>,
+    /// Distinct users over the curves' last `days` days ([`Curves::current`]).
+    pub now: i64,
+    /// Distinct users over the `days` days before them ([`Curves::previous`]).
+    pub before: i64,
 }
 
 /// The board's daily curves.
@@ -101,51 +107,52 @@ pub(crate) struct Reads<'a> {
     pub now: DateTime<Utc>,
 }
 
-/// The days drawn and the spans read: the window and the one before
-/// (`win`), else the last 14 days as two weeks. None for a window longer
+/// The days drawn and the spans read, from midnight to midnight in the
+/// reader's zone: the window's length (else 7 days) ending on the
+/// window's last day, and as many days before. None for a window longer
 /// than [`MAX_DAYS`].
 pub(crate) struct Plan {
     days: Vec<NaiveDate>,
     both: Span,
-    previous: Option<Span>,
+    current: Span,
+    previous: Span,
 }
 
 impl Plan {
-    /// The plan of `win` (`current`, `previous`, length in days) at `now`
-    /// in the zone `tz`.
+    /// The plan of `win` (the window's span and its length in days) at
+    /// `now` in the zone `tz`; the last 7 days without a window.
     pub(crate) fn of(
-        win: Option<(Span, Span, i64)>,
+        win: Option<(Span, i64)>,
         tz: &str,
         now: DateTime<Utc>,
     ) -> Result<Option<Self>> {
-        let (both, previous, n) = match win {
-            Some((c, p, n)) => (
-                Span {
-                    start: p.start,
-                    end: c.end,
-                },
-                Some(p),
-                n,
-            ),
-            None => (Span::days(14), None, 7),
-        };
+        let (end, n) = win.map_or((0, 7), |(c, n)| (c.end, n));
         if !(1..=MAX_DAYS).contains(&n) {
             return Ok(None);
         }
         let zone = tz
             .parse::<chrono_tz::Tz>()
             .map_err(|_| EngineError::InvalidFilter("timezone"))?;
-        let last = (now - Duration::seconds(both.end))
+        // The window's last instant is in its last day (a range ends at
+        // the midnight after it).
+        let last = (now - Duration::seconds(end) - Duration::seconds(1))
             .with_timezone(&zone)
             .date_naive();
-        let Some(first) = last.checked_sub_signed(Duration::days(2 * n - 1)) else {
+        let (Some(first), Some(mid), Some(next)) = (
+            last.checked_sub_signed(Duration::days(2 * n - 1)),
+            last.checked_sub_signed(Duration::days(n - 1)),
+            last.succ_opt(),
+        ) else {
             return Ok(None);
         };
-        let days = first.iter_days().take_while(|d| *d <= last).collect();
+        let ago = |d: NaiveDate| (now - board_range::start_of(zone, d)).num_seconds().max(0);
+        let end = if end == 0 { 0 } else { ago(next) };
+        let (start, middle) = (ago(first), ago(mid));
         Ok(Some(Self {
-            days,
-            both,
-            previous,
+            days: first.iter_days().take_while(|d| *d <= last).collect(),
+            both: Span { start, end },
+            current: Span { start: middle, end },
+            previous: Span { start, end: middle },
         }))
     }
 
@@ -277,23 +284,24 @@ pub(crate) async fn features(
             f.clause_span(plan.both, r.now)?
         )
     };
-    let before_sql = plan
-        .previous
-        .map(|p| -> Result<String> {
-            Ok(format!(
-                "SELECT feature AS key, count(DISTINCT distinct_id) AS n FROM {} \
-                 WHERE feature IN ({list}) GROUP BY 1",
-                r.people.rows_in(f, p)?
-            ))
-        })
-        .transpose()?;
-    let before = async {
-        match &before_sql {
-            Some(sql) => q.sql(project, sql).await.map(Some),
-            None => Ok(None),
-        }
+    let users = |span: Span| -> Result<String> {
+        Ok(format!(
+            "SELECT feature AS key, count(DISTINCT distinct_id) AS n FROM {} \
+             WHERE feature IN ({list}) GROUP BY 1",
+            r.people.rows_in(f, span)?
+        ))
     };
-    let (daily, before) = futures::try_join!(q.sql(project, &daily_sql), before)?;
+    let (now_sql, before_sql) = (users(plan.current)?, users(plan.previous)?);
+    let (daily, now, before) = futures::try_join!(
+        q.sql(project, &daily_sql),
+        q.sql(project, &now_sql),
+        q.sql(project, &before_sql)
+    )?;
+    let of = |rows: &[Map<String, Value>], k: &str| {
+        rows.iter()
+            .find(|row| text(row, "key").as_deref() == Some(k))
+            .map_or(0, |row| int(row, "n"))
+    };
     Ok(keys
         .iter()
         .map(|k| {
@@ -310,12 +318,8 @@ pub(crate) async fn features(
                     .iter()
                     .map(|row| row.map_or(0, |row| int(row, "n")))
                     .collect(),
-                before: before.as_ref().map(|b| {
-                    b.rows
-                        .iter()
-                        .find(|row| text(row, "key").as_deref() == Some(k.as_str()))
-                        .map_or(0, |row| int(row, "n"))
-                }),
+                now: of(&now.rows, k),
+                before: of(&before.rows, k),
             }
         })
         .collect())
@@ -329,46 +333,49 @@ mod tests {
         DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
     }
 
-    fn last_day(win: Option<(Span, Span, i64)>, tz: &str, now: &str) -> Option<String> {
-        let plan = Plan::of(win, tz, at(now)).unwrap()?;
-        plan.days.last().map(ToString::to_string)
-    }
-
     #[test]
-    fn the_curves_cover_the_window_and_as_many_days_before_ending_on_its_last_day() {
-        let before = Span {
-            start: 14 * 86_400,
-            end: 7 * 86_400,
-        };
-        let week = Some((Span::days(7), before, 7));
-        let plan = Plan::of(week, "UTC", at("2026-12-22T10:00:00Z"))
-            .unwrap()
-            .unwrap();
+    fn the_curves_read_whole_days_ending_on_the_windows_last_day() {
+        let now = at("2026-12-22T10:00:00Z");
+        let week = Some((Span::days(7), 7));
+        let plan = Plan::of(week, "UTC", now).unwrap().unwrap();
         assert_eq!(plan.days.len(), 14);
         assert_eq!(
-            last_day(week, "UTC", "2026-12-22T10:00:00Z").as_deref(),
+            plan.days.last().map(ToString::to_string).as_deref(),
             Some("2026-12-22")
         );
+        // From midnight 13 days ago, the window's days from midnight 6 days
+        // ago: today's 10 hours and 6 whole days, no day split in two.
+        assert_eq!(plan.both.start, 13 * 86_400 + 10 * 3_600);
+        assert_eq!(plan.current.start, 6 * 86_400 + 10 * 3_600);
+        assert_eq!(plan.previous.end, plan.current.start);
+        assert_eq!((plan.both.end, plan.current.end), (0, 0));
         // East of UTC, the reader's day has already turned.
+        let tokyo = Plan::of(week, "Asia/Tokyo", at("2026-12-22T23:30:00Z"))
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            last_day(week, "Asia/Tokyo", "2026-12-22T23:30:00Z").as_deref(),
+            tokyo.days.last().map(ToString::to_string).as_deref(),
             Some("2026-12-23")
         );
+        // A range in the past ends at the midnight after its last day.
+        let past = Span {
+            start: 10 * 86_400 + 10 * 3_600,
+            end: 3 * 86_400 + 10 * 3_600,
+        };
+        let range = Plan::of(Some((past, 7)), "UTC", now).unwrap().unwrap();
+        assert_eq!(
+            range.days.last().map(ToString::to_string).as_deref(),
+            Some("2026-12-18")
+        );
+        assert_eq!(range.both.end, past.end);
         // A window too long for a point a day draws nothing; the fixed
         // windows draw two weeks.
-        let long = Span {
-            start: 120 * 86_400,
-            end: 60 * 86_400,
-        };
         assert!(
-            last_day(
-                Some((Span::days(60), long, 60)),
-                "UTC",
-                "2026-12-22T10:00:00Z"
-            )
-            .is_none()
+            Plan::of(Some((Span::days(60), 60)), "UTC", now)
+                .unwrap()
+                .is_none()
         );
-        let fixed = Plan::of(None, "UTC", at("2026-12-22T10:00:00Z")).unwrap();
+        let fixed = Plan::of(None, "UTC", now).unwrap();
         assert_eq!(fixed.map(|p| p.days.len()), Some(14));
     }
 }

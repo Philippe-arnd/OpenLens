@@ -31,8 +31,8 @@ fn on_entry_finding(pid: &str, key: &str) -> String {
 /// A feature's users in the window against the days before: "↑ 6%",
 /// "Steady" within 5 %, "2× more", "New"; nothing to compare with
 /// without a window.
-fn change(now: i64, before: Option<i64>) -> Markup {
-    let Some(before) = before else {
+fn change(users: Option<(i64, i64)>) -> Markup {
+    let Some((now, before)) = users else {
         return html! { span.muted { "—" } };
     };
     let (tone, text) = if before <= 0 {
@@ -120,7 +120,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                 h2 id="use-h" { "What people use most" } // no_detail: the link beside it and each row open their pages
                 @if !shared() && !b.features.is_empty() {
                     a.small href=(detail_url(pid, "/features", f)) {
-                        "All " (b.features.len()) (if b.features.len() == 1 { " feature" } else { " features" })
+                        "All features"
                     }
                 }
             }
@@ -150,7 +150,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                                             (super::charts::bar_with(adoption, &format!("{} · {}", share(adoption), compact(x.users))))
                                         }
                                         td { (curve(b, c)) }
-                                        td.num { (change(x.users, c.and_then(|c| c.before))) }
+                                        td.num { (change(c.map(|c| (c.now, c.before)))) }
                                         td {
                                             @if let Some(s) = signals.first() {
                                                 span class={ "tag tone-" (s.tone) } { (s.label) }

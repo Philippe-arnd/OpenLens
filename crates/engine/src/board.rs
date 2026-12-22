@@ -431,11 +431,8 @@ pub async fn board_reusing(
         Ok(Some((a?, b?, c?)))
     };
     // The daily curves (#1059): the window and as many days before it.
-    let curve_plan = board_curves::Plan::of(
-        win.as_ref().map(|w| (w.current, w.previous, w.window.days)),
-        &f.tz,
-        now,
-    )?;
+    let curve_plan =
+        board_curves::Plan::of(win.as_ref().map(|w| (w.current, w.window.days)), &f.tz, now)?;
     let curve_reads = board_curves::Reads {
         src: &src,
         ident,

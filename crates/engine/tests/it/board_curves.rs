@@ -39,11 +39,13 @@ async fn the_curves_count_each_day_of_the_window_and_the_week_before() {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     let mut evs = Vec::new();
-    // Two people searched nine days ago; six yesterday, three of them
+    // Two people searched nine days ago and one seven days ago (the day
+    // the rolling window starts in); six came yesterday, three of them
     // searching; one person three days ago.
     for u in 0..2 {
         evs.push(ev(evs.len(), u, Some("search"), noon - Duration::days(8)));
     }
+    evs.push(ev(evs.len(), 7, Some("search"), noon - Duration::days(6)));
     for u in 0..6 {
         let feature = (u < 3).then_some("search");
         evs.push(ev(evs.len(), u, feature, noon));
@@ -61,28 +63,38 @@ async fn the_curves_count_each_day_of_the_window_and_the_week_before() {
     assert_eq!(c.series.len(), 2 * c.days, "{c:?}");
     assert_eq!(c.days, 7);
     let (now, before) = (c.current(), c.previous());
-    // The window's days hold the window's sessions, no more, no fewer.
-    let sessions: i64 = now.iter().map(|d| d.sessions).sum();
-    assert_eq!(sessions, b.sessions.count, "{c:?}");
+    // Whole days: the day the rolling window starts in is entirely a day
+    // before, whatever the hour, and no session is counted twice or lost.
+    let seven_ago = (noon - Duration::days(6)).date_naive().to_string();
+    assert_eq!(
+        before.first().map(|d| d.day.as_str()),
+        Some(
+            (noon - Duration::days(12))
+                .date_naive()
+                .to_string()
+                .as_str()
+        )
+    );
+    let day = before.iter().find(|d| d.day == seven_ago).unwrap();
+    assert_eq!(day.sessions, 1, "{c:?}");
+    let sum = |days: &[openlens_engine::CurveDay]| days.iter().map(|d| d.sessions).sum::<i64>();
+    assert_eq!((sum(now), sum(before)), (7, 3), "{c:?}");
     // Yesterday is the busiest day of the window, and busier than any
     // day before it.
     let busiest = now.iter().max_by_key(|d| d.users).unwrap();
     assert_eq!(busiest.day, noon.date_naive().to_string());
     assert!(before.iter().all(|d| d.users < busiest.users), "{c:?}");
-    assert!(before.iter().any(|d| d.users > 0), "{c:?}");
     // A day without a session has no rate, not a zero rate.
     assert!(now.iter().any(|d| d.error_rate().is_none()));
-    // The most used feature has its curve and its users before.
+    // The most used feature: its curve, and its users over the same whole
+    // days as the curve's two halves.
     let search = c.features.iter().find(|x| x.key == "search").unwrap();
     assert_eq!(search.daily.len(), c.series.len());
-    let in_window: i64 = search.daily.iter().skip(c.days).sum();
-    assert!(in_window > search.before.unwrap_or(0), "{search:?}");
-    assert!(search.before.unwrap_or(0) > 0, "{search:?}");
+    assert_eq!((search.now, search.before), (3, 3), "{search:?}");
 
-    // The fixed windows draw two weeks, with nothing to compare a
-    // feature with.
+    // The fixed windows draw two weeks the same way.
     let fixed = board(&q, "p", &Filters::default(), None).await.unwrap();
     let c = fixed.curves.as_ref().expect("two weeks");
     assert_eq!(c.series.len(), 14);
-    assert!(c.features.iter().all(|x| x.before.is_none()), "{c:?}");
+    assert_eq!(sum(c.current()), 7, "{c:?}");
 }

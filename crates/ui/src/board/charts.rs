@@ -194,15 +194,15 @@ fn day_label(day: &str, long: bool, fmt_long: &str) -> String {
     )
 }
 
-/// What the two lines are: the window and the days before it.
-fn names(b: &Board, c: &Curves) -> (String, String) {
-    match &b.window {
-        Some(w) => (w.label.clone(), format!("{} before", super::days_before(w))),
-        None => (
-            format!("Last {} days", c.days),
-            format!("{} days before", c.days),
-        ),
-    }
+/// What the two lines are: whole days from midnight, the last ones and
+/// as many before them (#1059), whatever window the tiles read.
+fn names(c: &Curves) -> (String, String) {
+    let days = if c.days == 1 {
+        "day".to_owned()
+    } else {
+        format!("{} days", c.days)
+    };
+    (format!("Last {days}"), format!("The {days} before"))
 }
 
 /// One metric's chart: the window solid, the days before dashed, the
@@ -279,10 +279,10 @@ fn chart(
         .map(|d| day_label(d, true, "%-d %b"))
         .collect();
     let aria = format!(
-        "{}, {} against the {}. Ends at {}, against {}.{}",
+        "{}, {} against {}. Ends at {}, against {}.{}",
         m.name,
         now.to_lowercase(),
-        before,
+        before.to_lowercase(),
         shown(lc.map(|p| p.1)),
         shown(lp.map(|p| p.1)),
         if when.is_empty() {
@@ -391,7 +391,7 @@ pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
                     }
                 },
                 Some(c) => {
-                    @let (now, before) = names(b, c);
+                    @let (now, before) = names(c);
                     @let rel = release_days(&days, window_releases(b));
                     div.tr {
                         @for (i, m) in metrics(b).iter().enumerate() {
@@ -407,6 +407,7 @@ pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
                             div { (chart(m, c, &rel, (&now, &before))) }
                         }
                     }
+                    p.muted.small { "Whole days from midnight in the board's time zone, today so far." }
                 }
             }
             @if !on.is_empty() {
