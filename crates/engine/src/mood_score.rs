@@ -11,15 +11,24 @@
 //! with one answer more at each level: honest with a few dozen answers,
 //! and never empty, even when every answer is the same. Two windows are
 //! called better or worse only when their difference is beyond chance.
+//!
+//! The same answers are read per feature (an answer's feature is its
+//! page's, D-177), per account and per person (#1120). An account's figure
+//! needs [`MIN_PEOPLE`] different people who answered, so it is never one
+//! person's answer; a person's own answers are read only for a caller who
+//! may read what users wrote (an admin, D-116).
+
+use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use openlens_event::mood::LEVEL;
+use openlens_event::feedback::TEXT;
+use openlens_event::mood::{LEVEL, LEVELS};
 use openlens_event::names::{MOOD, MOOD_SHOWN};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Filters, Result, Span, int};
+use crate::{Filters, Result, Span, int, text};
 
 /// The fewest answers a score is computed from (#1084): below, *Not
 /// enough answers*. Also the fewest a day needs for a point of the curve.
@@ -27,6 +36,14 @@ pub const MIN_ANSWERS: i64 = 10;
 
 /// The normal quantile of a 95% range.
 const Z: f64 = 1.96;
+
+/// The fewest different people whose answers an account's figure shows
+/// (#1084, question 5): under it, nothing, so no figure is one person's
+/// answer.
+pub const MIN_PEOPLE: i64 = 3;
+
+/// The most answers of one person listed on their page, newest first.
+pub const PERSON_ANSWERS: usize = 10;
 
 /// The mood check's answers over a span: counts only.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -253,6 +270,171 @@ pub(crate) fn answers_of(r: &Map<String, Value>) -> Answers {
     }
 }
 
+/// How the people of one account feel (#1120): only from [`MIN_PEOPLE`]
+/// different people who answered, the score with its range from
+/// [`MIN_ANSWERS`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct GroupMood {
+    /// Different people who answered.
+    pub people: i64,
+    /// Their answers.
+    pub answers: i64,
+    /// The answers a score needs ([`MIN_ANSWERS`]).
+    pub needed: i64,
+    /// The net score with its range, −100 to +100; none with fewer
+    /// answers than `needed`.
+    pub net: Option<Net>,
+}
+
+impl GroupMood {
+    /// The answers `a`, given by `people` different people; none under
+    /// [`MIN_PEOPLE`].
+    #[must_use]
+    pub fn of(a: &Answers, people: i64) -> Option<Self> {
+        (people >= MIN_PEOPLE).then(|| Self {
+            people,
+            answers: a.answers(),
+            needed: MIN_ANSWERS,
+            net: a.net(),
+        })
+    }
+}
+
+/// One answer of a person to the mood check (#1120), for a caller who may
+/// read what users wrote (an admin, D-116): their page lists it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PersonAnswer {
+    /// When (UTC), as the events say it.
+    pub at: String,
+    /// 1 (*Not great*), 2 (*Okay*) or 3 (*Great*).
+    pub level: i64,
+    /// What they wrote after *Not great*, while it is kept (90 days).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The feature of the page they answered on, when the map names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+}
+
+/// A level in words, as the prompt offers it.
+#[must_use]
+pub fn level_word(level: i64) -> &'static str {
+    match level {
+        1 => "Not great",
+        2 => "Okay",
+        3 => "Great",
+        _ => "Unknown",
+    }
+}
+
+/// The answers and prompts shown on feature `key`'s pages over the last
+/// `days` days and the `days` before, in `src` (an event source with the
+/// map: an answer's feature is its page's, D-177) with the filters `f`:
+/// how people feel there (#1120). None when its pages never asked.
+pub(crate) async fn feature(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    key: &str,
+    days: i64,
+) -> Result<Option<MoodScore>> {
+    let q = q.with_params(&f.params()?);
+    let (w, k) = (f.clause(2 * days)?, crate::lit(key)?);
+    let cut = crate::before(Utc::now(), days * 86_400);
+    let side = |prefix: &str, when: &str| {
+        format!(
+            "sum(CASE WHEN {when} AND event = '{MOOD_SHOWN}' THEN 1 ELSE 0 END) AS {prefix}shown, \
+             sum(CASE WHEN {when} AND level = 1 THEN 1 ELSE 0 END) AS {prefix}l1, \
+             sum(CASE WHEN {when} AND level = 2 THEN 1 ELSE 0 END) AS {prefix}l2, \
+             sum(CASE WHEN {when} AND level = 3 THEN 1 ELSE 0 END) AS {prefix}l3"
+        )
+    };
+    let sql = format!(
+        "SELECT {}, {} FROM (SELECT event, timestamp, {} AS level FROM {src} \
+         WHERE {w} AND feature = {k} AND event IN ('{MOOD}', '{MOOD_SHOWN}')) m",
+        side("", &format!("timestamp >= {cut}")),
+        side("b_", &format!("timestamp < {cut}")),
+        level()
+    );
+    let r = q.sql(project, &sql).await?;
+    let row = r.rows.first().cloned().unwrap_or_default();
+    let of = |p: &str| Answers {
+        levels: [
+            int(&row, &format!("{p}l1")),
+            int(&row, &format!("{p}l2")),
+            int(&row, &format!("{p}l3")),
+        ],
+        shown: int(&row, &format!("{p}shown")),
+    };
+    Ok(MoodScore::of(of(""), of("b_")))
+}
+
+/// The answers per account over the last `days` days in `f`'s
+/// environment, with the different people who gave them (#1120): only an
+/// answer sent with its account counts, the team's own left out.
+pub(crate) async fn per_account(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    days: i64,
+) -> Result<BTreeMap<String, (Answers, i64)>> {
+    let q = q.with_params(&f.params()?);
+    let w = f.clause(days)?;
+    let sql = format!(
+        "SELECT account, {}, count(DISTINCT distinct_id) AS people \
+         FROM (SELECT account, distinct_id, {} AS level FROM events \
+         WHERE {w} AND event = '{MOOD}' AND account IS NOT NULL AND account <> '') m \
+         GROUP BY account",
+        per_level(),
+        level()
+    );
+    Ok(q.sql(project, &sql)
+        .await?
+        .rows
+        .iter()
+        .filter_map(|r| Some((text(r, "account")?, (answers_of(r), int(r, "people")))))
+        .collect())
+}
+
+/// `who`'s latest answers over the last 90 days, newest first, at most
+/// [`PERSON_ANSWERS`], in `src` (an event source): only for a caller who
+/// may read what users wrote (#1120).
+pub(crate) async fn person(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    who: &str,
+) -> Result<Vec<PersonAnswer>> {
+    let since = (Utc::now() - chrono::Duration::days(90)).format("%Y-%m-%d");
+    let mut params = openlens_sqlgen::Params::new();
+    let sql = format!(
+        "SELECT CAST(timestamp AS VARCHAR) AS ts, {} AS level, feature, properties FROM {src} \
+         WHERE date >= '{since}' AND distinct_id = {} AND event = '{MOOD}' \
+         ORDER BY timestamp DESC LIMIT {PERSON_ANSWERS}",
+        level(),
+        crate::bind(&mut params, who)?
+    );
+    let q = q.with_params(&params);
+    Ok(q.sql(project, &sql)
+        .await?
+        .rows
+        .iter()
+        .filter_map(|r| {
+            let level = int(r, "level");
+            LEVELS.contains(&level).then(|| PersonAnswer {
+                at: text(r, "ts").unwrap_or_default(),
+                level,
+                text: text(r, "properties")
+                    .and_then(|p| serde_json::from_str::<Value>(&p).ok())
+                    .and_then(|v| v.get(TEXT).and_then(Value::as_str).map(str::to_owned))
+                    .filter(|t| !t.trim().is_empty()),
+                feature: text(r, "feature"),
+            })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +505,20 @@ mod tests {
         assert_eq!(show(-0.4), "0");
         assert_eq!(show(41.6), "+42");
         assert_eq!(show(-12.0), "−12");
+    }
+
+    #[test]
+    fn an_account_shows_how_its_people_feel_only_from_three_people() {
+        let a = answers(2, 3, 7);
+        assert_eq!(GroupMood::of(&a, 2), None);
+        let three = GroupMood::of(&a, 3).unwrap();
+        assert_eq!((three.people, three.answers, three.needed), (3, 12, 10));
+        assert_eq!(three.net, a.net());
+        assert!(three.net.is_some());
+        assert_eq!(GroupMood::of(&answers(1, 1, 1), 3).unwrap().net, None);
+        assert_eq!(
+            (level_word(1), level_word(2), level_word(3)),
+            ("Not great", "Okay", "Great")
+        );
     }
 }

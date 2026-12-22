@@ -26,8 +26,9 @@ pub(crate) fn tag(h: &FeatureHealth) -> Markup {
     html! { span class={ "tag tone-" (h.tone) } { (h.label) } }
 }
 
-/// The five signals, then why: the reasons, what could not be checked
-/// and the windows.
+/// The five signals, with how people feel on its pages when they asked
+/// (#1120, never weighed), then why: the reasons, what could not be
+/// checked and the windows.
 pub(crate) fn signals(h: &FeatureHealth) -> Markup {
     html! {
         section.signals aria-label="Feature health signals" {

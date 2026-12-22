@@ -27,6 +27,9 @@ pub struct PersonPage<'a> {
     /// At risk and why, stage, first touch, latest session, features
     /// (#1063); `None` when it could not be read.
     pub story: Option<&'a openlens_engine::person_story::Story>,
+    /// Their answers to the mood check, newest first (#1120): read for an
+    /// admin only, and shown to one only.
+    pub mood: &'a [openlens_engine::mood_score::PersonAnswer],
 }
 
 /// A person's profile (#222): who they are, their role over time, their
@@ -47,6 +50,7 @@ pub fn person(
         events,
         plans,
         story,
+        mood,
     } = view;
     use crate::detail::{
         confirm_dialog, confirm_href, danger_item, danger_zone, entity, typed_form,
@@ -112,6 +116,22 @@ pub fn person(
                             @if let Some(s) = &e.session_id { " " a.icon-link href={ "/p/" (p.id) "/replays/" (url_enc(s)) "?at=" (url_enc(&e.timestamp)) } aria-label="Replay this moment" { (icon("play")) } } }
                     } } }
                     a href={ "/p/" (p.id) "/errors" } { "All errors" }
+                }
+                // Their own answers, for an admin only (#1120).
+                @if admin && !mood.is_empty() {
+                    section.card.mini aria-labelledby="p-mood" {
+                        h2 #p-mood { (icon("spark")) "Mood check" }
+                        ul { @for a in mood {
+                            @let tone = match a.level { 1 => "tag tone-warn", 3 => "tag tone-good", _ => "tag" };
+                            li {
+                                span class=(tone) { (openlens_engine::mood_score::level_word(a.level)) }
+                                " " span.num { (tf(&a.at)) }
+                                @if let Some(f) = &a.feature { " " span.muted { "· " (f) } }
+                                @if let Some(t) = &a.text { br; q { (t) } }
+                            }
+                        } }
+                        p.muted.small { "Only admins see a person's answers." }
+                    }
                 }
             }
             @if events.is_empty() {

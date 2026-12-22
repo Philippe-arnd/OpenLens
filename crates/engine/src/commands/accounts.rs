@@ -73,6 +73,16 @@ impl Command for List {
                     _ => Error::Unavailable(e.to_string()),
                 })?;
         let (mut list, small) = accounts::assemble(&known, &activity);
+        // How the people of each account feel (#1120): only from 3
+        // different people who answered, so no figure is one person's.
+        let felt = crate::mood_score::per_account(host.query(), &p.id, &f, accounts::DAYS)
+            .await
+            .unwrap_or_default();
+        for a in &mut list {
+            a.mood = felt
+                .get(&a.account)
+                .and_then(|(answers, people)| crate::mood_score::GroupMood::of(answers, *people));
+        }
         let count = |s: AccountState| list.iter().filter(|a| a.state == s).count();
         let (at_risk, inactive, healthy) = (
             count(AccountState::AtRisk),

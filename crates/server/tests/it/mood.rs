@@ -4,7 +4,9 @@
 //! success events, and `/c.js` loads the prompt from its hashed URL.
 //! #1118: the answers make a net score with its range (D-178), and no
 //! share link holds a word people wrote. #1119: a release whose answers
-//! turn *Not great* is flagged in its verdict (D-179).
+//! turn *Not great* is flagged in its verdict (D-179). #1120: how people
+//! feel per feature and per account (from 3 different people), and a
+//! person's own answers on their page for an admin only (D-180).
 
 use super::team::api_as;
 use super::*;
@@ -265,5 +267,96 @@ async fn a_release_whose_answers_turn_not_great_is_flagged_and_too_few_are_not_j
         (check["outcome"].as_str(), check["judged"].as_bool()),
         (Some("too_few"), Some(false)),
         "{check}"
+    );
+}
+
+#[tokio::test]
+async fn how_people_feel_per_feature_and_account_and_a_persons_answers_for_admins_only() {
+    let h = harness();
+    h.state.meta.save_feature_map("default", MAP).unwrap();
+    let said = "The editor lost my draft";
+    let mut events = Vec::new();
+    // acme: four people, three answer; duo: three people, two answer.
+    for (account, people, answering) in [("acme", 4, 3), ("duo", 3, 2)] {
+        for i in 0..people {
+            let u = format!("{account}-{i}");
+            let page = serde_json::json!({"$pathname": "/editor", "$account": account});
+            events.push(
+                serde_json::json!({"event": "$pageview", "distinct_id": u, "properties": page}),
+            );
+            if i < answering {
+                let mut props = page.clone();
+                props["$level"] = serde_json::json!(1);
+                if u == "acme-0" {
+                    props["$text"] = serde_json::json!(said);
+                }
+                events.push(
+                    serde_json::json!({"event": "$mood", "distinct_id": u, "properties": props}),
+                );
+            }
+        }
+    }
+    capture(&h, events).await;
+
+    // Per account: acme's three people, nothing of duo's two.
+    let r = get(&h, "/api/projects/default/accounts", None, true).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    let of = |name: &str| {
+        v["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["account"] == name)
+            .cloned()
+            .unwrap()
+    };
+    let acme = of("acme");
+    assert_eq!(
+        (
+            acme["mood"]["people"].as_i64(),
+            acme["mood"]["answers"].as_i64()
+        ),
+        (Some(3), Some(3)),
+        "{v}"
+    );
+    assert!(acme["mood"]["net"].is_null(), "{v}");
+    assert!(of("duo").get("mood").is_none(), "{v}");
+
+    // Per feature: a sixth signal, which never counts.
+    let r = get(
+        &h,
+        "/api/projects/default/features/editor/health",
+        None,
+        true,
+    )
+    .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    let felt = v["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == "How people feel")
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        (felt["change"].as_str(), felt["counts"].as_bool()),
+        (Some("Not enough answers"), Some(false)),
+        "{felt}"
+    );
+    assert_eq!(v["measures"]["mood"]["answers"], 5, "{v}");
+
+    // A person's own answers: on their page for an admin, never a viewer.
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/people/acme-0", Some(&owner), false).await).await;
+    assert!(page.contains("Mood check") && page.contains(said), "admin");
+    let email = format!("ana{}example.org", '@');
+    let viewer = invite(&h, serde_json::json!({"email": email, "role": "viewer"})).await;
+    let page = body_text(get(&h, "/p/default/people/acme-0", Some(&viewer), false).await).await;
+    assert!(page.contains("acme-0"), "the viewer sees the page");
+    assert!(
+        !page.contains("Mood check") && !page.contains(said),
+        "viewer"
     );
 }

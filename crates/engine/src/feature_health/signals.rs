@@ -1,7 +1,9 @@
 //! The five tiles of a feature's health (#1062, D-169): who uses it,
 //! the sessions with an error on its pages, how many recorded sessions
 //! struggled, the speed of its pages and its feedback. Their tones follow
-//! the feature's targets where it has them (#1078, D-173).
+//! the feature's targets where it has them (#1078, D-173). A sixth, how
+//! people feel on its pages, shows when they asked (#1120): it never
+//! counts in the verdict (#1084, question 6).
 
 use super::targets::Bar;
 use super::{
@@ -9,6 +11,7 @@ use super::{
     painful_group, pct, pct1,
 };
 use crate::frictions;
+use crate::mood_score::{MoodScore, Move};
 
 /// The five tiles, judged against `bar`.
 pub(super) fn signals(
@@ -296,10 +299,72 @@ pub(super) fn signals(
         }
     };
     let mut out = vec![adoption, errors, struggle, speed, feedback];
+    if let Some(s) = &m.mood {
+        out.push(mood(s));
+    }
     if !judged {
         for s in &mut out {
             s.counts = false;
         }
     }
     out
+}
+
+/// How people feel on its pages (#1120): the net score with its range and
+/// how it moved, or what it still needs. Its tone reads the range, never
+/// the score alone: below zero or above it beyond chance. It never counts.
+fn mood(s: &MoodScore) -> Signal {
+    let show = crate::mood_score::show;
+    let (value, change, detail, tone) = match s.net {
+        Some(n) => {
+            let change = match (s.moved, s.before) {
+                (Some(Move::Better), Some(b)) => format!("↑ from {}", show(b.score)),
+                (Some(Move::Worse), Some(b)) => format!("↓ from {}", show(b.score)),
+                (Some(Move::Same), _) => "= same".to_owned(),
+                _ => "net".to_owned(),
+            };
+            let tone = if n.high < 0.0 {
+                "warn"
+            } else if n.low > 0.0 {
+                "good"
+            } else {
+                "muted"
+            };
+            (
+                show(n.score),
+                change,
+                format!(
+                    "Range {} to {}, {} answers",
+                    show(n.low),
+                    show(n.high),
+                    s.answers
+                ),
+                tone,
+            )
+        }
+        None if s.answers == 0 => (
+            "—".to_owned(),
+            "No answer".to_owned(),
+            match s.shown {
+                0 => format!("Last {DAYS} days"),
+                1 => format!("Asked once, last {DAYS} days"),
+                n => format!("Asked {n} times, last {DAYS} days"),
+            },
+            "muted",
+        ),
+        None => (
+            "—".to_owned(),
+            "Not enough answers".to_owned(),
+            format!("{} of the {} needed, last {DAYS} days", s.answers, s.needed),
+            "muted",
+        ),
+    };
+    Signal {
+        label: "How people feel",
+        value,
+        change,
+        detail,
+        tone,
+        counts: false,
+    }
 }

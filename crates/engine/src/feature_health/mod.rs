@@ -4,8 +4,9 @@
 //! and what its users said. Slowness is explained by its cause.
 //!
 //! This file is pure: the measures in, the verdict, its reasons and the
-//! five signals out. [`read`] gathers the measures; the command
-//! `features.health` runs both.
+//! five signals out, with a sixth, how people feel on its pages, when they
+//! asked (#1120): said, never weighed in the verdict (#1084, question 6).
+//! [`read`] gathers the measures; the command `features.health` runs both.
 //!
 //! Fixed rules (D-014), in this order, the first that holds wins:
 //!
@@ -320,6 +321,10 @@ pub struct Measures {
     pub completion: Option<Completion>,
     /// Its quality targets in the map (#1078, D-173).
     pub targets: openlens_featuremap::Targets,
+    /// How people feel on its pages (#1120), last [`DAYS`] days against
+    /// the [`DAYS`] before; none when its pages never asked or it could
+    /// not be read. It never weighs in the verdict.
+    pub mood: Option<crate::mood_score::MoodScore>,
 }
 
 /// One of the five signals, ready to print: a tile.
@@ -362,7 +367,8 @@ pub struct FeatureHealth {
     pub unchecked: Vec<String>,
     /// The measures that could not be read right now.
     pub unread: Vec<Unread>,
-    /// Adoption, errors, struggle, speed, feedback.
+    /// Adoption, errors, struggle, speed, feedback; then how people feel
+    /// on its pages when they asked (#1120), which never counts.
     pub signals: Vec<Signal>,
     /// Where people struggle on it, ranked, with example sessions.
     pub frictions: Vec<Group>,
@@ -402,6 +408,9 @@ pub struct MeasuresOut {
     /// Its tasks, with a success event declared.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completion: Option<Completion>,
+    /// How people feel on its pages (#1120); absent when they never asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<crate::mood_score::MoodScore>,
 }
 
 /// `x` as a whole percentage.
@@ -822,6 +831,7 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
             speed: m.speed,
             feedback: m.said,
             completion: m.completion,
+            mood: m.mood,
         },
         targets: checks,
         target_drafts,

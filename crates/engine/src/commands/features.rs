@@ -117,7 +117,7 @@ impl Command for Health {
                 None => None,
             }
         };
-        let (usage, errors, roles, speed, found, said, completion) = futures::join!(
+        let (usage, errors, roles, speed, found, said, completion, mood) = futures::join!(
             read::usage(q, &p.id, &src, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &src, &f, &key, &paths),
             read::roles(q, &p.id, &src, &f, &key),
@@ -125,6 +125,8 @@ impl Command for Health {
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
             crate::feedback::feedback(q, &p.id, &f, Some(key.as_str()), DAYS, caller.detail, 1),
             completion,
+            // How people feel on its pages (#1120): said, never weighed.
+            crate::mood_score::feature(q, &p.id, &src, &f, &key, DAYS),
         );
         let (mut pages, speed) = speed.unwrap_or_else(|_| {
             unread.push(Unread::Speed);
@@ -210,6 +212,7 @@ impl Command for Health {
             retiring: feature.is_retiring(),
             completion,
             targets: feature.targets,
+            mood: mood.ok().flatten(),
         };
         Ok(feature_health::judge(&key, &feature.name, &env, m))
     }

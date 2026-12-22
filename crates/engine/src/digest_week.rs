@@ -495,6 +495,7 @@ mod tests {
             plan: None,
             last_active: None,
             state,
+            mood: None,
         }
     }
 

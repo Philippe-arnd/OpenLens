@@ -45,6 +45,7 @@ fn fine() -> Measures {
         retiring: false,
         completion: None,
         targets: openlens_featuremap::Targets::default(),
+        mood: None,
     }
 }
 
@@ -635,4 +636,47 @@ fn drafts_hold_it_to_its_last_days_and_never_lower_a_bar() {
         (d.lcp_p75_ms, d.error_free_sessions, d.rating),
         (None, None, None)
     );
+}
+
+#[test]
+fn how_people_feel_is_a_sixth_signal_that_never_changes_the_verdict() {
+    // #1120: unhappy answers on its pages are said, never judged (#1084,
+    // question 6).
+    use crate::mood_score::{Answers, MoodScore};
+    let unhappy = Answers {
+        levels: [20, 5, 5],
+        shown: 60,
+    };
+    let h = verdict(Measures {
+        mood: MoodScore::of(unhappy, Answers::default()),
+        ..fine()
+    });
+    assert_eq!(h.verdict, verdict(fine()).verdict);
+    assert_eq!(verdict(fine()).signals.len(), 5);
+    assert_eq!(h.signals.len(), 6);
+    let s = &h.signals[5];
+    assert_eq!(
+        (s.label, s.value.as_str(), s.tone, s.counts),
+        ("How people feel", "−50", "warn", false),
+        "{s:?}"
+    );
+    assert!(s.detail.starts_with("Range −"), "{s:?}");
+    assert_eq!(h.measures.mood.as_ref().map(|x| x.answers), Some(30));
+    // Too few answers: said, with what it still needs.
+    let mut few = verdict(Measures {
+        mood: MoodScore::of(
+            Answers {
+                levels: [1, 1, 1],
+                shown: 9,
+            },
+            Answers::default(),
+        ),
+        ..fine()
+    });
+    let s = few.signals.pop().unwrap();
+    assert_eq!(
+        (s.value.as_str(), s.change.as_str()),
+        ("—", "Not enough answers")
+    );
+    assert!(s.detail.starts_with("3 of the 10 needed"), "{s:?}");
 }
