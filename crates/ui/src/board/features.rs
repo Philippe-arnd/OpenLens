@@ -201,7 +201,7 @@ fn is_task(x: &FeatureUse) -> bool {
 /// Map health finding.
 fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
     let mut done: Vec<&FeatureUse> = b.features.iter().filter(|x| is_task(x)).collect();
-    done.sort_by(|a, b| b.completed.cmp(&a.completed));
+    done.sort_by_key(|x| std::cmp::Reverse(x.completed));
     done.truncate(TASKS);
     let on_entry: Vec<&FeatureUse> = b
         .features
