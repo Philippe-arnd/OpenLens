@@ -3,17 +3,17 @@
 use super::*;
 
 pub(super) fn ai_view(state: &AppState, notice: Option<String>, error: Option<String>) -> Response {
-    ai_page(state, notice, error, None)
+    ai_render(state, notice, error, None)
 }
 
 /// The page after a refused save (v3 B6): its dialog open with the error
 /// and what was typed (never the key).
 fn ai_failed(state: &AppState, f: &AiForm, error: String) -> Response {
-    ai_page(state, None, Some(error), Some(f))
+    ai_render(state, None, Some(error), Some(f))
 }
 
 /// The AI page; `typed`, the form just refused, replaces the stored values.
-fn ai_page(
+fn ai_render(
     state: &AppState,
     notice: Option<String>,
     error: Option<String>,
