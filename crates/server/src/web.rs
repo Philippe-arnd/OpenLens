@@ -817,19 +817,8 @@ async fn pages_page(
         name: &p.name,
         key: &p.api_key,
     };
-    // The list runs `pages.list`, as the MCP `pages` tool does (#961);
-    // where people struggle runs `frictions.list` over the longest window
-    // recordings allow (#1062).
-    let struggle = {
-        use openlens_engine::commands::{Caller, Command, frictions};
-        let input = frictions::ListInput {
-            project: p.id.clone(),
-            days: Some(openlens_engine::frictions::MAX_DAYS),
-            environment: Some(f.environment.clone()),
-            ..frictions::ListInput::default()
-        };
-        async { frictions::List::run(&state, &Caller::default(), input).await }
-    };
+    // The list runs `pages.list`, as the MCP `pages` tool does (#961).
+    let struggle = crate::features::struggle(&state, &p.id, &f.environment);
     let (b, list, vitals, struggle) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         pages_for(&state, &p, f.clone()),

@@ -644,3 +644,20 @@ pub(crate) async fn api_versions(
     }))
     .into_response()
 }
+
+/// Where people struggle on the Pages page: `frictions.list` over the
+/// longest window recordings allow, in the page's environment (#1062).
+pub(crate) async fn struggle(
+    state: &AppState,
+    project: &str,
+    environment: &str,
+) -> Result<openlens_engine::commands::frictions::Frictions, openlens_engine::commands::Error> {
+    use openlens_engine::commands::{Caller, Command, frictions};
+    let input = frictions::ListInput {
+        project: project.to_owned(),
+        days: Some(openlens_engine::frictions::MAX_DAYS),
+        environment: Some(environment.to_owned()),
+        ..frictions::ListInput::default()
+    };
+    frictions::List::run(state, &Caller::default(), input).await
+}
