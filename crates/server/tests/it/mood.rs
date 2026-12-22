@@ -3,7 +3,8 @@
 //! request an instance admin approves; then `/flags` lists the map's
 //! success events, and `/c.js` loads the prompt from its hashed URL.
 //! #1118: the answers make a net score with its range (D-178), and no
-//! share link holds a word people wrote.
+//! share link holds a word people wrote. #1119: a release whose answers
+//! turn *Not great* is flagged in its verdict (D-179).
 
 use super::team::api_as;
 use super::*;
@@ -196,4 +197,73 @@ async fn how_people_feel_is_a_score_with_its_range_and_no_share_holds_a_word() {
         "digest share without the score"
     );
     assert!(!d.contains(said), "digest share");
+}
+
+/// Four people on v1 three days ago, each answering *Great*, then on v2
+/// 30 hours ago, the first ones answering `levels` in order: v2's report.
+async fn release_with_answers(levels: &[i64]) -> serde_json::Value {
+    let h = harness();
+    let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
+    let mut events = Vec::new();
+    for i in 0..4 {
+        let u = format!("u{i}");
+        for (rel, at) in [("v1", 72), ("v2", 30)] {
+            let s = format!("{rel}-s{i}");
+            events.push(serde_json::json!({"event": "$pageview", "distinct_id": u, "session_id": s, "timestamp": ago(at), "properties": {"$pathname": "/", "$release": rel}}));
+            let level = if rel == "v1" {
+                Some(3)
+            } else {
+                levels.get(i).copied()
+            };
+            if let Some(level) = level {
+                events.push(serde_json::json!({"event": "$mood", "distinct_id": u, "session_id": s, "timestamp": ago(at), "properties": {"$level": level, "$release": rel}}));
+            }
+        }
+    }
+    capture(&h, events).await;
+    let r = get(&h, "/api/projects/default/releases/v2/report", None, true).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    serde_json::from_str(&body_text(r).await).unwrap()
+}
+
+/// The answers check of a release report.
+fn mood_check(v: &serde_json::Value) -> serde_json::Value {
+    v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "mood")
+        .cloned()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_release_whose_answers_turn_not_great_is_flagged_and_too_few_are_not_judged() {
+    // Three of four answers Not great against none before: flagged at
+    // once, with low confidence (never written to GitHub).
+    let v = release_with_answers(&[1, 1, 1, 2]).await;
+    assert_eq!(v["verdict"], "regressed_low_confidence", "{v}");
+    assert_eq!(v["current"]["mood"], serde_json::json!([3, 1, 0]), "{v}");
+    assert_eq!(v["previous"]["mood"], serde_json::json!([0, 0, 4]), "{v}");
+    let check = mood_check(&v);
+    assert_eq!(
+        (check["outcome"].as_str(), check["judged"].as_bool()),
+        (Some("worse"), Some(false)),
+        "{check}"
+    );
+    let reasons = v["reasons"].to_string();
+    assert!(reasons.contains("Not great answers"), "{reasons}");
+    assert!(reasons.contains("Low confidence: 4 answers"), "{reasons}");
+
+    // Two answers: not judged on them. Four sessions before it are too
+    // few to clear the release, so its reasons say that instead (the
+    // engine's tests check the answers' own reason).
+    let v = release_with_answers(&[1, 1]).await;
+    assert_eq!(v["verdict"], "inconclusive", "{v}");
+    let check = mood_check(&v);
+    assert_eq!(
+        (check["outcome"].as_str(), check["judged"].as_bool()),
+        (Some("too_few"), Some(false)),
+        "{check}"
+    );
 }

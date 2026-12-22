@@ -187,15 +187,14 @@ pub fn show(v: f64) -> String {
 }
 
 /// An answer's level, 1 to 3, from its properties; null for any other event.
-fn level() -> String {
+pub(crate) fn level() -> String {
     format!(
         "CASE WHEN event = '{MOOD}' THEN TRY_CAST(regexp_match(properties, '\"\\{LEVEL}\":([1-3])')[1] AS BIGINT) END"
     )
 }
 
-/// The counts per level (`l1`, `l2`, `l3`) of `rows`, a subquery with a
-/// `level` column.
-fn per_level() -> &'static str {
+/// The counts per level (`l1`, `l2`, `l3`) of rows with a `level` column.
+pub(crate) fn per_level() -> &'static str {
     "sum(CASE WHEN level = 1 THEN 1 ELSE 0 END) AS l1, \
      sum(CASE WHEN level = 2 THEN 1 ELSE 0 END) AS l2, \
      sum(CASE WHEN level = 3 THEN 1 ELSE 0 END) AS l3"

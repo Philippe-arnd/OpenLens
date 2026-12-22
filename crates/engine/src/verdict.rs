@@ -52,6 +52,12 @@
 //! feature's success rate is shown, not judged; when only beta features
 //! got worse, the verdict is *regressed (low confidence)*; and a drop of
 //! the value number that came from them alone is shown, not judged.
+//!
+//! The answers to the mood check (#1119, D-179, `verdict/mood.rs`): the
+//! share of *Not great* answers, with floors of its own. Under 3 answers a
+//! side it is not judged, and the verdict says so; up to 30, a rise of 10
+//! points gives at most *regressed (low confidence)*, at once; from 30 a
+//! side, a rise of 10 points that is significant makes it regressed.
 
 use serde::Serialize;
 
@@ -68,11 +74,13 @@ pub use solo::compare;
 mod stages;
 pub use stages::set_stages;
 mod batch;
+mod mood;
 pub(crate) use batch::listed;
 pub use batch::{
     BASELINE_DAYS, Baseline, Batch, MAX_BATCH, Sample, WIDE_BASELINE_DAYS, candidates, cut, label,
     merge, server_side, short_baseline,
 };
+pub use mood::MIN_MOOD_RISE;
 
 /// Hours after which a release is judged whatever its traffic.
 pub const DUE_HOURS: i64 = 24;
@@ -237,6 +245,15 @@ pub struct Side {
     /// success rates are shown, not judged.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub retiring: Vec<String>,
+    /// The answers to the mood check (#1119, D-179): *Not great*, *Okay*,
+    /// *Great*; summed over a batch.
+    #[serde(skip_serializing_if = "no_answers")]
+    pub mood: [i64; 3],
+}
+
+/// No answer to the mood check: not serialized.
+fn no_answers(mood: &[i64; 3]) -> bool {
+    mood.iter().all(|n| *n == 0)
 }
 
 fn share(n: i64, of: i64) -> f64 {
@@ -560,6 +577,8 @@ pub fn compare_for(
         // A drop that came from beta or retiring features alone (#1080).
         stages::settle(&mut value, c, p);
         checks.push(value);
+        // How people feel (#1119, D-179): with floors of its own.
+        checks.extend(mood::check(c, p));
         let per_user = |s: &Side| share(s.sessions, s.users);
         checks.push(Check {
             exemplar: None,
@@ -648,7 +667,9 @@ pub fn compare_for(
         });
     }
     batch::attribute(c, &mut checks);
-    let (verdict, mut reasons) = decide(c, previous, age_hours, &checks, audience.is_solo());
+    let (verdict, reasons) = decide(c, previous, age_hours, &checks, audience.is_solo());
+    let (verdict, mut reasons) =
+        mood::settle(verdict, reasons, &checks, c, previous, audience.is_solo());
     solo::confide(audience, verdict, c, previous, &mut reasons);
     Report {
         audience,

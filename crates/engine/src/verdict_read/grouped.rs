@@ -209,10 +209,31 @@ pub(super) async fn grouped(
             None => None,
         }
     };
-    let (kpis, vitals, features) = futures::join!(
+    // A period's answers to the mood check (#1119, D-179); a batch's are
+    // its releases' added up.
+    let mood_sql = match &groups {
+        Groups::Releases(_) => None,
+        Groups::Windows(_) => Some(format!(
+            "SELECT m.mid AS gid, {} FROM (SELECT timestamp, {} AS level FROM {src} \
+             WHERE {w} AND event = '{}' AND release IS NOT NULL) a \
+             JOIN {m} ON a.timestamp >= m.mfrom AND a.timestamp < m.mto \
+             GROUP BY m.mid LIMIT {MAX_ROWS}",
+            crate::mood_score::per_level(),
+            crate::mood_score::level(),
+            openlens_event::names::MOOD
+        )),
+    };
+    let mood_fut = async {
+        match &mood_sql {
+            Some(s) => Some(q.sql(project, s).await),
+            None => None,
+        }
+    };
+    let (kpis, vitals, features, mood) = futures::join!(
         q.sql(project, &kpis_sql),
         q.sql(project, &vitals_sql),
-        features_fut
+        features_fut,
+        mood_fut
     );
     let mut out: HashMap<usize, Side> = HashMap::new();
     for r in &kpis?.rows {
@@ -244,6 +265,13 @@ pub(super) async fn grouped(
                 p75: float(r, "p75"),
                 samples: int(r, "samples"),
             });
+        }
+    }
+    if let Some(mood) = mood {
+        for r in &mood?.rows {
+            if let Some(s) = gid(r).and_then(|g| out.get_mut(&g)) {
+                s.mood = crate::mood_score::answers_of(r).levels;
+            }
         }
     }
     if let Some(features) = features {

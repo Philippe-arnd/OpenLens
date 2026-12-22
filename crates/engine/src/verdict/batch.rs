@@ -166,8 +166,8 @@ pub fn label(releases: &[String]) -> String {
 }
 
 /// The side of a batch: its releases' sides (oldest first, each with the
-/// features its release touched) together. Sessions, errors and tasks are
-/// summed; users are summed too (the caller replaces them, and the Web
+/// features its release touched) together. Sessions, errors, tasks and
+/// the mood check's answers are summed; users are summed too (the caller replaces them, and the Web
 /// Vitals, with the batch's own when it reads them); each new error group
 /// keeps the release it first appeared in. One side is returned as it is.
 #[must_use]
@@ -192,6 +192,10 @@ pub fn merge(parts: Vec<Side>) -> Side {
         out.error_sessions = out.error_sessions.saturating_add(p.error_sessions);
         out.task_sessions = out.task_sessions.saturating_add(p.task_sessions);
         out.tasks = out.tasks.saturating_add(p.tasks);
+        // The answers to the mood check (#1119, D-179).
+        for (sum, n) in out.mood.iter_mut().zip(p.mood) {
+            *sum = sum.saturating_add(n);
+        }
         let n = p.sessions.saturating_sub(p.bounced).max(0);
         secs += p.avg_secs * n as f64;
         long = long.saturating_add(n);

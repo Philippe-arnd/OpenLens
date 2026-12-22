@@ -22,6 +22,8 @@
 //!   ([`crate::runtime`]).
 //! - **Outgoing dependencies** (#608): the `$client_stats` of each
 //!   release, summed per host ([`crate::dependencies`]), shown only.
+//! - **How people feel** (#1119, D-179): the `$mood` answers of each
+//!   release, counted per level.
 //!
 //! The team's own users are left out, as on the board, and a release's
 //! users are the people identified in it (#950, D-150).
@@ -195,10 +197,18 @@ async fn sides(
             None => None,
         }
     };
+    // The answers to the mood check per level (#1119, D-179).
+    let mood_sql = format!(
+        "SELECT release, {} FROM (SELECT release, {} AS level FROM {src} \
+         WHERE {w} AND event = '{}' AND release IS NOT NULL) a GROUP BY release LIMIT {MAX_ROWS}",
+        crate::mood_score::per_level(),
+        crate::mood_score::level(),
+        openlens_event::names::MOOD
+    );
     let since = (now - chrono::Duration::days(days + 1))
         .format("%Y-%m-%d")
         .to_string();
-    let (kpis, errors, vitals, features, routes, runtime, dependencies) = futures::join!(
+    let (kpis, errors, vitals, features, routes, runtime, dependencies, mood) = futures::join!(
         q.sql(project, &kpis_sql),
         q.sql(project, &errors_sql),
         q.sql(project, &vitals_sql),
@@ -206,6 +216,7 @@ async fn sides(
         crate::routes::by_release(q, project, environment, &since, map.map(|(m, _)| m)),
         crate::runtime::by_release(q, project, environment, &since),
         crate::dependencies::by_release(q, project, environment, &since),
+        q.sql(project, &mood_sql),
     );
     let mut out: HashMap<String, Side> = HashMap::new();
     for r in &kpis?.rows {
@@ -232,6 +243,11 @@ async fn sides(
                 p75: float(r, "p75"),
                 samples: int(r, "samples"),
             });
+        }
+    }
+    for r in &mood?.rows {
+        if let Some(s) = text(r, "release").and_then(|x| out.get_mut(&x)) {
+            s.mood = crate::mood_score::answers_of(r).levels;
         }
     }
     if let Some(features) = features {
