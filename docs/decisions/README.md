@@ -171,3 +171,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-167](D-167.md) | 2026-12-22 | The stylesheet's budget rises to 28 kB gzipped for the v3 data views | accepted |
 | [D-168](D-168.md) | 2026-12-22 | *Since your visit* keeps each dashboard user's last board view per project and environment, as hashes of what the board showed | accepted |
 | [D-169](D-169.md) | 2026-12-22 | A feature's health is one verdict in words (Healthy, Used but painful, Unused, Broken, Not enough data) from five signals with fixed rules; a feature's frictions include every moment on its pages, and frictions take an environment | accepted |
+| [D-170](D-170.md) | 2026-12-22 | The North Star: see everything, know what's next, keep it yours, for the 99% of web apps; three promises, no arbitrary calendar windows, product knowledge in the feature map | accepted |

@@ -1,6 +1,6 @@
 # The OpenLens method
 
-OpenLens is a **method for product managers to monitor and improve a web app**. The software is how the method is carried out. Agents do all the setup, so the PM's first contact is a dashboard that already holds data and insights.
+OpenLens is a **method for product managers to see everything that happens in a web app and know what to change next**. In most small apps, the product manager is a founder or a lead developer. The software is how the method is carried out. Agents do all the setup, so the PM's first contact is a dashboard that already holds data and insights. Where the method goes next is set by the North Star (D-170), at the end of this page.
 
 ## It is DMAIC
 
@@ -72,3 +72,15 @@ From then on, the app's agents keep the feature map in sync (a rule in the app's
 Everything deeper is for agents: MCP tools, read-only SQL and full exports. The PM asks their agent; the agent asks OpenLens.
 
 Definitions are in [kpis.md](kpis.md). The feature map format is in [schema/features.example.yaml](schema/features.example.yaml).
+
+## Where the method goes next
+
+The North Star, *see everything, know what's next, keep it yours* (D-170), adds to each step. All of this is planned and none of it is available yet; the plan is in [vision.md](vision.md).
+
+| Step | What it gains | Milestone |
+| --- | --- | --- |
+| 1. Map | What the app is for (outcomes), each feature's quality bar, events, rhythm and stage, and the words users call it by. Agents keep it current. | M12 |
+| 2. Measure | How people feel, in one tap; what OpenLens cannot see; the outcomes of AI features, recurring revenue, teams that grow and searches with no result. | M13, M15, M16 |
+| 3. Focus | What unhappy sessions have in common; feedback themes; a range on every rate. | M13, M15 |
+| 4. Act | A brief before the agent codes, the impact before it merges, the evidence budget and a decisions inbox. | M14, M15 |
+| 5. Compare | Verdicts as soon as the evidence is clear, with windows that follow the app's rhythm; control charts for small apps; standing orders; a product memory. | M14, M15 |
