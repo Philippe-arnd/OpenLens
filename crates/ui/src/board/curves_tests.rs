@@ -52,14 +52,15 @@ fn the_trends_card_offers_one_metric_at_a_time_without_script() {
     let mut b = full();
     let html = page(&b);
     let card = between(&html, r#"id="trend-h""#, "</section>");
-    // A radio per metric, the first checked, each with its chart.
+    // A radio per metric, the first checked, each with its chart but page
+    // load, never measured here.
     assert_eq!(
         card.matches(r#"type="radio" name="trend""#).count(),
         4,
         "{card}"
     );
     assert_eq!(card.matches(" checked").count(), 1, "{card}");
-    assert_eq!(card.matches(r#"<svg class="tchart""#).count(), 4, "{card}");
+    assert_eq!(card.matches(r#"<svg class="tchart""#).count(), 3, "{card}");
     for m in [
         "Active users",
         "Sessions with errors",
@@ -71,7 +72,7 @@ fn the_trends_card_offers_one_metric_at_a_time_without_script() {
     // Each chart says what it shows in words, and its day cards are drawn
     // for the eye only (the table holds the same numbers).
     assert!(card.contains(r#"role="img" aria-label="Active users, since v2 (10 days) against the 10 days before. Ends at "#), "{card}");
-    assert_eq!(card.matches(r#"<g class="hv">"#).count(), 4 * 10, "{card}");
+    assert_eq!(card.matches(r#"<g class="hv">"#).count(), 3 * 10, "{card}");
     // No page load was measured: the chart says so instead of a flat line.
     assert!(
         card.contains("No page load measured in these days."),
