@@ -104,3 +104,22 @@ impl Command for List {
         })
     }
 }
+
+/// The *Accounts at risk* tile of the board (#1060) in `environment`:
+/// `accounts.list`'s counts and its first accounts at risk. Read with the
+/// board, in its background job. None when no account is judged or the
+/// accounts cannot be read: the tile is then left out.
+pub async fn at_risk<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+) -> Option<crate::board_focus::AccountsAtRisk> {
+    let input = ListInput {
+        project: project.to_owned(),
+        state: Some("at_risk".to_owned()),
+        limit: Some(crate::board_focus::AccountsAtRisk::NAMED),
+        environment: Some(environment.to_owned()),
+    };
+    let a = List::run(host, &Caller::default(), input).await.ok()?;
+    crate::board_focus::AccountsAtRisk::of(&a)
+}

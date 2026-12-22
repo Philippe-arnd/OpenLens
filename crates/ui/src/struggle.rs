@@ -35,6 +35,23 @@ fn what(g: &Group) -> Markup {
     }
 }
 
+/// A group as the title of a board card (#1060): the element in quotes,
+/// what it did, and on which page.
+pub(crate) fn headline(g: &Group) -> Markup {
+    let el = g.element.as_deref().filter(|e| !e.trim().is_empty());
+    let page = g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE);
+    html! {
+        @match (g.kind, el) {
+            (Kind::DeadClick, Some(e)) => { "“" (e) "” does nothing on " (page) },
+            (Kind::Rage, Some(e)) => { "“" (e) "” clicked again and again on " (page) },
+            (Kind::Correction, Some(e)) => { "“" (e) "” corrected again and again on " (page) },
+            (Kind::Error, Some(e)) => { "Error “" (e) "” on " (page) },
+            (Kind::FailedRequest, Some(e)) => { "Request “" (e) "” fails on " (page) },
+            _ => { (what(g)) " on " (page) },
+        }
+    }
+}
+
 /// The trend against the window before, in a few words, and its tone.
 fn trend(g: &Group) -> (String, &'static str) {
     match g.trend {
@@ -52,7 +69,7 @@ fn trend(g: &Group) -> (String, &'static str) {
 
 /// The player at the group's moment in its latest example, as a link of
 /// this dashboard (the engine's link may carry the public address).
-fn watch(pid: &str, g: &Group) -> Option<String> {
+pub(crate) fn watch(pid: &str, g: &Group) -> Option<String> {
     let e = g.examples.first()?;
     let at = e.link.rsplit_once("?t=").map(|(_, t)| t);
     Some(match at {

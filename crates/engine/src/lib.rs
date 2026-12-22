@@ -22,6 +22,8 @@ mod board;
 pub mod board_backend;
 pub mod board_cost;
 pub mod board_curves;
+/// Friction cards and accounts at risk on the board (#1060).
+pub mod board_focus;
 mod board_kept;
 mod board_people;
 mod board_range;
@@ -29,6 +31,8 @@ mod board_sessions;
 mod board_success;
 /// The board's release verdict (#614, #615).
 pub mod board_verdict;
+/// *Since your visit* on the board (#1060, D-168).
+pub mod board_visit;
 mod board_window;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
@@ -629,6 +633,20 @@ pub struct Board {
     /// key, for "N feedback this week" on the insight cards. Counts only.
     #[serde(skip)]
     pub feedback_week: Vec<(String, i64)>,
+    /// Set by the server with the board (#1060): the friction groups
+    /// across recorded sessions of the last 14 days that rank among the
+    /// insights (D-155, [`frictions::card_groups`]); empty when there is
+    /// none or they could not be read.
+    #[serde(skip)]
+    pub frictions: Vec<frictions::Group>,
+    /// Set by the server with the board (#1060): the accounts at risk,
+    /// for their tile; none when no account is judged.
+    #[serde(skip)]
+    pub accounts: Option<board_focus::AccountsAtRisk>,
+    /// Set by the server for the viewer of the board page (#1060,
+    /// D-168): what changed since their last visit.
+    #[serde(skip)]
+    pub since_visit: Option<board_visit::SinceVisit>,
     /// Environments seen; the server keeps the ones to offer
     /// ([`environments::offered`], #802).
     pub environments: Vec<String>,

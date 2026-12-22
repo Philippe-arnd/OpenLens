@@ -1,9 +1,11 @@
 //! The Focus board (#543: the v2 layout; #1059: the v3 mockup's order)
 //! and its sections.
 //!
+//! `since`: what changed since the viewer's last visit (#1060, D-168);
 //! `now`: the status strip, "Production right now" (#614); `focus`: what
-//! to focus on (the lead insight, the ranked list); `features`: what
-//! people use most and the most done tasks (#618, #1059); `tiles`: is
+//! to focus on (the lead insight, the ranked list, the friction cards);
+//! `features`: what people use most and the most done tasks (#618,
+//! #1059); `tiles`: is
 //! the product getting better, the outcomes with their curves (#616);
 //! `charts`: the daily curves, the Trends card and the retention line;
 //! `in_flight`: what is in progress (#617); `lifecycle`: the stages from
@@ -19,10 +21,12 @@ use crate::*;
 mod charts;
 mod features;
 mod focus;
+mod friction;
 mod in_flight;
 mod lead;
 mod lifecycle;
 mod now;
+mod since;
 mod tiles;
 mod visitors;
 
@@ -99,6 +103,7 @@ pub fn board(
                         }
                     }
                 }
+                @if let Some(s) = &b.since_visit { (since::strip(p.id, f, s)) }
                 (now::strip(p.id, f, b))
                 (focus::focus(p.id, f, b, plain))
                 (features::features(p.id, f, b))
@@ -185,6 +190,8 @@ fn releases_in_period(pid: &str, f: &Filters, w: &openlens_engine::BoardWindow) 
 mod curves_tests;
 #[cfg(test)]
 mod features_tests;
+#[cfg(test)]
+mod focus_tests;
 #[cfg(test)]
 mod moved_tests;
 #[cfg(test)]

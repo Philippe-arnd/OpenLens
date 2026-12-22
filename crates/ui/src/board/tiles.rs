@@ -205,6 +205,31 @@ fn server_line(b: &Board) -> Option<String> {
     })
 }
 
+/// The *Accounts at risk* tile (#1060, D-117): how many of the judged
+/// accounts are at risk, the first named (accounts with fewer than 3
+/// users never are), over the last 30 days.
+fn accounts_tile(a: &openlens_engine::board_focus::AccountsAtRisk) -> Kpi {
+    let more = a.at_risk.saturating_sub(a.names.len());
+    let sub = match a.names.as_slice() {
+        [] => "none in the last 30 days".to_owned(),
+        [one] if more == 0 => one.clone(),
+        [one, two] if more == 0 => format!("{one} and {two}"),
+        names => format!("{} and {more} more", names.join(", ")),
+    };
+    Kpi {
+        value: html! {
+            @if a.at_risk > 0 { span.at-risk { (a.at_risk) } } @else { (a.at_risk) }
+            small { "of " (compact(a.listed as i64)) }
+        },
+        sub,
+        moved: None,
+        graded: None,
+        more: a
+            .truncated
+            .then(|| "Only part of the accounts could be read".to_owned()),
+    }
+}
+
 /// The outcomes.
 pub(super) fn outcomes(
     pid: &str,
@@ -427,7 +452,13 @@ pub(super) fn outcomes(
             div.kpis {
                 (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, false, tile_curve(b, |d| Some(d.users as f64))))
                 (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, false, tile_curve(b, |d| d.value.rate)))
-                (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, false, html! {}))
+                // Accounts at risk in the third place when the app sends
+                // accounts (#1060, the v3 mockup), else the churn rate.
+                @if let Some(a) = &b.accounts {
+                    (kpi_to(&format!("{}#acc-h", detail_url(pid, "/audience", f)), "Accounts at risk", accounts_tile(a), false, html! {}))
+                } @else {
+                    (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, false, html! {}))
+                }
                 (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, true, tile_curve(b, openlens_engine::CurveDay::error_rate)))
                 (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, false, tile_curve(b, |d| d.lcp_p75)))
                 @if let Some(k) = money_tile {

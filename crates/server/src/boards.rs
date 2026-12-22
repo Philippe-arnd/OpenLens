@@ -464,10 +464,28 @@ async fn compute(
     let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
     let since = cache.inner.closed.mark();
     let started = Instant::now();
+    // The friction cards and the accounts at risk (#1060): read with the
+    // board, so the page reads them from the cache too. Only for a board
+    // page (a window other than the fixed one alerts, goals, the digest
+    // and share links read). Neither is split by role: a role's board has
+    // none.
+    let page = !matches!(f.window, openlens_engine::Window::Fixed) && f.role.is_none();
+    let frictions = async {
+        if !page {
+            return Vec::new();
+        }
+        openlens_engine::commands::frictions::board_groups(
+            state,
+            project,
+            &f.environment,
+            f.release.as_deref(),
+        )
+        .await
+    };
     // The newest release's verdict, for the status strip and the lead
     // (#614, #615): judged with the board, so the page reads it from the
     // cache too.
-    let (board, revenue, latest) = tokio::join!(
+    let (board, revenue, latest, frictions, accounts) = tokio::join!(
         Box::pin(openlens_engine::board_reusing(
             &state.query,
             project,
@@ -480,7 +498,14 @@ async fn compute(
             state,
             project,
             &f.environment
-        ))
+        )),
+        Box::pin(frictions),
+        Box::pin(async {
+            if !page {
+                return None;
+            }
+            openlens_engine::commands::accounts::at_risk(state, project, &f.environment).await
+        })
     );
     let revenue = revenue.map_err(|err| {
         tracing::warn!(project, %err, "revenue not computed");
@@ -521,6 +546,8 @@ async fn compute(
         tracing::warn!(project, %reason, "latest release not judged");
     }
     board.latest_release = Some(latest);
+    board.frictions = frictions;
+    board.accounts = accounts;
     // The week's feedback per feature for the insight cards (#718), read
     // only when there are cards to carry it. Kept with the board, as the
     // revenue is (#480): read on every page, it made a cached board page

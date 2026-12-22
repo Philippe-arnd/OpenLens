@@ -395,6 +395,34 @@ pub(crate) async fn try_cards<H: Host>(
     Ok(frictions::cards(&r.groups, frictions::DEFAULT_DAYS))
 }
 
+/// The friction groups the board ranks among its insights (#1060): those
+/// that become cards ([`frictions::card_groups`]) over the last
+/// [`frictions::MAX_DAYS`] days in `environment`, of `release` when
+/// given. Read with the board, in its background job. Empty when they
+/// cannot be read: they are extra, never a reason to fail the board.
+pub async fn board_groups<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+    release: Option<&str>,
+) -> Vec<Group> {
+    let Some(p) = host.project(project).await else {
+        return Vec::new();
+    };
+    let f = Filter {
+        release: release.map(str::to_owned),
+        environment: Some(environment.to_owned()),
+        ..Filter::default()
+    };
+    match compute(host, &p, frictions::MAX_DAYS, &f, false).await {
+        Ok(r) => frictions::card_groups(&r.groups)
+            .into_iter()
+            .cloned()
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Said in the note when a feature's pages could not be read: its
 /// frictions are then the clicks naming it only.
 pub(crate) const PAGES_UNREAD: &str = " The feature's pages could not be read right now: only \

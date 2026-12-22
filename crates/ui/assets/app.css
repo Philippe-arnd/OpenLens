@@ -974,6 +974,13 @@
   .tone-info { --tone: var(--info); } .tone-accent { --tone: var(--accent); }
   .tag-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 
+  /* Since your visit (#1060, D-168) */
+  .since { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: -8px; padding: 8px 10px 8px 16px;
+    border-radius: var(--r); background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
+  .since > .icon { color: var(--accent); }
+  .since .sep { color: var(--muted); }
+  .since form { margin: 0 0 0 auto; }
+
   /* Focus: one lead insight, the rest ranked */
   .focus { container-type: inline-size; }
   .focus-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -1040,6 +1047,7 @@
   .delta .icon { width: 13px; height: 13px; }
   .kpi.is-alert { border-color: color-mix(in oklab, var(--bad) 45%, var(--line)); }
   .kpi.is-alert .kpi-value { color: var(--bad); }
+  .kpi-value .at-risk { color: var(--warn); }
   .kpi-slot > .info { position: absolute; top: 14px; right: 12px; z-index: 1; display: inline-grid; place-items: center;
     width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: help; }
   .kpi-slot > .info:hover { background: var(--line-2); color: var(--ink); }

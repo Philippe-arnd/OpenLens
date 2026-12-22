@@ -3,11 +3,14 @@
 //! values, the next step, one primary action), the others as a ranked
 //! list (rank, title, tag and evidence, links; #588: no next step there).
 //! A regressed latest release leads instead, as its verdict (#615, `lead`),
-//! and the list shows four rows, the rest behind "Show all". On a share
-//! link, the actions that need a login are left out.
+//! and the list shows four rows, the rest behind "Show all". Friction
+//! groups across recorded sessions rank among the insights (#1060,
+//! `friction`). On a share link, the actions that need a login are left
+//! out.
 
 use crate::*;
 use openlens_engine::Insight;
+use openlens_engine::board_focus::FocusCard;
 
 /// The tone, icon and word of an insight kind. The tag always says the
 /// word, so colour is never the only cue.
@@ -27,7 +30,7 @@ pub(super) fn tone(kind: &str) -> (&'static str, &'static str, &'static str) {
     }
 }
 
-fn tag(kind: &str) -> Markup {
+pub(super) fn tag(kind: &str) -> Markup {
     let (tone, glyph, word) = tone(kind);
     html! { span class={ "tag tone-" (tone) } { (icon(glyph)) (word) } }
 }
@@ -294,20 +297,40 @@ fn row(
     }
 }
 
+/// The plain wording of insight `i` when it differs from the original
+/// (which then stays as the tooltip).
+fn wording<'p>(
+    plain: &'p [(String, String)],
+    i: usize,
+    c: &Insight,
+) -> Option<&'p (String, String)> {
+    plain
+        .get(i)
+        .filter(|x| x.0 != c.title || x.1 != c.next_step)
+}
+
+/// One card of the ranked list, at `rank`.
+fn card_row(
+    pid: &str,
+    f: &Filters,
+    b: &Board,
+    rank: usize,
+    card: FocusCard<'_>,
+    plain: &[(String, String)],
+) -> Markup {
+    match card {
+        FocusCard::Insight(i, c) => row(pid, f, b, rank, c, wording(plain, i, c)),
+        FocusCard::Friction(g) => super::friction::row(pid, f, rank, g),
+    }
+}
+
 /// The section: an eyebrow with the count, the lead and the ranked list;
 /// an explained card while there is nothing to rank. A regressed latest
 /// release leads as its verdict (#615), and its regression card is then
-/// not repeated; otherwise the top insight leads.
+/// not repeated; otherwise the top card leads.
 pub(super) fn focus(pid: &str, f: &Filters, b: &Board, plain: &[(String, String)]) -> Markup {
-    // The plain wording when it differs from the original (which then
-    // stays as the tooltip).
-    let wording = |i: usize, c: &Insight| {
-        plain
-            .get(i)
-            .filter(|x| x.0 != c.title || x.1 != c.next_step)
-    };
     let verdict = b.release_lead();
-    let ranked = b.ranked_insights();
+    let ranked = b.focus_cards();
     let (lead, rest) = match (&verdict, ranked.split_first()) {
         (Some(_), _) => (None, ranked.as_slice()),
         (None, Some((first, rest))) => (Some(*first), rest),
@@ -335,22 +358,25 @@ pub(super) fn focus(pid: &str, f: &Filters, b: &Board, plain: &[(String, String)
                 div.focus-grid {
                     @if let Some(l) = &verdict {
                         (super::lead::card(pid, f, l))
-                    } @else if let Some((i, c)) = lead {
-                        (insight_lead(pid, f, b, c, wording(i, c)))
+                    } @else if let Some(card) = lead {
+                        @match card {
+                            FocusCard::Insight(i, c) => { (insight_lead(pid, f, b, c, wording(plain, i, c))) }
+                            FocusCard::Friction(g) => { (super::friction::lead(pid, f, g)) }
+                        }
                     }
                     @if !rest.is_empty() {
                         div.card.ranked {
                             ol start=(first_rank) {
-                                @for (n, (i, c)) in rest.iter().take(RANKED_ROWS).enumerate() {
-                                    (row(pid, f, b, first_rank + n, c, wording(*i, c)))
+                                @for (n, card) in rest.iter().take(RANKED_ROWS).enumerate() {
+                                    (card_row(pid, f, b, first_rank + n, *card, plain))
                                 }
                             }
                             @if rest.len() > RANKED_ROWS {
                                 details {
                                     summary { "Show all " (count) }
                                     ol start=(first_rank + RANKED_ROWS) {
-                                        @for (n, (i, c)) in rest.iter().enumerate().skip(RANKED_ROWS) {
-                                            (row(pid, f, b, first_rank + n, c, wording(*i, c)))
+                                        @for (n, card) in rest.iter().enumerate().skip(RANKED_ROWS) {
+                                            (card_row(pid, f, b, first_rank + n, *card, plain))
                                         }
                                     }
                                 }
