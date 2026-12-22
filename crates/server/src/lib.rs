@@ -27,6 +27,7 @@ mod capacity;
 mod capture;
 mod check_ins;
 pub mod closed_days;
+mod cohorts;
 mod cold;
 mod commands;
 mod comments;
@@ -460,6 +461,8 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     });
     // Feedback themes (#1127): checked every 10 minutes.
     feedback_themes::spawn(state.clone());
+    // Follow-up questions' cohorts (#1131): read every 10 minutes.
+    cohorts::spawn(state.clone());
     // Weekly digest: checked every 10 minutes.
     let st = state;
     let mut t = every(digest_first, Duration::from_secs(600));
@@ -829,6 +832,13 @@ pub async fn alert_tick(state: &AppState, minute: u64) {
 #[doc(hidden)]
 pub async fn feedback_themes_now(state: &AppState) {
     feedback_themes::pass(state).await;
+}
+
+/// Read the follow-up questions' cohorts now (tests; the server does it
+/// every 10 minutes by itself).
+#[doc(hidden)]
+pub async fn cohorts_now(state: &AppState) {
+    cohorts::pass(state).await;
 }
 
 /// Stop the per-client rate-limit buckets from refilling, so a test sees

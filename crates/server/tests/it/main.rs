@@ -29,6 +29,7 @@ mod check_ins;
 mod environments;
 mod feature_health;
 mod features;
+mod followup;
 mod frictions;
 mod goto;
 mod handbook;

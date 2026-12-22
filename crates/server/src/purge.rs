@@ -44,6 +44,8 @@ fn remove_dirs(dirs: &[std::path::PathBuf]) -> Result<(), String> {
 pub(crate) fn purge_project(st: &AppState, project: &str) -> Result<bool, String> {
     let existed = st.meta.delete_project(project).map_err(|e| e.to_string())?;
     if existed {
+        // The follow-up questions' cohorts, held in memory (#1131).
+        st.caches.cohorts.remove(&project.to_owned());
         let _guard = crate::privacy::MAINTENANCE
             .lock()
             .map_err(|_| "maintenance lock poisoned")?;

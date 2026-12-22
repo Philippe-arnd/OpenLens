@@ -183,6 +183,15 @@ pub(crate) const SURVEY_KINDS: [(&str, &str); 4] = [
     ("text", "Free text"),
 ];
 
+/// The cohorts a follow-up question can ask (#1131), as the editor
+/// offers them.
+pub(crate) const SURVEY_COHORTS: [(&str, &str); 4] = [
+    ("abandoned", "Left a task of a feature unfinished"),
+    ("at_risk", "Users of an account at risk"),
+    ("churned", "Sent the churn event"),
+    ("not_great", "Answered Not great to the mood check"),
+];
+
 /// The answer type checked in the editor: the stored one, or a rating for
 /// a value the form does not offer, so exactly one option is checked.
 fn survey_kind(kind: &str) -> &'static str {
@@ -210,7 +219,14 @@ pub fn survey_edit(
         enabled: false,
         sample: 10,
         roles: Vec::new(),
+        target: None,
     });
+    let t = s.target.as_ref();
+    let cohort = t.map_or("", |t| t.cohort.as_str());
+    let (t_feature, t_step) = (
+        t.and_then(|t| t.feature.as_deref()).unwrap_or(""),
+        t.and_then(|t| t.step.as_deref()).unwrap_or(""),
+    );
     layout(
         "Surveys",
         Some(p),
@@ -240,10 +256,20 @@ pub fn survey_edit(
                     label.field { "After the event" input type="text" name="trigger" value=(s.trigger) required maxlength="100" placeholder="entry_saved"; small { "Asked right after this event, once per user." } }
                     label.field { "Ask % of users" input type="number" name="sample" min="0" max="100" value=(s.sample); }
                     label.field { "Only roles" input type="text" name="roles" value=(s.roles.join(", ")) placeholder="every role"; small { "Comma-separated. Empty: every role." } }
+                    // A follow-up question (#1131, D-186): one cohort only.
+                    label.field { "Who is asked"
+                        select name="cohort" {
+                            option value="" selected[cohort.is_empty()] { "Everyone the event reaches" }
+                            @for (k, l) in SURVEY_COHORTS { option value=(k) selected[cohort == k] { (l) } }
+                        }
+                        small { "A cohort read from the last 30 days makes it a follow-up question." }
+                    }
+                    label.field { "Feature" input type="text" name="target_feature" value=(t_feature) maxlength="64" placeholder="export"; small { "Left unfinished only: the feature's key in the map." } }
+                    label.field { "Step event" input type="text" name="target_step" value=(t_step) maxlength="100" placeholder="export_started"; small { "Optional: the step they stopped after." } }
                 }
                 label.switch {
                     input type="checkbox" role="switch" name="enabled" checked[s.enabled];
-                    span { b { "On" } small { "Off: nobody is asked." } }
+                    span { b { "On" } small { "Off: nobody is asked. A follow-up question is saved off: an admin switches it on from the Surveys page." } }
                 }
                 (crate::project_settings::form_foot(if new { "Create" } else { "Save" }, html! {
                     "Answers are " code { "$survey" } " events: " a href={ "/p/" (p.id) "/events?event=%24survey" } { "see them in Events" } ", export them from Settings."

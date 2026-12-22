@@ -132,6 +132,8 @@ pub(crate) fn forget_blocking(
     state.boards.bump(project);
     state.boards.closed().project_changed(project);
     crate::feedback_themes::forgotten(state, project);
+    // Out of every follow-up question's cohort at once (#1131).
+    crate::cohorts::forgotten(state, project, &ids);
     Ok((ids.len(), events, replays))
 }
 

@@ -343,7 +343,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "set_survey",
                 effect: Effect::Destructive,
-                description: "Create or update a micro-survey: one question shown right after `trigger` (a success event like entry_saved) to `sample`% of users (optionally some roles), once each. kind: rating (1-5), yes_no, choice (2-6 choices) or text. Ask about the moment that just happened, in plain words. A new survey needs question, kind and trigger; on an existing one only the fields you pass change.",
+                description: "Create or update a micro-survey: one question shown right after `trigger` (a success event like entry_saved) to `sample`% of users (optionally some roles), once each. kind: rating (1-5), yes_no, choice (2-6 choices) or text. Ask about the moment that just happened, in plain words. A new survey needs question, kind and trigger; on an existing one only the fields you pass change. With `target`, it is a follow-up question asked only to one cohort chosen by behaviour over the last 30 days (the team and people who already answered left out): it is saved switched off, only an admin switches it on from the Surveys page, and changing its question or target switches it off again; pass `target: null` to remove it. Propose the question and the target, then tell the person to switch it on.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "key":{"description":"The survey's key","type":"string"},
                     "question":{"description":"The question, in plain words","type":"string"},
@@ -352,7 +352,8 @@ impl<A: Api> OpenLensTools<A> {
                     "trigger":{"description":"The event right after which the survey shows, such as a success event","type":"string"},
                     "sample":{"description":"Share of users asked, 0 to 100 % (default: 10)","type":"integer","minimum":0,"maximum":100},
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
-                    "enabled":{"description":"Whether the survey shows (default: true)","type":"boolean"}
+                    "enabled":{"description":"Whether the survey shows (default: true; a survey with a target is always saved off)","type":"boolean"},
+                    "target":{"description":"A follow-up question's cohort: abandoned (left a task of `feature` unfinished, optionally after its `step` event), at_risk (users of accounts at risk), churned (sent the map's churn_event) or not_great (last mood answer Not great)","type":["object","null"],"properties":{"cohort":{"description":"Which cohort","type":"string","enum":["abandoned","at_risk","churned","not_great"]},"feature":{"description":"With abandoned: the feature's key","type":"string"},"step":{"description":"With abandoned, optional: the step event they stopped after","type":"string"}},"required":["cohort"]}
                 })),"required":["key"]}),
             },
             ToolSpec {
@@ -848,6 +849,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 };
                 for k in [
                     "question", "kind", "choices", "trigger", "sample", "roles", "enabled",
+                    "target",
                 ] {
                     if let Some(x) = args.get(k) {
                         body.insert(k.into(), x.clone());
