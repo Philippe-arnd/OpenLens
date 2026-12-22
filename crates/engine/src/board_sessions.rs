@@ -206,16 +206,10 @@ impl SessionRows<'_> {
 
 /// The features with a success event as SQL literals (`'a', 'b'`) and the
 /// test of a success event (`event IN (…)`), for task completion (D-165);
-/// none when the map declares no success event.
+/// none when the map declares no success event. Feature `skip` is left
+/// out: the cohorts of a retirement flag leave the feature it hides out
+/// (#1082, D-176).
 pub(crate) fn success_features(
-    map: Option<&openlens_featuremap::FeatureMap>,
-) -> Result<Option<(String, String)>> {
-    success_features_but(map, None)
-}
-
-/// [`success_features`] without feature `skip`: the cohorts of a
-/// retirement flag leave the feature it hides out (#1082, D-176).
-pub(crate) fn success_features_but(
     map: Option<&openlens_featuremap::FeatureMap>,
     skip: Option<&str>,
 ) -> Result<Option<(String, String)>> {

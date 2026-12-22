@@ -74,7 +74,7 @@ pub(super) async fn cohort_of(
     map: Option<&FeatureMap>,
 ) -> Result<FlagCohort> {
     let gone = crate::subtraction::retired_by(key);
-    let value = crate::board_sessions::success_features_but(map, gone)?;
+    let value = crate::board_sessions::success_features(map, gone)?;
     let value = value.as_ref();
     let used = match gone {
         Some(g) => format!("feature IS NOT NULL AND feature <> {}", crate::lit(g)?),
