@@ -540,3 +540,68 @@ fn repeated_clicks_are_rage_only_when_the_sdk_says_so() {
     assert_eq!(clicks.len(), 1, "{:?}", b.moments);
     assert!(clicks[0].count.unwrap_or(0) >= 3);
 }
+
+/// A page with a new-task form tagged `data-feature`, as the SDK reports
+/// it: a text field, a submit button and a label for the field.
+fn form_page(t: i64) -> Value {
+    let el = |id: i64, tag: &str, attrs: Value, kids: Vec<Value>| json!({"type": 2, "id": id, "tagName": tag, "attributes": attrs, "childNodes": kids});
+    let form = el(
+        20,
+        "form",
+        json!({"data-feature": "add-task"}),
+        vec![
+            el(
+                23,
+                "label",
+                json!({"for": "title"}),
+                vec![json!({"type": 3, "id": 24, "textContent": "Title"})],
+            ),
+            el(21, "input", json!({"id": "title", "type": "text"}), vec![]),
+            el(22, "button", json!({"type": "submit"}), vec![]),
+        ],
+    );
+    json!({"type": 2, "timestamp": t, "data": {"node": {"type": 0, "id": 1, "childNodes": [
+        el(2, "html", json!({}), vec![el(3, "body", json!({}), vec![form])])
+    ]}, "initialOffset": {"left": 0, "top": 0}}})
+}
+
+fn focus(t: i64, id: i64) -> Value {
+    json!({"type": 3, "timestamp": t, "data": {"source": 2, "type": 5, "id": id}})
+}
+
+/// #1045: a click in a field of a `data-feature` form puts the focus in
+/// the field (or finds it there): typing seconds later does not make it
+/// dead. A click on the form's submit button that nothing answers still
+/// is, and a click on the field's label is a click in the field.
+#[test]
+fn a_click_in_a_field_of_a_feature_form_is_not_dead_but_its_button_can_be() {
+    let in_field = |events: Vec<Value>| {
+        let mut all = vec![meta(0), form_page(10)];
+        all.extend(events);
+        all.extend([typed(5_000, 21, "***"), mouse_move(9_000)]);
+        let b = build(
+            &recording(all),
+            &[clicked(2_010, "add-task", false)],
+            None,
+            None,
+            LINK,
+        );
+        assert!(of(&b, Kind::DeadClick).is_empty(), "{:?}", b.moments);
+        assert_eq!(of(&b, Kind::Click).len(), 1, "{:?}", b.moments);
+    };
+    // The click moves the focus into the field.
+    in_field(vec![click(2_000, 21), focus(2_000, 21)]);
+    // The field already had the focus: no event follows the click.
+    in_field(vec![click(2_000, 21)]);
+    // A click on the label's text, the field already focused.
+    in_field(vec![click(2_000, 24)]);
+
+    let rec = recording(vec![
+        meta(0),
+        form_page(10),
+        click(2_000, 22),
+        mouse_move(9_000),
+    ]);
+    let b = build(&rec, &[clicked(2_010, "add-task", false)], None, None, LINK);
+    assert_eq!(of(&b, Kind::DeadClick).len(), 1, "{:?}", b.moments);
+}
