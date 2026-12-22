@@ -163,34 +163,6 @@ pub(crate) fn entity(mono: &str, title: Markup, facts: Markup, actions: Markup) 
     }
 }
 
-/// A KPI tile in the board's style (not a link: the page is its detail).
-pub(crate) fn kpi(label: &str, value: &str, foot: &str) -> Markup {
-    let id = format!(
-        "kpi-{}",
-        label
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            })
-            .collect::<String>()
-    );
-    html! {
-        div.kpi-slot {
-            div.card.kpi {
-                div.kpi-head { span { (label) } }
-                div.kpi-value { (value) }
-                div.kpi-foot { span { (foot) } }
-            }
-            @if let Some(def) = crate::glossary::definition(label) {
-                button.info type="button" popovertarget=(id) aria-label={ "Definition: " (label) } { (icon("info")) }
-                div.kpi-pop popover="auto" id=(id) { strong { (label) } " " (def) }
-            }
-        }
-    }
-}
-
 /// One block of a danger zone: what it does, and its button.
 pub(crate) fn danger_item(title: &str, text: Markup, action: Markup) -> Markup {
     html! {

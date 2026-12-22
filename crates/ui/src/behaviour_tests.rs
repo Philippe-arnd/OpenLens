@@ -358,6 +358,7 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
         &Board::default(),
         &[],
         &vitals,
+        None,
         &Filters::default(),
     )
     .into_string();
@@ -373,6 +374,7 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
         &Board::default(),
         &[],
         &vitals,
+        None,
         &Filters::default(),
     )
     .into_string();
@@ -403,6 +405,7 @@ fn pages_leave_out_the_columns_no_row_fills() {
         &Board::default(),
         &[bare.clone()],
         &[],
+        None,
         &Filters::default(),
     )
     .into_string();
