@@ -53,8 +53,9 @@ const SKIP: &[&str] = &[
 /// the demo never shows; the replay player; anything else (the SDK).
 const SCRIPTS: &[&str] = &["dialog", "palette", "filters", "toast", "copy"];
 
-/// How many times a page still being computed is asked again, 2 s apart.
-const WAIT_TRIES: usize = 60;
+/// How many times a background board's page is asked again, 2 s apart,
+/// while it refreshes itself.
+const JOB_TRIES: usize = 15;
 
 pub(crate) fn demo_site(args: &[String]) -> Result<(), String> {
     let mut out = None;
@@ -198,15 +199,14 @@ impl Server {
             .ok_or_else(|| format!("sign-in failed (HTTP {})", resp.status().as_u16()))
     }
 
-    /// `path` once its content is computed. A background board's page
-    /// (#515) refreshes itself until the board is there, and a streamed
-    /// page whose waiting panel came last has no content yet: both are
-    /// asked again, 2 s apart, a bounded number of times.
+    /// `path`, and a background board's page (#515) once it stops
+    /// refreshing itself, asked again 2 s apart a bounded number of
+    /// times. A streamed page is read whole, so asking it again would not
+    /// bring a content it lacks: the crawl leaves such a page out.
     fn get_computed(&self, path: &str, cookie: &str) -> Result<Resp, String> {
         let mut r = self.get(path, Some(cookie))?;
-        for _ in 0..WAIT_TRIES {
-            let job = r.refresh && path.contains("/board/jobs/");
-            if r.status != 200 || !(job || still_computing(&String::from_utf8_lossy(&r.body))) {
+        for _ in 0..JOB_TRIES {
+            if r.status != 200 || !(r.refresh && path.contains("/board/jobs/")) {
                 break;
             }
             std::thread::sleep(Duration::from_secs(2));
@@ -320,7 +320,11 @@ fn crawl(server: &Server) -> Result<Site, String> {
         }
         let html = String::from_utf8_lossy(&r.body).into_owned();
         if still_computing(&html) || (r.refresh && url.contains("/board/jobs/")) {
-            eprintln!("xtask: skipped {url} (still computing)");
+            // The demo is its board: without it, fail rather than ship.
+            if url == root || site.aliases.get(&root) == Some(&url) {
+                return Err(format!("the board ({url}) came back without its content"));
+            }
+            eprintln!("xtask: skipped {url} (no content: not computed)");
             continue;
         }
         // A POST form's action is a write, not a page.
@@ -332,6 +336,10 @@ fn crawl(server: &Server) -> Result<Site, String> {
             }
         }
         site.pages.insert(url, html);
+    }
+    let board = site.aliases.get(&root).unwrap_or(&root);
+    if !site.pages.contains_key(board) {
+        return Err(format!("the board ({board}) could not be captured"));
     }
     for url in asset_urls {
         let r = server.get(&url, Some(&cookie))?;
