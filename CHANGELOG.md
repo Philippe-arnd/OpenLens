@@ -5,6 +5,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **Feedback themes** (#1127, D-184): while a project's admin has them on (off by default, on the Feedback page; a token cannot turn them on), the configured AI model groups each feature's texts into themes, once a day.
+  - Only the texts are sent, never who wrote them, and the pass uses half of the project's daily AI budget at most. The model's answer is checked whole and refused otherwise, with the reason on the page.
+  - Admins and the automation token see each theme's name, count, first and second half and latest texts, on the Feedback page and in `feedback`; viewers see none. *What was sent last* shows the last request. Turning them off removes them.
 - **Recorded conversations** (#1130, D-183): an agent records what someone said in a call, an email or a support thread, with `record_feedback` (MCP), `POST /api/projects/{id}/feedback` or `feedback.record`. A recording holds the text, where it was heard and the feature, and optionally the person's own rating and distinct id.
   - `feedback` and the Feedback page list it with where it was heard, and count it in `recorded`. It never counts in the counts per rating or the mean, nor as the person's activity.
   - Its text is kept 90 days and read by admins and the automation token only.

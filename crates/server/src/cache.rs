@@ -128,6 +128,9 @@ pub struct Caches {
     pub(crate) ask_briefs: Bounded<String, (i64, String)>,
     /// Ask: the last request body sent to the model, per project.
     pub(crate) ask_last_sent: Bounded<String, serde_json::Value>,
+    /// Feedback themes (#1127): the last request body sent to the model,
+    /// per project (a day; dropped when a person is erased).
+    pub(crate) themes_last_sent: Bounded<String, serde_json::Value>,
     /// Ingestion: request tokens per client address.
     pub(crate) ip_buckets: Mutex<crate::capture::Buckets>,
     /// Ingestion: event tokens per project key.
@@ -229,6 +232,7 @@ impl Default for Caches {
             ask_rate: Bounded::new(10_000, 60 * MIN),
             ask_briefs: Bounded::new(1_000, 24 * 60 * MIN),
             ask_last_sent: Bounded::new(1_000, 7 * 24 * 60 * MIN),
+            themes_last_sent: Bounded::new(1_000, 24 * 60 * MIN),
             ip_buckets: Mutex::default(),
             key_buckets: Mutex::default(),
             hook_buckets: Mutex::default(),
@@ -278,6 +282,7 @@ impl Caches {
             ("ask_rate", n(self.ask_rate.len())),
             ("ask_briefs", n(self.ask_briefs.len())),
             ("ask_last_sent", n(self.ask_last_sent.len())),
+            ("themes_last_sent", n(self.themes_last_sent.len())),
             ("ip_buckets", n(buckets(&self.ip_buckets))),
             ("key_buckets", n(buckets(&self.key_buckets))),
             ("hook_buckets", n(buckets(&self.hook_buckets))),

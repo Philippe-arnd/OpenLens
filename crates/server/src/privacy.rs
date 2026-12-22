@@ -131,6 +131,7 @@ pub(crate) fn forget_blocking(
     }
     state.boards.bump(project);
     state.boards.closed().project_changed(project);
+    crate::feedback_themes::forgotten(state, project);
     Ok((ids.len(), events, replays))
 }
 

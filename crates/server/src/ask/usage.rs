@@ -28,7 +28,7 @@ pub(super) fn save_history(state: &AppState, project: &str, user: &str, turns: &
     }
 }
 
-pub(super) fn budget() -> i64 {
+pub(crate) fn budget() -> i64 {
     std::env::var("OPENLENS_LLM_DAILY_TOKENS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -36,7 +36,7 @@ pub(super) fn budget() -> i64 {
 }
 
 /// (day, tokens used that day) for a project.
-pub(super) fn usage(state: &AppState, project: &str) -> (String, i64) {
+pub(crate) fn usage(state: &AppState, project: &str) -> (String, i64) {
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let (d, n): (String, i64) = state
         .meta
@@ -48,7 +48,7 @@ pub(super) fn usage(state: &AppState, project: &str) -> (String, i64) {
     if d == today { (d, n) } else { (today, 0) }
 }
 
-pub(super) fn add_usage(state: &AppState, project: &str, tokens: i64) {
+pub(crate) fn add_usage(state: &AppState, project: &str, tokens: i64) {
     let (d, n) = usage(state, project);
     if let Ok(j) = serde_json::to_string(&(d, n + tokens)) {
         let _ = state.meta.set_project_setting(project, "ask_usage", &j);

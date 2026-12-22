@@ -31,7 +31,7 @@ use crate::web::html_page;
 
 mod map_brief;
 mod settings;
-mod usage;
+pub(crate) mod usage;
 pub(crate) use settings::*;
 use usage::*;
 

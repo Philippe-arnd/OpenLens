@@ -3,7 +3,8 @@
 //! and what agents recorded, grouped by feature (#1126, D-182). The texts
 //! (with who sent them) go only to a caller allowed to read personal text
 //! ([`Caller::detail`]: an admin or the automation token); viewers get the
-//! counts. The rules are in [`crate::feedback`].
+//! counts, and no theme the model made (#1127, D-184). The rules are in
+//! [`crate::feedback`].
 //!
 //! `feedback.record` (#1130, D-183): what someone heard in a
 //! conversation, an email or a support thread, recorded by the agent as a
@@ -81,6 +82,11 @@ impl Command for List {
                 .to_owned(),
             ..crate::Filters::default()
         };
+        // The themes the model made (#1127): only with the texts.
+        let themes = caller
+            .detail
+            .then(|| crate::feedback_themes::load(host.meta(), &p.id))
+            .filter(|s| !s.features.is_empty());
         feedback::feedback(
             host.query(),
             &p.id,
@@ -90,6 +96,7 @@ impl Command for List {
             days,
             caller.detail,
             limit,
+            themes.as_ref(),
         )
         .await
         .map_err(|e| match e {

@@ -10,7 +10,9 @@
 //! one it names (`$about`), else the one whose routes hold the page it
 //! was sent from, else the one feature whose users' words (`says`, #1080)
 //! it uses. Each key is the feature's current one, so a renamed feature
-//! keeps its texts. No model groups them further.
+//! keeps its texts. While a project admin has it on, the configured model
+//! groups each feature's texts into themes ([`crate::feedback_themes`],
+//! #1127, D-184): only the callers who may read the texts see them.
 //!
 //! What agents recorded (`$feedback_recorded`, #1130, D-183) is listed
 //! with its source. It is second-hand: counted apart (`recorded`), its
@@ -54,10 +56,11 @@ pub enum Found {
 }
 
 /// Where a feedback comes from (#1126).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     /// A `$feedback` event, with a rating from 1 to 5 or none.
+    #[default]
     Feedback,
     /// The mood check's text after a *Not great* answer (#1083).
     MoodCheck,
@@ -78,8 +81,11 @@ impl Source {
 }
 
 /// One feedback, as an admin reads it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct FeedbackItem {
+    /// Its event's id: what a theme refers to (#1127), never shown.
+    #[serde(skip)]
+    pub uuid: String,
     /// When it was sent (UTC, `YYYY-MM-DDTHH:MM:SS`).
     pub at: String,
     /// The feature it is about (its current key), when one was found.
@@ -115,6 +121,10 @@ pub struct FeedbackGroup {
     /// Its latest texts, newest first, at most [`GROUP_LATEST`] (empty
     /// when the caller may not read them).
     pub latest: Vec<FeedbackItem>,
+    /// What the configured model grouped its texts into (#1127), the
+    /// most first; only for a caller who may read the texts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<crate::feedback_themes::ThemeView>,
 }
 
 /// Feedback over a period.
@@ -175,7 +185,7 @@ fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
     let w = f.clause(days)?;
     let cols = |page: &str| {
         format!(
-            "timestamp AS t, CAST(timestamp AS VARCHAR) AS ts, event, distinct_id, properties, {page} AS page, \
+            "timestamp AS t, CAST(timestamp AS VARCHAR) AS ts, uuid, event, distinct_id, properties, {page} AS page, \
              regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1] AS about, \
              TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT) AS rating"
         )
@@ -258,6 +268,7 @@ fn item(map: Option<&FeatureMap>, r: &Map<String, Value>) -> FeedbackItem {
         &said,
     );
     FeedbackItem {
+        uuid: text(r, "uuid").unwrap_or_default(),
         at: text(r, "ts")
             .map(|t| t.chars().take(19).collect())
             .unwrap_or_default(),
@@ -283,9 +294,34 @@ fn count(by_rating: &mut [(i64, i64)], unrated: &mut i64, rating: Option<i64>) {
     }
 }
 
+/// Every feedback, text after *Not great* and recorded text of the last
+/// `days`, newest first, each placed with `map`, at most [`MAX_ROWS`]; and
+/// whether the period held more. A mood check answer without a text is
+/// left out.
+pub async fn read_items(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    f: &Filters,
+    days: i64,
+) -> Result<(Vec<FeedbackItem>, bool)> {
+    let q = &q.with_params(&f.params()?);
+    let src = crate::source(map);
+    let mut rows = q.sql(project, &rows_sql(&src, f, days)?).await?.rows;
+    let capped = rows.len() > MAX_ROWS;
+    rows.truncate(MAX_ROWS);
+    let items = rows
+        .iter()
+        .map(|r| item(map, r))
+        .filter(|i| !(i.source == Source::MoodCheck && i.text.trim().is_empty()))
+        .collect();
+    Ok((items, capped))
+}
+
 /// Feedback of the last `days` (1 to [`MAX_DAYS`]), for one feature (its
 /// current key) or all, grouped by feature with `map` (#1126); the latest
-/// `latest` texts when `texts` (the caller may read them).
+/// `latest` texts when `texts` (the caller may read them), with each
+/// group's `themes` (#1127).
 #[allow(clippy::too_many_arguments)]
 pub async fn feedback(
     q: &QueryEngine,
@@ -296,12 +332,9 @@ pub async fn feedback(
     days: i64,
     texts: bool,
     latest: usize,
+    themes: Option<&crate::feedback_themes::Store>,
 ) -> Result<FeedbackReport> {
-    let q = &q.with_params(&f.params()?);
-    let src = crate::source(map);
-    let mut rows = q.sql(project, &rows_sql(&src, f, days)?).await?.rows;
-    let capped = rows.len() > MAX_ROWS;
-    rows.truncate(MAX_ROWS);
+    let (items, capped) = read_items(q, project, map, f, days).await?;
     let ratings = || (1..=5).map(|r| (r, 0)).collect::<Vec<(i64, i64)>>();
     let mut out = FeedbackReport {
         days,
@@ -315,13 +348,14 @@ pub async fn feedback(
     let latest = latest.clamp(1, MAX_LATEST);
     let mut groups: BTreeMap<Option<String>, FeedbackGroup> = BTreeMap::new();
     let mut features: BTreeMap<String, i64> = BTreeMap::new();
-    for r in &rows {
-        let i = item(map, r);
-        if i.source == Source::MoodCheck && i.text.trim().is_empty() {
-            continue;
-        }
+    // The texts each group holds, for its themes.
+    let mut held: BTreeMap<Option<String>, Vec<FeedbackItem>> = BTreeMap::new();
+    for i in items {
         if feature.is_some_and(|k| i.feature.as_deref() != Some(k)) {
             continue;
+        }
+        if texts && themes.is_some() && !i.text.trim().is_empty() {
+            held.entry(i.feature.clone()).or_default().push(i.clone());
         }
         let g = groups
             .entry(i.feature.clone())
@@ -365,6 +399,19 @@ pub async fn feedback(
     out.by_feature
         .sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     out.groups = groups.into_values().collect();
+    if let (true, Some(store)) = (texts, themes) {
+        let middle = (chrono::Utc::now() - chrono::Duration::seconds(days * 86_400 / 2))
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string();
+        for g in &mut out.groups {
+            let (Some(k), Some(list)) = (&g.feature, held.get(&g.feature)) else {
+                continue;
+            };
+            if let Some(ft) = store.features.get(k) {
+                g.themes = crate::feedback_themes::views(ft, list, &middle);
+            }
+        }
+    }
     out.groups.sort_by(|a, b| {
         a.feature
             .is_none()

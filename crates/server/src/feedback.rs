@@ -4,7 +4,8 @@
 //! and the board's insight cards read the same command, the texts for
 //! admins only; and the hourly pass that removes the texts older than 90
 //! days from the files. `POST` on the same address records what someone
-//! heard (`feedback.record`, #1130, D-183).
+//! heard (`feedback.record`, #1130, D-183). The themes the model makes
+//! are in [`crate::feedback_themes`] (#1127, D-184).
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -95,8 +96,8 @@ pub(crate) async fn record(
 }
 
 /// `GET /p/{id}/feedback[?days=][&env=]`: every feedback and every text
-/// after *Not great*, grouped by feature and by rating (#1126); the texts
-/// when the request is an admin's.
+/// after *Not great*, grouped by feature and by rating (#1126); the texts,
+/// the themes and their switch (#1127) when the request is an admin's.
 pub(crate) async fn page(
     _: crate::access::Signed,
     State(state): State<AppState>,
@@ -132,9 +133,20 @@ pub(crate) async fn page(
         .unwrap_or_default();
     let error = read.as_ref().err().map(ToString::to_string);
     let tz = auth::tz_for(&state, &headers);
+    // The themes' switch, for admins (#1127).
+    let themes = caller
+        .detail
+        .then(|| crate::feedback_themes::status(&state, &p.id));
     html_page(
         StatusCode::OK,
-        openlens_ui::feedback_page(&info, read.as_ref().ok(), &names, &tz, error.as_deref()),
+        openlens_ui::feedback_page(
+            &info,
+            read.as_ref().ok(),
+            &names,
+            &tz,
+            error.as_deref(),
+            themes.as_ref(),
+        ),
     )
 }
 

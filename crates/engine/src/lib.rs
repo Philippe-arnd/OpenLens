@@ -55,6 +55,9 @@ mod feature_paths;
 mod feature_signals;
 /// What users say: `$feedback` per rating and feature (#718, D-116).
 pub mod feedback;
+/// Feedback themes: what the configured model grouped each feature's
+/// texts into, while a project admin has it on (#1127, D-184).
+pub mod feedback_themes;
 pub mod flows;
 pub mod forms;
 /// The session digest's friction moments grouped across recorded

@@ -131,7 +131,8 @@ impl Command for Health {
                 Some(key.as_str()),
                 DAYS,
                 caller.detail,
-                1
+                1,
+                None
             ),
             completion,
             // How people feel on its pages (#1120): said, never weighed.
