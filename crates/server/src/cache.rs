@@ -209,6 +209,11 @@ pub struct Caches {
     /// The route-stats window in force, seconds (#628, D-091): derived
     /// after each measurement, read by every capture response.
     pub(crate) stats_window: std::sync::atomic::AtomicU64,
+    /// The handbook (#1081, D-174): every feature's health per project,
+    /// environment and map version, read in the background (an hour).
+    pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
+    /// The handbook reads running now, so each starts once.
+    pub(crate) handbook_reading: Bounded<String, ()>,
 }
 
 impl Default for Caches {
@@ -250,6 +255,8 @@ impl Default for Caches {
             stats_window: std::sync::atomic::AtomicU64::new(
                 openlens_engine::capacity::window::DEFAULT_WINDOW_S.unsigned_abs(),
             ),
+            handbook: Bounded::new(1_000, 60 * MIN),
+            handbook_reading: Bounded::new(1_000, 30 * MIN),
         }
     }
 }
@@ -286,6 +293,8 @@ impl Caches {
             ("release_seen", n(self.release_seen.len())),
             ("board_jobs", n(self.board_jobs.len())),
             ("otlp_series", n(self.otlp_series.len())),
+            ("handbook", n(self.handbook.len())),
+            ("handbook_reading", n(self.handbook_reading.len())),
         ]
     }
 }

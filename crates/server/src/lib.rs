@@ -42,6 +42,7 @@ mod features;
 mod feedback;
 mod flags;
 mod goals;
+mod handbook;
 mod hooks;
 mod icon;
 pub mod identity;

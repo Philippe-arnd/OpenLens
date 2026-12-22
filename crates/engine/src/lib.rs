@@ -61,6 +61,7 @@ pub mod forms;
 /// sessions (#961, D-155).
 pub mod frictions;
 pub mod goals;
+pub mod handbook;
 pub mod inforce;
 mod insights;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).

@@ -755,6 +755,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "read",
         "A feature's health in words (#1062): Healthy, Used but painful, Unused, Broken or Not enough data, from its adoption, the sessions with an error on its pages and its success event (last 30 days against the 30 before), where people struggle on it (frictions of its recorded sessions, last 14 days), the speed of its pages with the cause of a slow one, and its feedback. `reasons` gives each rule that holds with its window, `unchecked` the signals that could not be read, `signals` the five tiles, `pages`, `roles` and `frictions` the evidence. `env` picks the environment (production by default).",
     ),
+    (
+        "GET",
+        "/api/projects/{project}/handbook",
+        "read",
+        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page judges it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
+    ),
     ("GET", "/api/audit", "admin", "The audit log."),
     (
         "GET",

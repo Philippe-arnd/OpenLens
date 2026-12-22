@@ -129,6 +129,15 @@ impl Host for AppState {
         }
     }
 
+    async fn handbook_health(
+        &self,
+        project: &str,
+        environment: &str,
+        version: i64,
+    ) -> Option<openlens_engine::handbook::Read> {
+        crate::handbook::health(self, project, environment, version)
+    }
+
     async fn cached_board(
         &self,
         project: &Project,

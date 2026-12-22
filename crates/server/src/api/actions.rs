@@ -57,6 +57,7 @@ pub(super) fn routes() -> Router<AppState> {
             "/api/projects/{project}/features/{key}/health",
             get(feature_health),
         )
+        .route("/api/projects/{project}/handbook", get(handbook))
 }
 
 /// The bearer check, then the project.
@@ -687,6 +688,26 @@ async fn feature_health(
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(features::Health::run(&state, &caller, input).await)
+}
+
+/// `GET /api/projects/{id}/handbook[?env=]`: `features.handbook`
+/// (#1081, D-174), the product handbook; its `markdown` says the same.
+async fn handbook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HealthQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = features::HandbookInput {
+        project: p.id,
+        environment: q.env,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    answer(features::Handbook::run(&state, &caller, input).await)
 }
 
 #[cfg(test)]

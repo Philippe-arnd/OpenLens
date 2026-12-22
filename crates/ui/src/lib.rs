@@ -47,6 +47,8 @@ mod get_started;
 mod glossary;
 mod goals;
 mod goto;
+mod handbook;
+pub use handbook::handbook_page;
 mod icons;
 mod live;
 mod live_screens;

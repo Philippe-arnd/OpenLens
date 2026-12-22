@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 mod commands;
 mod frictions;
+mod handbook;
 mod maintenance;
 mod pages;
 mod release;
@@ -373,6 +374,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
+        Command::Handbook(args) => handbook::run(&client()?, args),
         Command::KpiReport {
             project,
             env,

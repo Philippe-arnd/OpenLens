@@ -193,6 +193,8 @@ pub(crate) fn routes() -> Router<AppState> {
             "/p/{project}/features/{file}",
             get(crate::features::feature_or_download),
         )
+        .route("/p/{project}/handbook", get(crate::handbook::page))
+        .route("/p/{project}/handbook.md", get(crate::handbook::markdown))
         .route("/p/{project}/people/{who}", get(crate::explore::person))
         .route(
             "/p/{project}/people/{who}/forget",

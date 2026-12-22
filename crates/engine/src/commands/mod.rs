@@ -253,6 +253,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<frictions::List>(),
     // A feature's health in words (#1062).
     spec::<features::Health>(),
+    spec::<features::Handbook>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).
@@ -409,6 +410,19 @@ pub trait Host: Sync {
     /// OpenLens (#575). None by default, and then no link is written.
     fn public_url(&self) -> Option<String> {
         None
+    }
+    /// Every feature's health for the handbook (#1081, D-174), as the host
+    /// keeps it for map `version`; none while it is being read, and the
+    /// host then reads it in the background. None by default: the
+    /// handbook then lists the map without verdicts.
+    fn handbook_health(
+        &self,
+        project: &str,
+        environment: &str,
+        version: i64,
+    ) -> impl Future<Output = Option<crate::handbook::Read>> + Send {
+        let _ = (project, environment, version);
+        async { None }
     }
     /// The default board of `project` (production, the last 7 days, no
     /// role or release, in `tz` or else UTC) when the host

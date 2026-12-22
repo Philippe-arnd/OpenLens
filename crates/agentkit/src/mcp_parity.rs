@@ -146,6 +146,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("frictions.list", "frictions"),
     // A feature's health in words (#1062).
     ("features.health", "feature_health"),
+    // The product handbook (#1081).
+    ("features.handbook", "handbook"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

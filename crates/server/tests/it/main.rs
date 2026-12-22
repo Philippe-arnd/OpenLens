@@ -31,6 +31,7 @@ mod feature_health;
 mod features;
 mod frictions;
 mod goto;
+mod handbook;
 mod hooks;
 mod ingest;
 mod instance_status_page;
