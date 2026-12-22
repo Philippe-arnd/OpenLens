@@ -72,6 +72,8 @@ mod mapdays;
 pub mod maphealth;
 pub mod mapsessions;
 pub mod mapshape;
+/// How people feel: the mood check's net score with its range (#1118, D-178).
+pub mod mood_score;
 pub mod outcomes;
 mod pages;
 mod people;
@@ -666,6 +668,11 @@ pub struct Board {
     /// nothing about them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plans: Option<plans::PlanMoves>,
+    /// How people feel (#1118, D-178): the mood check's answers over the
+    /// window (else the last 7 days) against the window before, counts
+    /// only; none when neither showed a prompt or got an answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<mood_score::MoodScore>,
     /// Version of the feature map in use, if any.
     pub map_version: Option<i64>,
     /// Declared features whose quiet spell the map expects (#1080, D-172),

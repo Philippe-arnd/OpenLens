@@ -441,6 +441,9 @@ pub async fn board_reusing(
         now,
     };
     let curves = board_curves::read(q, project, f, &curve_reads, curve_plan.as_ref(), reuse);
+    // How people feel (#1118, D-178): the server line's spans, the window
+    // and the one before (else the last 7 days and the 7 before).
+    let mood = crate::mood_score::read(q, project, &src, f, server_spans, now);
     let (
         users,
         sessions,
@@ -459,6 +462,7 @@ pub async fn board_reusing(
         anonymous_traffic,
         week,
         curves,
+        mood,
     ) = futures::join!(
         q.sql(project, &users_sql),
         board_kept::unless_kept(q, project, &sessions_sql, reuse),
@@ -477,6 +481,7 @@ pub async fn board_reusing(
         anonymous_traffic,
         week,
         curves,
+        mood,
     );
 
     let mut b = Board {
@@ -484,6 +489,7 @@ pub async fn board_reusing(
         unavailable_days: unavailable,
         lifecycle: Some(life?).filter(|l| !l.is_empty()),
         visitors: anonymous_traffic?,
+        mood: mood?,
         ..Board::default()
     };
     if let Some(r) = users?.rows.first() {

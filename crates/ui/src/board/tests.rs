@@ -384,6 +384,7 @@ pub(super) fn curves(days: usize) -> openlens_engine::Curves {
             errored: 2,
             value: TaskValue::new(20, 15, true),
             lcp_p75: None,
+            mood: [0; 3],
         })
         .collect();
     openlens_engine::Curves {

@@ -1,5 +1,6 @@
 //! Is the product getting better? (#616, #1059): five tiles, one number
-//! each, and Revenue when there is revenue. The whole tile links to its
+//! each, How people feel when the mood check asked someone (#1118), and
+//! Revenue when there is revenue. The whole tile links to its
 //! page (a plain card on a share link); it shows the value and what it
 //! is compared with: a delta that carries an icon and a sign besides its
 //! colour, a grade against its reference, or nothing (no arrow) when
@@ -230,6 +231,55 @@ fn accounts_tile(a: &openlens_engine::board_focus::AccountsAtRisk) -> Kpi {
     }
 }
 
+/// The *How people feel* tile (#1118, D-178): the mood check's net score
+/// and its range, or *Not enough answers* with the count; against the
+/// window before only when both had enough answers, and better or worse
+/// only beyond chance.
+fn mood_tile(m: &openlens_engine::mood_score::MoodScore, period: &str) -> Kpi {
+    use openlens_engine::mood_score::{Move, show};
+    let asked = m
+        .answer_rate
+        .map(|r| format!("{} of those asked answered", pct(r)));
+    let Some(n) = m.net else {
+        return Kpi {
+            value: none_yet(),
+            sub: format!(
+                "Not enough answers: {} of the {} needed, {period}",
+                compact(m.answers),
+                m.needed
+            ),
+            moved: None,
+            graded: None,
+            more: asked,
+        };
+    };
+    let moved = m.moved.zip(m.before).map(|(how, before)| {
+        let (tone, glyph) = match how {
+            Move::Better => ("good", "up"),
+            Move::Worse => ("bad", "down"),
+            Move::Same => ("flat", "right"),
+        };
+        let d = Delta {
+            tone,
+            glyph,
+            text: format!("{} pts", signed(n.score - before.score, 0)),
+        };
+        (d, format!("was {}", show(before.score)))
+    });
+    Kpi {
+        value: html! { (show(n.score)) small { "net" } },
+        sub: format!(
+            "range {} to {} · {} answers, {period}",
+            show(n.low),
+            show(n.high),
+            compact(m.answers)
+        ),
+        moved,
+        graded: None,
+        more: asked,
+    }
+}
+
 /// The outcomes.
 pub(super) fn outcomes(
     pid: &str,
@@ -436,6 +486,12 @@ pub(super) fn outcomes(
             more: None,
         }
     });
+    // How people feel (#1118): only when the mood check asked someone or
+    // got an answer in the window or the one before.
+    let mood = b
+        .mood
+        .as_ref()
+        .map(|m| mood_tile(m, &period("last 7 days")));
     use super::charts::tile_curve;
     // The Accounts section of Audience.
     let accounts_href = format!("{}#acc-h", detail_url(pid, "/audience", f));
@@ -463,6 +519,10 @@ pub(super) fn outcomes(
                 }
                 (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, true, tile_curve(b, openlens_engine::CurveDay::error_rate)))
                 (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, false, tile_curve(b, |d| d.lcp_p75)))
+                @if let Some(k) = mood {
+                    // no_detail: no page of the answers yet; the tile says it all.
+                    (kpi_card(None, "How people feel", k, false, tile_curve(b, openlens_engine::CurveDay::mood_net)))
+                }
                 @if let Some(k) = money_tile {
                     (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, false, html! {}))
                 }

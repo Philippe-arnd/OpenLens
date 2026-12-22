@@ -237,6 +237,11 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
         report["plans"] = b["plans"].clone();
         report["plan_rule"] = json!("plan at event time");
     }
+    // How people feel (#1118, D-178): only when the mood check asked
+    // someone or got an answer.
+    if !b["mood"].is_null() {
+        report["mood"] = b["mood"].clone();
+    }
     report
 }
 

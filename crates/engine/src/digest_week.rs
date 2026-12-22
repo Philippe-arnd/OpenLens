@@ -15,6 +15,7 @@ use crate::commands::{Caller, Command, Host};
 use crate::digest::Digest;
 use crate::feedback::FeedbackReport;
 use crate::frictions::Group;
+use crate::mood_score::{MoodScore, Move, show};
 use crate::session_digest::Kind;
 use crate::verdict::Verdict;
 use crate::{Vital, vitals};
@@ -329,14 +330,50 @@ fn releases_sentence(r: &ReleasesWeek) -> String {
     format!("{shipped} shipped; {}.", parts.join(", "))
 }
 
+/// How people feel this week (#1118, D-178): the net score with its
+/// range and how it moved when both weeks had enough answers, else how
+/// many answered; nothing when nobody was asked this week.
+fn mood_sentence(m: &MoodScore) -> Option<String> {
+    let Some(n) = m.net else {
+        return match (m.answers, m.shown) {
+            (0, 0) => None,
+            (0, shown) => Some(format!(
+                "The mood check was shown {}, with no answer yet.",
+                count(shown, "time", "times")
+            )),
+            (a, _) => Some(format!(
+                "{} to the mood check, not enough for a score ({} needed).",
+                count(a, "answer", "answers"),
+                m.needed
+            )),
+        };
+    };
+    let moved = match (m.moved, m.before) {
+        (Some(Move::Better), Some(b)) => format!(", up from {} the week before", show(b.score)),
+        (Some(Move::Worse), Some(b)) => format!(", down from {} the week before", show(b.score)),
+        (Some(Move::Same), _) => ", about the same as the week before".to_owned(),
+        _ => String::new(),
+    };
+    Some(format!(
+        "How people feel: {} on the mood check (range {} to {}, {}){moved}.",
+        show(n.score),
+        show(n.low),
+        show(n.high),
+        count(m.answers, "answer", "answers")
+    ))
+}
+
 /// The digest in a few sentences, most telling first: users, releases,
-/// where people struggled, Web Vitals, accounts, feedback. A part with
-/// nothing to say says nothing.
+/// how people feel, where they struggled, Web Vitals, accounts,
+/// feedback. A part with nothing to say says nothing.
 #[must_use]
 pub fn story(d: &Digest) -> Vec<String> {
     let mut s = vec![users_sentence(d)];
     if let Some(r) = d.release_week.as_ref() {
         s.push(releases_sentence(r));
+    }
+    if let Some(m) = d.mood.as_ref().and_then(mood_sentence) {
+        s.push(m);
     }
     if let Some(f) = d.frictions.first() {
         let page = f
@@ -388,7 +425,8 @@ pub fn story(d: &Digest) -> Vec<String> {
 
 impl Digest {
     /// What a share link shows (#229): no account names, no clicked
-    /// element, no feedback (as the shared board).
+    /// element, no feedback (as the shared board). How people feel stays:
+    /// counts only, no answer's text (#1118).
     pub fn for_share(&mut self) {
         if let Some(a) = &mut self.accounts {
             a.named.clear();
@@ -499,6 +537,55 @@ mod tests {
         let shared = story(&d);
         assert!(!shared.iter().any(|s| s.contains("Acme")), "{shared:?}");
         assert!(!shared.iter().any(|s| s.contains("feedback")), "{shared:?}");
+    }
+
+    #[test]
+    fn the_story_says_how_people_feel_with_its_range_and_a_share_keeps_it() {
+        use crate::mood_score::Answers;
+        let mut d = Digest {
+            mood: MoodScore::of(
+                Answers {
+                    levels: [1, 2, 3],
+                    shown: 10,
+                },
+                Answers::default(),
+            ),
+            ..Digest::default()
+        };
+        let few = story(&d).join(" ");
+        assert!(few.contains("6 answers to the mood check"), "{few}");
+        assert!(
+            few.contains("not enough") && few.contains("10 needed"),
+            "{few}"
+        );
+        d.mood = MoodScore::of(
+            Answers {
+                levels: [2, 4, 24],
+                shown: 40,
+            },
+            Answers {
+                levels: [20, 6, 4],
+                shown: 40,
+            },
+        );
+        let told = story(&d).join(" ");
+        assert!(told.contains("How people feel: +73"), "{told}");
+        assert!(
+            told.contains("range") && told.contains("30 answers"),
+            "{told}"
+        );
+        assert!(told.contains("up from −53 the week before"), "{told}");
+        d.for_share();
+        assert_eq!(story(&d).join(" "), told);
+        // Nobody asked this week: nothing to say.
+        d.mood = MoodScore::of(
+            Answers::default(),
+            Answers {
+                levels: [0, 1, 0],
+                shown: 3,
+            },
+        );
+        assert!(!story(&d).join(" ").contains("mood"), "{d:?}");
     }
 
     fn releases_said(rs: &[(&str, Option<Verdict>)]) -> String {

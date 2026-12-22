@@ -224,3 +224,60 @@ fn the_retention_line_draws_every_complete_cohort_once_there_are_three() {
     let two = between(&page(&full()), r#"id="ret-h""#, "</section>").to_owned();
     assert!(!two.contains("spark cohorts"), "{two}");
 }
+
+/// #1118: the mood check's tile says the net score with its range, or
+/// *Not enough answers* with the count; better or worse only beyond
+/// chance; no tile when nobody was asked.
+#[test]
+fn how_people_feel_shows_its_range_or_says_there_are_not_enough_answers() {
+    use openlens_engine::mood_score::{Answers, MoodScore};
+    let mut b = full();
+    assert!(
+        !page(&b).contains("How people feel"),
+        "nobody asked: no tile"
+    );
+    b.mood = MoodScore::of(
+        Answers {
+            levels: [1, 2, 3],
+            shown: 12,
+        },
+        Answers::default(),
+    );
+    let html = page(&b);
+    let few = outcome(&html, "How people feel");
+    assert!(
+        few.contains("Not enough answers: 6 of the 10 needed"),
+        "{few}"
+    );
+    assert!(few.contains("50.0% of those asked answered"), "{few}");
+    b.mood = MoodScore::of(
+        Answers {
+            levels: [2, 4, 24],
+            shown: 40,
+        },
+        Answers {
+            levels: [20, 6, 4],
+            shown: 40,
+        },
+    );
+    let html = page(&b);
+    let told = outcome(&html, "How people feel");
+    assert!(told.contains("+73") && told.contains("range +"), "{told}");
+    assert!(told.contains("30 answers"), "{told}");
+    assert!(
+        told.contains("delta good") && told.contains("was −53"),
+        "{told}"
+    );
+    // Every answer the same: the range is still a range.
+    b.mood = MoodScore::of(
+        Answers {
+            levels: [0, 0, 12],
+            shown: 12,
+        },
+        Answers::default(),
+    );
+    let html = page(&b);
+    let all = outcome(&html, "How people feel");
+    assert!(all.contains("+100") && all.contains("to +100"), "{all}");
+    assert!(!all.contains("range +100 to"), "{all}");
+}

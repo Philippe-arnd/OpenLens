@@ -269,13 +269,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "digest",
                 effect: Effect::ReadOnly,
-                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus the top 3 insight cards, as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order: what needs attention first) and one Markdown with a section per project.",
+                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus the top 3 insight cards and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`), as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order: what needs attention first) and one Markdown with a section per project.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "kpi_report",
                 effect: Effect::ReadOnly,
-                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users, sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'.",
+                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users, sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'. When the mood check asked someone, also `mood`: how people feel over the period (answers per level, `answer_rate`; `net`: the share of great minus the share of not great, −100 to +100, with its 95% range `low`..`high`, null below `needed` answers: not enough to tell; `before`: the period before's; `moved`: better, worse or same, called beyond chance only).",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"by":{"description":"Also break the KPIs down per value of this dimension (30 days)","type":"string","enum":["role","account","plan","page","feature"]}}))}),
             },
             ToolSpec {
