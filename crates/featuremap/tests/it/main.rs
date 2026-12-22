@@ -315,6 +315,8 @@ fn outcomes_name_computed_measures_and_features_serve_declared_ones() {
         "weekly_retention",
         "success:write",
         "feature_adoption:export",
+        "not_great",
+        "not_great:export",
     ] {
         let p = with(good);
         assert!(p.map.is_some(), "{good}: {:?}", p.issues);
@@ -325,6 +327,7 @@ fn outcomes_name_computed_measures_and_features_serve_declared_ones() {
         "success:export",
         "success:ghost",
         "feature_adoption:ghost",
+        "not_great:ghost",
     ] {
         let p = with(bad);
         assert!(p.map.is_none(), "{bad} accepted");

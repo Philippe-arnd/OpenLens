@@ -83,6 +83,9 @@ pub mod mapsessions;
 pub mod mapshape;
 /// How people feel: the mood check's net score with its range (#1118, D-178).
 pub mod mood_score;
+/// The share of *Not great* answers as a KPI, a goal and a ticket measure
+/// (#1124, D-187).
+pub mod not_great;
 pub mod outcomes;
 mod pages;
 mod people;
