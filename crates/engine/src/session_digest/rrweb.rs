@@ -6,7 +6,7 @@
 //! and every input (`sdk/js/src/replay.ts`), and this reader does not
 //! keep even the masked forms: text nodes, mutation texts and attribute
 //! values other than an element's tag, `name`, `id`, `type`, `role`,
-//! `data-feature` and `contenteditable` are skipped while parsing, and of
+//! `data-feature`, `contenteditable` and `for` are skipped while parsing, and of
 //! an input's value only its length is read, to tell a correction (it got
 //! shorter) from typing.
 
@@ -42,8 +42,8 @@ pub(crate) struct Click {
     /// (a link, a button, a submit input, `role=button`, `data-feature`).
     pub clickable: bool,
     /// The element clicked is a field the click puts the focus in (#1045):
-    /// a text field, a `<select>`, editable content, or the `<label>` of a
-    /// field. The click is its own answer, even with no event after it.
+    /// a typed field, a `<select>`, editable content, or the `<label>` of
+    /// one. The click is its own answer, even with no event after it.
     pub field: bool,
     /// A selector naming it (`button#save`, `[data-feature=notes.save]`),
     /// when the page structure was read.
@@ -124,6 +124,8 @@ struct Attrs {
     #[serde(rename = "data-feature")]
     feature: Option<Value>,
     contenteditable: Option<Value>,
+    #[serde(rename = "for")]
+    label_for: Option<Value>,
 }
 
 /// A serialized DOM node (rrweb's snapshot format): its text is skipped.
@@ -200,6 +202,8 @@ struct Element {
     feature: Option<String>,
     /// Its own `contenteditable`, when set: `false` only for `"false"`.
     editable: Option<bool>,
+    /// A label's `for`: the id of its field.
+    label_for: Option<String>,
 }
 
 /// An attribute value as short plain text: control characters dropped,
@@ -275,6 +279,7 @@ impl Dom {
                             v.as_str()
                                 .is_none_or(|s| !s.trim().eq_ignore_ascii_case("false"))
                         }),
+                        label_for: short(a.label_for.as_ref()),
                     },
                 );
             }
@@ -309,21 +314,58 @@ impl Dom {
                 ))
     }
 
-    /// A field a click puts the focus in: a `<textarea>`, a `<select>`,
-    /// an `<input>` other than a button, or a `<label>` (#1045). A click
-    /// on a label moves the focus to its field (or toggles its box), which
-    /// is the answer even when the field already had the focus, so it
-    /// counts as a click in the field. A label with no field is rare
-    /// enough not to tell apart: it is never reported as dead.
-    fn is_field(e: &Element) -> bool {
+    /// A field people type in or pick from (#1045): a `<textarea>`, a
+    /// `<select>`, or an `<input>` with no type or a text or date/time
+    /// type. A checkbox, radio, range, file, color or hidden input is not
+    /// one: a click on it is answered by its own change, if any.
+    fn typed(e: &Element) -> bool {
         match e.tag.as_str() {
-            "textarea" | "select" | "label" => true,
-            "input" => !matches!(
+            "textarea" | "select" => true,
+            "input" => matches!(
                 e.kind.as_deref(),
-                Some("submit" | "button" | "reset" | "image")
+                None | Some(
+                    "text"
+                        | "search"
+                        | "email"
+                        | "url"
+                        | "tel"
+                        | "password"
+                        | "number"
+                        | "date"
+                        | "time"
+                        | "datetime-local"
+                        | "month"
+                        | "week"
+                )
             ),
             _ => false,
         }
+    }
+
+    /// A field a click puts the focus in (#1045): a [`Self::typed`] field,
+    /// or the `<label>` of one. A click on a label moves the focus to its
+    /// field, and gives no event when the field already had it, so it
+    /// counts as a click in the field. Only a label known to have a field
+    /// counts: its `for` names an element on the page, or it wraps a typed
+    /// field. A label people click as a control (`data-feature`,
+    /// `role=button`) never counts, nor does a label with no field: a click
+    /// on them nothing answers is dead.
+    fn is_field(&self, id: i64, e: &Element) -> bool {
+        if e.tag != "label" {
+            return Self::typed(e);
+        }
+        if e.feature.is_some() || e.button {
+            return false;
+        }
+        let names_one = e
+            .label_for
+            .as_deref()
+            .is_some_and(|f| self.nodes.values().any(|n| n.id.as_deref() == Some(f)));
+        names_one
+            || self
+                .nodes
+                .iter()
+                .any(|(n, el)| Self::typed(el) && self.chain(*n).contains(&id))
     }
 
     /// Is a click on `chain` (closest first) a click in a field? Its
@@ -332,14 +374,17 @@ impl Dom {
     /// element: a click on a `data-feature` form around an input is in
     /// the input, a click on a button in a label is on the button.
     fn in_field(&self, chain: &[i64]) -> bool {
-        for e in chain.iter().filter_map(|i| self.nodes.get(i)) {
+        for (id, e) in chain
+            .iter()
+            .filter_map(|i| self.nodes.get(i).map(|e| (*i, e)))
+        {
             if e.tag.is_empty() {
                 continue;
             }
             if let Some(editable) = e.editable {
                 return editable;
             }
-            if Self::is_field(e) {
+            if self.is_field(id, e) {
                 return true;
             }
             if Self::clickable(e) {

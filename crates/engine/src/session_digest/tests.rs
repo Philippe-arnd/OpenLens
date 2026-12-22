@@ -542,7 +542,9 @@ fn repeated_clicks_are_rage_only_when_the_sdk_says_so() {
 }
 
 /// A page with a new-task form tagged `data-feature`, as the SDK reports
-/// it: a text field, a submit button and a label for the field.
+/// it: a text field, a submit button and a label for the field; a label
+/// wrapping a 2nd field; and things that are not fields: a label naming
+/// no element, a label people click as a control and a checkbox.
 fn form_page(t: i64) -> Value {
     let el = |id: i64, tag: &str, attrs: Value, kids: Vec<Value>| json!({"type": 2, "id": id, "tagName": tag, "attributes": attrs, "childNodes": kids});
     let form = el(
@@ -558,6 +560,23 @@ fn form_page(t: i64) -> Value {
             ),
             el(21, "input", json!({"id": "title", "type": "text"}), vec![]),
             el(22, "button", json!({"type": "submit"}), vec![]),
+            el(
+                27,
+                "label",
+                json!({}),
+                vec![
+                    json!({"type": 3, "id": 32, "textContent": "Due"}),
+                    el(28, "input", json!({"type": "date"}), vec![]),
+                ],
+            ),
+            el(25, "label", json!({"for": "nowhere"}), vec![]),
+            el(
+                26,
+                "label",
+                json!({"for": "title", "data-feature": "toggle"}),
+                vec![],
+            ),
+            el(29, "input", json!({"type": "checkbox"}), vec![]),
         ],
     );
     json!({"type": 2, "timestamp": t, "data": {"node": {"type": 0, "id": 1, "childNodes": [
@@ -595,13 +614,19 @@ fn a_click_in_a_field_of_a_feature_form_is_not_dead_but_its_button_can_be() {
     in_field(vec![click(2_000, 21)]);
     // A click on the label's text, the field already focused.
     in_field(vec![click(2_000, 24)]);
+    // A click on a label wrapping its field.
+    in_field(vec![click(2_000, 32)]);
 
-    let rec = recording(vec![
-        meta(0),
-        form_page(10),
-        click(2_000, 22),
-        mouse_move(9_000),
-    ]);
-    let b = build(&rec, &[clicked(2_010, "add-task", false)], None, None, LINK);
-    assert_eq!(of(&b, Kind::DeadClick).len(), 1, "{:?}", b.moments);
+    // Nothing answers: the submit button, a label naming no element, a
+    // label that is a control, a checkbox that did not change.
+    for id in [22, 25, 26, 29] {
+        let rec = recording(vec![
+            meta(0),
+            form_page(10),
+            click(2_000, id),
+            mouse_move(9_000),
+        ]);
+        let b = build(&rec, &[clicked(2_010, "add-task", false)], None, None, LINK);
+        assert_eq!(of(&b, Kind::DeadClick).len(), 1, "{id} {:?}", b.moments);
+    }
 }
