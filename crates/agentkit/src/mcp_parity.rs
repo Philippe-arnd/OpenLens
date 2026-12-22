@@ -144,6 +144,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("replays.digest", "session_digest"),
     // Frictions across recorded sessions (#961).
     ("frictions.list", "frictions"),
+    // A feature's health in words (#1062).
+    ("features.health", "feature_health"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

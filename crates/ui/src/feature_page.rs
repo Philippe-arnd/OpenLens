@@ -31,26 +31,9 @@ pub struct FeaturePage<'a> {
     /// What its users said, last 30 days (#718): counts for everyone, the
     /// texts for admins; `None` on the other tabs or when unreadable.
     pub feedback: Option<&'a openlens_engine::feedback::FeedbackReport>,
-}
-
-fn trend(now: i64, before: i64) -> String {
-    if before == 0 {
-        return if now == 0 { "—".into() } else { "new".into() };
-    }
-    let d = (now - before) as f64 / before as f64 * 100.0;
-    format!("{}{d:.0}%", if d >= 0.0 { "+" } else { "" })
-}
-
-/// The tone and words of a feature's status tag (#545).
-fn status_tag(status: Option<&str>) -> (&'static str, &'static str) {
-    match status {
-        Some("ok") => ("good", "In use"),
-        Some("dead") => ("bad", "Not used"),
-        Some("no_success") => ("warn", "No success yet"),
-        Some("low_sample") => ("info", "Few users"),
-        Some("issues") => ("warn", "Has findings"),
-        _ => ("muted", "No data"),
-    }
+    /// Its health in words (#1062), on the Overview tab; `None` on the
+    /// other tabs or when it could not be computed.
+    pub health: Option<&'a openlens_engine::feature_health::FeatureHealth>,
 }
 
 /// The tabs of a feature page (`?tab=`), the first being the default.
@@ -110,16 +93,19 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         }
     };
     let share = |a: i64, n: i64| pct(a as f64 / n.max(1) as f64);
-    let status = status_tag(v.ctx.health.as_ref().map(|h| h.status));
+    // The verdict replaces the purpose under the name on the Overview tab
+    // (#1062); the other tabs keep the purpose.
+    let health = v.health.filter(|_| v.tab == "overview");
     layout_with(
         "Feature map",
         Some(v.p),
         &crumbs,
         html! {
             (crate::detail::entity(&f.name, html! {
-                (f.name) " " span class={ "tag tone-" (status.0) } { (status.1) }
+                (f.name) @if let Some(h) = health { " " (crate::feature_health::tag(h)) }
             }, html! {
-                @if let Some(purpose) = &f.purpose { p.muted { (purpose) } }
+                @if let Some(h) = health { p.summary { (h.summary) } }
+                @else if let Some(purpose) = &f.purpose { p.muted { (purpose) } }
                 dl.facts {
                     div { dt { "Key" } dd { code { (f.key) } } }
                     div { dt { "Area" } dd { (area) } }
@@ -225,12 +211,17 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     @if !f.renamed_from.is_empty() { p.small { "Formerly: " @for (i, k) in f.renamed_from.iter().enumerate() { @if i > 0 { ", " } code { (k) } } } }
                 }
             } @else {
-                @if let Some(h) = &v.ctx.health {
-                    section.kpis aria-label="Use, last 30 days" {
-                        (crate::detail::kpi("Users", &compact(h.users), &format!("{} vs the 30 days before", trend(h.users, h.prev_users))))
-                        (crate::detail::kpi("Uses", &compact(h.uses), &format!("{} vs the 30 days before", trend(h.uses, h.prev_uses))))
-                        (crate::detail::kpi("Succeeded", &compact(h.success_users), &f.success.as_ref().map_or_else(|| "no success event declared".to_owned(), |_| format!("{} vs the 30 days before", trend(h.success_users, h.prev_success_users)))))
-                    }
+                // The mockup's order (#1062): the signals behind the
+                // verdict, where people struggle, its pages, who uses it
+                // and what changed it; then the rest of its context.
+                @match health {
+                    Some(h) => {
+                        (crate::feature_health::signals(h))
+                        (crate::feature_health::struggle(pid, h))
+                        (crate::feature_health::pages(h))
+                        (crate::feature_health::people_and_changes(pid, h, v.ctx))
+                    },
+                    None => section.card.wide { p.muted { "Its health is not available right now. Reload the page in a moment." } },
                 }
                 div.kpis {
                     section.card.mini {
@@ -239,21 +230,6 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                         ul { @for r in &f.entry.routes { li { code { (r) } } } }
                         @if !f.steps.is_empty() { p.small { "Steps: " (f.steps.join(" → ")) } }
                         @if !f.paths.is_empty() { p.small { "Code: " @for (i, g) in f.paths.iter().enumerate() { @if i > 0 { ", " } code { (g) } } } }                    }
-                    section.card.mini {
-                        h2 { (icon("users")) "Who uses it" }
-                        @if v.ctx.roles.is_empty() { p.empty-line { "Nobody in the last 30 days." } }
-                        @else {
-                            table.plain {
-                                thead { tr { th { "Role" } (th_num("Users")) (th_num("Succeeded")) } }
-                                tbody { @for (r, u, s) in &v.ctx.roles { tr { td { (r) } td.num { (compact(*u)) } td.num { (compact(*s)) } } } }
-                            }
-                        }
-                    }
-                    section.card.mini {
-                        h2 { (icon("layers")) "Pages" }
-                        @if v.ctx.pages.is_empty() { p.empty-line { "No page seen." } }
-                        ul { @for (path, n) in &v.ctx.pages { li { code { (path) } " · " (compact(*n)) } } }
-                    }
                     section.card.mini {
                         h2 { (icon("funnel")) "Related features" }
                         @if !f.requires.is_empty() { p.small { "Requires: " @for (i, k) in f.requires.iter().enumerate() { @if i > 0 { ", " } a href={ "/p/" (v.p.id) "/features/" (url_enc(k)) } { (k) } } } }
@@ -411,6 +387,7 @@ mod tests {
             next: None,
             paths: None,
             feedback: None,
+            health: None,
         })
         .into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
@@ -474,6 +451,7 @@ mod tests {
                 next: None,
                 paths,
                 feedback: None,
+                health: None,
             })
             .into_string()
         };
@@ -503,5 +481,101 @@ mod tests {
         );
         assert!(html.contains("No funnel: it needs 2 to 8 steps"), "{html}");
         assert!(html.contains("No success event declared"), "{html}");
+    }
+
+    #[test]
+    fn the_overview_follows_the_verdict_and_says_what_is_missing() {
+        // #1062: the verdict beside the name, then the signals, where people
+        // struggle, its pages and who uses it, in the mockup's order.
+        use openlens_engine::feature_health::{self as fh, Measures};
+        let p = ProjectInfo {
+            id: "p1",
+            name: "P",
+            key: "k",
+        };
+        let feature = openlens_featuremap::Feature {
+            key: "checkout".into(),
+            name: "Checkout".into(),
+            purpose: Some("Pay for the cart".into()),
+            owner: None,
+            entry: openlens_featuremap::Entry::default(),
+            steps: vec![],
+            success: None,
+            area: None,
+            requires: vec![],
+            renamed_from: vec![],
+            server: vec![],
+            paths: vec![],
+        };
+        let m = Measures {
+            use_: fh::Use {
+                users: 34,
+                prev_users: 30,
+                active: 42,
+                prev_active: 42,
+                success: None,
+            },
+            errors: fh::Errors {
+                sessions: 100,
+                with_errors: 33,
+                ..fh::Errors::default()
+            },
+            pages: vec![fh::PageHealth {
+                path: "/checkout/address".into(),
+                p75: Some(2400.0),
+                samples: 50,
+                rating: "needs-improvement",
+                cause: Some(fh::slow_cause(
+                    Some("ttfb"),
+                    Some(("server", Some(1300.0))),
+                    None,
+                )),
+                ..fh::PageHealth::default()
+            }],
+            roles: vec![fh::RoleUse {
+                role: "member".into(),
+                users: 30,
+                active: 34,
+            }],
+            ..Measures::default()
+        };
+        let h = fh::judge("checkout", "Checkout", "production", m);
+        let ctx = openlens_engine::FeatureContext::default();
+        let filters = Filters::default();
+        let render = |tab, health| {
+            feature_page(&FeaturePage {
+                p: &p,
+                feature: &feature,
+                ctx: &ctx,
+                tab,
+                filters: &filters,
+                replays: &[],
+                versions: &[],
+                prev: None,
+                next: None,
+                paths: None,
+                feedback: None,
+                health,
+            })
+            .into_string()
+        };
+        let html = render("overview", Some(&h));
+        assert!(html.contains("Used but painful"), "{html}");
+        let at = |s: &str| {
+            html.find(s)
+                .unwrap_or_else(|| panic!("{s} missing: {html}"))
+        };
+        assert!(at("Sessions with errors") < at("Where people struggle"));
+        assert!(at("Where people struggle") < at("Its pages"));
+        assert!(at("Its pages") < at("Who uses it"));
+        assert!(at("Who uses it") < at(">Changes<"));
+        assert!(html.contains("the server takes 1.3 s"), "{html}");
+        // The recordings were not read: said, never an empty clean list.
+        assert!(html.contains("Not available right now"), "{html}");
+        // The other tabs keep the purpose and compute no verdict.
+        let errors = render("errors", None);
+        assert!(errors.contains("Pay for the cart") && !errors.contains("Used but painful"));
+        // A verdict that failed says so.
+        assert!(render("overview", None).contains("not available right now"));
     }
 }

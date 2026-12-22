@@ -1,0 +1,344 @@
+//! The measures of a feature's health (#1062, D-169), read from the
+//! events: its pages, who used it, the errors on its pages, its use per
+//! role and the speed of its pages with the cause of a slow one. Every
+//! query runs over [`crate::source`] with the filters' parameters.
+
+use std::collections::BTreeMap;
+
+use chrono::Utc;
+use openlens_query::QueryEngine;
+use serde_json::{Map, Value};
+
+use super::{DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, Use, rate, slow_cause};
+use crate::ttfb::{Sample, TtfbBreakdown};
+use crate::vital_parts::PHASES;
+use crate::{Filters, Result, float, int, text};
+
+/// The instant that splits the window from the one before.
+fn cut() -> String {
+    crate::before(Utc::now(), DAYS * 86_400)
+}
+
+/// `pages` as a SQL list of literals; none when empty.
+fn list(pages: &[String]) -> Result<Option<String>> {
+    if pages.is_empty() {
+        return Ok(None);
+    }
+    let v: Vec<String> = pages.iter().map(|p| crate::lit(p)).collect::<Result<_>>()?;
+    Ok(Some(v.join(", ")))
+}
+
+/// The pages of feature `key`, most events first, at most [`MAX_PAGES`];
+/// with `every_env`, over every environment (`frictions.list` without
+/// one counts them all), else over the filters' environment.
+pub(crate) async fn pages(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    key: &str,
+    every_env: bool,
+) -> Result<Vec<(String, i64)>> {
+    let (q, w) = if every_env {
+        // The environment is the clause's only placeholder here.
+        let base = Filters {
+            role: None,
+            release: None,
+            ..f.clone()
+        };
+        let w = base.clause(DAYS)?.replace(" AND environment = $env", "");
+        (q.with_params(&openlens_sqlgen::Params::new()), w)
+    } else {
+        (q.with_params(&f.params()?), f.clause(DAYS)?)
+    };
+    let k = crate::lit(key)?;
+    let sql = format!(
+        "SELECT path, count(*) AS n FROM {src} WHERE {w} AND feature = {k} AND path IS NOT NULL \
+         GROUP BY path ORDER BY n DESC, path LIMIT {MAX_PAGES}"
+    );
+    Ok(q.sql(project, &sql)
+        .await?
+        .rows
+        .iter()
+        .filter_map(|r| Some((text(r, "path")?, int(r, "n"))))
+        .collect())
+}
+
+/// Who used it and the app, and who reached `success`, now and before.
+pub(crate) async fn usage(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    key: &str,
+    success: Option<&str>,
+) -> Result<Use> {
+    let q = q.with_params(&f.params()?);
+    let (w, k, cut) = (f.clause(2 * DAYS)?, crate::lit(key)?, cut());
+    let ok = match success {
+        Some(s) => crate::lit(s)?,
+        None => "NULL".to_owned(),
+    };
+    let sql = format!(
+        "SELECT count(DISTINCT CASE WHEN timestamp >= {cut} THEN distinct_id END) AS active, \
+         count(DISTINCT CASE WHEN timestamp < {cut} THEN distinct_id END) AS prev_active, \
+         count(DISTINCT CASE WHEN timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
+         count(DISTINCT CASE WHEN timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
+         count(DISTINCT CASE WHEN timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
+         count(DISTINCT CASE WHEN timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success \
+         FROM {src} WHERE {w}"
+    );
+    let r = q.sql(project, &sql).await?;
+    let row = r.rows.first().cloned().unwrap_or_default();
+    Ok(Use {
+        users: int(&row, "users"),
+        prev_users: int(&row, "prev_users"),
+        active: int(&row, "active"),
+        prev_active: int(&row, "prev_active"),
+        success: success.map(|_| (int(&row, "success"), int(&row, "prev_success"))),
+    })
+}
+
+/// The sessions that used it, and those with an error on its pages (or an
+/// error naming it), now and before. An error elsewhere in the session
+/// does not count: it is not the feature's.
+pub(crate) async fn errors(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    key: &str,
+    pages: &[String],
+) -> Result<Errors> {
+    let q = q.with_params(&f.params()?);
+    let (w, k, cut) = (f.clause(2 * DAYS)?, crate::lit(key)?, cut());
+    let on = match list(pages)? {
+        Some(l) => format!("(feature = {k} OR path IN ({l}))"),
+        None => format!("feature = {k}"),
+    };
+    let split = format!(
+        "max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
+         max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev"
+    );
+    let sql = format!(
+        "WITH used AS (SELECT session_id, {split} FROM {src} WHERE {w} AND feature = {k} \
+           AND session_id IS NOT NULL GROUP BY session_id), \
+         bad AS (SELECT session_id, {split} FROM {src} WHERE {w} AND event = '$error' AND {on} \
+           AND session_id IN (SELECT session_id FROM used) GROUP BY session_id) \
+         SELECT u.s AS sessions, u.p AS prev_sessions, b.s AS errors, b.p AS prev_errors \
+         FROM (SELECT sum(cur) AS s, sum(prev) AS p FROM used) u \
+         CROSS JOIN (SELECT sum(cur) AS s, sum(prev) AS p FROM bad) b"
+    );
+    let r = q.sql(project, &sql).await?;
+    let row = r.rows.first().cloned().unwrap_or_default();
+    Ok(Errors {
+        sessions: int(&row, "sessions"),
+        with_errors: int(&row, "errors"),
+        prev_sessions: int(&row, "prev_sessions"),
+        prev_with_errors: int(&row, "prev_errors"),
+    })
+}
+
+/// Per role: who used it and who used the app, most users first.
+pub(crate) async fn roles(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    key: &str,
+) -> Result<Vec<RoleUse>> {
+    let q = q.with_params(&f.params()?);
+    let (w, k) = (f.clause(DAYS)?, crate::lit(key)?);
+    let sql = format!(
+        "SELECT role, count(DISTINCT distinct_id) AS active, \
+         count(DISTINCT CASE WHEN feature = {k} THEN distinct_id END) AS users \
+         FROM {src} WHERE {w} AND role IS NOT NULL GROUP BY role \
+         ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}"
+    );
+    Ok(q.sql(project, &sql)
+        .await?
+        .rows
+        .iter()
+        .filter_map(|r| {
+            Some(RoleUse {
+                role: text(r, "role")?,
+                users: int(r, "users"),
+                active: int(r, "active"),
+            })
+        })
+        .filter(|r| r.users > 0)
+        .collect())
+}
+
+/// One page's LCP: p75, measurements, the part that weighs most in its
+/// slow measurements and their mean first byte.
+struct Lcp {
+    p75: f64,
+    n: i64,
+    phase: Option<&'static str>,
+    first_byte: Option<f64>,
+}
+
+/// A finite, non-negative number of `r`.
+fn part(r: &Map<String, Value>, k: &str) -> Option<f64> {
+    r.get(k)
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+/// The speed of each page (LCP p75, last [`DAYS`] days) with the cause
+/// of a slow one, and the p75 over all of them with its measurements.
+pub(crate) async fn speed(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    pages: &[(String, i64)],
+) -> Result<(Vec<PageHealth>, Option<(f64, i64)>)> {
+    let paths: Vec<String> = pages.iter().map(|(p, _)| p.clone()).collect();
+    let Some(l) = list(&paths)? else {
+        return Ok((Vec::new(), None));
+    };
+    let q = q.with_params(&f.params()?);
+    let w = f.clause(DAYS)?;
+    let good = crate::vitals_guide("LCP").map_or(2500.0, |g| g.good);
+    let parts: String = PHASES
+        .iter()
+        .filter(|p| p.vital == "LCP")
+        .map(|p| format!(", vital_{k} AS {k}", k = p.key))
+        .collect();
+    let sums: String = PHASES
+        .iter()
+        .filter(|p| p.vital == "LCP")
+        .map(|p| format!(", sum(CASE WHEN v > {good} THEN {k} END) AS {k}", k = p.key))
+        .collect();
+    let base = format!(
+        "SELECT path, vital_value AS v{parts} FROM {src} WHERE {w} AND event = '$vital' \
+         AND vital_name = 'LCP' AND vital_value IS NOT NULL AND {} AND path IN ({l})",
+        crate::vitals::waited()
+    );
+    let per_page = format!(
+        "SELECT path, approx_percentile_cont(v, 0.75) AS p75, count(*) AS n, \
+         count(CASE WHEN v > {good} AND ttfb IS NOT NULL THEN 1 END) AS timed{sums} \
+         FROM ({base}) x GROUP BY path"
+    );
+    let all =
+        format!("SELECT approx_percentile_cont(v, 0.75) AS p75, count(*) AS n FROM ({base}) x");
+    let (rows, total) = futures::join!(q.sql(project, &per_page), q.sql(project, &all));
+    let rows = rows?.rows;
+    let total = total?
+        .rows
+        .first()
+        .and_then(|r| Some((part(r, "p75")?, int(r, "n"))))
+        .filter(|(_, n)| *n > 0);
+
+    // The part of LCP that weighs most in each page's slow measurements.
+    let min = crate::insights::MIN_GROUP;
+    let mut measured: BTreeMap<String, Lcp> = BTreeMap::new();
+    for r in &rows {
+        let (Some(path), Some(p75)) = (text(r, "path"), part(r, "p75")) else {
+            continue;
+        };
+        let timed = int(r, "timed");
+        let phase = if timed >= min {
+            PHASES
+                .iter()
+                .filter(|p| p.vital == "LCP")
+                .map(|p| (p.key, float(r, p.key)))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .filter(|(_, v)| *v > 0.0)
+                .map(|(k, _)| k)
+        } else {
+            None
+        };
+        measured.insert(
+            path,
+            Lcp {
+                p75,
+                n: int(r, "n"),
+                phase,
+                first_byte: (timed > 0).then(|| float(r, "ttfb") / timed as f64),
+            },
+        );
+    }
+
+    // Where the slow first bytes of the pages slowed by them went.
+    let by_ttfb: Vec<String> = measured
+        .iter()
+        .filter(|(_, m)| {
+            matches!(rate(Some(m.p75), m.n), "poor" | "needs-improvement")
+                && m.phase == Some("ttfb")
+        })
+        .map(|(p, _)| p.clone())
+        .collect();
+    let ttfb = first_bytes(&q, project, src, &w, &by_ttfb).await?;
+
+    let out = pages
+        .iter()
+        .map(|(path, events)| {
+            let m = measured.get(path);
+            let (p75, samples) = m.map_or((None, 0), |m| (Some(m.p75), m.n));
+            let rating = rate(p75, samples);
+            let cause = m
+                .filter(|_| matches!(rating, "poor" | "needs-improvement"))
+                .map(|m| {
+                    let t = ttfb
+                        .get(path)
+                        .and_then(|b| Some((b.leading()?, b.median_ms.as_ref().map(|x| x.server))));
+                    slow_cause(m.phase, t, m.first_byte)
+                });
+            PageHealth {
+                path: path.clone(),
+                events: *events,
+                p75,
+                samples,
+                rating,
+                cause,
+                ..PageHealth::default()
+            }
+        })
+        .collect();
+    Ok((out, total))
+}
+
+/// The slow first bytes of `paths`, last [`DAYS`] days, as TTFB's
+/// breakdown per page (#958).
+async fn first_bytes(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    w: &str,
+    paths: &[String],
+) -> Result<BTreeMap<String, TtfbBreakdown>> {
+    let Some(l) = list(paths)? else {
+        return Ok(BTreeMap::new());
+    };
+    let good = crate::vitals_guide("TTFB").map_or(800.0, |g| g.good);
+    let sql = format!(
+        "SELECT path, vital_value AS v, ttfb_wait AS wait, ttfb_dns AS dns, ttfb_connect AS connect, \
+         ttfb_server AS server, net_rtt AS rtt, net_type AS network \
+         FROM {src} WHERE {w} AND event = '$vital' AND vital_name = 'TTFB' AND vital_value > {good} \
+         AND path IN ({l}) LIMIT {}",
+        crate::ttfb::MAX_SAMPLES
+    );
+    let mut by: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
+    for r in &q.sql(project, &sql).await?.rows {
+        let (Some(path), Some(ttfb)) = (text(r, "path"), part(r, "v")) else {
+            continue;
+        };
+        by.entry(path.clone()).or_default().push(Sample {
+            ttfb,
+            wait: part(r, "wait"),
+            dns: part(r, "dns"),
+            connect: part(r, "connect"),
+            server: part(r, "server"),
+            rtt: part(r, "rtt"),
+            network: text(r, "network"),
+            path: Some(path),
+        });
+    }
+    Ok(by
+        .into_iter()
+        .filter_map(|(p, s)| Some((p, TtfbBreakdown::of(&s)?)))
+        .collect())
+}

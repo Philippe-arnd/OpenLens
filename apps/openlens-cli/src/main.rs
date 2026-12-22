@@ -372,6 +372,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
+        Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::KpiReport {
             project,
             env,

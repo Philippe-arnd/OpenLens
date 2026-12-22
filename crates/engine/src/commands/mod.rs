@@ -30,6 +30,7 @@ pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 pub mod explore;
+pub mod features;
 pub mod feedback;
 pub mod flags;
 pub mod frictions;
@@ -250,6 +251,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<replays::Digest>(),
     // Frictions across recorded sessions (#961).
     spec::<frictions::List>(),
+    // A feature's health in words (#1062).
+    spec::<features::Health>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

@@ -307,10 +307,27 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
-    let (ctx, paths, said) = tokio::join!(
+    // Its health in words (#1062), on the Overview tab: the command
+    // agents run too.
+    let health = async {
+        if tab == "overview" {
+            use openlens_engine::commands::{Command, features};
+            let input = features::HealthInput {
+                project: p.id.clone(),
+                key: current.clone(),
+                environment: Some(f.environment.clone()),
+            };
+            let caller = crate::commands::caller(&state, &headers);
+            features::Health::run(&state, &caller, input).await.ok()
+        } else {
+            None
+        }
+    };
+    let (ctx, paths, said, health) = tokio::join!(
         openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &current),
         paths,
-        said
+        said,
+        health
     );
     let mut ctx = match ctx {
         Ok(Some(c)) => {
@@ -385,6 +402,7 @@ pub(crate) async fn feature_or_download(
             next: near(Some(at + 1)),
             paths: paths.as_ref(),
             feedback: said.as_ref(),
+            health: health.as_ref(),
         }),
     )
 }
@@ -625,4 +643,21 @@ pub(crate) async fn api_versions(
         "versions": state.meta.feature_map_versions(&p.id).unwrap_or_default()
     }))
     .into_response()
+}
+
+/// Where people struggle on the Pages page: `frictions.list` over the
+/// longest window recordings allow, in the page's environment (#1062).
+pub(crate) async fn struggle(
+    state: &AppState,
+    project: &str,
+    environment: &str,
+) -> Result<openlens_engine::commands::frictions::Frictions, openlens_engine::commands::Error> {
+    use openlens_engine::commands::{Caller, Command, frictions};
+    let input = frictions::ListInput {
+        project: project.to_owned(),
+        days: Some(openlens_engine::frictions::MAX_DAYS),
+        environment: Some(environment.to_owned()),
+        ..frictions::ListInput::default()
+    };
+    frictions::List::run(state, &Caller::default(), input).await
 }

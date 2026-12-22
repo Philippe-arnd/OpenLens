@@ -818,10 +818,12 @@ async fn pages_page(
         key: &p.api_key,
     };
     // The list runs `pages.list`, as the MCP `pages` tool does (#961).
-    let (b, list, vitals) = tokio::join!(
+    let struggle = crate::features::struggle(&state, &p.id, &f.environment);
+    let (b, list, vitals, struggle) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         pages_for(&state, &p, f.clone()),
-        openlens_engine::vitals(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m))
+        openlens_engine::vitals(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
+        struggle
     );
     // The vitals are a column: without them the page still shows the rest.
     let vitals = vitals.unwrap_or_default();
@@ -834,7 +836,7 @@ async fn pages_page(
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             html(
                 StatusCode::OK,
-                openlens_ui::pages(&info, &b, &l, &vitals, &f),
+                openlens_ui::pages(&info, &b, &l, &vitals, struggle.ok().as_ref(), &f),
             )
         }
         (Err(e), _) | (_, Err(e)) => html(
