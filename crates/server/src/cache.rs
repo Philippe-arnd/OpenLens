@@ -214,6 +214,11 @@ pub struct Caches {
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
+    /// The subtraction review's board card (#1082, D-176) per project,
+    /// environment and map version, read in the background (an hour).
+    pub(crate) subtraction: Bounded<String, std::sync::Arc<Option<openlens_engine::Insight>>>,
+    /// The subtraction reviews running now, so each starts once.
+    pub(crate) subtraction_reading: Bounded<String, ()>,
 }
 
 impl Default for Caches {
@@ -257,6 +262,8 @@ impl Default for Caches {
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
+            subtraction: Bounded::new(1_000, 60 * MIN),
+            subtraction_reading: Bounded::new(1_000, 30 * MIN),
         }
     }
 }
@@ -295,6 +302,8 @@ impl Caches {
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
+            ("subtraction", n(self.subtraction.len())),
+            ("subtraction_reading", n(self.subtraction_reading.len())),
         ]
     }
 }

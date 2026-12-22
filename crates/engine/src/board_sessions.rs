@@ -210,11 +210,20 @@ impl SessionRows<'_> {
 pub(crate) fn success_features(
     map: Option<&openlens_featuremap::FeatureMap>,
 ) -> Result<Option<(String, String)>> {
+    success_features_but(map, None)
+}
+
+/// [`success_features`] without feature `skip`: the cohorts of a
+/// retirement flag leave the feature it hides out (#1082, D-176).
+pub(crate) fn success_features_but(
+    map: Option<&openlens_featuremap::FeatureMap>,
+    skip: Option<&str>,
+) -> Result<Option<(String, String)>> {
     let Some(m) = map else {
         return Ok(None);
     };
     let (mut keys, mut events) = (Vec::new(), Vec::new());
-    for x in &m.features {
+    for x in m.features.iter().filter(|x| Some(x.key.as_str()) != skip) {
         if let Some(ev) = &x.success {
             keys.push(lit(&x.key)?);
             events.push(lit(ev)?);

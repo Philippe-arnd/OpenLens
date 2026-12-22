@@ -86,7 +86,9 @@ pub fn of_kpi(m: &FeatureMap, kpi: &str) -> Vec<Named> {
 #[must_use]
 pub fn card_feature<'a>(m: &'a FeatureMap, kind: &str, subject: &str) -> Option<&'a str> {
     let key = match kind {
-        "stick_driver" | "value_moment" | "churn_point" | "conversion_driver" => subject,
+        "stick_driver" | "value_moment" | "churn_point" | "conversion_driver" | "subtraction" => {
+            subject
+        }
         "role_blind_spot" => subject.rsplit_once(':').map_or(subject, |(_, f)| f),
         "funnel_drop" => subject.split_once(':').map_or(subject, |(f, _)| f),
         // A recorded friction names a page; the longest page first, since
@@ -133,6 +135,7 @@ pub fn of_finding(m: &FeatureMap, kind: &str, subject: &str) -> Vec<Named> {
     match (kind, subject.split_once(':')) {
         ("insight", Some((k, s))) => of_card(m, k, s),
         ("map", Some((_, f))) => of_feature(m, f),
+        ("retire", _) => of_feature(m, subject),
         _ => Vec::new(),
     }
 }

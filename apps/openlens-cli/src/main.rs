@@ -24,6 +24,7 @@ mod pages;
 mod release;
 mod session_digest;
 mod status_page;
+mod subtraction;
 mod verify;
 mod views;
 mod voice;
@@ -375,6 +376,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Frictions(args) => frictions::run(&client()?, args),
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::Handbook(args) => handbook::run(&client()?, args),
+        Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::KpiReport {
             project,
             env,

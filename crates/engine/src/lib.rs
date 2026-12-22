@@ -98,6 +98,8 @@ pub mod runtime;
 pub mod session_digest;
 pub mod slo;
 pub mod stats;
+/// What each feature costs against what it gives (#1082, D-176).
+pub mod subtraction;
 mod tasks;
 pub mod tracking;
 pub mod ttfb;

@@ -81,6 +81,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "set_objective",
     "sql",
     "stale_flags",
+    "subtraction_review",
     "suggest_map_changes",
     "suggested_features",
     "set_survey",

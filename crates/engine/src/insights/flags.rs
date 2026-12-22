@@ -14,7 +14,6 @@ pub(crate) async fn flag_cohorts(
     map: Option<&FeatureMap>,
     f: &Filters,
 ) -> Result<Vec<FlagCohort>> {
-    let value = crate::board_sessions::success_features(map)?;
     let q = &q.with_params(&f.params()?);
     let w = f.clause(30)?;
     let seen = q
@@ -35,7 +34,7 @@ pub(crate) async fn flag_cohorts(
     keys.truncate(5);
     let runs = keys
         .iter()
-        .map(|key| cohort_of(q, project, src, &w, key, value.as_ref()));
+        .map(|key| cohort_of(q, project, src, &w, key, map));
     futures::future::join_all(runs).await.into_iter().collect()
 }
 
@@ -54,27 +53,33 @@ pub(crate) async fn flag_cohort(
     if !valid_flag(key) {
         return Ok(None);
     }
-    let value = crate::board_sessions::success_features(map)?;
     let q = &q.with_params(&f.params()?);
     let w = f.clause(days.clamp(1, 112))?;
-    cohort_of(q, project, src, &w, key, value.as_ref())
-        .await
-        .map(Some)
+    cohort_of(q, project, src, &w, key, map).await.map(Some)
 }
 
 /// The sessions with `key` on against the others, within `w`. `key` must
-/// have passed [`valid_flag`]. `value` is the features with a success
-/// event and the success test ([`crate::board_sessions::success_features`]):
-/// with them the value number is task completion, else the share of
-/// sessions with a feature use (D-165).
+/// have passed [`valid_flag`]. The value number is task completion over
+/// the features of `map` with a success event
+/// ([`crate::board_sessions::success_features`]), else the share of
+/// sessions with a feature use (D-165). A retirement flag
+/// (`retire-<feature>`, #1082, D-176) leaves the feature it hides out of
+/// both, on both sides: hiding it is not a task left undone.
 pub(super) async fn cohort_of(
     q: &QueryEngine,
     project: &str,
     src: &str,
     w: &str,
     key: &str,
-    value: Option<&(String, String)>,
+    map: Option<&FeatureMap>,
 ) -> Result<FlagCohort> {
+    let gone = crate::subtraction::retired_by(key);
+    let value = crate::board_sessions::success_features_but(map, gone)?;
+    let value = value.as_ref();
+    let used = match gone {
+        Some(g) => format!("feature IS NOT NULL AND feature <> {}", crate::lit(g)?),
+        None => "feature IS NOT NULL".to_owned(),
+    };
     // `key` is restricted to [a-z0-9_-], so it is safe inside the literal.
     let has = format!(
         "max(CASE WHEN strpos(concat(',', coalesce(flags, ''), ','), ',{key},') > 0 THEN 1 ELSE 0 END)"
@@ -88,7 +93,7 @@ pub(super) async fn cohort_of(
                {has} AS has, \
                count(*) AS n, date_part('epoch', max(timestamp)) - date_part('epoch', min(timestamp)) AS secs, \
                sum({ERROR_COUNT}) AS errors, \
-               sum(CASE WHEN feature IS NOT NULL THEN 1 ELSE 0 END) AS tasks \
+               sum(CASE WHEN {used} THEN 1 ELSE 0 END) AS tasks \
                FROM {src} WHERE {w} AND session_id IS NOT NULL GROUP BY session_id) s GROUP BY has"
     );
     // Task completion per side (D-165): one task per session and feature

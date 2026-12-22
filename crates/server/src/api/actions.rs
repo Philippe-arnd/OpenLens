@@ -58,6 +58,7 @@ pub(super) fn routes() -> Router<AppState> {
             get(feature_health),
         )
         .route("/api/projects/{project}/handbook", get(handbook))
+        .route("/api/projects/{project}/subtraction", get(subtraction))
 }
 
 /// The bearer check, then the project.
@@ -708,6 +709,26 @@ async fn handbook(
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(features::Handbook::run(&state, &caller, input).await)
+}
+
+/// `GET /api/projects/{id}/subtraction[?env=]`: `features.subtraction`
+/// (#1082, D-176), what each feature costs against what it gives.
+async fn subtraction(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HealthQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = features::HandbookInput {
+        project: p.id,
+        environment: q.env,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    answer(features::Subtraction::run(&state, &caller, input).await)
 }
 
 #[cfg(test)]

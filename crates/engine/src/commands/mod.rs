@@ -254,6 +254,7 @@ pub const REGISTRY: &[Spec] = &[
     // A feature's health in words (#1062).
     spec::<features::Health>(),
     spec::<features::Handbook>(),
+    spec::<features::Subtraction>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

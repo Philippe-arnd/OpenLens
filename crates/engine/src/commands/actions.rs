@@ -103,7 +103,7 @@ impl State {
 /// A finding as it is now, ranked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
-    /// `insight`, `release`, `error`, `goal`, `map` or `route` (the kinds of
+    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire` (the kinds of
     /// `tickets.draft`).
     pub kind: String,
     /// The finding within its kind, as `tickets.draft` takes it.

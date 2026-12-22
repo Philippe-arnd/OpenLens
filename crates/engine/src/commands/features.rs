@@ -11,6 +11,10 @@
 //! judges it (read by the host in the background), the releases that
 //! touched its code and the tickets that name it. Written in
 //! [`crate::handbook`].
+//!
+//! `features.subtraction` (#1082, D-176) is the subtraction review: what
+//! each feature costs against what it gives, the features to retire or
+//! simplify first. Written in [`crate::subtraction`].
 
 use serde::{Deserialize, Serialize};
 
@@ -235,20 +239,10 @@ impl Command for Handbook {
         _: &Caller,
         input: HandbookInput,
     ) -> Result<crate::handbook::Handbook, Error> {
-        let env = match input.environment.as_deref().map(str::trim) {
-            None | Some("") => crate::releases::PRODUCTION.to_owned(),
-            Some(e) if e.len() > MAX_TEXT => {
-                return Err(Error::Invalid(format!(
-                    "environment is longer than {MAX_TEXT} bytes"
-                )));
-            }
-            Some(e) => e.to_owned(),
-        };
+        let env = environment(input.environment.as_deref())?;
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let Some((map, version)) = host.feature_map(&p.id).await else {
-            return Err(Error::Invalid(
-                "no feature map: declare the features first".to_owned(),
-            ));
+            return Err(no_map());
         };
         let health = host.handbook_health(&p.id, &env, version).await;
         let tickets = super::tickets::load(host.meta(), &p.id);
@@ -264,5 +258,49 @@ impl Command for Handbook {
             history: &history,
             users: &users,
         }))
+    }
+}
+
+/// The environment asked for: production when absent.
+fn environment(asked: Option<&str>) -> Result<String, Error> {
+    match asked.map(str::trim) {
+        None | Some("") => Ok(crate::releases::PRODUCTION.to_owned()),
+        Some(e) if e.len() > MAX_TEXT => Err(Error::Invalid(format!(
+            "environment is longer than {MAX_TEXT} bytes"
+        ))),
+        Some(e) => Ok(e.to_owned()),
+    }
+}
+
+fn no_map() -> Error {
+    Error::Invalid("no feature map: declare the features first".to_owned())
+}
+
+/// `features.subtraction`: the subtraction review (#1082, D-176). Takes
+/// the handbook's input.
+pub struct Subtraction;
+
+impl Command for Subtraction {
+    const NAME: &'static str = "features.subtraction";
+    const ACCESS: Access = Access::Read;
+    type Input = HandbookInput;
+    type Output = crate::subtraction::Subtraction;
+
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: HandbookInput,
+    ) -> Result<crate::subtraction::Subtraction, Error> {
+        let env = environment(input.environment.as_deref())?;
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let Some((map, version)) = host.feature_map(&p.id).await else {
+            return Err(no_map());
+        };
+        crate::subtraction::read(host, &p.id, &env, &map, version)
+            .await
+            .map_err(|e| match e {
+                crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+                crate::EngineError::Query(_) => Error::Unavailable(e.to_string()),
+            })
     }
 }

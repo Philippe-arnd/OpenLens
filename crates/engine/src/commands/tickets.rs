@@ -67,7 +67,7 @@ pub const INCONCLUSIVE: &str = "inconclusive";
 pub struct Ticket {
     /// Stable id of the finding: kind + subject + project, not its numbers.
     pub fp: String,
-    /// `insight`, `error`, `goal` or `map`.
+    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire`.
     pub kind: String,
     /// What the finding is about, within its kind.
     pub subject: String,
@@ -207,6 +207,9 @@ pub async fn draft<H: Host>(
             {
                 Some(key.to_owned())
             }
+            // A retirement (#1082): the flag that hides the feature.
+            ("retire", _) => Some(crate::subtraction::retire_flag(subject))
+                .filter(|f| crate::insights::valid_flag(f)),
             _ => None,
         },
     };
@@ -437,6 +440,45 @@ pub async fn draft<H: Host>(
                 ),
             )
         }
+        // A candidate of the subtraction review (#1082, D-176): `<feature>`.
+        "retire" => {
+            let (m, v) = map.as_ref().ok_or("No feature map.")?;
+            let x = crate::subtraction::read(host, &p.id, &f.environment, m, *v)
+                .await
+                .map_err(|e| e.to_string())?
+                .features
+                .into_iter()
+                .find(|x| x.key == subject && matches!(x.verdict, "retire" | "simplify"))
+                .ok_or("The subtraction review does not list this feature to retire any more.")?;
+            let plan = x
+                .retire
+                .as_ref()
+                .ok_or("Its key is too long for a flag key (64 characters).")?;
+            let steps: String = plan
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| format!("{}. {s}\n", i + 1))
+                .collect();
+            (
+                format!(
+                    "Retire {}: hide it behind `{}`, then remove it",
+                    x.name,
+                    flag.as_deref().unwrap_or(&plan.flag)
+                ),
+                format!("{}\n\nRetire it as a measured change:\n\n{steps}", x.why),
+                x.evidence(),
+                vec![
+                    format!("Feature: {base}/features/{}", x.key),
+                    format!("Feature map: {base}/features"),
+                ],
+                Some("task_completion".to_owned()),
+                format!(
+                    "If nobody needs {}, hiding it changes neither task completion (without it) nor sessions with errors, and its code can go.",
+                    x.name
+                ),
+            )
+        }
         _ => return Err("Unknown kind of finding.".into()),
     };
     let (current, n) = match metric.as_deref() {
@@ -496,7 +538,13 @@ pub async fn draft<H: Host>(
             None => "- Judged against the metric's normal weekly range before the release (mean ± 3σ of 8 weeks) when it has a weekly series, else before against after with a significance test for shares. A change within normal variation is inconclusive.\n".to_owned(),
         });
     }
-    md.push_str("\n## Acceptance criteria\n\n- [ ] This issue's link is recorded in OpenLens (`record_ticket`), so it measures the change.\n- [ ] The cause is found (replay or error trace) and fixed.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] No guardrail KPI gets worse.\n\n<sub>Drafted by OpenLens. Fingerprint `");
+    md.push_str("\n## Acceptance criteria\n\n- [ ] This issue's link is recorded in OpenLens (`record_ticket`), so it measures the change.\n");
+    md.push_str(if kind == "retire" {
+        "- [ ] `stage: retiring` is set on the feature in the map.\n- [ ] The feature is hidden while its flag is on, and the flag is on for a share of users first.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] Once the verdict is in and nothing got worse, the feature, its code and the flag are removed.\n"
+    } else {
+        "- [ ] The cause is found (replay or error trace) and fixed.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] No guardrail KPI gets worse.\n"
+    });
+    md.push_str("\n<sub>Drafted by OpenLens. Fingerprint `");
     let fp = short_hash(&format!("{}|{kind}|{subject}", p.id));
     md.push_str(&fp);
     md.push_str("`.</sub>\n");
@@ -791,7 +839,7 @@ impl Command for List {
 pub struct FindingInput {
     /// Project id.
     pub project: String,
-    /// `insight`, `error`, `goal` or `map`.
+    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire`.
     pub kind: String,
     /// The finding within its kind (`<kind>:<subject>` of an insight
     /// card, an error fingerprint, a goal id, `<kind>:<feature>` of a map

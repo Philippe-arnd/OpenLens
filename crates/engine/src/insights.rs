@@ -26,7 +26,7 @@ pub const MIN_GROUP: i64 = 8;
 /// One insight card.
 #[derive(Debug, Clone, Serialize)]
 pub struct Insight {
-    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713).
+    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713), subtraction (#1082: the server's board page adds it).
     pub kind: &'static str,
     /// Headline in plain language.
     pub title: String,

@@ -26,6 +26,7 @@ pub(super) fn tone(kind: &str) -> (&'static str, &'static str, &'static str) {
         "flag_win" => ("good", "up", "Flag win"),
         "role_blind_spot" => ("info", "shield", "Adoption"),
         "slow_pages" => ("accent", "bolt", "Performance"),
+        "subtraction" => ("info", "trash", "Subtraction"),
         _ => ("info", "idea", "Insight"),
     }
 }
@@ -114,6 +115,15 @@ fn kind_links(pid: &str, f: &Filters, b: &Board, c: &Insight) -> Vec<(String, St
             vec![(detail_url(pid, "/flags", f), "Flags".to_owned())]
         }
         "slow_pages" => vec![(detail_url(pid, "/pages", f), "Pages".to_owned())],
+        // A feature to retire (#1082, D-176): its page, even unused.
+        "subtraction" => vec![(
+            detail_url(pid, &format!("/features/{}", url_enc(s)), f),
+            b.features
+                .iter()
+                .find(|x| x.key == *s)
+                .and_then(|x| x.name.clone())
+                .unwrap_or_else(|| s.clone()),
+        )],
         _ => Vec::new(),
     }
 }
