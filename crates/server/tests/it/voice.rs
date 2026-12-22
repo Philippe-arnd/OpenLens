@@ -599,7 +599,8 @@ async fn the_model_groups_a_features_texts_into_themes_for_admins_only() {
 }
 
 /// A fake model that groups by a word (#1128): the texts with "Dark" in
-/// one theme, the others in another.
+/// one theme, the others in another. It reads the user's message only:
+/// the system prompt names `<texts>` too.
 async fn sorting_model() -> String {
     let app = axum::Router::new()
         .route(
@@ -610,6 +611,7 @@ async fn sorting_model() -> String {
                     .as_array()
                     .unwrap()
                     .iter()
+                    .filter(|m| m["role"] == "user")
                     .filter_map(|m| m["content"].as_str())
                     .find(|c| c.contains("<texts>"))
                     .unwrap_or("")
