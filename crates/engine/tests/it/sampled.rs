@@ -11,10 +11,11 @@ use openlens_engine::forms::forms;
 /// Who did what, the same in every variant: four people over five weeks,
 /// some sessions bouncing, one with an error, one filling a form.
 fn sessions() -> Vec<(&'static str, &'static str, i64)> {
+    let base = start_mins_ago();
     let mut out = Vec::new();
     for (user, weeks) in [("ann", 4), ("bob", 2), ("cy", 0), ("anon-1", 1)] {
         for w in 0..=weeks {
-            out.push((user, w, w * 7 * 24 * 60 + 30));
+            out.push((user, w, w * 7 * 24 * 60 + base));
         }
     }
     out.into_iter()
@@ -23,6 +24,18 @@ fn sessions() -> Vec<(&'static str, &'static str, i64)> {
             (u, s, m)
         })
         .collect()
+}
+
+/// How many minutes ago each session starts. A session lasts 3 minutes;
+/// it must not cross midnight UTC, or the events a sampled store drops move
+/// a person from one day to the other in the DAU series (#1055). Normally
+/// 30 minutes ago; in the first 35 minutes of the UTC day, the whole session
+/// sits just before midnight instead. Weeks are whole days, so every session
+/// keeps that time of day.
+fn start_mins_ago() -> i64 {
+    use chrono::Timelike;
+    let into_day = i64::from(chrono::Utc::now().num_seconds_from_midnight()) / 60;
+    if into_day >= 35 { 30 } else { into_day + 10 }
 }
 
 /// The events of one session: a page view, a click, a form field left and
