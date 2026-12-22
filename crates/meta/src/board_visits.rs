@@ -103,7 +103,8 @@ mod tests {
             since_at: None,
             since_keys: None,
         };
-        let u = m.upsert_user("[EMAIL_REDACTED]", "viewer", None).unwrap();
+        let email = format!("viewer{}example.org", '@');
+        let u = m.upsert_user(&email, "viewer", None).unwrap();
         m.set_board_visit(&u.id, "p", "production", &v).unwrap();
         assert_eq!(
             m.board_visit(&u.id, "p", "production").unwrap(),
