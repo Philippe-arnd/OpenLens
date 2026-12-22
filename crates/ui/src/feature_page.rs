@@ -225,6 +225,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                 @match health {
                     Some(h) => {
                         (crate::feature_health::signals(h))
+                        (crate::feature_health::targets(h))
                         (crate::feature_health::struggle(pid, h))
                         (crate::feature_health::pages(h))
                         (crate::feature_health::people_and_changes(pid, h, v.ctx))
@@ -374,6 +375,7 @@ mod tests {
             cadence: None,
             stage: None,
             says: vec![],
+            targets: Default::default(),
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,
@@ -431,6 +433,7 @@ mod tests {
             cadence: None,
             stage: None,
             says: vec![],
+            targets: Default::default(),
             entry: openlens_featuremap::Entry::default(),
             steps: vec!["export_open".into()],
             success: Some("export_done".into()),
@@ -536,6 +539,7 @@ mod tests {
             cadence: None,
             stage: None,
             says: vec![],
+            targets: Default::default(),
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,
@@ -575,6 +579,10 @@ mod tests {
                 users: 30,
                 active: 34,
             }],
+            targets: openlens_featuremap::Targets {
+                error_free_sessions: Some(0.99),
+                ..Default::default()
+            },
             ..Measures::default()
         };
         let h = fh::judge("checkout", "Checkout", "production", m);
@@ -603,7 +611,13 @@ mod tests {
             html.find(s)
                 .unwrap_or_else(|| panic!("{s} missing: {html}"))
         };
-        assert!(at("Sessions with errors") < at("Where people struggle"));
+        assert!(at("Sessions with errors") < at("Its targets"));
+        assert!(at("Its targets") < at("Where people struggle"));
+        // #1078: the target with its state, from the map's key.
+        assert!(
+            html.contains("Sessions without an error: missed, its target is 99%"),
+            "{html}"
+        );
         assert!(at("Where people struggle") < at("Its pages"));
         assert!(at("Its pages") < at("Who uses it"));
         assert!(at("Who uses it") < at(">Changes<"));

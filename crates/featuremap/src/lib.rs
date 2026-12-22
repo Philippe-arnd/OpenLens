@@ -12,6 +12,7 @@ mod facts;
 mod outcomes;
 mod paths;
 mod resolver;
+mod targets;
 pub use facts::{CADENCES, MAX_SAY_CHARS, MAX_SAYS, STAGES};
 pub use outcomes::{MAX_OUTCOMES, MEASURES, Outcome, check_measure};
 pub use paths::{
@@ -19,6 +20,7 @@ pub use paths::{
     TouchedFeature, check_code_path, code_path_matches, touched_features,
 };
 pub use resolver::Resolver;
+pub use targets::{MAX_TARGET_MS, Targets};
 
 use serde::{Deserialize, Serialize};
 
@@ -151,6 +153,10 @@ pub struct Feature {
     /// other personal data. Ask's brief lists them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub says: Vec<String>,
+    /// Quality targets (#1078, D-173): the bar feature health holds it to,
+    /// in place of D-169's fixed rule for each one set.
+    #[serde(default, skip_serializing_if = "Targets::is_empty")]
+    pub targets: Targets,
     /// Where the feature starts.
     #[serde(default)]
     pub entry: Entry,
@@ -405,6 +411,7 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
             ));
         }
         facts::validate(f, &p, &mut v);
+        targets::validate(f, &p, &mut v);
         for (j, old) in f.renamed_from.iter().enumerate() {
             if !valid_key(old) {
                 v.push(err(

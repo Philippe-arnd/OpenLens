@@ -43,6 +43,8 @@ fn fine() -> Measures {
         roles: Vec::new(),
         unread: Vec::new(),
         retiring: false,
+        completion: None,
+        targets: openlens_featuremap::Targets::default(),
     }
 }
 
@@ -341,4 +343,296 @@ async fn its_pages_are_read_in_its_environment_or_in_every_one() {
         .await
         .unwrap();
     assert_eq!(paths(every), ["/export", "/export/csv"]);
+}
+
+/// #1078 (D-173): the targets of `m`'s feature.
+fn with(mut m: Measures, t: openlens_featuremap::Targets) -> Measures {
+    m.targets = t;
+    m
+}
+
+fn no_targets() -> openlens_featuremap::Targets {
+    openlens_featuremap::Targets::default()
+}
+
+/// The check of `measure`.
+fn state<'a>(h: &'a FeatureHealth, measure: &str) -> &'a TargetCheck {
+    h.targets
+        .iter()
+        .find(|c| c.measure == measure)
+        .unwrap_or_else(|| panic!("no {measure} in {:?}", h.targets))
+}
+
+#[test]
+fn completion_under_its_target_is_used_but_painful_and_named() {
+    let mut m = fine();
+    m.completion = Some(Completion {
+        sessions: 100,
+        completed: 60,
+        ..Completion::default()
+    });
+    let h = verdict(with(
+        m.clone(),
+        openlens_featuremap::Targets {
+            completion: Some(0.8),
+            ..no_targets()
+        },
+    ));
+    assert_eq!(h.verdict, Verdict::Painful);
+    assert_eq!(state(&h, "completion").state, targets::MISSED);
+    assert!(
+        h.reasons.iter().any(|r| r
+            == "60% of the sessions that used it completed its task, under its target of 80% (60 of 100, last 30 days)."),
+        "{:?}",
+        h.reasons
+    );
+    assert!(
+        h.summary
+            .contains("only 60% of its sessions complete its task"),
+        "{}",
+        h.summary
+    );
+
+    // Met: healthy, and the summary says so.
+    let h = verdict(with(
+        m,
+        openlens_featuremap::Targets {
+            completion: Some(0.6),
+            ..no_targets()
+        },
+    ));
+    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    assert_eq!(state(&h, "completion").state, targets::MET);
+    assert!(h.summary.contains("it meets its target"), "{}", h.summary);
+}
+
+#[test]
+fn a_target_on_too_small_a_sample_is_unchecked_never_met() {
+    let mut m = fine();
+    m.completion = Some(Completion {
+        sessions: MIN_SESSIONS - 4,
+        completed: MIN_SESSIONS - 4,
+        ..Completion::default()
+    });
+    m.said = Some(Said {
+        total: 3,
+        rated: 3,
+        mean: Some(2.0),
+        latest: None,
+    });
+    let h = verdict(with(
+        m,
+        openlens_featuremap::Targets {
+            completion: Some(0.8),
+            rating: Some(4.0),
+            ..no_targets()
+        },
+    ));
+    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    assert_eq!(state(&h, "completion").state, targets::UNCHECKED);
+    assert_eq!(state(&h, "rating").state, targets::UNCHECKED);
+    assert!(
+        h.unchecked.iter().any(|u| u
+            == "Task completion target (80%): only 6 sessions used it in the last 30 days, 10 are needed."),
+        "{:?}",
+        h.unchecked
+    );
+    assert!(
+        h.unchecked
+            .iter()
+            .any(|u| u.starts_with("Mean rating target (4.0 / 5): only 3 ratings")),
+        "{:?}",
+        h.unchecked
+    );
+    // The rating target replaced the generic line, not added to it.
+    assert!(!h.unchecked.iter().any(|u| u.starts_with("Feedback")));
+    assert!(!h.summary.contains("meets"), "{}", h.summary);
+
+    // Too few people: nothing is judged, no draft either.
+    let mut m = fine();
+    m.use_.active = MIN_ACTIVE - 1;
+    let h = verdict(with(
+        m,
+        openlens_featuremap::Targets {
+            error_free_sessions: Some(0.99),
+            ..no_targets()
+        },
+    ));
+    assert_eq!(h.verdict, Verdict::NotEnoughData);
+    assert_eq!(state(&h, "error_free_sessions").state, targets::UNCHECKED);
+    assert!(h.target_drafts.is_empty());
+}
+
+#[test]
+fn a_target_replaces_only_the_rule_it_matches() {
+    let errors = |with_errors: i64, target: f64| {
+        let mut m = fine();
+        m.errors.with_errors = with_errors;
+        verdict(with(
+            m,
+            openlens_featuremap::Targets {
+                error_free_sessions: Some(target),
+                ..no_targets()
+            },
+        ))
+    };
+    // Looser than the fixed rule: 6% of sessions with an error is fine
+    // for a feature held to 90% without one.
+    let h = errors(12, 0.9);
+    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    assert_ne!(h.signals[1].tone, "bad");
+    // Stricter: 2% is painful for one held to 99%, and the reason says so.
+    let h = errors(4, 0.99);
+    assert_eq!(h.verdict, Verdict::Painful);
+    assert_eq!(h.signals[1].tone, "bad");
+    assert!(
+        h.reasons[0].ends_with("; its target is 99% of sessions without an error."),
+        "{:?}",
+        h.reasons
+    );
+    // Half of the sessions with an error is still broken, whatever the
+    // target: no target hides a broken feature.
+    assert_eq!(errors(110, 0.4).verdict, Verdict::Broken);
+
+    // A stopped success event too, with every target met.
+    let mut m = fine();
+    m.use_.success = Some((0, MIN_USERS));
+    let h = verdict(with(
+        m,
+        openlens_featuremap::Targets {
+            error_free_sessions: Some(0.9),
+            rating: Some(4.0),
+            ..no_targets()
+        },
+    ));
+    assert_eq!(h.verdict, Verdict::Broken);
+    assert!(h.targets.iter().all(|c| c.state == targets::MET));
+
+    // A rating target replaces the under-3 rule.
+    let h = verdict(with(
+        fine(),
+        openlens_featuremap::Targets {
+            rating: Some(4.5),
+            ..no_targets()
+        },
+    ));
+    assert_eq!(h.verdict, Verdict::Painful);
+    assert!(
+        h.reasons
+            .iter()
+            .any(|r| r == "Users rate it 4.2 out of 5, under its target of 4.5 / 5 (10 ratings, last 30 days)."),
+        "{:?}",
+        h.reasons
+    );
+    assert_eq!(h.signals[4].tone, "bad");
+}
+
+#[test]
+fn speed_targets_are_judged_page_by_page() {
+    let mut m = fine();
+    m.pages.push(PageHealth {
+        path: "/checkout/pay".into(),
+        events: 100,
+        p75: Some(2600.0),
+        samples: 20,
+        rating: "needs-improvement",
+        inp_p75: Some(350.0),
+        inp_samples: 30,
+        ..PageHealth::default()
+    });
+    let lcp = openlens_featuremap::Targets {
+        lcp_p75_ms: Some(2500.0),
+        ..no_targets()
+    };
+    // The fixed rule only flags a poor page; the target flags this one.
+    assert_eq!(verdict(m.clone()).verdict, Verdict::Healthy);
+    let h = verdict(with(m.clone(), lcp));
+    assert_eq!(h.verdict, Verdict::Painful);
+    let c = state(&h, "lcp_p75_ms");
+    assert_eq!(
+        (c.state, c.page.as_deref(), c.sample),
+        (targets::MISSED, Some("/checkout/pay"), 20)
+    );
+    assert!(
+        h.reasons.iter().any(|r| r
+            == "On /checkout/pay, one visit in four waits 2.6 s or more for the main content, above its target of 2.5 s (last 30 days)."),
+        "{:?}",
+        h.reasons
+    );
+    assert_eq!(h.signals[3].change, "Over target");
+
+    // A page with too few measurements does not miss it.
+    m.pages[1].samples = crate::insights::MIN_GROUP - 1;
+    let h = verdict(with(m.clone(), lcp));
+    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    assert_eq!(state(&h, "lcp_p75_ms").page.as_deref(), Some("/checkout"));
+    assert_eq!(h.signals[3].change, "On target");
+
+    // The response to a click is an added check.
+    let h = verdict(with(
+        m,
+        openlens_featuremap::Targets {
+            inp_p75_ms: Some(200.0),
+            ..no_targets()
+        },
+    ));
+    assert_eq!(h.verdict, Verdict::Painful);
+    assert!(
+        h.reasons.iter().any(|r| r
+            == "On /checkout/pay, one click in four waits 350 ms or more for the page to respond, above its target of 200 ms (last 30 days)."),
+        "{:?}",
+        h.reasons
+    );
+}
+
+#[test]
+fn drafts_hold_it_to_its_last_days_and_never_lower_a_bar() {
+    let mut m = fine();
+    m.completion = Some(Completion {
+        sessions: 150,
+        completed: 120,
+        ..Completion::default()
+    });
+    m.pages[0].inp_p75 = Some(180.0);
+    m.pages[0].inp_samples = 40;
+    let d = verdict(m.clone()).target_drafts;
+    // 120 of 150: the Wilson lower bound is 72.9%; 200 of 200 without an
+    // error: 98.1%.
+    assert_eq!(d.completion, Some(0.72));
+    assert_eq!(d.error_free_sessions, Some(0.98));
+    assert_eq!(d.lcp_p75_ms, Some(1200.0));
+    assert_eq!(d.inp_p75_ms, Some(200.0));
+    assert_eq!(d.rating, Some(4.0));
+
+    // A draft is offered only when stricter than the bar it has today.
+    let t = openlens_featuremap::Targets {
+        completion: Some(0.75),
+        error_free_sessions: Some(0.99),
+        lcp_p75_ms: Some(1000.0),
+        inp_p75_ms: Some(300.0),
+        rating: Some(3.5),
+    };
+    let d = verdict(with(m.clone(), t)).target_drafts;
+    assert_eq!(d.completion, None);
+    assert_eq!(d.error_free_sessions, None);
+    assert_eq!(d.lcp_p75_ms, None);
+    assert_eq!(d.inp_p75_ms, Some(200.0));
+    assert_eq!(d.rating, Some(4.0));
+
+    // Nor where the fixed rule already flags it: a poor page, a share of
+    // errors that is painful, a rating under 3.
+    m.pages[0].p75 = Some(5000.0);
+    m.pages[0].rating = "poor";
+    m.errors.with_errors = 20;
+    m.said = Some(Said {
+        total: 10,
+        rated: 10,
+        mean: Some(2.6),
+        latest: None,
+    });
+    let d = verdict(m).target_drafts;
+    assert_eq!(
+        (d.lcp_p75_ms, d.error_free_sessions, d.rating),
+        (None, None, None)
+    );
 }

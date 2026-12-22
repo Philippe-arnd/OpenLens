@@ -50,6 +50,11 @@ features:
     renamed_from: [editor]   # optional: former keys; their events count here
     server: ["POST /api/entries"]  # optional: key actions on the server (route stats, #594)
     paths: ["src/entries/**", "src/editor/*.ts"]  # optional: code paths, so a release's changed files name the features it touched (#576)
+    targets:                 # optional: the bar it is held to (D-173); feature_health drafts them from its last 30 days
+      completion: 0.8        # share of its sessions that reach its success event
+      error_free_sessions: 0.98  # share of its sessions without an error on its pages
+      lcp_p75_ms: 2500       # each page's main content shown, p75, in ms (inp_p75_ms: a click's response)
+      rating: 4              # mean rating, 1 to 5
   - key: ai-insights
     name: AI insights
     purpose: Weekly reflection generated from past entries.

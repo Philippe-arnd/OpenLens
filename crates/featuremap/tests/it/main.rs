@@ -449,3 +449,99 @@ fn cadence_stage_and_words_are_checked_and_optional() {
         assert!(!yaml.contains(key), "{key} written: {yaml}");
     }
 }
+
+/// #1078 (D-173): quality targets per feature, from a fixed list of
+/// measures, each in its range.
+#[test]
+fn targets_are_checked_and_optional() {
+    let with = |success: &str, extra: &str| {
+        parse(&format!(
+            "features:\n  - key: checkout\n    name: Checkout\n{success}{extra}"
+        ))
+    };
+    let ok = "    success: paid\n";
+    let p = with(
+        ok,
+        "    targets: { completion: 0.8, error_free_sessions: 0.99, lcp_p75_ms: 2500, inp_p75_ms: 200, rating: 4 }\n",
+    );
+    let m = p.map.as_ref().unwrap_or_else(|| panic!("{:?}", p.issues));
+    let t = m.features[0].targets;
+    assert_eq!(
+        (t.completion, t.lcp_p75_ms, t.rating),
+        (Some(0.8), Some(2500.0), Some(4.0))
+    );
+    assert_eq!(
+        t.entries().iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        [
+            "completion",
+            "error_free_sessions",
+            "lcp_p75_ms",
+            "inp_p75_ms",
+            "rating"
+        ]
+    );
+    assert_eq!(parse(&to_yaml(m).unwrap()).map.as_ref(), Some(m));
+    for (success, extra, path) in [
+        (
+            ok,
+            "    targets: { completion: 0 }\n",
+            "features[0].targets.completion",
+        ),
+        (
+            ok,
+            "    targets: { completion: 1.2 }\n",
+            "features[0].targets.completion",
+        ),
+        (
+            ok,
+            "    targets: { error_free_sessions: -0.5 }\n",
+            "features[0].targets.error_free_sessions",
+        ),
+        (
+            ok,
+            "    targets: { lcp_p75_ms: 0 }\n",
+            "features[0].targets.lcp_p75_ms",
+        ),
+        (
+            ok,
+            "    targets: { inp_p75_ms: 90000 }\n",
+            "features[0].targets.inp_p75_ms",
+        ),
+        (
+            ok,
+            "    targets: { rating: 6 }\n",
+            "features[0].targets.rating",
+        ),
+        (
+            ok,
+            "    targets: { rating: .nan }\n",
+            "features[0].targets.rating",
+        ),
+        // Completion is judged on its success event.
+        (
+            "",
+            "    targets: { completion: 0.8 }\n",
+            "features[0].targets.completion",
+        ),
+    ] {
+        let p = with(success, extra);
+        assert!(p.map.is_none(), "{extra} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && i.path == path),
+            "{extra}: {:?}",
+            p.issues
+        );
+    }
+    // A measure OpenLens does not compute is refused.
+    assert!(
+        with(ok, "    targets: { bounce_rate: 0.3 }\n")
+            .map
+            .is_none()
+    );
+    // Without them: nothing written back.
+    let m = with(ok, "").map.unwrap();
+    assert!(m.features[0].targets.is_empty());
+    assert!(!to_yaml(&m).unwrap().contains("targets"));
+}

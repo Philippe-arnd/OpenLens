@@ -1,13 +1,14 @@
 //! A feature's health on its page (#1062): the five signals behind the
-//! verdict, where people struggle on it, its pages with their speed and
-//! the cause of a slow one, who uses it and what changed it. The verdict
-//! and every word of it come from the engine's `features.health`; this
-//! file lays them out.
+//! verdict, its quality targets (#1078), where people struggle on it, its
+//! pages with their speed and the cause of a slow one, who uses it and
+//! what changed it. The verdict and every word of it come from the
+//! engine's `features.health`; this file lays them out.
 
 use maud::{Markup, html};
 use openlens_engine::FeatureContext;
 use openlens_engine::feature_health::{
-    FRICTION_DAYS, FeatureHealth, MAX_GROUPS, NOT_READ, PageHealth, Unread,
+    DAYS, FRICTION_DAYS, FeatureHealth, MAX_GROUPS, NOT_READ, PageHealth, TargetCheck, Unread,
+    targets,
 };
 
 /// The class of a tone, none for muted (the figure keeps the ink).
@@ -47,6 +48,73 @@ pub(crate) fn signals(h: &FeatureHealth) -> Markup {
                     @for u in &h.unchecked { li.muted { "Not checked. " (u) } }
                 }
                 p.muted.small { (h.note) }
+            }
+        }
+    }
+}
+
+/// One target's row: its value in its state's tone, the state with the
+/// target, and what it was judged on.
+fn target_row(c: &TargetCheck) -> (String, &'static str, String, String) {
+    let value = c
+        .value
+        .map_or_else(|| "—".to_owned(), |v| targets::show(c.measure, v));
+    let target = targets::show(c.measure, c.target);
+    let (tone, state) = match c.state {
+        targets::MET => ("tone-good", format!("met, its target is {target}")),
+        targets::MISSED => ("tone-bad", format!("missed, its target is {target}")),
+        _ => (
+            "",
+            c.why.as_ref().map_or_else(
+                || format!("not checked, its target is {target}"),
+                |w| format!("not checked ({target}): {w}"),
+            ),
+        ),
+    };
+    let on = match (c.measure, c.page.as_deref()) {
+        (_, Some(p)) => format!("{p}, {} measurements", c.sample),
+        ("rating", _) => format!("{} ratings", c.sample),
+        _ => format!("{} sessions", c.sample),
+    };
+    (value, tone, format!("{}: {state}", c.label), on)
+}
+
+/// Its quality targets (#1078, D-173), each met, missed or not checked;
+/// then the targets its last days support, stricter than its bar today,
+/// for the agent to write into the map once a person accepts them. The
+/// map is edited in `openlens.features.yaml` or by the agent, not here.
+pub(crate) fn targets(h: &FeatureHealth) -> Markup {
+    let drafts = h.target_drafts.entries();
+    if h.targets.is_empty() && drafts.is_empty() {
+        return html! {};
+    }
+    html! {
+        section aria-labelledby="its-targets-h" {
+            div.sec-head { h2 #its-targets-h { "Its targets" } span.lbl { "From the feature map, last " (DAYS) " days" } }
+            @if h.targets.is_empty() {
+                p.empty-line { "No target in the feature map: it is judged with the fixed rules." }
+            } @else {
+                ul.card.struggle.its-pages role="list" {
+                    @for c in &h.targets {
+                        @let (v, t, state, on) = target_row(c);
+                        li {
+                            code { (c.measure) }
+                            span class={ "sp " (t) } { (v) }
+                            span.lbl.why { (state) }
+                            span.lbl { (on) }
+                        }
+                    }
+                }
+            }
+            @if !drafts.is_empty() {
+                p.small {
+                    "Its last " (DAYS) " days support stricter targets: "
+                    @for (i, (k, v)) in drafts.iter().enumerate() {
+                        @if i > 0 { " · " }
+                        code { (k) ": " (v) }
+                    }
+                    ". Your agent writes the ones you accept into the feature map."
+                }
             }
         }
     }

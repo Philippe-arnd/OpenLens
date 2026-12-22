@@ -139,3 +139,65 @@ async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
         r.note
     );
 }
+
+/// #1078 (D-173): a feature held to a completion target it misses reads
+/// used but painful through the API, the target named in its reason.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feature_under_its_completion_target_reads_used_but_painful() {
+    let h = harness();
+    h.state
+        .meta
+        .save_feature_map(
+            "default",
+            "features:\n  - key: checkout\n    name: Checkout\n    entry: { routes: ['/checkout'] }\n    success: paid\n    targets: { completion: 0.9 }\n",
+        )
+        .unwrap();
+    let at = (chrono::Utc::now() - chrono::Duration::minutes(10)).to_rfc3339();
+    let ev = |name: &str, who: &str| {
+        serde_json::json!({"event": name, "distinct_id": who, "session_id": format!("s-{who}"), "timestamp": at,
+            "properties": {"$pathname": "/checkout", "$environment": "production"}})
+    };
+    let mut events = Vec::new();
+    // Every buyer opens the checkout; half of them pay.
+    for i in 0..BUYERS {
+        let who = format!("b{i}");
+        events.push(ev("$pageview", &who));
+        if i % 2 == 0 {
+            events.push(ev("paid", &who));
+        }
+    }
+    let (status, _) = post(
+        &h,
+        "/capture",
+        serde_json::json!({ "key": h.key, "batch": events })
+            .to_string()
+            .into_bytes(),
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+
+    let r = get(
+        &h,
+        "/api/projects/default/features/checkout/health",
+        None,
+        true,
+    )
+    .await;
+    let health: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(health["verdict"], "used_but_painful", "{health}");
+    let completion = &health["measures"]["completion"];
+    assert_eq!(completion["sessions"], BUYERS, "{health}");
+    assert_eq!(completion["completed"], BUYERS / 2, "{health}");
+    assert_eq!(health["targets"][0]["measure"], "completion", "{health}");
+    assert_eq!(health["targets"][0]["state"], "missed", "{health}");
+    assert!(
+        health["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap().contains("under its target of 90%")),
+        "{health}"
+    );
+}

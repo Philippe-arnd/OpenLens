@@ -99,13 +99,22 @@ impl Command for Health {
             environment: Some(env.clone()),
             ..Filter::default()
         };
-        let (usage, errors, roles, speed, found, said) = futures::join!(
+        // Its tasks (D-165), for a completion target and its draft: only
+        // with a success event declared.
+        let completion = async {
+            match feature.success.as_deref() {
+                Some(ok) => Some(read::completion(q, &p.id, &src, &f, &key, ok).await),
+                None => None,
+            }
+        };
+        let (usage, errors, roles, speed, found, said, completion) = futures::join!(
             read::usage(q, &p.id, &src, &f, &key, feature.success.as_deref()),
             read::errors(q, &p.id, &src, &f, &key, &paths),
             read::roles(q, &p.id, &src, &f, &key),
             read::speed(q, &p.id, &src, &f, &pages),
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
             crate::feedback::feedback(q, &p.id, &f, Some(key.as_str()), DAYS, caller.detail, 1),
+            completion,
         );
         let (mut pages, speed) = speed.unwrap_or_else(|_| {
             unread.push(Unread::Speed);
@@ -171,6 +180,14 @@ impl Command for Health {
             unread.push(Unread::Roles);
             Vec::new()
         });
+        let completion = match completion {
+            Some(Ok(c)) => Some(c),
+            Some(Err(_)) => {
+                unread.push(Unread::Completion);
+                None
+            }
+            None => None,
+        };
         let m = Measures {
             use_,
             errors,
@@ -181,6 +198,8 @@ impl Command for Health {
             roles,
             unread,
             retiring: feature.is_retiring(),
+            completion,
+            targets: feature.targets,
         };
         Ok(feature_health::judge(&key, &feature.name, &env, m))
     }
