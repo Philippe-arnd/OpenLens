@@ -405,7 +405,9 @@ async fn with_pages<H: Host>(host: &H, p: &Project, mut f: Filter) -> Result<Fil
     let Some((map, _)) = host.feature_map(&p.id).await else {
         return Ok(f);
     };
-    let key = map.current_key(&asked).map_or(asked, str::to_owned);
+    let key = map
+        .current_key(&asked)
+        .map_or_else(|| asked.clone(), str::to_owned);
     let filters = crate::Filters {
         environment: f
             .environment
