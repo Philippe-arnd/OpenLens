@@ -208,12 +208,14 @@ pub(super) async fn player_page(
         openlens_engine::commands::replays::Digest::run(&state, &caller, input)
     );
     let comments = comments.ok().and_then(Result::ok).unwrap_or_default();
+    // Only the engine's curated refusals reach the reader; the rest (store
+    // and query internals) goes to the log.
     let why = match &digest {
-        Err(
-            openlens_engine::commands::Error::Invalid(m)
-            | openlens_engine::commands::Error::Unavailable(m),
-        ) => m.clone(),
-        Err(_) => "the digest cannot be computed right now.".to_owned(),
+        Err(openlens_engine::commands::Error::Invalid(m)) => m.clone(),
+        Err(e) => {
+            tracing::warn!(err = %e, "replay digest failed");
+            "it cannot be computed right now.".to_owned()
+        }
         Ok(_) => String::new(),
     };
     let tz = auth::tz_for(&state, &headers);

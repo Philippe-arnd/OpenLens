@@ -37,8 +37,7 @@ pub struct Context {
 /// The days of other sessions read for the same error: the frictions'
 /// longest window (D-155), within the 30 days recordings are kept.
 pub const SAME_ERROR_DAYS: i64 = 14;
-/// The most sessions with the same error looked up among the events;
-/// the recorded ones among them are kept.
+/// The most sessions with the same error read from the events.
 const SAME_ERROR_LOOKUP: usize = 50;
 
 fn opt(r: &Map<String, Value>, k: &str) -> Option<String> {
@@ -90,19 +89,31 @@ pub(crate) async fn context(
     })
 }
 
-/// The other sessions with an error of the same group (the Errors page's
-/// fingerprint) as one of `session`'s errors, in the last
-/// [`SAME_ERROR_DAYS`] days, the latest first, at most
-/// [`SAME_ERROR_LOOKUP`]: recorded or not, the caller keeps the recorded
-/// ones. `started` places the session's own errors.
+/// The sessions of `recorded` (recording ids) with an error of the same
+/// group (the Errors page's fingerprint) as one of `session`'s errors, in
+/// the last [`SAME_ERROR_DAYS`] days, the latest first, at most
+/// [`SAME_ERROR_LOOKUP`]. Filtered on the recordings before the limit:
+/// most sessions are not recorded. `started` places the session's own
+/// errors.
 pub(crate) async fn same_error(
     q: &QueryEngine,
     project: &str,
     src: &str,
     session: &str,
+    recorded: &[String],
     started: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<Vec<String>> {
+    // Recording ids are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals.
+    let ids: Vec<String> = recorded
+        .iter()
+        .filter(|s| openlens_replay::valid_id(s) && s.as_str() != session)
+        .map(|s| format!("'{s}'"))
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = ids.join(", ");
     let fp = crate::errors::FINGERPRINT;
     let (a, b) = (
         (started - Duration::days(1)).format("%Y-%m-%d"),
@@ -114,7 +125,7 @@ pub(crate) async fn same_error(
            FROM {src} WHERE date >= '{a}' AND date <= '{b}' AND event = '$error' AND session_id = $session) m), \
          other AS (SELECT session_id, timestamp, {fp} AS fp FROM (SELECT session_id, timestamp, \
            error_message AS msg, error_source AS source FROM {src} WHERE date >= '{since}' \
-           AND event = '$error' AND session_id IS NOT NULL AND session_id <> $session) o) \
+           AND event = '$error' AND session_id IN ({ids})) o) \
          SELECT session_id AS s FROM other WHERE fp IN (SELECT fp FROM mine) \
          GROUP BY session_id ORDER BY max(timestamp) DESC LIMIT {SAME_ERROR_LOOKUP}"
     );

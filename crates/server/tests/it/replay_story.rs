@@ -35,6 +35,11 @@ async fn the_replay_page_tells_what_happened_without_recorded_text() {
             serde_json::json!({"$pathname": "/checkout", "$kind": "error", "$message": "cart.items is undefined"}),
         ));
     }
+    // Many later sessions hit it too, unrecorded: they must not push the
+    // recorded one out of the lookup.
+    for i in 0..60 {
+        events.push(serde_json::json!({"event": "$error", "distinct_id": format!("n{i}"), "session_id": format!("noise-{i}"), "timestamp": at(30_000 + i), "properties": {"$pathname": "/checkout", "$kind": "error", "$message": "cart.items is undefined"}}));
+    }
     let (status, _) = post(
         &h,
         "/capture",

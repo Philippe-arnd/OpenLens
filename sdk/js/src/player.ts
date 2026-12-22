@@ -228,8 +228,9 @@ async function main(): Promise<void> {
     .sort((a, b) => a.t - b.t);
   for (const x of items) log.append(x.li);
   legend.hidden = !legend.childElementCount;
-  // The panel tells the session: the list would say it twice.
-  if (!items.length || story) log.hidden = true;
+  // A panel that lists the moments tells the session: the list would say
+  // it twice. A panel without them (digest not available) leaves it.
+  if (!items.length || steps.length) log.hidden = true;
   // The comment form takes the moment the player is at (paused on focus).
   const form = document.getElementById("ol-comment") as HTMLFormElement | null;
   const atField = form?.querySelector<HTMLInputElement>("input[name=at]");

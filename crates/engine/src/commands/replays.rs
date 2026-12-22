@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Access, Caller, Command, Error, Host};
 use crate::frictions::derive;
 use crate::session_digest::around::{self, Context};
-use crate::session_digest::story::Tally;
+use crate::session_digest::story::{Marker, Part, Tally};
 use crate::session_digest::{self, Kind, Moment};
 
 /// The most other sessions with the same error returned.
@@ -53,9 +53,18 @@ pub struct SessionDigest {
     /// Where the session ran: its release, browser, system, device and
     /// network, each when its events name it.
     pub context: Context,
-    /// Other recorded sessions of the last 14 days with an error of the
-    /// same group as one of this session's, the latest first, at most 5.
+    /// Other recorded sessions of the last 14 days, among the latest
+    /// recordings the player opens, with an error of the same group as one
+    /// of this session's, the latest first, at most 5.
     pub same_error: Vec<SameError>,
+    /// The window told in a few sentences, from every moment before the
+    /// cut (the replay page's panel; an agent reads the moments).
+    #[serde(skip)]
+    pub story: Vec<Part>,
+    /// Dead clicks, U-turns and corrected fields of the window, before the
+    /// cut, for the player's timeline.
+    #[serde(skip)]
+    pub markers: Vec<Marker>,
     /// The moments, in time order, at most 200 and about 40 KiB.
     pub moments: Vec<Moment>,
     /// Moments left out to stay within the bounds.
@@ -147,9 +156,28 @@ impl Command for Digest {
         );
         let built = session_digest::build(&rec, &events, input.from, input.to, &replay);
         let now = Utc::now();
+        // Other sessions with the same error: only among the recordings
+        // the player opens (the latest `openlens_replay::LIST_LIMIT`), and
+        // only when this session met an error.
+        let errored = built.counts.get(&Kind::Error).copied().unwrap_or(0) > 0;
+        let recorded = if errored {
+            let (root, pid) = (host.data_dir().to_path_buf(), p.id.clone());
+            tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let ids: Vec<String> = recorded
+            .iter()
+            .filter(|r| r.session_id != session)
+            .map(|r| r.session_id.clone())
+            .collect();
         let (context, others) = futures::join!(
             around::context(host.query(), &p.id, &src, session, info.started),
-            around::same_error(host.query(), &p.id, &src, session, info.started, now)
+            around::same_error(host.query(), &p.id, &src, session, &ids, info.started, now)
         );
         // Extras: when they cannot be read, the moments still come, and
         // the note says what is missing.
@@ -170,7 +198,7 @@ impl Command for Digest {
             let (root, pid) = (host.data_dir().to_path_buf(), p.id.clone());
             let base = replay.trim_end_matches(session).to_owned();
             tokio::task::spawn_blocking(move || {
-                same_error_rows(&root, &pid, &others, version, &base)
+                same_error_rows(&root, &pid, &recorded, &others, version, &base)
             })
             .await
             .map_err(|e| Error::Unavailable(e.to_string()))?
@@ -202,6 +230,8 @@ impl Command for Digest {
             replay,
             counts: built.counts,
             tally: built.tally,
+            story: built.story,
+            markers: built.markers,
             context,
             same_error,
             moments: built.moments,
@@ -212,17 +242,17 @@ impl Command for Digest {
     }
 }
 
-/// The recorded sessions among `others` (session ids, latest first), at
-/// most [`SAME_ERROR_MAX`], with their tally when cached. `base` is the
-/// players' address up to the session id. Blocking file work.
+/// The recordings of `all` among `others` (session ids, latest first),
+/// at most [`SAME_ERROR_MAX`], with their tally when cached. `base` is
+/// the players' address up to the session id. Blocking file work.
 fn same_error_rows(
     root: &std::path::Path,
     project: &str,
+    all: &[openlens_replay::Summary],
     others: &[String],
     map: i64,
     base: &str,
 ) -> Vec<SameError> {
-    let all = openlens_replay::list_all(root, project).unwrap_or_default();
     let kept: Vec<openlens_replay::Summary> = others
         .iter()
         .filter_map(|id| all.iter().find(|s| s.session_id == *id).cloned())

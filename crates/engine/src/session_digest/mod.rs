@@ -193,6 +193,10 @@ pub(crate) struct Built {
     pub secs: i64,
     /// Frictions and errors in the window, before the cut (#1061).
     pub tally: story::Tally,
+    /// The window's story, told before the cut (#1061).
+    pub story: Vec<story::Part>,
+    /// The window's friction markers for the player, before the cut.
+    pub markers: Vec<story::Marker>,
 }
 
 /// `ms` as `m:ss`, or `h:mm:ss` from an hour.
@@ -359,7 +363,14 @@ pub(crate) fn build(
     let lo = from.map_or(i64::MIN, |s| s.saturating_mul(1000));
     let hi = to.map_or(i64::MAX, |s| s.saturating_mul(1000).saturating_add(999));
     all.retain(|m| m.ms >= lo && m.ms <= hi);
+    for m in &mut all {
+        m.at = clock(m.ms);
+    }
+    // Told from every moment of the window, so the story, the markers and
+    // the tally agree on a long session the cut shortens (#1061).
     let tally = story::Tally::of(&all);
+    let told = story::story(&all);
+    let markers = story::markers(&all);
     let mut counts = BTreeMap::new();
     for m in &all {
         *counts.entry(m.kind).or_insert(0) += 1;
@@ -369,7 +380,6 @@ pub(crate) fn build(
     let mut bytes = 0usize;
     let mut next_from = None;
     for mut m in all {
-        m.at = clock(m.ms);
         m.link = format!("{link}?t={}", m.ms);
         let size = serde_json::to_string(&m).map_or(0, |s| s.len()) + 1;
         if kept.len() >= MAX_MOMENTS || bytes + size > MAX_BYTES {
@@ -386,6 +396,8 @@ pub(crate) fn build(
         next_from,
         secs: length / 1000,
         tally,
+        story: told,
+        markers,
     }
 }
 

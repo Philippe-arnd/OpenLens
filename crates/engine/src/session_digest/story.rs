@@ -57,6 +57,41 @@ impl Tally {
     }
 }
 
+/// A friction the player marks on its timeline (#1061): dead clicks,
+/// U-turns and corrected fields; rage clicks and errors come with the
+/// session's events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Marker {
+    /// Position in the recording, in ms.
+    pub ms: i64,
+    /// What happened.
+    pub kind: Kind,
+    /// What it was on: the label clicked, the page come back to, or the
+    /// field. Data from the app's pages.
+    pub label: Option<String>,
+}
+
+/// The markers of `moments`, in time order.
+#[must_use]
+pub fn markers(moments: &[Moment]) -> Vec<Marker> {
+    moments
+        .iter()
+        .filter_map(|m| {
+            let label = match m.kind {
+                Kind::DeadClick => m.label.clone(),
+                Kind::UTurn => m.page.clone(),
+                Kind::Correction => m.field.clone(),
+                _ => return None,
+            };
+            Some(Marker {
+                ms: m.ms,
+                kind: m.kind,
+                label,
+            })
+        })
+        .collect()
+}
+
 /// The moments a friction count counts.
 #[must_use]
 pub fn is_friction(kind: Kind) -> bool {

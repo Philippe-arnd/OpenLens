@@ -149,7 +149,7 @@ pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
             @match v.digest {
                 Err(why) => p.muted { "Not available for this session: " (why) },
                 Ok(d) => {
-                    p.story-text { (parts(&story::story(&d.moments))) }
+                    p.story-text { (parts(&d.story)) }
                     div.tag-list { (tally_tags(&d.tally)) }
                     ol.moments {
                         @for m in &d.moments {
@@ -177,24 +177,11 @@ pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
 }
 
 /// The friction moments the player marks on its timeline: dead clicks,
-/// U-turns and corrected fields (rage clicks and errors come with the
-/// session's events), as JSON for `data-frictions`.
+/// U-turns and corrected fields of the whole session, not only the listed
+/// moments (rage clicks and errors come with the session's events), as
+/// JSON for `data-frictions`.
 pub(crate) fn markers(v: &ReplayView<'_>) -> Option<String> {
-    let d = v.digest.ok()?;
-    let list: Vec<serde_json::Value> = d
-        .moments
-        .iter()
-        .filter_map(|m| {
-            let label = match m.kind {
-                Kind::DeadClick => m.label.as_deref(),
-                Kind::UTurn => m.page.as_deref(),
-                Kind::Correction => m.field.as_deref(),
-                _ => return None,
-            };
-            Some(serde_json::json!({ "ms": m.ms, "kind": m.kind, "label": label }))
-        })
-        .collect();
-    Some(serde_json::Value::Array(list).to_string())
+    serde_json::to_string(&v.digest.ok()?.markers).ok()
 }
 
 /// *Other sessions with the same error*: shown when the session met an
@@ -204,7 +191,9 @@ pub(crate) fn same_error(p: &ProjectInfo<'_>, v: &ReplayView<'_>) -> Markup {
     let Ok(d) = v.digest else {
         return html! {};
     };
-    if d.tally.errors == 0 {
+    // Matched on `$error` groups only: a failed request alone is no error
+    // of a group.
+    if d.counts.get(&Kind::Error).copied().unwrap_or(0) == 0 {
         return html! {};
     }
     html! {
@@ -279,11 +268,13 @@ mod tests {
             started: "2026-12-22 13:58:00".into(),
             secs: 30,
             replay: "/p/x/replays/s1".into(),
-            counts: Default::default(),
+            counts: [(Kind::Error, 1)].into_iter().collect(),
             tally: Tally {
                 frictions: 1,
                 errors: 1,
             },
+            story: story::story(&moments),
+            markers: story::markers(&moments),
             context: Default::default(),
             same_error: vec![openlens_engine::commands::replays::SameError {
                 session: "s2".into(),
@@ -341,6 +332,25 @@ mod tests {
         );
     }
 
+    /// A failed request alone counts as an error but matches no error
+    /// group: no same-error section.
+    #[test]
+    fn only_an_error_of_a_group_lists_the_same_error() {
+        let mut d = digest();
+        d.counts = [(Kind::FailedRequest, 1)].into_iter().collect();
+        let v = ReplayView {
+            recordings: &[],
+            digest: Ok(&d),
+            tz: "UTC",
+        };
+        let info = ProjectInfo {
+            id: "x",
+            name: "X",
+            key: "k",
+        };
+        assert!(same_error(&info, &v).0.is_empty());
+    }
+
     #[test]
     fn an_unreadable_digest_says_so_and_marks_nothing() {
         let v = ReplayView {
@@ -350,6 +360,8 @@ mod tests {
         };
         let html = panel("/p/x/replays/s", &v).into_string();
         assert!(html.contains("What happened") && html.contains("cannot be read"));
+        // No moment link: the player keeps its own event list.
+        assert!(!html.contains("data-t="));
         assert!(markers(&v).is_none());
         assert!(
             same_error(
