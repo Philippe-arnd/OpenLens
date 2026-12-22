@@ -875,6 +875,7 @@ async fn person(
         plans,
         replays,
         events,
+        story,
     } = match explore::GetPerson::run(&state, &Caller::default(), input).await {
         Ok(prof) => prof,
         Err(Error::Invalid(_)) => {
@@ -895,6 +896,7 @@ async fn person(
             "dashboard": format!("/p/{}/replays/{}", p.id, r.session_id),
         })).collect::<Vec<_>>(),
         "events": events,
+        "story": story,
     }))
     .into_response()
 }

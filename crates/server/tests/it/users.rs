@@ -1,4 +1,4 @@
-//! Users and visitors in the digest (#950, D-150).
+//! Users and visitors in the digest (#950, D-150), and a person's story (#1063).
 
 use super::*;
 
@@ -61,4 +61,21 @@ async fn the_digest_counts_people_as_users_and_robots_as_nobody() {
         md.contains("**Active users:** 1 ") && md.contains("**All visitors:** 6 "),
         "{md}"
     );
+}
+
+/// A person's timeline carries their story (#1063): someone just active
+/// is neither at risk nor gone, and has a stage in words.
+#[tokio::test]
+async fn a_persons_timeline_tells_whether_they_are_leaving() {
+    let h = harness();
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    let resp = get(&h, "/api/projects/default/people/u1", None, true).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["story"]["risk"], "steady", "{}", v["story"]);
+    assert!(v["story"]["stage_label"].is_string());
 }

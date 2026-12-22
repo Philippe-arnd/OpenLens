@@ -333,7 +333,7 @@ impl ChurnLine {
 /// One row per identified user over the window `w`: `distinct_id`,
 /// `role`, `first` and `last` (interactions only), and the active days in
 /// the last churn window `c` (`recent`) and in the one before (`before`).
-fn users_sql(src: &str, w: &str, ident: &str, c: i64) -> String {
+pub(crate) fn users_sql(src: &str, w: &str, ident: &str, c: i64) -> String {
     format!(
         "SELECT distinct_id, max(role) AS role, CAST(min(timestamp) AS VARCHAR) AS first, \
          CAST(max(timestamp) AS VARCHAR) AS last, \
@@ -370,17 +370,17 @@ async fn cancelled(
 
 /// A user of [`users_sql`]: their first and last active days, the days
 /// since, whether they cancelled, and whether they churned.
-struct Life {
-    id: String,
-    first: NaiveDate,
-    last: NaiveDate,
-    idle: i64,
-    explicit: bool,
-    gone: bool,
+pub(crate) struct Life {
+    pub id: String,
+    pub first: NaiveDate,
+    pub last: NaiveDate,
+    pub idle: i64,
+    pub explicit: bool,
+    pub gone: bool,
 }
 
 /// The user of a [`users_sql`] row, `today`, with the churn window `c`.
-fn life(
+pub(crate) fn life(
     r: &Map<String, Value>,
     today: NaiveDate,
     c: i64,
@@ -401,6 +401,16 @@ fn life(
         explicit,
         gone: idle > c || explicit,
     })
+}
+
+/// The at-risk rule of [`AtRisk`], for a user who has not churned:
+/// quiet for over half the churn window `c` (`idle` days since their last
+/// active day), and active on fewer days in the last window (`recent`)
+/// than in the one before (`before`). The churn section and the person
+/// page (#1063) both judge with it.
+#[must_use]
+pub fn is_at_risk(idle: i64, c: i64, recent: i64, before: i64) -> bool {
+    idle * 2 > c && recent < before
 }
 
 /// Active in the window before the last one, which starts at `start`:
@@ -533,7 +543,7 @@ pub async fn churn(
         } else {
             let recent = int(r, "recent");
             let before = int(r, "before");
-            if idle * 2 > c && recent < before {
+            if is_at_risk(idle, c, recent, before) {
                 out.at_risk.push(AtRisk {
                     distinct_id: id,
                     role: text(r, "role"),

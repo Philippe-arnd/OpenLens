@@ -22,6 +22,11 @@ pub struct PersonPage<'a> {
     pub replays: &'a [openlens_replay::Summary],
     /// Their latest events, newest first.
     pub events: &'a [EventRow],
+    /// Plans over time: (raw plan, since), oldest first.
+    pub plans: &'a [(String, String)],
+    /// At risk and why, stage, first touch, latest session, features
+    /// (#1063); `None` when it could not be read.
+    pub story: Option<&'a openlens_engine::person_story::Story>,
 }
 
 /// A person's profile (#222): who they are, their role over time, their
@@ -40,6 +45,8 @@ pub fn person(
         roles,
         replays,
         events,
+        plans,
+        story,
     } = view;
     use crate::detail::{
         confirm_dialog, confirm_href, danger_item, danger_zone, entity, typed_form,
@@ -51,15 +58,13 @@ pub fn person(
     let tf = |t: &str| local_time(t, tz, false);
     let page = format!("/p/{}/people/{}", p.id, url_enc(who));
     let all_events = format!("/p/{}/events?person={}&days=90", p.id, url_enc(who));
+    // Who they are in one line (v3 D5): "Maintainer at Acme · since 3 Nov".
     let facts = html! {
         @if let Some(x) = person {
-            dl.facts {
-                @if let Some(r) = &x.role { div { dt { "Role" } dd { span.tag.tone-accent { (r) } } } }
-                @if let Some(a) = &x.account { div { dt { "Account" } dd { (a) } } }
-                @if let Some(pl) = &x.plan { div { dt { "Plan" } dd { (pl) } } }
-                @if let Some(s) = &x.signed_up { div { dt { "Signed up" } dd { (tf(s)) } } }
-                div { dt { "First seen" } dd { (tf(&x.first_seen)) } }
-                div { dt { "Last login" } dd { (tf(&x.last_seen)) } }
+            p.muted {
+                (x.role.as_deref().unwrap_or("No role sent"))
+                @if let Some(a) = x.account.as_deref().filter(|a| !a.is_empty()) { " at " (a) }
+                " · since " (crate::person_story::short_day(x.signed_up.as_deref().unwrap_or(&x.first_seen), tz))
             }
         } @else { p.muted { "Anonymous visitor, never logged in." } }
     };
@@ -85,6 +90,7 @@ pub fn person(
                     }))
                 }
             }))
+            (crate::person_story::story_parts(p.id, who, story, plans, person.and_then(|x| x.plan.as_deref()), replays.len(), tz))
             div.kpis {
                 section.card.mini aria-labelledby="p-role" {
                     h2 #p-role { (icon("users")) "Role over time" }

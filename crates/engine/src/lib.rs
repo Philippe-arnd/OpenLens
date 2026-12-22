@@ -66,6 +66,7 @@ pub mod mapsessions;
 pub mod mapshape;
 mod pages;
 mod people;
+pub mod person_story;
 pub mod plans;
 pub mod reach;
 pub mod reads;
