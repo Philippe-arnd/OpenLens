@@ -249,10 +249,7 @@ async fn the_action_and_its_ticket_name_the_outcome_of_the_cards_feature() {
     )
     .map;
     assert!(h.map.is_some());
-    assert_eq!(
-        named(next(&h, &p).await),
-        ["People buy what they came for"]
-    );
+    assert_eq!(named(next(&h, &p).await), ["People buy what they came for"]);
     let d = tickets::draft(
         &h,
         &p,
