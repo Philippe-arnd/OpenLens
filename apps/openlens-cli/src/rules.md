@@ -20,7 +20,7 @@
   lists the candidates; never remove a feature on it alone.
 - Never turn on the mood check (the SDK asking users "How's it going today?") yourself: it changes
   what the app's users see. Propose it with `request_approval` (command `mood.set`), and a person
-  approves it. `mood_check` says whether it is on.
+  approves it. `mood` says whether it is on.
 - When you add or rename a user role, map its raw value under `roles:`.
 - If the app sells plans and sends `plan` to `identify()`, keep `plans:` current like `roles:`:
   the canonical plans from lowest to highest, each with the raw values the code uses under `match`,

@@ -114,7 +114,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("announcements.send", "set_announcement_sending"),
     // The mood check (#1083, D-177): read here; `mood.set` is filed with
     // `request_approval` (below).
-    ("mood.get", "mood_check"),
+    ("mood.get", "mood"),
     // The public status page (#561).
     ("status_page.get", "status_page"),
     ("status_page.set", "set_status_page"),
