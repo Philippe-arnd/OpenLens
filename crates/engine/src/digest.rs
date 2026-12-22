@@ -60,6 +60,11 @@ pub struct Digest {
     /// first: (release, its verdict and first reason) (#522, D-067; set by
     /// the server from `releases.list`).
     pub releases: Vec<(String, String)>,
+    /// The week's releases counted by verdict, all of them (#1064; set by
+    /// the server from `releases.list`): `releases` lists at most
+    /// [`RELEASE_LINES`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_week: Option<crate::digest_week::ReleasesWeek>,
     /// The feature map was pushed inside the 14 days compared (#1001):
     /// from which version to which, and the latest push's date. Absent
     /// when no completed task's feature was added or changed by a push in
@@ -206,15 +211,12 @@ pub fn mark_map_changes(
     }
 }
 
-/// The digest's release lines from `releases.list` (#522): the
-/// production releases with traffic first seen in the 7 days before
-/// `now`, newest first, at most 5, each with its verdict (or *waiting*)
-/// and its first reason.
-#[must_use]
-pub fn release_lines(
+/// The production releases with traffic first seen in the 7 days before
+/// `now`, newest first, all of them.
+fn week_releases(
     r: &crate::releases::Releases,
     now: chrono::DateTime<chrono::Utc>,
-) -> Vec<(String, String)> {
+) -> Vec<&crate::releases::Release> {
     let since = now - chrono::Duration::days(7);
     let mut rows: Vec<(chrono::DateTime<chrono::Utc>, &crate::releases::Release)> = r
         .releases
@@ -226,9 +228,25 @@ pub fn release_lines(
         })
         .collect();
     rows.sort_by_key(|a| std::cmp::Reverse(a.0));
-    rows.into_iter()
-        .take(5)
-        .map(|(_, x)| {
+    rows.into_iter().map(|(_, x)| x).collect()
+}
+
+/// The release lines the digest lists.
+pub const RELEASE_LINES: usize = 5;
+
+/// The digest's release lines from `releases.list` (#522): the
+/// production releases with traffic first seen in the 7 days before
+/// `now`, newest first, at most [`RELEASE_LINES`], each with its verdict
+/// (or *waiting*) and its first reason.
+#[must_use]
+pub fn release_lines(
+    r: &crate::releases::Releases,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<(String, String)> {
+    week_releases(r, now)
+        .into_iter()
+        .take(RELEASE_LINES)
+        .map(|x| {
             let v = x.verdict.map_or("waiting", |v| v.shown());
             let line = match x.reasons.first() {
                 Some(why) => format!("{v}: {why}"),
@@ -237,6 +255,20 @@ pub fn release_lines(
             (x.release.clone(), line)
         })
         .collect()
+}
+
+/// The week's releases counted by verdict (#1064), all of them and not
+/// only the listed ones: none when none shipped.
+#[must_use]
+pub fn release_week(
+    r: &crate::releases::Releases,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<crate::digest_week::ReleasesWeek> {
+    crate::digest_week::releases_week(
+        week_releases(r, now)
+            .into_iter()
+            .map(|x| (x.release.as_str(), x.verdict)),
+    )
 }
 
 /// Compute the digest (production environment, all roles).
@@ -290,20 +322,6 @@ pub async fn digest(
              FROM {src} WHERE {w} AND event IN ({list}) GROUP BY event"
         ))
     };
-    // Web Vitals this week and the week before (#1064).
-    let vitals_now = crate::vitals::p75_sql(&src, &f.clause(7)?);
-    let week_before = crate::Span {
-        start: 14 * 86_400,
-        end: 7 * 86_400,
-    };
-    let vitals_before =
-        crate::vitals::p75_sql(&src, &f.clause_span(week_before, chrono::Utc::now())?);
-    let (totals, users, v1, v0) = futures::try_join!(
-        q.sql(project, &sql),
-        q.sql(project, &users_sql),
-        q.sql(project, &vitals_now),
-        q.sql(project, &vitals_before)
-    )?;
     let p75s = |rows: &[serde_json::Map<String, serde_json::Value>]| -> Vec<crate::Vital> {
         rows.iter()
             .filter_map(|r| {
@@ -318,8 +336,30 @@ pub async fn digest(
             })
             .collect()
     };
+    // Web Vitals this week and the week before (#1064), apart from the
+    // totals: when they cannot be read they are left out and the digest
+    // still goes out.
+    let vitals = async {
+        let now_sql = crate::vitals::p75_sql(&src, &f.clause(7)?);
+        let week_before = crate::Span {
+            start: 14 * 86_400,
+            end: 7 * 86_400,
+        };
+        let before_sql =
+            crate::vitals::p75_sql(&src, &f.clause_span(week_before, chrono::Utc::now())?);
+        let (v1, v0) = futures::try_join!(q.sql(project, &now_sql), q.sql(project, &before_sql))?;
+        Ok::<_, crate::EngineError>(crate::digest_week::vital_changes(
+            &p75s(&v1.rows[..]),
+            &p75s(&v0.rows[..]),
+        ))
+    };
+    let (core, vitals) = futures::join!(
+        async { futures::try_join!(q.sql(project, &sql), q.sql(project, &users_sql)) },
+        vitals
+    );
+    let (totals, users) = core?;
     let mut d = Digest {
-        vitals: crate::digest_week::vital_changes(&p75s(&v1.rows[..]), &p75s(&v0.rows[..])),
+        vitals: vitals.unwrap_or_default(),
         ..Digest::default()
     };
     if let Some(r) = users.rows.first() {
@@ -462,6 +502,14 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         s.push_str("\n## Releases\n\n");
         for (name, line) in &d.releases {
             s.push_str(&format!("- **{name}:** {line}\n"));
+        }
+        if let Some(more) = d
+            .release_week
+            .as_ref()
+            .map(|w| w.shipped.saturating_sub(d.releases.len()))
+            .filter(|n| *n > 0)
+        {
+            s.push_str(&format!("- and {more} more\n"));
         }
     }
     if !d.frictions.is_empty() {

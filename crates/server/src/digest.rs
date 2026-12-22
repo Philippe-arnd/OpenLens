@@ -61,7 +61,9 @@ pub(crate) async fn compute(
         environment: Some("production".into()),
     };
     if let Ok(r) = List::run(state, &Caller::default(), input).await {
-        d.releases = openlens_engine::release_lines(&r, Utc::now());
+        let now = Utc::now();
+        d.releases = openlens_engine::release_lines(&r, now);
+        d.release_week = openlens_engine::release_week(&r, now);
     }
     // Where people struggled, accounts at risk and feedback (#1064).
     openlens_engine::digest_week::add_week(state, &project.id, &mut d).await;
