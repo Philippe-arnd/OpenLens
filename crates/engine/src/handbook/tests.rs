@@ -92,7 +92,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
   - key: checkout
     name: Checkout
     area: Buying
-    owner: [EMAIL_REDACTED]
+    owner: ana@example.com
     success: paid
     purpose: Pay for the cart
     targets: { completion: 0.8 }

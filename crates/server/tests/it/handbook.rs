@@ -10,7 +10,7 @@ const MAP: &str = "features:
   - key: checkout
     name: Checkout
     area: Buying
-    owner: [EMAIL_REDACTED]
+    owner: ana@example.com
     purpose: Pay for the cart
     entry: { routes: ['/checkout'] }
   - key: export
@@ -39,14 +39,14 @@ async fn the_handbook_lists_every_feature_then_its_verdicts() {
     let ana = h
         .state
         .meta
-        .upsert_user("[EMAIL_REDACTED]", "viewer", None)
+        .upsert_user("ana@example.com", "viewer", None)
         .unwrap();
     h.state
         .meta
         .update_user(
             &ana.id,
             Some("Ana Lima"),
-            "[EMAIL_REDACTED]",
+            "ana@example.com",
             "viewer",
             None,
         )
