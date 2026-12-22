@@ -66,10 +66,14 @@ pub fn info(kpi: &str) -> Option<(String, bool, bool)> {
     Some((label, false, true))
 }
 
+/// A KPI's value now, and its weekly series (Monday, value), oldest
+/// first.
+pub type Values = (Option<f64>, Vec<(String, f64)>);
+
 /// The value now ([`Weeks::now`]) and the weekly series of `kpi`; none
 /// for another KPI.
 #[must_use]
-pub fn values(w: &Weeks, kpi: &str) -> Option<(Option<f64>, Vec<(String, f64)>)> {
+pub fn values(w: &Weeks, kpi: &str) -> Option<Values> {
     let key = key_of(kpi)?;
     let series = w.series.get(key).cloned().unwrap_or_default();
     Some((w.now.get(key).map(|x| x.0), series))
