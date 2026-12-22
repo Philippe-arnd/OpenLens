@@ -241,11 +241,7 @@ pub(crate) fn cards(s: &Sample, replays: &str) -> (Vec<Insight>, Readiness) {
         .filter(|t| discovered(cut, t.p) && t.hit.0 >= MIN_MET && t.gap() >= MIN_GAP - 1e-9)
         .collect();
     let score = |t: &Tested| t.gap() * (t.hit.0 as f64).sqrt() * 2.0;
-    found.sort_by(|x, y| {
-        score(*y)
-            .total_cmp(&score(*x))
-            .then(x.subject.cmp(y.subject))
-    });
+    found.sort_by(|x, y| score(y).total_cmp(&score(x)).then(x.subject.cmp(y.subject)));
     found.truncate(CARDS);
 
     // The latest recorded *Not great* sessions first.
