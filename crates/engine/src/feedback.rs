@@ -12,7 +12,9 @@
 //! it uses. Each key is the feature's current one, so a renamed feature
 //! keeps its texts. While a project admin has it on, the configured model
 //! groups each feature's texts into themes ([`crate::feedback_themes`],
-//! #1127, D-184): only the callers who may read the texts see them.
+//! #1127, D-184), each with how its people behaved against the feature's
+//! other users ([`crate::feedback_behaviour`], #1128, D-185): only the
+//! callers who may read the texts see them.
 //!
 //! What agents recorded (`$feedback_recorded`, #1130, D-183) is listed
 //! with its source. It is second-hand: counted apart (`recorded`), its
@@ -411,6 +413,9 @@ pub async fn feedback(
                 g.themes = crate::feedback_themes::views(ft, list, &middle);
             }
         }
+        // How each theme's people behaved (#1128).
+        crate::feedback_behaviour::fill(q, project, map, f, days, &mut out.groups, &held, store)
+            .await;
     }
     out.groups.sort_by(|a, b| {
         a.feature
