@@ -168,3 +168,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | accepted |
 | [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | amended by [D-166](D-166.md) |
 | [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | accepted |
+| [D-167](D-167.md) | 2026-12-22 | The stylesheet's budget rises to 28 kB gzipped for the v3 data views | accepted |
