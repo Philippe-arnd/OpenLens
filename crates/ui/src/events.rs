@@ -171,7 +171,7 @@ fn declared_card(pid: &str, declared: &[Declared], tz: &str) -> Markup {
         section.card.wide aria-labelledby="declared-h" {
             h2 #declared-h { (icon("task")) "Declared events" " " span.count { (declared.len()) } }
             table.plain {
-                thead { tr { th { "Event" } th { "Feature" } th { "Properties" } (th_num("Last 30 days")) th { "Last seen" } } }
+                thead { tr { th { "Event" } th { "Feature" } th { "Properties" } (th_num("Events (30 d)")) th { "Last seen" } } }
                 tbody {
                     @for d in declared {
                         tr {

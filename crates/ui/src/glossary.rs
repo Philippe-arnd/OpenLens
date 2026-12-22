@@ -152,6 +152,11 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "All visitors",
         "Everyone who came in the last 30 days, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
     ),
+    // Declared events (#1079, D-175).
+    (
+        "Events (30 d)",
+        "Times the declared event arrived in the last 30 days, whatever the period chosen above.",
+    ),
     (
         "Signup rate",
         "Accounts created out of visitors and accounts: a lower bound, since a visitor who signs up on another device is not linked.",
