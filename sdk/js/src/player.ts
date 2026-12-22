@@ -11,7 +11,11 @@
  * Positions handed to rrweb stay real offsets from the first event.
  *
  * Markup it expects: `<div id="ol-player" data-src="…events.json"
- * data-timeline="…timeline.json" data-at="time?">`.
+ * data-timeline="…timeline.json" data-at="time?" data-frictions="[…]?">`.
+ * With the page's "What happened" panel (`#ol-story`, #1061), its moment
+ * links jump the player in place and follow the playhead, the frictions
+ * (`data-frictions`: dead clicks, U-turns, corrected fields) are marked
+ * on the seek bar, and the panel stands in for the player's event list.
  */
 import { Replayer } from "rrweb";
 
@@ -81,6 +85,10 @@ async function main(): Promise<void> {
   let playing = false;
   let items: { t: number; li: HTMLLIElement }[] = [];
   let current: HTMLLIElement | undefined;
+  // The panel's moments, as links to `?t=<ms>` (#1061).
+  const story = document.getElementById("ol-story");
+  const steps = [...(story?.querySelectorAll<HTMLAnchorElement>("a[data-t]") ?? [])].map((a) => ({ t: Number(a.dataset.t) || 0, a }));
+  let step0: HTMLAnchorElement | undefined;
   const show = () => {
     let t = rep.getCurrentTime();
     const gap = playing ? gapAt(idle, t) : undefined;
@@ -98,6 +106,12 @@ async function main(): Promise<void> {
       now?.setAttribute("aria-current", "true");
       if (now) log.scrollTop = now.offsetTop - log.offsetTop - log.clientHeight / 2;
       current = now;
+    }
+    const here = [...steps].reverse().find((x) => x.t <= t + 250)?.a;
+    if (here !== step0) {
+      step0?.removeAttribute("aria-current");
+      here?.setAttribute("aria-current", "step");
+      step0 = here;
     }
   };
   const setPlaying = (p: boolean) => {
@@ -201,16 +215,22 @@ async function main(): Promise<void> {
   if (root.dataset.timeline) {
     items = await timeline(root.dataset.timeline, first0, sc, marks, legend, log, (t) => go(t - 1000));
   }
+  frictions(root.dataset.frictions, sc, marks, legend, (t) => go(t - 1000));
+  for (const x of steps) {
+    x.a.addEventListener("click", (e) => {
+      e.preventDefault();
+      go(Math.min(x.t, total));
+    });
+  }
   items = items
     .concat(comments(root.dataset.comments, sc, marks, (t) => go(t)))
     .concat(idleMarks(idle, sc, marks, (t) => go(t)))
     .sort((a, b) => a.t - b.t);
   for (const x of items) log.append(x.li);
   legend.hidden = !legend.childElementCount;
-  if (!items.length) {
-    legend.hidden = true;
-    log.hidden = true;
-  }
+  // A panel that lists the moments tells the session: the list would say
+  // it twice. A panel without them (digest not available) leaves it.
+  if (!items.length || steps.length) log.hidden = true;
   // The comment form takes the moment the player is at (paused on focus).
   const form = document.getElementById("ol-comment") as HTMLFormElement | null;
   const atField = form?.querySelector<HTMLInputElement>("input[name=at]");
@@ -356,6 +376,42 @@ async function timeline(
     legend.append(li);
   }
   return out;
+}
+
+// The digest's frictions the session's events do not carry (#1061).
+const FRICTIONS: Record<string, [string, string]> = {
+  dead_click: ["dead", "Dead click"],
+  u_turn: ["uturn", "U-turn"],
+  correction: ["fix", "Corrected field"],
+};
+
+/** Dead clicks, U-turns and corrected fields from the session digest
+ * (`data-frictions`): markers on the track, and their legend. */
+function frictions(raw: string | undefined, sc: Scale, marks: HTMLElement, legend: HTMLElement, jump: (t: number) => void): void {
+  let list: { ms: number; kind: string; label?: string | null }[] = [];
+  try {
+    list = JSON.parse(raw ?? "[]");
+  } catch {
+    return;
+  }
+  const seen = new Set<string>();
+  for (const f of list) {
+    const k = FRICTIONS[f.kind];
+    if (!k) continue;
+    seen.add(f.kind);
+    const t = Math.max(0, Math.min(sc.total, f.ms));
+    const label = f.label ? `${k[1]}: ${f.label}` : k[1];
+    const b = el("button", { type: "button", class: `ol-mark k-${k[0]}`, title: `${fmt(sc.pos(t))} · ${label}`, "aria-label": `${fmt(sc.pos(t))}, ${label}` });
+    b.style.left = left(sc, t);
+    b.addEventListener("click", () => jump(t));
+    marks.append(b);
+  }
+  for (const [kind, [cls, name]] of Object.entries(FRICTIONS)) {
+    if (!seen.has(kind)) continue;
+    const li = el("li", { class: `k-${cls}` });
+    li.append(el("span", { class: "ol-dot", "aria-hidden": "true" }), name);
+    legend.append(li);
+  }
 }
 
 /** Comments pinned to moments (#213): markers on the track and entries in

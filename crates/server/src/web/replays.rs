@@ -2,6 +2,8 @@
 
 use super::*;
 
+use openlens_engine::commands::Command as _;
+
 // The replay player (rrweb Replayer, MIT) and its stylesheet.
 use openlens_ui::{PLAYER_CSS, PLAYER_JS};
 
@@ -91,6 +93,12 @@ pub(super) async fn replays_page(
         }),
         crate::replay::rate(&state, &p.id, "UTC")
     );
+    // Each row's frictions, from the cache next to its recording only
+    // (#1061): a row not derived yet shows none.
+    let tallies = match &list {
+        Ok(Ok(l)) => openlens_engine::commands::replays::tallies(&state, &p.id, l).await,
+        _ => Default::default(),
+    };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -105,7 +113,10 @@ pub(super) async fn replays_page(
                 q.u.as_deref(),
                 view,
                 &auth::tz_for(&state, &headers),
-                &state.meta.replay_comment_counts(&p.id).unwrap_or_default(),
+                openlens_ui::ReplayRows {
+                    comments: &state.meta.replay_comment_counts(&p.id).unwrap_or_default(),
+                    tallies: &tallies,
+                },
                 &rate,
             ),
         ),
@@ -166,18 +177,15 @@ pub(super) async fn player_page(
         return not_found();
     }
     let root = state.data_dir.clone();
-    let (pid, sid) = (p.id.clone(), session.clone());
-    let owner = tokio::task::spawn_blocking(move || {
-        openlens_replay::list(&root, &pid, None).map(|l| {
-            l.into_iter()
-                .find(|r| r.session_id == sid)
-                .map(|r| r.distinct_id)
-        })
-    })
-    .await;
-    let Ok(Ok(Some(who))) = owner else {
+    let pid = p.id.clone();
+    let recordings =
+        tokio::task::spawn_blocking(move || openlens_replay::list(&root, &pid, None)).await;
+    let Ok(Ok(recordings)) = recordings else {
         return not_found();
     };
+    if !recordings.iter().any(|r| r.session_id == session) {
+        return not_found();
+    }
     let at = q.at.filter(|a| {
         a.len() <= 40
             && a.chars()
@@ -186,11 +194,31 @@ pub(super) async fn player_page(
     let viewer = auth::viewer(&state, &headers);
     let meta = state.meta.clone();
     let (pid, sid) = (p.id.clone(), session.clone());
-    let comments = tokio::task::spawn_blocking(move || meta.replay_comments(&pid, &sid))
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default();
+    // What happened (#1061): the session digest, computed on read
+    // (D-154); the page still plays the recording when it fails.
+    let input = openlens_engine::commands::replays::DigestInput {
+        project: p.id.clone(),
+        session: session.clone(),
+        from: None,
+        to: None,
+    };
+    let caller = openlens_engine::commands::Caller::default();
+    let (comments, digest) = tokio::join!(
+        tokio::task::spawn_blocking(move || meta.replay_comments(&pid, &sid)),
+        openlens_engine::commands::replays::Digest::run(&state, &caller, input)
+    );
+    let comments = comments.ok().and_then(Result::ok).unwrap_or_default();
+    // Only the engine's curated refusals reach the reader; the rest (store
+    // and query internals) goes to the log.
+    let why = match &digest {
+        Err(openlens_engine::commands::Error::Invalid(m)) => m.clone(),
+        Err(e) => {
+            tracing::warn!(err = %e, "replay digest failed");
+            "it cannot be computed right now.".to_owned()
+        }
+        Ok(_) => String::new(),
+    };
+    let tz = auth::tz_for(&state, &headers);
     let me = viewer.as_ref().map(|v| (v.id.as_str(), v.admin));
     let pending = c.pending();
     player_csp(html(
@@ -198,13 +226,17 @@ pub(super) async fn player_page(
         openlens_ui::player(
             &info,
             &session,
-            Some(&who),
             at.as_deref(),
             q.t,
             &comments,
             openlens_ui::RowActions {
                 me,
                 pending: pending.as_ref(),
+            },
+            &openlens_ui::ReplayView {
+                recordings: &recordings,
+                digest: digest.as_ref().map_err(|_| why.as_str()),
+                tz: &tz,
             },
         ),
     ))

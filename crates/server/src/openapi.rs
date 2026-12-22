@@ -741,7 +741,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/replays/{session}/digest",
         "read",
-        "One recorded session as a short timeline of moments (#961): pages, U-turns (back within 10 s), clicks with their label and feature, dead clicks (nothing changed within 1 s), rage clicks, fields typed in or corrected (by name, never their value), idle stretches of 10 s or more before an action, errors, failed requests (interrupted ones marked), scroll depth and the end, each with its position and a player link. `from`/`to` (seconds into the recording) keep a stretch; at most 200 moments, `counts` per kind, `truncated` and `next_from` when cut.",
+        "One recorded session as a short timeline of moments (#961): pages, U-turns (back within 10 s), clicks with their label and feature, dead clicks (nothing changed within 1 s), rage clicks, fields typed in or corrected (by name, never their value), idle stretches of 10 s or more before an action, errors, failed requests (interrupted ones marked), scroll depth and the end, each with its position and a player link; with the session's `tally` of frictions and errors, its `context` (release, browser, system, device, network) and up to 5 other recorded sessions of the last 14 days with the same error (`same_error`, #1061). `from`/`to` (seconds into the recording) keep a stretch; at most 200 moments, `counts` per kind, `truncated` and `next_from` when cut.",
     ),
     (
         "GET",

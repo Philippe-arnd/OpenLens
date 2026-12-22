@@ -620,6 +620,16 @@ fn server_routes(pid: &str, r: &openlens_engine::commands::routes::Routes) -> Ma
     }
 }
 
+/// What each replay row shows besides its recording.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplayRows<'a> {
+    /// Comments per session.
+    pub comments: &'a [(String, i64)],
+    /// Frictions and errors per session, when derived already (#1061).
+    pub tallies:
+        &'a std::collections::BTreeMap<String, openlens_engine::session_digest::story::Tally>,
+}
+
 /// Recorded sessions, most recent or most active first, optionally only
 /// those with more than some active time (#404).
 pub fn replays(
@@ -628,13 +638,15 @@ pub fn replays(
     who: Option<&str>,
     view: openlens_replay::View,
     tz: &str,
-    comments: &[(String, i64)],
+    rows: ReplayRows<'_>,
     rate: &openlens_engine::ReplayRate,
 ) -> Markup {
+    let ReplayRows { comments, tallies } = rows;
     let min_minutes = view.min_active_secs / 60;
     let cols = [
         Col::Shown("Started"),
         Col::Shown("User"),
+        Col::Shown("Frictions"),
         Col::Num("Active time"),
         Col::Num("Size"),
         Col::Num("Comments"),
@@ -651,6 +663,8 @@ pub fn replays(
             tr {
                 td.when.muted { (time) }
                 td { a.mono href={ "/p/" (p.id) "/replays?u=" (url_enc(&r.distinct_id)) } title="Only this user's recordings" { (r.distinct_id) } }
+                // Counted once derived (D-155); a row not derived yet is left blank.
+                td.tallies { @if let Some(t) = tallies.get(&r.session_id) { (crate::replay_story::tally_tags(t)) } }
                 td.num { @match r.active_secs {
                     Some(a) if (a as f64) + 60.0 < secs => { (duration(a as f64)) " active" br; span.muted.small { "open " (duration(secs)) } }
                     Some(a) => { (duration(a.max(1) as f64)) }
@@ -681,6 +695,7 @@ pub fn replays(
                     p.muted {
                         "Recorded sessions, " (if view.by_active { "most active first" } else { "most recent first" }) ". Inputs are always masked."
                     }
+                    p.muted { "Frictions are dead clicks, rage clicks, U-turns and corrected fields. A row shows them once its recording has been read for the board's insights or the frictions tool, and stays blank until then." }
                     p.muted { (rate_reason(rate)) }
                 }
             }
@@ -755,12 +770,18 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
 pub fn player(
     p: &ProjectInfo<'_>,
     session: &str,
-    who: Option<&str>,
     at: Option<&str>,
     t: Option<u64>,
     comments: &[openlens_meta::ReplayComment],
     viewer: RowActions<'_>,
+    view: &crate::ReplayView<'_>,
 ) -> Markup {
+    use crate::replay_story as story;
+    let who = view
+        .recordings
+        .iter()
+        .find(|r| r.session_id == session)
+        .map(|r| r.distinct_id.as_str());
     let base = format!("/p/{}/replays/{}", p.id, session);
     let may_delete = |c: &openlens_meta::ReplayComment| {
         viewer
@@ -776,25 +797,28 @@ pub fn player(
         .map(|c| serde_json::json!({ "id": c.id, "ms": c.at_ms, "body": c.body, "author": c.author }))
         .collect();
     let data = serde_json::Value::Array(data).to_string();
-    layout(
+    // The trail ends on the person (#1061): `… › Replays › u276`.
+    let mut crumbs = crate::shell::Crumbs::of("Replays", Some(p));
+    if let Some(last) = crumbs.0.last_mut() {
+        last.1 = Some(format!("/p/{}/replays", p.id));
+    }
+    crumbs.0.push((who.unwrap_or(session).to_owned(), None));
+    crate::shell::layout_with(
         "Replay",
         Some(p),
+        &crumbs,
         html! {
-            div.heading {
-                div {
-                    h1 { "Replay" }
-                    p.muted {
-                        "Session " span.mono { (session) }
-                        @if let Some(w) = who { " · " a href={ "/p/" (p.id) "/replays?u=" (url_enc(w)) } { (w) } }
+            (story::header(p, who.unwrap_or("A visitor"), view, session))
+            link rel="stylesheet" href=(crate::player_css_href());
+            div.replay-grid {
+                section.card.replay-main aria-label="Recording (masked inputs)" {
+                    div #ol-player data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" } data-timeline={ "/p/" (p.id) "/replays/" (session) "/timeline.json" } data-at=[at] data-t=[t] data-comments=(data) data-frictions=[story::markers(view)] {
+                        p.muted { "Loading the recording…" }
                     }
                 }
+                (story::panel(&base, view))
             }
-            link rel="stylesheet" href=(crate::player_css_href());
-            section.card.wide {
-                div #ol-player data-src={ "/p/" (p.id) "/replays/" (session) "/events.json" } data-timeline={ "/p/" (p.id) "/replays/" (session) "/timeline.json" } data-at=[at] data-t=[t] data-comments=(data) {
-                    p.muted { "Loading the recording…" }
-                }
-            }
+            (story::same_error(p, view))
             section.card.wide.comments {
                 h2.violet { (icon("idea")) "Comments" span.muted.small { " · pinned to a moment" } }
                 @if comments.is_empty() { p.muted.small { "None yet. Pause where something happens and say what you see." } }

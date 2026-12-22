@@ -216,6 +216,30 @@ fn the_digest_is_cut_to_its_bounds_and_says_so() {
     let total: usize = b.counts.values().sum();
     assert_eq!(total, b.moments.len() + b.cut);
 
+    // #1061: the story and the tally are told before the cut, so an error
+    // the cut leaves out of the list still reads in both, with the end.
+    let mut events: Vec<Tracked> = (0..(MAX_MOMENTS as i64 * 2))
+        .map(|i| clicked(i * 5_000, "Next", false))
+        .collect();
+    events.push(Tracked {
+        message: Some("late".into()),
+        ..tracked("$error", MAX_MOMENTS as i64 * 10_000 + 1_000, "/notes")
+    });
+    let b = build(&Recording::default(), &events, None, None, LINK);
+    assert!(b.cut > 0 && b.moments.iter().all(|m| m.kind != Kind::Error));
+    assert_eq!(b.tally.errors, 1);
+    let words: String = b
+        .story
+        .iter()
+        .map(|p| match p {
+            story::Part::Text(s) | story::Part::Strong(s) | story::Part::Code(s) => s.as_str(),
+        })
+        .collect();
+    assert!(
+        words.contains("it an error") && words.contains("recording ends"),
+        "{words}"
+    );
+
     // Fat moments: the byte bound cuts before the count does.
     let long = "x".repeat(rrweb::MAX_NAME);
     let events: Vec<Tracked> = (0..(MAX_MOMENTS as i64))
