@@ -202,13 +202,10 @@ pub(super) async fn player_page(
         from: None,
         to: None,
     };
+    let caller = openlens_engine::commands::Caller::default();
     let (comments, digest) = tokio::join!(
         tokio::task::spawn_blocking(move || meta.replay_comments(&pid, &sid)),
-        openlens_engine::commands::replays::Digest::run(
-            &state,
-            &openlens_engine::commands::Caller::default(),
-            input
-        )
+        openlens_engine::commands::replays::Digest::run(&state, &caller, input)
     );
     let comments = comments.ok().and_then(Result::ok).unwrap_or_default();
     let why = match &digest {
