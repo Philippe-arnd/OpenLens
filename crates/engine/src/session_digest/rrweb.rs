@@ -315,7 +315,7 @@ impl Dom {
     /// is the answer even when the field already had the focus, so it
     /// counts as a click in the field. A label with no field is rare
     /// enough not to tell apart: it is never reported as dead.
-    fn field(e: &Element) -> bool {
+    fn is_field(e: &Element) -> bool {
         match e.tag.as_str() {
             "textarea" | "select" | "label" => true,
             "input" => !matches!(
@@ -339,7 +339,7 @@ impl Dom {
             if let Some(editable) = e.editable {
                 return editable;
             }
-            if Self::field(e) {
+            if Self::is_field(e) {
                 return true;
             }
             if Self::clickable(e) {
