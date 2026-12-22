@@ -437,6 +437,8 @@ pub(super) fn outcomes(
         }
     });
     use super::charts::tile_curve;
+    // The Accounts section of Audience.
+    let accounts_href = format!("{}#acc-h", detail_url(pid, "/audience", f));
     html! {
         section.outcomes.stack aria-labelledby="out-h" {
             div.section-head {
@@ -455,7 +457,7 @@ pub(super) fn outcomes(
                 // Accounts at risk in the third place when the app sends
                 // accounts (#1060, the v3 mockup), else the churn rate.
                 @if let Some(a) = &b.accounts {
-                    (kpi_to(&format!("{}#acc-h", detail_url(pid, "/audience", f)), "Accounts at risk", accounts_tile(a), false, html! {}))
+                    (kpi_to(&accounts_href, "Accounts at risk", accounts_tile(a), false, html! {}))
                 } @else {
                     (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, false, html! {}))
                 }
