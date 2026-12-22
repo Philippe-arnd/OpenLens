@@ -219,7 +219,11 @@ pub async fn read(
     map: Option<&FeatureMap>,
     who: &str,
 ) -> Result<(Facts, Option<FirstTouch>, Vec<FeatureUse>)> {
-    let f = Filters::default();
+    // The team's own people too: this is one person's page, not a count.
+    let f = Filters {
+        internal: true,
+        ..Filters::default()
+    };
     let mut params = f.params()?;
     let who_p = params
         .set("who", who)
@@ -280,7 +284,6 @@ pub async fn read(
         sessions: row.map_or(0, |r| int(r, "sessions")),
         errors: row.map_or(0, |r| int(r, "errors")),
         last_seen: row.and_then(|r| text(r, "last_seen")),
-        gone: true,
         ..Facts::default()
     };
     let gone_ids: HashSet<String> = if cancelled {
@@ -320,14 +323,21 @@ pub async fn read(
     Ok((out, touch, features))
 }
 
-/// At risk, churned or steady, by the churn section's rules.
+/// At risk, churned or steady, by the churn section's rules. Without an
+/// interaction in production over 90 days, they are judged only when
+/// nothing at all was seen of them (`seen`: an event of any kind, in any
+/// environment, in that time): an `$identify` or an error alone, or
+/// events outside production, are no reason to call them gone, so they
+/// get no judgement.
 #[must_use]
-pub fn risk(f: &Facts, c: i64) -> Risk {
+pub fn risk(f: &Facts, c: i64, seen: bool) -> Option<Risk> {
     match f.idle {
-        _ if f.gone || f.cancelled => Risk::Churned,
-        Some(idle) if crate::churn::is_at_risk(idle, c, f.recent, f.before) => Risk::AtRisk,
-        Some(_) => Risk::Steady,
-        None => Risk::Churned,
+        _ if f.cancelled => Some(Risk::Churned),
+        Some(_) if f.gone => Some(Risk::Churned),
+        Some(idle) if crate::churn::is_at_risk(idle, c, f.recent, f.before) => Some(Risk::AtRisk),
+        Some(_) => Some(Risk::Steady),
+        None if seen => None,
+        None => Some(Risk::Churned),
     }
 }
 
@@ -504,20 +514,39 @@ async fn latest_frictions<H: Host>(
     Some((session.derived.spots, first))
 }
 
-/// [`Story`] of `who`, given what `explore.person` already read.
+/// What `explore.person` already read of one person.
+pub(crate) struct Known<'a> {
+    /// Their id.
+    pub who: &'a str,
+    /// Their profile, none for an anonymous visitor.
+    pub person: Option<&'a Person>,
+    /// Their plans over time, oldest first.
+    pub plans: &'a [(String, String)],
+    /// Their recordings.
+    pub replays: &'a [Summary],
+    /// An event of theirs in the last 90 days, in any environment.
+    pub seen: bool,
+}
+
+/// [`Story`] of a person, given what `explore.person` already read.
 pub(crate) async fn build<H: Host>(
     host: &H,
     project: &str,
     map: Option<&(FeatureMap, i64)>,
-    who: &str,
-    person: Option<&Person>,
-    plans: &[(String, String)],
-    replays: &[Summary],
+    known: Known<'_>,
 ) -> Result<Story> {
+    let Known {
+        who,
+        person,
+        plans,
+        replays,
+        seen,
+    } = known;
     let m = map.map(|(m, _)| m);
     let c = m.map_or(14, |m| i64::from(m.churn_days()));
     let (facts, first_touch, features) = read(host.query(), project, m, who).await?;
-    let risk = person.map(|_| risk(&facts, c));
+    let seen = seen || facts.last_seen.is_some();
+    let risk = person.and_then(|_| risk(&facts, c, seen));
     let plan = plans
         .last()
         .map(|(p, _)| p.as_str())
@@ -649,15 +678,29 @@ mod tests {
     /// past the window is churned.
     #[test]
     fn the_person_is_judged_by_the_churn_rule() {
-        assert_eq!(risk(&quiet(2, 10, 9), 14), Risk::AtRisk);
-        assert_eq!(risk(&quiet(10, 10, 9), 14), Risk::Steady);
-        assert_eq!(risk(&quiet(2, 10, 3), 14), Risk::Steady);
-        assert_eq!(risk(&quiet(0, 10, 20), 14), Risk::Churned);
+        assert_eq!(risk(&quiet(2, 10, 9), 14, true), Some(Risk::AtRisk));
+        assert_eq!(risk(&quiet(10, 10, 9), 14, true), Some(Risk::Steady));
+        assert_eq!(risk(&quiet(2, 10, 3), 14, true), Some(Risk::Steady));
+        assert_eq!(risk(&quiet(0, 10, 20), 14, true), Some(Risk::Churned));
         let cancelled = Facts {
             cancelled: true,
             ..quiet(10, 10, 1)
         };
-        assert_eq!(risk(&cancelled, 14), Risk::Churned);
+        assert_eq!(risk(&cancelled, 14, true), Some(Risk::Churned));
+    }
+
+    /// No interaction in production (just identified, only errors, or
+    /// only other environments) is not leaving while something of them
+    /// was seen; nothing at all in 90 days is.
+    #[test]
+    fn no_interaction_is_not_leaving_while_they_were_seen() {
+        let none = Facts {
+            errors: 1,
+            last_seen: Some("2026-12-22T10:00:00+00:00".into()),
+            ..Facts::default()
+        };
+        assert_eq!(risk(&none, 14, true), None);
+        assert_eq!(risk(&Facts::default(), 14, false), Some(Risk::Churned));
     }
 
     /// The headline says why: the drop in activity, the friction met most

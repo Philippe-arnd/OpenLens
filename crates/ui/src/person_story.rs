@@ -34,13 +34,25 @@ fn clock(ts: &str, tz: &str) -> String {
     local.get(11..16).unwrap_or(&local).to_owned()
 }
 
-/// How long ago `ts` (UTC) was: `now`, `12 min`, `2 h`, `3 d`.
-fn ago(ts: &str) -> String {
-    let t = ts.trim().trim_end_matches('Z').replace('T', " ");
-    let Ok(t) = chrono::NaiveDateTime::parse_from_str(&t, "%Y-%m-%d %H:%M:%S%.f") else {
+/// A UTC timestamp as the engine writes it: `2026-12-22T10:00:00.5+00:00`
+/// (DataFusion's VARCHAR of a UTC timestamp), with `Z`, or naive.
+fn parse_utc(ts: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let t = ts.trim().replacen(' ', "T", 1);
+    if let Ok(d) = chrono::DateTime::parse_from_rfc3339(&t) {
+        return Some(d.with_timezone(&chrono::Utc));
+    }
+    let t = t.trim_end_matches('Z');
+    chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f")
+        .ok()
+        .map(|n| n.and_utc())
+}
+
+/// How long before `now` `ts` (UTC) was: `now`, `12 min`, `2 h`, `3 d`.
+fn ago(ts: &str, now: chrono::DateTime<chrono::Utc>) -> String {
+    let Some(t) = parse_utc(ts) else {
         return "—".to_owned();
     };
-    let mins = (chrono::Utc::now().naive_utc() - t).num_minutes().max(0);
+    let mins = (now - t).num_minutes().max(0);
     match mins {
         0 => "now".to_owned(),
         1..=59 => format!("{mins} min"),
@@ -190,7 +202,7 @@ pub(crate) fn story_parts(
         div.person-tiles {
             div.card { span.muted { "Sessions" } b.num { (s.sessions) } }
             div.card { span.muted { "Errors seen" } b.num.is-bad[s.errors > 0] { (s.errors) } }
-            div.card { span.muted { "Last seen" } b { (s.last_seen.as_deref().map_or_else(|| "—".to_owned(), ago)) } }
+            div.card { span.muted { "Last seen" } b { (s.last_seen.as_deref().map_or_else(|| "—".to_owned(), |t| ago(t, chrono::Utc::now()))) } }
         }
         section.person-section aria-labelledby="p-latest" {
             div.person-head {
@@ -320,6 +332,17 @@ mod tests {
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{html}");
         assert!(html.contains("class=\"person-risk tone-warn\""));
         assert!(!html.contains("style="));
+    }
+
+    /// Last seen reads the engine's own timestamp format (DataFusion
+    /// writes a UTC timestamp as `…T10:00:00.5+00:00`), not just `Z`.
+    #[test]
+    fn last_seen_reads_the_engines_timestamps() {
+        let now = parse_utc("2026-12-22T12:00:00Z").unwrap();
+        assert_eq!(ago("2026-12-22T10:00:00.5+00:00", now), "1 h");
+        assert_eq!(ago("2026-12-22 11:58:00", now), "2 min");
+        assert_eq!(ago("2026-12-19T12:00:00Z", now), "3 d");
+        assert_eq!(ago("not a time", now), "—");
     }
 
     /// A steady person gets no headline; a long session lists a few

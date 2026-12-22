@@ -125,10 +125,13 @@ impl Command for GetPerson {
             host,
             &p.id,
             with_version.as_ref(),
-            &who,
-            person.as_ref(),
-            &plans,
-            &replays,
+            crate::person_story::Known {
+                who: &who,
+                person: person.as_ref(),
+                plans: &plans,
+                replays: &replays,
+                seen: !events.is_empty(),
+            },
         )
         .await
         .ok();
