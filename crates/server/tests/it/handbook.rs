@@ -43,13 +43,7 @@ async fn the_handbook_lists_every_feature_then_its_verdicts() {
         .unwrap();
     h.state
         .meta
-        .update_user(
-            &ana.id,
-            Some("Ana Lima"),
-            "ana@example.com",
-            "viewer",
-            None,
-        )
+        .update_user(&ana.id, Some("Ana Lima"), "ana@example.com", "viewer", None)
         .unwrap();
     let at = (chrono::Utc::now() - chrono::Duration::minutes(10)).to_rfc3339();
     let mut events = Vec::new();
