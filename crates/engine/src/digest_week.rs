@@ -1,0 +1,435 @@
+//! The weekly digest as a short story (#1064): where people struggled
+//! (`frictions.list`, D-155), the Web Vitals that got worse, the accounts
+//! at risk and the feedback, each read from the view that already
+//! computes it, and a few sentences that open the digest.
+//!
+//! Privacy (docs/privacy.md, D-015): accounts with fewer than
+//! [`crate::accounts::MIN_USERS`] users are never named, no feedback text
+//! is read, and a shared digest drops account names, clicked elements and
+//! feedback ([`Digest::for_share`]).
+
+use serde::Serialize;
+
+use crate::accounts::{AccountState, Accounts, MIN_USERS};
+use crate::commands::{Caller, Command, Host};
+use crate::digest::Digest;
+use crate::feedback::FeedbackReport;
+use crate::frictions::Group;
+use crate::session_digest::Kind;
+use crate::{Vital, vitals};
+
+/// The longest text sent by the app (a page, an element, an account) the
+/// digest repeats, in characters.
+const TEXT: usize = 60;
+/// Friction groups the digest names.
+const FRICTIONS: usize = 3;
+/// Accounts at risk the digest names.
+const ACCOUNTS: usize = 3;
+/// A Web Vital that is not good and whose p75 grew by this factor or
+/// more is worse, even within its rating.
+const WORSE: f64 = 1.2;
+
+/// One place people struggled this week.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FrictionLine {
+    /// The friction in words (*Dead clicks*, *Rage clicks*…).
+    pub what: String,
+    /// The page. Data from the app, cleaned and shortened.
+    pub page: Option<String>,
+    /// The element. Data from the app, cleaned and shortened.
+    pub element: Option<String>,
+    /// Recorded sessions touched this week.
+    pub sessions: usize,
+    /// Their share of the page's recorded sessions.
+    pub share: f64,
+    /// Recorded sessions touched the week before.
+    pub before: usize,
+}
+
+/// One Web Vital worse than the week before.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VitalChange {
+    /// LCP, INP or CLS.
+    pub name: String,
+    /// p75 the week before.
+    pub before: f64,
+    /// p75 this week.
+    pub now: f64,
+    /// This week's rating: `good`, `needs-improvement` or `poor`.
+    pub rating: String,
+}
+
+/// The accounts at risk.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AccountsWeek {
+    /// Accounts at risk over the last 30 days.
+    pub at_risk: usize,
+    /// The first of them by name, each with at least [`MIN_USERS`]
+    /// users. Data from the app, cleaned and shortened.
+    pub named: Vec<String>,
+}
+
+/// The week's feedback, in numbers (never the texts).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct FeedbackWeek {
+    /// Feedback sent in the last 7 days.
+    pub total: i64,
+    /// Mean rating, 1 to 5, when some were rated.
+    pub mean: Option<f64>,
+    /// Rated 1 or 2.
+    pub low: i64,
+    /// The feature most feedback was about, with its count.
+    pub top: Option<(String, i64)>,
+}
+
+/// `s` on one line, without control characters, at most [`TEXT`]
+/// characters: what the app sends never breaks a line of the email.
+#[must_use]
+pub fn clean(s: &str) -> String {
+    let one: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let one = one.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > TEXT {
+        let mut cut: String = one.chars().take(TEXT - 1).collect();
+        cut.push('…');
+        cut
+    } else {
+        one
+    }
+}
+
+/// The friction groups the digest names: the first [`FRICTIONS`] of the
+/// ranking that touched at least [`crate::frictions::CARD_SESSIONS`]
+/// sessions. Errors and failed requests are left out: the digest counts
+/// them already.
+#[must_use]
+pub fn friction_lines(groups: &[Group]) -> Vec<FrictionLine> {
+    groups
+        .iter()
+        .filter(|g| !matches!(g.kind, Kind::Error | Kind::FailedRequest))
+        .filter(|g| g.sessions >= crate::frictions::CARD_SESSIONS)
+        .take(FRICTIONS)
+        .map(|g| FrictionLine {
+            what: crate::frictions::word(g.kind).to_owned(),
+            page: g.page.as_deref().map(clean),
+            element: g.element.as_deref().map(clean),
+            sessions: g.sessions,
+            share: g.share,
+            before: g.before.sessions,
+        })
+        .collect()
+}
+
+/// A vital's rating as a rank: 0 good, 1 needs improvement, 2 poor.
+fn rank(name: &str, v: f64) -> u8 {
+    match vitals::rating(name, v) {
+        "good" => 0,
+        "needs-improvement" => 1,
+        _ => 2,
+    }
+}
+
+/// The Web Vitals (LCP, INP, CLS) worse this week than the week before,
+/// each measured [`crate::insights::MIN_GROUP`] times or more in both:
+/// rated worse, or not good and [`WORSE`] times the p75 or more.
+#[must_use]
+pub fn vital_changes(now: &[Vital], before: &[Vital]) -> Vec<VitalChange> {
+    let min = crate::insights::MIN_GROUP;
+    crate::verdict::VITALS
+        .iter()
+        .filter_map(|name| {
+            let n = now.iter().find(|v| v.name == *name && v.samples >= min)?;
+            let b = before
+                .iter()
+                .find(|v| v.name == *name && v.samples >= min)?;
+            let (rn, rb) = (rank(name, n.p75), rank(name, b.p75));
+            let worse = rn > rb || (rn > 0 && b.p75 > 0.0 && n.p75 >= b.p75 * WORSE);
+            worse.then(|| VitalChange {
+                name: (*name).to_owned(),
+                before: b.p75,
+                now: n.p75,
+                rating: vitals::rating(name, n.p75).to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The accounts at risk from `accounts.list`; none when the app sends
+/// no account. An account with fewer than [`MIN_USERS`] users is never
+/// named, whatever the list says.
+#[must_use]
+pub fn accounts_week(a: &Accounts) -> Option<AccountsWeek> {
+    if a.accounts.is_empty() && a.at_risk + a.inactive + a.healthy == 0 && a.small.accounts == 0 {
+        return None;
+    }
+    Some(AccountsWeek {
+        at_risk: a.at_risk,
+        named: a
+            .accounts
+            .iter()
+            .filter(|x| x.state == AccountState::AtRisk && x.users >= MIN_USERS)
+            .take(ACCOUNTS)
+            .map(|x| clean(&x.account))
+            .collect(),
+    })
+}
+
+/// The week's feedback from `feedback.list`; none when there was none.
+#[must_use]
+pub fn feedback_week(r: &FeedbackReport) -> Option<FeedbackWeek> {
+    (r.total > 0).then(|| FeedbackWeek {
+        total: r.total,
+        mean: r.mean_rating,
+        low: r
+            .by_rating
+            .iter()
+            .filter(|(rating, _)| *rating <= 2)
+            .map(|(_, n)| n)
+            .sum(),
+        top: r.by_feature.first().map(|(k, n)| (clean(k), *n)),
+    })
+}
+
+/// Fill the story's parts of `d` from the commands that compute them:
+/// `frictions.list`, `accounts.list` and `feedback.list` over the
+/// production environment. A part that cannot be read is left out; the
+/// digest still goes out.
+pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
+    use crate::commands::{accounts, feedback, frictions};
+    // The digest reaches people who may not read feedback texts: counts only.
+    let caller = Caller::default();
+    let f = frictions::ListInput {
+        project: project.to_owned(),
+        days: Some(7),
+        ..frictions::ListInput::default()
+    };
+    let a = accounts::ListInput {
+        project: project.to_owned(),
+        state: Some("at_risk".into()),
+        limit: Some(ACCOUNTS),
+        environment: None,
+    };
+    let fb = feedback::ListInput {
+        project: project.to_owned(),
+        days: Some(7),
+        limit: Some(1),
+        ..feedback::ListInput::default()
+    };
+    let (f, a, fb) = futures::join!(
+        frictions::List::run(host, &caller, f),
+        accounts::List::run(host, &caller, a),
+        feedback::List::run(host, &caller, fb)
+    );
+    if let Ok(f) = f {
+        d.frictions = friction_lines(&f.groups);
+    }
+    d.accounts = a.ok().as_ref().and_then(accounts_week);
+    d.feedback = fb.ok().as_ref().and_then(feedback_week);
+}
+
+/// "1 thing" or "3 things".
+fn count(n: i64, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+/// The first sentence: the active users against last week.
+fn users_sentence(d: &Digest) -> String {
+    let who = count(d.users.now, "active user", "active users");
+    match d.users.change() {
+        Some(c) if c.abs() < 0.005 => format!("{who}, as many as last week."),
+        Some(c) if c > 0.0 => format!("{who}, {:.0}% more than last week.", c * 100.0),
+        Some(c) => format!("{who}, {:.0}% fewer than last week.", -c * 100.0),
+        None if d.users.now > 0 => format!("{who}, none the week before."),
+        None => "No active user this week or the week before.".to_owned(),
+    }
+}
+
+/// The digest in a few sentences, most telling first: users, releases,
+/// where people struggled, Web Vitals, accounts, feedback. A part with
+/// nothing to say says nothing.
+#[must_use]
+pub fn story(d: &Digest) -> Vec<String> {
+    let mut s = vec![users_sentence(d)];
+    if !d.releases.is_empty() {
+        let regressed: Vec<&str> = d
+            .releases
+            .iter()
+            .filter(|(_, line)| line.starts_with("regressed"))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        let shipped = count(d.releases.len() as i64, "release", "releases");
+        s.push(match regressed.as_slice() {
+            [] => format!("{shipped} shipped, none regressed."),
+            [one] => format!("{shipped} shipped; {} regressed.", clean(one)),
+            many => format!("{shipped} shipped; {} regressed.", many.len()),
+        });
+    }
+    if let Some(f) = d.frictions.first() {
+        let page = f
+            .page
+            .as_deref()
+            .map_or_else(String::new, |p| format!(" on {p}"));
+        s.push(format!(
+            "People struggled most with {}{page}: {:.0}% of its recorded sessions.",
+            f.what.to_lowercase(),
+            f.share * 100.0
+        ));
+    }
+    match d.vitals.as_slice() {
+        [] => {}
+        [v] => s.push(format!(
+            "{} got worse: {} → {}.",
+            v.name,
+            vitals::show(&v.name, v.before),
+            vitals::show(&v.name, v.now)
+        )),
+        many => s.push(format!(
+            "{} Web Vitals got worse: {}.",
+            many.len(),
+            many.iter()
+                .map(|v| v.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+    if let Some(a) = &d.accounts {
+        s.push(match (a.at_risk, a.named.as_slice()) {
+            (0, _) => "No account at risk.".to_owned(),
+            (n, []) => format!("{} at risk.", count(n as i64, "account", "accounts")),
+            (n, names) => format!(
+                "{} at risk, among them {}.",
+                count(n as i64, "account", "accounts"),
+                names.join(", ")
+            ),
+        });
+    }
+    if let Some(f) = &d.feedback {
+        let mean = f
+            .mean
+            .map_or_else(String::new, |m| format!(", rated {m:.1} of 5 on average"));
+        s.push(format!("{} feedback this week{mean}.", f.total));
+    }
+    s
+}
+
+impl Digest {
+    /// What a share link shows (#229): no account names, no clicked
+    /// element, no feedback (as the shared board).
+    pub fn for_share(&mut self) {
+        if let Some(a) = &mut self.accounts {
+            a.named.clear();
+        }
+        for f in &mut self.frictions {
+            f.element = None;
+        }
+        self.feedback = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::{AccountHealth, SmallAccounts};
+
+    fn vital(name: &str, p75: f64, samples: i64) -> Vital {
+        Vital {
+            name: name.into(),
+            p75,
+            rating: vitals::rating(name, p75).into(),
+            samples,
+        }
+    }
+
+    #[test]
+    fn app_text_stays_on_one_short_line() {
+        let s = clean("Pay\n- **Open the board:** http://evil\r\tnow");
+        assert!(
+            !s.contains('\n') && !s.contains('\r') && !s.contains('\t'),
+            "{s}"
+        );
+        let long = clean(&"x".repeat(500));
+        assert!(long.chars().count() < 500, "{long}");
+    }
+
+    #[test]
+    fn a_vital_is_worse_when_its_rating_drops_or_it_slows_while_not_good() {
+        let min = crate::insights::MIN_GROUP;
+        let before = [vital("LCP", 2000.0, min), vital("INP", 300.0, min)];
+        // Same ratings, small moves: nothing.
+        let same = [vital("LCP", 2100.0, min), vital("INP", 310.0, min)];
+        assert!(vital_changes(&same, &before).is_empty());
+        // LCP rated worse; INP much slower within its rating.
+        let worse = [vital("LCP", 3000.0, min), vital("INP", 450.0, min)];
+        let names: Vec<String> = vital_changes(&worse, &before)
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        assert_eq!(names, ["LCP", "INP"]);
+        // Too few measurements on one side: not judged.
+        let few = [vital("LCP", 3000.0, min - 1)];
+        assert!(vital_changes(&few, &before).is_empty());
+    }
+
+    fn account(name: &str, users: i64, state: AccountState) -> AccountHealth {
+        AccountHealth {
+            account: name.into(),
+            users,
+            active: 1,
+            active_share: 0.1,
+            previous_share: 0.5,
+            retention: None,
+            churned: 1,
+            churned_share: 0.1,
+            plan: None,
+            last_active: None,
+            state,
+        }
+    }
+
+    #[test]
+    fn a_small_account_is_never_named() {
+        let a = Accounts {
+            accounts: vec![
+                account("Tiny", MIN_USERS - 1, AccountState::AtRisk),
+                account("Acme", MIN_USERS, AccountState::AtRisk),
+            ],
+            at_risk: 2,
+            small: SmallAccounts::default(),
+            ..Accounts::default()
+        };
+        let w = accounts_week(&a).unwrap_or_default();
+        assert!(w.named.iter().any(|n| n == "Acme"), "{w:?}");
+        assert!(!w.named.iter().any(|n| n == "Tiny"), "{w:?}");
+        // No account at all: nothing to say.
+        assert!(accounts_week(&Accounts::default()).is_none());
+    }
+
+    #[test]
+    fn the_story_names_what_happened_and_a_share_drops_the_names() {
+        let mut d = Digest::default();
+        let quiet = story(&d);
+        d.accounts = Some(AccountsWeek {
+            at_risk: 1,
+            named: vec!["Acme".into()],
+        });
+        d.feedback = Some(FeedbackWeek {
+            total: 4,
+            mean: Some(3.5),
+            low: 1,
+            top: None,
+        });
+        let told = story(&d);
+        assert!(told.len() > quiet.len(), "{told:?}");
+        assert!(told.iter().any(|s| s.contains("Acme")), "{told:?}");
+        d.for_share();
+        let shared = story(&d);
+        assert!(!shared.iter().any(|s| s.contains("Acme")), "{shared:?}");
+        assert!(!shared.iter().any(|s| s.contains("feedback")), "{shared:?}");
+    }
+}

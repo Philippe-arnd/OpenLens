@@ -212,7 +212,10 @@ pub(crate) async fn view(
             };
             let markup = if link.scope == "digest" {
                 match crate::digest::compute(&state, &p, &crate::public_url(&headers)).await {
-                    Ok((d, _)) => {
+                    Ok((mut d, _)) => {
+                        // No account names, clicked elements or feedback
+                        // on a share link (#1064).
+                        d.for_share();
                         openlens_ui::render_shared(|| openlens_ui::digest(&info, &d, false))
                     }
                     Err(_) => return not_found(),

@@ -70,6 +70,19 @@ pub struct Digest {
     /// touched it (#1001). Features the pushes left alone are not listed.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub map_status: BTreeMap<String, MapStatus>,
+    /// Where people struggled this week (#1064): the top friction groups
+    /// of the recorded sessions (`frictions.list`; set by the host).
+    pub frictions: Vec<crate::digest_week::FrictionLine>,
+    /// The Web Vitals worse than the week before (#1064).
+    pub vitals: Vec<crate::digest_week::VitalChange>,
+    /// The accounts at risk (#1064; set by the host). None when the app
+    /// sends no account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<crate::digest_week::AccountsWeek>,
+    /// The week's feedback, in numbers (#1064; set by the host). None
+    /// when there was none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<crate::digest_week::FeedbackWeek>,
 }
 
 /// A feature map push inside the digest's 14 days (#1001).
@@ -277,8 +290,36 @@ pub async fn digest(
              FROM {src} WHERE {w} AND event IN ({list}) GROUP BY event"
         ))
     };
-    let (totals, users) = futures::try_join!(q.sql(project, &sql), q.sql(project, &users_sql))?;
+    // Web Vitals this week and the week before (#1064).
+    let vitals_now = crate::vitals::p75_sql(&src, &f.clause(7)?);
+    let week_before = crate::Span {
+        start: 14 * 86_400,
+        end: 7 * 86_400,
+    };
+    let vitals_before =
+        crate::vitals::p75_sql(&src, &f.clause_span(week_before, chrono::Utc::now())?);
+    let (totals, users, v1, v0) = futures::try_join!(
+        q.sql(project, &sql),
+        q.sql(project, &users_sql),
+        q.sql(project, &vitals_now),
+        q.sql(project, &vitals_before)
+    )?;
+    let p75s = |rows: &[serde_json::Map<String, serde_json::Value>]| -> Vec<crate::Vital> {
+        rows.iter()
+            .filter_map(|r| {
+                let name = text(r, "name")?;
+                let p75 = crate::float(r, "p75");
+                Some(crate::Vital {
+                    rating: crate::vitals::rating(&name, p75).into(),
+                    name,
+                    p75,
+                    samples: int(r, "samples"),
+                })
+            })
+            .collect()
+    };
     let mut d = Digest::default();
+    d.vitals = crate::digest_week::vital_changes(&p75s(&v1.rows[..]), &p75s(&v0.rows[..]));
     if let Some(r) = users.rows.first() {
         d.users = Delta {
             now: int(r, "u1"),
@@ -367,6 +408,9 @@ fn failed_requests(d: &Digest) -> String {
 /// The digest as Markdown (email body, agents).
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
     let mut s = format!("# {project_name}: your week\n\n");
+    // The week as a short story first (#1064).
+    s.push_str(&crate::digest_week::story(d).join(" "));
+    s.push_str("\n\n");
     if let Some(c) = &d.map_change {
         let from = c
             .from
@@ -416,6 +460,61 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         s.push_str("\n## Releases\n\n");
         for (name, line) in &d.releases {
             s.push_str(&format!("- **{name}:** {line}\n"));
+        }
+    }
+    if !d.frictions.is_empty() {
+        s.push_str("\n## Where people struggled\n\n");
+        for f in &d.frictions {
+            let page = f
+                .page
+                .as_deref()
+                .map_or_else(String::new, |p| format!(" on {p}"));
+            let on = f
+                .element
+                .as_deref()
+                .map_or_else(String::new, |e| format!(", on “{e}”"));
+            s.push_str(&format!(
+                "- **{}{page}**{on}: {} recorded sessions ({:.0}% of the page's), {} the week before\n",
+                f.what,
+                f.sessions,
+                f.share * 100.0,
+                f.before
+            ));
+        }
+    }
+    if !d.vitals.is_empty() {
+        s.push_str("\n## Web Vitals that got worse\n\n");
+        for v in &d.vitals {
+            s.push_str(&format!(
+                "- **{}:** {} → {} ({})\n",
+                v.name,
+                crate::vitals::show(&v.name, v.before),
+                crate::vitals::show(&v.name, v.now),
+                v.rating.replace('-', " ")
+            ));
+        }
+    }
+    if let Some(a) = d.accounts.as_ref().filter(|a| a.at_risk > 0) {
+        s.push_str("\n## Accounts at risk\n\n");
+        s.push_str(&format!(
+            "- **{} at risk** over the last 30 days\n",
+            a.at_risk
+        ));
+        for name in &a.named {
+            s.push_str(&format!("- {name}\n"));
+        }
+    }
+    if let Some(f) = &d.feedback {
+        s.push_str("\n## Feedback\n\n");
+        let mean = f
+            .mean
+            .map_or_else(String::new, |m| format!(", {m:.1} of 5 on average"));
+        s.push_str(&format!(
+            "- **{} this week**{mean}, {} rated 1 or 2\n",
+            f.total, f.low
+        ));
+        if let Some((k, n)) = &f.top {
+            s.push_str(&format!("- Most about **{k}** ({n})\n"));
         }
     }
     if !d.goals.is_empty() {

@@ -38,6 +38,7 @@ pub use form_errors::FormErrors;
 mod browser_zone;
 mod copy_button;
 mod dialog_script;
+mod digest_story;
 mod filters_script;
 mod get_started;
 mod glossary;

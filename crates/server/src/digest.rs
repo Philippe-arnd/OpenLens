@@ -63,6 +63,8 @@ pub(crate) async fn compute(
     if let Ok(r) = List::run(state, &Caller::default(), input).await {
         d.releases = openlens_engine::release_lines(&r, Utc::now());
     }
+    // Where people struggled, accounts at risk and feedback (#1064).
+    openlens_engine::digest_week::add_week(state, &project.id, &mut d).await;
     let md =
         openlens_engine::digest_markdown(&project.name, &format!("{base}/p/{}", project.id), &d);
     Ok((d, md))

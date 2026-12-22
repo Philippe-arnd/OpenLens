@@ -38,6 +38,7 @@ pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 mod digest;
+pub mod digest_week;
 mod drift;
 pub mod environments;
 mod errors;
