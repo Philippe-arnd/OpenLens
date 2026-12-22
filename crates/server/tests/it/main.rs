@@ -47,6 +47,7 @@ mod privacy;
 mod reach;
 mod releases;
 mod replay_csp;
+mod replay_story;
 mod routes;
 mod sessions;
 mod setup;

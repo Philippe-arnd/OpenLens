@@ -51,6 +51,8 @@ mod live_screens;
 mod maintainers;
 mod maintenance;
 mod manage;
+mod replay_story;
+pub use replay_story::ReplayView;
 mod my_tokens;
 mod next_actions;
 mod palette_script;

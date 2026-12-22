@@ -1,0 +1,367 @@
+//! The replay page's parts from the session digest (#1061, UI v3 D2):
+//! the header (who, when, where it ran), the *What happened* panel (a
+//! short story, the tally and the moments, each a link into the player)
+//! and *Other sessions with the same error*. The words come from the
+//! engine ([`openlens_engine::session_digest::story`]); labels, fields,
+//! pages and messages stay escaped values. No recorded text is shown.
+
+use openlens_engine::commands::replays::SessionDigest;
+use openlens_engine::session_digest::story::{self, Part, Tally};
+use openlens_engine::session_digest::{Kind, Moment};
+
+use super::*;
+
+/// What the replay page shows beside the player.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplayView<'a> {
+    /// The project's recordings as listed (to name each session's person
+    /// and its length).
+    pub recordings: &'a [openlens_replay::Summary],
+    /// The session's digest, or why it cannot be shown.
+    pub digest: Result<&'a SessionDigest, &'a str>,
+    /// The reader's time zone.
+    pub tz: &'a str,
+}
+
+/// A start time as the header says it: `today at 13:58`, `yesterday at
+/// 09:10` or `26 Nov 2026 at 13:58`, in the reader's time zone.
+pub(crate) fn when(started: chrono::DateTime<chrono::Utc>, tz: &str) -> String {
+    let z: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+    let t = started.with_timezone(&z);
+    let today = chrono::Utc::now().with_timezone(&z).date_naive();
+    let day = t.date_naive();
+    let hm = t.format("%H:%M");
+    if day == today {
+        format!("today at {hm}")
+    } else if today.pred_opt() == Some(day) {
+        format!("yesterday at {hm}")
+    } else {
+        format!("{} at {hm}", t.format("%-d %b %Y"))
+    }
+}
+
+/// A length as `45 s`, `6 min` or `1 h 5 min`.
+pub(crate) fn length(secs: i64) -> String {
+    match secs.max(0) {
+        s @ 0..=59 => format!("{s} s"),
+        s @ 60..=3599 => format!("{} min", s / 60),
+        s => format!("{} h {} min", s / 3600, (s % 3600) / 60),
+    }
+}
+
+/// Parts as markup: our words as text, labels in bold, pages, requests
+/// and messages as code.
+fn parts(v: &[Part]) -> Markup {
+    html! {
+        @for p in v {
+            @match p {
+                Part::Text(s) => (s),
+                Part::Strong(s) => b { (s) },
+                Part::Code(s) => code { (s) },
+            }
+        }
+    }
+}
+
+/// The tally as tags: errors, then frictions; "No friction" when both
+/// are none.
+pub(crate) fn tally_tags(t: &Tally) -> Markup {
+    html! {
+        @if t.errors > 0 {
+            span.tag.tone-bad { (t.errors) (if t.errors == 1 { " error" } else { " errors" }) }
+        }
+        @if t.frictions > 0 {
+            span.tag.tone-warn { (t.frictions) (if t.frictions == 1 { " friction" } else { " frictions" }) }
+        }
+        @if t.errors == 0 && t.frictions == 0 { span.tag.tone-good { "No friction" } }
+    }
+}
+
+/// The page's header: the person and when, then how long, where it ran
+/// and its release; their profile, and the rest under ⋯.
+pub(crate) fn header(p: &ProjectInfo<'_>, who: &str, v: &ReplayView<'_>, session: &str) -> Markup {
+    let rec = v.recordings.iter().find(|r| r.session_id == session);
+    let secs = match (v.digest, rec) {
+        (Ok(d), _) => Some(d.secs),
+        (Err(_), Some(r)) => Some((r.updated - r.started).num_seconds()),
+        _ => None,
+    };
+    let mut facts: Vec<String> = secs.map(length).into_iter().collect();
+    if let Ok(d) = v.digest {
+        let c = &d.context;
+        match (&c.browser, &c.os) {
+            (Some(b), Some(o)) => facts.push(format!("{b} on {o}")),
+            (Some(x), None) | (None, Some(x)) => facts.push(x.clone()),
+            _ => {}
+        }
+        facts.extend(c.device.clone());
+        facts.extend(c.network.as_ref().map(|n| n.to_uppercase()));
+        facts.extend(c.release.as_ref().map(|r| format!("release {r}")));
+    }
+    let profile = format!("/p/{}/people/{}", p.id, url_enc(who));
+    let label = if who.chars().count() > 20 {
+        "Profile".to_owned()
+    } else {
+        format!("{who}'s profile")
+    };
+    html! {
+        div.page-head.replay-head {
+            div {
+                h1 { (who) @if let Some(r) = rec { ", " (when(r.started, v.tz)) } }
+                @if !facts.is_empty() { p { (facts.join(" · ")) } }
+            }
+            div.actions {
+                a.btn href=(profile) { (icon("users")) (label) }
+                (crate::page_parts::more_menu("replay-more", "More actions", html! {
+                    a href={ "/p/" (p.id) "/replays?u=" (url_enc(who)) } { (icon("play")) "Only their recordings" }
+                }))
+            }
+        }
+    }
+}
+
+/// The icon and tone of a moment in the list.
+fn look(m: &Moment) -> (&'static str, &'static str) {
+    match m.kind {
+        Kind::Page => ("route", ""),
+        Kind::UTurn => ("back", "warn"),
+        Kind::Click => ("events", ""),
+        Kind::DeadClick => ("ban", "warn"),
+        Kind::Rage => ("events", "bad"),
+        Kind::Input => ("edit", ""),
+        Kind::Correction => ("edit", "warn"),
+        Kind::Idle => ("clock", ""),
+        Kind::Error => ("alert", "bad err"),
+        Kind::FailedRequest if m.interrupted => ("alert", ""),
+        Kind::FailedRequest => ("alert", "bad err"),
+        Kind::Scroll => ("down", ""),
+        Kind::End => ("logout", ""),
+    }
+}
+
+/// The *What happened* panel: the story, the tally, the moments (links
+/// to the player at their time, which the player turns into a jump) and
+/// how they were found. When the digest cannot be read, it says so.
+pub(crate) fn panel(base: &str, v: &ReplayView<'_>) -> Markup {
+    html! {
+        aside.card.story #ol-story aria-labelledby="story-h" {
+            h2 #story-h { "What happened" }
+            @match v.digest {
+                Err(why) => p.muted { "Not available for this session: " (why) },
+                Ok(d) => {
+                    p.story-text { (parts(&story::story(&d.moments))) }
+                    div.tag-list { (tally_tags(&d.tally)) }
+                    ol.moments {
+                        @for m in &d.moments {
+                            @if let Some(line) = story::line(m) {
+                                @let (ico, tone) = look(m);
+                                li {
+                                    a.moment.(tone) href={ (base) "?t=" (m.ms) } data-t=(m.ms) {
+                                        span.at { (m.at) }
+                                        span.ico { (icon(ico)) }
+                                        span.what { (parts(&line)) }
+                                        @if let Some(w) = story::mark(m) { span.kind { (w) } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    @if d.truncated > 0 {
+                        p.muted.small { "The first " (d.moments.len()) " moments are listed; " (d.truncated) " more are left out." }
+                    }
+                    p.muted.small { "Click a moment to jump there. Built from the session's events; no recorded text is shown." }
+                }
+            }
+        }
+    }
+}
+
+/// The friction moments the player marks on its timeline: dead clicks,
+/// U-turns and corrected fields (rage clicks and errors come with the
+/// session's events), as JSON for `data-frictions`.
+pub(crate) fn markers(v: &ReplayView<'_>) -> Option<String> {
+    let d = v.digest.ok()?;
+    let list: Vec<serde_json::Value> = d
+        .moments
+        .iter()
+        .filter_map(|m| {
+            let label = match m.kind {
+                Kind::DeadClick => m.label.as_deref(),
+                Kind::UTurn => m.page.as_deref(),
+                Kind::Correction => m.field.as_deref(),
+                _ => return None,
+            };
+            Some(serde_json::json!({ "ms": m.ms, "kind": m.kind, "label": label }))
+        })
+        .collect();
+    Some(serde_json::Value::Array(list).to_string())
+}
+
+/// *Other sessions with the same error*: shown when the session met an
+/// error; each row names the person, when and how long, and its tally
+/// when it was computed already.
+pub(crate) fn same_error(p: &ProjectInfo<'_>, v: &ReplayView<'_>) -> Markup {
+    let Ok(d) = v.digest else {
+        return html! {};
+    };
+    if d.tally.errors == 0 {
+        return html! {};
+    }
+    html! {
+        section.same-error aria-labelledby="same-h" {
+            h2 #same-h { "Other sessions with the same error" }
+            @if d.same_error.is_empty() {
+                p.muted { "No other recorded session met it in the last 14 days." }
+            } @else {
+                div.card.rows {
+                    @for s in &d.same_error {
+                        @let rec = v.recordings.iter().find(|r| r.session_id == s.session);
+                        a href={ "/p/" (p.id) "/replays/" (url_enc(&s.session)) } {
+                            span.grow {
+                                b { (rec.map_or("A visitor", |r| r.distinct_id.as_str())) }
+                                span.muted { " · " (rec.map_or_else(|| s.started.clone(), |r| when(r.started, v.tz))) " · " (length(s.secs)) }
+                            }
+                            @if let Some(t) = &s.tally { (tally_tags(t)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lengths_and_days_read_in_words() {
+        assert!(length(45).ends_with(" s"));
+        assert_eq!(length(6 * 60 + 10), "6 min");
+        assert!(length(3_700).starts_with("1 h"));
+        let now = chrono::Utc::now();
+        assert!(when(now, "UTC").starts_with("today at"));
+        let old = now - chrono::Duration::days(9);
+        assert!(!when(old, "Europe/Paris").contains("day at"));
+    }
+
+    fn moment(kind: Kind, ms: i64) -> Moment {
+        Moment {
+            at: format!("0:{:02}", ms / 1000),
+            ms,
+            kind,
+            page: Some("/checkout".into()),
+            from: None,
+            label: None,
+            feature: None,
+            feature_from: None,
+            field: None,
+            count: None,
+            secs: None,
+            depth: None,
+            method: None,
+            request: None,
+            status: None,
+            interrupted: false,
+            message: None,
+            link: String::new(),
+        }
+    }
+
+    fn digest() -> SessionDigest {
+        let mut dead = moment(Kind::DeadClick, 12_000);
+        dead.label = Some("<b>Continue</b>".into());
+        let mut err = moment(Kind::Error, 15_000);
+        err.message = Some("cart.items is undefined".into());
+        let moments = vec![moment(Kind::Page, 0), dead, err, moment(Kind::End, 30_000)];
+        SessionDigest {
+            session: "s1".into(),
+            started: "2026-12-22 13:58:00".into(),
+            secs: 30,
+            replay: "/p/x/replays/s1".into(),
+            counts: Default::default(),
+            tally: Tally {
+                frictions: 1,
+                errors: 1,
+            },
+            context: Default::default(),
+            same_error: vec![openlens_engine::commands::replays::SameError {
+                session: "s2".into(),
+                started: "2026-12-22 11:15:00".into(),
+                secs: 540,
+                tally: None,
+                replay: "/p/x/replays/s2".into(),
+            }],
+            moments,
+            truncated: 0,
+            next_from: None,
+            note: String::new(),
+        }
+    }
+
+    /// Each moment jumps to its own time in the player, frictions are
+    /// marked on the timeline, labels stay escaped values, and the session
+    /// with the same error is listed.
+    #[test]
+    fn the_panel_links_every_moment_to_its_time() {
+        let d = digest();
+        let v = ReplayView {
+            recordings: &[],
+            digest: Ok(&d),
+            tz: "UTC",
+        };
+        let html = panel("/p/x/replays/s1", &v).into_string();
+        for m in &d.moments {
+            assert!(
+                html.contains(&format!("?t={}\" data-t=\"{}\"", m.ms, m.ms)),
+                "{html}"
+            );
+        }
+        assert!(
+            !html.contains("<b>Continue</b>"),
+            "a label is a value: {html}"
+        );
+        assert!(
+            html.contains("1 friction") && html.contains("1 error"),
+            "{html}"
+        );
+        let marks = markers(&v).unwrap();
+        assert!(
+            marks.contains("dead_click") && !marks.contains("\"error\""),
+            "{marks}"
+        );
+        let info = ProjectInfo {
+            id: "x",
+            name: "X",
+            key: "k",
+        };
+        let same = same_error(&info, &v).into_string();
+        assert!(
+            same.contains("Other sessions with the same error") && same.contains("/replays/s2")
+        );
+    }
+
+    #[test]
+    fn an_unreadable_digest_says_so_and_marks_nothing() {
+        let v = ReplayView {
+            recordings: &[],
+            digest: Err("the recording cannot be read"),
+            tz: "UTC",
+        };
+        let html = panel("/p/x/replays/s", &v).into_string();
+        assert!(html.contains("What happened") && html.contains("cannot be read"));
+        assert!(markers(&v).is_none());
+        assert!(
+            same_error(
+                &ProjectInfo {
+                    id: "x",
+                    name: "X",
+                    key: "k"
+                },
+                &v
+            )
+            .0
+            .is_empty()
+        );
+    }
+}

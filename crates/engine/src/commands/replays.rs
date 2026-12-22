@@ -5,10 +5,17 @@
 
 use std::collections::BTreeMap;
 
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
+use crate::frictions::derive;
+use crate::session_digest::around::{self, Context};
+use crate::session_digest::story::Tally;
 use crate::session_digest::{self, Kind, Moment};
+
+/// The most other sessions with the same error returned.
+pub const SAME_ERROR_MAX: usize = 5;
 
 /// The input of `replays.digest`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -40,6 +47,15 @@ pub struct SessionDigest {
     /// Moments of each kind between `from` and `to`, including those the
     /// cut left out.
     pub counts: BTreeMap<Kind, usize>,
+    /// Frictions (dead clicks, rage clicks, U-turns, corrected fields)
+    /// and errors between `from` and `to`, before the cut (#1061).
+    pub tally: Tally,
+    /// Where the session ran: its release, browser, system, device and
+    /// network, each when its events name it.
+    pub context: Context,
+    /// Other recorded sessions of the last 14 days with an error of the
+    /// same group as one of this session's, the latest first, at most 5.
+    pub same_error: Vec<SameError>,
     /// The moments, in time order, at most 200 and about 40 KiB.
     pub moments: Vec<Moment>,
     /// Moments left out to stay within the bounds.
@@ -49,6 +65,24 @@ pub struct SessionDigest {
     pub next_from: Option<i64>,
     /// How the moments were found, and what could not be read.
     pub note: String,
+}
+
+/// Another recorded session with the same error (#1061). People are not
+/// named: the dashboard looks the person up in the recording itself.
+#[derive(Debug, Clone, Serialize)]
+pub struct SameError {
+    /// The session.
+    pub session: String,
+    /// When its recording started (UTC).
+    pub started: String,
+    /// Its recording's length, first to last chunk, in seconds.
+    pub secs: i64,
+    /// Its frictions and errors, when computed already (kept with its
+    /// recording, D-155); absent otherwise, never computed for this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tally: Option<Tally>,
+    /// The dashboard player.
+    pub replay: String,
 }
 
 /// What every digest says of itself.
@@ -112,12 +146,47 @@ impl Command for Digest {
             p.id
         );
         let built = session_digest::build(&rec, &events, input.from, input.to, &replay);
+        let now = Utc::now();
+        let (context, others) = futures::join!(
+            around::context(host.query(), &p.id, &src, session, info.started),
+            around::same_error(host.query(), &p.id, &src, session, info.started, now)
+        );
+        // Extras: when they cannot be read, the moments still come, and
+        // the note says what is missing.
+        let mut unread_extras = Vec::new();
+        let mut context = context.unwrap_or_else(|_| {
+            unread_extras.push("where it ran");
+            Context::default()
+        });
+        context.release = events.iter().rev().find_map(|e| e.release.clone());
+        let others = others.unwrap_or_else(|_| {
+            unread_extras.push("the sessions with the same error");
+            Vec::new()
+        });
+        let version = map.as_ref().map_or(0, |(_, v)| *v);
+        let same_error = if others.is_empty() {
+            Vec::new()
+        } else {
+            let (root, pid) = (host.data_dir().to_path_buf(), p.id.clone());
+            let base = replay.trim_end_matches(session).to_owned();
+            tokio::task::spawn_blocking(move || {
+                same_error_rows(&root, &pid, &others, version, &base)
+            })
+            .await
+            .map_err(|e| Error::Unavailable(e.to_string()))?
+        };
         let mut note = NOTE.to_owned();
         if rec.unread > 0 || rec.unread_pages > 0 {
             note.push_str(&format!(
                 " {} recorder events and {} page structures could not be read: some clicks and \
                  fields carry no name.",
                 rec.unread, rec.unread_pages
+            ));
+        }
+        if !unread_extras.is_empty() {
+            note.push_str(&format!(
+                " Could not be read this time: {}.",
+                unread_extras.join(" and ")
             ));
         }
         if events.len() >= session_digest::MAX_TRACKED {
@@ -132,10 +201,61 @@ impl Command for Digest {
             secs: built.secs,
             replay,
             counts: built.counts,
+            tally: built.tally,
+            context,
+            same_error,
             moments: built.moments,
             truncated: built.cut,
             next_from: built.next_from,
             note,
         })
     }
+}
+
+/// The recorded sessions among `others` (session ids, latest first), at
+/// most [`SAME_ERROR_MAX`], with their tally when cached. `base` is the
+/// players' address up to the session id. Blocking file work.
+fn same_error_rows(
+    root: &std::path::Path,
+    project: &str,
+    others: &[String],
+    map: i64,
+    base: &str,
+) -> Vec<SameError> {
+    let all = openlens_replay::list_all(root, project).unwrap_or_default();
+    let kept: Vec<openlens_replay::Summary> = others
+        .iter()
+        .filter_map(|id| all.iter().find(|s| &s.session_id == id).cloned())
+        .take(SAME_ERROR_MAX)
+        .collect();
+    let tallies = derive::tallies(root, project, &kept, map);
+    kept.into_iter()
+        .map(|s| SameError {
+            tally: tallies.get(&s.session_id).copied(),
+            started: s.started.format("%Y-%m-%d %H:%M:%S").to_string(),
+            secs: (s.updated - s.started).num_seconds().max(0),
+            replay: format!("{base}{}", s.session_id),
+            session: s.session_id,
+        })
+        .collect()
+}
+
+/// Each recording's frictions and errors for the replay list (#1061):
+/// read from the cache kept next to it (D-155) when it is fresh, and
+/// absent otherwise. A list request never reads a recording: the cache is
+/// written when `frictions.list` or the insights derive a session.
+pub async fn tallies<H: Host>(
+    host: &H,
+    project: &str,
+    list: &[openlens_replay::Summary],
+) -> BTreeMap<String, Tally> {
+    let version = host.feature_map(project).await.map_or(0, |(_, v)| v);
+    let (root, pid, list) = (
+        host.data_dir().to_path_buf(),
+        project.to_owned(),
+        list.to_vec(),
+    );
+    tokio::task::spawn_blocking(move || derive::tallies(&root, &pid, &list, version))
+        .await
+        .unwrap_or_default()
 }

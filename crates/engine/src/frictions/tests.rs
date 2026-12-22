@@ -567,6 +567,45 @@ fn a_cached_session_is_read_back_and_goes_with_its_recording() {
     );
 }
 
+/// #1061: a replay row's count comes from the cache only, and says what
+/// the session's digest counts.
+#[test]
+fn a_replay_row_counts_only_from_a_fresh_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let now = Utc::now();
+    let t = now.timestamp_millis();
+    let raw = serde_json::value::RawValue::from_string(recording_json(t).to_string()).unwrap();
+    openlens_replay::append(root, "p", "s1", "ann", 0, &raw, now).unwrap();
+    let events = vec![Tracked {
+        event: "$pageview".into(),
+        ms: t + 100,
+        path: Some("/notes".into()),
+        ..Tracked::default()
+    }];
+    let list = openlens_replay::list_all(root, "p").unwrap();
+    assert!(
+        derive::tallies(root, "p", &list, 1).is_empty(),
+        "nothing derived yet: no count"
+    );
+    let by_id = std::collections::BTreeMap::from([("s1".to_owned(), events.clone())]);
+    let later = now + Duration::minutes(derive::SETTLE_MINUTES + 1);
+    derive::derive_all(root, "p", &list, &by_id, 1, later);
+    let got = derive::tallies(root, "p", &list, 1);
+    let json = openlens_replay::load(root, "p", "s1").unwrap().unwrap().1;
+    let digest = crate::session_digest::build(
+        &crate::session_digest::parse(&json),
+        &events,
+        None,
+        None,
+        "",
+    );
+    assert!(digest.tally.frictions > 0, "the dead help link");
+    assert_eq!(got.get("s1"), Some(&digest.tally));
+    // A stale cache (another feature map) gives no count, never a wrong one.
+    assert!(derive::tallies(root, "p", &list, 2).is_empty());
+}
+
 #[test]
 fn the_sample_picks_the_most_recent_recordings_of_the_window() {
     let now = Utc::now();

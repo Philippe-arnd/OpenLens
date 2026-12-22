@@ -1,0 +1,104 @@
+//! #1061: the replay page tells the session (What happened), marks its
+//! frictions for the player, lists the other recorded sessions with the
+//! same error, and the replay list never reads a recording for a count.
+
+use super::*;
+
+async fn body(resp: axum::response::Response) -> String {
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 22)
+        .await
+        .unwrap();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_replay_page_tells_what_happened_without_recorded_text() {
+    let h = harness();
+    let t0 = chrono::Utc::now() - chrono::Duration::seconds(300);
+    let ms0 = t0.timestamp_millis();
+    let at = |ms: i64| {
+        (t0 + chrono::Duration::milliseconds(ms))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    };
+    // Two sessions open /checkout and hit the same error.
+    let mut events = Vec::new();
+    for (who, session) in [("u-a", "story-a"), ("u-b", "story-b")] {
+        let ev = |name: &str, ms: i64, props: serde_json::Value| serde_json::json!({"event": name, "distinct_id": who, "session_id": session, "timestamp": at(ms), "properties": props});
+        events.push(ev(
+            "$pageview",
+            100,
+            serde_json::json!({"$pathname": "/checkout"}),
+        ));
+        events.push(ev(
+            "$error",
+            20_000,
+            serde_json::json!({"$pathname": "/checkout", "$kind": "error", "$message": "cart.items is undefined"}),
+        ));
+    }
+    let (status, _) = post(
+        &h,
+        "/capture",
+        serde_json::json!({ "key": h.key, "batch": events })
+            .to_string()
+            .into_bytes(),
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+
+    // Each recording: a help link clicked that nothing answers.
+    let el = |id: i64, tag: &str, attrs: serde_json::Value, kids: Vec<serde_json::Value>| serde_json::json!({"type": 2, "id": id, "tagName": tag, "attributes": attrs, "childNodes": kids});
+    for (who, session) in [("u-a", "story-a"), ("u-b", "story-b")] {
+        let body = el(
+            3,
+            "body",
+            serde_json::json!({}),
+            vec![el(
+                7,
+                "a",
+                serde_json::json!({"href": "/help", "id": "help"}),
+                vec![serde_json::json!({"type": 3, "id": 8, "textContent": "Masked Words"})],
+            )],
+        );
+        let rec = serde_json::json!([
+            {"type": 4, "timestamp": ms0, "data": {"href": "https://app.test/checkout", "width": 1280, "height": 800}},
+            {"type": 2, "timestamp": ms0 + 10, "data": {"node": {"type": 0, "id": 1, "childNodes": [el(2, "html", serde_json::json!({}), vec![body])]}, "initialOffset": {"left": 0, "top": 0}}},
+            {"type": 3, "timestamp": ms0 + 12_000, "data": {"source": 2, "type": 2, "id": 7, "x": 5, "y": 50}},
+            {"type": 3, "timestamp": ms0 + 40_000, "data": {"source": 1, "positions": [{"x": 1, "y": 1, "id": 3, "timeOffset": 0}]}}
+        ]);
+        let chunk = serde_json::json!({"key": h.key, "session_id": session, "distinct_id": who, "seq": 0, "events": rec});
+        let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let cookie = login_cookie(&h).await;
+    let resp = get(&h, "/p/default/replays/story-a", Some(&cookie), false).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let html = body(resp).await;
+    assert!(html.contains("What happened"), "{html}");
+    assert!(html.contains("u-a, today at") || html.contains("u-a, yesterday at"));
+    // The dead click is a moment linked into the player at its time, and
+    // a marker for the player's timeline.
+    assert!(html.contains("nothing happened"), "{html}");
+    assert!(html.contains("data-frictions") && html.contains("dead_click"));
+    assert!(html.contains("/p/default/replays/story-a?t="));
+    // The other session with the same error, by its person.
+    assert!(
+        html.contains("Other sessions with the same error"),
+        "{html}"
+    );
+    assert!(html.contains("/p/default/replays/story-b") && html.contains("u-b"));
+    assert!(!html.contains("Masked"), "recorded text leaked");
+
+    // The list counts no row it would have to read a recording for: these
+    // recordings are too fresh to be derived, so their rows stay blank.
+    let resp = get(&h, "/p/default/replays", Some(&cookie), false).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let list = body(resp).await;
+    assert!(list.contains("Frictions") && list.contains("story-a"));
+    assert!(
+        !list.contains(" friction<") && !list.contains(" frictions<"),
+        "{list}"
+    );
+}

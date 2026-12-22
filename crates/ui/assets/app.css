@@ -278,6 +278,29 @@
   #ol-player .ol-time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 92px; }
   #ol-player select { appearance: auto; padding: 4px 6px; background: var(--surface); }
   #ol-player label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+  /* What happened (#1061): frictions on the track as rings, the panel beside the player. */
+  #ol-player :is(.k-dead, .k-uturn, .k-fix) { --k: var(--warn); }
+  #ol-player .ol-mark:is(.k-dead, .k-uturn, .k-fix)::before, #ol-player :is(.k-dead, .k-uturn, .k-fix) .ol-dot { background: var(--surface); box-shadow: inset 0 0 0 3px var(--k); }
+  .replay-grid { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-top: 18px; }
+  .replay-main { flex: 1 1 560px; } .replay-grid > .card { margin-top: 0; }
+  .story { flex: 0 1 380px; min-width: min(300px, 100%); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .story h2 { margin: 0; }
+  .story p { margin: 0; }
+  .story-text { color: var(--ink-2); background: var(--raised); border-radius: var(--r-s); padding: 10px 12px; }
+  .moments { list-style: none; margin: 0 -6px; padding: 0; max-height: 70dvh; overflow: auto; }
+  a.moment { display: flex; gap: 12px; align-items: flex-start; padding: 9px 12px; border-radius: var(--r-s); color: var(--ink); font-size: 13.5px; }
+  a.moment:hover { background: var(--line-2); }
+  a.moment[aria-current] { background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
+  a.moment .at { width: 34px; flex: none; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  a.moment .ico { color: var(--tone, var(--muted)); }
+  a.moment .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  a.moment .kind { font-size: 11.5px; color: var(--tone); white-space: nowrap; }
+  a.moment.warn { --tone: var(--warn); } a.moment.bad { --tone: var(--bad); }
+  a.moment.err { background: color-mix(in oklab, var(--bad) var(--tint), transparent); }
+  .same-error { margin-top: 18px; } .same-error h2 { margin-bottom: 10px; }
+  .card.rows { padding: 0; } .card.rows a { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 12px 16px; color: inherit; border-bottom: 1px solid var(--line-2); }
+  .card.rows a:last-child { border-bottom: 0; } .card.rows .grow { flex: 1; } .card.rows b { font-weight: 550; }
+  td.tallies .tag + .tag { margin-left: 4px; }
 
   /* Icon sprite: definitions only, never drawn (no inline styles under the CSP). */
   svg.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }

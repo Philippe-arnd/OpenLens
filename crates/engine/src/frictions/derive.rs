@@ -18,6 +18,7 @@ use chrono::{DateTime, Duration, Utc};
 use openlens_replay::Summary;
 
 use super::{Derived, Session, spots};
+use crate::session_digest::story::Tally;
 use crate::session_digest::{self, Tracked};
 
 /// The name of the cache next to a recording.
@@ -75,6 +76,29 @@ pub(crate) fn cached(
         }
     }
     (found, missing)
+}
+
+/// The frictions and errors of each recording of `list` whose cache is
+/// fresh (#1061), by session id; the others are left out, never derived
+/// here. Their spots are the moments the digest counts in its tally.
+pub(crate) fn tallies(
+    root: &Path,
+    project: &str,
+    list: &[Summary],
+    map: i64,
+) -> BTreeMap<String, Tally> {
+    let (found, _) = cached(root, project, list.to_vec(), map);
+    found
+        .into_iter()
+        .map(|s| {
+            let mut t = Tally::default();
+            for spot in &s.derived.spots {
+                // Interrupted requests are never kept as spots.
+                t.add(spot.kind, false);
+            }
+            (s.id, t)
+        })
+        .collect()
 }
 
 /// What one session's recording and events give, keyed by the
