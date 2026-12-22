@@ -752,6 +752,7 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
             subject,
             figure: Some(g.share),
             app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         });
     }
     out

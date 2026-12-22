@@ -332,9 +332,33 @@ impl Command for Insights {
         let (p, b) = board_of(host, &input.project, &input.filters).await?;
         let mut v = insights(&as_value(&b)?);
         // The board's ranked cards and the `friction` cards (#961, D-155,
-        // subject `<page>:<element>`), as `portfolio` ranks them (#1012).
+        // subject `<page>:<element>`), as `portfolio` ranks them (#1012),
+        // and the `unhappy` cards (#1085, D-181): what the sessions whose
+        // latest answer was *Not great* have in common. Those are extra:
+        // when they cannot be read, `readiness.unhappy.why` says so.
         let release = input.filters.release.as_deref();
-        v["insights"] = as_value(&ranked_cards(host, &p, &b, release).await)?;
+        let (mut cards, unhappy) = futures::join!(
+            ranked_cards(host, &p, &b, release),
+            crate::unhappy::read::cards(host, &p, &input.filters)
+        );
+        let ready = match unhappy {
+            Ok((extra, ready)) => {
+                cards.extend(extra);
+                // Stable: on a tie, the board's cards come first.
+                cards.sort_by(|x, y| y.score.total_cmp(&x.score));
+                ready
+            }
+            Err(e) => crate::unhappy::Readiness {
+                needed: crate::insights::MIN_GROUP,
+                why: Some(format!("The answers cannot be read now: {e}")),
+                ..crate::unhappy::Readiness::default()
+            },
+        };
+        v["insights"] = as_value(&cards)?;
+        // A solo audience has no readiness (D-160).
+        if v["readiness"].is_object() {
+            v["readiness"]["unhappy"] = as_value(&ready)?;
+        }
         Ok(v)
     }
 }
@@ -417,6 +441,7 @@ mod tests {
             subject: title.into(),
             figure: None,
             app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         };
         let b = Board {
             insights: vec![

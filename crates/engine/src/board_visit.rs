@@ -228,6 +228,7 @@ mod tests {
                     subject: (*s).into(),
                     figure: None,
                     app_outcomes: Vec::new(),
+                    sessions: Vec::new(),
                 })
                 .collect(),
             releases: releases

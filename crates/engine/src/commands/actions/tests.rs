@@ -14,6 +14,7 @@ fn card(kind: &'static str, subject: &str, score: f64) -> Insight {
         subject: subject.into(),
         figure: None,
         app_outcomes: Vec::new(),
+        sessions: Vec::new(),
     }
 }
 

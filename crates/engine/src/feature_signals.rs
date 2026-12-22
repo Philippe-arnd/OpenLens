@@ -175,6 +175,7 @@ mod tests {
             subject: subject.into(),
             figure,
             app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         }
     }
 

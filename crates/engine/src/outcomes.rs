@@ -81,8 +81,9 @@ pub fn of_kpi(m: &FeatureMap, kpi: &str) -> Vec<Named> {
 /// the subject of the feature cards, the feature of `<role>:<feature>`
 /// (role blind spots) and of `<feature>:<step>` (funnel drops), and the
 /// feature whose routes match the page of a recorded friction
-/// (`<page>:<element>`, #961). None for a card about a role, a release, a
-/// flag or the pages' speed.
+/// (`<page>:<element>`, #961), and the feature an `unhappy` card's thing
+/// was met on (#1085). None for a card about a role, a release, a flag,
+/// the pages' speed or an error.
 #[must_use]
 pub fn card_feature<'a>(m: &'a FeatureMap, kind: &str, subject: &str) -> Option<&'a str> {
     let key = match kind {
@@ -99,6 +100,29 @@ pub fn card_feature<'a>(m: &'a FeatureMap, kind: &str, subject: &str) -> Option<
                 .find_map(|(i, _)| subject.get(..i).and_then(|p| m.feature_for_path(p)));
         }
         "friction" => subject,
+        // What unhappy sessions have in common (#1085): a feature used, a
+        // poor vital's feature or page (`vital:<name>:<place>`), or a
+        // friction's page (`friction:<kind>:<page>[:<element>]`, the
+        // longest page first).
+        "unhappy" => match subject.split_once(':') {
+            Some(("feature", key)) => key,
+            Some(("vital", what)) => {
+                let place = what.split_once(':').map_or(what, |(_, p)| p);
+                if place.starts_with('/') {
+                    return m.feature_for_path(place);
+                }
+                place
+            }
+            Some(("friction", what)) => {
+                let page = what.split_once(':').map_or("", |(_, p)| p);
+                return page
+                    .rmatch_indices(':')
+                    .map(|(i, _)| i)
+                    .chain(std::iter::once(page.len()))
+                    .find_map(|i| page.get(..i).and_then(|p| m.feature_for_path(p)));
+            }
+            _ => return None,
+        },
         _ => return None,
     };
     m.features
@@ -259,6 +283,19 @@ mod tests {
         assert!(keys("friction", "/nowhere:x").is_empty());
         assert!(keys("flag_win", "write").is_empty());
         assert!(keys("stick_driver", "settings").is_empty(), "serves none");
+        // What unhappy sessions have in common (#1085).
+        assert_eq!(keys("unhappy", "feature:write"), ["reflect"]);
+        assert_eq!(keys("unhappy", "vital:LCP:share"), ["share"]);
+        assert_eq!(keys("unhappy", "vital:INP:/entries/7/edit"), ["reflect"]);
+        assert_eq!(
+            keys("unhappy", "friction:dead_click:/entries/7/edit:Save"),
+            ["reflect"]
+        );
+        assert_eq!(
+            keys("unhappy", "friction:u_turn:/entries/7/edit"),
+            ["reflect"]
+        );
+        assert!(keys("unhappy", "error:boom @ app.js").is_empty());
     }
 
     /// A KPI names the outcomes it measures and those of its feature; a

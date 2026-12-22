@@ -263,7 +263,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "insights",
                 effect: Effect::ReadOnly,
-                description: "What to focus on: the project's `audience` first (`solo`: 2 identified users at most over 30 days, with `audience_note`; else `normal`), the ranked insight cards (evidence, cohort size, next step), paths to value, readiness (null with a solo audience: not enough people to tell) and role gaps.",
+                description: "What to focus on: the project's `audience` first (`solo`: 2 identified users at most over 30 days, with `audience_note`; else `normal`), the ranked insight cards (evidence, cohort size, next step), paths to value, readiness (null with a solo audience: not enough people to tell) and role gaps. `unhappy` cards name what the sessions whose latest mood-check answer was Not great met before answering more often than the others' (last 30 days, one session per person; subject `<family>:<what>`: `error`, `request`, `vital`, `feature` or a recorded `friction`), with both shares, both group sizes and the lift, held to a 5% false discovery rate; their `sessions` are up to 3 recorded Not great session ids to read with `session_digest`. `readiness.unhappy` gives both groups' sizes, the 8 people each side needs and `why` no card shows. `ticket_draft` takes them (`kind: insight`, `subject: unhappy:<family>:<what>`).",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
             },
             ToolSpec {

@@ -328,6 +328,7 @@ pub(crate) fn conversion_cards(
             subject: feat.clone(),
             figure: (rb > 0.0).then(|| ra / rb),
             app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         });
     }
     cards.sort_by(|a, b| b.score.total_cmp(&a.score));

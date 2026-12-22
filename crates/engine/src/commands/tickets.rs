@@ -259,18 +259,42 @@ pub async fn draft<H: Host>(
                         .find(|c| c.subject == s)
                         .ok_or("This card is not among the insights any more.")?
                 }
+                // What unhappy sessions have in common (#1085, D-181):
+                // `unhappy:<family>:<what>`, from the insights' cards.
+                None if k == "unhappy" => crate::unhappy::read::cards(host, p, &f)
+                    .await
+                    .map(|(cards, _)| cards)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|c| c.subject == s)
+                    .ok_or("This card is not among the insights any more.")?,
                 None => return Err("This card is not on the board any more.".into()),
             };
-            let metric = feature_of(&c.subject)
+            // An `unhappy` card measures its feature's success when it has
+            // one: the feature used, or the page of the friction or the
+            // poor vital.
+            let about = match (c.kind, &map) {
+                ("unhappy", Some((m, _))) => crate::outcomes::card_feature(m, c.kind, &c.subject)
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => c.subject.clone(),
+            };
+            let metric = feature_of(&about)
                 .map_or_else(|| "error_rate".to_owned(), |f| format!("success:{f}"));
+            let mut links = vec![
+                format!("Focus board: {base}"),
+                format!("Replays: {base}/replays"),
+            ];
+            links.extend(
+                c.sessions
+                    .iter()
+                    .map(|id| format!("Not great session: {base}/replays/{id}")),
+            );
             (
                 c.title.clone(),
                 c.title.clone(),
                 vec![c.evidence.clone()],
-                vec![
-                    format!("Focus board: {base}"),
-                    format!("Replays: {base}/replays"),
-                ],
+                links,
                 Some(metric),
                 format!(
                     "If we act on it ({}), the metric below improves.",

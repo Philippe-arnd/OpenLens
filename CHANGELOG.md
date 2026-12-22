@@ -5,6 +5,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **What unhappy sessions have in common** (#1085, D-181): `insights` gets `unhappy` cards. Each person's latest mood-check answer over the last 30 days splits the people who answered into *Not great* and the others, one session each.
+  - What the sessions met before the answer is compared: error groups, failed requests (not those the visitor interrupted), Web Vitals rated poor, features used and, among recorded sessions, dead clicks, rage clicks, U-turns and corrected fields.
+  - Everything compared is one family at a 5% false discovery rate. A card needs 8 people on each side, 3 *Not great* people who met the thing and a share 10 points higher.
+  - A card gives both shares, both group sizes and the lift, and up to 3 recorded *Not great* sessions in a new `sessions` field of insight cards.
+  - `next_actions` lists the cards, and `ticket_draft` drafts them with the sessions' replays. When none shows, `insights.readiness.unhappy` says why.
 - **How people feel per feature, account, person and project** (#1120, D-180), always with its range.
   - Feature health gets a sixth signal, from the answers on the feature's pages. It never weighs in the verdict.
   - People › Audience gets an Accounts column, shown only once 3 different people in an account answered. Under 3, there is no figure at all.

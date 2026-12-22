@@ -62,6 +62,7 @@ mod time_zone;
 mod token_owners;
 mod totp;
 mod tracking_plan;
+mod unhappy;
 mod users;
 mod voice;
 mod welcome_account;

@@ -1,7 +1,7 @@
 //! Next actions (#715, D-114): one queue of findings that the PM and the
 //! agents share. The findings of the board (insight cards, the regressed
-//! latest release), the `friction` cards `insights` adds (#1000), the
-//! error groups, the goals at risk or off track and
+//! latest release), the `friction` and `unhappy` cards `insights` adds
+//! (#1000, #1085), the error groups, the goals at risk or off track and
 //! the map health errors and the routes slowing down over weeks (#771)
 //! are ranked, deduplicated and given a state:
 //!
@@ -277,7 +277,12 @@ pub fn from_card(pid: &str, c: &Insight) -> Finding {
         subject: format!("{}:{}", c.kind, c.subject),
         title: c.title.clone(),
         evidence: vec![c.evidence.clone(), format!("Next step: {}", c.next_step)],
-        links: vec![format!("/p/{pid}"), format!("/p/{pid}/replays")],
+        // An `unhappy` card's example sessions (#1085) after the board and
+        // the replays.
+        links: [format!("/p/{pid}"), format!("/p/{pid}/replays")]
+            .into_iter()
+            .chain(c.sessions.iter().map(|s| format!("/p/{pid}/replays/{s}")))
+            .collect(),
         impact: score / (score + 5.0),
         confidence: 0.6,
         app_outcomes: c.app_outcomes.clone(),
@@ -581,7 +586,7 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     let mut out = from_board(&p.id, &f.environment, &b);
     let mut unavailable = Vec::new();
     let src = crate::source(map.as_ref().map(|(m, _)| m));
-    let (errors, goals, health, drift, friction) = futures::join!(
+    let (errors, goals, health, drift, friction, unhappy) = futures::join!(
         crate::error_groups(host.query(), &p.id, &src, &f),
         Box::pin(super::goals::evaluate(host, p, "UTC")),
         async {
@@ -599,7 +604,9 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
         ),
         // The `friction` cards `insights` adds to the board's (#1000),
         // over the window `tickets.draft` rebuilds them from.
-        Box::pin(super::frictions::try_cards(host, p, None))
+        Box::pin(super::frictions::try_cards(host, p, None)),
+        // And its `unhappy` cards (#1085, D-181), with the same filters.
+        Box::pin(crate::unhappy::read::cards(host, p, &f))
     );
     match errors {
         Ok(mut g) => {
@@ -629,6 +636,10 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     match friction {
         Ok(cards) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
         Err(e) => unavailable.push(format!("frictions: {e}")),
+    }
+    match unhappy {
+        Ok((cards, _)) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
+        Err(e) => unavailable.push(format!("unhappy sessions: {e}")),
     }
     // The app outcomes behind each finding (#1077, D-171); a goal's come
     // with its row.

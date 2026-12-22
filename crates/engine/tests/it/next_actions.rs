@@ -71,6 +71,7 @@ impl Host for Shop {
                 subject: "checkout".into(),
                 figure: None,
                 app_outcomes: Vec::new(),
+                sessions: Vec::new(),
             }],
             ..Board::default()
         })

@@ -106,6 +106,7 @@ mod tasks;
 pub mod tracking;
 pub mod ttfb;
 mod unavailable;
+pub mod unhappy;
 mod variants;
 pub mod verdict;
 /// The backend of a release verdict, ready to show (#623).

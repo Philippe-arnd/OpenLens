@@ -474,6 +474,7 @@ mod tests {
             subject: "billing".into(),
             figure: None,
             app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         });
         let p = ProjectInfo {
             id: "p",

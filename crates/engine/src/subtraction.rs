@@ -240,6 +240,7 @@ impl Subtraction {
             subject: x.key.clone(),
             figure: None,
             app_outcomes: Vec::new(),
+            sessions: Vec::new(),
         })
     }
 }

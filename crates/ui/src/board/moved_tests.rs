@@ -124,6 +124,7 @@ fn feature_cards_link_the_week_feedback() {
         subject: subject.into(),
         figure: None,
         app_outcomes: Vec::new(),
+        sessions: Vec::new(),
     };
     let quiet = Board {
         insights: vec![card("friction", "export"), card("stick_driver", "search")],
