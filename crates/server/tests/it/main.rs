@@ -44,6 +44,7 @@ mod menus;
 mod mood;
 mod my_tokens;
 mod next_actions_frictions;
+mod not_great;
 mod otlp;
 mod pages;
 mod portfolio;

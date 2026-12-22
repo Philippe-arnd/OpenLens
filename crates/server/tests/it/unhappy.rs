@@ -160,7 +160,16 @@ async fn the_friction_unhappy_sessions_met_is_named_first_with_their_sessions() 
         "{}",
         draft.markdown
     );
-    assert_eq!(draft.ticket.metric.as_deref(), Some("error_rate"));
+    // No map names the card's feature: it measures the share of *Not
+    // great* answers in the whole app, counted in answers (#1124, D-187).
+    assert_eq!(draft.ticket.metric.as_deref(), Some("not_great"));
+    assert_eq!(draft.ticket.baseline, Some(0.5), "10 of 20 answers");
+    assert_eq!(draft.ticket.baseline_n, 20);
+    assert!(
+        draft.markdown.contains("Not great answers"),
+        "{}",
+        draft.markdown
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

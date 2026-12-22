@@ -283,6 +283,8 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 .iter()
                 .map(|x| format!("feature_adoption:{}", x.key)),
         );
+        // Offered once its pages got answers: no value, no choice (#1124).
+        keys.extend(m.features.iter().map(|x| format!("not_great:{}", x.key)));
     }
     let unavailable = unavailable(map.as_ref().map(|(m, _)| m), &b, &w);
     let choices = keys
@@ -400,6 +402,17 @@ fn refusal(ev: &Evaluated, kpi: &str) -> String {
     if goals::RETIRED.contains(&kpi) {
         return format!(
             "`{kpi}` is shown, not a goal any more (D-165): target `task_completion` instead."
+        );
+    }
+    if crate::not_great::is_kpi(kpi) {
+        return format!(
+            "`{kpi}` has no value yet: it needs {} answers to the mood check in a week{} (#1124).",
+            crate::not_great::MIN_ANSWERS,
+            if kpi.contains(':') {
+                ", on the pages of a feature of the map"
+            } else {
+                ""
+            }
         );
     }
     if kpi.strip_prefix("success:").is_none() && !goals::KPIS.iter().any(|k| k.0 == kpi) {
