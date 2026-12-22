@@ -497,11 +497,8 @@ mod tests {
         // Nothing declared: each block says what to declare.
         feature.steps.clear();
         feature.success = None;
-        let html = render(
-            &feature,
-            "overview",
-            Some(&openlens_engine::FeaturePaths::default()),
-        );
+        let empty = openlens_engine::FeaturePaths::default();
+        let html = render(&feature, "overview", Some(&empty));
         assert!(html.contains("No funnel: it needs 2 to 8 steps"), "{html}");
         assert!(html.contains("No success event declared"), "{html}");
         // What the map says of it (#1080, D-172): its stage unless live,
