@@ -1294,6 +1294,29 @@
   .person-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .person-chips li { padding: 4px 10px; border-radius: 999px; background: var(--line-2); font-size: 13px; }
 
+  /* Feature health (#1062): its signals, where people struggle, its pages. */
+  .lbl { font-size: 12.5px; color: var(--muted); }
+  .entity .summary { max-width: 640px; color: var(--ink-2); }
+  .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; margin-top: 24px; }
+  .signal { padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
+  .signal .num { font-size: 22px; font-weight: 600; color: var(--tone, var(--ink)); }
+  .signal .chg { font-size: 12.5px; color: var(--tone, var(--muted)); }
+  .signal .det { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-2); }
+  details.why { margin-top: 8px; font-size: 13px; }
+  .sec-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin: 24px 0 10px; }
+  .sec-head h2 { margin: 0; font-size: var(--step-2); font-weight: 600; }
+  ul.struggle { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+  .struggle li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 12px 16px; }
+  .struggle li + li { border-top: 1px solid var(--line-2); }
+  .struggle .what { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; }
+  .struggle .title { font-weight: 500; overflow-wrap: anywhere; }
+  .struggle .trend { width: 56px; font-size: 12px; color: var(--tone, var(--muted)); }
+  .its-pages code { flex: 0 1 190px; font-size: 13px; overflow-wrap: anywhere; }
+  .its-pages .sp { flex: 0 0 64px; color: var(--tone, var(--ink)); }
+  .its-pages .why { flex: 1 1 200px; }
+  .pair { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+  .pair > * { flex: 1 1 300px; }
+
   /* Danger zone: always the last card of its page. */
   .card.danger { margin-top: 24px; border-color: color-mix(in oklab, var(--bad) 30%, var(--line)); }
   .card.danger > h2 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; font-size: var(--step-2); font-weight: 600; }

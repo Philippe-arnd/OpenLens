@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use openlens_engine::commands::{
-    Caller, Command, Error, alerts, explore, frictions, goals, pages, replays, tickets,
+    Caller, Command, Error, alerts, explore, features, frictions, goals, pages, replays, tickets,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -53,6 +53,10 @@ pub(super) fn routes() -> Router<AppState> {
             get(session_digest),
         )
         .route("/api/projects/{project}/frictions", get(frictions_list))
+        .route(
+            "/api/projects/{project}/features/{key}/health",
+            get(feature_health),
+        )
 }
 
 /// The bearer check, then the project.
@@ -619,9 +623,11 @@ struct FrictionsQuery {
     path: Option<String>,
     release: Option<String>,
     segment: Option<String>,
+    /// One environment (#1062); every one when absent.
+    env: Option<String>,
 }
 
-/// `GET /api/projects/{id}/frictions[?days=][&feature=][&path=][&release=][&segment=errors]`:
+/// `GET /api/projects/{id}/frictions[?days=][&feature=][&path=][&release=][&segment=errors][&env=]`:
 /// `frictions.list` (#961).
 async fn frictions_list(
     State(state): State<AppState>,
@@ -652,8 +658,35 @@ async fn frictions_list(
         path: q.path,
         release: q.release,
         segment: q.segment,
+        environment: q.env,
     };
     answer(frictions::List::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct HealthQuery {
+    env: Option<String>,
+}
+
+/// `GET /api/projects/{id}/features/{key}/health[?env=]`:
+/// `features.health` (#1062), a feature's health in words.
+async fn feature_health(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, key)): Path<(String, String)>,
+    Query(q): Query<HealthQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = features::HealthInput {
+        project: p.id,
+        key,
+        environment: q.env,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    answer(features::Health::run(&state, &caller, input).await)
 }
 
 #[cfg(test)]

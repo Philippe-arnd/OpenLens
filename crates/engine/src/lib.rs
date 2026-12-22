@@ -44,6 +44,8 @@ pub mod environments;
 mod errors;
 mod events;
 mod explore;
+/// A feature's health in words (#1062, D-169).
+pub mod feature_health;
 mod feature_paths;
 mod feature_signals;
 /// What users say: `$feedback` per rating and feature (#718, D-116).

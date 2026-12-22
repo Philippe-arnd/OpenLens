@@ -27,6 +27,7 @@ mod board_cache;
 mod board_jobs;
 mod check_ins;
 mod environments;
+mod feature_health;
 mod features;
 mod frictions;
 mod goto;

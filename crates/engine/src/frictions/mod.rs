@@ -237,36 +237,66 @@ pub(crate) struct Session {
 pub(crate) struct Filter {
     /// Only moments on this feature.
     pub feature: Option<String>,
+    /// With `feature`, its pages (#1062): every moment on one of them
+    /// counts too, not only the clicks naming the feature (the digest
+    /// gives a feature to clicks only).
+    pub pages: Vec<String>,
     /// Only moments on this page.
     pub path: Option<String>,
     /// Only sessions of this release.
     pub release: Option<String>,
     /// Only sessions with an error or a failed request.
     pub errors: bool,
+    /// Only sessions with an event in this environment (#1062).
+    pub environment: Option<String>,
+    /// The sessions of `environment`, once read from the events: until
+    /// then, none is kept.
+    pub in_environment: Option<BTreeSet<String>>,
 }
 
 impl Filter {
-    /// Does `release` or `segment` narrow the sessions?
+    /// Does `release`, `segment` or `environment` narrow the sessions?
     pub(crate) fn narrows(&self) -> bool {
-        self.release.is_some() || self.errors
+        self.release.is_some() || self.errors || self.environment.is_some()
     }
 
-    /// Does this filter keep session `s` (its release and segment)?
+    /// Does this filter keep session `s` (its release, segment and
+    /// environment)?
     pub(crate) fn session(&self, s: &Session) -> bool {
         self.release
             .as_ref()
             .is_none_or(|r| s.derived.release.as_ref() == Some(r))
             && (!self.errors || s.derived.troubled)
+            && (self.environment.is_none()
+                || self
+                    .in_environment
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(&s.id)))
+    }
+
+    /// Is `page` one of the feature's pages?
+    fn feature_page(&self, page: Option<&String>) -> bool {
+        page.is_some_and(|p| self.pages.contains(p))
     }
 
     fn spot(&self, s: &Spot) -> bool {
         self.feature
             .as_ref()
-            .is_none_or(|f| s.feature.as_ref() == Some(f))
+            .is_none_or(|f| s.feature.as_ref() == Some(f) || self.feature_page(s.page.as_ref()))
             && self
                 .path
                 .as_ref()
                 .is_none_or(|p| s.page.as_ref() == Some(p))
+    }
+
+    /// Did session `s` see what the filter is about: the page `path`, or
+    /// one of the feature's pages, or a moment the filter keeps?
+    fn saw(&self, s: &Session) -> bool {
+        let page = |p: &String| {
+            self.path.as_ref().is_none_or(|x| x == p)
+                && (self.feature.is_none() || self.feature_page(Some(p)))
+        };
+        s.derived.pages.iter().any(page) || s.derived.spots.iter().any(|x| self.spot(x))
     }
 }
 
@@ -301,6 +331,13 @@ pub(crate) struct Counted {
     pub kept: usize,
     /// Sessions kept with a moment before their first page view.
     pub early: usize,
+    /// Sessions kept that saw what the filter is about (#1062).
+    pub seen: usize,
+    /// Sessions kept with a moment the filter keeps, long pauses left
+    /// out (a pause is as often reading as struggling, #1009).
+    pub touched: usize,
+    /// The moments of `touched` per kind, most first.
+    pub kinds: BTreeMap<Kind, usize>,
 }
 
 impl Counted {
@@ -323,7 +360,15 @@ pub(crate) fn count(sessions: &[Session], f: &Filter) -> Counted {
         for p in &s.derived.pages {
             *c.pages.entry(p.clone()).or_insert(0) += 1;
         }
+        if f.saw(s) {
+            c.seen += 1;
+        }
+        let mut struggled = false;
         for spot in s.derived.spots.iter().filter(|x| f.spot(x)) {
+            if spot.kind != Kind::Idle {
+                struggled = true;
+                *c.kinds.entry(spot.kind).or_insert(0) += 1;
+            }
             let key = (spot.kind, spot.page.clone(), spot.element.clone());
             let t = c.groups.entry(key).or_default();
             t.moments += 1;
@@ -335,6 +380,9 @@ pub(crate) fn count(sessions: &[Session], f: &Filter) -> Counted {
                 t.sessions.push((s.id.clone(), spot.ms));
                 t.users.insert(s.person.clone());
             }
+        }
+        if struggled {
+            c.touched += 1;
         }
     }
     c
@@ -594,7 +642,8 @@ pub fn note(s: &Sample) -> String {
     }
     if s.filtered {
         out.push_str(
-            " With release or segment, only the scanned recordings are checked against them.",
+            " With release, segment or environment, only the scanned recordings are checked \
+             against them.",
         );
     }
     if s.capped {
@@ -612,8 +661,10 @@ pub fn note(s: &Sample) -> String {
     out
 }
 
-/// What a kind is called on a card.
-pub(crate) fn word(k: Kind) -> &'static str {
+/// What a kind is called on a card, and in the feature health's
+/// struggle signal.
+#[must_use]
+pub fn word(k: Kind) -> &'static str {
     match k {
         Kind::DeadClick => "Dead clicks",
         Kind::Rage => "Rage clicks",

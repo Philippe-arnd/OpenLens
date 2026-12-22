@@ -307,10 +307,27 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
-    let (ctx, paths, said) = tokio::join!(
+    // Its health in words (#1062), on the Overview tab: the command
+    // agents run too.
+    let health = async {
+        if tab == "overview" {
+            use openlens_engine::commands::{Command, features};
+            let input = features::HealthInput {
+                project: p.id.clone(),
+                key: current.clone(),
+                environment: Some(f.environment.clone()),
+            };
+            let caller = crate::commands::caller(&state, &headers);
+            features::Health::run(&state, &caller, input).await.ok()
+        } else {
+            None
+        }
+    };
+    let (ctx, paths, said, health) = tokio::join!(
         openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &current),
         paths,
-        said
+        said,
+        health
     );
     let mut ctx = match ctx {
         Ok(Some(c)) => {
@@ -385,6 +402,7 @@ pub(crate) async fn feature_or_download(
             next: near(Some(at + 1)),
             paths: paths.as_ref(),
             feedback: said.as_ref(),
+            health: health.as_ref(),
         }),
     )
 }

@@ -324,6 +324,10 @@ pub(super) enum Command {
     /// and rage clicks, U-turns, corrected fields, idle, errors and failed
     /// requests grouped by page and element, with example sessions.
     Frictions(crate::frictions::FrictionsArgs),
+    /// A feature's health in words (#1062, JSON): Healthy, Used but
+    /// painful, Unused, Broken or Not enough data, with its reasons, its
+    /// five signals, its pages' speed and where people struggle on it.
+    FeatureHealth(crate::frictions::FeatureHealthArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

@@ -42,6 +42,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "manage_environments",
     "errors",
     "feature_context",
+    "feature_health",
     "lint_feature_map",
     "push_feature_map",
     "feature_relations",

@@ -41,6 +41,10 @@ pub struct ListInput {
     /// `errors`: only the sessions with an error or a failed request.
     #[serde(default)]
     pub segment: Option<String>,
+    /// Only the sessions with an event in this environment (#1062); every
+    /// environment when absent.
+    #[serde(default)]
+    pub environment: Option<String>,
 }
 
 /// Where people struggle across recorded sessions.
@@ -55,6 +59,20 @@ pub struct Frictions {
     pub truncated: usize,
     /// The sample, in words, and how to read the result.
     pub note: String,
+    /// Kept sessions that saw what the filters are about (their page, or
+    /// the feature's pages): the base of `touched`. For the feature
+    /// health (#1062), not part of the answer.
+    #[serde(skip)]
+    pub seen: usize,
+    /// Kept sessions with a friction other than a long pause.
+    #[serde(skip)]
+    pub touched: usize,
+    /// The same, in the window before.
+    #[serde(skip)]
+    pub touched_before: usize,
+    /// The frictions of `touched` per kind, most first.
+    #[serde(skip)]
+    pub kinds: Vec<(crate::session_digest::Kind, usize)>,
 }
 
 /// `s` trimmed, none when empty; refused when longer than [`MAX_FILTER`].
@@ -73,6 +91,57 @@ fn joined<T>(r: Result<T, impl std::fmt::Display>) -> Result<T, Error> {
     r.map_err(|e| Error::Unavailable(format!("the recordings cannot be read: {e}")))
 }
 
+/// The sessions of `ids` with an event in `environment` in `[start, now)`
+/// (#1062); refused when the events cannot be read, so another
+/// environment's frictions never show instead.
+async fn in_environment<H: Host>(
+    host: &H,
+    project: &str,
+    src: &str,
+    (start, now): (DateTime<Utc>, DateTime<Utc>),
+    environment: &str,
+    ids: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, Error> {
+    let (since, until) = (start.format("%Y-%m-%d"), now.format("%Y-%m-%d"));
+    let secs = (now - start).num_seconds();
+    let mut params = openlens_sqlgen::Params::new();
+    params
+        .set("env", environment)
+        .map_err(|_| Error::Invalid("environment is not a valid value".to_owned()))?;
+    let w = format!(
+        "date >= '{since}' AND date <= '{until}' AND timestamp >= {} AND timestamp < {} \
+         AND environment = $env",
+        crate::before(now, secs),
+        crate::before(now, 0)
+    );
+    // Recording ids are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals.
+    let ids: Vec<String> = ids
+        .iter()
+        .filter(|s| openlens_replay::valid_id(s))
+        .map(|s| format!("'{s}'"))
+        .collect();
+    let mut out = BTreeSet::new();
+    for batch in ids.chunks(ID_BATCH) {
+        let sql = format!(
+            "SELECT DISTINCT session_id AS s FROM {src} WHERE {w} AND session_id IN ({})",
+            batch.join(", ")
+        );
+        let r = host
+            .query()
+            .with_params(&params)
+            .sql(project, &sql)
+            .await
+            .map_err(|e| Error::Unavailable(format!("the sessions cannot be read: {e}")))?;
+        out.extend(
+            r.rows
+                .iter()
+                .filter_map(|r| r.get("s").and_then(serde_json::Value::as_str))
+                .map(str::to_owned),
+        );
+    }
+    Ok(out)
+}
+
 /// Every session in `[start, now)`, recorded or not, and with an error
 /// or a failed request when `errors`, of `release` when given (#1004):
 /// the sessions with events in the window, and those of `recorded` (the
@@ -84,7 +153,7 @@ async fn all_sessions<H: Host>(
     project: &str,
     src: &str,
     (start, now): (DateTime<Utc>, DateTime<Utc>),
-    release: Option<&str>,
+    (release, environment): (Option<&str>, Option<&str>),
     errors: bool,
     recorded: &BTreeSet<String>,
 ) -> Option<(i64, usize)> {
@@ -101,6 +170,10 @@ async fn all_sessions<H: Host>(
     if let Some(r) = release {
         params.set("release", r).ok()?;
         w.push_str(" AND release = $release");
+    }
+    if let Some(e) = environment {
+        params.set("env", e).ok()?;
+        w.push_str(" AND environment = $env");
     }
     let interrupted = crate::errors::INTERRUPTED;
     let troubled =
@@ -227,6 +300,15 @@ pub(crate) async fn compute<H: Host>(
         unread = bad;
     }
     sessions.sort_by_key(|s| std::cmp::Reverse(s.started));
+    // The sessions of the environment asked for, read once for both
+    // windows.
+    let mut f = f.clone();
+    if let Some(env) = f.environment.clone() {
+        let all_ids: BTreeSet<String> = sessions.iter().map(|s| s.id.clone()).collect();
+        f.in_environment =
+            Some(in_environment(host, &p.id, &src, (middle, now), &env, &all_ids).await?);
+    }
+    let f = &f;
     let (now_s, then_s): (Vec<Session>, Vec<Session>) =
         sessions.into_iter().partition(|s| ids.contains(&s.id));
 
@@ -252,7 +334,7 @@ pub(crate) async fn compute<H: Host>(
             &p.id,
             &src,
             (start, now),
-            f.release.as_deref(),
+            (f.release.as_deref(), f.environment.as_deref()),
             f.errors,
             &kept,
         )
@@ -274,11 +356,17 @@ pub(crate) async fn compute<H: Host>(
         before_recorded,
     };
     let note = frictions::note(&sample);
+    let mut kinds: Vec<_> = counted.kinds.into_iter().collect();
+    kinds.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     Ok(Frictions {
         sample,
         groups,
         truncated,
         note,
+        seen: counted.seen,
+        touched: counted.touched,
+        touched_before: before.touched,
+        kinds,
     })
 }
 
@@ -305,6 +393,35 @@ pub(crate) async fn try_cards<H: Host>(
     };
     let r = compute(host, p, frictions::DEFAULT_DAYS, &f, false).await?;
     Ok(frictions::cards(&r.groups, frictions::DEFAULT_DAYS))
+}
+
+/// `f` with its feature's current key and pages (#1062, D-169): a
+/// feature's frictions are the clicks naming it and every moment on one of
+/// its pages, since the digest gives a feature to clicks only.
+async fn with_pages<H: Host>(host: &H, p: &Project, mut f: Filter) -> Result<Filter, Error> {
+    let Some(asked) = f.feature.clone() else {
+        return Ok(f);
+    };
+    let Some((map, _)) = host.feature_map(&p.id).await else {
+        return Ok(f);
+    };
+    let key = map.current_key(&asked).map_or(asked, str::to_owned);
+    let filters = crate::Filters {
+        environment: f
+            .environment
+            .clone()
+            .unwrap_or_else(|| crate::releases::PRODUCTION.to_owned()),
+        ..crate::Filters::default()
+    };
+    let src = crate::source(Some(&map));
+    f.pages = crate::feature_health::read::pages(host.query(), &p.id, &src, &filters, &key)
+        .await
+        .map_err(|e| Error::Unavailable(e.to_string()))?
+        .into_iter()
+        .map(|(x, _)| x)
+        .collect();
+    f.feature = Some(key);
+    Ok(f)
 }
 
 /// `frictions.list`: where people struggle across recorded sessions.
@@ -339,8 +456,11 @@ impl Command for List {
             path: opt(input.path.as_deref(), "path")?,
             release: opt(input.release.as_deref(), "release")?,
             errors,
+            environment: opt(input.environment.as_deref(), "environment")?,
+            ..Filter::default()
         };
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let f = with_pages(host, &p, f).await?;
         compute(host, &p, days, &f, true).await
     }
 }

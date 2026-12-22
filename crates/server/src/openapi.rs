@@ -747,7 +747,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/frictions",
         "read",
-        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the trend against the window before and 3 example sessions with player links. `feature`, `path`, `release` narrow it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
+        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the trend against the window before and 3 example sessions with player links. `feature`, `path`, `release`, `env` narrow it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/features/{key}/health",
+        "read",
+        "A feature's health in words (#1062): Healthy, Used but painful, Unused, Broken or Not enough data, from its adoption, the sessions with an error on its pages and its success event (last 30 days against the 30 before), where people struggle on it (frictions of its recorded sessions, last 14 days), the speed of its pages with the cause of a slow one, and its feedback. `reasons` gives each rule that holds with its window, `unchecked` the signals that could not be read, `signals` the five tiles, `pages`, `roles` and `frictions` the evidence. `env` picks the environment (production by default).",
     ),
     ("GET", "/api/audit", "admin", "The audit log."),
     (

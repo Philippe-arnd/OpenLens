@@ -103,7 +103,15 @@ fn breakdown_tabs_mark_exactly_one_current_tab_and_keep_the_filters() {
 #[test]
 fn pages_rows_link_to_their_heatmap_and_more_views_draw_a_wider_bar() {
     let list = [page("/pricing", 500, vec![]), page("/docs/a b", 50, vec![])];
-    let html = pages(&demo(), &Board::default(), &list, &[], &Filters::default()).into_string();
+    let html = pages(
+        &demo(),
+        &Board::default(),
+        &list,
+        &[],
+        None,
+        &Filters::default(),
+    )
+    .into_string();
     clean(&html);
     for pg in &list {
         let href = format!("href=\"{}\"", crate::manage::heatmap_href("d", &pg.path));
@@ -372,7 +380,15 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
     assert!(card.contains("too few to rate"), "{card}");
     assert!(!card.contains("Why and what to do"), "{card}");
     // Nothing measured: the card says so.
-    let html = pages(&demo(), &Board::default(), &[], &[], &Filters::default()).into_string();
+    let html = pages(
+        &demo(),
+        &Board::default(),
+        &[],
+        &[],
+        None,
+        &Filters::default(),
+    )
+    .into_string();
     assert!(part(&html, r#"id="wv-h""#, "</section>").contains("No measurements yet"));
 }
 
@@ -408,7 +424,15 @@ fn pages_leave_out_the_columns_no_row_fills() {
     let row = part(&html, "<tbody>", "</tbody>");
     assert_eq!(row.matches("<td").count(), 4, "{row}");
     let full = [bare, page("/docs", 5, vec![hot("Buy", 3, 1)])];
-    let html = pages(&demo(), &Board::default(), &full, &[], &Filters::default()).into_string();
+    let html = pages(
+        &demo(),
+        &Board::default(),
+        &full,
+        &[],
+        None,
+        &Filters::default(),
+    )
+    .into_string();
     for back in ["Reach half", "Most clicked", "Rage clicks"] {
         assert!(html.contains(back), "{back}");
     }

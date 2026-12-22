@@ -802,3 +802,58 @@ fn moments_without_a_page_go_to_the_page_before_or_a_labelled_group() {
             .any(|g| g.kind == Kind::Idle && g.page.as_deref() == Some("/notes"))
     );
 }
+
+#[test]
+fn a_feature_keeps_every_moment_on_its_pages_and_counts_who_struggled() {
+    // #1062: the digest gives a feature to clicks only, so a feature's
+    // frictions also take the corrections, U-turns and errors of its pages.
+    let mut click = spot(Kind::DeadClick, "/elsewhere", "Pay");
+    click.feature = Some("checkout".into());
+    let all = vec![
+        session(
+            "s1",
+            "ann",
+            &["/checkout", "/elsewhere"],
+            vec![click, spot(Kind::Correction, "/checkout", "Postcode")],
+        ),
+        session(
+            "s2",
+            "bob",
+            &["/checkout"],
+            vec![spot(Kind::Idle, "/checkout", "")],
+        ),
+        session(
+            "s3",
+            "cid",
+            &["/home"],
+            vec![spot(Kind::Correction, "/home", "Search")],
+        ),
+    ];
+    let f = Filter {
+        feature: Some("checkout".into()),
+        pages: vec!["/checkout".into()],
+        ..Filter::default()
+    };
+    let c = count(&all, &f);
+    let kinds: BTreeSet<Kind> = c.groups.keys().map(|k| k.0).collect();
+    assert!(kinds.contains(&Kind::DeadClick) && kinds.contains(&Kind::Correction));
+    assert!(
+        c.groups.keys().all(|k| k.2.as_deref() != Some("Search")),
+        "a moment off its pages and not naming it is left out"
+    );
+    assert!(c.seen > c.touched, "a long pause alone is not a struggle");
+    assert!(
+        c.seen < all.len(),
+        "a session that never saw it is not counted"
+    );
+
+    // An environment keeps only the sessions read in it; none until read.
+    let mut env = Filter {
+        environment: Some("staging".into()),
+        ..Filter::default()
+    };
+    assert!(env.narrows());
+    assert_eq!(count(&all, &env).kept, 0);
+    env.in_environment = Some(["s1".to_owned()].into_iter().collect());
+    assert_eq!(count(&all, &env).kept, 1);
+}

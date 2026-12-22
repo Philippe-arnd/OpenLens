@@ -1,6 +1,8 @@
 //! `openlens-cli frictions` (#961): where people struggle across recorded
 //! sessions (`frictions.list`), through the REST API, as the MCP
-//! `frictions` tool reads it.
+//! `frictions` tool reads it; and `openlens-cli feature-health` (#1062),
+//! a feature's health in words (`features.health`), as the MCP
+//! `feature_health` tool reads it.
 
 use crate::{Client, views};
 
@@ -25,6 +27,10 @@ pub(crate) struct FrictionsArgs {
     /// `errors`: only the sessions with an error or a failed request.
     #[arg(long)]
     segment: Option<String>,
+    /// Only the sessions with an event in this environment (every one when
+    /// absent).
+    #[arg(long)]
+    env: Option<String>,
 }
 
 /// `GET /api/projects/{project}/frictions`, printed.
@@ -36,6 +42,29 @@ pub(crate) fn run(c: &Client, a: &FrictionsArgs) -> Result<bool, String> {
         ("path", a.path.as_deref()),
         ("release", a.release.as_deref()),
         ("segment", a.segment.as_deref()),
+        ("env", a.env.as_deref()),
     ];
     views::get(c, &a.project, "frictions", &q)
+}
+
+/// The arguments of `openlens-cli feature-health`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct FeatureHealthArgs {
+    /// Project id.
+    #[arg(long, default_value = "default")]
+    project: String,
+    /// The feature's key.
+    key: String,
+    /// The environment (production when absent).
+    #[arg(long)]
+    env: Option<String>,
+}
+
+/// `GET /api/projects/{project}/features/{key}/health`, printed.
+pub(crate) fn health(c: &Client, a: &FeatureHealthArgs) -> Result<bool, String> {
+    let tail = format!(
+        "features/{}/health",
+        openlens_agentkit::query_value(a.key.trim())
+    );
+    views::get(c, &a.project, &tail, &[("env", a.env.as_deref())])
 }
