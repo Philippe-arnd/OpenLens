@@ -1,12 +1,33 @@
 # Roadmap
 
-OpenLens is a method plus the tool that carries it out ([docs/method.md](docs/method.md)): **map → measure → focus → act → compare**, with every setup step done by agents. The milestones follow that loop. Each one has an exit check, and GitHub milestones mirror this file (this file wins if they disagree).
+OpenLens is a method plus the tool that carries it out ([docs/method.md](docs/method.md)): **map → measure → focus → act → compare**, with every setup step done by agents. The milestones follow that loop. Each one has an exit check, and GitHub milestones mirror this file (this file wins if they disagree). From M12 on, each milestone serves one or more of the North Star's three promises (D-170).
 
-**North star.** A PM's first login shows a populated **Focus board**: KPIs by role and release, what makes users stick, where they churn, which journeys lead to value. Nobody configured anything by hand. We target the 80% of apps that are a web front end with logged-in users who have a role.
+## North Star
+
+> **See everything. Know what's next. Keep it yours.**
+>
+> *The product manager's best assistant, for the 99% of web apps, on your own server.*
+>
+> OpenLens sees everything that happens in your app: every visit, click, task, error, slow page and release, and how people feel about it. It tells you what to do next, briefs your coding agents, and tells you as soon as a change helped or hurt. It is built for the apps most people actually run: a few thousand users or fewer, a small team, coding agents, and no analyst. One binary on your own server, set up by your agents, with nothing to configure.
+
+Everything we build serves at least one of three promises ([D-170](docs/decisions/D-170.md), [docs/vision.md](docs/vision.md)):
+
+| Promise | We know we are moving when… |
+| --- | --- |
+| **See everything.** Nothing that happens in the app stays invisible, and what OpenLens cannot see, it says. | **Coverage** rises: the share of real activity captured, times the share the feature map names. |
+| **Know what's next.** The product manager's best assistant explains, ranks, briefs the agents, reacts within the day and remembers what worked. | **Time to answer** falls (from a signal to a decision), and more shipped changes get a clear verdict, helped or hurt. |
+| **Keep it yours.** One binary on your own server: private by default, nothing to configure, honest with a few hundred users. | **Footprint and honesty** hold: under 1 GiB, no required setting, fixed retentions, no verdict reversed later. |
+
+Two rules come with the promises:
+
+- **No arbitrary calendar windows.** Windows follow each app's rhythm and traffic, and a verdict comes as soon as the evidence is clear.
+- **Product knowledge lives in the feature map,** written by agents, never in settings.
+
+The first North Star, *a PM's first login shows a populated Focus board that nobody configured by hand*, has held since M3. It stays as the promise of day zero.
 
 ## Status
 
-Last updated: 2026-11-28. Latest stable release: v0.7.0 (2026-11-27); `main` is on its way to v0.8.0. Each release's notes are in [docs/releases/](docs/releases/), and everything else is in [CHANGELOG.md](CHANGELOG.md).
+Last updated: 2026-12-22. Latest stable release: v0.17.0 (2026-12-22); `main` is on its way to v0.18.0. Each release's notes are in [docs/releases/](docs/releases/), and everything else is in [CHANGELOG.md](CHANGELOG.md).
 
 | Milestone | Status | Exit check |
 | --- | --- | --- |
@@ -16,12 +37,17 @@ Last updated: 2026-11-28. Latest stable release: v0.7.0 (2026-11-27); `main` is 
 | M3 Focus | ✅ | ✅ planted patterns found (testkit); 🟡 "Journal's board makes sense to Phil" waits for the deployment |
 | M4 Act | ✅ | ✅ a flagged cohort shows on the board |
 | M5 See it | ✅ | ✅ churn card → replay of a session that churned there |
-| M6 Production + dogfooding | 🚧 | ⏳ Journal and Kanban on OpenLens since 2026-11-22: 30 days without data loss (until 2026-12-22) |
+| M6 Production + dogfooding | 🚧 | ⏳ Journal and Kanban on OpenLens since 2026-11-22. The 30 days ended on 2026-12-22, and the dogfooding report (#472) confirms the exit. |
 | M7 The former Later list (D-016) | ✅ | every item shipped, optional ones off until configured |
 | M8 Kubernetes (v0.2) | ✅ | ✅ `helm install` with no value and `kubectl apply -k`, installed, upgraded and smoke-tested on kind in CI (#148); shipped in v0.2.0 |
 | M9 Maintenance on autopilot | 🚧 | ✅ dependencies, security checks, the release train and upgrades of running installs run without a person; ⏳ repository settings only the owner can change (#243) |
-| M10 Polish (v0.3) | 🚧 | ✅ every item shipped in v0.3.0–v0.6.0 except the release cycle on autopilot (#237): its layers shipped in v0.6.0 and v0.7.0, the issue stays open |
+| M10 Polish (v0.3) | ✅ | ✅ every item shipped in v0.3.0–v0.6.0. The release cycle on autopilot (#237) followed in later releases and is closed. |
 | M11 Explore, category parity (v0.4) | ✅ | ✅ every item shipped in v0.3.0–v0.6.0 ([docs/target-app-parity.md](docs/target-app-parity.md)) |
+| M12 The feature map, the product's model | 📋 planned | On the reference apps and Journal, agents write the new keys with no hand edit, and lint and verify check them. The handbook lists every feature. A card, a ticket and a verdict name the outcome they serve. |
+| M13 How's it going? Users' voice in one tap | 📋 planned | A reference app with the check turned on gets answers within the cap. A release whose answers drop is flagged. The card finds a friction planted in testkit. |
+| M14 Agents on both sides | 📋 planned | The reference agent reads `change_brief` before a change. A pull request that touches a feature gets its impact before the merge. A standing order turns a flag off, with an audit entry. A planted agent visit is counted apart. |
+| M15 Fast and honest with a few thousand users | 📋 planned | On planted data, a clear regression is flagged within its first day, at the same false alarm rate as today. A weekly app reads weekly with no setting. Every headline number shows its range and its coverage. |
+| M16 Everything that happens | 📋 planned | A reference app that sends these events shows each view only when its data exists. An internal tool sees no revenue view. |
 
 ---
 
@@ -75,7 +101,7 @@ A layered workspace, `cargo xtask ci`, AGENTS.md, Docker and compose with the he
 - ✅ A nightly check of every dashboard page in a real browser, under the real CSP, with screenshots.
 - ✅ OpenLens deployed (2026-11-22). Journal and Kanban send their events to it, with OpenObserve RUM kept in parallel for the comparison (#42).
 - ✅ An audit of the numbers against [docs/kpis.md](docs/kpis.md): anonymous visits linked to the user, identified users only, bounces, tasks, and first seen (#133–#136).
-- ⏳ 30 days of dogfooding, until 2026-12-22.
+- ⏳ 30 days of dogfooding, from 2026-11-22 to 2026-12-22. They are over, and the report (#472) gives the volumes, the incidents and the gaps.
 
 **Exit:** two of Phil's prod apps run on OpenLens for 30 days without data loss.
 
@@ -109,7 +135,7 @@ Dependencies, CI, releases and upgrades of running installs happen without a per
 - ✅ A scheduled agent picks up red builds and failed bumps (#200); toolchains, runners and base images stay current (#201).
 - ⏳ Repository settings only the owner can change (#243).
 
-## M10: Polish (v0.3) 🚧
+## M10: Polish (v0.3) ✅
 Feedback from dogfooding v0.2.
 - ✅ A replay player that fits the screen, and comments pinned to a timestamp (#212, #213).
 - ✅ Times in the viewer's time zone (#215), project icons from the app's favicon (#214).
@@ -117,7 +143,13 @@ Feedback from dogfooding v0.2.
 - ✅ Readable board and events, a person profile and a data explorer (#217, #222).
 - ✅ Scale by looking at the present (#223): a bench at 60 M events, daily rollups, the board read since the current release, past periods in the background, query guard rails and an S3 cold tier, automatic replay sampling (#321–#327).
 - ✅ Self-hosting beyond Coolify: Docker and Compose, binary and systemd, panels, Nomad, Swarm, NixOS, with hands-off updates (#238).
-- 🚧 The release cycle on autopilot (#237). Shipped so far: releases detected with no setup (#495), a Releases page and deploy hooks (#500, #504), a verdict per release (#522), `openlens-cli release` (#521), delivery metrics (#523), release notes read from GitHub and the verdict written back (#574, #575).
+- ✅ The release cycle on autopilot (#237):
+  - releases detected with no setup (#495);
+  - a Releases page and deploy hooks (#500, #504);
+  - a verdict per release (#522);
+  - `openlens-cli release` (#521);
+  - delivery metrics (#523);
+  - release notes read from GitHub, and the verdict written back (#574, #575).
 
 ## M11: Explore, category parity (v0.4) ✅
 A clean-room pass over the public feature lists of product and web analytics suites (2026-11-22). Every feature works with no configuration, from the feature map. The row-by-row status is in [docs/target-app-parity.md](docs/target-app-parity.md).
@@ -128,5 +160,97 @@ A clean-room pass over the public feature lists of product and web analytics sui
 - ✅ Feature map quality (#240), Ask OpenLens (#244), findings turned into tickets with their effect measured (#245).
 - ✅ Navigation and settings: sections with tabs, breadcrumbs, setup progress, a page per feature, every board card opens its detail, KPI definitions on hover, AI settings, environments by host, Web Vitals explained, idle replays paused (#402–#406, #408–#411).
 
+## M12: The feature map, the product's model 📋
+*Promises: See everything, Know what's next* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/18), [vision](docs/vision.md#bet-1-the-feature-map-becomes-the-products-model-m12)).
+
+No team of people keeps a complete model of its product current, but agents can. The map grows from what the app *is* to what it is *for*, and every reader uses it.
+
+- The app's outcomes, and the features that serve them (#1077).
+- Quality targets per feature, judged by feature health (#1078).
+- The map as the tracking plan: declared events and properties, checked live (#1079).
+- Cadence, stage and the users' words per feature (#1080).
+- A product handbook written from the map, with news to each feature's owner (#1081).
+- The subtraction review: effort against value, and retiring as a measured change (#1082).
+
+**Exit:**
+
+- On the reference apps and Journal, agents write the new keys with no hand edit, and lint and verify check them.
+- The handbook lists every feature.
+- A card, a ticket and a verdict name the outcome they serve.
+
+## M13: How's it going? Users' voice in one tap 📋
+*Promise: See everything* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/19), [vision](docs/vision.md#bet-2-hows-it-going-users-voice-in-one-tap-m13)).
+
+One optional question with three answers, tied to the session, release, feature, role and account. It is off until the app's team turns it on.
+
+- The one-tap check in the browser SDK (#1083).
+- How people feel: a net score with its range, and an early signal in the release verdict (#1084).
+- What unhappy sessions have in common (#1085).
+- Feedback themes per feature; a local model keeps the texts on the server (#1086).
+- Ask the right people: a follow-up to a cohort chosen by behaviour, and conversations recorded by the agent (#1087).
+
+**Exit:**
+
+- A reference app with the check turned on gets answers within the cap.
+- A release whose answers drop is flagged.
+- The card finds a friction planted in testkit.
+- Texts stay admin-only and are kept 90 days.
+
+## M14: Agents on both sides 📋
+*Promises: Know what's next, See everything* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/20), [vision](docs/vision.md#bet-3-agents-on-both-sides-m14)).
+
+The coding agents read OpenLens before they code and before they merge, act within standing orders, and remember. The agents that use the app are told apart from people.
+
+- Change brief (#1088).
+- Impact before merge (#1089).
+- Standing orders (#1090).
+- Decisions inbox (#1091).
+- Product memory and predictions (#1092).
+- Real journeys as end-to-end tests (#1093).
+- Agent visitors (#1094).
+
+**Exit:**
+
+- The reference agent reads `change_brief` before a change.
+- A pull request that touches a feature gets its impact before the merge.
+- A standing order turns a flag off on the next pass, with an audit entry.
+- A planted agent visit is recognised and counted apart.
+
+## M15: Fast and honest with a few thousand users 📋
+*Promises: Keep it yours, Know what's next* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/21), [vision](docs/vision.md#fast-and-honest-with-a-few-thousand-users-m15)).
+
+No arbitrary windows. Verdicts come as soon as the evidence is clear, never before.
+
+- Verdicts as soon as the evidence is clear: anytime-valid sequential tests (#1095).
+- Control charts for small apps (#1096).
+- A range on every rate, and shrinkage before ranking (#1097).
+- The app's rhythm sets what *active*, churn and the windows mean (#1098).
+- What OpenLens can't see: capture coverage (#1099).
+- Evidence budget (#1100).
+
+**Exit:**
+
+- On planted data, a clear regression is flagged within its first day, at the same false alarm rate as today.
+- A weekly app reads weekly with no setting.
+- Every headline number shows its range and its coverage.
+
+## M16: Everything that happens 📋
+*Promise: See everything* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/22), [vision](docs/vision.md#everything-that-happens-m16)).
+
+- AI features' outcomes (#1101).
+- Recurring revenue for SaaS (#1102).
+- Teams that grow (#1103).
+- Searches with no result, and help needed (#1104).
+- The shape of use (#1105).
+
+**Exit:**
+
+- A reference app that sends these events shows each view only when its data exists.
+- An internal tool sees no revenue view.
+
 ## Next
-Not scheduled yet: the open issues of the [Backlog](https://github.com/Philippe-arnd/OpenLens/milestone/12) milestone, grouped in batches A to E (#720–#724), and the gaps in [docs/gaps.md](docs/gaps.md).
+Batches A to E of the [Backlog](https://github.com/Philippe-arnd/OpenLens/milestone/12) milestone (#720–#724) are done.
+
+What comes next is M12 to M16, in that order: the owner's priorities come first (the feature map, users' voice, agents), then speed and honesty at small scale, then the rest of what happens. Each issue that changes a window, the map's format, what is captured or what OpenLens may do on its own records its own decision first.
+
+The remaining gaps are in [docs/gaps.md](docs/gaps.md).

@@ -2,9 +2,11 @@
 
 <h1 align="center">OpenLens</h1>
 
-<p align="center"><b>The missing <i>Measure</i> and <i>Control</i><br>for self-improving apps.</b></p>
+<p align="center"><b>See everything. Know what's next. Keep it yours.</b></p>
 
-<p align="center">Your coding agents already <b>Improve</b> your app. OpenLens closes the DMAIC loop around them:<br>it <b>measures</b> what users really do, and <b>controls</b> that every release moved the number.<br>And it is <b>deployed and configured by an agent</b>, in one conversation.</p>
+<p align="center"><i>The product manager's best assistant, for the 99% of web apps, on your own server.</i></p>
+
+<p align="center"><a href="#-what-the-board-answers"><b>See everything</b></a> that happens in your app: visits, clicks, tasks, errors, slow pages, releases, and what users say.<br><a href="#-dmaic-closed-by-software"><b>Know what's next</b></a>: ranked findings, tickets drafted for your coding agents, and a verdict on every release.<br><a href="#-configured-by-an-agent-not-a-console"><b>Keep it yours</b></a>: one binary on your own server, set up by your agents in one conversation, with nothing to configure.</p>
 
 <p align="center">
   <a href="https://philippe-arnd.github.io/OpenLens/demo/"><b>See the demo</b></a> (read-only, nothing to install) ·
@@ -17,6 +19,7 @@
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-performance">Performance</a> ·
   <a href="#-known-limits">Known limits</a> ·
+  <a href="#-where-its-going">Where it's going</a> ·
   <a href="#-releases">Releases</a>
 </p>
 
@@ -205,6 +208,18 @@ Measured on 2026-11-22, on one core of a 4-vCPU VPS ([docs/benchmarks.md](docs/b
 - **npm:** `@openlens-obs/web` and `@openlens-obs/node` are published from v0.8.0 on. Use the script tag before that.
 
 The full list, with what is planned, is in [docs/gaps.md](docs/gaps.md) and the [backlog](https://github.com/Philippe-arnd/OpenLens/milestones).
+
+## 🔭 Where it's going
+
+The North Star and the plan are in [ROADMAP.md](ROADMAP.md) and [docs/vision.md](docs/vision.md) (D-170). Nothing below is available yet.
+
+- **M12, the feature map becomes the product's model.** What each feature is for, its quality bar, its events, its rhythm and what users call it, all kept current by agents. A handbook writes itself from it.
+- **M13, How's it going?** One optional question with three answers, tied to the session and the release. OpenLens learns from the answers how people feel, and why.
+- **M14, agents on both sides.**
+  - For the coding agents that build your app: a brief before the agent codes, the impact before it merges, standing orders, a decisions inbox and a product memory.
+  - For the agents people send to use your app: they are told apart from people.
+- **M15, fast and honest with a few thousand users.** Verdicts as soon as the evidence is clear, a range on every rate, windows that follow your app's rhythm, and what OpenLens cannot see.
+- **M16, everything that happens.** The outcomes of AI features, recurring revenue, teams that grow, searches with no result, and the shape of use.
 
 ## 📦 Releases
 

@@ -11,3 +11,21 @@ What is missing or behaves differently from what a user might expect. The UI and
 - **Funnels** come from the feature map's declared steps. There is no funnel builder by design (D-014): agents run ad hoc funnels with `sql`.
 - **Journeys** look at the day before a user's first success only, and are made of features: pages without a feature are not shown (D-059).
 - **Insights need history and size:** cards wait for at least 8 users per compared group, and retention-based cards for users older than the churn window. Backfill (`openlens-cli import`) fills the history gap on day one.
+
+## Planned
+
+The vision ([vision.md](vision.md), D-170) plans to close these gaps. Each one has its milestone and its issues.
+
+- **How people feel is not measured at scale** (M13, #1083–#1087). `$feedback` and the one-question survey exist. But nothing asks everyone in one tap, and the answers are not compared with the sessions they come from.
+- **What OpenLens cannot see is not reported** (M15, #1099). Blockers, refused consent and old SDK versions are invisible, and no number shows its capture coverage.
+- **Fixed windows** (M15, #1095, #1096, #1098). Whatever the app's rhythm:
+  - the board reads 7 days (D-161);
+  - control charts read 8 weeks, and tickets are checked after 14 days (D-108);
+  - churn follows `churn_after_days`.
+
+  Verdicts also wait for a fixed sample or a fixed date, not for clear evidence.
+- **Rates come without their range** (M15, #1097), and a small group can top a ranking.
+- **The feature map says what the app is, not what it is for** (M12, #1077–#1082). It has no outcomes, quality targets, declared events, cadence or stage.
+- **Agents read OpenLens after a release** (M14, #1088–#1093). They do not read it before they code or merge, and they cannot react to a breach without a person.
+- **Browsing agents count as people** (M14, #1094). An agent acting for a person counts as that person, or as a visitor. Only user agents that call themselves a bot are set apart (D-150).
+- **Not captured yet** (M16, #1101–#1105): the outcomes of AI features, recurring revenue, invitations and seats, searches with no result, and the shape of use.
