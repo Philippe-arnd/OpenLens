@@ -94,6 +94,9 @@ struct Inner {
     /// How long each key took to compute last (D-073): kept past its
     /// entry, so a cold page can show the wait to expect.
     took: Mutex<HashMap<Key, Duration>>,
+    /// Boards whose recordings' frictions are being derived apart
+    /// (#1060).
+    deriving: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Default for BoardCache {
@@ -110,6 +113,7 @@ impl Default for BoardCache {
                 viewed: Mutex::new(HashMap::new()),
                 prewarmed: Mutex::new(std::collections::HashSet::new()),
                 took: Mutex::new(HashMap::new()),
+                deriving: Mutex::new(std::collections::HashSet::new()),
             }),
         }
     }
@@ -465,14 +469,17 @@ async fn compute(
     let since = cache.inner.closed.mark();
     let started = Instant::now();
     // The friction cards and the accounts at risk (#1060): read with the
-    // board, so the page reads them from the cache too. Only for a board
-    // page (a window other than the fixed one alerts, goals, the digest
-    // and share links read). Neither is split by role: a role's board has
-    // none.
-    let page = !matches!(f.window, openlens_engine::Window::Fixed) && f.role.is_none();
+    // board, so the page reads them from the cache too. They read the
+    // last 14 and 30 days from now, so only for the default board page
+    // (the rolling window, no role: neither is split by role); a range, a
+    // release or the fixed window of alerts, the digest and share links
+    // get none. Frictions come from the cached ones only: reading
+    // recordings never holds the board back (they are derived apart,
+    // below).
+    let page = matches!(f.window, openlens_engine::Window::Rolling) && f.role.is_none();
     let frictions = async {
         if !page {
-            return Vec::new();
+            return None;
         }
         openlens_engine::commands::frictions::board_groups(
             state,
@@ -504,7 +511,11 @@ async fn compute(
             if !page {
                 return None;
             }
-            openlens_engine::commands::accounts::at_risk(state, project, &f.environment).await
+            openlens_engine::commands::accounts::at_risk(state, project, &f.environment)
+                .await
+                .inspect_err(|err| tracing::warn!(project, %err, "accounts at risk not read"))
+                .ok()
+                .flatten()
         })
     );
     let revenue = revenue.map_err(|err| {
@@ -546,7 +557,12 @@ async fn compute(
         tracing::warn!(project, %reason, "latest release not judged");
     }
     board.latest_release = Some(latest);
-    board.frictions = frictions;
+    if let Some(fr) = &frictions
+        && fr.underived > 0
+    {
+        derive_frictions(state, project, f);
+    }
+    board.frictions = frictions.map(|fr| fr.groups);
     board.accounts = accounts;
     // The week's feedback per feature for the insight cards (#718), read
     // only when there are cards to carry it. Kept with the board, as the
@@ -574,6 +590,42 @@ async fn compute(
     );
     cache.put(key, entry.clone());
     Ok(entry)
+}
+
+/// Derive the recordings' frictions a board left out (#1060), in the
+/// background and once at a time per project and filters: the next board
+/// reads them from the cache.
+fn derive_frictions(state: &AppState, project: &str, f: &Filters) {
+    let key = format!(
+        "{project}\n{}\n{}",
+        f.environment,
+        f.release.as_deref().unwrap_or_default()
+    );
+    let Ok(mut deriving) = state.boards.inner.deriving.lock() else {
+        return;
+    };
+    if !deriving.insert(key.clone()) {
+        return;
+    }
+    drop(deriving);
+    let (state, project, env, release) = (
+        state.clone(),
+        project.to_owned(),
+        f.environment.clone(),
+        f.release.clone(),
+    );
+    tokio::spawn(async move {
+        openlens_engine::commands::frictions::derive_board(
+            &state,
+            &project,
+            &env,
+            release.as_deref(),
+        )
+        .await;
+        if let Ok(mut d) = state.boards.inner.deriving.lock() {
+            d.remove(&key);
+        }
+    });
 }
 
 /// Whether a board failed because a query needed more memory than the

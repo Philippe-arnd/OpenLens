@@ -44,7 +44,7 @@ fn a_friction_that_outscores_the_insights_leads_with_an_example_to_watch() {
     let mut b = full();
     // No release verdict leads: the top card does.
     b.latest_release = None;
-    b.frictions = vec![friction()];
+    b.frictions = Some(vec![friction()]);
     let html = page(&b);
     let lead = between(&html, r#"class="card lead""#, "</article>");
     assert!(
@@ -89,7 +89,7 @@ fn a_smaller_friction_is_a_ranked_row_with_its_sessions() {
     for c in &mut b.insights {
         c.score = 100.0;
     }
-    b.frictions = vec![friction()];
+    b.frictions = Some(vec![friction()]);
     let html = page(&b);
     let lead = between(&html, r#"class="card lead""#, "</article>");
     assert!(!lead.contains("does nothing"), "{lead}");

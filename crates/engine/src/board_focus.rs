@@ -54,7 +54,7 @@ impl Board {
     /// board's insight comes first, as `board.insights` ranks them.
     #[must_use]
     pub fn focus_cards(&self) -> Vec<FocusCard<'_>> {
-        let mut frictions: Vec<&Group> = self.frictions.iter().collect();
+        let mut frictions: Vec<&Group> = self.frictions.iter().flatten().collect();
         frictions.sort_by(|x, y| card_score(y).total_cmp(&card_score(x)));
         let mut frictions = frictions.into_iter().peekable();
         let mut out = Vec::new();
@@ -172,10 +172,10 @@ mod tests {
         };
         assert_eq!(names(&b), ["a", "b", "c"]);
         // 0.5 × √4 × 2 = 2: first. 0.1 × √4 × 2 = 0.4: after a.
-        b.frictions = vec![group("low", 4, 0.1), group("top", 4, 0.5)];
+        b.frictions = Some(vec![group("low", 4, 0.1), group("top", 4, 0.5)]);
         assert_eq!(names(&b), ["top", "a", "low", "b", "c"]);
         // Below every insight: last.
-        b.frictions = vec![group("tail", 1, 0.01)];
+        b.frictions = Some(vec![group("tail", 1, 0.01)]);
         assert_eq!(names(&b).last().map(String::as_str), Some("tail"));
     }
 }

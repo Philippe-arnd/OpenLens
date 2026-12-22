@@ -635,10 +635,10 @@ pub struct Board {
     pub feedback_week: Vec<(String, i64)>,
     /// Set by the server with the board (#1060): the friction groups
     /// across recorded sessions of the last 14 days that rank among the
-    /// insights (D-155, [`frictions::card_groups`]); empty when there is
-    /// none or they could not be read.
+    /// insights (D-155, [`frictions::card_groups`]); none when they were
+    /// not read (not the same as none found).
     #[serde(skip)]
-    pub frictions: Vec<frictions::Group>,
+    pub frictions: Option<Vec<frictions::Group>>,
     /// Set by the server with the board (#1060): the accounts at risk,
     /// for their tile; none when no account is judged.
     #[serde(skip)]

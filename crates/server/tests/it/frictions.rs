@@ -111,6 +111,15 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
     let (status, _) = post(&h, "/r", chunk.to_string().into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
 
+    // #1060: the board reads the cached frictions only. None is cached
+    // yet: it derives no recording, finds nothing and says how many it
+    // left for later, rather than holding the board back.
+    let board = frictions::board_groups(&h.state, "default", "production", None)
+        .await
+        .unwrap();
+    assert!(board.groups.is_empty());
+    assert!(board.underived >= DEAD, "{}", board.underived);
+
     let (_, token) = h
         .state
         .meta
