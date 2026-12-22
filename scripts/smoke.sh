@@ -42,7 +42,7 @@ PATH_ONLY="/l/${URL##*/l/}"
 curl -fsS "$BASE$PATH_ONLY" | grep -q "Continue" || fail "login link page"
 COOKIE=$(curl -s -o /dev/null -D - -X POST "$BASE$PATH_ONLY" | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: \(ol_session=[^;]*\).*/\1/p')
 [ -n "$COOKIE" ] || fail "login link set no cookie"
-curl -fsS -H "cookie: $COOKIE" "$BASE/p/default" | grep -q "Daily active users" || fail "board"
+curl -fsS -H "cookie: $COOKIE" "$BASE/p/default" | grep -q "Is the product getting better?" || fail "board"
 curl -fsS -H "cookie: $COOKIE" "$BASE/p/default/events" | grep -q "smoke" || fail "events page"
 
 echo "SMOKE OK"
