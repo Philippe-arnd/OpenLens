@@ -111,7 +111,7 @@ fn zone(tz: &str) -> Result<chrono_tz::Tz> {
 
 /// The instant the day `d` starts in `zone`: its midnight, or the first
 /// hour that exists when the clock skipped midnight.
-fn start_of(zone: chrono_tz::Tz, d: NaiveDate) -> DateTime<Utc> {
+pub(crate) fn start_of(zone: chrono_tz::Tz, d: NaiveDate) -> DateTime<Utc> {
     (0..3)
         .filter_map(|h| NaiveTime::from_hms_opt(h, 0, 0))
         .find_map(|t| zone.from_local_datetime(&d.and_time(t)).earliest())

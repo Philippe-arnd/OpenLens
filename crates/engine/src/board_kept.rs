@@ -2,7 +2,7 @@
 //! handed back so the board does not read them again (#516, D-064).
 //!
 //! A date range that ends before today reads its period blocks (sessions,
-//! the daily active series, features with their success events, roles,
+//! the daily active series and curves, features with their success events, roles,
 //! role × feature, the window and its comparison) from days that are
 //! over: they change only when something is written to one of those days.
 //! The other blocks (DAU, WAU, MAU, known users, Web Vitals, the insight
@@ -16,6 +16,7 @@ use super::*;
 pub struct PeriodBlocks {
     sessions: Sessions,
     dau_series: Vec<(String, i64)>,
+    curves: Option<Curves>,
     features: Vec<FeatureUse>,
     roles: Vec<RoleUsers>,
     role_gaps: Vec<(String, i64)>,
@@ -30,6 +31,7 @@ impl PeriodBlocks {
         Self {
             sessions: b.sessions.clone(),
             dau_series: b.dau_series.clone(),
+            curves: b.curves.clone(),
             features: b.features.clone(),
             roles: b.roles.clone(),
             role_gaps: b.role_gaps.clone(),
@@ -42,6 +44,7 @@ impl PeriodBlocks {
     pub(crate) fn put_into(&self, b: &mut Board) {
         b.sessions = self.sessions.clone();
         b.dau_series = self.dau_series.clone();
+        b.curves = self.curves.clone();
         b.features = self.features.clone();
         b.roles = self.roles.clone();
         b.role_gaps = self.role_gaps.clone();

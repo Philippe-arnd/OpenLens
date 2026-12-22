@@ -1,12 +1,13 @@
-//! Outcomes (#616): five questions, one number each, and Revenue when
-//! there is revenue. The whole tile links to its page (a plain card on a
-//! share link); it shows the value and what it is compared with: a delta
-//! that carries an icon and a sign besides its colour, a grade against
-//! its reference, or nothing (no arrow) when there is no comparison. No
-//! tile draws a sparkline: only active users have a daily series, and
-//! the usage chart below shows it. The definition (#405) opens from an ⓘ
-//! button as a native popover, next to the link rather than inside it
-//! (no nested interactive content).
+//! Is the product getting better? (#616, #1059): five tiles, one number
+//! each, and Revenue when there is revenue. The whole tile links to its
+//! page (a plain card on a share link); it shows the value and what it
+//! is compared with: a delta that carries an icon and a sign besides its
+//! colour, a grade against its reference, or nothing (no arrow) when
+//! there is no comparison. A tile with a daily series ends with its
+//! curve over the window and the days before it, the releases marked.
+//! The definition (#405) opens from an ⓘ button as a native popover,
+//! next to the link rather than inside it (no nested interactive
+//! content).
 
 use crate::*;
 
@@ -103,26 +104,20 @@ fn def_id(label: &str) -> String {
     format!("kpi-{slug}")
 }
 
-/// A board tile that opens `href` (#409) and answers `question` (#616).
-/// It is marked `is-alert` when its delta is bad and `alert` says that
-/// matters (sessions with errors).
-pub(super) fn kpi_to(href: &str, label: &str, question: &str, k: Kpi, alert: bool) -> Markup {
-    kpi_card(Some(href), Some(question), label, k, alert)
+/// A board tile that opens `href` (#409), its daily `curve` last
+/// (#1059). It is marked `is-alert` when its delta is bad and `alert`
+/// says that matters (sessions with errors).
+pub(super) fn kpi_to(href: &str, label: &str, k: Kpi, alert: bool, curve: Markup) -> Markup {
+    kpi_card(Some(href), label, k, alert, curve)
 }
 
 /// A plain tile when `href` is none: a detail page's own numbers (People
 /// screens, #550), which lead nowhere else.
 pub(crate) fn kpi_tile(href: Option<&str>, label: &str, k: Kpi, alert: bool) -> Markup {
-    kpi_card(href, None, label, k, alert)
+    kpi_card(href, label, k, alert, html! {})
 }
 
-fn kpi_card(
-    href: Option<&str>,
-    question: Option<&str>,
-    label: &str,
-    k: Kpi,
-    alert: bool,
-) -> Markup {
+fn kpi_card(href: Option<&str>, label: &str, k: Kpi, alert: bool, curve: Markup) -> Markup {
     let alerting = alert && k.moved.as_ref().is_some_and(|(d, _)| d.tone == "bad");
     let cls = if alerting {
         "card kpi is-alert"
@@ -131,7 +126,7 @@ fn kpi_card(
     };
     let id = def_id(label);
     let inner = html! {
-        div.kpi-head { span { @if let Some(q) = question { span.eyebrow { (q) } } (label) } }
+        div.kpi-head { span { (label) } }
         div.kpi-value { (k.value) }
         @if !k.sub.is_empty() { p.kpi-sub { (k.sub) } }
         @if let Some(m) = &k.more { p.kpi-sub { (m) } }
@@ -140,6 +135,7 @@ fn kpi_card(
         } @else if let Some((rating, against)) = &k.graded {
             div.kpi-foot { (status(rating)) span { (against) } }
         }
+        (curve)
     };
     html! {
         div.kpi-slot {
@@ -415,20 +411,30 @@ pub(super) fn outcomes(
             more: None,
         }
     });
+    use super::charts::tile_curve;
     html! {
-        section.outcomes aria-labelledby="out-h" {
-            h2.eyebrow id="out-h" { "Outcomes" } // no_detail: each tile opens its page
+        section.outcomes.stack aria-labelledby="out-h" {
+            div.section-head {
+                h2 id="out-h" { "Is the product getting better?" } // no_detail: each tile opens its page
+                @if let Some(c) = &b.curves {
+                    span.legend aria-hidden="true" {
+                        "Curves: the last " (c.series.len()) " whole days"
+                        svg width="14" height="12" { line.rel x1="7" x2="7" y1="0" y2="12" {} }
+                        "releases"
+                    }
+                }
+            }
             div.kpis {
-                (kpi_to(&detail_url(pid, "/audience", f), "Active users", "Reach", reach, false))
-                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, "Value", value, false))
-                (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", "Retention", retention, false))
-                (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", "Quality", quality, true))
-                (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", "Speed", speed, false))
+                (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, false, tile_curve(b, |d| Some(d.users as f64))))
+                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, false, tile_curve(b, |d| d.value.rate)))
+                (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, false, html! {}))
+                (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, true, tile_curve(b, openlens_engine::CurveDay::error_rate)))
+                (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, false, tile_curve(b, |d| d.lcp_p75)))
                 @if let Some(k) = money_tile {
-                    (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", "Income", k, false))
+                    (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, false, html! {}))
                 }
                 @if let Some(k) = plans_tile {
-                    (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", "Plans", k, false))
+                    (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", k, false, html! {}))
                 }
             }
         }

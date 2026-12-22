@@ -106,14 +106,20 @@ fn the_board_names_the_window_it_reads() {
         ..BoardWindow::default()
     });
     assert_eq!(period(&b, "last 7 days"), "since v2.1 (4 days)");
-    // One line under the title (#588), the users in the chart card.
+    // One line under the title (#588).
     let head = subtitle("p1", &b, &Filters::default(), "everyone").into_string();
     assert!(head.contains("Since v2.1 (4 days)"), "{head}");
     assert!(head.contains("compared with the 4 days before."), "{head}");
     // One release read: no count of the releases in it.
     assert!(!head.contains("in this period"), "{head}");
-    let users = b.window.as_ref().map(window_users).unwrap_or_default();
-    assert_eq!(users, "12 users, +20% against the 4 days before");
+    // The Trends card names its two lines in whole days (#1059).
+    b.curves = Some(curves(4));
+    let card = charts::trends("p1", &b, &[]).into_string();
+    let legend = between(&card, r#"class="legend""#, "</p>");
+    assert!(
+        legend.contains("Last 4 days") && legend.contains("The 4 days before"),
+        "{legend}"
+    );
 }
 
 /// The default window (D-161): the last 7 days, how many releases went
@@ -150,16 +156,22 @@ fn the_last_7_days_count_and_mark_their_releases() {
         head.contains(r#"href="/p/p1/releases?env=production">3 releases in this period."#),
         "{head}"
     );
-    // One marker per day with a release, naming them all; none on a day
-    // without one.
-    let w = b.window.as_ref().map(|w| w.releases_in_window.as_slice());
-    let chart = charts::dau_chart(&b.dau_series, w.unwrap_or_default()).into_string();
-    assert_eq!(chart.matches(r#"class="rel""#).count(), 2, "{chart}");
+    // One marker per day with a release on the Trends chart, naming them
+    // all; none on a day without one.
+    b.curves = Some(curves(3));
+    let card = charts::trends("p1", &b, &[]).into_string();
+    let chart = between(&card, r#"<svg class="tchart""#, "</svg>");
+    assert_eq!(chart.matches(r#"<g class="rel">"#).count(), 2, "{chart}");
+    let on_17 = between(chart, "<title>17 Nov", "</title>");
     assert!(
-        chart.contains("2026-11-17: releases 2026-11-17.1, 2026-11-17.2"),
+        on_17.contains("2026-11-17.1") && on_17.contains("2026-11-17.2"),
         "{chart}"
     );
-    assert!(!chart.contains("2026-11-16: release"), "{chart}");
+    assert!(!chart.contains("<title>16 Nov"), "{chart}");
+    // The tiles' curves mark the same days.
+    let tiles = tiles::outcomes("p1", &Filters::default(), &b, None).into_string();
+    let curve = between(&tiles, r#"<svg class="spl""#, "</svg>");
+    assert!(curve.contains(r#"<line class="rel""#), "{tiles}");
     // Without a release in the window, the line says so.
     b.window = Some(BoardWindow {
         days: 7,
@@ -180,12 +192,12 @@ fn the_page_head_says_the_window_once() {
     );
     assert_eq!(head.matches("<p").count(), 1, "one subtitle: {head}");
     assert!(head.contains("compared with the 10 days before."), "{head}");
-    // The window's users moved to the active users card.
-    let au = between(&html, r#"id="au-h""#, "</section>");
-    assert!(
-        au.contains("144 users, -4% against the 10 days before"),
-        "{au}"
-    );
+    // The window's users are the Active users tile, against the days
+    // before.
+    let tiles = between(&html, r#"id="out-h""#, "</section>");
+    let au = between(tiles, "Active users", r#"<div class="kpi-slot">"#);
+    assert!(au.contains(">144<"), "{au}");
+    assert!(au.contains("vs the 10 days before"), "{au}");
 }
 
 #[test]
@@ -197,12 +209,15 @@ fn the_board_reads_in_the_mockup_order() {
         html.find(needle)
             .unwrap_or_else(|| panic!("{needle} missing: {html}"))
     };
+    // The v3 mockup (#1059): focus, what people use most, is the product
+    // getting better, the trends beside in flight, then the people.
     let order = [
         r#"class="card lead""#,
         r#"class="card ranked""#,
+        r#"id="use-h""#,
         r#"id="out-h""#,
-        r#"id="au-h""#,
-        r#"id="feat-h""#,
+        r#"id="trend-h""#,
+        r#"id="loop-h""#,
         "Do they come back?",
     ];
     for w in order.windows(2) {
@@ -351,7 +366,29 @@ pub(super) fn full() -> Board {
         ],
         retention_trend: openlens_engine::retention_trend(&cohorts()),
         retention: cohorts(),
+        curves: Some(curves(10)),
         ..Board::default()
+    }
+}
+
+/// Curves over `2 × days` days ending on 2026-11-18: more users each day,
+/// a tenth of the sessions with an error, no page load measured.
+pub(super) fn curves(days: usize) -> openlens_engine::Curves {
+    let last = chrono::NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let series = (0..2 * days)
+        .map(|i| openlens_engine::CurveDay {
+            day: (last - chrono::Duration::days((2 * days - 1 - i) as i64)).to_string(),
+            users: 10 + i as i64,
+            sessions: 20,
+            errored: 2,
+            value: TaskValue::new(20, 15, true),
+            lcp_p75: None,
+        })
+        .collect();
+    openlens_engine::Curves {
+        days,
+        series,
+        features: Vec::new(),
     }
 }
 
@@ -488,33 +525,6 @@ fn each_kpi_definition_opens_from_its_button() {
 }
 
 #[test]
-fn a_bigger_day_has_a_taller_bar() {
-    let series: Vec<(String, i64)> = [8, 80, 40, 0, 79]
-        .iter()
-        .enumerate()
-        .map(|(i, n)| (format!("2026-11-{:02}", i + 10), *n))
-        .collect();
-    let html = charts::dau_chart(&series, &[]).into_string();
-    let heights: Vec<f64> = html
-        .split(" height=\"")
-        .skip(1)
-        .map(|s| s.split('"').next().unwrap().parse().unwrap())
-        .collect();
-    assert_eq!(heights.len(), series.len(), "{html}");
-    for (i, (_, a)) in series.iter().enumerate() {
-        for (j, (_, b)) in series.iter().enumerate() {
-            if a > b {
-                assert!(heights[i] > heights[j], "{a} vs {b}: {heights:?}");
-            }
-        }
-    }
-    assert!(
-        html.contains("<title>2026-11-11: 80 users</title>"),
-        "{html}"
-    );
-}
-
-#[test]
 fn heat_cells_are_shaded_by_tenths() {
     assert!(charts::tenth(1.0) > charts::tenth(0.5));
     assert!(charts::tenth(0.5) > charts::tenth(0.04));
@@ -552,7 +562,9 @@ fn the_shared_board_hides_what_needs_a_login() {
     let render = || board(&project(), &b, &Filters::default(), "h", &[], None, &marks);
     let own = render().into_string();
     let shared = render_shared(render).into_string();
-    assert!(shared.contains(&b.insights[0].title) && shared.contains("Outcomes"));
+    assert!(
+        shared.contains(&b.insights[0].title) && shared.contains("Is the product getting better?")
+    );
     for needle in [
         "/digest",
         "/watch?",

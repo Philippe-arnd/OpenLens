@@ -135,6 +135,35 @@ impl SessionRows<'_> {
         })
     }
 
+    /// The sessions block per day over `span` (#1059): per day of the
+    /// reader's zone (a session's first event), its sessions, those with
+    /// an error, those with a completed task, and the tasks started and
+    /// completed when the map declares success events (D-165), for the
+    /// board's daily curves.
+    pub(crate) fn daily_sql(&self, f: &Filters, span: Span) -> Result<String> {
+        let day = format!(
+            "CAST(CAST({} AS DATE) AS VARCHAR)",
+            f.local("min(first_ts)")?
+        );
+        let s = format!(
+            "SELECT session_id, {day} AS day, sum(errors) AS errors, sum(tasks) AS tasks \
+             FROM {rows} GROUP BY session_id",
+            rows = self.rows(f, span)?
+        );
+        let counts = "count(*) AS sessions, sum(CASE WHEN s.errors > 0 THEN 1 ELSE 0 END) AS errored, \
+             sum(CASE WHEN s.tasks > 0 THEN 1 ELSE 0 END) AS with_task";
+        Ok(match self.completion_rows(f, span)? {
+            None => format!("SELECT s.day AS date, {counts} FROM ({s}) s GROUP BY s.day"),
+            Some(fr) => format!(
+                "SELECT s.day AS date, {counts}, coalesce(sum(c.started), 0) AS started, \
+                 coalesce(sum(c.completed), 0) AS completed FROM ({s}) s LEFT JOIN \
+                 (SELECT session_id, count(*) AS started, sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
+                  FROM (SELECT session_id, feature, sum(ok) AS ok FROM {fr} GROUP BY session_id, feature) t \
+                  GROUP BY session_id) c ON s.session_id = c.session_id GROUP BY s.day"
+            ),
+        })
+    }
+
     /// The releases table over 90 days, whatever the release filter: per
     /// release and session, as the table always counted them.
     pub(crate) fn releases_sql(&self, f: &Filters) -> Result<String> {

@@ -21,6 +21,7 @@ mod board;
 /// The board's server side: key actions and the 5xx share (#623).
 pub mod board_backend;
 pub mod board_cost;
+pub mod board_curves;
 mod board_kept;
 mod board_people;
 mod board_range;
@@ -106,6 +107,7 @@ pub mod vitals;
 pub use acquisition::{AcquisitionRow, Touch, acquisition};
 pub use board::{board, board_reusing, filter_options};
 pub use board_cost::{Estimate, estimate};
+pub use board_curves::{CurveDay, Curves, FeatureCurve};
 pub use board_kept::PeriodBlocks;
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{AtRisk, ChurnLine, ChurnReport, churn};
@@ -564,6 +566,11 @@ pub struct Board {
     pub sessions: Sessions,
     /// Daily active users, last 14 days, oldest first.
     pub dau_series: Vec<(String, i64)>,
+    /// The daily curves of the window and the days before it (#1059):
+    /// the tiles' sparklines, the Trends card and the most used features'
+    /// curves; none for a window longer than a month.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curves: Option<Curves>,
     /// Web Vitals at p75, last 7 days.
     pub vitals: Vec<Vital>,
     /// The vitals that are not good, explained: worst pages and what to do.
