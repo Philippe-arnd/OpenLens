@@ -157,7 +157,8 @@ pub struct Struggle {
     /// The frictions of `touched` per kind, most first.
     #[serde(skip)]
     pub kinds: Vec<(Kind, usize)>,
-    /// Its groups, ranked (D-155), at most [`MAX_GROUPS`].
+    /// Its groups, ranked (D-155), all of them: the verdict reads each,
+    /// the answer keeps [`MAX_GROUPS`].
     pub groups: Vec<Group>,
     /// What the groups were computed over, in words.
     pub note: String,
@@ -186,7 +187,8 @@ pub struct PageHealth {
     pub p75: Option<f64>,
     /// Measurements behind it.
     pub samples: i64,
-    /// good / needs-improvement / poor, `too_few` or `not measured`.
+    /// good / needs-improvement / poor, `too_few`, `not measured` or
+    /// [`NOT_READ`].
     pub rating: &'static str,
     /// Why it is slow, when it is and the measurements say.
     pub cause: Option<SlowCause>,
@@ -194,6 +196,43 @@ pub struct PageHealth {
     pub frictions: usize,
     /// Error and failed-request groups on it, same window.
     pub errors: usize,
+}
+
+/// A page's rating when its speed could not be read.
+pub const NOT_READ: &str = "not read";
+
+/// A measure that could not be read right now (#1062): the others still
+/// judge, and it is said under *Not checked*, never read as fine or zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unread {
+    /// Who used it and the app: no verdict without it.
+    Adoption,
+    /// The sessions with an error on its pages.
+    Errors,
+    /// Its pages: errors and frictions then count what names it only.
+    Pages,
+    /// The speed of its pages.
+    Speed,
+    /// Its use per role.
+    Roles,
+}
+
+impl Unread {
+    /// What could not be checked, in a sentence.
+    #[must_use]
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Self::Adoption => "Used by: who used it could not be read right now.",
+            Self::Errors => "Errors: the sessions with an error could not be read right now.",
+            Self::Pages => {
+                "Its pages: they could not be read right now, so errors and frictions count \
+                 only what names the feature."
+            }
+            Self::Speed => "Speed: the speed of its pages could not be read right now.",
+            Self::Roles => "Who uses it: its use per role could not be read right now.",
+        }
+    }
 }
 
 /// One role's use of it.
@@ -238,6 +277,8 @@ pub struct Measures {
     pub said: Option<Said>,
     /// Use per role.
     pub roles: Vec<RoleUse>,
+    /// What could not be read; its measure above is then empty.
+    pub unread: Vec<Unread>,
 }
 
 /// One of the five signals, ready to print: a tile.
@@ -278,6 +319,8 @@ pub struct FeatureHealth {
     pub reasons: Vec<String>,
     /// The signals that could not be checked, and why.
     pub unchecked: Vec<String>,
+    /// The measures that could not be read right now.
+    pub unread: Vec<Unread>,
     /// Adoption, errors, struggle, speed, feedback.
     pub signals: Vec<Signal>,
     /// Where people struggle on it, ranked, with example sessions.
@@ -454,6 +497,19 @@ fn capital(s: &str) -> String {
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
+/// The groups listed: the first [`MAX_GROUPS`], and the one that makes
+/// it painful in the last place when it ranks below them.
+fn shown(mut groups: Vec<Group>) -> Vec<Group> {
+    let at = groups
+        .iter()
+        .position(|g| painful_group(std::slice::from_ref(g)).is_some());
+    if let Some(i) = at.filter(|i| *i >= MAX_GROUPS) {
+        groups.swap(MAX_GROUPS - 1, i);
+    }
+    groups.truncate(MAX_GROUPS);
+    groups
+}
+
 /// Judge `name` (`key`) from `m`, read in `environment`.
 #[must_use]
 pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHealth {
@@ -463,11 +519,13 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
     let mut short: Vec<String> = Vec::new();
     let mut unchecked: Vec<String> = Vec::new();
 
+    let lost = |x: Unread| m.unread.contains(&x);
+    let no_errors = lost(Unread::Errors);
     let err_share = m
         .errors
         .share()
-        .filter(|_| m.errors.sessions >= MIN_SESSIONS);
-    if m.errors.sessions > 0 && m.errors.sessions < MIN_SESSIONS {
+        .filter(|_| m.errors.sessions >= MIN_SESSIONS && !no_errors);
+    if !no_errors && m.errors.sessions > 0 && m.errors.sessions < MIN_SESSIONS {
         unchecked.push(format!(
             "Errors: only {} sessions used it, {MIN_SESSIONS} are needed.",
             m.errors.sessions
@@ -484,7 +542,13 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
         .filter(|s| s.rated >= MIN_RATINGS)
         .and_then(|s| s.mean.map(|mean| (mean, s.rated)));
 
-    let verdict = if u.active < MIN_ACTIVE {
+    let verdict = if lost(Unread::Adoption) {
+        reasons.push(
+            "Who used it could not be read right now: no verdict without it. Reload in a moment."
+                .to_owned(),
+        );
+        Verdict::NotEnoughData
+    } else if u.active < MIN_ACTIVE {
         reasons.push(format!(
             "Only {} people used the app in the last {DAYS} days: too few to judge.",
             u.active
@@ -563,6 +627,12 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
 
     // What could not be checked, said rather than read as fine.
     let judged = !matches!(verdict, Verdict::NotEnoughData | Verdict::Unused);
+    unchecked.extend(
+        m.unread
+            .iter()
+            .filter(|x| **x != Unread::Adoption)
+            .map(|x| x.sentence().to_owned()),
+    );
     if judged {
         match &m.struggle {
             None => unchecked.push("Struggle: the recordings could not be read.".to_owned()),
@@ -571,7 +641,7 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
             )),
             Some(_) => {}
         }
-        if m.speed.is_none_or(|(_, n)| n < crate::insights::MIN_GROUP) {
+        if !lost(Unread::Speed) && m.speed.is_none_or(|(_, n)| n < crate::insights::MIN_GROUP) {
             unchecked.push("Speed: too few page speed measurements on its pages.".to_owned());
         }
         if rated.is_none() {
@@ -595,7 +665,7 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
     let pages = m.pages;
     let (frictions, frictions_note, struggle) = match m.struggle {
         Some(s) => (
-            s.groups,
+            shown(s.groups),
             Some(s.note),
             Some((s.seen, s.touched, s.touched_before)),
         ),
@@ -611,6 +681,7 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
         summary,
         reasons,
         unchecked,
+        unread: m.unread,
         signals,
         frictions,
         frictions_note,
@@ -642,6 +713,16 @@ fn signals(m: &Measures, verdict: Verdict, slow_page: Option<&PageHealth>) -> Ve
         tone,
         counts,
     };
+    let unread = |label: &'static str| {
+        tile(
+            label,
+            "—".to_owned(),
+            "Unavailable".to_owned(),
+            "Could not be read right now".to_owned(),
+            "muted",
+            false,
+        )
+    };
 
     // Used by: share of active users, and how it moved in points.
     let share = (u.active > 0).then(|| u.users as f64 / u.active as f64);
@@ -663,18 +744,24 @@ fn signals(m: &Measures, verdict: Verdict, slow_page: Option<&PageHealth>) -> Ve
         (Some(_), None) => ("new".to_owned(), "muted"),
         _ => (String::new(), "muted"),
     };
-    let adoption = tile(
-        "Used by",
-        share.map_or_else(|| "—".to_owned(), pct),
-        change,
-        format!("{} of {} active users", u.users, u.active),
-        tone,
-        true,
-    );
+    let lost = |x: Unread| m.unread.contains(&x);
+    let adoption = if lost(Unread::Adoption) {
+        unread("Used by")
+    } else {
+        tile(
+            "Used by",
+            share.map_or_else(|| "—".to_owned(), pct),
+            change,
+            format!("{} of {} active users", u.users, u.active),
+            tone,
+            true,
+        )
+    };
 
     // Sessions with errors on its pages.
     let e = &m.errors;
     let errors = match e.share() {
+        _ if lost(Unread::Errors) => unread("Sessions with errors"),
         None => tile(
             "Sessions with errors",
             "—".to_owned(),
@@ -793,6 +880,7 @@ fn signals(m: &Measures, verdict: Verdict, slow_page: Option<&PageHealth>) -> Ve
 
     // Speed: main content shown, p75 over its pages; the slow page's cause.
     let speed = match m.speed {
+        _ if lost(Unread::Speed) => unread("Speed"),
         Some((v, n)) if n >= crate::insights::MIN_GROUP => {
             let r = crate::vitals::rating("LCP", v);
             let (word, tone) = match r {

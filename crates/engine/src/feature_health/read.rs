@@ -28,16 +28,30 @@ fn list(pages: &[String]) -> Result<Option<String>> {
     Ok(Some(v.join(", ")))
 }
 
-/// The pages of feature `key`, most events first, at most [`MAX_PAGES`].
+/// The pages of feature `key`, most events first, at most [`MAX_PAGES`];
+/// with `every_env`, over every environment (`frictions.list` without
+/// one counts them all), else over the filters' environment.
 pub(crate) async fn pages(
     q: &QueryEngine,
     project: &str,
     src: &str,
     f: &Filters,
     key: &str,
+    every_env: bool,
 ) -> Result<Vec<(String, i64)>> {
-    let q = q.with_params(&f.params()?);
-    let (w, k) = (f.clause(DAYS)?, crate::lit(key)?);
+    let (q, w) = if every_env {
+        // The environment is the clause's only placeholder here.
+        let base = Filters {
+            role: None,
+            release: None,
+            ..f.clone()
+        };
+        let w = base.clause(DAYS)?.replace(" AND environment = $env", "");
+        (q.with_params(&openlens_sqlgen::Params::new()), w)
+    } else {
+        (q.with_params(&f.params()?), f.clause(DAYS)?)
+    };
+    let k = crate::lit(key)?;
     let sql = format!(
         "SELECT path, count(*) AS n FROM {src} WHERE {w} AND feature = {k} AND path IS NOT NULL \
          GROUP BY path ORDER BY n DESC, path LIMIT {MAX_PAGES}"

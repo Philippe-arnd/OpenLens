@@ -121,4 +121,21 @@ async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
     let pages = body_text(get(&h, "/p/default/pages", Some(&cookie), false).await).await;
     assert!(pages.contains("Where people struggle"), "{pages}");
     assert!(!pages.contains(" style="), "the CSP forbids inline styles");
+
+    // When a feature's pages cannot be read (here a key no query takes),
+    // frictions.list still answers with the clicks naming it, and says so.
+    use openlens_engine::commands::{Caller, Command, frictions};
+    let input = frictions::ListInput {
+        project: "default".into(),
+        feature: Some("bad\u{1}key".into()),
+        ..frictions::ListInput::default()
+    };
+    let r = frictions::List::run(&h.state, &Caller::default(), input)
+        .await
+        .expect("the clicks only, not an error");
+    assert!(
+        r.note.contains("pages could not be read right now"),
+        "{}",
+        r.note
+    );
 }

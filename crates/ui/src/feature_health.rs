@@ -6,7 +6,9 @@
 
 use maud::{Markup, html};
 use openlens_engine::FeatureContext;
-use openlens_engine::feature_health::{FRICTION_DAYS, FeatureHealth, MAX_GROUPS, PageHealth};
+use openlens_engine::feature_health::{
+    FRICTION_DAYS, FeatureHealth, MAX_GROUPS, NOT_READ, PageHealth, Unread,
+};
 
 /// The class of a tone, none for muted (the figure keeps the ink).
 fn tone(t: &str) -> &'static str {
@@ -87,6 +89,7 @@ fn speed(p: &PageHealth) -> (String, &'static str, String) {
                 .map_or_else(|| "Slow".to_owned(), |c| c.sentence.clone()),
         ),
         "not measured" => ("—".to_owned(), "", "Not measured".to_owned()),
+        NOT_READ => ("—".to_owned(), "", "Could not be read right now".to_owned()),
         _ => (v, "", format!("Too few measurements ({})", p.samples)),
     }
 }
@@ -107,7 +110,9 @@ pub(crate) fn pages(h: &FeatureHealth) -> Markup {
     html! {
         section aria-labelledby="its-pages-h" {
             div.sec-head { h2 #its-pages-h { "Its pages" } span.lbl { "Speed: main content shown, p75, last 30 days" } }
-            @if h.pages.is_empty() {
+            @if h.pages.is_empty() && h.unread.contains(&Unread::Pages) {
+                p.empty-line { "Its pages could not be read right now. Reload the page in a moment." }
+            } @else if h.pages.is_empty() {
                 p.empty-line { "No page seen in the last 30 days." }
             } @else {
                 ul.card.struggle.its-pages role="list" {
@@ -135,7 +140,9 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
         section.pair {
             div.card.mini {
                 h2 { "Who uses it" }
-                @if h.roles.is_empty() {
+                @if h.unread.contains(&Unread::Roles) {
+                    p.empty-line { "Its use per role could not be read right now." }
+                } @else if h.roles.is_empty() {
                     p.empty-line { "No role known among its users in the last 30 days." }
                 } @else {
                     table.share-bars aria-label="Share of each role's active users who used it" { tbody {

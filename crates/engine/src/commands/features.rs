@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::feature_health::{
-    self, DAYS, FRICTION_DAYS, FeatureHealth, MAX_GROUPS, Measures, Said, Struggle, read,
+    self, DAYS, FRICTION_DAYS, FeatureHealth, Measures, NOT_READ, PageHealth, Said, Struggle,
+    Unread, read,
 };
 use crate::frictions::Filter;
 use crate::session_digest::Kind;
@@ -30,10 +31,6 @@ pub struct HealthInput {
     /// The environment (production when absent).
     #[serde(default)]
     pub environment: Option<String>,
-}
-
-fn unavailable(e: impl std::fmt::Display) -> Error {
-    Error::Unavailable(e.to_string())
 }
 
 /// `features.health`: a feature's health in words.
@@ -86,9 +83,15 @@ impl Command for Health {
         };
         let src = crate::source(Some(&map));
         let q = host.query();
-        let pages = read::pages(q, &p.id, &src, &f, &key)
+        // Each measure degrades on its own: one that cannot be read is
+        // said under *Not checked*, and the others still judge.
+        let mut unread = Vec::new();
+        let pages = read::pages(q, &p.id, &src, &f, &key, false)
             .await
-            .map_err(unavailable)?;
+            .unwrap_or_else(|_| {
+                unread.push(Unread::Pages);
+                Vec::new()
+            });
         let paths: Vec<String> = pages.iter().map(|(x, _)| x.clone()).collect();
         let only = Filter {
             feature: Some(key.clone()),
@@ -104,7 +107,19 @@ impl Command for Health {
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
             crate::feedback::feedback(q, &p.id, &f, Some(key.as_str()), DAYS, caller.detail, 1),
         );
-        let (mut pages, speed) = speed.map_err(unavailable)?;
+        let (mut pages, speed) = speed.unwrap_or_else(|_| {
+            unread.push(Unread::Speed);
+            let pages = pages
+                .iter()
+                .map(|(path, events)| PageHealth {
+                    path: path.clone(),
+                    events: *events,
+                    rating: NOT_READ,
+                    ..PageHealth::default()
+                })
+                .collect();
+            (pages, None)
+        });
         // Frictions and feedback are signals among others: without them
         // the verdict says what it could not check.
         let struggle = found.ok().map(|r| {
@@ -121,13 +136,17 @@ impl Command for Health {
                     }
                 }
             }
+            let mut note = r.note;
+            if unread.contains(&Unread::Pages) {
+                note.push_str(super::frictions::PAGES_UNREAD);
+            }
             Struggle {
                 seen: r.seen,
                 touched: r.touched,
                 touched_before: r.touched_before,
                 kinds: r.kinds,
-                groups: r.groups.into_iter().take(MAX_GROUPS).collect(),
-                note: r.note,
+                groups: r.groups,
+                note,
             }
         });
         let said = said.ok().map(|x| Said {
@@ -140,14 +159,27 @@ impl Command for Health {
                 .find(|i| !i.text.trim().is_empty())
                 .map(|i| i.text.trim().chars().take(MAX_QUOTE).collect()),
         });
+        let use_ = usage.unwrap_or_else(|_| {
+            unread.push(Unread::Adoption);
+            feature_health::Use::default()
+        });
+        let errors = errors.unwrap_or_else(|_| {
+            unread.push(Unread::Errors);
+            feature_health::Errors::default()
+        });
+        let roles = roles.unwrap_or_else(|_| {
+            unread.push(Unread::Roles);
+            Vec::new()
+        });
         let m = Measures {
-            use_: usage.map_err(unavailable)?,
-            errors: errors.map_err(unavailable)?,
+            use_,
+            errors,
             struggle,
             pages,
             speed,
             said,
-            roles: roles.map_err(unavailable)?,
+            roles,
+            unread,
         };
         Ok(feature_health::judge(&key, &feature.name, &env, m))
     }

@@ -395,15 +395,23 @@ pub(crate) async fn try_cards<H: Host>(
     Ok(frictions::cards(&r.groups, frictions::DEFAULT_DAYS))
 }
 
+/// Said in the note when a feature's pages could not be read: its
+/// frictions are then the clicks naming it only.
+pub(crate) const PAGES_UNREAD: &str = " The feature's pages could not be read right now: only \
+     the clicks naming it are counted, not every moment on its pages.";
+
 /// `f` with its feature's current key and pages (#1062, D-169): a
 /// feature's frictions are the clicks naming it and every moment on one of
-/// its pages, since the digest gives a feature to clicks only.
-async fn with_pages<H: Host>(host: &H, p: &Project, mut f: Filter) -> Result<Filter, Error> {
+/// its pages, since the digest gives a feature to clicks only. Its pages
+/// are read over the environments the frictions count: `f`'s, or every
+/// one without it. When they cannot be read, `f` keeps the clicks only
+/// and the flag says so, for the note.
+async fn with_pages<H: Host>(host: &H, p: &Project, mut f: Filter) -> (Filter, bool) {
     let Some(asked) = f.feature.clone() else {
-        return Ok(f);
+        return (f, false);
     };
     let Some((map, _)) = host.feature_map(&p.id).await else {
-        return Ok(f);
+        return (f, false);
     };
     let key = map
         .current_key(&asked)
@@ -415,15 +423,19 @@ async fn with_pages<H: Host>(host: &H, p: &Project, mut f: Filter) -> Result<Fil
             .unwrap_or_else(|| crate::releases::PRODUCTION.to_owned()),
         ..crate::Filters::default()
     };
+    let every_env = f.environment.is_none();
     let src = crate::source(Some(&map));
-    f.pages = crate::feature_health::read::pages(host.query(), &p.id, &src, &filters, &key)
-        .await
-        .map_err(|e| Error::Unavailable(e.to_string()))?
-        .into_iter()
-        .map(|(x, _)| x)
-        .collect();
+    let read =
+        crate::feature_health::read::pages(host.query(), &p.id, &src, &filters, &key, every_env)
+            .await;
     f.feature = Some(key);
-    Ok(f)
+    match read {
+        Ok(pages) => {
+            f.pages = pages.into_iter().map(|(x, _)| x).collect();
+            (f, false)
+        }
+        Err(_) => (f, true),
+    }
 }
 
 /// `frictions.list`: where people struggle across recorded sessions.
@@ -462,7 +474,11 @@ impl Command for List {
             ..Filter::default()
         };
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let f = with_pages(host, &p, f).await?;
-        compute(host, &p, days, &f, true).await
+        let (f, unread) = with_pages(host, &p, f).await;
+        let mut r = compute(host, &p, days, &f, true).await?;
+        if unread {
+            r.note.push_str(PAGES_UNREAD);
+        }
+        Ok(r)
     }
 }

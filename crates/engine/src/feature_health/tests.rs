@@ -41,6 +41,7 @@ fn fine() -> Measures {
             latest: None,
         }),
         roles: Vec::new(),
+        unread: Vec::new(),
     }
 }
 
@@ -219,4 +220,103 @@ fn slowness_is_explained_by_its_cause() {
         .collect();
     assert_eq!(causes.len(), 3);
     assert_eq!(slow_cause(None, None, None).cause, "unknown");
+}
+
+#[test]
+fn a_measure_that_cannot_be_read_is_said_and_the_others_still_judge() {
+    // Errors everywhere, but unread: never a verdict on them, never zero.
+    let mut m = fine();
+    m.errors.with_errors = m.errors.sessions;
+    m.unread = vec![Unread::Errors, Unread::Speed, Unread::Roles];
+    let h = verdict(m);
+    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    for x in [Unread::Errors, Unread::Speed, Unread::Roles] {
+        assert!(h.unchecked.contains(&x.sentence().to_owned()), "{x:?}");
+    }
+    assert!(!h.unchecked.iter().any(|u| u.contains("too few page speed")));
+    for label in ["Sessions with errors", "Speed"] {
+        let s = h.signals.iter().find(|s| s.label == label).unwrap();
+        assert_eq!((s.value.as_str(), s.change.as_str()), ("—", "Unavailable"));
+        assert!(!s.counts);
+    }
+    assert_eq!(h.unread.len(), 3);
+
+    // Without who used it, no verdict, and it says why.
+    let mut m = fine();
+    m.unread = vec![Unread::Adoption];
+    let h = verdict(m);
+    assert_eq!(h.verdict, Verdict::NotEnoughData);
+    assert!(h.summary.contains("could not be read"), "{}", h.summary);
+    assert_eq!(h.signals[0].change, "Unavailable");
+}
+
+#[test]
+fn a_painful_group_ranked_below_the_list_still_counts_and_is_listed() {
+    // Five small groups rank first; the wide one comes sixth.
+    let mut groups: Vec<Group> = (0..MAX_GROUPS)
+        .map(|_| group(Kind::DeadClick, 2, 0.5))
+        .collect();
+    groups.push(group(Kind::Rage, 8, 0.3));
+    let mut m = fine();
+    m.struggle = Some(Struggle {
+        seen: 60,
+        touched: 20,
+        touched_before: 3,
+        groups,
+        ..Struggle::default()
+    });
+    let h = verdict(m);
+    assert_eq!(h.verdict, Verdict::Painful, "{:?}", h.reasons);
+    assert_eq!(h.frictions.len(), MAX_GROUPS);
+    assert_eq!(h.frictions[MAX_GROUPS - 1].kind, Kind::Rage);
+}
+
+/// `n` events of feature `key` on `path` in `env`, an hour ago.
+fn on(key: &str, path: &str, env: &str, n: usize) -> Vec<openlens_event::Event> {
+    let ts = chrono::Utc::now() - chrono::Duration::hours(1);
+    (0..n)
+        .map(|i| openlens_event::Event {
+            uuid: format!("{env}-{path}-{i}"),
+            project: "p".into(),
+            event: "$pageview".into(),
+            distinct_id: format!("u{i}"),
+            session_id: Some(format!("s{i}")),
+            timestamp: ts,
+            received_at: ts,
+            url: None,
+            path: Some(path.into()),
+            feature: Some(key.into()),
+            role: None,
+            account: None,
+            plan: None,
+            environment: env.into(),
+            release: None,
+            flags: None,
+            properties: "{}".into(),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn its_pages_are_read_in_its_environment_or_in_every_one() {
+    use openlens_storage::{FlushPolicy, Writer};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut all = on("export", "/export", "staging", 4);
+    all.extend(on("export", "/export/csv", "production", 2));
+    w.append(&all).unwrap();
+    w.flush().unwrap();
+    let q = openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default());
+    let f = crate::Filters::default();
+    let paths = |p: Vec<(String, i64)>| p.into_iter().map(|(x, _)| x).collect::<Vec<_>>();
+    // Production only: the staging page is not its page there.
+    let prod = read::pages(&q, "p", "events", &f, "export", false)
+        .await
+        .unwrap();
+    assert_eq!(paths(prod), ["/export/csv"]);
+    // Every environment, as `frictions.list` without one counts them.
+    let every = read::pages(&q, "p", "events", &f, "export", true)
+        .await
+        .unwrap();
+    assert_eq!(paths(every), ["/export", "/export/csv"]);
 }
