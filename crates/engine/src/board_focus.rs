@@ -1,0 +1,181 @@
+//! What the board adds to its own numbers (#1060, UI v3 D1 and D6):
+//! the friction groups across recorded sessions ranked among its
+//! insights, as the agent's `board.insights` ranks them (#1012), and the
+//! accounts at risk for its tile. Both are read with the board, in the
+//! background job that computes it (D-072), never per page view.
+
+use serde::Serialize;
+
+use crate::accounts::Accounts;
+use crate::frictions::{Group, card_score};
+use crate::{Board, Insight};
+
+/// One card of *What to focus on*.
+#[derive(Debug, Clone, Copy)]
+pub enum FocusCard<'a> {
+    /// One of the board's insights, with its index in
+    /// [`Board::insights`].
+    Insight(usize, &'a Insight),
+    /// A friction group across recorded sessions (D-155).
+    Friction(&'a Group),
+}
+
+impl FocusCard<'_> {
+    /// Its score among the others.
+    #[must_use]
+    pub fn score(&self) -> f64 {
+        match self {
+            Self::Insight(_, c) => c.score,
+            Self::Friction(g) => card_score(g),
+        }
+    }
+
+    /// What it is about, the same from one computation to the next: the
+    /// kind and subject of an insight, the kind, page and element of a
+    /// friction. *Since your visit* compares them (D-168).
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::Insight(_, c) => format!("insight:{}:{}", c.kind, c.subject),
+            Self::Friction(g) => format!(
+                "friction:{:?}:{}:{}",
+                g.kind,
+                g.page.as_deref().unwrap_or_default(),
+                g.element.as_deref().unwrap_or_default()
+            ),
+        }
+    }
+}
+
+impl Board {
+    /// The cards of *What to focus on*: the ranked insights
+    /// ([`Board::ranked_insights`]) in their order, each friction group
+    /// placed before the first insight it outscores. On a tie the
+    /// board's insight comes first, as `board.insights` ranks them.
+    #[must_use]
+    pub fn focus_cards(&self) -> Vec<FocusCard<'_>> {
+        let mut frictions: Vec<&Group> = self.frictions.iter().flatten().collect();
+        frictions.sort_by(|x, y| card_score(y).total_cmp(&card_score(x)));
+        let mut frictions = frictions.into_iter().peekable();
+        let mut out = Vec::new();
+        for (i, c) in self.ranked_insights() {
+            while let Some(g) = frictions.next_if(|g| card_score(g) > c.score) {
+                out.push(FocusCard::Friction(g));
+            }
+            out.push(FocusCard::Insight(i, c));
+        }
+        out.extend(frictions.map(FocusCard::Friction));
+        out
+    }
+}
+
+/// The *Accounts at risk* tile (D-117): of the accounts with
+/// [`crate::accounts::MIN_USERS`] known users or more, those at risk.
+/// Smaller accounts are never named nor judged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AccountsAtRisk {
+    /// Accounts at risk.
+    pub at_risk: usize,
+    /// Accounts judged (at risk, inactive or healthy).
+    pub listed: usize,
+    /// The first accounts at risk, the steepest fall first (at most
+    /// [`AccountsAtRisk::NAMED`]).
+    pub names: Vec<String>,
+    /// More accounts than one read returns: the counts are partial.
+    pub truncated: bool,
+}
+
+impl AccountsAtRisk {
+    /// Accounts the tile names.
+    pub const NAMED: usize = 2;
+
+    /// The tile of account health `a`; none when no account is judged
+    /// (the app sends none, or every one has fewer than 3 users).
+    #[must_use]
+    pub fn of(a: &Accounts) -> Option<Self> {
+        let listed = a.at_risk + a.inactive + a.healthy;
+        (listed > 0).then(|| Self {
+            at_risk: a.at_risk,
+            listed,
+            names: a
+                .accounts
+                .iter()
+                .filter(|x| x.state == crate::accounts::AccountState::AtRisk)
+                .take(Self::NAMED)
+                .map(|x| x.account.clone())
+                .collect(),
+            truncated: a.truncated,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frictions::{Before, Trend};
+    use crate::session_digest::Kind;
+
+    fn insight(subject: &str, score: f64) -> Insight {
+        Insight {
+            kind: "stick_driver",
+            title: subject.into(),
+            evidence: String::new(),
+            next_step: String::new(),
+            score,
+            subject: subject.into(),
+            figure: None,
+        }
+    }
+
+    /// A group of `sessions` touched on a page in a `share` of its
+    /// sessions.
+    fn group(element: &str, sessions: usize, share: f64) -> Group {
+        Group {
+            kind: Kind::DeadClick,
+            page: Some("/checkout".into()),
+            page_note: None,
+            element: Some(element.into()),
+            feature: None,
+            feature_from: None,
+            sessions,
+            users: sessions,
+            moments: sessions,
+            page_sessions: sessions * 3,
+            share,
+            before: Before {
+                sessions: 0,
+                share: None,
+            },
+            trend: Trend::Up,
+            examples: Vec::new(),
+            score: 0.0,
+        }
+    }
+
+    fn names(b: &Board) -> Vec<String> {
+        b.focus_cards()
+            .iter()
+            .map(|c| match c {
+                FocusCard::Insight(_, c) => c.subject.clone(),
+                FocusCard::Friction(g) => g.element.clone().unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// A friction group takes its place by score and the board's own
+    /// order holds, even where its scores are not sorted.
+    #[test]
+    fn frictions_rank_among_the_insights_by_score() {
+        let mut b = Board {
+            insights: vec![insight("a", 0.9), insight("b", 0.2), insight("c", 0.3)],
+            ..Board::default()
+        };
+        assert_eq!(names(&b), ["a", "b", "c"]);
+        // 0.5 × √4 × 2 = 2: first. 0.1 × √4 × 2 = 0.4: after a.
+        b.frictions = Some(vec![group("low", 4, 0.1), group("top", 4, 0.5)]);
+        assert_eq!(names(&b), ["top", "a", "low", "b", "c"]);
+        // Below every insight: last.
+        b.frictions = Some(vec![group("tail", 1, 0.01)]);
+        assert_eq!(names(&b).last().map(String::as_str), Some("tail"));
+    }
+}

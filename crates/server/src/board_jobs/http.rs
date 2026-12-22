@@ -153,7 +153,7 @@ pub(crate) async fn page(
             &p,
             &job.filters,
             &host,
-            (v.admin, crate::setup::shown_to(&v)),
+            (v.admin, crate::setup::shown_to(&v), None),
             Ok(board.clone()),
             revenue,
         );

@@ -270,6 +270,8 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("POST", "/l/{token}", Public),
     ("GET", "/p/{project}", Read),
     ("GET", "/p/{project}/go", Read),
+    // Since your visit (#1060, D-168): each person dismisses their own.
+    ("POST", "/p/{project}/board/seen", Shared),
     // A long board in the background (#515): any role may run one, and
     // only its starter sees it.
     ("POST", "/p/{project}/board/jobs", Shared),

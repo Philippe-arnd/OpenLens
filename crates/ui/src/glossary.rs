@@ -97,6 +97,10 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Median (p50) response time of the uptime checks, last 24 hours.",
     ),
     (
+        "Accounts at risk",
+        "Of the accounts with 3 known users or more, those whose share of active users fell by a third against the 30 days before, or that lost a quarter of their users. Smaller accounts are never named.",
+    ),
+    (
         "Churn rate",
         "Users active at the start of the window who have had no event since, ÷ users active at the start.",
     ),

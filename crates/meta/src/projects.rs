@@ -178,6 +178,7 @@ impl Meta {
                 "alert_channels",
                 "alert_deliveries",
                 "setup_notes",
+                "board_visits",
             ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE project = ?1"), [id])?;
             }

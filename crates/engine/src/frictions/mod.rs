@@ -677,14 +677,13 @@ pub fn word(k: Kind) -> &'static str {
     }
 }
 
-/// The insight cards of the top groups (`friction`, subject
-/// `<page>:<element>`): those with an element, at least
-/// [`CARD_SESSIONS`] sessions and a share of [`CARD_SHARE`], one per
-/// subject, at most [`CARDS`]. The element stays a quoted value in the
-/// evidence, never in the title or the next step.
+/// The top groups that become insight cards: those with an element, at
+/// least [`CARD_SESSIONS`] sessions and a share of [`CARD_SHARE`], one
+/// per (page, element), at most [`CARDS`]. The board ranks them among
+/// its insights (#1060).
 #[must_use]
-pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
-    let mut out: Vec<Insight> = Vec::new();
+pub fn card_groups(groups: &[Group]) -> Vec<&Group> {
+    let mut out: Vec<&Group> = Vec::new();
     for g in groups {
         let (Some(page), Some(element)) = (&g.page, &g.element) else {
             continue;
@@ -692,10 +691,37 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
         if g.sessions < CARD_SESSIONS || g.share < CARD_SHARE {
             continue;
         }
-        let subject = format!("{page}:{element}");
-        if out.iter().any(|c| c.subject == subject) {
+        if out
+            .iter()
+            .any(|c| c.page.as_ref() == Some(page) && c.element.as_ref() == Some(element))
+        {
             continue;
         }
+        out.push(g);
+        if out.len() >= CARDS {
+            break;
+        }
+    }
+    out
+}
+
+/// A card group's score among the insights.
+#[must_use]
+pub fn card_score(g: &Group) -> f64 {
+    g.share * (g.sessions as f64).sqrt() * 2.0
+}
+
+/// The insight cards of the top groups (`friction`, subject
+/// `<page>:<element>`), those of [`card_groups`]. The element stays a
+/// quoted value in the evidence, never in the title or the next step.
+#[must_use]
+pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
+    let mut out: Vec<Insight> = Vec::new();
+    for g in card_groups(groups) {
+        let (Some(page), Some(element)) = (&g.page, &g.element) else {
+            continue;
+        };
+        let subject = format!("{page}:{element}");
         let quoted = serde_json::to_string(element).unwrap_or_default();
         let links: Vec<&str> = g.examples.iter().map(|e| e.link.as_str()).collect();
         let pct = (g.share * 100.0).round();
@@ -722,13 +748,10 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
             next_step: "Read the example sessions (session_digest), find why the element does not \
                         answer as people expect, and fix it."
                 .to_owned(),
-            score: g.share * (g.sessions as f64).sqrt() * 2.0,
+            score: card_score(g),
             subject,
             figure: Some(g.share),
         });
-        if out.len() >= CARDS {
-            break;
-        }
     }
     out
 }

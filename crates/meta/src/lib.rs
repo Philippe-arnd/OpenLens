@@ -94,8 +94,11 @@ pub mod releases;
 /// OpenLens's own memory and disk footprint, one row per day (#990).
 pub mod self_usage;
 pub use self_usage::SelfUsageDay;
+/// The last board views of each dashboard user (#1060, D-168).
+pub mod board_visits;
 /// The coding agent's status lines on *Setup progress* (#805, D-131).
 pub mod setup_notes;
+pub use board_visits::BoardVisit;
 /// The public status page's settings (#561, D-079).
 pub mod status_page;
 mod totp;
@@ -777,6 +780,7 @@ impl Meta {
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
+        conn.execute_batch(board_visits::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         let readers = (0..READERS)
             .map(|_| {
@@ -824,6 +828,7 @@ impl Meta {
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
+        conn.execute_batch(board_visits::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),

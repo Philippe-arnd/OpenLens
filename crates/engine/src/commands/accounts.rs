@@ -104,3 +104,26 @@ impl Command for List {
         })
     }
 }
+
+/// The *Accounts at risk* tile of the board (#1060) in `environment`:
+/// `accounts.list`'s counts and its first accounts at risk, read with the
+/// board in its background job. `Ok(None)` when no account is judged
+/// (the tile is left out); an error when the accounts cannot be read,
+/// which is not the same.
+///
+/// # Errors
+/// When the project or its accounts cannot be read.
+pub async fn at_risk<H: Host>(
+    host: &H,
+    project: &str,
+    environment: &str,
+) -> Result<Option<crate::board_focus::AccountsAtRisk>, Error> {
+    let input = ListInput {
+        project: project.to_owned(),
+        state: Some("at_risk".to_owned()),
+        limit: Some(crate::board_focus::AccountsAtRisk::NAMED),
+        environment: Some(environment.to_owned()),
+    };
+    let a = List::run(host, &Caller::default(), input).await?;
+    Ok(crate::board_focus::AccountsAtRisk::of(&a))
+}

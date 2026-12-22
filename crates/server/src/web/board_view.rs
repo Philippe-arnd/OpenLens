@@ -53,6 +53,8 @@ pub(super) async fn board(
     let host = crate::public_url(&headers);
     let me = auth::viewer(&state, &headers);
     let admin = me.as_ref().is_some_and(|v| v.admin);
+    // Who views it, for *Since your visit* (#1060, D-168).
+    let user = me.as_ref().map(|v| v.id.clone());
     // Get started's compact line (#777): admins of every project only.
     let everywhere = me.as_ref().is_some_and(crate::setup::shown_to);
     let ready = crate::boards::ready(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)));
@@ -63,7 +65,7 @@ pub(super) async fn board(
             .estimate
             .is_some_and(|d| d < std::time::Duration::from_secs(1))
     {
-        return board_page(state, p, f, map, host, admin, everywhere).await;
+        return board_page(state, p, f, map, host, (admin, everywhere), user).await;
     }
     // A cold cache means seconds of computing: send the page shell at once
     // (head, sidebar, a waiting panel with the last compute time), then the
@@ -81,7 +83,7 @@ pub(super) async fn board(
         .map(|d| d.as_millis().div_ceil(1000).try_into().unwrap_or(u64::MAX));
     let shell = openlens_ui::board_shell(&info, wait).into_string();
     let Some(cut) = shell.rfind("</main>") else {
-        return board_page(state, p, f, map, host, admin, everywhere).await;
+        return board_page(state, p, f, map, host, (admin, everywhere), user).await;
     };
     let (open, close) = (shell[..cut].to_owned(), shell[cut..].to_owned());
     // What the shell's `<main>` has before the panel (breadcrumbs, tabs):
@@ -94,7 +96,7 @@ pub(super) async fn board(
         _ => String::new(),
     };
     let rest = async move {
-        let page = board_page(state, p, f, map, host, admin, everywhere).await;
+        let page = board_page(state, p, f, map, host, (admin, everywhere), user).await;
         let bytes = axum::body::to_bytes(page.into_body(), 64 * 1024 * 1024)
             .await
             .unwrap_or_default();
@@ -138,8 +140,8 @@ pub(super) async fn board_page(
     f: openlens_engine::Filters,
     map: Option<(openlens_featuremap::FeatureMap, i64)>,
     host: String,
-    admin: bool,
-    everywhere: bool,
+    (admin, everywhere): (bool, bool),
+    user: Option<String>,
 ) -> Response {
     let (board, revenue) =
         match crate::boards::with_revenue(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
@@ -153,7 +155,7 @@ pub(super) async fn board_page(
         &p,
         &f,
         &host,
-        (admin, everywhere),
+        (admin, everywhere, user.as_deref()),
         board,
         revenue.as_ref(),
     )
@@ -166,7 +168,7 @@ pub(crate) fn render_board(
     p: &openlens_meta::Project,
     f: &openlens_engine::Filters,
     host: &str,
-    (admin, everywhere): (bool, bool),
+    (admin, everywhere, user): (bool, bool, Option<&str>),
     mut board: openlens_engine::Result<openlens_engine::Board>,
     revenue: Option<&openlens_engine::Revenue>,
 ) -> Response {
@@ -200,6 +202,23 @@ pub(crate) fn render_board(
             &state.meta,
             &p.id,
         ));
+        // Since your visit (#1060, D-168): recorded by the default board
+        // page only (the last 7 days, no role, release or team filter),
+        // never by a share link or the API. One row read and written.
+        let default_page = f.role.is_none()
+            && f.release.is_none()
+            && !f.internal
+            && matches!(f.window, openlens_engine::Window::Rolling);
+        if let Some(user) = user.filter(|_| default_page) {
+            let who = (user, p.id.as_str(), f.environment.as_str());
+            b.since_visit =
+                openlens_engine::board_visit::visit(&state.meta, who, b, chrono::Utc::now())
+                    .inspect_err(
+                        |err| tracing::warn!(project = %p.id, %err, "board visit not recorded"),
+                    )
+                    .ok()
+                    .flatten();
+        }
     }
     // The releases marked on the chart: those of the board's environment
     // that went out in its window (D-161), else the releases table's.
@@ -252,4 +271,47 @@ pub(crate) fn render_board(
             openlens_ui::message("Can't show that", &e.to_string()),
         ),
     }
+}
+
+/// The form of *Since your visit*'s dismiss button.
+#[derive(serde::Deserialize)]
+pub(super) struct SeenForm {
+    /// The board's environment.
+    env: String,
+}
+
+/// `POST /p/{id}/board/seen`: the viewer has read *Since your visit*
+/// (#1060, D-168); back to the board.
+pub(super) async fn board_seen(
+    _: crate::access::Session,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(form): Form<SeenForm>,
+) -> Response {
+    let Some(p) = project(&state, id).await else {
+        return html(
+            StatusCode::NOT_FOUND,
+            openlens_ui::message("Not found", "No such project."),
+        );
+    };
+    let Some(me) = auth::viewer(&state, &headers) else {
+        return to_login();
+    };
+    let env = form.env.trim();
+    if env.is_empty() || env.len() > 64 {
+        return html(
+            StatusCode::BAD_REQUEST,
+            openlens_ui::message("Can't do that", "No such environment."),
+        );
+    }
+    if let Err(err) = openlens_engine::board_visit::dismiss(&state.meta, (&me.id, &p.id, env)) {
+        tracing::warn!(project = %p.id, %err, "board visit not dismissed");
+    }
+    Redirect::to(&format!(
+        "/p/{}?env={}",
+        openlens_ui::url_enc(&p.id),
+        openlens_ui::url_enc(env)
+    ))
+    .into_response()
 }

@@ -384,6 +384,8 @@ impl Meta {
             let gone = c.execute("DELETE FROM users WHERE id = ?1", [id])? == 1;
             if gone {
                 c.execute("DELETE FROM api_tokens WHERE owner = ?1", [id])?;
+                // Their board visits (#1060, D-168).
+                c.execute("DELETE FROM board_visits WHERE user_id = ?1", [id])?;
             }
             Ok(gone)
         })
