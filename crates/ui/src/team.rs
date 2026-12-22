@@ -375,9 +375,11 @@ fn task_row(
     }
 }
 
-/// The weekly digest page (#551): the board's parts, read-only. The key
-/// numbers as tiles, completed tasks as a table, the insights as the lead
-/// card and the ranked list, then the releases and the goals.
+/// The weekly digest page (#551): the board's parts, read-only. The week
+/// in a few sentences (#1064), the key numbers as tiles, completed tasks
+/// as a table, the insights as the lead card and the ranked list, the
+/// releases, where people struggled, the Web Vitals that got worse, the
+/// accounts at risk, the feedback and the goals.
 pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) -> Markup {
     layout(
         "Weekly digest",
@@ -394,6 +396,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                             " → v" (c.to) "): trends of the changed features are not comparable." }
                     }
                 } }
+                (crate::digest_story::story(d))
                 section.kpis aria-label="Key numbers" {
                     (digest_tile("Active users", &d.users, true))
                     (digest_tile("All visitors", &d.visitors, true))
@@ -451,6 +454,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                         html! {},
                     ))
                 }
+                (crate::digest_story::parts(p.id, d))
                 @if !d.goals.is_empty() {
                     section.card.pad {
                         h2 { (icon("star")) "Goals" }

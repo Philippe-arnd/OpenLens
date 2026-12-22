@@ -38,6 +38,7 @@ pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
 mod digest;
+pub mod digest_week;
 mod drift;
 pub mod environments;
 mod errors;
@@ -106,8 +107,8 @@ pub use board_kept::PeriodBlocks;
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{AtRisk, ChurnLine, ChurnReport, churn};
 pub use digest::{
-    Delta, Digest, DigestSection, MapChange, MapStatus, digest, digest_markdown, digests_markdown,
-    mark_map_changes, release_lines,
+    Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
+    digests_markdown, mark_map_changes, release_lines, release_week,
 };
 pub use errors::{
     ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,

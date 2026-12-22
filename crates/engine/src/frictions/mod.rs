@@ -613,7 +613,7 @@ pub fn note(s: &Sample) -> String {
 }
 
 /// What a kind is called on a card.
-fn word(k: Kind) -> &'static str {
+pub(crate) fn word(k: Kind) -> &'static str {
     match k {
         Kind::DeadClick => "Dead clicks",
         Kind::Rage => "Rage clicks",

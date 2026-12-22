@@ -60,6 +60,11 @@ pub struct Digest {
     /// first: (release, its verdict and first reason) (#522, D-067; set by
     /// the server from `releases.list`).
     pub releases: Vec<(String, String)>,
+    /// The week's releases counted by verdict, all of them (#1064; set by
+    /// the server from `releases.list`): `releases` lists at most
+    /// [`RELEASE_LINES`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_week: Option<crate::digest_week::ReleasesWeek>,
     /// The feature map was pushed inside the 14 days compared (#1001):
     /// from which version to which, and the latest push's date. Absent
     /// when no completed task's feature was added or changed by a push in
@@ -70,6 +75,19 @@ pub struct Digest {
     /// touched it (#1001). Features the pushes left alone are not listed.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub map_status: BTreeMap<String, MapStatus>,
+    /// Where people struggled this week (#1064): the top friction groups
+    /// of the recorded sessions (`frictions.list`; set by the host).
+    pub frictions: Vec<crate::digest_week::FrictionLine>,
+    /// The Web Vitals worse than the week before (#1064).
+    pub vitals: Vec<crate::digest_week::VitalChange>,
+    /// The accounts at risk (#1064; set by the host). None when the app
+    /// sends no account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<crate::digest_week::AccountsWeek>,
+    /// The week's feedback, in numbers (#1064; set by the host). None
+    /// when there was none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<crate::digest_week::FeedbackWeek>,
 }
 
 /// A feature map push inside the digest's 14 days (#1001).
@@ -193,15 +211,12 @@ pub fn mark_map_changes(
     }
 }
 
-/// The digest's release lines from `releases.list` (#522): the
-/// production releases with traffic first seen in the 7 days before
-/// `now`, newest first, at most 5, each with its verdict (or *waiting*)
-/// and its first reason.
-#[must_use]
-pub fn release_lines(
+/// The production releases with traffic first seen in the 7 days before
+/// `now`, newest first, all of them.
+fn week_releases(
     r: &crate::releases::Releases,
     now: chrono::DateTime<chrono::Utc>,
-) -> Vec<(String, String)> {
+) -> Vec<&crate::releases::Release> {
     let since = now - chrono::Duration::days(7);
     let mut rows: Vec<(chrono::DateTime<chrono::Utc>, &crate::releases::Release)> = r
         .releases
@@ -213,9 +228,25 @@ pub fn release_lines(
         })
         .collect();
     rows.sort_by_key(|a| std::cmp::Reverse(a.0));
-    rows.into_iter()
-        .take(5)
-        .map(|(_, x)| {
+    rows.into_iter().map(|(_, x)| x).collect()
+}
+
+/// The release lines the digest lists.
+pub const RELEASE_LINES: usize = 5;
+
+/// The digest's release lines from `releases.list` (#522): the
+/// production releases with traffic first seen in the 7 days before
+/// `now`, newest first, at most [`RELEASE_LINES`], each with its verdict
+/// (or *waiting*) and its first reason.
+#[must_use]
+pub fn release_lines(
+    r: &crate::releases::Releases,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Vec<(String, String)> {
+    week_releases(r, now)
+        .into_iter()
+        .take(RELEASE_LINES)
+        .map(|x| {
             let v = x.verdict.map_or("waiting", |v| v.shown());
             let line = match x.reasons.first() {
                 Some(why) => format!("{v}: {why}"),
@@ -224,6 +255,20 @@ pub fn release_lines(
             (x.release.clone(), line)
         })
         .collect()
+}
+
+/// The week's releases counted by verdict (#1064), all of them and not
+/// only the listed ones: none when none shipped.
+#[must_use]
+pub fn release_week(
+    r: &crate::releases::Releases,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<crate::digest_week::ReleasesWeek> {
+    crate::digest_week::releases_week(
+        week_releases(r, now)
+            .into_iter()
+            .map(|x| (x.release.as_str(), x.verdict)),
+    )
 }
 
 /// Compute the digest (production environment, all roles).
@@ -277,8 +322,46 @@ pub async fn digest(
              FROM {src} WHERE {w} AND event IN ({list}) GROUP BY event"
         ))
     };
-    let (totals, users) = futures::try_join!(q.sql(project, &sql), q.sql(project, &users_sql))?;
-    let mut d = Digest::default();
+    let p75s = |rows: &[serde_json::Map<String, serde_json::Value>]| -> Vec<crate::Vital> {
+        rows.iter()
+            .filter_map(|r| {
+                let name = text(r, "name")?;
+                let p75 = crate::float(r, "p75");
+                Some(crate::Vital {
+                    rating: crate::vitals::rating(&name, p75).into(),
+                    name,
+                    p75,
+                    samples: int(r, "samples"),
+                })
+            })
+            .collect()
+    };
+    // Web Vitals this week and the week before (#1064), apart from the
+    // totals: when they cannot be read they are left out and the digest
+    // still goes out.
+    let vitals = async {
+        let now_sql = crate::vitals::p75_sql(&src, &f.clause(7)?);
+        let week_before = crate::Span {
+            start: 14 * 86_400,
+            end: 7 * 86_400,
+        };
+        let before_sql =
+            crate::vitals::p75_sql(&src, &f.clause_span(week_before, chrono::Utc::now())?);
+        let (v1, v0) = futures::try_join!(q.sql(project, &now_sql), q.sql(project, &before_sql))?;
+        Ok::<_, crate::EngineError>(crate::digest_week::vital_changes(
+            &p75s(&v1.rows[..]),
+            &p75s(&v0.rows[..]),
+        ))
+    };
+    let (core, vitals) = futures::join!(
+        async { futures::try_join!(q.sql(project, &sql), q.sql(project, &users_sql)) },
+        vitals
+    );
+    let (totals, users) = core?;
+    let mut d = Digest {
+        vitals: vitals.unwrap_or_default(),
+        ..Digest::default()
+    };
     if let Some(r) = users.rows.first() {
         d.users = Delta {
             now: int(r, "u1"),
@@ -367,6 +450,9 @@ fn failed_requests(d: &Digest) -> String {
 /// The digest as Markdown (email body, agents).
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
     let mut s = format!("# {project_name}: your week\n\n");
+    // The week as a short story first (#1064).
+    s.push_str(&crate::digest_week::story(d).join(" "));
+    s.push_str("\n\n");
     if let Some(c) = &d.map_change {
         let from = c
             .from
@@ -416,6 +502,69 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         s.push_str("\n## Releases\n\n");
         for (name, line) in &d.releases {
             s.push_str(&format!("- **{name}:** {line}\n"));
+        }
+        if let Some(more) = d
+            .release_week
+            .as_ref()
+            .map(|w| w.shipped.saturating_sub(d.releases.len()))
+            .filter(|n| *n > 0)
+        {
+            s.push_str(&format!("- and {more} more\n"));
+        }
+    }
+    if !d.frictions.is_empty() {
+        s.push_str("\n## Where people struggled\n\n");
+        for f in &d.frictions {
+            let page = f
+                .page
+                .as_deref()
+                .map_or_else(String::new, |p| format!(" on {p}"));
+            let on = f
+                .element
+                .as_deref()
+                .map_or_else(String::new, |e| format!(", on “{e}”"));
+            s.push_str(&format!(
+                "- **{}{page}**{on}: {} recorded sessions ({:.0}% of the page's), {} the week before\n",
+                f.what,
+                f.sessions,
+                f.share * 100.0,
+                f.before
+            ));
+        }
+    }
+    if !d.vitals.is_empty() {
+        s.push_str("\n## Web Vitals that got worse\n\n");
+        for v in &d.vitals {
+            s.push_str(&format!(
+                "- **{}:** {} → {} ({})\n",
+                v.name,
+                crate::vitals::show(&v.name, v.before),
+                crate::vitals::show(&v.name, v.now),
+                v.rating.replace('-', " ")
+            ));
+        }
+    }
+    if let Some(a) = d.accounts.as_ref().filter(|a| a.at_risk > 0) {
+        s.push_str("\n## Accounts at risk\n\n");
+        s.push_str(&format!(
+            "- **{} at risk** over the last 30 days\n",
+            a.at_risk
+        ));
+        for name in &a.named {
+            s.push_str(&format!("- {name}\n"));
+        }
+    }
+    if let Some(f) = &d.feedback {
+        s.push_str("\n## Feedback\n\n");
+        let mean = f
+            .mean
+            .map_or_else(String::new, |m| format!(", {m:.1} of 5 on average"));
+        s.push_str(&format!(
+            "- **{} this week**{mean}, {} rated 1 or 2\n",
+            f.total, f.low
+        ));
+        if let Some((k, n)) = &f.top {
+            s.push_str(&format!("- Most about **{k}** ({n})\n"));
         }
     }
     if !d.goals.is_empty() {
