@@ -13,6 +13,7 @@ use openlens_storage::{FlushPolicy, Writer};
 mod alert_channels;
 mod announcements;
 mod board_cohorts;
+mod board_curves;
 mod board_people;
 mod board_window;
 mod churn_rollup;

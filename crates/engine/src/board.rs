@@ -430,6 +430,20 @@ pub async fn board_reusing(
         );
         Ok(Some((a?, b?, c?)))
     };
+    // The daily curves (#1059): the window and as many days before it.
+    let curve_plan = board_curves::Plan::of(
+        win.as_ref().map(|w| (w.current, w.previous, w.window.days)),
+        &f.tz,
+        now,
+    )?;
+    let curve_reads = board_curves::Reads {
+        src: &src,
+        ident,
+        people: &people,
+        sessions: &sessions,
+        now,
+    };
+    let curves = board_curves::read(q, project, f, &curve_reads, curve_plan.as_ref(), reuse);
     let (
         users,
         sessions,
@@ -447,6 +461,7 @@ pub async fn board_reusing(
         life,
         anonymous_traffic,
         week,
+        curves,
     ) = futures::join!(
         q.sql(project, &users_sql),
         board_kept::unless_kept(q, project, &sessions_sql, reuse),
@@ -464,6 +479,7 @@ pub async fn board_reusing(
         life,
         anonymous_traffic,
         week,
+        curves,
     );
 
     let mut b = Board {
@@ -527,6 +543,7 @@ pub async fn board_reusing(
         .iter()
         .map(|r| (text(r, "date").unwrap_or_default(), int(r, "n")))
         .collect();
+    b.curves = curves?;
     b.vitals = vitals?
         .rows
         .iter()
@@ -651,6 +668,14 @@ pub async fn board_reusing(
     // The Retention tile's churn rate and median lifetime (#616): the
     // Churn page's users query, beside the other blocks, with the closed
     // days from `person_day` (#937).
+    // The most used features' curves: the board's top of the list.
+    let top_features: Vec<String> = b
+        .features
+        .iter()
+        .filter(|x| x.users > 0)
+        .take(board_curves::FEATURES)
+        .map(|x| x.key.clone())
+        .collect();
     let churn_reads = crate::churn::Reads {
         src: &src,
         ident,
@@ -669,6 +694,7 @@ pub async fn board_reusing(
         server,
         (plan_moves, conversion),
         audience,
+        feature_curves,
     ) = futures::try_join!(
         insights::compute(q, project, &card_rows, f, ident, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
@@ -689,7 +715,18 @@ pub async fn board_reusing(
             ident
         ),
         crate::audience::read(q, project, now),
+        board_curves::features(
+            q,
+            project,
+            f,
+            &curve_reads,
+            curve_plan.as_ref().filter(|_| !reuse),
+            &top_features,
+        ),
     )?;
+    if let Some(c) = b.curves.as_mut().filter(|_| !reuse) {
+        c.features = feature_curves;
+    }
     b.audience = audience;
     b.plans = plan_moves;
     if !conversion.is_empty() {
@@ -746,7 +783,7 @@ fn sessions_of(r: &Map<String, Value>) -> Sessions {
 /// The value number of a sessions or releases row (D-165): task
 /// completion when the row carries it (`started`, `completed`), else the
 /// share of its `sessions` with a completed task (`with_task`).
-fn value_of(r: &Map<String, Value>, sessions: i64) -> TaskValue {
+pub(crate) fn value_of(r: &Map<String, Value>, sessions: i64) -> TaskValue {
     if r.contains_key("started") {
         TaskValue::new(int(r, "started"), int(r, "completed"), true)
     } else {

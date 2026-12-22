@@ -1,14 +1,17 @@
-//! The Focus board (#543: the v2 layout) and its sections.
+//! The Focus board (#543: the v2 layout; #1059: the v3 mockup's order)
+//! and its sections.
 //!
 //! `now`: the status strip, "Production right now" (#614); `focus`: what
-//! to focus on (the lead insight, the ranked list); `tiles`: the
-//! outcomes (#616); `lifecycle`: the stages from visitor to retained
-//! (#708); `visitors`: the anonymous traffic per entry page and channel
-//! (#709); `charts`: active users per day and the retention line;
-//! `features`: the Features table (#618). The other cards left for
-//! the pages that own them (#620): Web Vitals for Pages, the release table
-//! for Releases, paths to value for Feature flow, funnels and journeys for
-//! each feature's page, flag cohorts for Flags, role gaps and the roles ×
+//! to focus on (the lead insight, the ranked list); `features`: what
+//! people use most and the most done tasks (#618, #1059); `tiles`: is
+//! the product getting better, the outcomes with their curves (#616);
+//! `charts`: the daily curves, the Trends card and the retention line;
+//! `in_flight`: what is in progress (#617); `lifecycle`: the stages from
+//! visitor to retained (#708); `visitors`: the anonymous traffic per
+//! entry page and channel (#709). The other cards left for the pages that
+//! own them (#620): Web Vitals for Pages, the release table for Releases,
+//! paths to value for Feature flow, funnels and journeys for each
+//! feature's page, flag cohorts for Flags, role gaps and the roles ×
 //! features matrix for the Feature map, revenue for its tile's page.
 
 use crate::*;
@@ -37,10 +40,11 @@ pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>) -> Markup {
     crate::waiting::waiting_shell("Focus board", p, "Computing the board…", wait)
 }
 
-/// The Focus board (#543, #588): the page head, the status strip
-/// (#614), what to focus on, the outcomes (#616), active users and in
-/// flight side by side, the Features table (#618) and the retention line
-/// (#619); nothing else (#620). `plain`: optional plain-language `(title, next step)` per
+/// The Focus board (#543, #588, #1059): the page head, the status strip
+/// (#614), what to focus on, what people use most (#618), the outcomes
+/// with their curves (#616), the Trends card and in flight side by side,
+/// the lifecycle, the visitors and the retention line (#619); nothing
+/// else (#620). `plain`: optional plain-language `(title, next step)` per
 /// insight (same order), shown instead of the original, which stays as
 /// the tooltip.
 pub fn board(
@@ -97,14 +101,14 @@ pub fn board(
                 }
                 (now::strip(p.id, f, b))
                 (focus::focus(p.id, f, b, plain))
+                (features::features(p.id, f, b))
                 (tiles::outcomes(p.id, f, b, revenue))
-                (lifecycle::lifecycle(b))
-                (visitors::visitors(b))
                 div.split {
-                    (charts::active_users(p.id, f, b, marks))
+                    (charts::trends(p.id, b, marks))
                     (in_flight::in_flight(p.id, b))
                 }
-                (features::features(p.id, f, b))
+                (lifecycle::lifecycle(b))
+                (visitors::visitors(b))
                 (charts::retention_line(p.id, f, b))
                 p.muted.small.center {
                     @match b.map_version {
@@ -141,7 +145,7 @@ pub(crate) fn days_before(w: &openlens_engine::BoardWindow) -> String {
 /// with (D-161), and for a window of time (not one release) how many
 /// releases went out in it, linked to the Releases page; or what the
 /// board reads without a window. The numbers are in the outcomes and the
-/// active users card, not repeated here.
+/// Trends card, not repeated here.
 fn subtitle(pid: &str, b: &Board, f: &Filters, scope: &str) -> Markup {
     match &b.window {
         Some(w) => html! {
@@ -160,7 +164,7 @@ fn subtitle(pid: &str, b: &Board, f: &Filters, scope: &str) -> Markup {
 }
 
 /// "3 releases in this period", linked to the environment's Releases page
-/// (none on a share link): the releases marked on the daily chart
+/// (none on a share link): the releases marked on the daily curves
 /// (D-161).
 fn releases_in_period(pid: &str, f: &Filters, w: &openlens_engine::BoardWindow) -> Markup {
     let text = match w.releases_in_window.len() {
@@ -177,23 +181,8 @@ fn releases_in_period(pid: &str, f: &Filters, w: &openlens_engine::BoardWindow) 
     }
 }
 
-/// The window's users against the same length before it (D-055), for
-/// the active users card: "144 users, -8% against the 10 days before".
-pub(crate) fn window_users(w: &openlens_engine::BoardWindow) -> String {
-    let (now, before) = (w.current.users, w.previous.users);
-    let change = if before == 0 {
-        if now == 0 { "no change" } else { "new" }.to_owned()
-    } else {
-        let d = (now - before) as f64 / before as f64 * 100.0;
-        format!("{}{d:.0}%", if d >= 0.0 { "+" } else { "" })
-    };
-    format!(
-        "{} users, {change} against the {} before",
-        compact(now),
-        days_before(w)
-    )
-}
-
+#[cfg(test)]
+mod curves_tests;
 #[cfg(test)]
 mod features_tests;
 #[cfg(test)]

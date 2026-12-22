@@ -59,10 +59,10 @@ fn reach_counts_the_window_and_today_comes_second() {
         reach.contains("member: 115") && !reach.contains(": 7"),
         "{reach}"
     );
-    assert!(
-        reach.contains("Reach"),
-        "the question as its eyebrow: {reach}"
-    );
+    // The v3 tile (#1059): its label, no question above it, and its
+    // curve last.
+    assert!(!reach.contains("Reach"), "no eyebrow: {reach}");
+    assert!(reach.contains(r#"<svg class="spl""#), "{reach}");
 }
 
 /// A tile that compares with nothing shows no arrow (#616): Retention

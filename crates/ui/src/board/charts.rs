@@ -1,34 +1,50 @@
-//! The board's charts (#543): active users per day and the retention
-//! line (the release comparison left for the Releases page, #620).
-//! Every length is an SVG attribute and every shade a class (the CSP
-//! forbids `style`).
+//! The board's charts: the daily curves (#1059), the tiles' sparklines
+//! and the Trends card, and the retention line. Every length is an SVG
+//! attribute and every shade a class (the CSP forbids `style`). The
+//! Trends card picks its metric with radio buttons and CSS, and shows a
+//! day's values on hover with CSS: no script, and a table of the same
+//! numbers one click away.
 
 use crate::*;
+use openlens_engine::{CurveDay, Curves, ReleaseMarker};
 
-/// The day chart's drawing box (stretched to the card's width).
-const CHART_W: f64 = 560.0;
-const CHART_H: f64 = 140.0;
-
-/// The height of a day's bar: proportional to its count, at least a
-/// sliver, so a quiet day still shows where the baseline is.
-fn bar_height(v: i64, max: f64) -> f64 {
-    let h = v.max(0) as f64 / max.max(1.0) * (CHART_H - 2.0);
-    h.max(if v > 0 { 2.0 } else { 1.0 })
+/// A number with one decimal, for an SVG attribute.
+fn n1(v: f64) -> String {
+    format!("{v:.1}")
 }
 
-/// The releases first seen on each day of `series`, in the order given
-/// (oldest first): `(index of the day, names)`, days without one left out.
-fn releases_by_day<'a>(
-    series: &[(String, i64)],
-    releases: &'a [openlens_engine::ReleaseMarker],
+/// The runs of consecutive values of `points`: a day without a value
+/// breaks the line rather than drawing it at zero.
+fn runs(points: &[Option<f64>]) -> Vec<Vec<(usize, f64)>> {
+    let mut out: Vec<Vec<(usize, f64)>> = Vec::new();
+    let mut open = false;
+    for (i, p) in points.iter().enumerate() {
+        match p.filter(|v| v.is_finite()) {
+            Some(v) => {
+                match out.last_mut().filter(|_| open) {
+                    Some(run) => run.push((i, v)),
+                    None => out.push(vec![(i, v)]),
+                }
+                open = true;
+            }
+            None => open = false,
+        }
+    }
+    out
+}
+
+/// The days of `days` (`YYYY-MM-DD`) on which `releases` were first seen:
+/// `(index of the day, names)`, days without one left out (D-161).
+pub(super) fn release_days<'a>(
+    days: &[&str],
+    releases: &'a [ReleaseMarker],
 ) -> Vec<(usize, Vec<&'a str>)> {
-    series
-        .iter()
+    days.iter()
         .enumerate()
-        .filter_map(|(i, (day, _))| {
+        .filter_map(|(i, day)| {
             let names: Vec<&str> = releases
                 .iter()
-                .filter(|r| r.first_seen.get(..10) == Some(day.as_str()))
+                .filter(|r| r.first_seen.get(..10) == Some(*day))
                 .map(|r| r.release.as_str())
                 .collect();
             (!names.is_empty()).then_some((i, names))
@@ -36,106 +52,355 @@ fn releases_by_day<'a>(
         .collect()
 }
 
-/// Active users per day, as bars with the day and the count in each
-/// bar's `<title>`, and the day numbers under them. A day on which
-/// `releases` were first seen carries a marker line, its `<title>` naming
-/// them (D-161): time is the axis, releases are marks on it.
-pub(super) fn dau_chart(
-    series: &[(String, i64)],
-    releases: &[openlens_engine::ReleaseMarker],
-) -> Markup {
-    let n = series.len().max(1) as f64;
-    let max = series.iter().map(|(_, v)| *v).max().unwrap_or(0).max(1) as f64;
-    let slot = CHART_W / n;
-    let bw = slot * 0.72;
-    let label: Vec<String> = series
-        .iter()
-        .map(|(d, v)| format!("{d} {}", compact(*v)))
-        .collect();
-    let marked = releases_by_day(series, releases);
-    let said = |i: usize, names: &[&str]| {
-        let day = series.get(i).map_or("", |(d, _)| d.as_str());
-        let kind = if names.len() == 1 {
-            "release"
+/// The releases the board's window marks (D-161).
+pub(super) fn window_releases(b: &Board) -> &[ReleaseMarker] {
+    b.window
+        .as_ref()
+        .map(|w| w.releases_in_window.as_slice())
+        .unwrap_or_default()
+}
+
+/// A small curve of `points`, `w` × `h`, with a dashed line on the days
+/// `marks` (releases) and a dot on the last value: a tile's or a
+/// feature's last days (#1059). Nothing with fewer than two values. It
+/// is decoration: the number beside it says the value, so screen readers
+/// skip it.
+pub(crate) fn sparkline(points: &[Option<f64>], marks: &[usize], w: f64, h: f64) -> Markup {
+    let runs = runs(points);
+    let vals: Vec<f64> = runs.iter().flatten().map(|p| p.1).collect();
+    if vals.len() < 2 {
+        return html! {};
+    }
+    let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let pad = 3.0;
+    let n = points.len().max(2) as f64;
+    let x = |i: usize| pad + i as f64 * (w - 2.0 * pad) / (n - 1.0);
+    let y = |v: f64| {
+        if hi > lo {
+            h - pad - (v - lo) / (hi - lo) * (h - 2.0 * pad)
         } else {
-            "releases"
-        };
-        format!("{day}: {kind} {}", names.join(", "))
+            h / 2.0
+        }
     };
-    let aria = if marked.is_empty() {
-        String::new()
-    } else {
-        let days: Vec<String> = marked
-            .iter()
-            .map(|(i, names)| said(*i, names.as_slice()))
-            .collect();
-        format!(". {}", days.join("; "))
-    };
+    let last = runs.last().and_then(|r| r.last()).copied();
     html! {
-        div.chart {
-            svg.bars viewBox={ "0 0 " (CHART_W) " " (CHART_H) } preserveAspectRatio="none" role="img"
-                aria-label={ "Daily active users: " (label.join(", ")) (aria) } {
-                @for (i, (day, v)) in series.iter().enumerate() {
-                    @let h = bar_height(*v, max);
-                    rect class=(if i + 1 == series.len() { "b now" } else { "b" })
-                        x=(format!("{:.1}", i as f64 * slot + (slot - bw) / 2.0)) y=(format!("{:.1}", CHART_H - h))
-                        width=(format!("{bw:.1}")) height=(format!("{h:.1}")) rx="3" {
-                        title { (day) ": " (compact(*v)) (if *v == 1 { " user" } else { " users" }) }
-                    }
+        svg.spl width=(w) height=(h) viewBox={ "0 0 " (w) " " (h) } aria-hidden="true" focusable="false" {
+            @for i in marks {
+                line.rel x1=(n1(x(*i))) x2=(n1(x(*i))) y1="0" y2=(h) {}
+            }
+            @for run in &runs {
+                polyline points=(run.iter().map(|(i, v)| format!("{},{}", n1(x(*i)), n1(y(*v)))).collect::<Vec<_>>().join(" ")) {}
+            }
+            @if let Some((i, v)) = last {
+                circle cx=(n1(x(i))) cy=(n1(y(v))) r="3" {}
+            }
+        }
+    }
+}
+
+/// A tile's sparkline: `of` on each day of the curves, with the window's
+/// releases marked; nothing without curves.
+pub(super) fn tile_curve(b: &Board, of: fn(&CurveDay) -> Option<f64>) -> Markup {
+    let Some(c) = &b.curves else {
+        return html! {};
+    };
+    let days: Vec<&str> = c.series.iter().map(|d| d.day.as_str()).collect();
+    let marks: Vec<usize> = release_days(&days, window_releases(b))
+        .into_iter()
+        .map(|(i, _)| i)
+        .collect();
+    let points: Vec<Option<f64>> = c.series.iter().map(of).collect();
+    sparkline(&points, &marks, 150.0, 30.0)
+}
+
+/// One metric of the Trends card.
+struct Metric {
+    name: &'static str,
+    /// Its value on a day, on the display scale (a share in percent).
+    of: fn(&CurveDay) -> Option<f64>,
+    /// Its unit after the number.
+    unit: &'static str,
+    /// Decimals shown (0: a count).
+    decimals: usize,
+}
+
+impl Metric {
+    fn show(&self, v: f64) -> String {
+        if self.decimals == 0 {
+            compact(v.round() as i64)
+        } else {
+            format!("{v:.*}{}", self.decimals, self.unit)
+        }
+    }
+}
+
+/// The Trends card's metrics: the tiles that have a daily curve.
+fn metrics(b: &Board) -> [Metric; 4] {
+    [
+        Metric {
+            name: "Active users",
+            of: |d| Some(d.users as f64),
+            unit: "",
+            decimals: 0,
+        },
+        Metric {
+            name: "Sessions with errors",
+            of: |d| d.error_rate().map(|r| r * 100.0),
+            unit: "%",
+            decimals: 1,
+        },
+        Metric {
+            name: b.sessions.value.label(),
+            of: |d| d.value.rate.map(|r| r * 100.0),
+            unit: "%",
+            decimals: 1,
+        },
+        Metric {
+            name: "Page load",
+            of: |d| d.lcp_p75.map(|v| v / 1000.0),
+            unit: " s",
+            decimals: 1,
+        },
+    ]
+}
+
+/// The chart's drawing box and plot area.
+const TW: f64 = 640.0;
+const TH: f64 = 220.0;
+const X0: f64 = 44.0;
+const X1: f64 = 560.0;
+const YT: f64 = 10.0;
+const YB: f64 = 190.0;
+
+/// A round step for four grid lines up to `top`.
+fn nice_step(top: f64, whole: bool) -> f64 {
+    let raw = (top / 4.0).max(1e-9);
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0]
+        .iter()
+        .map(|k| k * mag)
+        .find(|s| *s >= raw)
+        .unwrap_or(10.0 * mag);
+    if whole { step.max(1.0).ceil() } else { step }
+}
+
+/// A day as the chart's axis says it: "Mon 14", or "14 Dec" on a long
+/// window.
+fn day_label(day: &str, long: bool, fmt_long: &str) -> String {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_or_else(
+        |_| day.to_owned(),
+        |d| d.format(if long { fmt_long } else { "%a %-d" }).to_string(),
+    )
+}
+
+/// What the two lines are: the window and the days before it.
+fn names(b: &Board, c: &Curves) -> (String, String) {
+    match &b.window {
+        Some(w) => (w.label.clone(), format!("{} before", super::days_before(w))),
+        None => (
+            format!("Last {} days", c.days),
+            format!("{} days before", c.days),
+        ),
+    }
+}
+
+/// One metric's chart: the window solid, the days before dashed, the
+/// releases as marker lines, and per day a hover card; then the same
+/// numbers as a table.
+fn chart(
+    m: &Metric,
+    c: &Curves,
+    rel: &[(usize, Vec<&str>)],
+    (now, before): (&str, &str),
+) -> Markup {
+    let cur: Vec<Option<f64>> = c.current().iter().map(m.of).collect();
+    let prev: Vec<Option<f64>> = c.previous().iter().map(m.of).collect();
+    let all: Vec<f64> = cur.iter().chain(&prev).flatten().copied().collect();
+    if all.is_empty() {
+        return html! { p.muted { "No " (m.name.to_lowercase()) " measured in these days." } };
+    }
+    let n = c.days.max(1);
+    // All zeros still get a scale: the line lies on the baseline.
+    let top = all.iter().copied().fold(0.0, f64::max);
+    let step = nice_step(if top > 0.0 { top } else { 1.0 }, m.decimals == 0);
+    let ymax = step * 4.0;
+    let dx = if n > 1 {
+        (X1 - X0) / (n - 1) as f64
+    } else {
+        0.0
+    };
+    let x = |i: usize| {
+        if n > 1 {
+            X0 + i as f64 * dx
+        } else {
+            (X0 + X1) / 2.0
+        }
+    };
+    let y = |v: f64| YB - v / ymax * (YB - YT);
+    let tick = |v: f64| {
+        let d = if step >= 1.0 {
+            0
+        } else if step >= 0.1 {
+            1
+        } else {
+            2
+        };
+        format!("{v:.d$}{}", if m.decimals == 0 { "" } else { m.unit })
+    };
+    let days: Vec<&str> = c.current().iter().map(|d| d.day.as_str()).collect();
+    let long = n > 7;
+    let every = n.div_ceil(7);
+    let paths = |pts: &[Option<f64>]| -> Vec<String> {
+        runs(pts)
+            .iter()
+            .map(|r| {
+                r.iter()
+                    .map(|(i, v)| format!("{},{}", n1(x(*i)), n1(y(*v))))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    };
+    let last = |pts: &[Option<f64>]| runs(pts).last().and_then(|r| r.last()).copied();
+    // The end labels, kept apart.
+    let (lc, lp) = (last(&cur), last(&prev));
+    let (mut cy, mut py) = (lc.map_or(0.0, |p| y(p.1)), lp.map_or(0.0, |p| y(p.1)));
+    if lc.is_some() && lp.is_some() && (cy - py).abs() < 14.0 {
+        let mid = (cy + py) / 2.0;
+        let up = if cy <= py { -1.0 } else { 1.0 };
+        cy = mid + up * 7.0;
+        py = mid - up * 7.0;
+    }
+    let shown = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |v| m.show(v));
+    let when: Vec<String> = rel
+        .iter()
+        .filter_map(|(i, _)| days.get(*i))
+        .map(|d| day_label(d, true, "%-d %b"))
+        .collect();
+    let aria = format!(
+        "{}, {} against the {}. Ends at {}, against {}.{}",
+        m.name,
+        now.to_lowercase(),
+        before,
+        shown(lc.map(|p| p.1)),
+        shown(lp.map(|p| p.1)),
+        if when.is_empty() {
+            String::new()
+        } else {
+            format!(" Releases on {}.", when.join(", "))
+        }
+    );
+    let tip_w = 170.0;
+    html! {
+        svg.tchart viewBox={ "0 0 " (TW) " " (TH) } role="img" aria-label=(aria) {
+            @for k in 0..5 {
+                @let v = step * k as f64;
+                line.grid x1=(X0) x2=(X1) y1=(n1(y(v))) y2=(n1(y(v))) {}
+                text x="36" y=(n1(y(v) + 4.0)) text-anchor="end" { (tick(v)) }
+            }
+            @for (i, d) in days.iter().enumerate() {
+                @if !long || i % every == 0 || i + 1 == n {
+                    text x=(n1(x(i))) y="210" text-anchor="middle" { (day_label(d, long, "%-d %b")) }
                 }
-                @for (i, names) in &marked {
-                    @let x = format!("{:.1}", *i as f64 * slot + slot / 2.0);
-                    g.rel {
-                        title { (said(*i, names.as_slice())) }
-                        line x1=(x) x2=(x) y1="0" y2=(CHART_H) {}
+            }
+            @for (k, (i, names)) in rel.iter().enumerate() {
+                g.rel {
+                    title { (days.get(*i).map_or(String::new(), |d| day_label(d, true, "%-d %b"))) ": " (names.join(", ")) }
+                    line x1=(n1(x(*i))) x2=(n1(x(*i))) y1="6" y2=(YB) {}
+                    @if k + 1 == rel.len() {
+                        @let label = format!(
+                            "{} · {}",
+                            days.get(*i).map_or(String::new(), |d| day_label(d, true, "%-d %b")),
+                            match names.as_slice() { [one] => (*one).to_owned(), many => format!("{} releases", many.len()) }
+                        );
+                        @let right = x(*i) > X1 - 120.0;
+                        text x=(n1(x(*i) + if right { -4.0 } else { 4.0 })) y="2" text-anchor=(if right { "end" } else { "start" }) { (label) }
                     }
                 }
             }
-            div.axis aria-hidden="true" {
-                @for (day, _) in series {
-                    span { (day.get(8..).map_or(day.as_str(), |d| d.trim_start_matches('0'))) }
+            @for pts in paths(&prev) { polyline.prev points=(pts) {} }
+            @for pts in paths(&cur) { polyline.cur points=(pts) {} }
+            @if let Some((_, v)) = lc { text.end x="568" y=(n1(cy + 4.0)) { (m.show(v)) } }
+            @if let Some((_, v)) = lp { text x="568" y=(n1(py + 4.0)) { (m.show(v)) } }
+            @for (i, d) in days.iter().enumerate() {
+                @let tx = (x(i) - tip_w / 2.0).clamp(0.0, TW - tip_w);
+                g.hv {
+                    rect.hit x=(n1(if n > 1 { x(i) - dx / 2.0 } else { X0 })) y="0" width=(n1(if n > 1 { dx } else { X1 - X0 })) height="196" fill="transparent" {}
+                    line.hl x1=(n1(x(i))) x2=(n1(x(i))) y1="6" y2=(YB) {}
+                    @if let Some(Some(v)) = prev.get(i) { circle.hp cx=(n1(x(i))) cy=(n1(y(*v))) r="4" {} }
+                    @if let Some(Some(v)) = cur.get(i) { circle.hc cx=(n1(x(i))) cy=(n1(y(*v))) r="4" {} }
+                    rect.tip x=(n1(tx)) y="8" width=(tip_w) height="62" rx="8" {}
+                    text.tip-d x=(n1(tx + 12.0)) y="28" { (day_label(d, true, "%a %-d %b")) }
+                    text.tip-v x=(n1(tx + 12.0)) y="46" { (now) }
+                    text.tip-v.b x=(n1(tx + tip_w - 12.0)) y="46" text-anchor="end" { (shown(cur.get(i).copied().flatten())) }
+                    text.tip-v x=(n1(tx + 12.0)) y="62" { "Before" }
+                    text.tip-v x=(n1(tx + tip_w - 12.0)) y="62" text-anchor="end" { (shown(prev.get(i).copied().flatten())) }
+                }
+            }
+        }
+        details {
+            summary.small.muted { "Show as a table" }
+            table {
+                thead { tr { th scope="col" { "Day" } th.num scope="col" { (now) } th.num scope="col" { (before) } } }
+                tbody {
+                    @for (i, d) in days.iter().enumerate() {
+                        tr {
+                            th scope="row" { (day_label(d, true, "%a %-d %b")) }
+                            td.num { (shown(cur.get(i).copied().flatten())) }
+                            td.num { (shown(prev.get(i).copied().flatten())) }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/// The active users card: the day chart, the changes of those days (the
-/// timeline's marks), the window's users against the days before (#588:
-/// no longer under the page title), and who uses the app.
-pub(super) fn active_users(pid: &str, f: &Filters, b: &Board, marks: &[Mark]) -> Markup {
-    let on: Vec<&Mark> = marks
-        .iter()
-        .filter(|m| b.dau_series.iter().any(|(d, _)| *d == m.day))
-        .take(8)
-        .collect();
-    // The releases that went out in the window (D-161).
-    let marked: &[openlens_engine::ReleaseMarker] = b
-        .window
+/// The Trends card (#1059): one metric at a time, the window against the
+/// days before it, the releases marked. The metric is a radio button
+/// styled as a tab; without CSS every chart shows, one under the other.
+/// The timeline's link when some of its marks fall on these days.
+pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
+    let days: Vec<&str> = b
+        .curves
         .as_ref()
-        .map(|w| w.releases_in_window.as_slice())
+        .map(|c| c.current().iter().map(|d| d.day.as_str()).collect())
         .unwrap_or_default();
+    let timeline = !shared() && marks.iter().any(|m| days.contains(&m.day.as_str()));
     html! {
-        section.card.pad.stack aria-labelledby="au-h" {
+        section.card.pad.stack aria-labelledby="trend-h" {
             div.section-head {
-                h2 id="au-h" { (to(&detail_url(pid, "/audience", f), "Active users per day")) }
-                @if !shared() && !on.is_empty() { a.small href={ "/p/" (pid) "/timeline" } { "Timeline" } }
+                h2 id="trend-h" { "Trends" } // no_detail: each metric's tile above opens its page
+                @if timeline { a.small href={ "/p/" (pid) "/timeline" } { "Timeline" } }
             }
-            (dau_chart(&b.dau_series, marked))
-            @if !on.is_empty() {
-                div.markers {
-                    @for m in &on {
-                        @let kind = if m.kind == "alert" { "alert" } else if m.kind == "release" { "release" } else { "change" };
-                        span class={ "marker " (kind) } { i aria-hidden="true" {} (m.day) ": " (m.text) }
+            @match &b.curves {
+                None => p.muted {
+                    @if b.window.as_ref().is_some_and(|w| w.days > openlens_engine::board_curves::MAX_DAYS) {
+                        "Daily curves are drawn for a period of up to "
+                        (openlens_engine::board_curves::MAX_DAYS) " days: pick a shorter one to see them."
+                    } @else {
+                        "No daily curve for this board yet."
+                    }
+                },
+                Some(c) => {
+                    @let (now, before) = names(b, c);
+                    @let rel = release_days(&days, window_releases(b));
+                    div.tr {
+                        @for (i, m) in metrics(b).iter().enumerate() {
+                            input.sr-only type="radio" name="trend" id={ "tr-" (i) } checked[i == 0];
+                            label for={ "tr-" (i) } { (m.name) }
+                        }
+                        p.legend aria-hidden="true" {
+                            span { svg width="18" height="8" { line.cur x1="0" x2="18" y1="4" y2="4" {} } (now) }
+                            span { svg width="18" height="8" { line.prev x1="0" x2="18" y1="4" y2="4" {} } (before) }
+                            span { svg width="10" height="12" { line.rel x1="5" x2="5" y1="0" y2="12" {} } "Releases" }
+                        }
+                        @for m in metrics(b).iter() {
+                            div { (chart(m, c, &rel, (&now, &before))) }
+                        }
                     }
                 }
-            }
-            p.muted.small {
-                @match &b.window {
-                    Some(w) => { (w.label) ": " (super::window_users(w)) "." }
-                    None => { "Last 14 days." }
-                }
-                " Hover a bar for the day."
             }
         }
     }

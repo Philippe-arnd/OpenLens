@@ -1030,7 +1030,6 @@
     color: var(--ink); text-decoration: none; overflow: visible; }
   a.card.kpi:hover { text-decoration: none; border-color: color-mix(in oklab, var(--accent) 35%, var(--line)); }
   .kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; padding-right: 28px; color: var(--muted); font-size: 13px; }
-  .kpi-head .eyebrow { display: block; margin: 0 0 2px; font-size: 12.5px; }
   .kpi-mid { display: flex; align-items: end; justify-content: space-between; gap: 8px; }
   .kpi-value { font-size: 30px; font-weight: 600; letter-spacing: -.03em; line-height: 1; font-variant-numeric: tabular-nums; color: var(--ink); }
   .kpi-value small { margin-left: 6px; font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
@@ -1074,25 +1073,47 @@
   .split:empty { display: none; }
   .loop-item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 0; }
   .loop-item + .loop-item { border-top: 1px solid var(--line-2); }
-  .chart { position: relative; z-index: 1; }
-  .chart svg { display: block; width: 100%; height: 140px; }
-  .chart .b { fill: color-mix(in oklab, var(--accent) 28%, var(--surface)); }
-  .chart .b:hover { fill: var(--accent); }
-  .chart .b.now { fill: color-mix(in oklab, var(--accent) 14%, var(--surface)); stroke: color-mix(in oklab, var(--accent) 50%, var(--surface));
-    stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
-  .chart .rel line { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; opacity: .55; }
-  .chart .rel:hover line { opacity: 1; }
-  .axis { display: flex; margin-top: 8px; color: var(--muted); font: 12.5px/1 var(--mono); }
-  .axis span { flex: 1 1 0; min-width: 0; text-align: center; }
-  .markers { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; }
-  .marker { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
-  .marker i { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); rotate: 45deg; }
-  .marker.alert i { background: var(--bad); } .marker.change i { background: var(--info); }
   .barcell { display: flex; align-items: center; gap: 10px; min-width: 120px; }
   .barcell svg { flex: 1; display: block; min-width: 60px; height: 6px; }
   .barcell .bg { fill: var(--line-2); } .barcell .fg { fill: var(--accent); }
   .barcell .num { min-width: 3.5em; }
-  .rolebar { display: block; } .rolebar rect { fill: var(--accent); } .rolebar .z { fill: var(--bad); }
+  .delta.warn { color: var(--warn); }
+  /* Daily curves (#1059): sparklines; Trends, one metric per radio, a day's values on hover. */
+  .spl { display: block; overflow: visible; }
+  :is(.spl polyline, .tr .cur) { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  :is(.spl circle, .tr .hc) { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+  :is(.spl, .tr, .legend) .rel line, :is(.spl, .legend) line.rel { stroke: var(--muted); stroke-dasharray: 2 2; }
+  .tr { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tr > label { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--r-pill);
+    font-size: 13px; font-weight: 500; color: var(--ink-2); cursor: pointer; }
+  .tr > :checked + label { border-color: transparent; color: var(--accent); background: color-mix(in oklab, var(--accent) var(--tint), transparent); }
+  .tr > :focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tr > :is(p, div) { flex: 1 0 100%; margin: 4px 0 0; }
+  .tr > div { display: none; }
+  .tr > :nth-of-type(1):checked ~ div:nth-of-type(1), .tr > :nth-of-type(2):checked ~ div:nth-of-type(2),
+  .tr > :nth-of-type(3):checked ~ div:nth-of-type(3), .tr > :nth-of-type(4):checked ~ div:nth-of-type(4) { display: block; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; font-size: 12.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .tchart { display: block; width: 100%; height: auto; overflow: visible; }
+  .tchart text { font-size: 11px; fill: var(--muted); }
+  .tchart .grid { stroke: var(--line-2); }
+  .tr .prev { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
+  .tchart .end, .tchart .b { font-weight: 600; fill: var(--ink); }
+  .tchart .end { font-size: 12px; }
+  .tchart .hv > :not(.hit) { opacity: 0; pointer-events: none; }
+  .tchart .hv:hover > * { opacity: 1; }
+  .tchart .hl { stroke: var(--ink-2); }
+  .tchart .hp { fill: var(--muted); stroke: var(--surface); stroke-width: 2; }
+  .tchart .tip { fill: var(--surface); stroke: var(--line); }
+  .tchart :is(.tip-d, .tip-v) { font-size: 12.5px; fill: var(--ink-2); } .tchart .tip-d { font-weight: 600; fill: var(--ink); }
+  @media (max-width: 640px) { .tchart text { font-size: 20px; } .tr > label { height: 36px; } }
+  /* What people use most, the most done tasks beside it. */
+  .use { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; }
+  .use > .table-card { flex: 3 1 560px; min-width: 0; }
+  .use > .tasks { flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; }
+  .tasks :is(a.task, div.task) { display: flex; align-items: center; gap: 12px; padding: 10px 0; color: inherit; }
+  .tasks .task + .task { border-top: 1px solid var(--line-2); }
+  .tasks .task b { flex: 1; min-width: 0; font-weight: 500; }
 
   /* Cohorts: the share printed, the shade by tenths. */
   .heat th.c { text-align: center; }
@@ -1138,7 +1159,7 @@
     }
     :is(button, .btn):active { scale: .97; }
     tbody td { transition: background-color 120ms; }
-    .chart .b, .spark .bar { transition: fill 120ms; }
+    .spark .bar { transition: fill 120ms; }
     a.stretch .details { transition: opacity 150ms; }
 
     /* The logo morphs slowly; the board's wait indicators move on their own */
@@ -1171,14 +1192,14 @@
     @keyframes rise { from { opacity: 0; translate: 0 8px; } }
 
     /* Data draws in: bars grow from their baseline, fills extend, the line draws */
-    .chart .b, .spark .bar { transform-box: fill-box; transform-origin: bottom; animation: grow-y 600ms var(--ease-out) both; }
-    :is(.chart .b, .spark .bar):nth-child(2) { animation-delay: 20ms; } :is(.chart .b, .spark .bar):nth-child(3) { animation-delay: 40ms; }
-    :is(.chart .b, .spark .bar):nth-child(4) { animation-delay: 60ms; } :is(.chart .b, .spark .bar):nth-child(5) { animation-delay: 80ms; }
-    :is(.chart .b, .spark .bar):nth-child(6) { animation-delay: 100ms; } :is(.chart .b, .spark .bar):nth-child(7) { animation-delay: 120ms; }
-    :is(.chart .b, .spark .bar):nth-child(8) { animation-delay: 140ms; } :is(.chart .b, .spark .bar):nth-child(9) { animation-delay: 160ms; }
-    :is(.chart .b, .spark .bar):nth-child(10) { animation-delay: 180ms; } :is(.chart .b, .spark .bar):nth-child(11) { animation-delay: 200ms; }
-    :is(.chart .b, .spark .bar):nth-child(12) { animation-delay: 220ms; } :is(.chart .b, .spark .bar):nth-child(13) { animation-delay: 240ms; }
-    :is(.chart .b, .spark .bar):nth-child(n+14) { animation-delay: 260ms; }
+    .spark .bar { transform-box: fill-box; transform-origin: bottom; animation: grow-y 600ms var(--ease-out) both; }
+    .spark .bar:nth-child(2) { animation-delay: 20ms; } .spark .bar:nth-child(3) { animation-delay: 40ms; }
+    .spark .bar:nth-child(4) { animation-delay: 60ms; } .spark .bar:nth-child(5) { animation-delay: 80ms; }
+    .spark .bar:nth-child(6) { animation-delay: 100ms; } .spark .bar:nth-child(7) { animation-delay: 120ms; }
+    .spark .bar:nth-child(8) { animation-delay: 140ms; } .spark .bar:nth-child(9) { animation-delay: 160ms; }
+    .spark .bar:nth-child(10) { animation-delay: 180ms; } .spark .bar:nth-child(11) { animation-delay: 200ms; }
+    .spark .bar:nth-child(12) { animation-delay: 220ms; } .spark .bar:nth-child(13) { animation-delay: 240ms; }
+    .spark .bar:nth-child(n+14) { animation-delay: 260ms; }
     @keyframes grow-y { from { scale: 1 0; } }
 
     .barcell .fg, .compare .fg, .fill rect, svg.progress .bar, svg.budget-meter .fill {

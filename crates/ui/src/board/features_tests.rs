@@ -1,8 +1,8 @@
-//! The Focus board's Features table (#618, #612): completion, task
-//! time, role bars and the columns left out, split from `tests.rs` to
-//! keep each file under 1000 lines (#307).
+//! The Focus board's What people use most and Most done tasks (#618,
+//! #612, #1059), split from `tests.rs` to keep each file under 1000
+//! lines (#307).
 
-use super::tests::{between, full, insight, page};
+use super::tests::{between, curves, full, insight, page};
 use super::*;
 
 /// A feature used by `users`, `completed_users` of whom reached its
@@ -20,21 +20,37 @@ pub(super) fn used(key: &str, users: i64, completed_users: i64) -> openlens_engi
     }
 }
 
+/// The Most done tasks card of `html`.
+fn tasks(html: &str) -> &str {
+    between(html, "Most done tasks", "</section>")
+}
+
+/// The row of `key` in the What people use most table.
+fn row<'a>(html: &'a str, key: &str) -> &'a str {
+    let table = between(html, r#"id="use-h""#, "</table>");
+    let at = table
+        .find(&format!("/features/{key}"))
+        .unwrap_or_else(|| panic!("no {key} row: {table}"));
+    between(&table[at..], "/features/", "</tr>")
+}
+
 #[test]
-fn a_feature_nobody_used_shows_no_completion_even_with_successes() {
+fn a_feature_nobody_used_is_no_done_task_even_with_successes() {
     // Its success event fires elsewhere in the app, without the entry.
     let b = Board {
         features: vec![used("export", 40, 10), used("billing", 0, 12)],
         ..full()
     };
     let html = features::features("p1", &Filters::default(), &b).into_string();
-    let billing = column_cell(&html, "billing", "Completion");
-    assert!(!billing.contains('%'), "{billing}");
-    assert!(column_cell(&html, "export", "Completion").contains('%'));
+    let card = tasks(&html);
+    assert!(card.contains("/features/export"), "{card}");
+    assert!(!card.contains("billing"), "{card}");
+    // Its share of users who succeed: 10 of 40.
+    assert!(card.contains("25%"), "{card}");
 }
 
 #[test]
-fn a_success_that_fires_on_entry_shows_no_task_time_but_its_finding() {
+fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
     let task = |feature: &str, median_secs: f64| openlens_engine::TaskTime {
         feature: feature.into(),
         median_secs,
@@ -48,19 +64,15 @@ fn a_success_that_fires_on_entry_shows_no_task_time_but_its_finding() {
         ..full()
     };
     let html = features::features("p1", &Filters::default(), &b).into_string();
-    let cell = |key: &str| column_cell(&html, key, "Completion");
-    let (export, home) = (cell("export"), cell("home"));
-    // The same table still times a real task and shows its completion.
-    assert!(
-        export.contains("Task time") && export.contains('%'),
-        "{export}"
-    );
-    assert!(!home.contains("Task time"), "{home}");
-    assert!(!home.contains('%'), "no completion either: {home}");
+    let card = tasks(&html);
+    // A real task is timed and shows how often it succeeds.
+    assert!(card.contains("Task time") && card.contains("25%"), "{card}");
+    assert!(!card.contains("/features/home"), "not a task: {card}");
+    assert!(!card.contains("100%"), "{card}");
     // It links to the Map health finding, which carries that anchor.
     let prefix = "href=\"/p/p1/features#";
-    let at = home.find(prefix).unwrap() + prefix.len();
-    let anchor = &home[at..at + home[at..].find('"').unwrap()];
+    let at = card.find(prefix).unwrap() + prefix.len();
+    let anchor = &card[at..at + card[at..].find('"').unwrap()];
     let h = openlens_engine::MapHealth {
         findings: vec![openlens_engine::maphealth::Finding {
             kind: "success_always",
@@ -78,34 +90,14 @@ fn a_success_that_fires_on_entry_shows_no_task_time_but_its_finding() {
         health.contains(&format!("id=\"{anchor}\"")),
         "{anchor} in {health}"
     );
-    // The shared board, without a login, keeps the dash and drops the link.
+    // The shared board, without a login, names it and drops the link.
     let shared = render_shared(|| features::features("p1", &Filters::default(), &b)).into_string();
     assert!(!shared.contains("/features#"), "{shared}");
-    assert!(!shared.contains("Task time: median 0"), "{shared}");
-}
-
-/// The cell of `key`'s row under the `header` column of the Features
-/// table (the columns that vary are the only ones drawn).
-fn column_cell(html: &str, key: &str, header: &str) -> String {
-    let head = between(html, "<thead><tr>", "</tr>");
-    // One piece per header cell, the Feature column first.
-    let col = head
-        .split("</th>")
-        .position(|h| h.contains(header))
-        .unwrap_or_else(|| panic!("no {header} column: {head}"));
-    // The link carries the board's filters (`?env=…`) or none.
-    let at = [format!("/features/{key}\""), format!("/features/{key}?")]
-        .iter()
-        .find_map(|m| html.find(m.as_str()))
-        .unwrap_or_else(|| panic!("no {key} row: {html}"));
-    let row = between(&html[at..], "/features/", "</tr>");
-    // Column 0 is the feature, the row's header; the others are cells.
-    let td = row.split("<td").nth(col).unwrap_or_else(|| panic!("{row}"));
-    format!("<td{td}")
+    assert!(tasks(&shared).contains("home"), "{shared}");
 }
 
 #[test]
-fn the_features_table_tags_each_feature_with_its_insights_and_lists_the_unused() {
+fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
     let mut blind = insight("role_blind_spot", "admin:reports");
     blind.figure = Some(0.0);
     let mut stick = insight("stick_driver", "export");
@@ -114,98 +106,84 @@ fn the_features_table_tags_each_feature_with_its_insights_and_lists_the_unused()
         features: vec![
             used("home", 140, 20),
             used("reports", 110, 30),
+            used("search", 90, 10),
             used("export", 40, 10),
-            openlens_engine::FeatureUse {
-                users: 0,
-                uses: 0,
-                ..used("billing", 0, 0)
-            },
+            used("tags", 30, 10),
+            used("labels", 20, 10),
+            used("billing", 0, 0),
         ],
         insights: vec![blind, stick, insight("release_regression", "v2")],
         ..full()
     };
-    let html = features::features("p1", &Filters::default(), &b).into_string();
-    for key in ["reports", "export", "billing"] {
+    let html = page(&b);
+    let table = between(&html, r#"id="use-h""#, "</table>");
+    // Five, the most used first; neither the sixth nor the unused one.
+    let at = |k: &str| table.find(&format!("/features/{k}"));
+    assert!(at("home") < at("reports") && at("reports") < at("export"));
+    assert!(at("tags").is_some());
+    assert!(at("labels").is_none() && at("billing").is_none(), "{table}");
+    // Each row carries its first signal as a chip.
+    for key in ["reports", "export"] {
         let x = b.features.iter().find(|x| x.key == key).unwrap();
-        let signals = b.feature_signals(x);
-        assert!(!signals.is_empty(), "{key}");
-        let tags = column_cell(&html, key, "Signals");
-        for s in &signals {
-            assert!(tags.contains(&s.label), "{} on {key}: {tags}", s.label);
-        }
+        let first = &b.feature_signals(x)[0];
+        assert!(row(&html, key).contains(&first.label), "{key}");
     }
-    // The unused feature is a row of its own, tagged as such.
-    let billing = column_cell(&html, "billing", "Signals");
-    assert!(billing.contains("Not used"), "{billing}");
+    // The declared feature nobody used is named under the list.
+    let foot = between(&html, "Not used", "</p>");
+    assert!(
+        foot.contains("Not used") && foot.contains("/features/billing"),
+        "{foot}"
+    );
     // A card about a release tags no feature.
-    let home = column_cell(&html, "home", "Signals");
-    assert!(!home.contains(r#"class="tag "#), "{home}");
-    // Rows with a signal come before the most adopted feature without one.
-    let at = |k: &str| {
-        [format!("/features/{k}\""), format!("/features/{k}?")]
-            .iter()
-            .find_map(|m| html.find(m.as_str()))
-            .unwrap()
-    };
-    assert!(at("reports") < at("home") && at("export") < at("home"));
-    // The old blocks are gone from the board.
-    let page = page(&b);
-    for gone in ["Feature pulse", "Who uses what", "Never used"] {
-        assert!(!page.contains(gone), "{gone}");
-    }
+    assert!(!row(&html, "home").contains(r#"class="tag "#));
+    // Every feature is one link away.
+    assert!(
+        between(&html, r#"id="use-h""#, "</div>").contains("All 7 features"),
+        "{html}"
+    );
 }
 
 #[test]
-fn role_bars_are_svg_with_a_text_alternative_and_a_dash_at_zero() {
-    let role = |r: &str, users| openlens_engine::RoleUsers {
-        role: Some(r.into()),
-        users,
-    };
-    let b = Board {
-        features: vec![used("reports", 30, 10), used("search", 40, 10)],
-        roles: vec![role("member", 30), role("admin", 10)],
-        role_features: vec![
-            ("member".into(), "reports".into(), 29),
-            ("member".into(), "search".into(), 30),
-            ("admin".into(), "search".into(), 10),
+fn each_feature_compares_its_users_with_the_days_before() {
+    let mut b = Board {
+        features: vec![
+            used("grew", 90, 10),
+            used("doubled", 80, 10),
+            used("steady", 60, 10),
+            used("fell", 30, 10),
+            used("fresh", 20, 10),
         ],
         ..full()
     };
-    let html = features::features("p1", &Filters::default(), &b).into_string();
-    assert!(!html.contains(" style="), "{html}");
-    let reports = column_cell(&html, "reports", "admin");
-    let search = column_cell(&html, "search", "admin");
-    for bars in [&reports, &search] {
-        assert!(bars.contains(r#"role="img""#), "{bars}");
-        assert!(
-            bars.contains("<title>member ") && bars.contains("admin "),
-            "{bars}"
-        );
+    let mut c = curves(10);
+    for (key, before) in [
+        ("grew", 80),
+        ("doubled", 30),
+        ("steady", 59),
+        ("fell", 60),
+        ("fresh", 0),
+    ] {
+        c.features.push(openlens_engine::FeatureCurve {
+            key: key.into(),
+            daily: (0..20).collect(),
+            before: Some(before),
+        });
     }
-    // Admins never used reports: a red dash there, none on search.
-    assert!(reports.contains(r#"class="z""#), "{reports}");
-    assert!(!search.contains(r#"class="z""#), "{search}");
-}
-
-#[test]
-fn a_column_with_the_same_value_on_every_row_is_left_out() {
-    // Half of each feature's users complete it; their counts differ.
-    let b = Board {
-        features: vec![used("reports", 40, 20), used("search", 20, 10)],
-        ..full()
-    };
-    let html = features::features("p1", &Filters::default(), &b).into_string();
-    let head = between(&html, "<thead>", "</thead>");
-    assert!(!head.contains("Completion"), "{head}");
-    assert!(
-        head.contains("Users") && head.contains("Adoption"),
-        "{head}"
-    );
-    // With one completion that differs, the column comes back.
-    let b = Board {
-        features: vec![used("reports", 40, 20), used("search", 20, 5)],
-        ..full()
-    };
-    let html = features::features("p1", &Filters::default(), &b).into_string();
-    assert!(between(&html, "<thead>", "</thead>").contains("Completion"));
+    b.curves = Some(c);
+    let html = page(&b);
+    let cell = |key: &str| between(row(&html, key), r#"<td class="num">"#, "</td>").to_owned();
+    assert!(cell("grew").contains('↑') && cell("grew").contains("good"));
+    assert!(cell("doubled").contains("× more"), "{}", cell("doubled"));
+    assert!(cell("steady").contains("Steady"), "{}", cell("steady"));
+    assert!(cell("fell").contains('↓') && cell("fell").contains("bad"));
+    assert!(cell("fresh").contains("New"), "{}", cell("fresh"));
+    // Each row draws its curve.
+    assert!(row(&html, "grew").contains(r#"<svg class="spl""#));
+    // Nothing to compare with: a dash, not a change.
+    for x in b.curves.iter_mut().flat_map(|c| c.features.iter_mut()) {
+        x.before = None;
+    }
+    let html = page(&b);
+    let grew = between(row(&html, "grew"), r#"<td class="num">"#, "</td>");
+    assert!(grew.contains('—') && !grew.contains('↑'), "{grew}");
 }
