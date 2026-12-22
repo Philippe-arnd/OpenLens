@@ -93,6 +93,19 @@ pub struct StorageView {
     pub notice: Option<String>,
     /// After a failed action.
     pub error: Option<String>,
+    /// The form that failed (v3 B6): its dialog comes back open with the
+    /// error inside, the values above being what was typed (secrets
+    /// excepted).
+    pub failed: Option<StorageForm>,
+}
+
+/// A form of Settings → Storage whose save can fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageForm {
+    /// The S3 copy.
+    S3,
+    /// The backup plan.
+    Backups,
 }
 
 pub(crate) fn bytes(n: u64) -> String {
@@ -432,7 +445,7 @@ pub fn tokens(v: &TokensView) -> Markup {
             @if v.without_owner > 0 {
                 p.alert role="status" { (v.without_owner) @if v.without_owner == 1 { " token has" } @else { " tokens have" } " no owner: made before tokens belonged to someone, they keep working until you assign or revoke them." }
             }
-            @if let Some(n) = &v.notice { p.notice role="status" { (n) } }
+            @if let Some(n) = &v.notice { (crate::components::flash(n)) }
             @if let Some(e) = &v.error { p.alert role="alert" { (e) } }
             @if let Some(who) = &v.admin_token_agent { (crate::admin_token_warning(who)) }
             @if let Some(t) = &v.created {
@@ -592,6 +605,9 @@ pub struct AiView<'a> {
     pub notice: Option<&'a str>,
     /// Error.
     pub error: Option<&'a str>,
+    /// The save just failed (v3 B6): the dialog comes back open with the
+    /// error inside, the values above being what was typed (never the key).
+    pub failed: bool,
 }
 
 /// One provider preset in the picker (#406).
@@ -657,9 +673,10 @@ pub fn ai_settings(v: &AiView<'_>) -> Markup {
             action: "/settings/ai",
             submit: "Save and check",
             note: html! { (ai_terms(v.budget)) },
-            open: false,
+            open: v.failed,
         },
         fields: html! {
+            @if v.failed { @if let Some(e) = v.error { p.alert role="alert" { (e) } } }
             div.ai-form {
                 div.form-grid {
                     label.field { "Provider"
@@ -717,8 +734,8 @@ pub fn ai_settings(v: &AiView<'_>) -> Markup {
             (crate::components::page_header("AI",
                 html! { "The model behind Ask. One setting covers every mode: Anthropic, or any server that speaks the OpenAI Chat Completions API (OpenAI, a LiteLLM proxy, OpenRouter, Azure OpenAI, Mistral, vLLM, a local Ollama)." },
                 html! {}))
-            @if let Some(n) = v.notice { p.notice role="status" { (n) } }
-            @if let Some(e) = v.error { p.alert role="alert" { (e) } }
+            @if let Some(n) = v.notice { (crate::components::flash(n)) }
+            @if !v.failed { @if let Some(e) = v.error { p.alert role="alert" { (e) } } }
             @if v.from_env {
                 section.card.wide {
                     h2.violet { (icon("spark")) "Model" }
@@ -799,8 +816,9 @@ pub fn storage(v: &StorageView) -> Markup {
             @if v.cold_days > 0 {
                 p.alert role="status" { strong { (v.cold_days) " event days live only on S3." } " Losing the bucket, or a lifecycle rule that expires its objects, loses them. Keep the bucket and its versioning." }
             }
-            @if let Some(n) = &v.notice { p.notice role="status" { (n) } }
-            @if let Some(e) = &v.error { p.alert role="alert" { (e) } }
+            @if let Some(n) = &v.notice { (crate::components::flash(n)) }
+            // A failed save shows its error in its dialog, open.
+            @if v.failed.is_none() { @if let Some(e) = &v.error { p.alert role="alert" { (e) } } }
             (crate::capacity::card(&v.capacity))
             (summary_card("s3", "layers", "S3-compatible copy", &[
                 ("Bucket", html! { @match &v.bucket { Some(b) => code { (b) }, None => span.muted { "Not set: no copy is made" } } }),
@@ -828,9 +846,10 @@ pub fn storage(v: &StorageView) -> Markup {
                     action: "/settings/storage/s3",
                     submit: "Save",
                     note: html! { "Copied hourly: every closed day of events, and a daily snapshot of the metadata." },
-                    open: false,
+                    open: v.failed == Some(StorageForm::S3),
                 },
                 fields: html! {
+                    @if v.failed == Some(StorageForm::S3) { @if let Some(e) = &v.error { p.alert role="alert" { (e) } } }
                     div.form-grid {
                         label.field { "Bucket" input type="text" name="bucket" value=[v.bucket.as_deref()] maxlength="63" required; }
                         label.field { "Region" input type="text" name="region" value=[v.region.as_deref()] placeholder="us-east-1" maxlength="40"; }
@@ -863,6 +882,8 @@ pub fn storage(v: &StorageView) -> Markup {
                     action: "/settings/storage/cold",
                     submit: "Save",
                     note: html! {},
+                    // Its save cannot fail but for the environment, and
+                    // then there is no dialog.
                     open: false,
                 },
                 fields: html! {
@@ -893,9 +914,10 @@ pub fn storage(v: &StorageView) -> Markup {
                     action: "/settings/storage/backups",
                     submit: "Save",
                     note: html! { "Each copy is consistent while the server runs and takes as much room as the data. Failures are emailed to admins when SMTP is set." },
-                    open: false,
+                    open: v.failed == Some(StorageForm::Backups),
                 },
                 fields: html! {
+                    @if v.failed == Some(StorageForm::Backups) { @if let Some(e) = &v.error { p.alert role="alert" { (e) } } }
                     div.form-grid {
                         label.field { "When"
                             select name="schedule" {

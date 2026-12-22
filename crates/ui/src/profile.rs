@@ -77,7 +77,7 @@ pub fn me(
         html! {
             (crate::components::page_header("My profile",
                 html! { @if let Some(e) = email { (e) } @else { "Owner (admin token)" } }, html! {}))
-            @if let Some(n) = notice { p.notice role="status" { (n) } }
+            @if let Some(n) = notice { (crate::components::flash(n)) }
             // The profile's errors are in its dialog, rendered open.
             @if tab != MeTab::Profile { (pw.errors.summary()) }
             @if tab == MeTab::SignIn && !pw.enabled {

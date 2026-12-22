@@ -72,19 +72,32 @@ pub(crate) async fn create(
     Path(id): Path<String>,
     Form(f): Form<NewLink>,
 ) -> Response {
-    let oops = |m: &str| {
-        html_page(
-            StatusCode::BAD_REQUEST,
-            openlens_ui::message("Can't make that link", m),
+    // A refusal comes back as the Sharing tab, the dialog open with the
+    // error on its field and what was typed (v3 B6).
+    let typed = openlens_ui::FormErrors::new()
+        .keep("share-scope", &f.scope)
+        .keep("share-release", &f.release)
+        .keep(
+            "share-days",
+            &f.days.map(|d| d.to_string()).unwrap_or_default(),
+        )
+        .keep("share-embed", &f.embed);
+    let refused = |errors: openlens_ui::FormErrors| {
+        crate::settings::tab_failed(
+            state.clone(),
+            headers.clone(),
+            id.clone(),
+            openlens_ui::SettingsTab::Sharing,
+            errors,
         )
     };
     let embed = match origins(&f.embed) {
         Ok(e) => e,
-        Err(e) => return oops(&e),
+        Err(e) => return refused(typed.with_field("share-embed", &e)).await,
     };
     let days = f.days.unwrap_or(30);
     if !(0..=366).contains(&days) {
-        return oops("Expiry: 1 to 366 days, or never.");
+        return refused(typed.with_field("share-days", "Expiry: 1 to 366 days, or never.")).await;
     }
     let expires = (days > 0).then(|| chrono::Utc::now().timestamp() + days * 86400);
     let release = f.release.trim();
@@ -122,7 +135,7 @@ pub(crate) async fn create(
                 ),
             )
         }
-        Err(e) => oops(&e.to_string()),
+        Err(e) => refused(typed.with_form(&e.to_string())).await,
     }
 }
 
