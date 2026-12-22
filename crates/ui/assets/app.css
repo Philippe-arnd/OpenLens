@@ -181,7 +181,7 @@
   /* Absolutely placed bits stay inside the card. */
   .card { position: relative; min-width: 0; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-l);
     padding: 20px 22px; box-shadow: var(--shadow); }
-  :where(:not(.grid, .split, .people-grid, .kpis, .focus-grid)) > :is(.card, .grid) + :is(.card, .grid) { margin-top: 16px; }
+  :where(:not(.grid, .split, .people-grid, .kpis, .focus-grid, .person-tiles)) > :is(.card, .grid) + :is(.card, .grid) { margin-top: 16px; }
   .card.wide { grid-column: 1 / -1; overflow-x: auto; }
   .card h2 .icon { color: var(--hue, var(--muted)); }
 
@@ -1248,6 +1248,28 @@
   .card.mini p, .card.mini table { margin: 0; font-size: 13px; }
   .card.mini > a { font-size: 13px; font-weight: 500; }
   .empty-line { color: var(--muted); font-size: 13px; }
+
+  /* Person story (#1063): headline, facts line, tiles, latest session, features. */
+  :is(.person-risk, .person-meta, .person-tiles, .person-section) { margin: 0 0 18px; }
+  .person-risk { display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px; background: color-mix(in oklab, var(--tone) var(--tint), transparent); }
+  .person-risk > .icon { color: var(--tone); flex: none; margin-top: 2px; }
+  .person-risk strong { color: var(--tone); } .person-risk p { margin: 0; font-size: 13.5px; }
+  .person-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; }
+  .person-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .person-tiles .card { padding: 12px; display: flex; flex-direction: column; }
+  .person-tiles span { font-size: 12.5px; } .person-tiles b { font-size: 20px; font-weight: 600; } .person-tiles .is-bad { color: var(--bad); }
+  .person-section { display: flex; flex-direction: column; gap: 10px; }
+  .person-section h2 { margin: 0; font-size: var(--step-1); font-weight: 600; }
+  .person-head, .person-when { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .person-session { padding: 14px; display: flex; flex-direction: column; gap: 12px; } .person-when { font-weight: 500; }
+  .person-moments { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .person-moments li { display: flex; gap: 10px; } .person-moments li > span:nth-child(2) { flex: 1; }
+  .person-moments .dot { flex: none; width: 8px; height: 8px; margin-top: 7px; border-radius: 50%; background: var(--muted); }
+  .person-moments .is-warn .dot { background: var(--warn); } .person-moments .is-bad .dot { background: var(--bad); }
+  .person-moments .is-bad > span:nth-child(2) { color: var(--bad); }
+  .person-session .btn { min-height: 44px; justify-content: center; }
+  .person-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .person-chips li { padding: 4px 10px; border-radius: 999px; background: var(--line-2); font-size: 13px; }
 
   /* Danger zone: always the last card of its page. */
   .card.danger { margin-top: 24px; border-color: color-mix(in oklab, var(--bad) 30%, var(--line)); }

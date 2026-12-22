@@ -695,6 +695,9 @@ async fn user_timeline_tells_one_persons_story() {
     assert_eq!(v["person"]["role"], "owner");
     assert_eq!(v["role_history"][0]["role"], "owner");
     assert!(v["events"].as_array().unwrap().len() >= 2);
+    // Their story (#1063): just active, so neither at risk nor gone.
+    assert_eq!(v["story"]["risk"], "steady", "{}", v["story"]);
+    assert!(v["story"]["stage_label"].is_string());
     assert_eq!(
         get(&h, "/api/projects/default/people/nobody", None, true)
             .await

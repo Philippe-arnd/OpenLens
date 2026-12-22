@@ -34,6 +34,7 @@ mod explore;
 mod feature_page;
 mod features;
 mod form_errors;
+mod person_story;
 pub use form_errors::FormErrors;
 mod browser_zone;
 mod copy_button;

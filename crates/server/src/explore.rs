@@ -128,6 +128,8 @@ pub(crate) async fn person(
                 roles: &prof.roles,
                 replays: &prof.replays,
                 events: &prof.events,
+                plans: &prof.plans,
+                story: prof.story.as_ref(),
             },
             &tz,
             auth::viewer(&state, &headers).is_some_and(|v| v.admin),

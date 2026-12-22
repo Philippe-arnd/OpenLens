@@ -69,6 +69,9 @@ pub struct Profile {
     pub replays: Vec<openlens_replay::Summary>,
     /// Their latest events.
     pub events: Vec<EventRow>,
+    /// At risk and why, stage, first touch, account health, latest
+    /// session and features (#1063); none when it could not be read.
+    pub story: Option<crate::person_story::Story>,
 }
 
 impl Serialize for Profile {
@@ -83,6 +86,7 @@ impl Serialize for Profile {
             "plans": self.plans,
             "replays": self.replays,
             "events": self.events,
+            "story": self.story,
         })
         .serialize(s)
     }
@@ -103,12 +107,13 @@ impl Command for GetPerson {
         if who.is_empty() || who.len() > 200 {
             return Err(Error::Invalid("No such person.".into()));
         }
-        let map = map(host, &p.id).await;
+        let with_version = host.feature_map(&p.id).await;
+        let map = with_version.as_ref().map(|(m, _)| m);
         let person = host.meta().person(&p.id, &who).ok().flatten();
         let roles = host.meta().role_history(&p.id, &who).unwrap_or_default();
         let plans = host.meta().plan_history(&p.id, &who).unwrap_or_default();
         let replays = openlens_replay::list(host.data_dir(), &p.id, Some(&who)).unwrap_or_default();
-        let events = crate::person_events(host.query(), &p.id, map.as_ref(), &who, 100)
+        let events = crate::person_events(host.query(), &p.id, map, &who, 100)
             .await
             .unwrap_or_default();
         if person.is_none() && events.is_empty() {
@@ -116,12 +121,24 @@ impl Command for GetPerson {
                 "Nobody with this id in the last 90 days.".into(),
             ));
         }
+        let story = crate::person_story::build(
+            host,
+            &p.id,
+            with_version.as_ref(),
+            &who,
+            person.as_ref(),
+            &plans,
+            &replays,
+        )
+        .await
+        .ok();
         Ok(Profile {
             person,
             roles,
             plans,
             replays,
             events,
+            story,
         })
     }
 }

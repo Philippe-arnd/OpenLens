@@ -243,15 +243,27 @@ pub fn assemble(
 
 /// The activity per account over the last 60 days in `f`'s environment
 /// (interactions of identified or anonymous people with an `account`, the
-/// team's own left out), and whether the read was cut.
+/// team's own left out), and whether the read was cut. With `only`, that
+/// account alone (a person's page, #1063): the same rules, one row.
 pub async fn activity(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
     now: DateTime<Utc>,
+    only: Option<&str>,
 ) -> Result<(BTreeMap<String, Activity>, bool)> {
-    let q = &q.with_params(&f.params()?);
-    let w = f.clause_at(2 * DAYS, now)?;
+    let mut params = f.params()?;
+    let one = match only {
+        Some(a) => format!(
+            " AND account = {}",
+            params
+                .set("account", a)
+                .map_err(|_| crate::EngineError::InvalidFilter("account"))?
+        ),
+        None => String::new(),
+    };
+    let q = &q.with_params(&params);
+    let w = format!("{}{one}", f.clause_at(2 * DAYS, now)?);
     let day = 86_400;
     let (t30, t14, t7, t_recent) = (
         before(now, DAYS * day),

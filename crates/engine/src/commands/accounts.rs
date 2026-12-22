@@ -65,12 +65,13 @@ impl Command for List {
             .meta()
             .account_plans(&p.id)
             .map_err(|e| Error::Unavailable(e.to_string()))?;
-        let (activity, truncated) = accounts::activity(host.query(), &p.id, &f, chrono::Utc::now())
-            .await
-            .map_err(|e| match e {
-                crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                _ => Error::Unavailable(e.to_string()),
-            })?;
+        let (activity, truncated) =
+            accounts::activity(host.query(), &p.id, &f, chrono::Utc::now(), None)
+                .await
+                .map_err(|e| match e {
+                    crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+                    _ => Error::Unavailable(e.to_string()),
+                })?;
         let (mut list, small) = accounts::assemble(&known, &activity);
         let count = |s: AccountState| list.iter().filter(|a| a.state == s).count();
         let (at_risk, inactive, healthy) = (

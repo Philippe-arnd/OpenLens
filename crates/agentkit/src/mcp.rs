@@ -281,7 +281,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "user_timeline",
                 effect: Effect::ReadOnly,
-                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days). Use it to see what a churned or frustrated user did.",
+                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `risk` (steady, at_risk, churned, by the churn rules) with `why` in sentences, `stage_label` (lifecycle stage), `first_touch`, `account` (its health, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first). Use it to see what a churned or frustrated user did.",
                 input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"description":"The user's id, as the app sends it with identify()","type":"string"}})),"required":["distinct_id"]}),
             },
             ToolSpec {
