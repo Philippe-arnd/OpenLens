@@ -318,8 +318,10 @@ pub async fn digest(
             })
             .collect()
     };
-    let mut d = Digest::default();
-    d.vitals = crate::digest_week::vital_changes(&p75s(&v1.rows[..]), &p75s(&v0.rows[..]));
+    let mut d = Digest {
+        vitals: crate::digest_week::vital_changes(&p75s(&v1.rows[..]), &p75s(&v0.rows[..])),
+        ..Digest::default()
+    };
     if let Some(r) = users.rows.first() {
         d.users = Delta {
             now: int(r, "u1"),
