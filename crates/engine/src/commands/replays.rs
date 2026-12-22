@@ -225,7 +225,7 @@ fn same_error_rows(
     let all = openlens_replay::list_all(root, project).unwrap_or_default();
     let kept: Vec<openlens_replay::Summary> = others
         .iter()
-        .filter_map(|id| all.iter().find(|s| &s.session_id == id).cloned())
+        .filter_map(|id| all.iter().find(|s| s.session_id == *id).cloned())
         .take(SAME_ERROR_MAX)
         .collect();
     let tallies = derive::tallies(root, project, &kept, map);

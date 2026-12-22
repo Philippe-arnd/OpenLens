@@ -113,9 +113,11 @@ pub(super) async fn replays_page(
                 q.u.as_deref(),
                 view,
                 &auth::tz_for(&state, &headers),
-                &state.meta.replay_comment_counts(&p.id).unwrap_or_default(),
+                openlens_ui::ReplayRows {
+                    comments: &state.meta.replay_comment_counts(&p.id).unwrap_or_default(),
+                    tallies: &tallies,
+                },
                 &rate,
-                &tallies,
             ),
         ),
         _ => html(
@@ -181,13 +183,9 @@ pub(super) async fn player_page(
     let Ok(Ok(recordings)) = recordings else {
         return not_found();
     };
-    let Some(who) = recordings
-        .iter()
-        .find(|r| r.session_id == session)
-        .map(|r| r.distinct_id.clone())
-    else {
+    if !recordings.iter().any(|r| r.session_id == session) {
         return not_found();
-    };
+    }
     let at = q.at.filter(|a| {
         a.len() <= 40
             && a.chars()
@@ -229,7 +227,6 @@ pub(super) async fn player_page(
         openlens_ui::player(
             &info,
             &session,
-            Some(&who),
             at.as_deref(),
             q.t,
             &comments,

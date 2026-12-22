@@ -152,7 +152,6 @@ fn no_page_holds_an_inline_script_or_a_handler_attribute() {
         crate::player(
             &info,
             "sess-1",
-            Some("ana"),
             None,
             None,
             &[],

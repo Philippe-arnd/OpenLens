@@ -620,6 +620,16 @@ fn server_routes(pid: &str, r: &openlens_engine::commands::routes::Routes) -> Ma
     }
 }
 
+/// What each replay row shows besides its recording.
+#[derive(Debug, Clone, Copy)]
+pub struct ReplayRows<'a> {
+    /// Comments per session.
+    pub comments: &'a [(String, i64)],
+    /// Frictions and errors per session, when derived already (#1061).
+    pub tallies:
+        &'a std::collections::BTreeMap<String, openlens_engine::session_digest::story::Tally>,
+}
+
 /// Recorded sessions, most recent or most active first, optionally only
 /// those with more than some active time (#404).
 pub fn replays(
@@ -628,10 +638,10 @@ pub fn replays(
     who: Option<&str>,
     view: openlens_replay::View,
     tz: &str,
-    comments: &[(String, i64)],
+    rows: ReplayRows<'_>,
     rate: &openlens_engine::ReplayRate,
-    tallies: &std::collections::BTreeMap<String, openlens_engine::session_digest::story::Tally>,
 ) -> Markup {
+    let ReplayRows { comments, tallies } = rows;
     let min_minutes = view.min_active_secs / 60;
     let cols = [
         Col::Shown("Started"),
@@ -760,7 +770,6 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
 pub fn player(
     p: &ProjectInfo<'_>,
     session: &str,
-    who: Option<&str>,
     at: Option<&str>,
     t: Option<u64>,
     comments: &[openlens_meta::ReplayComment],
@@ -768,6 +777,11 @@ pub fn player(
     view: &crate::ReplayView<'_>,
 ) -> Markup {
     use crate::replay_story as story;
+    let who = view
+        .recordings
+        .iter()
+        .find(|r| r.session_id == session)
+        .map(|r| r.distinct_id.as_str());
     let base = format!("/p/{}/replays/{}", p.id, session);
     let may_delete = |c: &openlens_meta::ReplayComment| {
         viewer
