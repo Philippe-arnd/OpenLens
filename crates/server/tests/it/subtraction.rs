@@ -5,6 +5,7 @@
 
 use openlens_meta::deploys::Deploy;
 use openlens_meta::release_features::ReleaseFeatures;
+use openlens_meta::release_reads::{GitRead, ReleaseRange};
 
 use super::agent_views::over_mcp;
 use super::*;
@@ -40,6 +41,17 @@ fn release(h: &Harness, name: &str, days: i64, version: i64, features: &[(&str, 
         source: "plain".into(),
     };
     h.state.meta.record_deploy("default", &deploy, at).unwrap();
+    // A match is kept only next to the read of its range.
+    let range = ReleaseRange {
+        environment: "production".into(),
+        release: name.into(),
+        from: "a".into(),
+        to: "b".into(),
+    };
+    h.state
+        .meta
+        .store_release_read("default", &range, &GitRead::default(), at)
+        .unwrap();
     let matched = ReleaseFeatures {
         environment: "production".into(),
         release: name.into(),
