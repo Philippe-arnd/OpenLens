@@ -16,7 +16,8 @@
 //! 4. **Broken**: its success event stopped (at least [`MIN_USERS`] people
 //!    reached it in the 30 days before, none now), or at least
 //!    [`BROKEN_ERRORS`] of its sessions hit an error on its pages (from
-//!    [`MIN_SESSIONS`] sessions);
+//!    [`MIN_SESSIONS`] sessions). A feature the map says is retiring is
+//!    not broken because its success stopped (#1080, D-172);
 //! 5. **Used but painful**: any one of at least [`PAINFUL_ERRORS`] of its
 //!    sessions with an error on its pages (from [`MIN_SESSIONS`]); a
 //!    friction touching at least [`frictions::CARD_SESSIONS`] recorded
@@ -279,6 +280,9 @@ pub struct Measures {
     pub roles: Vec<RoleUse>,
     /// What could not be read; its measure above is then empty.
     pub unread: Vec<Unread>,
+    /// The map says it is retiring (#1080, D-172): its success event
+    /// stopping is not a break, and a fall in use is not a warning.
+    pub retiring: bool,
 }
 
 /// One of the five signals, ready to print: a tile.
@@ -533,7 +537,7 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
     }
     let stopped = u
         .success
-        .filter(|(now, before)| *now == 0 && *before >= MIN_USERS);
+        .filter(|(now, before)| !m.retiring && *now == 0 && *before >= MIN_USERS);
     let slow_page = m.pages.iter().find(|p| p.rating == "poor");
     let group = m.struggle.as_ref().and_then(|s| painful_group(&s.groups));
     let rated = m
@@ -555,7 +559,14 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
         ));
         Verdict::NotEnoughData
     } else if u.users == 0 {
-        reasons.push(format!("Nobody used it in the last {DAYS} days."));
+        reasons.push(format!(
+            "Nobody used it in the last {DAYS} days{}.",
+            if m.retiring {
+                ", as expected: it is retiring"
+            } else {
+                ""
+            }
+        ));
         Verdict::Unused
     } else if u.users < MIN_USERS {
         reasons.push(format!(
@@ -735,7 +746,11 @@ fn signals(m: &Measures, verdict: Verdict, slow_page: Option<&PageHealth>) -> Ve
             } else if d <= -1.0 {
                 (
                     format!("↓ {:.0} pts", -d),
-                    if d <= -5.0 { "warn" } else { "muted" },
+                    if d <= -5.0 && !m.retiring {
+                        "warn"
+                    } else {
+                        "muted"
+                    },
                 )
             } else {
                 ("= same".to_owned(), "muted")

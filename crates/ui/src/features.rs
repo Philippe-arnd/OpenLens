@@ -243,7 +243,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                                     div {
                                         h3 { span.sr-only { "Finding " (i + 1) ": " } (ticks(&f.message)) }
                                         div.meta {
-                                            span class={ "tag tone-" (if f.level == "error" { "bad" } else { "warn" }) } title=(f.level) {
+                                            span class={ "tag tone-" (match f.level { "error" => "bad", "warning" => "warn", _ => "info" }) } title=(f.level) {
                                                 (icon("alert")) span.sr-only { (f.level) ": " } (f.kind.replace('_', " "))
                                             }
                                             span { (f.evidence) }

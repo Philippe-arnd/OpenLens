@@ -664,6 +664,11 @@ pub struct Board {
     pub plans: Option<plans::PlanMoves>,
     /// Version of the feature map in use, if any.
     pub map_version: Option<i64>,
+    /// Declared features whose quiet spell the map expects (#1080, D-172),
+    /// with why (`retiring`, `occasional` or `monthly`): the "Not used"
+    /// tag of the Features table reads it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quiet: Vec<(String, &'static str)>,
     /// Ranked insight cards (at most 7).
     pub insights: Vec<Insight>,
     /// How close the project is to retention insights.

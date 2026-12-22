@@ -8,9 +8,11 @@
 //!
 //! Layer: L2 (see `docs/architecture.md`).
 
+mod facts;
 mod outcomes;
 mod paths;
 mod resolver;
+pub use facts::{CADENCES, MAX_SAY_CHARS, MAX_SAYS, STAGES};
 pub use outcomes::{MAX_OUTCOMES, MEASURES, Outcome, check_measure};
 pub use paths::{
     MAX_CHANGED_FILES, MAX_FILE_PATH_LEN, MAX_GLOB_CHECKS, MAX_PATH_LEN, MAX_PATHS, Touched,
@@ -134,6 +136,21 @@ pub struct Feature {
     /// `outcomes`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub serves: Vec<String>,
+    /// How often it should serve its users (#1080, D-172): one of
+    /// [`CADENCES`]. A quiet spell is read against it: a monthly report is
+    /// not unused after two quiet weeks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cadence: Option<String>,
+    /// Where it is in its life (#1080, D-172): one of [`STAGES`]; absent
+    /// means `live`. A beta's drop alone gives a low-confidence release
+    /// verdict; a retiring feature's fall in use raises nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    /// What its users call it, in their words (#1080, D-172): at most
+    /// [`MAX_SAYS`] words or short phrases (`my calendar`), never a name or
+    /// other personal data. Ask's brief lists them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says: Vec<String>,
     /// Where the feature starts.
     #[serde(default)]
     pub entry: Entry,
@@ -387,6 +404,7 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
                 "an area is a short name (1-60 characters), one level: `Writing`, not `Writing/Editor`",
             ));
         }
+        facts::validate(f, &p, &mut v);
         for (j, old) in f.renamed_from.iter().enumerate() {
             if !valid_key(old) {
                 v.push(err(

@@ -3,11 +3,13 @@
 //! can apply: coverage (pages and clicks no feature claims), overlapping
 //! routes, dead features, success events that never fire or fire on every
 //! use, `data-feature` values the map does not declare, and `requires`
-//! that usage contradicts. Plus the per-feature numbers (30 days against
-//! the 30 before), roll-ups by area and the adoption ladder. Since #283,
-//! also features cut too big or too small and steps out of order
-//! (`mapshape`), routes new in the latest release that no feature claims
-//! (`drift`) and the relations inferred between features (`relations`).
+//! that usage contradicts; a feature's `stage` and `cadence` say when a
+//! quiet spell is expected (#1080, D-172). Plus the per-feature numbers
+//! (30 days against the 30 before), roll-ups by area and the adoption
+//! ladder. Since #283, also features cut too big or too small and steps
+//! out of order (`mapshape`), routes new in the latest release that no
+//! feature claims (`drift`) and the relations inferred between features
+//! (`relations`).
 //!
 //! Scoring (documented in docs/agents/analyze.md): 100, minus up to 40
 //! for coverage (40 × the share of pages and clicks without a feature),
@@ -74,7 +76,8 @@ pub struct FeatureHealth {
     pub prev_users: i64,
     /// Users who reached success, the 30 days before.
     pub prev_success_users: i64,
-    /// `ok`, `dead`, `no_success`, `low_sample` or `issues`.
+    /// `ok`, `dead`, `quiet` (unused, as its stage or cadence allows,
+    /// #1080), `no_success`, `low_sample` or `issues`.
     pub status: &'static str,
     /// Why it is `low_sample` and not `dead` with a solo audience (#1002).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -234,6 +237,21 @@ fn finding(
     }
 }
 
+/// How a feature nobody used in 30 days is reported, from what the map
+/// says of it (#1080, D-172): not at all when it is retiring (its fall is
+/// expected), `info` when it is occasional or monthly with use the 30 days
+/// before (one quiet month may be normal), else a `warning`.
+fn unused_level(f: &openlens_featuremap::Feature, prev_uses: i64) -> Option<&'static str> {
+    if f.is_retiring() {
+        return None;
+    }
+    match f.cadence.as_deref() {
+        Some("occasional") => Some("info"),
+        Some("monthly") if prev_uses > 0 => Some("info"),
+        _ => Some("warning"),
+    }
+}
+
 /// Whether a feature's success event probably fires on entry rather than
 /// when the user gets value: every one of enough users reached it. Map
 /// health reports it as a `success_always` finding; the board shows no
@@ -301,22 +319,55 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             continue;
         }
         if r.uses == 0 {
-            r.status = "dead";
+            // What the map says of it (#1080, D-172): a retiring feature's
+            // quiet spell is expected; an occasional one's, or a monthly
+            // one's after a month with use, may be normal.
+            let level = unused_level(f, r.prev_uses);
+            r.status = if level == Some("warning") {
+                "dead"
+            } else {
+                "quiet"
+            };
+            let Some(level) = level else {
+                continue;
+            };
             let had = if r.prev_uses > 0 {
                 format!("{} events the 30 days before", r.prev_uses)
             } else {
                 "none the 30 days before either".to_owned()
             };
+            let (message, fix) = if level == "info" {
+                (
+                    format!(
+                        "`{}` was not used in 30 days, which can be normal for {} feature",
+                        f.key,
+                        if f.cadence.as_deref() == Some("occasional") {
+                            "an occasional"
+                        } else {
+                            "a monthly"
+                        }
+                    ),
+                    format!(
+                        "# If people should have used it, check the wiring (routes {:?}, data-feature=\"{}\")",
+                        f.entry.routes, f.key
+                    ),
+                )
+            } else {
+                (
+                    format!("`{}` was not used in 30 days", f.key),
+                    format!(
+                        "# Check the wiring (routes {:?}, data-feature=\"{}\"), or remove the feature if it is gone:\n- key: {}   # delete this entry",
+                        f.entry.routes, f.key, f.key
+                    ),
+                )
+            };
             findings.push(finding(
                 "dead",
-                "warning",
+                level,
                 Some(&f.key),
-                format!("`{}` was not used in 30 days", f.key),
+                message,
                 format!("0 events in 30 days, {had}"),
-                Some(format!(
-                    "# Check the wiring (routes {:?}, data-feature=\"{}\"), or remove the feature if it is gone:\n- key: {}   # delete this entry",
-                    f.entry.routes, f.key, f.key
-                )),
+                Some(fix),
                 r.prev_uses.max(1),
             ));
             continue;

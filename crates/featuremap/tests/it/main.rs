@@ -388,3 +388,64 @@ fn outcomes_name_computed_measures_and_features_serve_declared_ones() {
         plain.issues
     );
 }
+
+/// Cadence, stage and the users' words (#1080, D-172): each value is
+/// checked where it is written, words go one per line into a prompt, and a
+/// map without them reads back as it was.
+#[test]
+fn cadence_stage_and_words_are_checked_and_optional() {
+    let with = |extra: &str| {
+        parse(&format!(
+            "features:\n  - key: report\n    name: Monthly report\n    success: sent\n{extra}"
+        ))
+    };
+    let p = with("    cadence: monthly\n    stage: retiring\n    says: [\"my report\", invoice]\n");
+    let m = p.map.as_ref().unwrap_or_else(|| panic!("{:?}", p.issues));
+    let f = &m.features[0];
+    assert_eq!(f.cadence.as_deref(), Some("monthly"));
+    assert!(f.is_retiring() && !f.is_beta());
+    assert_eq!(f.says, ["my report", "invoice"]);
+    assert_eq!(parse(&to_yaml(m).unwrap()).map.as_ref(), Some(m));
+    for (extra, path) in [
+        ("    cadence: hourly\n", "features[0].cadence"),
+        ("    stage: alpha\n", "features[0].stage"),
+        ("    says: [\"\"]\n", "features[0].says[0]"),
+        ("    says: [\"tab\\there\"]\n", "features[0].says[0]"),
+        ("    says: [\"line\\nbreak\"]\n", "features[0].says[0]"),
+        (
+            "    says: [\"a phrase far longer than forty characters in all\"]\n",
+            "features[0].says[0]",
+        ),
+        (
+            "    says: [a, b, c, d, e, f, g, h, i, j, k]\n",
+            "features[0].says",
+        ),
+    ] {
+        let p = with(extra);
+        assert!(p.map.is_none(), "{extra} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && i.path == path),
+            "{extra}: {:?}",
+            p.issues
+        );
+    }
+    // A word said twice is a warning, case aside.
+    let twice = with("    says: [Calendar, calendar]\n");
+    assert!(twice.map.is_some(), "{:?}", twice.issues);
+    assert!(
+        twice
+            .issues
+            .iter()
+            .any(|i| i.level == "warning" && i.path == "features[0].says[1]")
+    );
+    // Without them: live, no cadence, no words, and nothing written back.
+    let plain = with("");
+    let m = plain.map.unwrap();
+    assert!(!m.features[0].is_beta() && !m.features[0].is_retiring());
+    let yaml = to_yaml(&m).unwrap();
+    for key in ["cadence", "stage", "says"] {
+        assert!(!yaml.contains(key), "{key} written: {yaml}");
+    }
+}

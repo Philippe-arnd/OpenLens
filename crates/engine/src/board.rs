@@ -577,6 +577,7 @@ pub async fn board_reusing(
     let success_rows = success?.rows;
     if let Some((m, version)) = map {
         b.map_version = Some(version);
+        b.quiet = crate::feature_signals::expected_quiet(m);
         for decl in &m.features {
             let of = |col: &str| {
                 decl.success.as_deref().map_or(0, |ev| {

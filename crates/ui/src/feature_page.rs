@@ -114,6 +114,11 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                         div { dt { "Serves" } dd { @for (i, o) in v.ctx.app_outcomes.iter().enumerate() { @if i > 0 { ", " } (o.name) } } }
                     }
                     @if let Some(s) = &f.success { div { dt { "Success event" } dd { code { (s) } } } }
+                    @if let Some(st) = f.stage.as_deref().filter(|s| *s != "live") { div { dt { "Stage" } dd { (capital(st)) } } }
+                    @if let Some(c) = &f.cadence { div { dt { "Expected use" } dd { (capital(c)) } } }
+                    @if !f.says.is_empty() {
+                        div { dt { "Users call it" } dd { @for (i, w) in f.says.iter().enumerate() { @if i > 0 { ", " } "“" (w) "”" } } }
+                    }
                 }
             }, html! {}))
             (components::tabs(&f.name, &tabs))
@@ -340,6 +345,13 @@ fn paths(f: &openlens_featuremap::Feature, x: Option<&openlens_engine::FeaturePa
     }
 }
 
+/// `weekly` → `Weekly`: a map value (#1080) as the page shows it.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map_or_else(String::new, |first| first.to_uppercase().chain(c).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,6 +371,9 @@ mod tests {
             purpose: None,
             owner: None,
             serves: vec![],
+            cadence: None,
+            stage: None,
+            says: vec![],
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,
@@ -413,6 +428,9 @@ mod tests {
             purpose: None,
             owner: None,
             serves: vec![],
+            cadence: None,
+            stage: None,
+            says: vec![],
             entry: openlens_featuremap::Entry::default(),
             steps: vec!["export_open".into()],
             success: Some("export_done".into()),
@@ -486,6 +504,20 @@ mod tests {
         );
         assert!(html.contains("No funnel: it needs 2 to 8 steps"), "{html}");
         assert!(html.contains("No success event declared"), "{html}");
+        // What the map says of it (#1080, D-172): its stage unless live,
+        // the use expected and the users' words.
+        feature.stage = Some("beta".into());
+        feature.cadence = Some("weekly".into());
+        feature.says = vec!["my exports".into()];
+        let html = render(&feature, "errors", None);
+        assert!(html.contains("<dt>Stage</dt><dd>Beta</dd>"), "{html}");
+        assert!(
+            html.contains("<dt>Expected use</dt><dd>Weekly</dd>"),
+            "{html}"
+        );
+        assert!(html.contains("“my exports”"), "{html}");
+        feature.stage = Some("live".into());
+        assert!(!render(&feature, "errors", None).contains("<dt>Stage</dt>"));
     }
 
     #[test]
@@ -504,6 +536,9 @@ mod tests {
             purpose: Some("Pay for the cart".into()),
             owner: None,
             serves: vec![],
+            cadence: None,
+            stage: None,
+            says: vec![],
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,

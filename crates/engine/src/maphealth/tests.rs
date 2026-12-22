@@ -254,3 +254,50 @@ fn a_solo_audience_has_no_dead_feature_and_no_relation_claim() {
     assert!(rel(&solo).lift.is_none() && rel(&solo).leads_to_value.is_none());
     assert_eq!(rel(&solo).together, rel(&normal).together, "counts kept");
 }
+
+/// What the map says of a feature nobody used (#1080, D-172): retiring,
+/// nothing; occasional, or monthly after a month with use, information
+/// and the status `quiet`; monthly with no use in either window, or any
+/// other cadence, `dead` as before.
+#[test]
+fn a_quiet_spell_the_map_expects_is_no_warning() {
+    let with = |extra: &str| {
+        let map = MAP.replace(
+            "  - key: old\n    name: Old thing\n",
+            &format!("  - key: old\n    name: Old thing\n{extra}"),
+        );
+        openlens_featuremap::parse(&map).map.unwrap()
+    };
+    let dead = |h: &MapHealth| {
+        h.findings
+            .iter()
+            .find(|f| f.kind == "dead")
+            .map(|f| f.level)
+    };
+    let status = |h: &MapHealth| h.features.iter().find(|f| f.key == "old").map(|f| f.status);
+    let before = assess(&with(""), &usage());
+    assert_eq!(
+        (dead(&before), status(&before)),
+        (Some("warning"), Some("dead"))
+    );
+    let retiring = assess(&with("    stage: retiring\n"), &usage());
+    assert_eq!((dead(&retiring), status(&retiring)), (None, Some("quiet")));
+    assert!(retiring.score > before.score, "one warning fewer");
+    for cadence in ["occasional", "monthly"] {
+        let h = assess(&with(&format!("    cadence: {cadence}\n")), &usage());
+        assert_eq!(
+            (dead(&h), status(&h)),
+            (Some("info"), Some("quiet")),
+            "{cadence}"
+        );
+        assert_eq!(h.score, retiring.score, "{cadence}: information only");
+    }
+    // Monthly with no use in either window, or weekly: dead, as before.
+    let mut none = usage();
+    none.by_feature
+        .retain(|(k, _, _, _)| k.as_deref() != Some("old"));
+    let h = assess(&with("    cadence: monthly\n"), &none);
+    assert_eq!((dead(&h), status(&h)), (Some("warning"), Some("dead")));
+    let h = assess(&with("    cadence: weekly\n"), &usage());
+    assert_eq!(dead(&h), Some("warning"));
+}

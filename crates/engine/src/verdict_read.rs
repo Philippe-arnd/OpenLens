@@ -557,6 +557,10 @@ async fn judge_from(
             continue;
         };
         let mut current = verdict::merge(names.iter().map(|n| side_of(n)).collect());
+        // The map's stages now (#1080, D-172).
+        if let Some((m, _)) = map {
+            verdict::set_stages(&mut current, m);
+        }
         if let Some(e) = together.get(&i) {
             grouped::exact(&mut current, e);
         }

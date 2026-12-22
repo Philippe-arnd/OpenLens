@@ -180,6 +180,7 @@ impl Command for Health {
             said,
             roles,
             unread,
+            retiring: feature.is_retiring(),
         };
         Ok(feature_health::judge(&key, &feature.name, &env, m))
     }

@@ -29,6 +29,7 @@ use crate::auth;
 use crate::llm::{self, Call, Msg, Tool};
 use crate::web::html_page;
 
+mod map_brief;
 mod settings;
 mod usage;
 pub(crate) use settings::*;
@@ -195,26 +196,7 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
     }
     let mut s = format!("# Project {} (id {}), days in UTC\n", p.name, p.id);
     if let Some((m, v)) = &map {
-        s.push_str(&format!(
-            "\n## Feature map v{v}\nkey\tname\tarea\tsuccess event\n"
-        ));
-        for x in m.features.iter().take(60) {
-            s.push_str(&format!(
-                "{}\t{}\t{}\t{}\n",
-                x.key,
-                x.name,
-                x.area.as_deref().unwrap_or(""),
-                x.success.as_deref().unwrap_or("")
-            ));
-        }
-        s.push_str(&format!(
-            "roles: {}\n",
-            m.roles
-                .iter()
-                .map(|r| r.key.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+        s.push_str(&map_brief::section(m, *v));
     }
     let input = ask_cmd::BoardInput {
         project: p.id.clone(),

@@ -39,6 +39,8 @@ features:
     purpose: The core loop; users capture their day in four sections.
     owner: product
     serves: [daily-reflection]   # optional: the outcomes it moves (keys of outcomes:)
+    cadence: daily           # optional: daily | weekly | monthly | occasional (how often it should serve)
+    says: ["my journal", "my day"]  # optional: words users call it by (at most 10; never a name)
     entry:
       routes: ["/entries/new", "/entries/:id/edit"]
       selectors: ['[data-feature="write-entry"]']
@@ -52,6 +54,8 @@ features:
     name: AI insights
     purpose: Weekly reflection generated from past entries.
     serves: [self-insight]
+    cadence: weekly
+    stage: beta              # optional: beta | live | retiring (absent: live)
     entry:
       routes: ["/insights"]
       calls: ["openlens.feature('ai-insights')"]

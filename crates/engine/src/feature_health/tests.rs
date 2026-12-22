@@ -42,6 +42,7 @@ fn fine() -> Measures {
         }),
         roles: Vec::new(),
         unread: Vec::new(),
+        retiring: false,
     }
 }
 
@@ -116,6 +117,27 @@ fn the_rules_apply_in_order() {
     let h = verdict(m);
     assert_eq!(h.verdict, Verdict::Broken);
     assert!(h.reasons.len() >= 2, "{:?}", h.reasons);
+}
+
+/// #1080 (D-172): a retiring feature whose success stopped and whose use
+/// fell is not broken and its drop is no warning; errors still count.
+#[test]
+fn a_retiring_feature_is_not_broken_by_its_expected_fall() {
+    let mut m = fine();
+    m.use_.success = Some((0, MIN_USERS));
+    m.use_.users = 10;
+    m.retiring = true;
+    let h = verdict(m.clone());
+    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    assert_eq!(h.signals[0].tone, "muted", "{:?}", h.signals[0]);
+    m.retiring = false;
+    let h = verdict(m.clone());
+    assert_eq!(h.verdict, Verdict::Broken);
+    assert_eq!(h.signals[0].tone, "warn", "{:?}", h.signals[0]);
+    // People who still use it should not hit failures.
+    m.retiring = true;
+    m.errors.with_errors = m.errors.sessions / 10;
+    assert_eq!(verdict(m).verdict, Verdict::Painful);
 }
 
 #[test]
