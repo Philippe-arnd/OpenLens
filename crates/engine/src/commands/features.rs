@@ -123,7 +123,16 @@ impl Command for Health {
             read::roles(q, &p.id, &src, &f, &key),
             read::speed(q, &p.id, &src, &f, &pages),
             super::frictions::compute(host, &p, FRICTION_DAYS, &only, false),
-            crate::feedback::feedback(q, &p.id, &f, Some(key.as_str()), DAYS, caller.detail, 1),
+            crate::feedback::feedback(
+                q,
+                &p.id,
+                Some(&map),
+                &f,
+                Some(key.as_str()),
+                DAYS,
+                caller.detail,
+                1
+            ),
             completion,
             // How people feel on its pages (#1120): said, never weighed.
             crate::mood_score::feature(q, &p.id, &src, &f, &key, DAYS),

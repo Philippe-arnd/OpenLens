@@ -1,8 +1,9 @@
 //! `feedback.list` (#718, D-116): what users said, per rating and
-//! feature, over a period. The texts (with who sent them) go only to a
-//! caller allowed to read personal text ([`Caller::detail`]: an admin or
-//! the automation token); viewers get the counts. The rules are in
-//! [`crate::feedback`].
+//! feature, over a period, with the mood check's texts after *Not great*,
+//! grouped by feature (#1126, D-182). The texts (with who sent them) go
+//! only to a caller allowed to read personal text ([`Caller::detail`]: an
+//! admin or the automation token); viewers get the counts. The rules are
+//! in [`crate::feedback`].
 
 use serde::{Deserialize, Serialize};
 
@@ -55,13 +56,14 @@ impl Command for List {
             )));
         }
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        // An old key counts as the feature it was renamed to.
+        // The map places each text (#1126), and an old key counts as the
+        // feature it was renamed to.
+        let map = host.feature_map(&p.id).await.map(|(m, _)| m);
         let feature = match input.feature.as_deref().map(str::trim) {
             None | Some("") => None,
             Some(k) => Some(
-                host.feature_map(&p.id)
-                    .await
-                    .and_then(|(m, _)| m.current_key(k).map(str::to_owned))
+                map.as_ref()
+                    .and_then(|m| m.current_key(k).map(str::to_owned))
                     .unwrap_or_else(|| k.to_owned()),
             ),
         };
@@ -78,6 +80,7 @@ impl Command for List {
         feedback::feedback(
             host.query(),
             &p.id,
+            map.as_ref(),
             &f,
             feature.as_deref(),
             days,

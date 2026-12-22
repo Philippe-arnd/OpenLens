@@ -1,8 +1,9 @@
 //! What users say (#718, D-116): `GET /api/projects/{id}/feedback`, the
 //! engine's `feedback.list` as JSON with the texts (the bearer token is an
-//! automation token); the feature page and the board's insight cards read
-//! the same command, the texts for admins only; and the hourly pass that
-//! removes the texts older than 90 days from the files.
+//! automation token); the Feedback page (#1126, D-182), the feature page
+//! and the board's insight cards read the same command, the texts for
+//! admins only; and the hourly pass that removes the texts older than 90
+//! days from the files.
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -14,6 +15,7 @@ use openlens_engine::commands::{Caller, Command, Error};
 use openlens_engine::feedback::FeedbackReport;
 use serde::Deserialize;
 
+use crate::web::html_page;
 use crate::{AppState, auth};
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -64,6 +66,50 @@ pub(crate) async fn api(
         Err(Error::Invalid(m)) => crate::apierr::json(StatusCode::BAD_REQUEST, m),
         Err(e) => crate::apierr::json(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     }
+}
+
+/// `GET /p/{id}/feedback[?days=][&env=]`: every feedback and every text
+/// after *Not great*, grouped by feature and by rating (#1126); the texts
+/// when the request is an admin's.
+pub(crate) async fn page(
+    _: crate::access::Signed,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<FeedbackQuery>,
+) -> Response {
+    let Some(p) = openlens_engine::commands::Host::project(&state, &id).await else {
+        return html_page(
+            StatusCode::NOT_FOUND,
+            openlens_ui::message("Not found", "No such project."),
+        );
+    };
+    let info = openlens_ui::ProjectInfo {
+        id: &p.id,
+        name: &p.name,
+        key: &p.api_key,
+    };
+    let input = ListInput {
+        project: p.id.clone(),
+        feature: None,
+        days: q.days,
+        environment: q.env,
+        limit: None,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    let (read, map) = futures::join!(
+        List::run(&state, &caller, input),
+        crate::load_map(&state, &p.id)
+    );
+    let names: Vec<(String, String)> = map
+        .map(|(m, _)| m.features.into_iter().map(|f| (f.key, f.name)).collect())
+        .unwrap_or_default();
+    let error = read.as_ref().err().map(ToString::to_string);
+    let tz = auth::tz_for(&state, &headers);
+    html_page(
+        StatusCode::OK,
+        openlens_ui::feedback_page(&info, read.as_ref().ok(), &names, &tz, error.as_deref()),
+    )
 }
 
 /// One feature's feedback of the last 30 days in `env`, for its page: the

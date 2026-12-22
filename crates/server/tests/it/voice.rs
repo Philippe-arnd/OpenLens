@@ -1,6 +1,7 @@
 //! What users say (#718): feedback per feature, texts for admins and the
-//! automation token only. Account health (#719): an account whose active
-//! users drop is at risk, small accounts are grouped.
+//! automation token only, grouped by the feature they name, their page's
+//! or the users' words (#1126). Account health (#719): an account whose
+//! active users drop is at risk, small accounts are grouped.
 
 use super::*;
 
@@ -29,6 +30,11 @@ async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
     .await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
+}
+
+/// The JSON the automation token reads at `uri`.
+async fn read(h: &Harness, uri: &str) -> serde_json::Value {
+    serde_json::from_str(&body_text(get(h, uri, None, true).await).await).unwrap()
 }
 
 #[tokio::test]
@@ -91,6 +97,130 @@ async fn viewers_get_feedback_counts_without_the_texts() {
     assert!(page.contains("What users say"), "{page}");
     assert!(!page.contains(said) && !page.contains("Love it"), "{page}");
     assert!(page.contains("Only admins read what users wrote"), "{page}");
+}
+
+#[tokio::test]
+async fn feedback_is_grouped_by_the_feature_it_names_its_page_or_the_users_words() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: editor\n    name: Editor\n    renamed_from: [writer]\n    says: [\"journal\"]\n    entry: { routes: ['/editor'] }\n  - key: settings\n    name: Settings\n    entry: { routes: ['/settings'] }\n",
+    )
+    .await;
+    let mood = "Cannot find the language switch";
+    capture(
+        &h,
+        vec![
+            serde_json::json!({"event": "$feedback", "distinct_id": "u1", "properties": {"$text": "Named by its old key", "$about": "writer", "$rating": 2, "$pathname": "/settings"}}),
+            serde_json::json!({"event": "$feedback", "distinct_id": "u2", "properties": {"$text": "Sent from its page", "$rating": 4, "$pathname": "/editor"}}),
+            serde_json::json!({"event": "$feedback", "distinct_id": "u3", "properties": {"$text": "My journal loses lines", "$pathname": "/"}}),
+            serde_json::json!({"event": "$mood", "distinct_id": "u4", "properties": {"$level": 1, "$text": mood, "$pathname": "/settings"}}),
+            serde_json::json!({"event": "$mood", "distinct_id": "u5", "properties": {"$level": 3, "$text": "Lovely", "$pathname": "/settings"}}),
+            serde_json::json!({"event": "$feedback", "distinct_id": "u6", "properties": {"$text": "Nothing to place"}}),
+        ],
+    )
+    .await;
+    let all = read(&h, "/api/projects/default/feedback").await;
+    assert_eq!(
+        (all["total"].as_i64(), all["not_great"].as_i64()),
+        (Some(4), Some(1)),
+        "{all}"
+    );
+    // The most first, the texts without a feature last.
+    let groups = all["groups"].as_array().unwrap();
+    let keys: Vec<Option<&str>> = groups.iter().map(|g| g["feature"].as_str()).collect();
+    assert_eq!(keys, vec![Some("editor"), Some("settings"), None], "{all}");
+    assert_eq!(groups[0]["total"], 3, "{all}");
+    assert_eq!(
+        (groups[1]["total"].as_i64(), groups[1]["not_great"].as_i64()),
+        (Some(0), Some(1)),
+        "{all}"
+    );
+    let placed = |said: &str| {
+        all["latest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["text"] == said)
+            .map(|i| {
+                (
+                    i["feature"].clone(),
+                    i["found"].clone(),
+                    i["source"].clone(),
+                )
+            })
+    };
+    let at = |k: &str, how: &str, from: &str| {
+        Some((
+            serde_json::json!(k),
+            serde_json::json!(how),
+            serde_json::json!(from),
+        ))
+    };
+    assert_eq!(
+        placed("Named by its old key"),
+        at("editor", "named", "feedback"),
+        "{all}"
+    );
+    assert_eq!(
+        placed("Sent from its page"),
+        at("editor", "page", "feedback"),
+        "{all}"
+    );
+    assert_eq!(
+        placed("My journal loses lines"),
+        at("editor", "words", "feedback"),
+        "{all}"
+    );
+    assert_eq!(placed(mood), at("settings", "page", "mood_check"), "{all}");
+    // Only the texts after Not great.
+    assert_eq!(placed("Lovely"), None, "{all}");
+
+    // One feature, by its old key too.
+    let editor = read(&h, "/api/projects/default/feedback?feature=writer").await;
+    assert_eq!(
+        (editor["total"].as_i64(), editor["not_great"].as_i64()),
+        (Some(3), Some(0)),
+        "{editor}"
+    );
+    let settings = read(&h, "/api/projects/default/feedback?feature=settings").await;
+    assert_eq!(
+        (settings["total"].as_i64(), settings["not_great"].as_i64()),
+        (Some(0), Some(1)),
+        "{settings}"
+    );
+
+    // The page: texts for an admin, counts for a viewer.
+    let owner = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
+    assert!(
+        page.contains("Named by its old key") && page.contains(mood),
+        "{page}"
+    );
+    assert!(
+        page.contains("No feature found") && page.contains("Not great: 1"),
+        "{page}"
+    );
+    let feature =
+        body_text(get(&h, "/p/default/features/settings", Some(&owner), false).await).await;
+    assert!(
+        feature.contains("What users say") && feature.contains(mood),
+        "{feature}"
+    );
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": format!("reader{}example.org", '@'), "role": "viewer", "projects": ["default"]}),
+    )
+    .await;
+    let page = body_text(get(&h, "/p/default/feedback", Some(&viewer), false).await).await;
+    assert!(
+        page.contains("Only admins read what users wrote.") && page.contains("Not great: 1"),
+        "{page}"
+    );
+    assert!(
+        !page.contains(mood) && !page.contains("Named by its old key"),
+        "{page}"
+    );
 }
 
 #[tokio::test]
