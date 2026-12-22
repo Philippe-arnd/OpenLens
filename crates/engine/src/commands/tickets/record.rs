@@ -215,6 +215,7 @@ pub(super) fn fallback(fp: &str, tickets: &[Ticket], proposals: &[Tracked]) -> O
         .map(|t| Draft {
             ticket: t.clone(),
             markdown: String::new(),
+            app_outcomes: Vec::new(),
         })
         .or_else(|| {
             proposals

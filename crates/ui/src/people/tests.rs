@@ -40,6 +40,7 @@ fn goal_row(current: f64) -> GoalRow {
         guards: Vec::new(),
         moves: Vec::new(),
         marks: Vec::new(),
+        app_outcomes: Vec::new(),
     }
 }
 

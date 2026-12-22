@@ -110,6 +110,9 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     div { dt { "Key" } dd { code { (f.key) } } }
                     div { dt { "Area" } dd { (area) } }
                     @if let Some(o) = &f.owner { div { dt { "Owner" } dd { (o) } } }
+                    @if !v.ctx.app_outcomes.is_empty() {
+                        div { dt { "Serves" } dd { @for (i, o) in v.ctx.app_outcomes.iter().enumerate() { @if i > 0 { ", " } (o.name) } } }
+                    }
                     @if let Some(s) = &f.success { div { dt { "Success event" } dd { code { (s) } } } }
                 }
             }, html! {}))
@@ -355,6 +358,7 @@ mod tests {
             name: "Export".into(),
             purpose: None,
             owner: None,
+            serves: vec![],
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,
@@ -408,6 +412,7 @@ mod tests {
             name: "Export".into(),
             purpose: None,
             owner: None,
+            serves: vec![],
             entry: openlens_featuremap::Entry::default(),
             steps: vec!["export_open".into()],
             success: Some("export_done".into()),
@@ -498,6 +503,7 @@ mod tests {
             name: "Checkout".into(),
             purpose: Some("Pay for the cart".into()),
             owner: None,
+            serves: vec![],
             entry: openlens_featuremap::Entry::default(),
             steps: vec![],
             success: None,

@@ -113,6 +113,9 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
                 h2 id=(id) { (r.label) }
                 span class=(goal_tone(r.good, r.bad)) { (r.status) }
             }
+            @if !r.app_outcomes.is_empty() {
+                p.small.muted { "App outcome: " @for (i, o) in r.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
+            }
             div.goal-now {
                 span.kpi-value { (r.current.map_or_else(|| "—".into(), |c| kpi_fmt(c, r.share))) }
                 span.muted { "target " strong { (kpi_fmt(g.target, r.share)) } " by " (g.deadline) @if r.days_left > 0 { " (" (r.days_left) " days)" } }

@@ -327,6 +327,7 @@ pub(crate) fn conversion_cards(
             score: (ra - rb) * (with.min(without) as f64).sqrt() * 2.0,
             subject: feat.clone(),
             figure: (rb > 0.0).then(|| ra / rb),
+            app_outcomes: Vec::new(),
         });
     }
     cards.sort_by(|a, b| b.score.total_cmp(&a.score));

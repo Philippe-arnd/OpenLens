@@ -23,11 +23,22 @@ plans:
     match: ["pro", "pro_*"]
   - key: team
     match: ["team", "business"]
+# Optional (#1077, D-171): what the app is for, in its users' terms, each with
+# the KPI that measures it (a goal KPI, success:<feature> or
+# feature_adoption:<feature>). Features name the ones they move in `serves`.
+outcomes:
+  - key: daily-reflection
+    name: People reflect on their day, most days
+    measure: weekly_retention
+  - key: self-insight
+    name: People learn from what they wrote
+    measure: success:ai-insights
 features:
   - key: write-entry
     name: Write a journal entry
     purpose: The core loop; users capture their day in four sections.
     owner: product
+    serves: [daily-reflection]   # optional: the outcomes it moves (keys of outcomes:)
     entry:
       routes: ["/entries/new", "/entries/:id/edit"]
       selectors: ['[data-feature="write-entry"]']
@@ -40,6 +51,7 @@ features:
   - key: ai-insights
     name: AI insights
     purpose: Weekly reflection generated from past entries.
+    serves: [self-insight]
     entry:
       routes: ["/insights"]
       calls: ["openlens.feature('ai-insights')"]

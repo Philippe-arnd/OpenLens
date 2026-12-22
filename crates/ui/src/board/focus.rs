@@ -244,6 +244,7 @@ fn insight_lead(
                     h2 { span.sr-only { "Insight 1: " } (c.title) } // no_detail: the actions below
                 }
                 p.evidence { (c.evidence) }
+                (serves(c))
             }
             @if let Some((sides, worse)) = compared(b, c) { (compare(&sides, worse)) }
             div.next {
@@ -260,6 +261,16 @@ fn insight_lead(
                     }
                 }
             }
+        }
+    }
+}
+
+/// The app outcomes a card serves (#1077, D-171), in one line; nothing
+/// without any.
+fn serves(c: &Insight) -> Markup {
+    html! {
+        @if !c.app_outcomes.is_empty() {
+            p.small.muted { "Serves " @for (i, o) in c.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
         }
     }
 }
@@ -287,6 +298,7 @@ fn row(
                     h3 { span.sr-only { "Insight " (rank) ": " } (c.title) }
                 }
                 div.meta { (tag(c.kind)) span { (c.evidence) } }
+                (serves(c))
                 @if !shared() {
                     div.links {
                         @for (href, label) in links(pid, f, b, c) { a href=(href) { (label) } }

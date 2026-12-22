@@ -290,6 +290,7 @@ pub(super) fn insight(kind: &'static str, subject: &str) -> Insight {
         score: 1.0,
         subject: subject.into(),
         figure: None,
+        app_outcomes: Vec::new(),
     }
 }
 

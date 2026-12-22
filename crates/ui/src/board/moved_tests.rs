@@ -123,6 +123,7 @@ fn feature_cards_link_the_week_feedback() {
         score: 1.0,
         subject: subject.into(),
         figure: None,
+        app_outcomes: Vec::new(),
     };
     let quiet = Board {
         insights: vec![card("friction", "export"), card("stick_driver", "search")],

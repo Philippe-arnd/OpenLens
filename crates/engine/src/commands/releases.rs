@@ -248,6 +248,18 @@ impl Command for ReleaseReport {
             .find(|x| x.release == release)
             .ok_or_else(|| Error::Invalid(format!("No release {release} in {env}.")))?;
         report.notes = Some(crate::release_git::notes(host, &p.id, &env, &release));
+        // The app outcomes behind the features it touched (#1077, D-171).
+        let touched: Vec<String> = report
+            .notes
+            .as_ref()
+            .and_then(|n| n.touched.as_ref())
+            .map(|t| t.features.iter().map(|f| f.key.clone()).collect())
+            .unwrap_or_default();
+        if !touched.is_empty()
+            && let Some((m, _)) = host.feature_map(&p.id).await
+        {
+            report.app_outcomes = crate::outcomes::served_by(&m, &touched);
+        }
         Ok(report)
     }
 }

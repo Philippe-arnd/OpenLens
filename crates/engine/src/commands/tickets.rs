@@ -126,6 +126,10 @@ pub struct Draft {
     pub ticket: Ticket,
     /// Its body, in Markdown.
     pub markdown: String,
+    /// The app outcomes the change serves (#1077, D-171), also named in
+    /// the body; none when the map declares none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Named>,
 }
 
 /// The project's GitHub repository, as the host sets it: GitHub's API
@@ -453,8 +457,23 @@ pub async fn draft<H: Host>(
         if share { t.clamp(0.0, 1.0) } else { t.max(0.0) }
     });
     let check = (chrono::Utc::now() + chrono::Duration::days(CHECK_DAYS)).format("%Y-%m-%d");
-    let mut md =
-        format!("## Problem\n\n{problem}\n\n## Evidence (OpenLens, current release {release})\n\n");
+    // The app outcomes behind the finding (#1077, D-171): a goal's KPI's,
+    // else its feature's.
+    let app_outcomes = match &map {
+        Some((m, _)) if kind == "goal" => metric
+            .as_deref()
+            .map(|k| crate::outcomes::of_kpi(m, k))
+            .unwrap_or_default(),
+        Some((m, _)) => crate::outcomes::of_finding(m, kind, subject),
+        None => Vec::new(),
+    };
+    let mut md = format!("## Problem\n\n{problem}\n");
+    if let Some((m, _)) = &map {
+        md.push_str(&crate::outcomes::markdown(m, &app_outcomes));
+    }
+    md.push_str(&format!(
+        "\n## Evidence (OpenLens, current release {release})\n\n"
+    ));
     for e in &evidence {
         md.push_str(&format!("- {e}\n"));
     }
@@ -502,6 +521,7 @@ pub async fn draft<H: Host>(
             recorded: false,
         },
         markdown: md,
+        app_outcomes,
     })
 }
 

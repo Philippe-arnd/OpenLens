@@ -90,6 +90,7 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
         links,
         impact: if r.key_of.is_some() { 0.9 } else { 0.7 },
         confidence: 0.7,
+        app_outcomes: Vec::new(),
     }
 }
 

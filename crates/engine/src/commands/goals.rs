@@ -73,6 +73,9 @@ pub struct GoalRow {
     pub moves: Vec<Move>,
     /// Changes in the period (flags, surveys, map, notes, alerts).
     pub marks: Vec<Change>,
+    /// The app outcomes its KPI measures or its feature serves (#1077,
+    /// D-171): a goal on an outcome's measure is shown with its name.
+    pub app_outcomes: Vec<crate::outcomes::Named>,
 }
 
 /// A guardrail as shown.
@@ -138,16 +141,23 @@ pub struct Evaluated {
 impl Serialize for Evaluated {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         json!({
-            "goals": self.rows.iter().map(|r| json!({
-                "goal": r.goal, "label": r.label, "current": r.current,
-                "projected": r.projected, "status": r.status, "days_left": r.days_left,
-                "guardrails": r.guards.iter().map(|g| json!({
-                    "label": g.label, "current": g.current, "limit": g.limit, "breached": g.breached,
-                })).collect::<Vec<_>>(),
-                "moved_by": { "releases": r.moves, "changes": r.marks.iter().map(|m| json!({
-                    "day": m.day, "kind": m.kind, "text": m.text,
-                })).collect::<Vec<_>>() },
-            })).collect::<Vec<_>>(),
+            "goals": self.rows.iter().map(|r| {
+                let mut v = json!({
+                    "goal": r.goal, "label": r.label, "current": r.current,
+                    "projected": r.projected, "status": r.status, "days_left": r.days_left,
+                    "guardrails": r.guards.iter().map(|g| json!({
+                        "label": g.label, "current": g.current, "limit": g.limit, "breached": g.breached,
+                    })).collect::<Vec<_>>(),
+                    "moved_by": { "releases": r.moves, "changes": r.marks.iter().map(|m| json!({
+                        "day": m.day, "kind": m.kind, "text": m.text,
+                    })).collect::<Vec<_>>() },
+                });
+                // The app outcomes behind its KPI (#1077, D-171).
+                if !r.app_outcomes.is_empty() {
+                    v["app_outcomes"] = json!(r.app_outcomes);
+                }
+                v
+            }).collect::<Vec<_>>(),
             "objectives": self.objectives.iter().map(|o| json!({
                 "objective": o.objective, "status": o.status,
             })).collect::<Vec<_>>(),
@@ -247,6 +257,10 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 guards,
                 moves,
                 marks: during,
+                app_outcomes: map
+                    .as_ref()
+                    .map(|(m, _)| crate::outcomes::of_kpi(m, &g.kpi))
+                    .unwrap_or_default(),
                 goal: g,
             }
         })

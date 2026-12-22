@@ -143,6 +143,7 @@ mod tests {
             score: 1.0,
             subject: subject.into(),
             figure,
+            app_outcomes: Vec::new(),
         }
     }
 

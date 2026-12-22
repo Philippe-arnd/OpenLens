@@ -297,3 +297,94 @@ fn the_matcher_bounds_hostile_inputs() {
     bad.features[0].paths = vec!["../**".into(), "/**".into()];
     assert!(touched_features(&bad, &["a/b"]).features.is_empty());
 }
+
+/// App outcomes (#1077, D-171): `serves` names declared outcomes, each
+/// measure is a KPI OpenLens computes, and the refusal lists the valid
+/// ones; an outcome nobody serves warns, a feature serving none is only
+/// information, and a map without outcomes gets neither.
+#[test]
+fn outcomes_name_computed_measures_and_features_serve_declared_ones() {
+    let base = "features:\n  - key: write\n    name: Write\n    success: saved\n    serves: [reflect]\n  - key: export\n    name: Export\n    renamed_from: [pdf]\n";
+    let with = |measure: &str| {
+        parse(&format!(
+            "outcomes:\n  - key: reflect\n    name: People reflect on their day\n    measure: {measure}\n{base}"
+        ))
+    };
+    for good in [
+        "weekly_retention",
+        "success:write",
+        "feature_adoption:export",
+    ] {
+        let p = with(good);
+        assert!(p.map.is_some(), "{good}: {:?}", p.issues);
+    }
+    for bad in [
+        "page_views",
+        "tasks_per_session",
+        "success:export",
+        "success:ghost",
+        "feature_adoption:ghost",
+    ] {
+        let p = with(bad);
+        assert!(p.map.is_none(), "{bad} accepted");
+        assert!(
+            p.issues
+                .iter()
+                .any(|i| i.level == "error" && i.path == "outcomes[0].measure"),
+            "{bad}: {:?}",
+            p.issues
+        );
+    }
+    let unknown = with("page_views");
+    assert!(
+        unknown
+            .issues
+            .iter()
+            .any(|i| i.message.contains("weekly_retention")),
+        "the refusal lists the valid measures: {:?}",
+        unknown.issues
+    );
+    let p = with("weekly_retention");
+    let infos: Vec<_> = p.issues.iter().filter(|i| i.level == "info").collect();
+    assert_eq!(
+        infos.len(),
+        1,
+        "one issue for every unserved feature: {infos:?}"
+    );
+    assert!(infos[0].message.contains("export"));
+    let m = p.map.unwrap();
+    assert_eq!(m.outcomes_of("write").len(), 1);
+    assert!(m.outcomes_of("pdf").is_empty(), "export serves none");
+    assert_eq!(m.outcomes_measured_by("weekly_retention").len(), 1);
+    // `serves` must name a declared outcome, once.
+    let stray = parse(&base.replace("serves: [reflect]", "serves: [reflect, reflect]"));
+    assert!(stray.map.is_none(), "no outcomes declared at all");
+    let twice = parse(&format!(
+        "outcomes:\n  - key: reflect\n    name: R\n    measure: dau\n{}",
+        base.replace("serves: [reflect]", "serves: [reflect, reflect]")
+    ));
+    assert!(
+        twice
+            .issues
+            .iter()
+            .any(|i| i.path == "features[0].serves[1]")
+    );
+    // An outcome no feature serves is a warning, not an error.
+    let lonely = parse(&format!(
+        "outcomes:\n  - key: reflect\n    name: R\n    measure: dau\n  - key: share\n    name: S\n    measure: mau\n{base}"
+    ));
+    assert!(lonely.map.is_some(), "{:?}", lonely.issues);
+    assert!(
+        lonely
+            .issues
+            .iter()
+            .any(|i| i.level == "warning" && i.path == "outcomes[1]")
+    );
+    // Without `outcomes:`, nothing is said about them.
+    let plain = parse("features:\n  - key: a\n    name: A\n    success: x\n");
+    assert!(
+        plain.issues.iter().all(|i| i.level != "info"),
+        "{:?}",
+        plain.issues
+    );
+}

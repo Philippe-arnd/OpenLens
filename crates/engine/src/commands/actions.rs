@@ -118,6 +118,11 @@ pub struct Finding {
     pub impact: f64,
     /// How sure the finding is, 0–1.
     pub confidence: f64,
+    /// The app outcomes behind it (#1077, D-171): those its feature
+    /// serves, or a goal's KPI's. At equal rank, a finding with some comes
+    /// first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Named>,
 }
 
 impl Finding {
@@ -241,6 +246,8 @@ pub fn id_of(project: &str, kind: &str, subject: &str) -> String {
 // | insight | score / (score + 5)                         | 0.6        |
 // | map     | log10(1 + affected) / 8, at most 0.5        | 0.8        |
 // | route   | 0.9 for a key action, else 0.7 (#771)       | 0.7        |
+//
+// At equal rank, a finding linked to an app outcome comes first (#1077).
 
 /// The regressed latest release of `env` (pure).
 #[must_use]
@@ -253,6 +260,7 @@ pub fn from_lead(pid: &str, env: &str, l: &Lead) -> Finding {
         links: vec![format!("/p/{pid}/releases?env={env}"), format!("/p/{pid}")],
         impact: 1.0,
         confidence: 0.9,
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -272,6 +280,7 @@ pub fn from_card(pid: &str, c: &Insight) -> Finding {
         links: vec![format!("/p/{pid}"), format!("/p/{pid}/replays")],
         impact: score / (score + 5.0),
         confidence: 0.6,
+        app_outcomes: c.app_outcomes.clone(),
     }
 }
 
@@ -290,6 +299,7 @@ pub fn from_error(pid: &str, g: &ErrorGroup) -> Finding {
         links: vec![format!("/p/{pid}/errors")],
         impact: ((1.0 + users).log10() / 3.0).min(1.0),
         confidence: 0.9,
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -325,6 +335,7 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
         links: vec![format!("/p/{pid}/goals")],
         impact,
         confidence: 0.7,
+        app_outcomes: r.app_outcomes.clone(),
     })
 }
 
@@ -343,6 +354,7 @@ pub fn from_map(pid: &str, x: &crate::maphealth::Finding) -> Option<Finding> {
         links: vec![format!("/p/{pid}/features")],
         impact: ((1.0 + affected).log10() / 8.0).min(0.5),
         confidence: 0.8,
+        app_outcomes: Vec::new(),
     })
 }
 
@@ -497,10 +509,22 @@ pub fn assemble(
             links: vec![format!("/p/{project}/tickets")],
             impact: 0.0,
             confidence: 0.0,
+            app_outcomes: Vec::new(),
         };
         out.push(action(k.fp.clone(), f, false, None, Some(*k), today));
     }
-    out.sort_by(|a, b| b.rank.total_cmp(&a.rank).then_with(|| a.id.cmp(&b.id)));
+    // At equal rank, a finding linked to an app outcome first (#1077, D-171).
+    out.sort_by(|a, b| {
+        b.rank
+            .total_cmp(&a.rank)
+            .then_with(|| {
+                a.finding
+                    .app_outcomes
+                    .is_empty()
+                    .cmp(&b.finding.app_outcomes.is_empty())
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
     out
 }
 
@@ -605,6 +629,13 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
     match friction {
         Ok(cards) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
         Err(e) => unavailable.push(format!("frictions: {e}")),
+    }
+    // The app outcomes behind each finding (#1077, D-171); a goal's come
+    // with its row.
+    if let Some((m, _)) = &map {
+        for x in out.iter_mut().filter(|x| x.app_outcomes.is_empty()) {
+            x.app_outcomes = crate::outcomes::of_finding(m, &x.kind, &x.subject);
+        }
     }
     Ok((out, unavailable))
 }

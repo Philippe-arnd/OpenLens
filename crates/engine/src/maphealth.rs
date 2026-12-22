@@ -792,6 +792,9 @@ pub struct FeatureContext {
     pub sessions: Vec<FeatureSession>,
     /// Flags active while it was used (#411, from `$flags`), last 30 days.
     pub flags: Vec<FeatureFlag>,
+    /// The app outcomes it serves (#1077, D-171), with their names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Named>,
 }
 
 pub use crate::inforce::FeatureRelease;
@@ -903,6 +906,7 @@ pub async fn feature_context(
     );
     let area = def.as_ref().and_then(|d| d.area.clone());
     Ok(Some(FeatureContext {
+        app_outcomes: crate::outcomes::of_feature(m, &key),
         health: health.features.iter().find(|x| x.key == key).cloned(),
         findings: health
             .findings

@@ -71,6 +71,7 @@ mod mapdays;
 pub mod maphealth;
 pub mod mapsessions;
 pub mod mapshape;
+pub mod outcomes;
 mod pages;
 mod people;
 pub mod person_story;

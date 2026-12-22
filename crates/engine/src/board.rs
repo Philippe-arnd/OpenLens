@@ -757,6 +757,10 @@ pub async fn board_reusing(
         cards.sort_by(|a, b| b.score.total_cmp(&a.score));
     }
     cards.truncate(7);
+    // The app outcomes behind each card (#1077, D-171).
+    if let Some((m, _)) = map {
+        crate::outcomes::tag(m, &mut cards);
+    }
     b.insights = cards;
     b.readiness = readiness;
     b.total_events = i64::try_from(stored.rows).unwrap_or(i64::MAX);

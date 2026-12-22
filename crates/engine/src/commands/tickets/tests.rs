@@ -324,6 +324,7 @@ fn draft_on(day: &str) -> Draft {
             ..t(0.1, 1, false)
         },
         markdown: String::new(),
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -429,6 +430,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
             links: Vec::new(),
             impact: 0.0,
             confidence: 0.0,
+            app_outcomes: Vec::new(),
         },
         since: "2026-12-01".into(),
         proposed: Some(crate::commands::actions::Proposal {
@@ -440,6 +442,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
                     ..t(0.1, 1, false)
                 },
                 markdown: "md".into(),
+                app_outcomes: Vec::new(),
             },
         }),
         approved: None,

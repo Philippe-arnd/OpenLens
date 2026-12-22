@@ -39,6 +39,9 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
             th scope="row" {
                 (a.finding.title)
                 @for e in &a.finding.evidence { br; span.muted.small { (e) } }
+                @if !a.finding.app_outcomes.is_empty() {
+                    br; span.small { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
+                }
                 @if let Some((day, note)) = &a.proposed {
                     br; span.small { "Proposed by an agent on " (day) @if !note.is_empty() { ": " (note) } }
                 }

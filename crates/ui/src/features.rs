@@ -39,6 +39,44 @@ pub struct MapView<'a> {
     pub notice: Option<&'a str>,
 }
 
+/// The map's app outcomes (#1077, D-171): each with its measure and the
+/// features that serve it, then the features that serve none.
+fn app_outcomes(
+    pid: &str,
+    map: Option<&openlens_featuremap::FeatureMap>,
+    g: &openlens_engine::outcomes::Grouped,
+) -> Markup {
+    let name = |k: &str| {
+        map.and_then(|m| m.features.iter().find(|f| f.key == k))
+            .map_or_else(|| k.to_owned(), |f| f.name.clone())
+    };
+    let link = |k: &str| {
+        html! { a href={ "/p/" (pid) "/features/" (url_enc(k)) } { (name(k)) } }
+    };
+    html! {
+        section.card.wide aria-labelledby="app-outcomes-h" {
+            h2 #app-outcomes-h { (icon("star")) "App outcomes" }
+            p.muted.small { "What the app is for, each with the KPI that measures it and the features that move it. Agents write them in the map's " code { "outcomes" } " and each feature's " code { "serves" } "." }
+            ul.plain-list {
+                @for o in &g.outcomes {
+                    li {
+                        strong { (o.name) } " " span.muted.small { "measured by " code { (o.measure) } }
+                        br;
+                        @if o.features.is_empty() {
+                            span.small.status.warn { "no feature serves it" }
+                        } @else {
+                            span.small { "Served by " @for (i, k) in o.features.iter().enumerate() { @if i > 0 { ", " } (link(k)) } }
+                        }
+                    }
+                }
+            }
+            @if !g.serving_none.is_empty() {
+                p.muted.small { "Serve no outcome: " @for (i, k) in g.serving_none.iter().enumerate() { @if i > 0 { ", " } (link(k)) } "." }
+            }
+        }
+    }
+}
+
 /// A line diff of two texts: (`' '` same, `'-'` removed, `'+'` added).
 /// Plain LCS, so bounded to 3000 lines a side (larger: whole replace).
 pub fn line_diff<'a>(old: &'a str, new: &'a str) -> Vec<(char, &'a str)> {
@@ -353,6 +391,8 @@ pub(crate) fn versus(baseline: bool, p: Option<f64>, significant: bool) -> Marku
 pub fn feature_map(v: &MapView<'_>) -> Markup {
     let p = v.p;
     let errors = v.issues.iter().filter(|i| i.level == "error").count();
+    let warnings = v.issues.iter().filter(|i| i.level == "warning").count();
+    let infos = v.issues.len() - errors - warnings;
     let uses = |k: &str| v.live.uses.iter().find(|(f, _, _)| f == k);
     let hits = |e: &str| {
         v.live
@@ -389,9 +429,10 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
             @if let Some(n) = v.notice { (flash(n)) }
             @if !v.issues.is_empty() {
                 section.card.wide {
-                    h2.coral { (icon("alert")) (errors) (if errors == 1 { " error · " } else { " errors · " }) (v.issues.len() - errors) (if v.issues.len() - errors == 1 { " warning" } else { " warnings" }) }
+                    h2.coral { (icon("alert")) (errors) (if errors == 1 { " error · " } else { " errors · " }) (warnings) (if warnings == 1 { " warning" } else { " warnings" })
+                        @if infos > 0 { " · " (infos) " to look at" } }
                     ul.plain-list { @for i in v.issues {
-                        li { span class={ "status " (if i.level == "error" { "bad" } else { "warn" }) } { (i.level) } " " code { (i.path) } " " (i.message) }
+                        li { span class={ "status " (match i.level { "error" => "bad", "warning" => "warn", _ => "muted" }) } { (i.level) } " " code { (i.path) } " " (i.message) }
                     } }
                 }
             }
@@ -439,6 +480,7 @@ pub fn feature_map(v: &MapView<'_>) -> Markup {
                     },
                 ))
             }
+            @if let Some(g) = v.map.and_then(openlens_engine::outcomes::grouped) { (app_outcomes(p.id, v.map, &g)) }
             @if let (Some(m), Some(x)) = (v.map, v.roles) { (role_matrix(p.id, m, x)) }
             @if let Some(h) = v.health { (map_health(p.id, h)) }
             @if let Some(d) = &diff {

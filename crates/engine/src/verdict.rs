@@ -401,6 +401,10 @@ pub struct Report {
     /// verdicts read from the data.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baseline: Option<Baseline>,
+    /// The app outcomes behind the features it touched (#1077, D-171),
+    /// each with those features. Filled by `releases.report`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub app_outcomes: Vec<crate::outcomes::Served>,
 }
 
 /// The board's *release regression* rule (#227), shared by the verdict:
@@ -649,6 +653,7 @@ pub fn compare_for(
         notes: None,
         batch: None,
         baseline: None,
+        app_outcomes: Vec::new(),
     }
 }
 

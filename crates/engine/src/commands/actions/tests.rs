@@ -13,6 +13,7 @@ fn card(kind: &'static str, subject: &str, score: f64) -> Insight {
         score,
         subject: subject.into(),
         figure: None,
+        app_outcomes: Vec::new(),
     }
 }
 
@@ -117,4 +118,36 @@ fn pruning_drops_the_finished_first() {
         "the oldest open one stays"
     );
     assert!(all.iter().all(|t| !done.contains(&t.id.as_str())));
+}
+
+/// At equal rank, a finding linked to an app outcome comes first (#1077,
+/// D-171), whatever the ids say; rank still wins over the link.
+#[test]
+fn at_equal_rank_a_finding_linked_to_an_outcome_comes_first() {
+    let linked = |subject: &str, score: f64| {
+        let mut c = card("stick_driver", subject, score);
+        c.app_outcomes = vec![crate::outcomes::Named {
+            key: "reflect".into(),
+            name: "People reflect".into(),
+        }];
+        from_card("p", &c)
+    };
+    let order = |found: Vec<Finding>| -> Vec<String> {
+        assemble("p", found, &[], &[], d("2026-11-28"))
+            .into_iter()
+            .map(|a| a.finding.subject)
+            .collect()
+    };
+    for (a, b) in [("a", "z"), ("z", "a")] {
+        let got = order(vec![
+            from_card("p", &card("stick_driver", a, 3.0)),
+            linked(b, 3.0),
+        ]);
+        assert_eq!(got[0], format!("stick_driver:{b}"), "{got:?}");
+    }
+    let got = order(vec![
+        from_card("p", &card("stick_driver", "big", 9.0)),
+        linked("small", 3.0),
+    ]);
+    assert_eq!(got[0], "stick_driver:big", "rank first");
 }

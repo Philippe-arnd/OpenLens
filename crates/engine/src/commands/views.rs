@@ -145,7 +145,12 @@ pub(crate) async fn ranked_cards<H: Host>(
     b: &Board,
     release: Option<&str>,
 ) -> Vec<Insight> {
-    rank(b, super::frictions::cards(host, p, release).await)
+    let mut extra = super::frictions::cards(host, p, release).await;
+    // The board's cards name their app outcomes already (#1077, D-171).
+    if let Some((m, _)) = host.feature_map(&p.id).await {
+        crate::outcomes::tag(&m, &mut extra);
+    }
+    rank(b, extra)
 }
 
 /// The overview of map health `h`: score, coverage, features, areas and
@@ -236,7 +241,8 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
 }
 
 /// `featuremap.overview`: map health's score, coverage, features, areas
-/// and adoption ladder.
+/// and adoption ladder, and the features grouped by app outcome when the
+/// map declares some (#1077).
 pub struct MapOverview;
 
 impl Command for MapOverview {
@@ -246,9 +252,13 @@ impl Command for MapOverview {
     type Output = Value;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: FilteredInput) -> Result<Value, Error> {
-        Ok(overview(
-            &health(host, &input.project, &input.filters).await?,
-        ))
+        let (_, m, _) = with_map(host, &input.project).await?;
+        let mut v = overview(&health(host, &input.project, &input.filters).await?);
+        // The features grouped by app outcome (#1077, D-171).
+        if let Some(g) = crate::outcomes::grouped(&m) {
+            v["app_outcomes"] = as_value(&g)?;
+        }
+        Ok(v)
     }
 }
 
@@ -401,6 +411,7 @@ mod tests {
             score,
             subject: title.into(),
             figure: None,
+            app_outcomes: Vec::new(),
         };
         let b = Board {
             insights: vec![
