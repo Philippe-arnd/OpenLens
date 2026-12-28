@@ -62,6 +62,7 @@ mod probes;
 mod reach;
 mod real_journeys;
 mod recurring;
+mod refusals;
 mod release_impact;
 mod releases;
 mod replay_csp;
