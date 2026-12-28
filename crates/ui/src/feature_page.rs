@@ -251,6 +251,9 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
                 }
+                @if !v.ctx.candidates.is_empty() {
+                    (shapes(v.p.id, &v.ctx.candidates, 0))
+                }
                 @if !v.ctx.findings.is_empty() {
                     section.card.wide {
                         h2.coral { (icon("alert")) "Findings" }

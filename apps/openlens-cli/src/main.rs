@@ -354,24 +354,9 @@ fn run(cli: Cli) -> Result<bool, String> {
             views::get(&client()?, project, "feature-map/suggestions", &q)
         }
         Command::Features {
-            action: FeaturesCmd::Relations { project, feature },
-        } => {
-            let q = [("feature", feature.as_deref())];
-            views::get(&client()?, project, "feature-map/relations", &q)
-        }
-        Command::Insights {
-            project,
-            env,
-            role,
-            release,
-        } => {
-            let q = [
-                ("env", env.as_deref()),
-                ("role", role.as_deref()),
-                ("release", release.as_deref()),
-            ];
-            views::get(&client()?, project, "insights", &q)
-        }
+            action: FeaturesCmd::Relations(args),
+        } => views::relations(&client()?, args),
+        Command::Insights(args) => views::insights(&client()?, args),
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),

@@ -37,6 +37,7 @@ pub mod frictions;
 pub mod goals;
 pub mod goto;
 pub mod in_flight;
+pub mod insights;
 pub mod instance_status_page;
 pub mod jobs;
 pub mod maintenance;

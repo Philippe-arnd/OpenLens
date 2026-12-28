@@ -639,12 +639,13 @@ struct FrictionsQuery {
 }
 
 /// `GET /api/projects/{id}/frictions[?days=][&feature=][&path=][&release=][&segment=errors][&env=]`:
-/// `frictions.list` (#961).
+/// `frictions.list` (#961), within the caller's limits (#1149).
 async fn frictions_list(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<FrictionsQuery>,
+    Query(limits): Query<super::limits::LimitsQuery>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
         Ok(p) => p,
@@ -670,6 +671,11 @@ async fn frictions_list(
         release: q.release,
         segment: q.segment,
         environment: q.env,
+        ..frictions::ListInput::default()
+    };
+    let input = match limits.frictions(input) {
+        Ok(i) => i,
+        Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, &e),
     };
     answer(frictions::List::run(&state, &Caller::default(), input).await)
 }

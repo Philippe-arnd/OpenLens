@@ -10,10 +10,12 @@ use openlens_meta::Project;
 use openlens_query::QueryEngine;
 
 use super::{Answered, DAYS, MAX_PEOPLE, Met, Readiness, Sample};
+use crate::candidates::Candidate;
 use crate::commands::{Error, Host};
 use crate::errors::{FINGERPRINT, INTERRUPTED};
 use crate::frictions::{self, derive};
 use crate::insights::MIN_GROUP;
+use crate::mood_score::MIN_PEOPLE;
 use crate::session_digest::Kind;
 use crate::{Filters, INTERACTION, Insight, int, text};
 
@@ -30,19 +32,40 @@ const REQUEST: &str = "concat(coalesce(upper(regexp_match(properties, '\"\\$meth
        '[?#].*$', ''), '[0-9a-fA-F-]{12,}|[0-9]+', 'N', 'g'), '?'))";
 
 /// The `unhappy` cards of project `p` with filters `f`, highest score
-/// first, and what they rest on. Nothing is read past the answers while a
-/// side has too few people; the recordings' frictions are extra, left
-/// out when the recordings cannot be read.
+/// first, and what they rest on.
 pub(crate) async fn cards<H: Host>(
     host: &H,
     p: &Project,
     f: &Filters,
 ) -> Result<(Vec<Insight>, Readiness), Error> {
+    let s = sample(host, p, f, MIN_GROUP).await?;
+    let base = host.public_url().unwrap_or_default();
+    let replays = format!("{}/p/{}/replays", base.trim_end_matches('/'), p.id);
+    let (mut cards, ready) = super::cards(&s, &replays);
+    if let Some((m, _)) = host.feature_map(&p.id).await {
+        crate::outcomes::tag(&m, &mut cards);
+    }
+    Ok((cards, ready))
+}
+
+/// Everything compared between the *Not great* sessions and the others
+/// (#1149), and what it rests on.
+pub(crate) async fn candidates<H: Host>(
+    host: &H,
+    p: &Project,
+    f: &Filters,
+) -> Result<(Vec<Candidate>, Readiness), Error> {
+    let s = sample(host, p, f, MIN_PEOPLE).await?;
+    Ok(super::found::candidates(&s))
+}
+
+/// The answers and what their sessions met. Nothing is read past the
+/// answers while a side has fewer than `min` people; the recordings'
+/// frictions are extra, left out when the recordings cannot be read.
+async fn sample<H: Host>(host: &H, p: &Project, f: &Filters, min: i64) -> Result<Sample, Error> {
     let map = host.feature_map(&p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
     let src = crate::source(map.as_ref().map(|(m, _)| m));
-    let base = host.public_url().unwrap_or_default();
-    let replays = format!("{}/p/{}/replays", base.trim_end_matches('/'), p.id);
     let unavailable = |e: crate::EngineError| Error::Unavailable(e.to_string());
     let answered = answered(host.query(), &p.id, &src, f)
         .await
@@ -52,7 +75,7 @@ pub(crate) async fn cards<H: Host>(
         answered,
         ..Sample::default()
     };
-    if sad >= MIN_GROUP && s.answered.len() as i64 - sad >= MIN_GROUP {
+    if sad >= min && s.answered.len() as i64 - sad >= min {
         s.met = met(host.query(), &p.id, &src, f)
             .await
             .map_err(unavailable)?;
@@ -62,11 +85,7 @@ pub(crate) async fn cards<H: Host>(
         s.recorded = ids;
         s.met.extend(frictions);
     }
-    let (mut cards, ready) = super::cards(&s, &replays);
-    if let Some((m, _)) = &map {
-        crate::outcomes::tag(m, &mut cards);
-    }
-    Ok((cards, ready))
+    Ok(s)
 }
 
 /// The CTE `a`: each person's latest answer over `w` in `src`, the latest

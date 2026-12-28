@@ -20,6 +20,9 @@ pub struct FeatureContext {
     pub health: Option<FeatureHealth>,
     /// Findings about it.
     pub findings: Vec<Finding>,
+    /// The splits, merges and step orders to weigh that it is part of
+    /// (#1149).
+    pub candidates: Vec<crate::mapshape::Shape>,
     /// (canonical role, users, success users), last 30 days.
     pub roles: Vec<(String, i64, i64)>,
     /// (path, events), top 10, last 30 days.
@@ -163,6 +166,12 @@ pub async fn feature_context(
             .findings
             .iter()
             .filter(|x| x.feature.as_deref() == Some(key.as_str()))
+            .cloned()
+            .collect(),
+        candidates: health
+            .candidates
+            .iter()
+            .filter(|x| x.feature == key || x.with.as_deref() == Some(key.as_str()))
             .cloned()
             .collect(),
         roles: r?

@@ -35,6 +35,7 @@ mod goto;
 mod handbook;
 mod hooks;
 mod ingest;
+mod insight_candidates;
 mod instance_status_page;
 mod links;
 mod maintainers;

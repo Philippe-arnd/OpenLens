@@ -37,7 +37,7 @@ const FALLBACK_LABELS: usize = 5;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Finding {
     /// `coverage`, `overlap`, `dead`, `success_never`, `success_always`,
-    /// `undeclared`, `requires`, `too_big`, `too_small`, `step_order`, `drift`,
+    /// `undeclared`, `requires`, `drift`,
     /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999),
     /// `event_missing`, `prop_missing`, `event_undeclared` (#1079).
     pub kind: &'static str,
@@ -144,8 +144,14 @@ pub struct MapHealth {
     pub areas: Vec<AreaHealth>,
     /// The adoption ladder, from `requires`.
     pub ladder: Vec<Rung>,
-    /// Relations inferred from sessions (#283), most shared sessions first.
+    /// Relations inferred from sessions (#283), most shared sessions
+    /// first, at most [`crate::relations::MAX_RELATIONS`].
     pub relations: Vec<crate::relations::Relation>,
+    /// Splits, merges and step orders to weigh, with their numbers
+    /// (#1149, D-218). They do not lower the score.
+    pub candidates: Vec<crate::mapshape::Shape>,
+    /// Candidates not listed ([`crate::mapshape::MAX_PER_KIND`] per kind).
+    pub candidates_left_out: usize,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
     pub unavailable_days: Vec<String>,
     /// The events the map declares, with what arrived in 30 days (#1079,
@@ -474,7 +480,12 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     };
     (out.audience, out.audience_note) = (u.audience, u.audience.note());
     crate::audience::hide(u.audience, &mut out.relations);
-    findings.extend(crate::mapshape::findings(m, &u.sessions, &out.relations));
+    // One or two people are not a way to cut a feature (#1002, D-160).
+    if !u.audience.is_solo() {
+        (out.candidates, out.candidates_left_out) =
+            crate::mapshape::candidates(m, &u.sessions, &out.relations);
+    }
+    out.relations.truncate(crate::relations::MAX_RELATIONS);
     let mut unmapped: Vec<(String, i64)> = unmapped.into_iter().collect();
     unmapped.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     for (route, n) in unmapped.iter().take(10) {

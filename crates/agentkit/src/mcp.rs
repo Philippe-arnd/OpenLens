@@ -154,7 +154,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "map_health",
                 effect: Effect::ReadOnly,
-                description: "How good the pushed feature map is, measured on 30 days of usage: a score out of 100, findings ranked by impact (pages no feature claims, overlapping routes, dead features, success events that never fire or fire on every use, data-feature values not declared, requires contradicted by usage, a feature whose users split into separate paths (split it), two features almost always used together (merge them), steps done in another order than declared, routes new in the latest release that no feature claims, events a feature declares (`events:`) that stopped arriving in the current release or never arrived (`event_missing`, which replaces `success_never` on a success event) or that come without a required property (`prop_missing`), and, as information that does not lower the score, clicks a week on buttons with no data-feature that fall back to their page's feature, with their author labels, and, when the map declares events, the most frequent custom events no feature declares (`event_undeclared`)), each with evidence and a YAML fix, plus the relations inferred between features (lift, which comes first, leads to value) and `declared_events` (each declared event with its feature, properties, events in 30 days and when the last arrived). `audience` comes first: with a `solo` audience (2 identified users at most over 30 days) lift and leads_to_value are null (not enough people to tell) and a feature nobody used is `low_sample` with a `note`, not `dead`. Nothing is applied: edit the file, then push_feature_map.",
+                description: "How good the pushed feature map is, measured on 30 days of usage: a score out of 100, findings ranked by impact (pages no feature claims, overlapping routes, dead features, success events that never fire or fire on every use, data-feature values not declared, requires contradicted by usage, routes new in the latest release that no feature claims, events a feature declares (`events:`) that stopped arriving in the current release or never arrived (`event_missing`, which replaces `success_never` on a success event) or that come without a required property (`prop_missing`), and, as information that does not lower the score, clicks a week on buttons with no data-feature that fall back to their page's feature, with their author labels, and, when the map declares events, the most frequent custom events no feature declares (`event_undeclared`)), each with evidence and a YAML fix, plus `candidates` (features whose users split into separate paths, features almost always used together, steps done in another order than declared: numbers, for you to judge, not in the score), the relations inferred between features and `declared_events` (each declared event with its feature, properties, events in 30 days and when the last arrived). `audience` comes first: with a `solo` audience (2 identified users at most over 30 days) the relations' lift and success are null, `candidates` is empty (not enough people to tell) and a feature nobody used is `low_sample` with a `note`, not `dead`. Nothing is applied: edit the file, then push_feature_map.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -166,19 +166,19 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "feature_context",
                 effect: Effect::ReadOnly,
-                description: "One feature in depth: its definition (area, requires, renamed_from), health and findings, users and success by role, top pages, the ladder rungs it is on, features that require it and its area peers, the features used with it (lift, which comes first, whether it leads to value) and its use per release, each counted with the map version in force when the release came out; `touched_by`: the releases whose changed files are in its code paths, with how many files.",
+                description: "One feature in depth: its definition (area, requires, renamed_from), health and findings, users and success by role, top pages, the ladder rungs it is on, features that require it and its area peers, the features used with it (lift, which comes first, the success of the second with and without the first), its shape `candidates` and its use per release, each counted with the map version in force when the release came out; `touched_by`: the releases whose changed files are in its code paths, with how many files.",
                 input_schema: json!({"type":"object","properties":with(json!({"key":{"description":"The feature's key in the feature map","type":"string"}})),"required":["key"]}),
             },
             ToolSpec {
                 name: "feature_relations",
                 effect: Effect::ReadOnly,
-                description: "Which features are used together, from every session of the last 30 days: per pair, the sessions using both, the lift (how many times more often than chance), which one usually comes first, and whether using the first raises the success of the second (leads to value, significant at p < 0.05); with a `solo` audience (2 identified users at most over 30 days) lift and leads_to_value are null: not enough people to tell. Pass `feature` to keep the pairs it is part of.",
-                input_schema: json!({"type":"object","properties":with(json!({"feature":{"type":"string","description":"A feature key (optional)"}}))}),
+                description: "Which features are used together, from every session of the last 30 days: per pair, the sessions using both, the lift (how many times more often than chance), which one usually comes first, and how often the second succeeds with and without the first. Pass `feature` to keep the pairs it is part of; filter and order them as you judge.",
+                input_schema: json!({"type":"object","properties":with(json!({"feature":{"type":"string","description":"A feature key (optional)"},"min_together":{"type":"integer","minimum":0,"description":"Only pairs used together in this many sessions"},"min_difference":{"type":"number","minimum":0,"maximum":1,"description":"Only pairs whose success differs by this much, up or down"},"sort":{"type":"string","enum":["together","lift","difference","p"],"description":"The order (default: together)"},"limit":{"type":"integer","minimum":1,"maximum":200,"description":"Pairs listed (default 50)"}}))}),
             },
             ToolSpec {
                 name: "suggest_map_changes",
                 effect: Effect::ReadOnly,
-                description: "Changes to make to openlens.features.yaml, ranked by impact, each with its evidence and a YAML patch. Nothing is applied: edit the file, then push_feature_map.",
+                description: "Changes to make to openlens.features.yaml, ranked by impact, each with its evidence and a YAML patch, and `candidates`: features to split, to merge or whose steps come in another order, as numbers for you to judge. Nothing is applied: edit the file, then push_feature_map.",
                 input_schema: json!({"type":"object","properties":with(json!({"limit":{"description":"How many changes at most, 1 to 50 (default: 10)","type":"integer","minimum":1,"maximum":50}}))}),
             },
             ToolSpec {
@@ -263,8 +263,8 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "insights",
                 effect: Effect::ReadOnly,
-                description: "What to focus on: the project's `audience` first (`solo`: 2 identified users at most over 30 days, with `audience_note`; else `normal`), the ranked insight cards (evidence, cohort size, next step), paths to value, readiness (null with a solo audience: not enough people to tell) and role gaps. `unhappy` cards name what the sessions whose latest mood-check answer was Not great met before answering more often than the others' (last 30 days, one session per person; subject `<family>:<what>`: `error`, `request`, `vital`, `feature` or a recorded `friction`), with both shares, both group sizes and the lift, held to a 5% false discovery rate; their `sessions` are up to 3 recorded Not great session ids to read with `session_digest`. `readiness.unhappy` gives both groups' sizes, the 8 people each side needs and `why` no card shows. `ticket_draft` takes them (`kind: insight`, `subject: unhappy:<family>:<what>`).",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
+                description: "What to look at: every comparison OpenLens made on the project, as `candidates` with both groups, their sizes, the difference, its 95% interval and p. Nothing is called a problem: filter, order and judge. Kinds: retention, last places before leaving, use by role, errors by release, finishing a feature, funnel steps, flag cohorts, vitals, conversion, frictions, what the Not great sessions met, and server routes and outgoing hosts that moved. Also `audience`, paths to value, readiness and role gaps.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"kind":{"type":"string","enum":["retention","last_place","role_use","release_errors","finish","funnel_step","flag_errors","flag_value","vital","conversion","friction","unhappy","route","dependency"],"description":"Only this kind of comparison"},"min_size":{"type":"integer","minimum":0,"description":"Only when the smaller group has this many"},"min_difference":{"type":"number","minimum":0,"description":"Only when the difference is this large, up or down, in the candidate's `unit` (a share: 0.1 is ten points)"},"sort":{"type":"string","enum":["p","difference","size"],"description":"The order (default: p). Units differ between kinds: give `kind` with `difference`"},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Candidates listed (default 30)"}}))}),
             },
             ToolSpec {
                 name: "digest",
@@ -477,14 +477,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     return Err(format!("`{k}` is not a feature key"));
                 }
                 // `featuremap.relations` keeps one feature's (#690).
-                let q = feature
-                    .map(|k| format!("?feature={}", enc(&k)))
-                    .unwrap_or_default();
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/feature-map/relations{q}", project(args)),
-                    None,
-                )?;
+                let mut path = format!("/api/projects/{}/feature-map/relations", project(args));
+                for (k, v) in [("feature", feature), ("sort", s(args, "sort"))] {
+                    if let Some(v) = v {
+                        path.push(if path.contains('?') { '&' } else { '?' });
+                        path.push_str(&format!("{k}={}", enc(&v)));
+                    }
+                }
+                let limits = ["min_together", "min_difference", "limit"];
+                crate::mcp_commands::add_numbers(&mut path, args, &limits);
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "goals" => {
@@ -668,6 +670,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 let mut q = Vec::new();
                 let keys: &[&str] = if name == "board" {
                     &["env", "role", "release", "since", "from", "to", "confirm"]
+                } else if name == "insights" {
+                    &["env", "role", "release", "kind", "sort"]
                 } else {
                     &["env", "role", "release"]
                 };
@@ -684,11 +688,15 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     q.push(format!("by={}", enc(&by)));
                 }
                 let (p, q) = (project(args), q.join("&"));
-                let path = match name {
+                let mut path = match name {
                     "insights" => format!("/api/projects/{p}/insights?{q}"),
                     "kpi_report" => format!("/api/projects/{p}/kpi-report?{q}"),
                     _ => format!("/api/projects/{p}/board?{q}"),
                 };
+                if name == "insights" {
+                    let limits = ["min_size", "min_difference", "limit"];
+                    crate::mcp_commands::add_numbers(&mut path, args, &limits);
+                }
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }

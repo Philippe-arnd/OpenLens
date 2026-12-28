@@ -77,6 +77,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **Breaking: insights are comparisons, not conclusions** (#1149, D-218): `insights` (API, MCP, CLI) returns `candidates` in place of `insights`. Each one is a comparison with both groups, their sizes, the difference, its 95% interval and p, whatever its size. Filter with `kind`, `min_size`, `min_difference`, `sort` and `limit`; `left_out` says how many are not listed.
+  - `frictions`: `trend` becomes `difference`, `interval` and `p`, and takes `kind`, `min_sessions`, `min_share`, `min_difference`, `sort` and `limit`. The long pauses come last by default instead of counting for a quarter.
+  - `feature_relations`: every pair used together is there, not only those with 20 sessions. `leads_to_value` becomes `difference`, `interval` and `p` with both sizes, and the answer takes `min_together`, `min_difference`, `sort` and `limit`.
+  - Map health: the findings `too_big`, `too_small` and `step_order` become `candidates` (`split`, `merge`, `step_order`) with their numbers. They no longer lower the score, so a map's score can go up.
+  - `stale_flags`: `flags` gives the page views that carried each settled flag, in place of `ready_to_remove`, `never_seen` and `not_yet`.
+  - What *Not great* sessions met is compared from 3 people on each side instead of 8 in `insights`.
+  - To do: a client that read `insights.insights`, `trend`, `leads_to_value` or `ready_to_remove` must read the new fields.
 - **Breaking: features, accounts, churn and goals give numbers instead of labels** (#1147, D-215, D-216, D-217). OpenLens no longer calls a feature *painful*, an account *at risk* or a goal *off track*; you and your agent read the numbers. A script that reads one of the fields below must be updated.
   - **Feature health** has no verdict: `verdict`, `label`, `tone` and `reasons` go, `missed` (the targets it misses, with value and sample) and `facts` come. A target of the map is met or missed from the first value, with its sample and, for a share, its interval.
   - **How people feel** is given from the first answer, with its range, and its change against the period before has a range too.

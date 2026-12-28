@@ -10,6 +10,9 @@
 //! its p-value passes the family's Benjamini–Hochberg cutoff at a 5% false
 //! discovery rate ([`crate::stats::fdr_cutoff`], D-109), on top of its
 //! size and lift thresholds: the more candidates, the stricter the test.
+//!
+//! The cards are the board page's. `insights` lists every comparison they
+//! are drawn from instead, without these limits ([`found`], #1149, D-218).
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -18,7 +21,11 @@ use crate::{Filters, Result, TaskValue, int, text};
 use openlens_query::QueryEngine;
 
 mod flags;
+pub mod found;
+mod pages;
 pub(crate) use self::flags::*;
+pub(crate) use self::pages::slow_pages;
+use crate::candidates::Candidate;
 
 /// Smallest group size an insight may rest on.
 pub const MIN_GROUP: i64 = 8;
@@ -128,7 +135,7 @@ pub(crate) fn rolled_cohort_base(people: &str, ident: &str, churn: i64) -> Strin
 /// D-059). Places are features: a person's first week counts the uses of
 /// the days whose first use of the feature falls within 7 days of their
 /// first visit, and a churned user's last place is the feature of their
-/// last event.
+/// last event. Also every comparison behind the cards ([`found`]).
 pub(crate) async fn compute(
     q: &QueryEngine,
     project: &str,
@@ -137,7 +144,7 @@ pub(crate) async fn compute(
     ident: &str,
     churn: i64,
     successes: &[(String, String)],
-) -> Result<(Vec<Insight>, Readiness)> {
+) -> Result<(Vec<Insight>, Readiness, Vec<Candidate>)> {
     let q = &q.with_params(&f.params()?);
     let base = rolled_cohort_base(&tables.people90, ident, churn);
     let totals_sql = format!("{base} SELECT count(*) AS n, sum(retained) AS kept FROM cohort");
@@ -151,7 +158,7 @@ pub(crate) async fn compute(
         "{base}, churned AS (SELECT distinct_id, last_seen FROM cohort WHERE retained = 0) \
          SELECT e.feature AS place, count(DISTINCT e.distinct_id) AS users \
          FROM ev e JOIN churned ch ON e.distinct_id = ch.distinct_id AND e.last_ts = ch.last_seen \
-         WHERE e.feature IS NOT NULL GROUP BY e.feature ORDER BY users DESC LIMIT 5"
+         WHERE e.feature IS NOT NULL GROUP BY e.feature ORDER BY users DESC, place LIMIT 100"
     );
     let reach_sql = format!(
         "{base} SELECT r.place, r.users, t.everyone FROM \
@@ -210,6 +217,8 @@ pub(crate) async fn compute(
         judged_users: n_all,
         needed: 2 * MIN_GROUP,
     };
+    let early = rows(early)?;
+    let mut compared = found::retention(&early, n_all, kept_all);
 
     // Stick drivers and the value moment. Every feature with both groups
     // large enough is tested; the drivers are those of the features
@@ -217,7 +226,6 @@ pub(crate) async fn compute(
     if n_all >= 2 * MIN_GROUP {
         let mut tested: Vec<f64> = Vec::new();
         let mut found: Vec<(f64, Vec<Insight>)> = Vec::new();
-        let early = rows(early)?;
         let mut features: Vec<String> = early.iter().filter_map(|r| text(r, "feature")).collect();
         features.sort();
         features.dedup();
@@ -320,6 +328,7 @@ pub(crate) async fn compute(
     let churned = rows(churned)?;
     let reach = rows(reach)?;
     let n_churned = n_all - kept_all;
+    compared.extend(found::last_place(&churned, n_churned, &reach));
     let n_users: i64 = reach.first().map_or(0, |r| int(r, "everyone")).max(1);
     if n_churned >= MIN_GROUP
         && let Some(top) = churned.first()
@@ -358,6 +367,7 @@ pub(crate) async fn compute(
         .iter()
         .filter_map(|r| Some((text(r, "role")?, int(r, "users"))))
         .collect();
+    compared.extend(found::role_use(&roles, &role_users));
     let total_role_users: i64 = role_users.iter().map(|(_, n)| n).sum();
     let mut feats: Vec<String> = roles.iter().filter_map(|r| text(r, "feature")).collect();
     feats.sort();
@@ -420,6 +430,7 @@ pub(crate) async fn compute(
 
     // Release regression.
     let rel = rows(releases)?;
+    compared.extend(found::release(&rel));
     if let [new, old] = rel.as_slice() {
         let rate = |r: &Map<String, Value>| int(r, "bad") as f64 / int(r, "sessions").max(1) as f64;
         let (rn, ro) = (rate(new), rate(old));
@@ -459,7 +470,9 @@ pub(crate) async fn compute(
 
     // Friction: started a feature, rarely reached its success event.
     if let Some(fr) = friction {
-        for r in fr?.rows {
+        let fr = fr?.rows;
+        compared.extend(found::finish(&fr, successes));
+        for r in fr {
             let (feat, started, done) = (
                 text(&r, "feature").unwrap_or_default(),
                 int(&r, "started"),
@@ -490,55 +503,7 @@ pub(crate) async fn compute(
     }
 
     cards.sort_by(|a, b| b.score.total_cmp(&a.score));
-    Ok((cards, readiness))
-}
-
-/// Slow pages, from the vitals already on the board. The next step is the
-/// vital's first action (#408), after its dominant cause when known.
-pub(crate) fn slow_pages(vitals: &[crate::Vital], why: &[crate::VitalReport]) -> Option<Insight> {
-    let v = vitals
-        .iter()
-        .find(|v| v.rating == "poor" && v.samples >= MIN_GROUP)?;
-    let report = why.iter().find(|r| r.name == v.name);
-    let first = report
-        .and_then(crate::VitalReport::first_action)
-        .or_else(|| {
-            crate::vitals_guide(&v.name)
-                .and_then(|g| g.causes.first())
-                .and_then(|c| c.actions.first().copied())
-        })
-        .unwrap_or("Trim images, scripts and blocking requests.");
-    // The guilty element and its page when the SDK named one (#467), else
-    // the worst page.
-    let worst = match report.and_then(|r| r.elements.first()) {
-        Some(c) => format!(" Start with {} on {}.", c.element, c.path),
-        None => report
-            .and_then(|r| r.worst_pages.first())
-            .map_or_else(String::new, |p| format!(" Start with {}.", p.path)),
-    };
-    // A slow first byte spent on the connection or the visitor's network is
-    // not the app's code (#958): said so, and ranked lower.
-    let ttfb = report.and_then(|r| r.ttfb.as_ref());
-    let where_ = ttfb.map_or_else(String::new, |t| format!(". {}", t.sentence()));
-    let not_app = ttfb.is_some_and(|t| t.not_the_app);
-    Some(Insight {
-        kind: "slow_pages",
-        title: format!(
-            "Pages feel slow: {} p75 is {}",
-            v.name,
-            crate::vitals::show(&v.name, v.p75)
-        ),
-        evidence: format!(
-            "{} measurements in the last 7 days, rated poor{where_}",
-            v.samples
-        ),
-        next_step: format!("{first}{worst}"),
-        score: (v.samples as f64).sqrt() * if not_app { 0.2 } else { 0.5 },
-        subject: v.name.clone(),
-        figure: None,
-        app_outcomes: Vec::new(),
-        sessions: Vec::new(),
-    })
+    Ok((cards, readiness, compared))
 }
 
 /// A frequent path into a success event.

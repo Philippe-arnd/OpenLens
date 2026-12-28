@@ -14,6 +14,7 @@ use crate::{AppState, auth};
 
 mod actions;
 mod board;
+pub(crate) mod limits;
 mod tokens;
 mod transfer;
 mod uptime;

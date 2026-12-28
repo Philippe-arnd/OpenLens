@@ -12,10 +12,11 @@
 //! the insight cards.
 //!
 //! Fixed rules (D-014): at most [`MAX_SCAN`] recordings per window, most
-//! recent first; at most [`MAX_GROUPS`] groups ranked by sessions touched
-//! × share (idle weighted by [`IDLE_WEIGHT`]); a trend moves by
-//! [`TREND_POINTS`] or more; a card needs [`CARD_SESSIONS`] sessions and a
-//! share of [`CARD_SHARE`]. A moment without a page of its own is on the
+//! recent first; at most [`MAX_LIMIT`] groups, [`MAX_GROUPS`] unless asked.
+//! The caller sets the limits and the order ([`Pick`], #1149, D-218); each
+//! group gives its share now and in the window before, the difference, its
+//! 95% interval and its p-value. The cards of the board page need
+//! [`CARD_SESSIONS`] sessions and a share of [`CARD_SHARE`]. A moment without a page of its own is on the
 //! last page seen before it; one before the session's first page view is
 //! in a group without a page, labelled [`BEFORE_FIRST_PAGE`].
 
@@ -25,6 +26,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::Insight;
+use crate::candidates::{Candidate, Group as Side};
 use crate::session_digest::{Kind, Moment, clock};
 
 pub(crate) mod derive;
@@ -42,28 +44,23 @@ pub const DEFAULT_DAYS: i64 = 7;
 /// The longest window, in days: it and the window before it stay within
 /// the 30 days recordings are kept.
 pub const MAX_DAYS: i64 = 14;
-/// The most groups returned.
+/// The groups returned when no limit is asked.
 pub const MAX_GROUPS: usize = 20;
+/// The most groups returned.
+pub const MAX_LIMIT: usize = 100;
+/// The most groups `insights` compares with the rest.
+const MAX_COMPARED: usize = 500;
 /// Example sessions per group.
 pub const EXAMPLES: usize = 3;
 /// The most bytes of groups returned (as JSON), under the MCP result
 /// bound (50 KiB) with the rest of the answer.
 pub const MAX_BYTES: usize = 40 * 1024;
-/// A share that moved by this much (5 points) or more is a trend.
-pub const TREND_POINTS: f64 = 0.05;
 /// A group becomes an insight card from this many sessions touched...
 pub const CARD_SESSIONS: usize = 5;
 /// ... and this share of its page's recorded sessions.
 pub const CARD_SHARE: f64 = 0.10;
 /// The most friction cards among the insights.
 pub const CARDS: usize = 3;
-/// The weight of an idle group's score in the ranking (#1009). A pause
-/// of 10 s or more before an action is as often reading or thinking as
-/// struggling, and nearly every long session has one, so at full weight
-/// idle groups led the ranking over the dead clicks, rage clicks and
-/// errors people actually hit. A quarter keeps a very widespread pause
-/// visible without letting it lead a friction of similar size.
-pub const IDLE_WEIGHT: f64 = 0.25;
 /// What a group without a page is: its moments came before the
 /// session's first page view (#1009).
 pub const BEFORE_FIRST_PAGE: &str = "before first page view";
@@ -252,6 +249,83 @@ pub(crate) struct Filter {
     /// The sessions of `environment`, once read from the events: until
     /// then, none is kept.
     pub in_environment: Option<BTreeSet<String>>,
+    /// Which groups are listed, and in what order. It never changes what
+    /// is counted.
+    pub pick: Pick,
+}
+
+/// The order of the groups listed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sort {
+    /// The most sessions touched first, the long pauses after the others:
+    /// a pause of 10 s is as often reading as struggling, and nearly every
+    /// long session has one (#1009).
+    #[default]
+    Default,
+    /// The most sessions touched first, whatever the kind.
+    Sessions,
+    /// The largest share of the page's sessions first.
+    Share,
+    /// The largest change of the share first, up or down.
+    Difference,
+    /// The change the least likely by chance first.
+    P,
+}
+
+impl Sort {
+    /// The names a caller gives.
+    pub const NAMES: [&'static str; 4] = ["sessions", "share", "difference", "p"];
+
+    /// The order named `s`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "sessions" => Some(Self::Sessions),
+            "share" => Some(Self::Share),
+            "difference" => Some(Self::Difference),
+            "p" => Some(Self::P),
+            _ => None,
+        }
+    }
+}
+
+/// The groups the caller keeps (#1149). Nothing asked keeps them all.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Pick {
+    /// Only this kind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Kind>,
+    /// Only groups that touched this many sessions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_sessions: Option<usize>,
+    /// Only groups with this share of their page's sessions, 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_share: Option<f64>,
+    /// Only groups whose share moved by this much, 0 to 1, up or down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_difference: Option<f64>,
+    /// The order.
+    pub sort: Sort,
+    /// Groups listed, 1 to [`MAX_LIMIT`].
+    pub limit: usize,
+    /// The groups are compared with other candidates, not returned: up to
+    /// [`MAX_COMPARED`], without the bound in bytes.
+    #[serde(skip)]
+    pub(crate) compared: bool,
+}
+
+impl Pick {
+    /// Does it keep `g`?
+    fn keeps(&self, g: &Group) -> bool {
+        // A hair of tolerance: 0.6 - 0.5 is a little under 0.1.
+        self.kind.is_none_or(|k| k == g.kind)
+            && self.min_sessions.is_none_or(|n| g.sessions >= n)
+            && self.min_share.is_none_or(|s| g.share >= s - 1e-9)
+            && self
+                .min_difference
+                .is_none_or(|d| g.difference.is_some_and(|x| x.abs() >= d - 1e-9))
+    }
 }
 
 impl Filter {
@@ -388,31 +462,6 @@ pub(crate) fn count(sessions: &[Session], f: &Filter) -> Counted {
     c
 }
 
-/// Which way a group's share moved since the window before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Trend {
-    /// Up by [`TREND_POINTS`] or more.
-    Up,
-    /// Down by [`TREND_POINTS`] or more.
-    Down,
-    /// Within [`TREND_POINTS`].
-    Flat,
-    /// No recorded session saw the page in the window before.
-    Unknown,
-}
-
-/// The trend from the share before (`None`: nothing to compare) to now.
-#[must_use]
-pub fn trend(before: Option<f64>, now: f64) -> Trend {
-    match before {
-        None => Trend::Unknown,
-        Some(b) if now - b >= TREND_POINTS => Trend::Up,
-        Some(b) if b - now >= TREND_POINTS => Trend::Down,
-        Some(_) => Trend::Flat,
-    }
-}
-
 /// A session to read as evidence.
 #[derive(Debug, Clone, Serialize)]
 pub struct Example {
@@ -432,6 +481,8 @@ pub struct Before {
     /// Their share of the page's recorded sessions (none when no recorded
     /// session saw the page).
     pub share: Option<f64>,
+    /// Recorded sessions that saw the page then: what `share` is taken of.
+    pub page_sessions: usize,
 }
 
 /// One group of frictions.
@@ -475,13 +526,16 @@ pub struct Group {
     pub share: f64,
     /// The window before, of the same length.
     pub before: Before,
-    /// Which way the share moved.
-    pub trend: Trend,
+    /// `share` less the share before: 0.1 is ten points more. None when no
+    /// recorded session saw the page in the window before.
+    pub difference: Option<f64>,
+    /// The 95% interval of the difference.
+    pub interval: Option<(f64, f64)>,
+    /// How likely a difference this large is by chance alone; none when it
+    /// cannot be computed.
+    pub p: Option<f64>,
     /// Up to 3 sessions to read, most recent first.
     pub examples: Vec<Example>,
-    /// The rank: sessions touched × share, × [`IDLE_WEIGHT`] for idle.
-    #[serde(skip)]
-    pub score: f64,
 }
 
 /// Rounded to 3 decimals.
@@ -489,16 +543,21 @@ fn round(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
-/// A kind's weight in the ranking: [`IDLE_WEIGHT`] for idle, else 1.
-fn weight(k: Kind) -> f64 {
-    if k == Kind::Idle { IDLE_WEIGHT } else { 1.0 }
+/// The groups `pick` lists, and how many there were.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Ranked {
+    /// The groups, in order and within the bounds.
+    pub groups: Vec<Group>,
+    /// Groups found, before any limit.
+    pub found: usize,
+    /// Of those the limits keep, the ones not listed.
+    pub left_out: usize,
 }
 
-/// The groups of `now`, compared with `before`, ranked by sessions
-/// touched × share × the kind's [`weight`], at most [`MAX_GROUPS`] and [`MAX_BYTES`]; `replays`
-/// is the player's address without the session. Also how many were left
-/// out.
-pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group>, usize) {
+/// The groups of `now`, compared with `before`, that `pick` keeps, in its
+/// order and within its bounds; `replays` is the player's address without
+/// the session.
+pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str, pick: &Pick) -> Ranked {
     let mut out: Vec<Group> = now
         .groups
         .iter()
@@ -513,6 +572,14 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group
             let then = before.groups.get(&key).map_or(0, |b| b.sessions.len());
             let then_base = before.base(page.as_ref());
             let then_share = (then_base > 0).then_some(then as f64 / then_base as f64);
+            let of = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
+            let moved = Candidate::shares(
+                "friction",
+                "",
+                "",
+                ("", of(t.sessions.len()), of(base)),
+                ("", of(then), of(then_base)),
+            );
             Group {
                 kind: *kind,
                 page: page.clone(),
@@ -528,8 +595,14 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group
                 before: Before {
                     sessions: then,
                     share: then_share.map(round),
+                    page_sessions: then_base,
                 },
-                trend: trend(then_share, share),
+                difference: moved.as_ref().map(|c| round(c.difference)),
+                interval: moved
+                    .as_ref()
+                    .and_then(|c| c.interval)
+                    .map(|(low, high)| (round(low), round(high))),
+                p: moved.and_then(|c| c.p),
                 examples: t
                     .sessions
                     .iter()
@@ -540,29 +613,86 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group
                         link: format!("{replays}/{id}?t={ms}"),
                     })
                     .collect(),
-                score: t.sessions.len() as f64 * share * weight(*kind),
             }
         })
         .collect();
+    let found = out.len();
+    out.retain(|g| pick.keeps(g));
+    let moved = |g: &Group| g.difference.map_or(-1.0, f64::abs);
     out.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
+        let first = match pick.sort {
+            Sort::Default => (a.kind == Kind::Idle).cmp(&(b.kind == Kind::Idle)),
+            Sort::Sessions => std::cmp::Ordering::Equal,
+            Sort::Share => b.share.total_cmp(&a.share),
+            Sort::Difference => moved(b).total_cmp(&moved(a)),
+            Sort::P => {
+                a.p.unwrap_or(f64::INFINITY)
+                    .total_cmp(&b.p.unwrap_or(f64::INFINITY))
+            }
+        };
+        first
             .then(b.sessions.cmp(&a.sessions))
+            .then(b.share.total_cmp(&a.share))
             .then_with(|| (a.kind, &a.page, &a.element).cmp(&(b.kind, &b.page, &b.element)))
     });
-    let total = out.len();
+    let matched = out.len();
+    let limit = match (pick.compared, pick.limit) {
+        (true, _) => MAX_COMPARED,
+        (false, 0) => MAX_GROUPS,
+        (false, n) => n.min(MAX_LIMIT),
+    };
     let mut kept = Vec::new();
     let mut bytes = 0usize;
     for g in out {
         let size = serde_json::to_string(&g).map_or(0, |s| s.len()) + 1;
-        if kept.len() >= MAX_GROUPS || bytes + size > MAX_BYTES {
+        if kept.len() >= limit || (!pick.compared && bytes + size > MAX_BYTES) {
             break;
         }
         bytes += size;
         kept.push(g);
     }
-    let cut = total - kept.len();
-    (kept, cut)
+    Ranked {
+        left_out: matched - kept.len(),
+        groups: kept,
+        found,
+    }
+}
+
+/// Each group as a candidate (#1149): its share of its page's recorded
+/// sessions, against the window before. The subject is `<page>:<element>`,
+/// the one `ticket_draft` takes.
+#[must_use]
+pub fn candidates(groups: &[Group], days: i64) -> Vec<Candidate> {
+    let n = |x: usize| i64::try_from(x).unwrap_or(i64::MAX);
+    groups
+        .iter()
+        .map(|g| {
+            let page = g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE);
+            let subject = match &g.element {
+                Some(e) => format!("{page}:{e}"),
+                None => page.to_owned(),
+            };
+            let mut c = Candidate::values(
+                "friction",
+                subject,
+                format!("{}: share of the page's recorded sessions", word(g.kind)),
+                "share",
+                Side {
+                    who: format!("the last {days} days"),
+                    value: g.share,
+                    n: n(g.page_sessions),
+                },
+                Side {
+                    who: format!("the {days} days before"),
+                    value: g.before.share.unwrap_or(0.0),
+                    n: n(g.before.page_sessions),
+                },
+            );
+            (c.interval, c.p) = (g.interval, g.p);
+            c.sessions = g.examples.iter().map(|e| e.session.clone()).collect();
+            c
+        })
+        .collect()
 }
 
 /// What a result was computed over.
@@ -677,14 +807,17 @@ pub fn word(k: Kind) -> &'static str {
     }
 }
 
-/// The top groups that become insight cards: those with an element, at
+/// The top groups that become cards of the board page: those with an element, at
 /// least [`CARD_SESSIONS`] sessions and a share of [`CARD_SHARE`], one
 /// per (page, element), at most [`CARDS`]. The board ranks them among
 /// its insights (#1060).
 #[must_use]
 pub fn card_groups(groups: &[Group]) -> Vec<&Group> {
+    let reach = |g: &Group| g.share * g.sessions as f64;
+    let mut ranked: Vec<&Group> = groups.iter().collect();
+    ranked.sort_by(|a, b| reach(b).total_cmp(&reach(a)));
     let mut out: Vec<&Group> = Vec::new();
-    for g in groups {
+    for g in ranked {
         let (Some(page), Some(element)) = (&g.page, &g.element) else {
             continue;
         };
@@ -733,7 +866,7 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
             ),
             evidence: format!(
                 "{} ({}) on element {quoted}: {} of {} recorded sessions of {page} in {days} days, \
-                 {} {}; {} sessions in the {days} days before ({:?}). Recorded, consenting \
+                 {} {}; {} sessions in the {days} days before. Recorded, consenting \
                  sessions only. Examples: {}",
                 word(g.kind),
                 serde_json::to_string(&g.kind).unwrap_or_default(),
@@ -742,7 +875,6 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
                 g.users,
                 if g.users == 1 { "person" } else { "people" },
                 g.before.sessions,
-                g.trend,
                 links.join(" ")
             ),
             next_step: "Read the example sessions (session_digest), find why the element does not \

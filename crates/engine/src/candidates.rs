@@ -2,10 +2,25 @@
 //! with both sizes, the difference, its 95% interval and its p-value. No
 //! title that concludes, no next step, no score: whoever reads them, the
 //! owner or their agent, decides which ones matter.
+//!
+//! [`pick`] keeps those the caller's limits ([`Pick`]) keep, says how many
+//! were left out, and how many comparisons were made: among many, some
+//! look unlikely by chance alone (D-109, D-218).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::stats;
+
+/// Candidates listed when no limit is asked.
+pub const DEFAULT_LIMIT: usize = 30;
+/// The most candidates listed.
+pub const MAX_LIMIT: usize = 100;
+/// The most bytes of candidates listed (as JSON), under the MCP result
+/// bound (50 KiB) with the rest of the answer.
+pub const MAX_BYTES: usize = 32 * 1024;
+/// The most candidates kept with a board, the least likely by chance
+/// first: it bounds the memory of the boards kept.
+pub const MAX_KEPT: usize = 2_000;
 
 /// One group of a comparison.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -14,7 +29,8 @@ pub struct Group {
     pub who: String,
     /// The measure for them.
     pub value: f64,
-    /// How many of them were measured.
+    /// How many of them were measured. 0: not a group, but a fixed limit
+    /// (a public threshold), or a window in which nothing was measured.
     pub n: i64,
 }
 
@@ -27,7 +43,7 @@ pub struct Candidate {
     pub subject: String,
     /// What was measured, in words.
     pub measure: String,
-    /// `share` (0 to 1), `ms`, `rating` (1 to 5) or `count`.
+    /// `share` (0 to 1), `ms`, `score`, `rating` (1 to 5) or `count`.
     pub unit: &'static str,
     /// The first group.
     pub a: Group,
@@ -40,6 +56,10 @@ pub struct Candidate {
     /// How likely a difference this large is by chance alone (two-sided);
     /// none when it cannot be computed.
     pub p: Option<f64>,
+    /// Example sessions, at most three: their ids, for their replays and
+    /// `session_digest`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
 }
 
 impl Candidate {
@@ -76,13 +96,284 @@ impl Candidate {
             difference: a - b,
             interval: stats::difference(ka, na, kb, nb),
             p: stats::two_proportions_from(1, a, na, b, nb),
+            sessions: Vec::new(),
         })
     }
 
-    /// The smaller of the two groups.
+    /// Two values compared without a spread to test them with: a
+    /// percentile or a mean of each side. No interval and no p-value.
+    #[must_use]
+    pub fn values(
+        kind: &'static str,
+        subject: impl Into<String>,
+        measure: impl Into<String>,
+        unit: &'static str,
+        a: Group,
+        b: Group,
+    ) -> Self {
+        Self {
+            kind,
+            subject: subject.into(),
+            measure: measure.into(),
+            unit,
+            difference: a.value - b.value,
+            a,
+            b,
+            interval: None,
+            p: None,
+            sessions: Vec::new(),
+        }
+    }
+
+    /// How many of the `from.1` who did `from.0` went on to `to.0`: the
+    /// difference is the share lost on the way, with its interval. The
+    /// second group is part of the first, so there is no p-value. None
+    /// when nobody started.
+    #[must_use]
+    pub fn step(
+        kind: &'static str,
+        subject: impl Into<String>,
+        measure: impl Into<String>,
+        from: (&str, i64),
+        to: (&str, i64),
+    ) -> Option<Self> {
+        let n = from.1;
+        let (low, high) = stats::wilson(to.1, n)?;
+        let group = |who: &str, k: i64| Group {
+            who: who.to_owned(),
+            value: k.clamp(0, n) as f64 / n as f64,
+            n,
+        };
+        let mut c = Self::values(
+            kind,
+            subject,
+            measure,
+            "share",
+            group(to.0, to.1),
+            group(from.0, n),
+        );
+        c.interval = Some((low - 1.0, high - 1.0));
+        Some(c)
+    }
+
+    /// The same numbers without their test: the two groups overlap or do
+    /// not measure the same thing, so chance cannot be computed.
+    #[must_use]
+    pub fn untested(mut self) -> Self {
+        (self.interval, self.p) = (None, None);
+        self
+    }
+
+    /// The smaller of the two groups; the only one when the other side is
+    /// not a group.
     #[must_use]
     pub fn size(&self) -> i64 {
-        self.a.n.min(self.b.n)
+        match (self.a.n, self.b.n) {
+            (a, 0) => a,
+            (0, b) => b,
+            (a, b) => a.min(b),
+        }
+    }
+}
+
+/// The candidates kept with a board, and how many comparisons were made.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Compared {
+    /// At most [`MAX_KEPT`], the least likely by chance first.
+    pub list: Vec<Candidate>,
+    /// Comparisons made and not kept.
+    pub not_kept: usize,
+}
+
+impl Compared {
+    /// `list`, sorted and bounded.
+    #[must_use]
+    pub fn of(mut list: Vec<Candidate>) -> Self {
+        sort_by_p(&mut list);
+        let not_kept = list.len().saturating_sub(MAX_KEPT);
+        list.truncate(MAX_KEPT);
+        Self { list, not_kept }
+    }
+}
+
+/// The order of the candidates listed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sort {
+    /// The least likely by chance first.
+    #[default]
+    P,
+    /// The largest difference first, up or down. Units differ between
+    /// kinds: ask for one kind.
+    Difference,
+    /// The largest groups first.
+    Size,
+}
+
+impl Sort {
+    /// The names a caller gives.
+    pub const NAMES: [&'static str; 3] = ["p", "difference", "size"];
+
+    /// The order named `s`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "p" => Some(Self::P),
+            "difference" => Some(Self::Difference),
+            "size" => Some(Self::Size),
+            _ => None,
+        }
+    }
+}
+
+/// What the caller keeps. Nothing asked keeps everything compared.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Pick {
+    /// Only this kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Only when the smaller group has this many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<i64>,
+    /// Only when the difference, up or down, is this large, in the
+    /// candidate's unit (a share: 0.1 is ten points).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_difference: Option<f64>,
+    /// The order.
+    #[serde(default)]
+    pub sort: Sort,
+    /// Candidates listed, 1 to [`MAX_LIMIT`] ([`DEFAULT_LIMIT`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl Pick {
+    /// The limits, checked against the `kinds` the answer can hold.
+    ///
+    /// # Errors
+    /// What is wrong, in words.
+    pub fn check(&self, kinds: &[&str]) -> Result<(), String> {
+        if self.kind.as_deref().is_some_and(|k| !kinds.contains(&k)) {
+            return Err(format!("kind must be one of {}", kinds.join(", ")));
+        }
+        if self.min_size.is_some_and(|n| n < 0) {
+            return Err("min_size must be 0 or more".to_owned());
+        }
+        if self
+            .min_difference
+            .is_some_and(|d| !d.is_finite() || d < 0.0)
+        {
+            return Err("min_difference must be 0 or more".to_owned());
+        }
+        if self.limit.is_some_and(|n| !(1..=MAX_LIMIT).contains(&n)) {
+            return Err(format!("limit must be between 1 and {MAX_LIMIT}"));
+        }
+        Ok(())
+    }
+
+    /// Does it keep `c`?
+    #[must_use]
+    pub fn keeps(&self, c: &Candidate) -> bool {
+        self.kind.as_deref().is_none_or(|k| k == c.kind)
+            && self.min_size.is_none_or(|n| c.size() >= n)
+            // A hair of tolerance: 0.6 - 0.5 is a little under 0.1.
+            && self
+                .min_difference
+                .is_none_or(|d| c.difference.abs() >= d - 1e-9)
+    }
+}
+
+/// One kind of comparison: a family of tests.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Family {
+    /// The kind.
+    pub kind: &'static str,
+    /// Comparisons made.
+    pub compared: usize,
+    /// Those with a p-value.
+    pub tested: usize,
+    /// The false discovery cutoff (D-109): of the comparisons with a p at
+    /// or under it, about 5% are chance. None when none is. Information:
+    /// nothing is hidden by it.
+    pub false_discovery_cutoff: Option<f64>,
+}
+
+/// What [`pick`] returns.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Listed {
+    /// The limits applied.
+    pub filters: Pick,
+    /// Comparisons made, before any limit.
+    pub compared: usize,
+    /// Those the limits keep.
+    pub matched: usize,
+    /// Of `matched`, those not listed: raise `limit` or narrow.
+    pub left_out: usize,
+    /// Comparisons made that the board did not keep (more than
+    /// [`MAX_KEPT`]): not in `matched`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub not_kept: usize,
+    /// The comparisons per kind.
+    pub families: Vec<Family>,
+    /// The candidates.
+    pub candidates: Vec<Candidate>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// The candidates of `all` that `f` keeps, in its order and within the
+/// bounds, and how many there were.
+#[must_use]
+pub fn pick(all: Compared, f: &Pick) -> Listed {
+    let mut families: std::collections::BTreeMap<&'static str, (usize, Vec<f64>)> =
+        std::collections::BTreeMap::new();
+    for c in &all.list {
+        let e = families.entry(c.kind).or_default();
+        e.0 += 1;
+        e.1.extend(c.p);
+    }
+    let families = families
+        .into_iter()
+        .map(|(kind, (compared, ps))| Family {
+            kind,
+            compared,
+            tested: ps.len(),
+            false_discovery_cutoff: stats::fdr_cutoff(&ps, stats::FDR),
+        })
+        .collect();
+    let compared = all.list.len() + all.not_kept;
+    let mut list: Vec<Candidate> = all.list.into_iter().filter(|c| f.keeps(c)).collect();
+    sort_by_p(&mut list);
+    // Stable: ties keep the order of the p-values.
+    match f.sort {
+        Sort::P => {}
+        Sort::Difference => {
+            list.sort_by(|x, y| y.difference.abs().total_cmp(&x.difference.abs()));
+        }
+        Sort::Size => list.sort_by_key(|c| std::cmp::Reverse(c.size())),
+    }
+    let matched = list.len();
+    let limit = f.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let mut candidates = Vec::new();
+    let mut bytes = 0usize;
+    for c in list {
+        let size = serde_json::to_string(&c).map_or(0, |s| s.len()) + 1;
+        if candidates.len() >= limit || bytes + size > MAX_BYTES {
+            break;
+        }
+        bytes += size;
+        candidates.push(c);
+    }
+    Listed {
+        filters: f.clone(),
+        compared,
+        matched,
+        left_out: matched - candidates.len(),
+        not_kept: all.not_kept,
+        families,
+        candidates,
     }
 }
 
@@ -123,5 +414,102 @@ mod tests {
         sort_by_p(&mut list);
         let subjects: Vec<f64> = list.iter().map(|c| c.a.value).collect();
         assert!((subjects[0] - 0.4).abs() < 1e-9 && subjects[2] == 0.0);
+    }
+
+    #[test]
+    fn a_step_gives_the_share_lost_and_a_fixed_limit_is_not_a_group() {
+        let c = Candidate::step("s", "x", "m", ("start", 20), ("end", 8)).unwrap();
+        assert!((c.difference + 0.6).abs() < 1e-9, "{c:?}");
+        let (low, high) = c.interval.unwrap();
+        assert!(low < -0.6 && high > -0.6 && c.p.is_none(), "{c:?}");
+        assert!(Candidate::step("s", "x", "m", ("start", 0), ("end", 0)).is_none());
+        let group = |who: &str, value: f64, n: i64| Group {
+            who: who.into(),
+            value,
+            n,
+        };
+        let v = Candidate::values(
+            "v",
+            "LCP",
+            "p75",
+            "ms",
+            group("now", 4_500.0, 40),
+            group("the limit", 4_000.0, 0),
+        );
+        assert_eq!((v.size(), v.difference), (40, 500.0));
+    }
+
+    #[test]
+    fn the_caller_filters_and_a_cut_answer_says_how_many_it_left_out() {
+        let all: Vec<Candidate> = (0..200)
+            .map(|i| {
+                let (kind, k) = if i % 2 == 0 { ("a", 50) } else { ("b", 12) };
+                Candidate::shares(
+                    kind,
+                    format!("s{i}"),
+                    "m",
+                    ("x", k, 100),
+                    ("y", 10, 100 + i),
+                )
+                .unwrap()
+            })
+            .collect();
+        let got = pick(Compared::of(all.clone()), &Pick::default());
+        assert_eq!((got.compared, got.matched), (200, 200));
+        assert_eq!(got.candidates.len(), DEFAULT_LIMIT);
+        assert_eq!(got.left_out, 200 - DEFAULT_LIMIT);
+        assert_eq!(got.families.len(), 2);
+        assert!(
+            got.families
+                .iter()
+                .all(|f| f.compared == 100 && f.tested == 100)
+        );
+        assert!(got.families[0].false_discovery_cutoff.is_some());
+        let size = serde_json::to_string(&got.candidates).unwrap().len();
+        assert!(size <= MAX_BYTES + DEFAULT_LIMIT, "{size}");
+        // A kind and a difference: the others are counted, not listed.
+        let f = Pick {
+            kind: Some("a".into()),
+            min_difference: Some(0.3),
+            limit: Some(MAX_LIMIT),
+            ..Pick::default()
+        };
+        let got = pick(Compared::of(all.clone()), &f);
+        assert_eq!((got.compared, got.matched), (200, 100));
+        assert!(got.candidates.iter().all(|c| c.kind == "a"));
+        assert_eq!(got.candidates.len() + got.left_out, got.matched);
+        // The size, and the order.
+        let f = Pick {
+            min_size: Some(100),
+            sort: Sort::Size,
+            ..Pick::default()
+        };
+        assert_eq!(pick(Compared::of(all), &f).matched, 200);
+    }
+
+    #[test]
+    fn limits_out_of_bounds_are_refused() {
+        let kinds = ["a"];
+        let bad = [
+            Pick {
+                kind: Some("z".into()),
+                ..Pick::default()
+            },
+            Pick {
+                min_size: Some(-1),
+                ..Pick::default()
+            },
+            Pick {
+                min_difference: Some(f64::NAN),
+                ..Pick::default()
+            },
+            Pick {
+                limit: Some(MAX_LIMIT + 1),
+                ..Pick::default()
+            },
+        ];
+        assert!(bad.iter().all(|p| p.check(&kinds).is_err()));
+        assert!(Pick::default().check(&kinds).is_ok());
+        assert!(Sort::NAMES.iter().all(|s| Sort::parse(s).is_some()));
     }
 }

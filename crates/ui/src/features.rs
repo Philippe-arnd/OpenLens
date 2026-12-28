@@ -288,6 +288,48 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
             ))
         }
         @if !h.relations.is_empty() { (relations(pid, &h.relations)) }
+        @if !h.candidates.is_empty() { (shapes(pid, &h.candidates, h.candidates_left_out)) }
+    }
+}
+
+/// The splits, merges and step orders to weigh (#1149, D-218): their
+/// numbers, and the change folded. Nothing says one should be made.
+pub(crate) fn shapes(
+    pid: &str,
+    list: &[openlens_engine::mapshape::Shape],
+    left_out: usize,
+) -> Markup {
+    let link =
+        |k: &str| html! { a href={ "/p/" (pid) "/features/" (url_enc(k)) } { code { (k) } } };
+    html! {
+        section.card.wide {
+            h2.violet { (icon("layers")) "How features are cut" }
+            div.table-scroll { table.plain {
+                thead { tr { th { "Feature" } th { "What is measured" } (th_num("Share")) (th_num("Sessions")) (th_num("Users")) th { "The change" } } }
+                tbody { @for c in list {
+                    tr {
+                        td { (link(&c.feature)) @if let Some(w) = &c.with { " with " (link(w)) } }
+                        td.small {
+                            (ticks(&c.measure))
+                            @for g in &c.groups {
+                                br; span.muted { (pct(g.share)) " (" (compact(g.users)) @if g.users == 1 { " user" } @else { " users" } "): " (g.units.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) }
+                            }
+                        }
+                        td.num {
+                            (pct(c.share))
+                            @if let Some((low, high)) = c.interval { br; span.muted.small title="Its 95% interval" { (pct(low)) " to " (pct(high)) } }
+                        }
+                        td.num { (compact(c.sessions)) }
+                        td.num { (compact(c.users)) }
+                        td { details.fix { summary { (c.kind.replace('_', " ")) } pre.diff { (c.change) } } }
+                    }
+                } }
+            } }
+            p.muted.small {
+                "Splits, merges and step orders to weigh, from the sessions of the last 30 days. They do not lower the score: whether a feature should change is yours to say."
+                @if left_out > 0 { " " (left_out) " more are not listed." }
+            }
+        }
     }
 }
 
@@ -297,7 +339,7 @@ pub(crate) fn relations(pid: &str, rels: &[openlens_engine::Relation]) -> Markup
         section.card.wide {
             h2.violet { (icon("route")) "Used with" }
             div.table-scroll { table.plain {
-                thead { tr { th { "Before" } th { "After" } (th_num("Sessions together")) (th_num("Lift")) (th_num("Comes first")) th { "Leads to value" } } }
+                thead { tr { th { "Before" } th { "After" } (th_num("Sessions together")) (th_num("Lift")) (th_num("Comes first")) th { "Success of the second" } } }
                 tbody { @for r in rels {
                     tr {
                         td { a href={ "/p/" (pid) "/features/" (url_enc(&r.first)) } { code { (r.first) } } }
@@ -305,14 +347,19 @@ pub(crate) fn relations(pid: &str, rels: &[openlens_engine::Relation]) -> Markup
                         td.num { (compact(r.together)) }
                         td.num { @if let Some(l) = r.lift { (format!("×{l:.1}")) } @else { span.muted title=(NOT_ENOUGH_PEOPLE) { "—" } } }
                         td.num { (pct(r.first_share)) }
-                        td.small { @if r.leads_to_value.is_none() { span.muted { (NOT_ENOUGH_PEOPLE) } } @else { @match (r.success_after, r.success_without) {
-                            (Some(a), Some(w)) => { @if r.leads_to_value == Some(true) { span.status.good { "yes" } " " } (pct(a)) " after vs " (pct(w)) " without" },
+                        td.small { @match (r.success_after, r.success_without) {
+                            (Some(a), Some(w)) => {
+                                (pct(a)) " of " (compact(r.sessions_after)) " after, " (pct(w)) " of " (compact(r.sessions_without)) " without"
+                                @if let Some((low, high)) = r.interval {
+                                    br; span.muted title="The 95% interval of the difference: when it holds 0, chance alone could make it" { (format!("{:+.0} to {:+.0} points", low * 100.0, high * 100.0)) }
+                                } @else if r.lift.is_none() { br; span.muted { (NOT_ENOUGH_PEOPLE) } }
+                            },
                             _ => span.muted { "—" },
-                        } } }
+                        } }
                     }
                 } }
             } }
-            p.muted.small { "From every session of the last 30 days (with the filters above). Lift: how many times more often the two are used in the same session than chance. Leads to value: the second one succeeds more often after the first, and the difference is significant." }
+            p.muted.small { "From every session of the last 30 days (with the filters above). Lift: how many times more often the two are used in the same session than chance. Success of the second: the share of the sessions in which it succeeded, after the first and without it, then the 95% interval of the difference." }
         }
     }
 }

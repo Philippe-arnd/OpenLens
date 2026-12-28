@@ -89,11 +89,31 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "insights",
+        &[
+            "A candidate is one comparison: `a` and `b` (`who`, `value`, `n` the people, sessions or measurements behind it; `n` 0: a fixed limit, or nothing measured), `difference` (a less b, in `unit`), its 95% `interval` and `p`, how likely a difference this large is by chance alone; null when it cannot be computed. `sessions` are examples to read with `session_digest`. A small sample gives a wide interval: it is listed all the same.",
+            "Many comparisons at once always give some small `p` by chance. `families` says how many were made per kind, and `false_discovery_cutoff`: of the comparisons with a `p` at or under it, about 5% are chance; null when none is. It is information: nothing is hidden by it.",
+            "`compared` were made, `matched` pass your `limits`, `left_out` of them are not listed: raise `limit` or narrow. `audience` is `solo` (2 identified users at most over 30 days) or `normal`; with a solo audience the comparisons between people are left out and `readiness` is null. `readiness.unhappy` gives the size of both groups of the mood check, and `why` when a side has under 3 answers. `unavailable` names what could not be read.",
+        ],
+    ),
+    (
+        "feature_relations",
+        &[
+            "`together`: the sessions using both. `lift`: how many times more often than chance. `sessions_after` and `sessions_without`: the sessions using the second after the first, and without it before; `difference`: how much more often the second succeeds in the former, with its 95% `interval` and `p`. It is not proof of a cause. With a `solo` audience (2 identified users at most over 30 days) `lift` and the success are null. `tested` pairs were compared; of those with a `p` at or under `false_discovery_cutoff`, about 5% are chance. `left_out`: pairs that matched and are not listed.",
+        ],
+    ),
+    (
+        "stale_flags",
+        &[
+            "`recent_views`: the production page views of the last 14 days (`recent_days`) that carried the flag, `recent_share` their share of all of them (`page_views`), `earlier_views` those of the 76 days before. A flag off that no recent view carried is out of the code users run; off and never seen, it may be waiting for a change. A flag on for everyone is rarely at 100%: a first page view is sent before the SDK knows its flags, and an open tab keeps old code. `to_remove` says what goes with it.",
+        ],
+    ),
+    (
         "frictions",
         &[
-            "Groups are the friction moments of `session_digest` by (`kind`, `page`, `element`); a click's `element` is what was clicked, and `feature_from: page` marks a `feature` that is only its page's, not one the element names. Kinds: dead_click, rage, u_turn (`page` is the page left within 10 s), correction (`element` is the field's name), idle (10 s or more before an action), error (`element` is the message), failed_request (method, path and status; interrupted ones are left out). Per group: recorded `sessions` and `users` touched, `share` of the page's recorded sessions (`page_sessions`), the window `before` of the same length and its `trend` (up, down, flat, unknown), and 3 `examples` with a player link at the moment: read one with `session_digest`.",
-            "A group without `page` holds the moments before the session's first page view (`page_note`), its share over the sessions with such a moment; other moments without a page of their own are on the last page seen. Ranked by sessions × share (idle weighted 0.25), at most 20. `sample` says what was read: recorded sessions scanned (the 300 most recent at most, `capped`), recorded in the window, and all `sessions` in the window (those with events plus the recorded ones without, so never fewer than `recorded`; `recorded_without_events` counts the latter): shares are over recorded, consenting sessions, not every visitor.",
-            "The top groups also appear in `insights` as `friction` cards (subject `<page>:<element>`), which `ticket_draft` and `record_ticket` take (`kind: insight`, `subject: friction:<page>:<element>`).",
+            "Groups are the friction moments of `session_digest` by (`kind`, `page`, `element`); a click's `element` is what was clicked, and `feature_from: page` marks a `feature` that is only its page's, not one the element names. Kinds: dead_click, rage, u_turn (`page` is the page left within 10 s), correction (`element` is the field's name), idle (10 s or more before an action), error (`element` is the message), failed_request (method, path and status; interrupted ones are left out). Per group: recorded `sessions` and `users` touched, `share` of the page's recorded sessions (`page_sessions`), the window `before` of the same length, with the `difference` of the share, its 95% `interval` and its `p` (null when nothing was recorded before), and 3 `examples` with a player link at the moment: read one with `session_digest`.",
+            "A group without `page` holds the moments before the session's first page view (`page_note`), its share over the sessions with such a moment; other moments without a page of their own are on the last page seen. By default the most sessions come first, the long pauses after the others: a pause is as often reading as struggling. `limits` are those applied, `compared` the groups found, `truncated` those the limits keep that are not listed. `sample` says what was read: recorded sessions scanned (the 300 most recent at most, `capped`), recorded in the window, and all `sessions` in the window (those with events plus the recorded ones without, so never fewer than `recorded`; `recorded_without_events` counts the latter): shares are over recorded, consenting sessions, not every visitor.",
+            "The groups are also `friction` candidates of `insights`.",
         ],
     ),
     (

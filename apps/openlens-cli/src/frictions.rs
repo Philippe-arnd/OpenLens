@@ -31,11 +31,35 @@ pub(crate) struct FrictionsArgs {
     /// absent).
     #[arg(long)]
     env: Option<String>,
+    /// Only this kind: dead_click, rage, u_turn, correction, idle, error or
+    /// failed_request.
+    #[arg(long)]
+    kind: Option<String>,
+    /// Only the groups that touched this many sessions.
+    #[arg(long)]
+    min_sessions: Option<u32>,
+    /// Only the groups with this share of their page's sessions, 0 to 1.
+    #[arg(long)]
+    min_share: Option<f64>,
+    /// Only the groups whose share moved by this much, 0 to 1, up or down.
+    #[arg(long)]
+    min_difference: Option<f64>,
+    /// The order: sessions, share, difference or p (default: the most
+    /// sessions first, long pauses last).
+    #[arg(long)]
+    sort: Option<String>,
+    /// Groups listed, 1 to 100 (default 20).
+    #[arg(long)]
+    limit: Option<u32>,
 }
 
 /// `GET /api/projects/{project}/frictions`, printed.
 pub(crate) fn run(c: &Client, a: &FrictionsArgs) -> Result<bool, String> {
     let days = a.days.map(|n| n.to_string());
+    let sessions = a.min_sessions.map(|n| n.to_string());
+    let share = a.min_share.map(|n| n.to_string());
+    let difference = a.min_difference.map(|n| n.to_string());
+    let limit = a.limit.map(|n| n.to_string());
     let q = [
         ("days", days.as_deref()),
         ("feature", a.feature.as_deref()),
@@ -43,6 +67,12 @@ pub(crate) fn run(c: &Client, a: &FrictionsArgs) -> Result<bool, String> {
         ("release", a.release.as_deref()),
         ("segment", a.segment.as_deref()),
         ("env", a.env.as_deref()),
+        ("kind", a.kind.as_deref()),
+        ("min_sessions", sessions.as_deref()),
+        ("min_share", share.as_deref()),
+        ("min_difference", difference.as_deref()),
+        ("sort", a.sort.as_deref()),
+        ("limit", limit.as_deref()),
     ];
     views::get(c, &a.project, "frictions", &q)
 }

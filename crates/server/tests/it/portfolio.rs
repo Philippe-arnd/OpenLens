@@ -112,12 +112,11 @@ async fn the_digest_without_a_project_has_a_section_per_project() {
     );
 }
 
-/// #1012: `top_insight` is the first card `insights` lists, a friction
-/// card included, even when the kept board holds no card of its own.
+/// #1012: `top_insight` is the first card, a friction card included, even when the kept board holds no card of its own.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_top_insight_is_the_first_card_of_insights_friction_cards_included() {
-    use openlens_engine::Filters;
-    use openlens_engine::commands::{Caller, Command, views};
+async fn the_top_insight_is_the_first_card_friction_cards_included() {
+    use openlens_engine::commands::actions::{self, NextInput};
+    use openlens_engine::commands::{Caller, Command};
 
     let h = harness();
     super::next_actions_frictions::dead_help_links(&h).await;
@@ -126,15 +125,22 @@ async fn the_top_insight_is_the_first_card_of_insights_friction_cards_included()
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     assert!(!board.contains("t show that"), "the board was computed");
 
-    let input = views::FilteredInput {
-        project: "default".into(),
-        filters: Filters::default(),
-    };
-    let insights = views::Insights::run(&h.state, &Caller::default(), input)
-        .await
-        .unwrap();
-    let first = &insights["insights"][0];
-    assert_eq!(first["kind"], "friction", "{insights}");
+    // Its words: `next_actions` lists the same card.
+    let next = actions::Next::run(
+        &h.state,
+        &Caller::default(),
+        NextInput {
+            project: "default".into(),
+            state: None,
+        },
+    )
+    .await
+    .unwrap();
+    let friction = next
+        .actions
+        .iter()
+        .find(|a| a.finding.subject.starts_with("friction:"))
+        .expect("a friction card");
 
     let v = json(get(&h, "/api/portfolio", None, true).await).await;
     let row = v["projects"]
@@ -145,5 +151,9 @@ async fn the_top_insight_is_the_first_card_of_insights_friction_cards_included()
         .cloned()
         .unwrap();
     assert_eq!(row["computing"], false, "{row}");
-    assert_eq!(row["top_insight"], first["title"], "{row}");
+    assert_eq!(
+        row["top_insight"].as_str(),
+        Some(friction.finding.title.as_str()),
+        "{row}"
+    );
 }

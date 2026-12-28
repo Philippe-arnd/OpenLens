@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 
-use crate::agent_kit::{judge, keep_it_running, proposal, release_layers, tool};
+use crate::agent_kit::{keep_it_running, measured, proposal, release_layers, tool};
 use crate::{Api, Body, verify_report};
 
 /// Canned answers by method and path prefix (the first that matches), SQL
@@ -491,38 +491,34 @@ fn set_feature_updates_one_entry_and_pushes_a_map_that_reads_back() {
 }
 
 #[test]
-fn a_flag_is_ready_to_remove_only_once_settled() {
-    let v = judge(
+fn each_settled_flag_comes_with_its_page_views_and_no_verdict() {
+    let v = measured(
         &[
             ("gone", "off"),
             ("draft", "off"),
-            ("lingering", "off"),
-            ("shipped", "on_for_everyone"),
             ("half", "on_for_everyone"),
         ],
-        &[(0, 40), (0, 0), (3, 40), (196, 4), (150, 0)],
+        &[(0, 40), (0, 0), (150, 0)],
         200,
         &["beta"],
     );
-    let keys = |k: &str| -> Vec<String> {
-        v[k].as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|f| f["key"].as_str().map(str::to_owned))
-            .collect()
-    };
-    assert_eq!(keys("ready_to_remove"), ["gone", "shipped"]);
-    assert_eq!(keys("never_seen"), ["draft"]);
-    assert_eq!(keys("not_yet"), ["lingering", "half"]);
+    let flags = v["flags"].as_array().unwrap();
+    assert_eq!(flags.len(), 3, "every settled flag, whatever its use: {v}");
+    assert_eq!(
+        (&flags[0]["recent_views"], &flags[0]["earlier_views"]),
+        (&json!(0), &json!(40))
+    );
+    assert_eq!(flags[1]["earlier_views"], 0);
+    assert_eq!(flags[2]["recent_share"], 0.75);
+    assert_eq!(v["page_views"], 200);
     assert_eq!(v["in_rollout"], json!(["beta"]));
-
-    // Too few page views to judge a flag on for everyone.
-    let small = judge(&[("shipped", "on_for_everyone")], &[(20, 0)], 20, &[]);
-    assert_eq!(small["ready_to_remove"], json!([]));
+    // No page view: no share, not a share of zero.
+    let quiet = measured(&[("gone", "off")], &[(0, 0)], 0, &[]);
+    assert!(quiet["flags"][0]["recent_share"].is_null(), "{quiet}");
 }
 
 #[test]
-fn stale_flags_judges_only_settled_flags_from_production_page_views() {
+fn stale_flags_measures_only_settled_flags_from_production_page_views() {
     let fake = Fake::new(
         vec![(
             "GET",
@@ -542,13 +538,13 @@ fn stale_flags_judges_only_settled_flags_from_production_page_views() {
         },
     );
     let v = tool(&fake, "stale_flags", &json!({ "project": "app" })).unwrap();
-    let ready: Vec<&str> = v["ready_to_remove"]
+    let settled: Vec<&str> = v["flags"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|f| f["key"].as_str())
         .collect();
-    assert_eq!(ready, ["old-editor", "new-nav"]);
+    assert_eq!(settled, ["old-editor", "new-nav"]);
     assert_eq!(v["in_rollout"], json!(["beta", "ramp"]));
 }
 

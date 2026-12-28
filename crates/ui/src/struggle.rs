@@ -5,10 +5,10 @@
 //! to watch. The texts come from the app's pages: escaped, never trusted.
 
 use maud::{Markup, html};
-use openlens_engine::frictions::{BEFORE_FIRST_PAGE, Group, Trend};
+use openlens_engine::frictions::{BEFORE_FIRST_PAGE, Group};
 use openlens_engine::session_digest::{IDLE_MS, Kind, UTURN_MS};
 
-use crate::{compact, icon};
+use crate::{compact, icon, pct};
 
 /// What happened, in words, with the element in bold.
 fn what(g: &Group) -> Markup {
@@ -52,18 +52,13 @@ pub(crate) fn headline(g: &Group) -> Markup {
     }
 }
 
-/// The trend against the window before, in a few words, and its tone.
-fn trend(g: &Group) -> (String, &'static str) {
-    match g.trend {
-        Trend::Up if g.before.sessions == 0 => ("▲ new".into(), "bad"),
-        Trend::Up if g.sessions >= 2 * g.before.sessions => (
-            format!("▲ ×{}", g.sessions / g.before.sessions.max(1)),
-            "warn",
-        ),
-        Trend::Up => ("▲ up".into(), "warn"),
-        Trend::Down => ("▼ down".into(), "good"),
-        Trend::Flat => ("= same".into(), "muted"),
-        Trend::Unknown => ("—".into(), "muted"),
+/// The share of the page's sessions in the window before and now; `new`
+/// when the window before had none, a dash when nothing was recorded then.
+fn trend(g: &Group) -> String {
+    match g.before.share {
+        None => "—".into(),
+        Some(_) if g.before.sessions == 0 => "▲ new".into(),
+        Some(b) => format!("{} → {}", pct(b), pct(g.share)),
     }
 }
 
@@ -85,14 +80,13 @@ pub(crate) fn rows(pid: &str, groups: &[Group], max: usize) -> Markup {
     html! {
         ul.card.struggle role="list" {
             @for g in groups.iter().take(max) {
-                @let (t, tone) = trend(g);
                 li {
                     span.what {
                         span.title { (what(g)) }
                         span.lbl { (g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE)) }
                     }
                     span.n { strong.num { (compact(g.sessions as i64)) } " " span.lbl { @if g.sessions == 1 { "session" } @else { "sessions" } } }
-                    span class={ "trend tone-" (tone) } title="Against the window before, of the same length" { (t) }
+                    span class="trend tone-muted" title="The share of its page's recorded sessions: in the window before, of the same length, then now" { (trend(g)) }
                     @if let Some(href) = watch(pid, g) {
                         a.btn.ghost.sm href=(href) title="Play the latest example at that moment" { (icon("play")) "Watch" }
                     }
@@ -151,14 +145,16 @@ mod tests {
             before: Before {
                 sessions: before,
                 share: Some(0.0),
+                page_sessions: 90,
             },
-            trend: Trend::Up,
+            difference: Some(0.2),
+            interval: Some((0.1, 0.3)),
+            p: Some(0.001),
             examples: vec![Example {
                 session: "s-1".into(),
                 at: "0:42".into(),
                 link: "https://elsewhere.example/p/p1/replays/s-1?t=42000".into(),
             }],
-            score: 0.0,
         }
     }
 

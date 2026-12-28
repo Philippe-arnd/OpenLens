@@ -7,7 +7,7 @@
 //! and map statuses say, and it changes what they claim:
 //! - a release verdict needs no user minimum: it is judged on sessions
 //!   ([`crate::stats::MIN_SESSIONS`] per side) and says so;
-//! - per-person numbers (a relation's lift and *leads to value*, the
+//! - per-person numbers (a relation's lift and difference of success, the
 //!   insights' readiness) are null, "not enough people to tell", never
 //!   `false` or 0;
 //! - a feature the one person never used is `low_sample` with a note,
@@ -69,7 +69,7 @@ impl Audience {
             format!(
                 "Solo audience: {SOLO_MAX_USERS} identified users at most over the last {DAYS} \
                  days. Release verdicts are judged on one person's sessions; per-person numbers \
-                 (lift, leads to value, readiness) are null: {NOT_ENOUGH_PEOPLE}."
+                 (lift, difference of success, readiness) are null: {NOT_ENOUGH_PEOPLE}."
             )
         })
     }
@@ -87,12 +87,12 @@ impl Audience {
 }
 
 /// Null the per-person numbers of `relations` when `a` is solo: their
-/// lift and whether they lead to value are not known.
+/// lift and the difference of success are not known.
 pub fn hide(a: Audience, relations: &mut [Relation]) {
     if a.is_solo() {
         for r in relations {
             r.lift = None;
-            r.leads_to_value = None;
+            (r.difference, r.interval, r.p) = (None, None, None);
         }
     }
 }

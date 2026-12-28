@@ -1,9 +1,11 @@
 //! #961, part 3: the `frictions` tool answers what `frictions.list`
 //! returns, grouping the session digest's friction moments across
-//! recorded sessions, without what the recorder masked; its top groups
-//! become `friction` insight cards a ticket can be drafted from.
+//! recorded sessions, without what the recorder masked; its groups
+//! are `friction` candidates of `insights`, and a ticket can be drafted from
+//! a top one.
 
 use openlens_engine::Filters;
+use openlens_engine::candidates::Pick;
 use openlens_engine::commands::{Caller, Command, frictions, tickets, views};
 
 use super::agent_views::over_mcp;
@@ -180,16 +182,26 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         .expect("the rage on Save");
     assert_eq!(rage["element"], "notes.save", "{rage}");
     assert!(rage["sessions"].as_u64() < dead["sessions"].as_u64());
-    // Ranked by sessions × share, idle weighted lower (#1009).
-    let score = |g: &serde_json::Value| {
-        let weight = if g["kind"] == "idle" {
-            openlens_engine::frictions::IDLE_WEIGHT
-        } else {
-            1.0
-        };
-        g["sessions"].as_f64().unwrap() * g["share"].as_f64().unwrap() * weight
+    // The most sessions first, the long pauses after the others (#1009,
+    // #1149).
+    let place = |g: &serde_json::Value| {
+        let sessions = g["sessions"].as_i64().unwrap();
+        (g["kind"] == "idle", -sessions)
     };
-    assert!(groups.windows(2).all(|w| score(&w[0]) >= score(&w[1])));
+    assert!(groups.windows(2).all(|w| place(&w[0]) <= place(&w[1])));
+    // Nothing was recorded before: no change is claimed.
+    assert!(
+        dead["difference"].is_null() && dead["p"].is_null(),
+        "{dead}"
+    );
+    // The caller's limits, and what they leave out.
+    let one = serde_json::json!({"kind": "rage", "min_share": 0.01, "limit": 1});
+    let one = over_mcp(&h, &token, "frictions", one).await;
+    let kept = one["groups"].as_array().unwrap();
+    assert!(kept.len() == 1 && kept[0]["kind"] == "rage", "{one}");
+    let most = serde_json::json!({"min_sessions": DEAD + 1});
+    let most = over_mcp(&h, &token, "frictions", most).await;
+    assert!(most["groups"].as_array().unwrap().is_empty(), "{most}");
     let text = mcp.to_string();
     for masked in ["Masked", "SECRET", "*****"] {
         assert!(!text.contains(masked), "{masked} leaked: {text}");
@@ -236,41 +248,37 @@ async fn frictions_group_recorded_sessions_without_masked_text() {
         );
     }
 
-    // The top group is a `friction` card among the insights, and a ticket
+    // The top group is a `friction` candidate of the insights, and a ticket
     // can be drafted from it.
-    let input = views::FilteredInput {
+    let input = views::InsightsInput {
         project: "default".into(),
         filters: Filters::default(),
+        pick: Pick {
+            kind: Some("friction".into()),
+            limit: Some(100),
+            ..Pick::default()
+        },
     };
     let insights = views::Insights::run(&h.state, &Caller::default(), input)
         .await
         .unwrap();
-    let card = insights["insights"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["kind"] == "friction" && c["subject"].as_str().unwrap().starts_with("/notes:"))
-        .cloned()
-        .expect("a friction card");
-    assert!(!card["title"].as_str().unwrap().contains("help"));
-    // The dead link's card and `frictions` take its share over the same
-    // page sessions.
+    // The dead link's candidate and `frictions` take its share over the
+    // same page sessions.
     let subject = format!("/notes:{}", dead["element"].as_str().unwrap());
-    let dead_card = insights["insights"]
+    let link = insights["candidates"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["kind"] == "friction" && c["subject"].as_str() == Some(subject.as_str()))
-        .expect("the dead link's card");
-    let of = format!(
-        "{} of {} recorded sessions of /notes",
-        dead["sessions"], dead["page_sessions"]
-    );
-    assert!(
-        dead_card["evidence"].as_str().unwrap().contains(&of),
-        "{dead_card}"
-    );
-    let subject = format!("friction:{}", card["subject"].as_str().unwrap());
+        .find(|c| {
+            c["subject"].as_str() == Some(subject.as_str())
+                && c["measure"].as_str().unwrap().starts_with("Dead clicks")
+        })
+        .expect("the dead link as a candidate");
+    assert_eq!(link["a"]["n"], dead["page_sessions"], "{link}");
+    assert_eq!(link["a"]["value"], dead["share"], "{link}");
+    assert_eq!(link["b"]["n"], 0, "nothing recorded before: {link}");
+    assert!(link["p"].is_null(), "{link}");
+    let subject = format!("friction:{subject}");
     let p = h.state.meta.project("default").unwrap().unwrap();
     let draft = tickets::draft(&h.state, &p, "insight", &subject, "", None)
         .await
