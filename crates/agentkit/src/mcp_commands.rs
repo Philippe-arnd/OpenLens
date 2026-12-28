@@ -284,7 +284,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_ticket_target",
             effect: Effect::Destructive,
-            description: "Set the project's GitHub repository (owner/name); empty unsets it. The issues recorded on it with `record_ticket` are read to know when they close and get the finding on them as a comment, and the findings on its releases are written back to it. OpenLens opens no issue. The GitHub token is set by a person on the Tickets page.",
+            description: "Set the project's GitHub repository (owner/name); empty unsets it. The issues recorded on it with `record_ticket` are read to know when they close and get the finding on them as a comment, and the findings on its releases are written back to it. OpenLens opens no issue. Every project shares the GitHub token, which a person sets on the Tickets page, so this needs an admin token for every project: with another one, file `tickets.target` with `request_approval`.",
             input_schema: json!({"type":"object","properties":with(json!({"repo":{"description":"The GitHub repository as owner/name; empty unsets it","type":"string"}})),"required":["repo"]}),
         },
         ToolSpec {
