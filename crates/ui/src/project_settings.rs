@@ -389,7 +389,7 @@ fn install(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 li.ok[v.map_version.is_some()] {
                     (icon(if v.map_version.is_some() { "task" } else { "alert" }))
                     span { strong { "Feature map" } " " @match v.map_version { Some(n) => { "v" (n) }, None => "none" } }
-                    @if v.map_version.is_none() { span.muted.small { " · push one with " code { "openlens-cli map push" } } }
+                    @if v.map_version.is_none() { span.muted.small { " · push one with " code { "openlens-cli features push" } } }
                 }
             }
         }

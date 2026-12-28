@@ -256,7 +256,7 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
             tool: "verify",
             section: "2. SDK",
         },
-        "Pass the app's release (git SHA or version, from the build) to the SDK, deploy and load a page: each event then carries it, and the verdicts come from that.",
+        "Pass the app's release (git SHA or version, from the build) to the SDK, deploy and load a page: each event then carries it, and releases are compared from that.",
     ),
 ];
 
@@ -521,7 +521,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             w.f.deploys,
             s(
                 "release_step",
-                "Optional: each deploy recorded with its time and commit range, for release notes and the GitHub write-back (verdicts already come from the SDK's release).",
+                "Optional: each deploy recorded with its time and commit range, for release notes and the GitHub write-back (releases are already compared from the SDK's release).",
                 Some("rotate_deploy_hook"),
                 None,
                 false,

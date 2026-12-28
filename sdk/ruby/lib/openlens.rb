@@ -118,7 +118,7 @@ module OpenLens
     end
 
     # Report a server exception. It is sent as $error with $kind "server", so
-    # it is grouped, alerted on and judged per release like a browser error.
+    # it is grouped and compared per release like a browser error.
     # session_id: and trace_id: come from OpenLens.request_context(headers);
     # route: is the route template ("/entries/:id"), never the raw URL.
     # Never raises.

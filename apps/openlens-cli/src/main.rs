@@ -56,7 +56,7 @@ struct Cli {
     /// Admin token.
     #[arg(long, env = "OPENLENS_TOKEN", global = true, hide_env_values = true)]
     token: Option<String>,
-    /// Read times and days in this IANA zone (default: each project's).
+    /// Read times and days in this IANA zone (default: UTC).
     #[arg(long, env = "OPENLENS_TZ", global = true)]
     tz: Option<String>,
     #[command(subcommand)]

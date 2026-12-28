@@ -47,7 +47,7 @@ DMAIC (**D**efine, **M**easure, **A**nalyze, **I**mprove, **C**ontrol) is the Si
 | **Define** | What is value in this app? | your agents | The **feature map** (`openlens.features.yaml`): features, success moments, roles. Agents draft it from the code and keep it current. |
 | **Measure** | What really happens? | **OpenLens** | One script, `identify(user, { role })`, and a backfill from the app's database: usage, sessions, errors, Web Vitals and server routes, each event tagged with its **release** and **environment**. Fixed [KPI definitions](docs/kpis.md). |
 | **Analyze** | Why, and where to look first? | **OpenLens** | Every **comparison**, with both sizes and its uncertainty: what makes users stick, where they churn, which journeys lead to value. Your agent concludes, and the board shows its **findings**. |
-| **Improve** | What do we change? | your agents | `propose_action` turns a card into a drafted ticket; a human approves; the agent files the issue with its own tools, records its link (`record_ticket`) and ships it as a release, optionally behind a flag. |
+| **Improve** | What do we change? | your agents | `propose_action` turns a finding into a drafted ticket; a human approves; the agent files the issue with its own tools, records its link (`record_ticket`) and ships it as a release, optionally behind a flag. |
 | **Control** | Did it work, and does it hold? | **OpenLens** | **Every release compared** with the days before it, with its interval and samples, and the finding your agent records on it written back to GitHub as the `openlens/release` commit status, **each ticket measured** before and after its release, over the days your agent chooses, with **control charts** of its metric, **goals** with trend and projection, **alerts**, and a learning log of what past changes did. |
 
 The loop never ends, by design: what Control measures on this release is what the next cycle defines. That is the whole product, and every screen belongs to one of the five phases.
@@ -211,14 +211,14 @@ The full list, with what is planned, is in [docs/gaps.md](docs/gaps.md) and the 
 
 ## 🔭 Where it's going
 
-The North Star and the plan are in [ROADMAP.md](ROADMAP.md) and [docs/vision.md](docs/vision.md) (D-170). Nothing below is available yet.
+The North Star and the plan are in [ROADMAP.md](ROADMAP.md) and [docs/vision.md](docs/vision.md) (D-170). The first version of all five milestones ships in v0.19.0.
 
 - **M12, the feature map becomes the product's model.** What each feature is for, its quality bar, its events, its rhythm and what users call it, all kept current by agents. A handbook writes itself from it.
 - **M13, How's it going?** One optional question with three answers, tied to the session and the release. OpenLens learns from the answers how people feel, and why.
 - **M14, agents on both sides.**
   - For the coding agents that build your app: a brief before the agent codes, the impact before it merges, standing orders, a decisions inbox and a product memory.
   - For the agents people send to use your app: they are told apart from people.
-- **M15, fast and honest with a few thousand users.** Verdicts as soon as the evidence is clear, a range on every rate, windows that follow your app's rhythm, and what OpenLens cannot see.
+- **M15, fast and honest with a few thousand users.** Comparisons you may read at any time, a range on every rate, windows that follow your app's rhythm, and what OpenLens cannot see.
 - **M16, everything that happens.** The outcomes of AI features, recurring revenue, teams that grow, searches with no result, and the shape of use.
 
 ## 📦 Releases
