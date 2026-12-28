@@ -256,7 +256,7 @@ async fn forms_show_the_field_where_people_give_up() {
     let page = body_text(get(&h, "/p/default/forms", Some(&owner), false).await).await;
     assert!(
         page.contains("signup")
-            && page.contains("66.7%</strong> abandoned")
+            && page.contains("67%</strong> abandoned")
             && !page.contains(" style="),
         "{page}"
     );

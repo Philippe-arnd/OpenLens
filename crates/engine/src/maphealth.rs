@@ -562,8 +562,8 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             None,
             format!("`{route}` is used but belongs to no feature"),
             format!(
-                "{n} pages and clicks in 30 days ({:.1}% of all)",
-                100.0 * *n as f64 / total.max(1) as f64
+                "{n} pages and clicks in 30 days ({} of all)",
+                crate::shares::words(*n as f64 / total.max(1) as f64)
             ),
             Numbers::share(*n, total),
             Some(format!(

@@ -15,11 +15,6 @@ const TOP: usize = openlens_engine::board_curves::FEATURES;
 /// How many tasks the card shows.
 const TASKS: usize = 4;
 
-/// A share with no decimal: "81%".
-fn share(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
-}
-
 /// The map health finding for a success event every user reaches.
 fn always_finding(pid: &str, key: &str) -> String {
     format!(
@@ -143,7 +138,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                                             (feature_link(pid, &x.key, x.name.as_deref().unwrap_or(&x.key), x.declared, f))
                                         }
                                         td title={ (compact(x.users)) (if x.users == 1 { " user" } else { " users" }) } {
-                                            (super::charts::bar_with(adoption, &format!("{} · {}", share(adoption), compact(x.users))))
+                                            (super::charts::bar_with(adoption, &format!("{} · {}", pct(adoption), compact(x.users))))
                                         }
                                         td { (curve(b, c)) }
                                         td.num { (change(c.map(|c| (c.now, c.before)))) }
@@ -221,7 +216,7 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
                     span.small.muted.num { (compact(x.completed)) " done" }
                     span class="delta flat"
                         title=[b.task_time(&x.key).map(|t| format!("Task time: median {}, p90 {}", duration(t.median_secs), duration(t.p90_secs)))] {
-                        (share(rate))
+                        (pct(rate))
                     }
                 };
                 @if shared() { div.task { (row) } }

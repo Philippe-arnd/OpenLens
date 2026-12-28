@@ -149,7 +149,7 @@ fn a_required_property_is_missing_from_the_first_event_without_it() {
     };
     let f = with(100, 11);
     assert_eq!(kinds(&f), [("prop_missing", "entry_saved")], "{f:#?}");
-    assert!(f[0].1.message.starts_with("11.0% of `entry_saved`"));
+    assert!(f[0].1.message.starts_with("11% of `entry_saved`"));
     // *Required* means every one: a single event without it is told, with
     // its share and how sure that share is.
     let one = with(1000, 1);

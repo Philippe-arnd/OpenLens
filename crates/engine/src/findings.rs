@@ -188,7 +188,7 @@ impl Number {
     /// The value (or the one before) as people read it.
     fn shown(&self, v: f64) -> String {
         if self.share {
-            format!("{:.1}%", v * 100.0)
+            crate::shares::words(v)
         } else if v.fract().abs() < 1e-9 {
             format!("{v:.0}")
         } else {

@@ -253,10 +253,10 @@ impl TtfbBreakdown {
             );
         };
         let mut s = format!(
-            "In {} of the {} slow first bytes ({:.0}%), the largest part is {}.",
+            "In {} of the {} slow first bytes ({}), the largest part is {}.",
             lead.samples,
             self.slow_samples,
-            lead.share * 100.0,
+            crate::shares::words(lead.share),
             lead.label
         );
         if let Some(m) = &self.median_ms {

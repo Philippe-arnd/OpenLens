@@ -120,7 +120,9 @@ pub(crate) fn watching(rule: &Rule, now: DateTime<Utc>) -> bool {
 /// What the figures say of the rule, whatever its hours.
 pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
     let subject = rule.subject.as_deref();
-    let show = |v: f64| rule.measure.show(v, subject);
+    // Only a level is compared with the rule's value itself.
+    let level = matches!(rule.condition, Condition::Above | Condition::Below);
+    let show = |v: f64| rule.measure.read(v, rule.value.filter(|_| level), subject);
     let min = i64::from(rule.min_sample);
     let mut c = Check {
         value: got.value,

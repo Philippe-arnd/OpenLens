@@ -94,11 +94,11 @@ fn goal(g: &GoalProgress) -> Markup {
             span { (g.label) ": " }
             @match (g.current, g.progress()) {
                 (Some(now), Some(frac)) => {
-                    strong { (fmt(now)) } " now, target " (fmt(g.target)) " by " (g.deadline)
+                    strong { (fmt(now)) } " now, target " (crate::goals::kpi_limit(g.target, g.share)) " by " (g.deadline)
                     // From the value when the goal was set to the target.
-                    (super::bar_with(frac, &format!("{:.0}% of the way", frac * 100.0)))
+                    (super::bar_with(frac, &format!("{} of the way", pct(frac))))
                 }
-                _ => { "target " (fmt(g.target)) " by " (g.deadline) span.muted { " · measured within the hour" } }
+                _ => { "target " (crate::goals::kpi_limit(g.target, g.share)) " by " (g.deadline) span.muted { " · measured within the hour" } }
             }
             @if let Some(s) = &g.status { " " (status_tag(s)) }
         }
@@ -119,7 +119,7 @@ fn goals(pid: &str, d: &InFlight) -> Markup {
     let body = match &d.suggestion {
         Some(s) => html! {
             p.muted.small {
-                "Suggested: " (s.label) " at " (crate::goals::kpi_fmt(s.target, s.share))
+                "Suggested: " (s.label) " at " (crate::goals::kpi_limit(s.target, s.share))
                 ", from " (crate::goals::kpi_fmt(s.current, s.share)) " now."
             }
         },
@@ -366,7 +366,7 @@ mod tests {
             g.contains("2 goals") && g.contains(&pct(0.09)) && g.contains(&pct(0.06)),
             "{g}"
         );
-        assert!(g.contains(&pct(0.05)) && g.contains("open"), "{g}");
+        assert!(g.contains("target 5%") && g.contains("open"), "{g}");
         let widths: Vec<f64> = g
             .split(r#"class="fg" width=""#)
             .skip(1)

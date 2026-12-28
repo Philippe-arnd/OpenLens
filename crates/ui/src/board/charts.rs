@@ -133,6 +133,8 @@ impl Metric {
     fn show(&self, v: f64) -> String {
         if self.decimals == 0 {
             compact(v.round() as i64)
+        } else if self.unit == "%" {
+            pct(v / 100.0)
         } else {
             format!("{v:.*}{}", self.decimals, self.unit)
         }

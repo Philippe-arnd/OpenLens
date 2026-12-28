@@ -596,14 +596,14 @@ fn told(g: &VitalGuide, h: Option<&HeaviestPart>, elements: &[Culprit]) -> Optio
         Some(h) if h.samples > 0 => format!(
             "{} is {} of {} in {} slow measurements.",
             capital(h.label),
-            pct(h.share),
+            crate::shares::words(h.share),
             g.name,
             h.samples
         ),
         Some(h) => format!(
             "{} is {} of {} on {} of its worst pages.",
             capital(h.label),
-            pct(h.share),
+            crate::shares::words(h.share),
             g.name,
             h.pages
         ),
@@ -627,10 +627,6 @@ fn told(g: &VitalGuide, h: Option<&HeaviestPart>, elements: &[Culprit]) -> Optio
         ));
     }
     (!s.is_empty()).then_some(s)
-}
-
-fn pct(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
 }
 
 fn capital(s: &str) -> String {

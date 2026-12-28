@@ -401,10 +401,7 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
         card.contains("1 samples") && card.contains("Why and what to do"),
         "{card}"
     );
-    assert!(
-        card.contains("72.0%") && card.contains("load time"),
-        "{card}"
-    );
+    assert!(card.contains("72%") && card.contains("load time"), "{card}");
     // Nothing measured: the card says so.
     let html = pages(
         &demo(),

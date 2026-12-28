@@ -793,14 +793,9 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
     let budget = r.budget;
     let triggers = "plus every session with an error or a rage click";
     if r.rate < 1.0 {
-        let pct = r.rate * 100.0;
-        let share = if pct >= 10.0 {
-            format!("{pct:.0}")
-        } else {
-            format!("{pct:.1}")
-        };
+        let share = pct(r.rate);
         format!(
-            "{budget} recordings a day budget: {share} % of yesterday's {} active users, {triggers}.",
+            "{budget} recordings a day budget: {share} of yesterday's {} active users, {triggers}.",
             crate::compact(r.active_users)
         )
     } else if r.day.is_empty() {

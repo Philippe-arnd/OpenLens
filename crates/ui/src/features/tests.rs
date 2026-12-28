@@ -64,7 +64,7 @@ fn map_health_findings_keep_their_order_and_their_suggested_change() {
     let html = map_health("d", &h).into_string();
     csp_clean(&html);
     // The share covered and the counts, and no score (D-253).
-    assert!(html.contains("62.0%") && html.contains("3 warnings"));
+    assert!(html.contains("62%") && html.contains("3 warnings"));
     assert!(html.contains("7 more") && !html.contains("/ 100"), "{html}");
     // In the order given (the engine ranks them), not sorted.
     let at = |s: &str| html.find(s).unwrap();
@@ -392,7 +392,7 @@ fn the_feature_map_holds_who_uses_what_as_a_table() {
         let p = &cls[cls.rfind("hc p").unwrap() + 4..];
         p[..p.find('"').unwrap()].parse().unwrap()
     };
-    assert!(shade("90.0%") > shade("10.0%"), "{reports}");
+    assert!(shade("90%") > shade("10%"), "{reports}");
     let export = &table[row("export")..];
     assert_eq!(export.matches(">—<").count(), 2, "{export}");
     assert!(html.contains("<code>Admin </code> 3 users"), "{html}");

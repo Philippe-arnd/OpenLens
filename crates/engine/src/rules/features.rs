@@ -446,7 +446,6 @@ impl BelowTarget {
     /// `Task completion 72%, target 80% (25 sessions)`.
     #[must_use]
     pub fn words(&self) -> String {
-        let show = |v| targets::show(self.measure, v);
         let on = self
             .page
             .as_deref()
@@ -454,8 +453,8 @@ impl BelowTarget {
         format!(
             "{} {}{on}, target {} ({} {})",
             self.label,
-            show(self.value),
-            show(self.target),
+            targets::show_beside(self.measure, self.value, self.target),
+            targets::show_target(self.measure, self.target),
             self.sample,
             self.unit
         )

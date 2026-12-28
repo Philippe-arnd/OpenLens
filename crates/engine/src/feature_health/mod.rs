@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::frictions::{self, Group};
 use crate::session_digest::Kind;
+use crate::shares::words;
 
 pub(crate) mod read;
 mod signals;
@@ -347,20 +348,6 @@ pub struct MeasuresOut {
     pub ai: Option<crate::ai_outcomes::AiFeature>,
 }
 
-/// `x` as a whole percentage.
-fn pct(x: f64) -> String {
-    format!("{:.0}%", x * 100.0)
-}
-
-/// `x` as a percentage, with a decimal under 10 %.
-fn pct1(x: f64) -> String {
-    if x > 0.0 && x < 0.1 {
-        format!("{:.1}%", x * 100.0)
-    } else {
-        pct(x)
-    }
-}
-
 /// A page's slowness in words, from the dominant part of its slow LCP
 /// measurements (`phase`: a [`crate::vital_parts::PHASES`] key) and, when
 /// it is the first byte, the part its slow first bytes spend most on
@@ -468,7 +455,7 @@ fn adoption(m: &Measures) -> String {
         return format!("{who} used it in the last {DAYS} days{retiring}");
     }
     let share = if u.active > 0 {
-        format!(" ({})", pct(u.users as f64 / u.active as f64))
+        format!(" ({})", words(u.users as f64 / u.active as f64))
     } else {
         String::new()
     };
@@ -516,11 +503,11 @@ fn facts(m: &Measures) -> Vec<String> {
     }
     if let Some(s) = m.errors.share().filter(|_| !lost(Unread::Errors)) {
         let before = m.errors.prev_share().map_or_else(String::new, |p| {
-            format!("; {} in the {DAYS} days before", pct1(p))
+            format!("; {} in the {DAYS} days before", words(p))
         });
         out.push(format!(
             "{} of the sessions that used it hit an error on its pages ({} of {}, last {DAYS} days{before}).",
-            pct1(s),
+            words(s),
             m.errors.with_errors.min(m.errors.sessions),
             m.errors.sessions
         ));
@@ -535,7 +522,7 @@ fn facts(m: &Measures) -> Vec<String> {
                 "session",
                 "sessions"
             ),
-            pct(g.share)
+            words(g.share)
         ));
     }
     let slowest = m
@@ -599,7 +586,7 @@ pub fn describe(key: &str, name: &str, environment: &str, m: Measures) -> Featur
             unchecked.push(format!(
                 "{} target ({}): {why}.",
                 c.label,
-                targets::show(c.measure, c.target)
+                targets::show_target(c.measure, c.target)
             ));
         }
     }

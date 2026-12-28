@@ -102,6 +102,11 @@ fn hook_card(p: &ProjectInfo<'_>, r: &Releases, h: &HookView<'_>) -> Markup {
     }
 }
 
+/// The row of `release` on the Releases page of `project`.
+pub(crate) fn link(project: &str, release: &str) -> String {
+    format!("/p/{project}/releases#release-{}", url_enc(release))
+}
+
 /// Releases (#500, #549): `releases.list`, one row per release with its
 /// users compared with the release before it in the environment (as on
 /// the board: arrow, sign and colour) and the finding on it (#1145), the
@@ -121,6 +126,12 @@ pub fn releases(
             .iter()
             .skip(i + 1)
             .find(|y| y.environment == x.environment)
+    };
+    // One anchor per name: its newest row, whatever the environment.
+    let anchor = |i: usize| {
+        let name = &r.releases.get(i)?.release;
+        let first = r.releases.iter().position(|y| y.release == *name) == Some(i);
+        first.then(|| format!("release-{name}"))
     };
     layout(
         "Releases",
@@ -142,7 +153,7 @@ pub fn releases(
                         Col::Shown("Deployed"), Col::Shown("Time in staging"), Col::Shown("Board"),
                     ],
                     body: html! { @for (i, x) in r.releases.iter().enumerate() {
-                        tr {
+                        tr id=[anchor(i)] {
                             th scope="row" { code { (x.release) } }
                             td { (x.environment) }
                             td { (state_tag(x.state)) }
@@ -225,6 +236,41 @@ pub fn releases(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ticket_says_where_it_comes_from_and_links_to_its_release() {
+        let p = ProjectInfo {
+            id: "demo",
+            name: "Demo",
+            key: "k",
+        };
+        let row = |kind: &str, shipped_in: Option<&str>| crate::TicketRow {
+            title: "Fix it".into(),
+            kind: kind.into(),
+            created: "2026-11-20".into(),
+            url: None,
+            metric: None,
+            shipped_in: shipped_in.map(str::to_owned),
+            outcome: None,
+            by: None,
+            memory: None,
+        };
+        let rows = [
+            row("retire", Some("v2 <b>")),
+            row("route", None),
+            row("later <kind>", None),
+        ];
+        let html = crate::tickets(&p, &rows, &[], ("", false), false).into_string();
+        assert!(html.contains(">A feature to retire<"), "{html}");
+        assert!(html.contains(">A slow route<"), "{html}");
+        assert!(html.contains(">later &lt;kind&gt;<"), "{html}");
+        assert!(
+            html.contains(
+                r##"<a href="/p/demo/releases#release-v2%20%3Cb%3E"><code>v2 &lt;b&gt;</code></a>"##
+            ),
+            "{html}"
+        );
+    }
     use crate::release_verdict::finding;
     use openlens_engine::releases::Release;
 
@@ -264,12 +310,17 @@ mod tests {
             deploy: Some(Status::Failed),
             ..row.clone()
         };
+        // The same name in staging: the link to it still has one target.
+        let staged = Release {
+            environment: "staging".into(),
+            ..row.clone()
+        };
         let r = Releases {
             audience: None,
             days: 90,
             timezone: "UTC".into(),
             measure: "distinct visitors per day, logged in or not",
-            releases: vec![row, failed],
+            releases: vec![row, staged, failed],
             deploys: Vec::new(),
             deploy_hook: None,
             notes: Default::default(),
@@ -286,6 +337,8 @@ mod tests {
             html.contains("/p/demo?env=production&amp;release=v2%20%3Cb%3E"),
             "{html}"
         );
+        let id = r#"id="release-v2 &lt;b&gt;""#;
+        assert_eq!(html.matches(id).count(), 1, "{html}");
         assert!(html.contains("rolled back"));
         assert!(html.contains("1 d 1 h"));
         assert!(!html.contains("v2 <b>"), "escaped");

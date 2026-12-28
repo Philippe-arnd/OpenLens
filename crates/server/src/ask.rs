@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use openlens_engine::commands::ask as ask_cmd;
 use openlens_engine::commands::flags as flags_cmd;
 use openlens_engine::commands::{Caller, Command, Error as CommandError};
+use openlens_engine::shares::words;
 
 use crate::AppState;
 use crate::auth;
@@ -210,9 +211,9 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
     };
     if let Ok(b) = ask_cmd::Board::run(state, &Caller::default(), input).await {
         s.push_str(&format!(
-            "\n## Last 30 days (production)\nDAU {} · WAU {} · MAU {} · stickiness {:.2} · sessions {} · bounce {:.1}% · sessions with errors {:.1}%\n",
+            "\n## Last 30 days (production)\nDAU {} · WAU {} · MAU {} · stickiness {:.2} · sessions {} · bounce {} · sessions with errors {}\n",
             b.users.dau, b.users.wau, b.users.mau, b.users.stickiness, b.sessions.count,
-            100.0 * b.sessions.bounce_rate, 100.0 * b.sessions.error_rate
+            words(b.sessions.bounce_rate), words(b.sessions.error_rate)
         ));
         if !b.releases.is_empty() {
             s.push_str("releases (newest first): release\tusers\tsessions\terror rate\tbounce\n");

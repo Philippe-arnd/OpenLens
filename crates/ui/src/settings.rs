@@ -205,9 +205,9 @@ pub fn tickets(
                     body: html! { @for r in rows {
                         tr {
                             th scope="row" { @match &r.url { Some(u) => a href=(u) { (r.title) }, None => (r.title) } br; span.muted.small { (r.created) } }
-                            td { span.tag.tone-info { (r.kind) } }
+                            td { span.tag.tone-info { (openlens_engine::commands::tickets::from_words(&r.kind)) } }
                             td.small { (r.metric.as_deref().unwrap_or("—")) }
-                            td.small { @match &r.shipped_in { Some(s) => code { (s) }, None => span.muted { "not yet" } } }
+                            td.small { @match &r.shipped_in { Some(s) => a href=(crate::releases::link(p.id, s)) { code { (s) } }, None => span.muted { "not yet" } } }
                             td.small { @match &r.outcome {
                                 Some((w, ev)) => { span class={ "tag tone-" (effect_tone(w)) } { (openlens_engine::findings::words(w)) } br; span.muted { (ev) } @if let Some(by) = &r.by { br; span.muted { (by) } } },
                                 None => span.muted { @if r.shipped_in.is_some() { "Not analysed yet" } @else { "waiting" } },

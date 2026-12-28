@@ -176,6 +176,6 @@ mod tests {
         );
         // A group seen before gives its share then and now.
         let up = rows("p1", &[group(Kind::Rage, "Pay", 10)], 5).into_string();
-        assert!(up.contains("0.0% → 38.0%"), "{up}");
+        assert!(up.contains("0% → 38%"), "{up}");
     }
 }
