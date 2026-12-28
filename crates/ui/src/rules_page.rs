@@ -449,7 +449,7 @@ pub fn rule_form(p: &ProjectInfo<'_>, f: &RuleForm<'_>) -> Markup {
                     }
                     label.field { "Value"
                         input type="number" name="value" min="0" step="any" value=[r.value.map(|v| v.to_string())];
-                        small { "Percent, milliseconds, days or a count, as the measure. For a job, percent of what is usual for it: 200 is twice as long. Empty for nothing." }
+                        small { "Percent, milliseconds, days, a rating or a count, as the measure. For a job, percent of what is usual for it: 200 is twice as long. Empty for nothing." }
                     }
                     label.field { "Over (minutes)"
                         input type="number" name="window_minutes" min="5" max="10080" required value=(r.window_minutes);

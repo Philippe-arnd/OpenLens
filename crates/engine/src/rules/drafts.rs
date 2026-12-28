@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration as Clock, Instant};
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Timelike, Utc};
-use openlens_featuremap::FeatureMap;
+use openlens_featuremap::{Feature, FeatureMap};
 use openlens_meta::Project;
 use serde::Serialize;
 
@@ -30,6 +30,8 @@ const MAX_ROUTES: usize = 5;
 const MAX_HOSTS: usize = 3;
 /// Success events proposed at most, in the map's order.
 const MAX_SUCCESSES: usize = 3;
+/// Targets of the map that get a rule at most.
+const MAX_TARGETS: usize = 20;
 /// Time after which no other draft is computed.
 pub const MAX_TIME: Clock = Clock::from_secs(20);
 
@@ -156,6 +158,7 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
             },
         });
     }
+    out.extend(targets(features));
     if crate::slo::target(host.meta(), &p.id, crate::maintenance::PRODUCTION).is_some() {
         out.push(Plan {
             key: "error-budget".into(),
@@ -167,6 +170,68 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
         });
     }
     out
+}
+
+/// One rule per target the map sets (#1112): the owner's own bar, over a
+/// week, with the sample feature health asks for.
+fn targets(features: &[Feature]) -> Vec<Plan> {
+    let mut out = Vec::new();
+    for f in features {
+        for (name, target) in f.targets.entries() {
+            let Some((measure, condition)) = super::features::of_target(name) else {
+                continue;
+            };
+            out.push(Plan {
+                key: slug("target-", &format!("{name} {}", f.key)),
+                rule: Rule {
+                    measure,
+                    subject: Some(f.key.clone()),
+                    condition,
+                    value: Some(super::features::rule_value(measure, target)),
+                    window_minutes: super::MAX_WINDOW,
+                    min_sample: u32::try_from(super::features::needed(measure)).unwrap_or(0),
+                    ..Rule::default()
+                },
+            });
+        }
+    }
+    out.truncate(MAX_TARGETS);
+    out
+}
+
+/// What the history says of a target: its last week, and how often it was
+/// missed. The value is the map's, never the history's.
+async fn against_target<H: Host>(
+    host: &H,
+    p: &Project,
+    map: Option<&FeatureMap>,
+    rule: &Rule,
+    tz: chrono_tz::Tz,
+    now: DateTime<Utc>,
+) -> (String, Replay) {
+    let show = |v| rule.measure.show(v, None);
+    let mut told = format!(
+        "The feature map sets this target: {}.",
+        rule.value.map(show).unwrap_or_default()
+    );
+    let h = replay::history(host, p, map, rule, now)
+        .await
+        .ok()
+        .flatten();
+    let last = h.as_ref().and_then(|h| h.got.last());
+    told.push_str(&match last.and_then(|g| Some((g.value?, g.sample))) {
+        Some((v, n)) => format!(
+            " The last 7 days: {}, of {n} {}.",
+            show(v),
+            rule.measure.sample().unwrap_or_default()
+        ),
+        None => " Not measured over the last 7 days.".to_owned(),
+    });
+    let r = match h {
+        Some(h) => replay::over(rule, &h, tz, now),
+        None => replay::replay(host, p, rule, tz, now).await,
+    };
+    (told, r)
 }
 
 /// The hours and days in which something happened at every occurrence:
@@ -412,6 +477,8 @@ pub async fn propose<H: Host>(
                 c.text
             );
             (told, replay::replay(host, p, &rule, tz, now).await)
+        } else if rule.measure.by_feature() {
+            against_target(host, p, map.as_ref(), &rule, tz, now).await
         } else if history_days < MIN_DAYS {
             let told = template(&mut rule, history_days);
             (told, replay::replay(host, p, &rule, tz, now).await)

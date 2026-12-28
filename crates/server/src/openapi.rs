@@ -398,7 +398,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PUT",
         "/api/projects/{project}/alert-rules/{key}",
         "write",
-        "Create a rule or change the fields sent, over the stored ones (`null` clears one). `reason` is required. Fields: `state` (`active`, the default of a new rule, or `draft`), `measure` (`events`, `active_users`, `error_sessions`, `failed_requests`, `route_5xx`, `route_p95`, `route_requests`, `dependency_failures`, `success_event`, `web_vital`, `error_budget`, `new_error`, `job_gap` and `job_time`: percent of a job's usual gap or run time), `subject` (a route `POST /api/orders`, a host, a feature key, a Web Vital, a job), `condition` (`above`, `below`, `nothing`, `rises`, `falls`), `value`, `against` (`previous`, `day`, `week`), `window_minutes` (5 to 10080), `min_sample`, `from_hour`, `to_hour`, `days` (`mon` to `sun`), `tz` (required with hours or days), `wait_minutes`, `urgent` (not held by quiet hours). Production only. The author is the token's.",
+        "Create a rule or change the fields sent, over the stored ones (`null` clears one). `reason` is required. Fields: `state` (`active`, the default of a new rule, or `draft`), `measure` (`events`, `active_users`, `error_sessions`, `failed_requests`, `route_5xx`, `route_p95`, `route_requests`, `dependency_failures`, `success_event`, `web_vital`, `error_budget`, `new_error`, `job_gap` and `job_time`: percent of a job's usual gap or run time; of a feature: `completion`, `error_free_sessions`, `feature_lcp_p75`, `feature_inp_p75`, `rating`), `subject` (a route `POST /api/orders`, a host, a feature key, a Web Vital, a job), `condition` (`above`, `below`, `nothing`, `rises`, `falls`), `value`, `against` (`previous`, `day`, `week`), `window_minutes` (5 to 10080), `min_sample`, `from_hour`, `to_hour`, `days` (`mon` to `sun`), `tz` (required with hours or days), `wait_minutes`, `urgent` (not held by quiet hours). Production only. The author is the token's.",
     ),
     (
         "DELETE",
@@ -759,7 +759,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/digest",
         "read",
-        "The weekly digest.",
+        "The weekly digest; `below_target` lists the features that missed a target of the map this week.",
     ),
     (
         "GET",

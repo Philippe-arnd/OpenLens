@@ -44,8 +44,11 @@ impl Measure {
             | Self::Route5xx
             | Self::DependencyFailures
             | Self::JobGap
-            | Self::JobTime => format!("{n}%"),
-            Self::RouteP95 => format!("{n} ms"),
+            | Self::JobTime
+            | Self::Completion
+            | Self::ErrorFreeSessions => format!("{n}%"),
+            Self::RouteP95 | Self::FeatureLcp | Self::FeatureInp => format!("{n} ms"),
+            Self::Rating => format!("{n} of 5"),
             Self::WebVital if subject != Some("CLS") => format!("{n} ms"),
             Self::ErrorBudget if n == "1" => "1 day".into(),
             Self::ErrorBudget => format!("{n} days"),
@@ -84,6 +87,13 @@ impl Measure {
                 subject.unwrap_or("any job")
             ),
             Self::JobTime => format!("Last run of {}", subject.unwrap_or("any job")),
+            Self::Completion => format!("Task completion of {s}"),
+            Self::ErrorFreeSessions => format!("Sessions without an error on {s}"),
+            Self::FeatureLcp => format!("Main content shown (LCP, p75) on the slowest page of {s}"),
+            Self::FeatureInp => {
+                format!("Response to a click (INP, p75) on the slowest page of {s}")
+            }
+            Self::Rating => format!("Mean rating of {s}"),
         }
     }
 

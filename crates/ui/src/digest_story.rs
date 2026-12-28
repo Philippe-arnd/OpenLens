@@ -1,7 +1,8 @@
 //! The weekly digest as a short story (#1064): the week in a few
-//! sentences, then where people struggled, the Web Vitals that got
-//! worse, the accounts at risk and the feedback. The words come from the
-//! engine (`digest_week`); app-sent text is escaped by maud.
+//! sentences, then the targets missed, where people struggled, the Web
+//! Vitals that got worse, the accounts at risk and the feedback. The
+//! words come from the engine (`digest_week`); app-sent text is escaped
+//! by maud.
 
 use crate::*;
 use openlens_engine::Digest;
@@ -23,6 +24,26 @@ pub(crate) fn story(d: &Digest) -> Markup {
 pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
     let links = !shared();
     html! {
+        @if !d.below_target.is_empty() {
+            (crate::features::table_card(
+                "Below target",
+                html! {
+                    h2 { (icon("alert")) "Below target" }
+                    @if links { a href={ "/p/" (pid) "/rules?drafts=1#drafts" } { "Be warned the day it happens" } }
+                },
+                html! { th scope="col" { "Feature" } th scope="col" { "Measure" } (th_num("This week")) (th_num("Target")) (th_num("Sample")) },
+                html! { @for b in &d.below_target {
+                    tr {
+                        th scope="row" { @if links { a href={ "/p/" (pid) "/features/" (url_enc(&b.feature)) } { (b.name) } } @else { (b.name) } }
+                        td { (b.label) @if let Some(p) = &b.page { " " code { (p) } } }
+                        td.num { strong { (openlens_engine::feature_health::targets::show(b.measure, b.value)) } }
+                        td.num.muted { (openlens_engine::feature_health::targets::show(b.measure, b.target)) }
+                        td.num.muted { (b.sample) " " (b.unit) }
+                    }
+                } },
+                html! {},
+            ))
+        }
         @if !d.frictions.is_empty() {
             (crate::features::table_card(
                 "Where people struggled",
@@ -93,6 +114,7 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
 mod tests {
     use super::*;
     use openlens_engine::digest_week::{AccountsWeek, FrictionLine};
+    use openlens_engine::rules::features::BelowTarget;
 
     fn week() -> Digest {
         Digest {
@@ -103,6 +125,17 @@ mod tests {
                 sessions: 9,
                 share: 0.2,
                 before: 2,
+            }],
+            below_target: vec![BelowTarget {
+                feature: "checkout".into(),
+                name: "Checkout <1>".into(),
+                measure: "completion",
+                label: "Task completion",
+                target: 0.8,
+                value: 0.6,
+                sample: 25,
+                unit: "sessions",
+                page: None,
             }],
             accounts: Some(AccountsWeek {
                 at_risk: 1,
@@ -118,6 +151,10 @@ mod tests {
         let page = render(parts("p1", &d));
         assert!(!page.contains("<b>Pay"), "{page}");
         assert!(page.contains("/p/p1/audience"), "{page}");
+        assert!(
+            page.contains("Checkout &lt;1&gt;") && page.contains("60%") && page.contains("80%")
+        );
+        assert!(!render(parts("p1", &Digest::default())).contains("Below target"));
         let shared = render(render_shared(|| parts("p1", &d)));
         assert!(!shared.contains("/p/p1/"), "{shared}");
     }

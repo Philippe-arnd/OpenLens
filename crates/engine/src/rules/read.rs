@@ -89,7 +89,7 @@ pub(crate) struct NewError {
 }
 
 /// The rows of production that `slots` need, and nothing older.
-fn within(slots: &[Slot]) -> Option<String> {
+pub(super) fn within(slots: &[Slot]) -> Option<String> {
     let from = slots.iter().map(|s| s.from).min()?;
     let to = slots.iter().map(|s| s.to).max()?;
     Some(format!(
@@ -117,6 +117,7 @@ pub(crate) async fn figures(
         }
         Measure::DependencyFailures => host_figures(q, project, asks).await,
         Measure::WebVital => vital_figures(q, project, asks).await,
+        m if m.by_feature() => super::features::figures(q, project, map, m, asks).await,
         _ => counted(q, project, map, measure, asks).await,
     }
 }
@@ -604,6 +605,9 @@ pub(crate) async fn series(
     };
     let mut params = Params::new();
     let part = format!("CAST({} AS VARCHAR)", g.sql());
+    if m.by_feature() {
+        return super::features::series(q, project, map, ask, (part, w), n).await;
+    }
     let subject = ask.subject.as_deref();
     let named: Vec<&str> = subject.into_iter().collect();
     let sql = match m {

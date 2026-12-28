@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::hours::Hours;
 use super::read::{self, Ask, Got, Slot};
 use super::words::{duration, number};
-use super::{Against, Condition, Measure, Rule, State, incident};
+use super::{Against, Condition, Measure, Rule, State, Subject, incident};
 use crate::commands::Host;
 use crate::commands::alerts::{Seen, notify, track_at};
 
@@ -351,7 +351,7 @@ async fn read_all<H: Host>(
     let mut out = HashMap::new();
     let map = if rules
         .iter()
-        .any(|(_, r, _)| r.measure == Measure::SuccessEvent)
+        .any(|(_, r, _)| r.measure.subject() == Subject::Feature)
     {
         host.feature_map(&p.id).await.map(|(m, _)| m)
     } else {
