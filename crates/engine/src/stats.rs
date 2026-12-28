@@ -94,19 +94,6 @@ pub fn fdr_cutoff(ps: &[f64], q: f64) -> Option<f64> {
         .map(|(_, p)| *p)
 }
 
-/// `p` is a discovery under `cutoff` (from [`fdr_cutoff`]).
-#[must_use]
-pub fn discovered(cutoff: Option<f64>, p: f64) -> bool {
-    cutoff.is_some_and(|c| p <= c)
-}
-
-/// Which of `ps` are discoveries at false discovery rate `q`.
-#[must_use]
-pub fn benjamini_hochberg(ps: &[f64], q: f64) -> Vec<bool> {
-    let cut = fdr_cutoff(ps, q);
-    ps.iter().map(|p| discovered(cut, *p)).collect()
-}
-
 /// The 95% interval of the difference of two shares, `k1` of `n1` less
 /// `k2` of `n2`: Newcombe's hybrid score method (1998, method 10), built
 /// from the two Wilson intervals, so it holds with small groups too. None
@@ -147,6 +134,12 @@ pub fn wilson(k: i64, n: i64) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which of `ps` are discoveries at false discovery rate `q`.
+    fn benjamini_hochberg(ps: &[f64], q: f64) -> Vec<bool> {
+        let cut = fdr_cutoff(ps, q);
+        ps.iter().map(|p| cut.is_some_and(|c| *p <= c)).collect()
+    }
 
     #[test]
     fn a_difference_of_shares_matches_newcombe_and_widens_on_a_few() {

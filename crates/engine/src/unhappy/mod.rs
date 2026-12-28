@@ -28,11 +28,6 @@ pub(crate) mod read;
 
 /// The window the answers are read over, in days.
 pub const DAYS: i64 = 30;
-/// The fewest people a measure of a feedback theme happened to before its
-/// gap is called clear (`feedback_behaviour`).
-pub const MIN_MET: i64 = 3;
-/// The smallest gap called clear there: 10 points.
-pub const MIN_GAP: f64 = 0.10;
 /// The recorded *Not great* sessions a comparison carries.
 pub const EXAMPLES: usize = 3;
 /// The most people whose latest answer is read, the latest first.
