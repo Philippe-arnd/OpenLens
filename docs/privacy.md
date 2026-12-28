@@ -20,6 +20,10 @@ What OpenLens stores, for how long, where, and what it never stores. Everything 
 - **Dashboard users:** email, name, role, time zone, last sign-in, and when they last viewed each project's board with hashes of what it showed, for *Since your visit* (D-168; removed with the user). Login links and sessions are signed; secrets (S3) are sealed.
 - **Audit log** of admin actions (who, when, what), kept for the life of the install.
 
+## Uptime checks and your server's network
+
+When an uptime check gets no answer, the server tells an app that is down from its own lost network by opening a TCP connection to port 443 of public DNS resolvers (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`, `2606:4700:4700::1111`), closed at once (#1162, D-190). Nothing is sent; they see your server's address. It also tries once after the start, when an app first answers. It never happens while no project has an app address.
+
 ## On the visitor's device
 
 - **By default**, the SDK keeps in the browser's `localStorage` (no cookie): an anonymous id, the session id and its last activity (and whether that session is recorded, and whether it sends the sampled events of D-107), what `identify` was given (user id, role, account, plan, and the properties flag rules target) with a hash of it and the day it was last sent, the active flags and variants, and which surveys were answered. When the page closes with more to send than the browser allows, the unsent requests (events and replay chunks) are kept there too, for at most 24 hours and 256 KB, and sent on the next visit (#433); withdrawing consent deletes them. Some regulators treat `localStorage` like a cookie: ask for consent where that applies, and the SDK respects it.
