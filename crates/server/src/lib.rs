@@ -351,6 +351,11 @@ type Job = fn(AppState) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()
 /// copy and compaction take turns on one lock, as they did in one loop.
 async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     use tokio::time::{MissedTickBehavior, interval_at};
+    // A board that a job asks for is nobody looking at it (D-264).
+    let state = AppState {
+        boards: state.boards.for_jobs(),
+        ..state
+    };
     tokio::spawn(update::update_check());
     let heavy = Arc::new(tokio::sync::Mutex::new(()));
     // Identity tables filled from the files once, after an upgrade (#450).
@@ -566,7 +571,10 @@ fn compact(state: &AppState) -> Result<(), String> {
             let ids: std::collections::HashSet<String> = recent.into_iter().collect();
             match openlens_storage::erase(&state.data_dir, &p.id, &ids) {
                 Ok(0) => {}
-                Ok(_) => state.boards.closed().project_changed(&p.id),
+                Ok(_) => {
+                    state.boards.forget(&p.id);
+                    state.boards.closed().project_changed(&p.id);
+                }
                 Err(err) => tracing::warn!(project = %p.id, %err, "erasure re-apply failed"),
             }
         }

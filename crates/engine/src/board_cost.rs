@@ -6,9 +6,8 @@
 //!   comes from the rollups when the board would read it there (D-040,
 //!   D-047): closed, rolled up in `person_day` and `session_day` with the
 //!   map in force, and strictly inside the span (its first and last days
-//!   are cut by time, so they are read from the events). In a zone off UTC
-//!   the daily series and the features block read the window's events
-//!   (D-040), so every day of the window counts as read from the events.
+//!   are cut by time, so they are read from the events), whatever the
+//!   reader's zone (D-262).
 //! - **Bytes and rows**: those of the stored segments of the days read
 //!   from the events, from the file sizes and the Parquet footers
 //!   (`QueryEngine::day_sizes`); a day with no events costs nothing.
@@ -127,18 +126,11 @@ pub(crate) fn cost(
     sizes: &[DaySize],
     now: DateTime<Utc>,
 ) -> Estimate {
-    // Off UTC, the daily series and the features block read the window's
-    // events (D-040).
-    let zone_days = crate::board_people::utc_days(
-        &f.tz,
-        (now - Duration::seconds(win.current.start)).date_naive(),
-        now.date_naive(),
-    );
     let mut raw = BTreeSet::new();
     let mut from_rollups = BTreeSet::new();
-    for (span, whole) in [(win.current, zone_days), (win.previous, true)] {
+    for span in [win.current, win.previous] {
         for (d, rollup) in days_of(span, rolled, now) {
-            if rollup && whole {
+            if rollup {
                 from_rollups.insert(d);
             } else {
                 raw.insert(d);
@@ -277,19 +269,25 @@ mod tests {
         assert!(e.raw_days > CONFIRM_DAYS && !e.confirm, "{e:?}");
     }
 
+    /// A long range off UTC reads only the days its two spans start and end
+    /// in from the events (#1197, D-262), so it runs without asking.
     #[test]
-    fn off_utc_the_window_is_read_from_the_events() {
+    fn off_utc_a_long_range_comes_from_the_rollups_too() {
         let now = at("2026-11-26T12:00:00Z");
-        let sizes = stored("2026-10-01", "2026-11-26");
+        let sizes = stored("2026-01-01", "2026-11-26");
         let all: BTreeSet<NaiveDate> = sizes.iter().map(|s| s.day).collect();
-        let (win, mut f) = range("2026-11-01", "2026-11-10", now);
-        let utc = cost(&win, &f, &all, &sizes, now);
-        f.tz = "Europe/Paris".into();
-        let paris = cost(&win, &f, &all, &sizes, now);
-        assert!(paris.raw_days > utc.raw_days, "{paris:?}");
-        assert!(
-            paris.rollup_days > 0,
-            "the comparison still reads the rollups"
-        );
+        let (from, to) = (day("2026-09-01"), day("2026-11-10"));
+        for tz in ["Europe/Paris", "America/Los_Angeles"] {
+            let f = Filters {
+                tz: tz.into(),
+                window: Window::Range { from, to },
+                ..Filters::default()
+            };
+            let win = crate::board_range::range(tz, from, to, now).unwrap();
+            let e = cost(&win, &f, &all, &sizes, now);
+            assert!(e.rollup_days > CONFIRM_DAYS, "{tz}: {e:?}");
+            assert!(e.raw_days <= 4, "{tz}: {e:?}");
+            assert!(!e.confirm, "{tz}: {e:?}");
+        }
     }
 }
