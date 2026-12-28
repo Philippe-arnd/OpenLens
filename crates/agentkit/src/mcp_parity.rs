@@ -160,6 +160,7 @@ const TOOL_OF: &[(&str, &str)] = &[
     // What the data allow to say (#1095).
     ("evidence.compare", "evidence_compare"),
     ("evidence.chart", "evidence_chart"),
+    ("evidence.budget", "evidence_budget"),
     // The app's rhythm (#1098).
     ("use.rhythm", "rhythm"),
 ];

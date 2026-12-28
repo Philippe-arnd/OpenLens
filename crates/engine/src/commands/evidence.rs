@@ -8,6 +8,8 @@
 //! - `evidence.chart` (#1096, D-244): a measure period by period, with the
 //!   limits of its normal variation and what the rules asked for cost in
 //!   false alarms. Written in [`crate::evidence::chart`].
+//! - `evidence.budget` (#1100, D-245): what the traffic can teach about a
+//!   change before it ships. Written in [`crate::evidence::budget`].
 
 use chrono::{Datelike, NaiveDate};
 use openlens_featuremap::FeatureMap;
@@ -16,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::control_chart::Rules;
+use crate::evidence::budget;
 use crate::evidence::chart::{self, Series};
 use crate::evidence::compare::{Basis, Comparison, Request};
 use crate::evidence::{Measure, Scope};
@@ -353,6 +356,80 @@ impl Command for Chart {
             rules,
         };
         chart::read(&open.scope(host, of), &request)
+            .await
+            .map_err(failed)
+    }
+}
+
+/// The input of `evidence.budget`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BudgetInput {
+    /// Project id.
+    pub project: String,
+    /// The measure the change should move: a [`Measure`]'s key.
+    pub measure: String,
+    /// A feature's key: the change touches those who reach it.
+    #[serde(default)]
+    pub feature: Option<String>,
+    /// The size of change expected, as a share.
+    #[serde(default)]
+    pub effect: Option<f64>,
+    /// The days the caller has.
+    #[serde(default)]
+    pub days: Option<i64>,
+    /// The rate of false alarms accepted.
+    #[serde(default)]
+    pub false_alarm: Option<f64>,
+    /// The chance to see a real change of that size.
+    #[serde(default)]
+    pub power: Option<f64>,
+    /// The share of people who would get the flag.
+    #[serde(default)]
+    pub rollout: Option<f64>,
+    /// The environment (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+}
+
+/// `evidence.budget`: what the traffic can teach (#1100, D-245).
+pub struct Budget;
+
+impl Command for Budget {
+    const NAME: &'static str = "evidence.budget";
+    const ACCESS: Access = Access::Read;
+    type Input = BudgetInput;
+    type Output = budget::Budget;
+
+    async fn run<H: Host>(
+        host: &H,
+        caller: &Caller,
+        input: BudgetInput,
+    ) -> Result<budget::Budget, Error> {
+        let measure = measure(&input.measure)?;
+        let days = input.days.unwrap_or(budget::DEFAULT_DAYS);
+        if !(1..=budget::HORIZON).contains(&days) {
+            return Err(Error::Invalid(format!(
+                "`days` is between 1 and {}",
+                budget::HORIZON
+            )));
+        }
+        let usual = anytime::DEFAULT_FALSE_ALARM;
+        let request = budget::Request {
+            effect: number("effect", input.effect, anytime::DEFAULT_EFFECT, 0.001, 1.0)?,
+            days,
+            false_alarm: number("false_alarm", input.false_alarm, usual, 0.001, 0.5)?,
+            power: number("power", input.power, budget::DEFAULT_POWER, 0.5, 0.99)?,
+            rollout: number("rollout", input.rollout, 0.5, 0.01, 0.99)?,
+        };
+        let open = Open::new(
+            host,
+            caller,
+            &input.project,
+            input.environment.as_deref(),
+            input.feature.as_deref(),
+        )
+        .await?;
+        budget::read(&open.scope(host, measure), &request)
             .await
             .map_err(failed)
     }

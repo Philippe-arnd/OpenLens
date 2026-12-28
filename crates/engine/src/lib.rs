@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 /// Account health, when the app sends `account` (#719, D-117).
 pub mod accounts;
 mod acquisition;
+/// A flag's difference less what people already did before (#1100, D-245).
+pub mod adjust;
 /// Comparisons that may be read at any time (#1095, D-243).
 pub mod anytime;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).

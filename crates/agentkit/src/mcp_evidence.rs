@@ -55,6 +55,21 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             "env":{"type":"string"}
         })),"required":["measure"]}),
         },
+        ToolSpec {
+            name: "evidence_budget",
+            effect: Effect::ReadOnly,
+            description: "Before you ship a change: what this app's traffic can teach about it. Give the measure it should move, the feature it touches, the size of change you expect and the days you have. For each way to measure it (a flag, with or without people's earlier behaviour taken out, a release, the mood check's answers, reading sessions), the smallest change it would show in those days and the days it needs for yours. Some changes are not measurable by a test here: that is a valid answer.",
+            input_schema: json!({"type":"object","properties":with(json!({
+                "measure":{"description":"The measure the change should move: sessions with an error, tasks completed (needs a success event in the map), Not great answers, or measurements over the good limit of a Web Vital","type":"string","enum":MEASURES},
+                "feature":{"description":"The feature the change touches, by its key (default: the whole app)","type":"string"},
+                "effect":{"description":"The size of change you expect, as a share: 0.05 is 5 points (default: 0.05)","type":"number","minimum":0.001,"maximum":1},
+                "days":{"description":"The days you have to conclude (default: 28)","type":"integer","minimum":1,"maximum":365},
+                "false_alarm":{"description":"The share of comparisons without any real difference you accept to see flagged (default: 0.05)","type":"number","minimum":0.001,"maximum":0.5},
+                "power":{"description":"The chance you want to see a real change of that size (default: 0.8)","type":"number","minimum":0.5,"maximum":0.99},
+                "rollout":{"description":"The share of people who would get the flag (default: 0.5, the quickest)","type":"number","minimum":0.01,"maximum":0.99},
+                "env":{"type":"string"}
+            })),"required":["measure"]}),
+        },
     ]
 }
 
@@ -124,6 +139,21 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 "sigmas",
                 "run",
                 "trend",
+                "env",
+            ],
+        ),
+        "evidence_budget" => get(
+            c,
+            args,
+            "budget",
+            &[
+                "measure",
+                "feature",
+                "effect",
+                "days",
+                "false_alarm",
+                "power",
+                "rollout",
                 "env",
             ],
         ),

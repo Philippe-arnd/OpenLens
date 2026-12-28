@@ -1,6 +1,6 @@
 //! What the data allow to say, for an agent that concludes itself (D-200):
-//! a comparison readable at any time (#1095, D-243), and a control chart
-//! (#1096, D-244).
+//! a comparison readable at any time (#1095, D-243), a control chart
+//! (#1096, D-244), and what the traffic can teach (#1100, D-245).
 //!
 //! A [`Measure`] is a share: *k* of *n* units, each unit tied to one
 //! person. Only sums leave the queries, never a person's id.
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::clusters::Sums;
 use crate::{EngineError, Filters, Result, float, text};
 
+pub mod budget;
 pub mod chart;
 pub mod compare;
 
@@ -279,15 +280,20 @@ pub(crate) async fn per_day(
         .rows
         .iter()
         .filter_map(|r| {
-            let d = text(r, "d")?;
             Some(DayCount {
                 side: usize::from(crate::int(r, "side") == 1),
-                day: NaiveDate::parse_from_str(d.get(..10).unwrap_or(&d), "%Y-%m-%d").ok()?,
+                day: day_of(r, "d")?,
                 k: float(r, "k"),
                 n: float(r, "n"),
             })
         })
         .collect())
+}
+
+/// The day in column `k` of a row.
+pub(crate) fn day_of(r: &serde_json::Map<String, serde_json::Value>, k: &str) -> Option<NaiveDate> {
+    let d = text(r, k)?;
+    NaiveDate::parse_from_str(d.get(..10).unwrap_or(&d), "%Y-%m-%d").ok()
 }
 
 /// The days `count` long that end on `to`.

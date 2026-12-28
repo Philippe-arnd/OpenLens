@@ -1,4 +1,4 @@
-//! The evidence reads over REST and MCP (#1095, #1096): a read token gets the
+//! The evidence reads over REST and MCP (#1095, #1096, #1100): a read token gets the
 //! numbers, a bad question is refused with why, and no person is named.
 
 use super::agent_views::over_mcp;
@@ -121,6 +121,36 @@ async fn a_chart_takes_the_apps_rhythm_when_no_period_is_given() {
         "chart?measure=errors&run=1",
         "chart?measure=errors&sigmas=0",
         "chart?measure=errors&baseline=2",
+    ] {
+        let (status, v) = read(&h, bad).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_budget_lists_the_ways_with_their_cost() {
+    let (h, token) = seeded().await;
+    let (status, v) = read(&h, "budget?measure=errors&effect=0.3&days=60").await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert!(v["ways"].as_array().unwrap().len() >= 3, "{v}");
+    assert!(
+        v["summary"].is_string() && v["traffic"]["people"] == 120,
+        "{v}"
+    );
+    let mcp = over_mcp(
+        &h,
+        &token,
+        "evidence_budget",
+        serde_json::json!({"measure": "errors", "effect": 0.3, "days": 60}),
+    )
+    .await;
+    assert_eq!(mcp, v);
+    for bad in [
+        "budget?measure=active_users",
+        "budget?measure=errors&days=0",
+        "budget?measure=errors&days=9000",
+        "budget?measure=errors&power=1",
+        "budget?measure=task_completion",
     ] {
         let (status, v) = read(&h, bad).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");

@@ -342,7 +342,8 @@ pub(super) enum Command {
     /// tried, and what the release verdict will watch.
     Brief(crate::brief::BriefArgs),
     /// What the data allow to say (JSON): a comparison you may read at any
-    /// time (#1095), and a control chart (#1096). Numbers, never a verdict.
+    /// time (#1095), a control chart (#1096), and what the traffic can teach
+    /// before a change ships (#1100). Numbers, never a verdict.
     Evidence {
         #[command(subcommand)]
         action: crate::evidence::EvidenceCmd,

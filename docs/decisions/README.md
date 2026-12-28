@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-200). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-245). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -201,3 +201,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-226](D-226.md) | 2026-12-28 | The app's rhythm (`use.rhythm`: API, MCP `rhythm`, CLI, People › Retention): the median days between uses over the people active on 3 days or more in 90, with its 95% range, per app and per feature; daily, weekly or monthly only when the whole range agrees; it proposes windows and changes none (#1098) | accepted |
 | [D-243](D-243.md) | 2026-12-28 | A comparison that may be read at any time (`evidence.compare`): the always-valid range of the difference between two shares and the evidence so far, with the period, the size and the false alarm rate the caller chooses; heavy users counted for less; never a verdict (#1095) | accepted |
 | [D-244](D-244.md) | 2026-12-28 | A control chart is a read (`evidence.chart`): p′ limits that follow each period's size, an individuals chart for numbers; the caller chooses the period, the baseline and the rules, and the answer simulates the false alarms each rule adds; it judges no ticket and no goal (#1096) | accepted |
+| [D-245](D-245.md) | 2026-12-28 | The evidence budget (`evidence.budget`): per way to measure a change, the smallest one the traffic shows in the days given and the days it needs, or *not measurable by a test*; a flag's difference also comes less what people already did in the 28 days before (CUPED); a drafted ticket states its method and its time (#1100) | accepted |
