@@ -52,9 +52,13 @@ pub(crate) async fn compute(
         &history,
         Utc::now(),
     );
-    let (missed, goals) = crate::goals::snapshot(state, &project.id);
-    d.goals = goals;
-    d.objectives_missed = missed;
+    match openlens_engine::commands::goals::snapshot(&state.meta, &project.id) {
+        Ok((missed, goals)) => {
+            d.goals = goals;
+            d.objectives_missed = missed;
+        }
+        Err(_) => d.goals_unread = true,
+    }
     // The week's production releases with the findings on them (#522, #1145);
     // the digest still goes out when they cannot be read.
     let input = ListInput {

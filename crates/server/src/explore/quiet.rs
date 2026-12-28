@@ -171,20 +171,21 @@ pub(crate) async fn make_audience(
     Redirect::to(&format!("/p/{}/flags-edit?key={key}", p.id)).into_response()
 }
 
-/// `GET /api/projects/{id}/churn[?idle_days=][&min_drop=]` (bearer): the
-/// same report as JSON.
+/// `GET /api/projects/{id}/churn[?idle_days=][&min_drop=]` with the page's
+/// filters (bearer): the same report as JSON.
 pub(crate) async fn api_churn(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     axum::extract::Query(quiet): axum::extract::Query<Quiet>,
+    axum::extract::Query(f): axum::extract::Query<FilterQuery>,
 ) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
     }
     let input = cmd::ChurnInput {
         project: id,
-        filters: None,
+        filters: Some(f.filters("UTC")),
         quiet,
     };
     match cmd::Churn::run(&state, &Caller::default(), input).await {

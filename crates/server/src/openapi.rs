@@ -199,7 +199,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`, `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed` (the day it was closed, YYYY-MM-DD, in your time zone or UTC), `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
     ),
     (
         "GET",
@@ -211,7 +211,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
-        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
+        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or, with a `write` token, answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A `write` token replaces the proposal of a `read` one; any other stays. A person approves it on the Next actions page.",
     ),
     (
         "GET",
@@ -223,7 +223,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -253,7 +253,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn",
         "read",
-        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them.",
+        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them. `env` (production by default), `role` and `release` filter the whole report.",
     ),
     (
         "GET",
@@ -679,20 +679,20 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "PUT",
         "/api/projects/{project}/tickets/target",
-        "write",
-        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The token is set on the Tickets page.",
+        "admin",
+        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The GitHub token is shared by every project, so this needs an instance admin (refused to a project-limited token): an agent files `tickets.target` with `POST /api/projects/{project}/approvals` instead. The token is set on the Tickets page.",
     ),
     (
         "GET",
         "/api/projects/{project}/churn/flags",
         "read",
-        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days.",
+        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days. With `env`, `role` or `release`, only the activity under these filters counts (`env` is then production by default); without any, all of it.",
     ),
     (
         "POST",
         "/api/projects/{project}/churn/flags",
         "write",
-        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50).",
+        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50). `env` (production by default), `role` and `release` filter as in `GET …/churn`: with the same values, the flag lists the same users.",
     ),
     (
         "GET",
@@ -758,7 +758,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/digest",
         "read",
-        "The weekly digest: the numbers against the week before, `findings` (the open ones written or revised in the week), `older_findings` (how many older ones are open) and `last_analysis` (when and by whom, null: never); `below_target` lists the features that missed a target of the map this week.",
+        "The weekly digest: the numbers against the week before, `findings` (the open ones written or revised in the week), `older_findings` (how many older ones are open) and `last_analysis` (when and by whom, null: never); `below_target` lists the features that missed a target of the map this week; `goals_unread` is there when the goals could not be read.",
     ),
     (
         "GET",

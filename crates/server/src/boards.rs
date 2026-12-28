@@ -27,7 +27,8 @@
 //!   no role or release) is computed ahead in the background
 //!   ([`prewarm`], D-072): after startup, and after new data while its
 //!   boards were asked for in the last [`WATCHED`], so the page is served
-//!   from the cache instead of computing for seconds.
+//!   from the cache instead of computing for seconds. One that failed
+//!   waits there before it is tried again ([`Failure`]).
 //! - how long each key took to compute last is kept ([`ready`], D-073),
 //!   so a cold board page can say how long it will wait.
 
@@ -50,6 +51,12 @@ const CAPACITY: usize = 64;
 /// How long after a project's board was last asked for its default board
 /// is still computed ahead of new data (D-072).
 const WATCHED: Duration = Duration::from_secs(900);
+/// How many times as long as its failed attempt ran a board is left alone
+/// by [`prewarm`] (D-072): a board that cannot be computed takes at most a
+/// fifth of the time, instead of all of it.
+const FAILED_REST: u32 = 4;
+/// The shortest such wait, for a board that failed at once.
+const FAILED_FLOOR: Duration = Duration::from_secs(60);
 
 type Key = (String, String, i64);
 
@@ -64,6 +71,24 @@ struct Entry {
     /// Computed with the board, so a page that shows both is served from
     /// the cache as a whole (#480).
     revenue: Arc<RevenueResult>,
+}
+
+/// The last attempt at a board, when it failed (D-072).
+#[derive(Debug, Clone, Copy)]
+struct Failure {
+    /// When it ended.
+    at: Instant,
+    /// How long it ran.
+    ran: Duration,
+}
+
+impl Failure {
+    /// Whether it is too early at `now` to compute the board ahead again.
+    /// A page that asks for it never waits.
+    fn rests(&self, now: Instant) -> bool {
+        let rest = self.ran.saturating_mul(FAILED_REST).max(FAILED_FLOOR);
+        now.saturating_duration_since(self.at) < rest
+    }
 }
 
 /// Shared board results; cheap to clone.
@@ -94,6 +119,8 @@ struct Inner {
     /// How long each key took to compute last (D-073): kept past its
     /// entry, so a cold page can show the wait to expect.
     took: Mutex<HashMap<Key, Duration>>,
+    /// Keys whose last attempt failed (D-072), until one succeeds.
+    failed: Mutex<HashMap<Key, Failure>>,
     /// Boards whose recordings' frictions are being derived apart
     /// (#1060).
     deriving: Mutex<std::collections::HashSet<String>>,
@@ -113,6 +140,7 @@ impl Default for BoardCache {
                 viewed: Mutex::new(HashMap::new()),
                 prewarmed: Mutex::new(std::collections::HashSet::new()),
                 took: Mutex::new(HashMap::new()),
+                failed: Mutex::new(HashMap::new()),
                 deriving: Mutex::new(std::collections::HashSet::new()),
             }),
         }
@@ -210,6 +238,38 @@ impl BoardCache {
         m.insert(key, d);
     }
 
+    /// Whether [`prewarm`] leaves this board alone for now: it failed
+    /// lately.
+    fn rests(&self, key: &Key) -> bool {
+        let now = Instant::now();
+        self.inner
+            .failed
+            .lock()
+            .is_ok_and(|m| m.get(key).is_some_and(|f| f.rests(now)))
+    }
+
+    /// Remember that the board of `key` failed after `ran`. At most as
+    /// many as the compute times kept: the oldest failure makes room.
+    fn set_failed(&self, key: Key, ran: Duration) {
+        let Ok(mut m) = self.inner.failed.lock() else {
+            return;
+        };
+        if m.len() >= CAPACITY * 4
+            && !m.contains_key(&key)
+            && let Some(oldest) = m.iter().min_by_key(|(_, f)| f.at).map(|(k, _)| k.clone())
+        {
+            m.remove(&oldest);
+        }
+        let at = Instant::now();
+        m.insert(key, Failure { at, ran });
+    }
+
+    fn clear_failed(&self, key: &Key) {
+        if let Ok(mut m) = self.inner.failed.lock() {
+            m.remove(key);
+        }
+    }
+
     fn flight(&self, key: &Key) -> Arc<tokio::sync::Mutex<()>> {
         match self.inner.flights.lock() {
             Ok(mut m) => {
@@ -247,7 +307,9 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 /// for in the last [`WATCHED`], in the zone of the last reader who asked
 /// (D-137: a project owns no zone). It is skipped while a rollup
 /// pass runs ([`BoardCache::exclusive`]) or while that board is already
-/// being computed, and when it is fresh; the next call tries again.
+/// being computed, and when it is fresh; the next call tries again. A
+/// board that failed waits longer ([`Failure::rests`]), since each attempt
+/// takes the processor and the query memory from the other pages.
 /// Projects are taken one at a time. Run every few seconds by the
 /// background jobs.
 pub(crate) async fn prewarm(state: &AppState) {
@@ -298,6 +360,10 @@ pub(crate) async fn prewarm(state: &AppState) {
         };
         if cache.get(&key).is_some_and(|e| fresh(&e, generation)) {
             done(cache);
+            continue;
+        }
+        // It failed lately: a page may still ask for it.
+        if cache.rests(&key) {
             continue;
         }
         // Never beside a rollup pass: it has the lock, or waits for it.
@@ -564,6 +630,7 @@ async fn compute(
     // Said in the log, since the page alone shows it (D-071).
     let mut board = board.inspect_err(|err| {
         tracing::warn!(project, %err, "board not computed; not cached");
+        cache.set_failed(key.clone(), started.elapsed());
     })?;
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
         tracing::warn!(project, %reason, "latest release not compared");
@@ -593,6 +660,7 @@ async fn compute(
     cache.inner.computed.fetch_add(1, Ordering::Relaxed);
     let took = started.elapsed();
     cache.set_took(key.clone(), took);
+    cache.clear_failed(&key);
     // How long a board took, computed for a page or ahead (D-072): the
     // `scale` job reads it, since the page may be served from the cache.
     tracing::info!(
@@ -697,21 +765,15 @@ mod tests {
 
     use super::BoardCache;
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_default_board_is_computed_ahead_once_never_beside_a_rollup_pass() {
-        let dir = tempfile::tempdir().unwrap();
-        let meta = openlens_meta::Meta::in_memory().unwrap();
-        let p = meta.create_project("Ahead", None).unwrap();
-        // A zone stored before D-137 (#858) is not read any more.
-        assert!(meta.set_project_timezone(&p.id, "Europe/Paris").unwrap());
+    /// A state over `dir` with the projects of `meta`.
+    fn state_in(dir: &std::path::Path, meta: openlens_meta::Meta) -> crate::AppState {
         let (writer, _) =
-            openlens_storage::Writer::open(dir.path(), openlens_storage::FlushPolicy::default())
-                .unwrap();
-        let state = crate::AppState {
+            openlens_storage::Writer::open(dir, openlens_storage::FlushPolicy::default()).unwrap();
+        crate::AppState {
             meta: Arc::new(meta),
             writer: Arc::new(Mutex::new(writer)),
-            query: openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default()),
-            data_dir: dir.path().to_path_buf(),
+            query: openlens_query::QueryEngine::new(dir, openlens_query::Limits::default()),
+            data_dir: dir.to_path_buf(),
             admin_token_hash: "x".into(),
             session_key: "k".into(),
             boards: Default::default(),
@@ -720,7 +782,17 @@ mod tests {
             disk_space: crate::disk_space,
             session_gen: Default::default(),
             caches: Default::default(),
-        };
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_default_board_is_computed_ahead_once_never_beside_a_rollup_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("Ahead", None).unwrap();
+        // A zone stored before D-137 (#858) is not read any more.
+        assert!(meta.set_project_timezone(&p.id, "Europe/Paris").unwrap());
+        let state = state_in(dir.path(), meta);
         // A rollup pass runs: the board waits for the next call.
         {
             let _pass = state.boards.exclusive().await;
@@ -758,6 +830,70 @@ mod tests {
         // Its compute time is kept, for the next cold page (D-073).
         let r = super::ready(&state, &p.id, &f, None);
         assert!(r.hit && r.estimate.is_some(), "{r:?}");
+    }
+
+    /// D-072: a default board that failed is not computed ahead again at
+    /// the next call; a page still computes it at once, and its success
+    /// ends the wait.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_default_board_that_failed_rests_until_a_page_computes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("Heavy", None).unwrap();
+        let state = state_in(dir.path(), meta);
+        // Somebody watches its boards: due at every call.
+        let watched = (std::time::Instant::now(), "UTC".to_owned());
+        let viewed = &state.boards.inner.viewed;
+        viewed.lock().unwrap().insert(p.id.clone(), watched);
+        // The same server, whose queries all fail: the data root is a file.
+        let file = dir.path().join("not-a-dir");
+        std::fs::write(&file, "x").unwrap();
+        let broken = crate::AppState {
+            query: openlens_query::QueryEngine::new(&file, openlens_query::Limits::default()),
+            ..state.clone()
+        };
+        let failures = || state.boards.inner.failed.lock().unwrap().len();
+        super::prewarm(&broken).await;
+        assert_eq!((state.boards.computed(), failures()), (0, 1));
+
+        // The queries would work again, but it is too early to try.
+        super::prewarm(&state).await;
+        assert_eq!(state.boards.computed(), 0, "tried again at once");
+
+        // A page asks for it: computed now.
+        let f = crate::board_query::BoardQuery::default()
+            .filters("UTC")
+            .unwrap();
+        super::board(&state, &p.id, &f, None).await.unwrap();
+        assert_eq!((state.boards.computed(), failures()), (1, 0));
+
+        // After a success, new data is computed ahead as before.
+        state.boards.bump(&p.id);
+        super::prewarm(&state).await;
+        assert_eq!(state.boards.computed(), 2);
+    }
+
+    /// D-072: the longer the failed attempt ran, the longer the wait; one
+    /// that failed at once waits too, and the memory of failures is bounded.
+    #[test]
+    fn a_failed_board_rests_in_proportion_to_its_attempt() {
+        use std::time::{Duration, Instant};
+        let at = Instant::now();
+        let failed = |ran| super::Failure { at, ran };
+        let slow = Duration::from_secs(100);
+        assert!(failed(slow).rests(at + slow * 3));
+        assert!(!failed(slow).rests(at + slow * 5));
+        assert!(failed(Duration::ZERO).rests(at + Duration::from_secs(20)));
+        assert!(!failed(Duration::ZERO).rests(at + slow));
+
+        let c = BoardCache::default();
+        let key = |i: usize| (format!("p{i}"), String::new(), 0);
+        let many = super::CAPACITY * 5;
+        for i in 0..many {
+            c.set_failed(key(i), slow);
+        }
+        assert!(c.inner.failed.lock().unwrap().len() < many);
+        assert!(c.rests(&key(many - 1)), "the newest is kept");
     }
 
     /// D-074: only a board out of memory is computed again, alone.

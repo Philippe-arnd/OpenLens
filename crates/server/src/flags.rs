@@ -8,7 +8,9 @@
 //!   that send the distribution-only events (`$vital`, `$scroll`,
 //!   `$field`; #702, D-107), and `sister_hosts`, the project's other
 //!   hosts in the asking page's environment (#710, D-112). A survey with a
-//!   target goes only to its cohort's members (#1131, D-186).
+//!   target goes only to its cohort's members (#1131, D-186). When a part
+//!   cannot be read the answer is a 503 without `flags`: an empty list would
+//!   switch every flag off, an error lets the SDK keep the last ones.
 //! - Admin (bearer): `GET /api/projects/{id}/flags`,
 //!   `PUT|DELETE /api/projects/{id}/flags/{key}`, and `PATCH` to switch a
 //!   flag on or off or change its rollout (`flags.update`).
@@ -53,11 +55,6 @@ pub(crate) async fn read(state: &AppState, project: &str) -> Result<Vec<Flag>, S
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
-}
-
-/// [`read`], for the SDKs: no flag is on while they cannot be read.
-pub(crate) async fn load(state: &AppState, project: &str) -> Vec<Flag> {
-    read(state, project).await.unwrap_or_default()
 }
 
 /// The page shown when the flags cannot be read.
@@ -142,11 +139,20 @@ pub(crate) async fn public(
         )
             .into_response();
     }
+    let unread = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            cors,
+            Json(json!({ "error": "the flags could not be read now, try again" })),
+        )
+            .into_response()
+    };
     let meta = state.meta.clone();
     let k = key.clone();
     let project = match tokio::task::spawn_blocking(move || meta.project_by_key(&k)).await {
         Ok(Ok(Some(p))) => p,
-        _ => {
+        Ok(Err(_)) | Err(_) => return unread(),
+        Ok(Ok(None)) => {
             return (
                 StatusCode::UNAUTHORIZED,
                 cors,
@@ -155,14 +161,20 @@ pub(crate) async fn public(
                 .into_response();
         }
     };
-    let map = crate::load_map(&state, &project.id).await;
+    // Without the map, a flag for a role would be off.
+    let (Ok(map), Ok(flags), Ok(all)) = (
+        crate::read_map(&state, &project.id).await,
+        read(&state, &project.id).await,
+        crate::surveys::read(&state, &project.id).await,
+    ) else {
+        return unread();
+    };
     let raw_role = q.get("role").map(String::as_str).filter(|r| !r.is_empty());
     let role = match (&map, raw_role) {
         (Some((m, _)), Some(r)) => m.resolve_role(r).or(Some(r)),
         (None, r) => r,
         (_, None) => None,
     };
-    let flags = load(&state, &project.id).await;
     let props = properties(&q, &peer, &headers);
     let subject = Subject {
         distinct_id: id,
@@ -172,7 +184,6 @@ pub(crate) async fn public(
     };
     let on = openlens_flags::evaluate(&flags, &subject);
     let variants = openlens_flags::variants(&flags, &subject);
-    let all = crate::surveys::load(&state, &project.id).await;
     // A follow-up question (#1131, D-186) asks its cohort's members only.
     let surveys: Vec<_> = all
         .iter()
@@ -219,7 +230,7 @@ async fn admin_list(
     if let Some(r) = guard(&state, &headers) {
         return r;
     }
-    // `flags.list` (#525): the same rows as `load`.
+    // `flags.list` (#525): the same rows as `read`.
     let input = openlens_engine::commands::flags::ListInput { project };
     match openlens_engine::commands::flags::List::run(&state, &Caller::default(), input).await {
         Ok(flags) => Json(json!({ "flags": flags })).into_response(),
@@ -258,8 +269,10 @@ async fn admin_switch(
     if project_exists(&state, &project).await.is_none() {
         return err(StatusCode::NOT_FOUND, "unknown project");
     }
-    if !load(&state, &project).await.iter().any(|f| f.key == key) {
-        return err(StatusCode::NOT_FOUND, "no such flag");
+    match read(&state, &project).await {
+        Ok(all) if all.iter().any(|f| f.key == key) => {}
+        Ok(_) => return err(StatusCode::NOT_FOUND, "no such flag"),
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
     }
     let input = UpdateInput {
         project,

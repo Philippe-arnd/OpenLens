@@ -31,6 +31,8 @@ use crate::llm::{self, Call, Msg, Tool};
 use crate::web::html_page;
 
 mod findings;
+mod fit;
+mod goals;
 mod map_brief;
 mod screen;
 mod settings;
@@ -39,8 +41,10 @@ use screen::{came_from, screen};
 pub(crate) use settings::*;
 use usage::*;
 
-/// Tool calls per question, at most.
+/// Rounds of tool calls per question, at most.
 const MAX_STEPS: usize = 4;
+/// Tool calls per question, all rounds together, at most.
+const MAX_CALLS: usize = 8;
 /// Rows in a tool result, at most.
 const MAX_ROWS: usize = 20;
 /// Turns kept per user and project.
@@ -229,14 +233,12 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
         // The findings change more often than this brief: a tool reads them.
         s.push_str("\nWhat was concluded about this app: the `findings` tool.\n");
     }
-    let ask_cmd::GoalsStatus { missed, goals } = goals_status(state, &p.id).await;
-    if !goals.is_empty() {
-        s.push_str("\n## Goals\n");
-        for (line, st) in goals.iter().take(10) {
-            s.push_str(&format!("- {line}: {st}\n"));
-        }
-        for o in missed {
-            s.push_str(&format!("- objective missed: {o}\n"));
+    match goals::section(state, &p.id).await {
+        Ok(g) => s.push_str(&g),
+        Err(_) => {
+            // Said, and not kept: the next question reads them again.
+            s.push_str("\nThe goals could not be read now.\n");
+            return s;
         }
     }
     state
@@ -253,16 +255,6 @@ fn failed(e: &CommandError) -> String {
         CommandError::Invalid(m) => m.clone(),
         e => format!("error: {e}"),
     }
-}
-
-/// The goals' status (`ask.goals`); none when it cannot be read.
-async fn goals_status(state: &AppState, project: &str) -> ask_cmd::GoalsStatus {
-    let input = ask_cmd::ProjectInput {
-        project: project.to_owned(),
-    };
-    ask_cmd::Goals::run(state, &Caller::default(), input)
-        .await
-        .unwrap_or_default()
 }
 
 /// Run one tool: (result text, evidence). Each tool is an engine command
@@ -390,21 +382,9 @@ async fn run_tool(
             };
             match ask_cmd::Feature::run(state, &caller, input).await {
                 Ok(Some(ctx)) => {
-                    let mut v = serde_json::to_value(&ctx).unwrap_or_default();
                     let key = ctx.definition.as_ref().map_or(k.clone(), |d| d.key.clone());
-                    if let Some(o) = v.as_object_mut() {
-                        o.remove("definition");
-                        // Session ids help the page, not the answer.
-                        o.remove("sessions");
-                        let errors = o.get_mut("errors").and_then(Value::as_array_mut);
-                        for e in errors.into_iter().flatten() {
-                            if let Some(e) = e.as_object_mut() {
-                                e.remove("last_session");
-                            }
-                        }
-                    }
                     (
-                        v.to_string().chars().take(4000).collect(),
+                        fit::feature(&ctx),
                         Some((
                             format!("Feature {k}"),
                             format!("{base}/features/{}", openlens_ui::url_enc(&key)),
@@ -451,23 +431,13 @@ async fn run_tool(
             }
         }
         "vitals" => match ask_cmd::Vitals::run(state, &caller, project).await {
-            Ok(v) => (
-                json!(v).to_string().chars().take(6000).collect(),
-                Some(("Web Vitals".into(), base)),
-            ),
+            Ok(v) => (fit::vitals(&v), Some(("Web Vitals".into(), base))),
             Err(e) => (failed(&e), None),
         },
-        "goals" => {
-            let ask_cmd::GoalsStatus { missed, goals } = goals_status(state, &p.id).await;
-            let mut t = String::from("goal\tstatus");
-            for (l, s) in goals {
-                t.push_str(&format!("\n{l}\t{s}"));
-            }
-            for o in missed {
-                t.push_str(&format!("\nobjective missed: {o}\t"));
-            }
-            (t, Some(("Goals".into(), format!("{base}/goals"))))
-        }
+        "goals" => match goals::table(state, &p.id).await {
+            Ok(t) => (t, Some(("Goals".into(), format!("{base}/goals")))),
+            Err(e) => (failed(&e), None),
+        },
         "propose_goal" | "propose_flag" => {
             if !admin {
                 return ("refused: only admins can change goals and flags; tell the person to ask an admin".into(), None);
@@ -603,6 +573,7 @@ pub(crate) async fn answer(
     let mut pending = None;
     let (mut tokens, mut cached) = (0i64, 0i64);
     let mut text = String::new();
+    let mut ran = 0usize;
     for step in 0..=MAX_STEPS {
         let tool_list: &[Tool] = if step == MAX_STEPS { &[] } else { &tools };
         let body = llm::body(&cfg, &model, RULES, &brief, &msgs, tool_list);
@@ -630,6 +601,13 @@ pub(crate) async fn answer(
         }
         let mut results = Vec::new();
         for c in &reply.calls {
+            // The providers want a result for each call, run or not.
+            if ran == MAX_CALLS {
+                let out = format!("not run: a question gets {MAX_CALLS} tool calls at most");
+                results.push((c.id.clone(), data_block(&c.name, &out)));
+                continue;
+            }
+            ran += 1;
             let (out, ev) = Box::pin(run_tool(state, p, user, admin, c)).await;
             match ev {
                 Some((label, d)) if label.starts_with("pending:") => {

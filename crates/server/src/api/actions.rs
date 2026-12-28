@@ -328,8 +328,9 @@ struct RepoBody {
 }
 
 /// `PUT /api/projects/{id}/tickets/target`: `tickets.target`, the GitHub
-/// repository only. The token is shared by every project, so it is set
-/// on the Tickets page, not with a project's token.
+/// repository only. The token is shared by every project: it is set on
+/// the Tickets page, and only an instance admin's token changes the
+/// repository (D-254); an agent files it with `request_approval`.
 async fn ticket_repo(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -340,6 +341,9 @@ async fn ticket_repo(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    if crate::commands::caller(&state, &headers).projects.is_some() {
+        return err(StatusCode::FORBIDDEN, crate::scopes::REPOSITORY_BY);
+    }
     let input = tickets::TargetInput {
         project: p.id.clone(),
         repo: b.repo,
@@ -356,17 +360,22 @@ async fn ticket_repo(
 
 /// `GET /api/projects/{id}/churn/flags`: `explore.flag_audiences`, the
 /// flags made from the quiet users and how many of each group were
-/// active in the last 7 days.
+/// active in the last 7 days, under the filters given if any.
 async fn churn_flags(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(q): Query<FilterQuery>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
         Ok(p) => p,
         Err(r) => return *r,
     };
-    let input = explore::ProjectInput { project: p.id };
+    let asked = q.env.is_some() || q.role.is_some() || q.release.is_some();
+    let input = explore::FlagAudiencesInput {
+        project: p.id,
+        filters: asked.then(|| q.filters("UTC")),
+    };
     match explore::FlagAudiences::run(&state, &Caller::default(), input).await {
         Ok(flags) => Json(json!({ "flags": flags })).into_response(),
         Err(e) => failed(e),
@@ -379,10 +388,13 @@ struct HoldoutBody {
     holdout: Option<u8>,
     #[serde(flatten)]
     quiet: openlens_engine::churn::Quiet,
+    #[serde(flatten)]
+    f: FilterQuery,
 }
 
 /// `POST /api/projects/{id}/churn/flags`: `explore.make_audience`, a flag,
-/// off, listing the quiet users the limits keep, with a control group.
+/// off, listing the quiet users the limits and the filters keep, as
+/// `GET …/churn` does with the same ones, with a control group.
 async fn churn_flag_make(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -397,7 +409,7 @@ async fn churn_flag_make(
         project: p.id.clone(),
         holdout: b.holdout,
         quiet: b.quiet,
-        filters: None,
+        filters: Some(b.f.filters("UTC")),
     };
     match explore::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => {

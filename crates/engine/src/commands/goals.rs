@@ -12,7 +12,7 @@ use crate::Filters;
 use crate::goals::{self, Goal, Move, Objective, Status};
 
 mod store;
-pub(crate) use self::store::load;
+pub(crate) use self::store::stored;
 use self::store::{GOALS, OBJECTIVES, edit, read};
 
 async fn project<H: Host>(host: &H, id: &str) -> Result<Project, Error> {
@@ -808,43 +808,51 @@ pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
     }
 }
 
-/// The last hourly snapshot: (objectives with a missed key result, goal
-/// lines with status).
-#[must_use]
-pub fn snapshot(meta: &Meta, project: &str) -> (Vec<String>, Vec<(String, String)>) {
-    let v: serde_json::Value = meta
+/// The last hourly snapshot as stored; null before the first pass.
+fn last_pass(meta: &Meta, project: &str) -> Result<serde_json::Value, Error> {
+    let json = meta
         .project_setting(project, "goals_snapshot")
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default();
-    (
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    json.filter(|j| !j.is_empty())
+        .map_or(Ok(serde_json::Value::Null), |j| {
+            serde_json::from_str(&j)
+                .map_err(|e| Error::Storage(format!("the goals' last values cannot be read: {e}")))
+        })
+}
+
+/// What a snapshot says: (objectives with a missed key result, goal lines
+/// with status).
+pub type Snapshot = (Vec<String>, Vec<(String, String)>);
+
+/// The last hourly snapshot; empty before the first pass.
+///
+/// # Errors
+/// It cannot be read: that is not a project without goals.
+pub fn snapshot(meta: &Meta, project: &str) -> Result<Snapshot, Error> {
+    let v = last_pass(meta, project)?;
+    Ok((
         serde_json::from_value(v["missed"].clone()).unwrap_or_default(),
         serde_json::from_value(v["goals"].clone()).unwrap_or_default(),
-    )
+    ))
 }
 
 /// A goal as the hourly pass measured it: (goal id, value, status).
 pub type MeasuredGoal = (String, Option<f64>, String);
 
-/// The last hourly snapshot's numbers (#617): each goal as measured, and
-/// the first suggested target. Empty before the first pass that stored
-/// them.
-#[must_use]
-pub fn measured(
-    meta: &Meta,
-    project: &str,
-) -> (Vec<MeasuredGoal>, Option<super::in_flight::Suggestion>) {
-    let v: serde_json::Value = meta
-        .project_setting(project, "goals_snapshot")
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default();
-    (
+/// The goals as measured, and the first suggested target.
+pub type Measured = (Vec<MeasuredGoal>, Option<super::in_flight::Suggestion>);
+
+/// The last hourly snapshot's numbers (#617). Empty before the first pass
+/// that stored them.
+///
+/// # Errors
+/// It cannot be read: that is not a pass still to come.
+pub fn measured(meta: &Meta, project: &str) -> Result<Measured, Error> {
+    let v = last_pass(meta, project)?;
+    Ok((
         serde_json::from_value(v["rows"].clone()).unwrap_or_default(),
         serde_json::from_value(v["suggestion"].clone()).ok(),
-    )
+    ))
 }
 
 /// A KPI's `now` and its limit (a target, a guardrail) as people read them.

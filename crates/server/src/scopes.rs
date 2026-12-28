@@ -102,6 +102,17 @@ impl Scope {
     }
 }
 
+/// Who sets a project's GitHub repository (D-254): the token used there is
+/// shared by every project.
+pub(crate) const REPOSITORY_BY: &str = "only an instance admin sets the GitHub repository, since every project shares the GitHub token: file `tickets.target` as an approval request (`request_approval`), or ask an admin to set it on the Tickets page";
+
+/// Whether `path` is a project's GitHub repository setting.
+fn is_repository(path: &str) -> bool {
+    path.strip_prefix("/api/projects/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, tail)| tail == "tickets/target")
+}
+
 /// The scope an `/api/` request needs.
 pub(crate) fn required(method: &Method, path: &str) -> Scope {
     let admin_area = [
@@ -145,6 +156,7 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .strip_prefix("/api/projects/")
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(_, tail)| tail == "mood");
+    let repository = is_repository(path) && !matches!(*method, Method::GET | Method::HEAD);
     let instance_channels = (path == "/api/alert-channels"
         || path.starts_with("/api/alert-channels/"))
         && !matches!(*method, Method::GET | Method::HEAD);
@@ -155,6 +167,7 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
         || relabel
         || approvals
         || mood
+        || repository
     {
         return Scope::Admin;
     }
@@ -316,6 +329,9 @@ pub(crate) async fn layer(State(state): State<AppState>, mut req: Request, next:
         return denied("this token has no valid scope");
     };
     let needs = required(req.method(), &path);
+    if has < needs && is_repository(&path) {
+        return crate::apierr::json(StatusCode::FORBIDDEN, REPOSITORY_BY);
+    }
     if has < needs {
         return denied(&format!("this token is {:?}; this needs {:?}", has, needs));
     }
@@ -400,6 +416,14 @@ mod tests {
         );
         assert_eq!(required(&Method::PUT, "/api/projects/a/mood"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/projects/a/mood"), Scope::Read);
+        assert_eq!(
+            required(&Method::PUT, "/api/projects/a/tickets/target"),
+            Scope::Admin
+        );
+        assert_eq!(
+            required(&Method::POST, "/api/projects/a/tickets"),
+            Scope::Write
+        );
         assert_eq!(required(&Method::GET, "/api/tokens"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/status-page"), Scope::Admin);
         assert_eq!(required(&Method::GET, "/api/projects"), Scope::Read);

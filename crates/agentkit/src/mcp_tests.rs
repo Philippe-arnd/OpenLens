@@ -139,13 +139,17 @@ fn sql_returns_at_most_the_row_cap_and_says_it_cut() {
     );
 }
 
-/// Records the paths asked for.
+/// Records the paths asked for, each with its JSON body.
 #[derive(Default)]
 struct Paths(std::sync::Mutex<Vec<String>>);
 
 impl Api for Paths {
-    fn call(&self, _: &str, path: &str, _: Option<Body>) -> Result<(u16, Value), String> {
-        self.0.lock().unwrap().push(path.to_owned());
+    fn call(&self, _: &str, path: &str, body: Option<Body>) -> Result<(u16, Value), String> {
+        let sent = match body {
+            Some(Body::Json(v)) => format!("{path} {v}"),
+            _ => path.to_owned(),
+        };
+        self.0.lock().unwrap().push(sent);
         Ok((200, json!({})))
     }
 }
@@ -157,11 +161,21 @@ fn listed_filters_reach_the_server() {
     let dir = tempfile::tempdir().unwrap();
     let tools = OpenLensTools::new(Paths::default(), dir.path(), dir.path(), Profile::All).unwrap();
     let args = json!({ "project": "a/b", "env": "staging", "role": "owner", "release": "1.4",
-        "limit": 7 });
+        "limit": 7, "idle_days": 8 });
     for (tool, parts) in [
         ("errors", &["env=staging", "role=owner", "release=1.4"][..]),
         ("vitals", &["env=staging", "role=owner", "release=1.4"]),
         ("recurring_revenue", &["env=staging", "limit=7"]),
+        ("churn", &["env=staging", "role=owner", "release=1.4"]),
+        (
+            "create_winback_flag",
+            &[
+                r#""env":"staging""#,
+                r#""role":"owner""#,
+                r#""release":"1.4""#,
+                r#""idle_days":8"#,
+            ],
+        ),
         ("digest", &[]),
     ] {
         tools.call(tool, &args).unwrap();

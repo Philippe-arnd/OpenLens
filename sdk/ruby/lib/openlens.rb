@@ -216,6 +216,8 @@ module OpenLens
       end
       uri = URI("#{@host}/flags?#{URI.encode_www_form(q)}")
       res = http(uri) { |h| h.get(uri.request_uri) }
+      raise "OpenLens: flags returned #{res.code}" unless res.code.to_i < 300
+
       flags = JSON.parse(res.body)["flags"]
       flags.is_a?(Array) && flags.include?(flag)
     rescue StandardError => e

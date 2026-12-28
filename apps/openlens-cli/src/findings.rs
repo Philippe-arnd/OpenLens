@@ -139,10 +139,10 @@ pub(crate) fn run(c: &Client, a: &FindingsCmd) -> Result<bool, String> {
 
 /// `GET /api/projects/{project}/next-actions`, printed.
 pub(crate) fn next_actions(c: &Client, project: &str, state: Option<&str>) -> Result<bool, String> {
-    let q = state.map_or_else(String::new, |s| format!("?state={s}"));
+    let q = state.map_or_else(String::new, |s| format!("?state={}", query_value(s)));
     let (status, v) = c.call(
         "GET",
-        &format!("/api/projects/{project}/next-actions{q}"),
+        &format!("/api/projects/{}/next-actions{q}", query_value(project)),
         None,
     )?;
     out(&v);

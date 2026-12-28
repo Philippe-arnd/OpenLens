@@ -28,6 +28,15 @@ fn oops(msg: &str) -> Response {
     )
 }
 
+/// The page shown when a setting cannot be read: it would look unset, and
+/// saving the form would then clear it.
+fn unread(err: &openlens_meta::MetaError) -> Response {
+    html_page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        openlens_ui::message("The settings could not be read now", &err.to_string()),
+    )
+}
+
 fn project_input(id: &str) -> ProjectInput {
     ProjectInput {
         project: id.to_owned(),
@@ -233,7 +242,23 @@ async fn page_at(
     };
     // Times on the page follow the reader (D-137), not the project.
     let zone = crate::auth::tz_for(&state, &headers);
-    let app_url = state.meta.project_setting(&p.id, "app_url").ok().flatten();
+    let app_url = match state.meta.project_setting(&p.id, "app_url") {
+        Ok(u) => u,
+        Err(e) => return unread(&e),
+    };
+    let map_version = match state.meta.feature_map(&p.id) {
+        Ok(m) => m.map(|(v, _)| v),
+        Err(e) => return unread(&e),
+    };
+    let shares = if tab == openlens_ui::SettingsTab::Sharing {
+        state.meta.share_links(&p.id)
+    } else {
+        Ok(Vec::new())
+    };
+    let shares = match shares {
+        Ok(l) => l,
+        Err(e) => return unread(&e),
+    };
     let detected = crate::icon::detected_origin(&state, &p.id).await;
     let counts = openlens_engine::reads::day_counts(&state.query, &p.id).await;
     let checks = [
@@ -258,7 +283,6 @@ async fn page_at(
             "set data-release (or release) to the app's version",
         ),
     ];
-    let map_version = state.meta.feature_map(&p.id).ok().flatten().map(|(v, _)| v);
     // The latest releases, suggested on the share-link form (#403).
     let releases: Vec<String> = openlens_engine::filter_options(
         &state.query,
@@ -384,7 +408,7 @@ async fn page_at(
                 admin: viewer.admin,
                 notice,
                 yesterday: &yesterday,
-                shares: state.meta.share_links(&p.id).unwrap_or_default(),
+                shares,
                 releases: &releases,
                 environments,
                 relabel,

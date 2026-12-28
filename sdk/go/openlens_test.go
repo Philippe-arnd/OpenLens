@@ -85,6 +85,26 @@ func TestAIOutcomeCarriesLabelsAndItsSession(t *testing.T) {
 	ol.Shutdown()
 }
 
+func TestAFlagThatCannotBeCheckedIsOffAndReported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"the flags could not be read now, try again"}`))
+	}))
+	defer srv.Close()
+	var errs []error
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", FlushInterval: time.Minute, OnError: func(e error) { errs = append(errs, e) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	if ol.IsEnabled(context.Background(), "beta", "u1", Traits{}) {
+		t.Fatal("flag on without an answer")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "503") {
+		t.Fatalf("reported %v", errs)
+	}
+}
+
 func TestNeverPanicsWhenDown(t *testing.T) {
 	var errs []error
 	var mu sync.Mutex
@@ -203,6 +223,33 @@ func TestSubscription(t *testing.T) {
 	b := bodies[0]
 	if len(b) != 6 || b["account"] != "acme" || b["amount"] != 49.9 || b["seats"] != float64(3) || b["environment"] != "production" {
 		t.Fatalf("body %v", b)
+	}
+}
+
+func TestRedirectDoesNotCarryTheToken(t *testing.T) {
+	var mu sync.Mutex
+	var auth []string
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		auth = append(auth, r.Header.Get("authorization"))
+	}))
+	defer other.Close()
+	to := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, to, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: "olt_t", FlushInterval: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	ol.Subscription(context.Background(), SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auth) != 1 || auth[0] != "" {
+		t.Fatalf("the other host got %q", auth)
 	}
 }
 

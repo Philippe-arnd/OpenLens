@@ -19,8 +19,9 @@ use crate::ranges::Range;
 
 /// What the filter bar of a page needs, without the board (#329): the
 /// environments, the roles (with the unmatched ones apart, as on the
-/// board) and the latest releases. The Errors, Pages and Events pages call
-/// this instead of computing the whole board.
+/// board) and the latest releases. The pages that read nothing else from
+/// the board (Errors, Pages, Events, Audience, Forms…) call this instead of
+/// computing the whole board.
 pub async fn filter_options(
     q: &QueryEngine,
     project: &str,

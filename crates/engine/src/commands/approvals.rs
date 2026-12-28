@@ -3,7 +3,8 @@
 //! engine command from a fixed allow-list ([`ALLOWED`]), only what makes
 //! something public or sends data outside: the status pages, an alert
 //! channel without its key or headers, sending announcements, the mood
-//! check, a standing order (which no token may approve, #1090). The input
+//! check, a standing order (which no token may approve, #1090), the
+//! project's GitHub repository (D-254). The input
 //! is checked by the target command's own checks when it is filed, and
 //! again when it is approved. Only an instance admin (admin of every
 //! project) lists and decides requests.
@@ -391,27 +392,26 @@ pub struct Waiting {
 }
 
 /// The pending requests of `projects` at `now`, oldest first per project,
-/// at most 50 in all. A project whose requests cannot be read is left out:
-/// `approvals.list` says why.
+/// at most 50 in all, and the projects whose requests cannot be read
+/// (`approvals.list` says why).
 #[must_use]
-pub fn waiting(meta: &Meta, projects: &[&str], now: i64) -> Vec<Waiting> {
-    projects
-        .iter()
-        .flat_map(|p| {
-            pending(meta, p, now)
-                .unwrap_or_default()
-                .into_iter()
-                .map(move |r| Waiting {
-                    project: (*p).to_owned(),
-                    id: r.id,
-                    command: r.command,
-                    description: r.description,
-                    expires_at: r.expires_at,
-                    approve_at: approve_at(p),
-                })
-        })
-        .take(MAX_WAITING)
-        .collect()
+pub fn waiting(meta: &Meta, projects: &[&str], now: i64) -> (Vec<Waiting>, Vec<String>) {
+    let (mut out, mut unread) = (Vec::new(), Vec::new());
+    for p in projects {
+        match pending(meta, p, now) {
+            Ok(list) => out.extend(list.into_iter().map(|r| Waiting {
+                project: (*p).to_owned(),
+                id: r.id,
+                command: r.command,
+                description: r.description,
+                expires_at: r.expires_at,
+                approve_at: approve_at(p),
+            })),
+            Err(_) => unread.push((*p).to_owned()),
+        }
+    }
+    out.truncate(MAX_WAITING);
+    (out, unread)
 }
 
 #[cfg(test)]
@@ -450,6 +450,20 @@ mod tests {
         assert!(pending(&meta, &p, 10).is_err());
         let left = meta.project_setting(&p, SETTING).unwrap();
         assert_eq!(left.as_deref(), Some("[{"));
+    }
+
+    #[test]
+    fn a_project_that_cannot_be_read_is_named_not_left_out() {
+        let meta = Meta::in_memory().unwrap();
+        let shop = meta.create_project("shop", None).unwrap().id;
+        let blog = meta.create_project("blog", None).unwrap().id;
+        file(&meta, &shop, request("a"), 10).unwrap();
+        let ids = [blog.as_str(), shop.as_str()];
+        assert!(waiting(&meta, &ids, 10).1.is_empty());
+        meta.set_project_setting(&blog, SETTING, "[{").unwrap();
+        let (list, unread) = waiting(&meta, &ids, 10);
+        assert_eq!(list.len(), 1, "the other project's requests still show");
+        assert_eq!(unread, [blog]);
     }
 
     #[test]

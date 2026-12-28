@@ -842,4 +842,49 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
     assert_eq!((f.enabled, f.holdout, f.users.len()), (false, 30, 1));
     let page = body_text(get(&h, "/p/default/churn?idle_days=8", Some(&owner), false).await).await;
     assert!(page.contains("Win-back flags"));
+    // #1188: the API's flag lists the users its report lists, filter by
+    // filter.
+    for (k, v, listed) in [
+        ("role", "owner", 1),
+        ("role", "viewer", 0),
+        ("env", "staging", 0),
+    ] {
+        let uri = format!("/api/projects/default/churn?idle_days=8&{k}={v}");
+        let text = body_text(get(&h, &uri, None, true).await).await;
+        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["quiet_matched"], listed, "{k}={v}: {text}");
+        let mut body = serde_json::json!({ "idle_days": 8 });
+        body[k] = v.into();
+        let r = router(h.state.clone())
+            .oneshot(
+                Request::post("/api/projects/default/churn/flags")
+                    .header("authorization", "Bearer adm_test")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        if listed == 0 {
+            assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{k}={v}");
+            continue;
+        }
+        assert_eq!(r.status(), StatusCode::OK, "{k}={v}");
+        let made: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        let flags = openlens_server::flags_for_tests(&h.state, "default").await;
+        let f = flags.iter().find(|f| made["flag"] == f.key.as_str());
+        assert_eq!(f.unwrap().users, ["=evil,\"x\""], "{k}={v}");
+    }
+    // Who came back counts under the filters asked for: this person was
+    // active this week, in production only.
+    let back = r#"{"key":"back","enabled":true,"rollout":100,"users":["quitter"]}"#;
+    h.state.meta.save_flag("default", "back", back).unwrap();
+    for (query, active) in [("", 1), ("?env=production", 1), ("?env=staging", 0)] {
+        let uri = format!("/api/projects/default/churn/flags{query}");
+        let text = body_text(get(&h, &uri, None, true).await).await;
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut flags = v["flags"].as_array().unwrap().iter();
+        let f = flags.find(|f| f["flag"] == "back").unwrap();
+        assert_eq!(f["treated_active"], active, "{query}: {text}");
+    }
 }

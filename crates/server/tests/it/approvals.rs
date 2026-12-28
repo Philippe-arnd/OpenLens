@@ -226,3 +226,79 @@ async fn requests_are_bounded_replaced_and_expire() {
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["waiting_on_human"].as_array().map(Vec::len), Some(18));
 }
+
+/// Every project shares the GitHub token (D-254): the repository it is
+/// used on is an instance admin's to set, directly or by approving.
+#[tokio::test]
+async fn only_an_instance_admin_sets_the_github_repository() {
+    const TARGET: &str = "/api/projects/default/tickets/target";
+    let h = harness();
+    let linked = |h: &Harness| {
+        h.state
+            .meta
+            .project_setting("default", "tickets_repo")
+            .unwrap()
+            .unwrap_or_default()
+    };
+    let write = write_token(&h).await;
+    let body =
+        serde_json::json!({"scope": "admin", "label": "one project", "projects": ["default"]})
+            .to_string();
+    let (s, v) = api_as(&h, "POST", "/api/tokens", "adm_test", &body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let limited = v["token"].as_str().unwrap().to_owned();
+    let repo = serde_json::json!({"repo": "acme/app"});
+    for token in [&write, &limited] {
+        let (s, v) = api_as(&h, "PUT", TARGET, token, &repo.to_string()).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+        let said = v["message"].as_str().unwrap();
+        assert!(
+            said.contains("instance admin") && said.contains("request_approval"),
+            "{said}"
+        );
+    }
+    let project_admin = invite(
+        &h,
+        serde_json::json!({"email": "limited\u{40}example.com", "role": "admin", "projects": ["default"]}),
+    )
+    .await;
+    let form = "/p/default/tickets/target";
+    assert_eq!(
+        post_form(&h, form, &project_admin, "repo=acme%2Fapp").await,
+        StatusCode::FORBIDDEN
+    );
+    let page = get(&h, "/p/default/tickets", Some(&project_admin), false).await;
+    assert!(!body_text(page).await.contains(form));
+    assert_eq!(linked(&h), "");
+
+    // An agent files it; the token stays a person's, and so does the click.
+    let ask = |input: serde_json::Value| {
+        serde_json::json!({"command": "tickets.target", "input": input}).to_string()
+    };
+    for bad in [
+        serde_json::json!({"repo": "acme/.."}),
+        serde_json::json!({"repo": "acme/app", "token": "ghp_x"}),
+    ] {
+        let (s, v) = api_as(&h, "POST", LIST, &write, &ask(bad)).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    }
+    let (s, v) = api_as(&h, "POST", LIST, &write, &ask(repo)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let said = v["request"]["description"].as_str().unwrap();
+    assert!(said.contains("acme/app"), "{said}");
+    assert_eq!(linked(&h), "");
+    let id = v["request"]["id"].as_str().unwrap();
+    let admin = login_cookie(&h).await;
+    let approve = format!("/p/default/setup/approvals/{id}/approve");
+    assert_eq!(
+        post_form(&h, &approve, &admin, "").await,
+        StatusCode::SEE_OTHER
+    );
+    assert_eq!(linked(&h), "acme/app");
+
+    // The admin token sets it directly.
+    let other = serde_json::json!({"repo": "acme/other"}).to_string();
+    let (s, v) = api_as(&h, "PUT", TARGET, "adm_test", &other).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(linked(&h), "acme/other");
+}

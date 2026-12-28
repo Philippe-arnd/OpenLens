@@ -36,17 +36,25 @@ fn err(status: StatusCode, msg: &str) -> Response {
     crate::apierr::json(status, msg)
 }
 
-/// All surveys of a project (invalid stored rows are skipped).
-pub(crate) async fn load(state: &AppState, project: &str) -> Vec<Survey> {
+/// All surveys of a project (invalid stored rows are skipped), or why they
+/// cannot be read.
+pub(crate) async fn read(state: &AppState, project: &str) -> Result<Vec<Survey>, String> {
     let meta = state.meta.clone();
     let p = project.to_owned();
-    match tokio::task::spawn_blocking(move || meta.surveys(&p)).await {
-        Ok(Ok(rows)) => rows
-            .iter()
-            .filter_map(|j| serde_json::from_str(j).ok())
-            .collect(),
-        _ => Vec::new(),
-    }
+    let rows = tokio::task::spawn_blocking(move || meta.surveys(&p))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    Ok(rows
+        .iter()
+        .filter_map(|j| serde_json::from_str(j).ok())
+        .collect())
+}
+
+/// [`read`], for what has no way to say that they could not be read: none
+/// then.
+pub(crate) async fn load(state: &AppState, project: &str) -> Vec<Survey> {
+    read(state, project).await.unwrap_or_default()
 }
 
 pub(crate) async fn save(state: &AppState, project: &str, s: &Survey) -> Result<(), String> {

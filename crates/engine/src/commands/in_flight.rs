@@ -11,7 +11,7 @@
 use openlens_meta::Meta;
 use serde::Serialize;
 
-use super::{flags, goals, tickets};
+use super::{Error, flags, goals, tickets};
 use crate::{Board, FlagCohort};
 
 /// Rows shown per kind; the rest are counted.
@@ -34,6 +34,25 @@ pub struct InFlight {
     pub flags: Vec<Running>,
     /// Running flags beyond those listed.
     pub more_flags: usize,
+    /// The goals could not be read: that is not a project without any.
+    pub goals_unread: bool,
+    /// Nor the tickets, or what was concluded on them.
+    pub tickets_unread: bool,
+    /// Nor the flags.
+    pub flags_unread: bool,
+}
+
+impl InFlight {
+    /// A part of it could not be read.
+    #[must_use]
+    pub fn unread(&self) -> bool {
+        self.goals_unread || self.tickets_unread || self.flags_unread
+    }
+}
+
+/// The list read, or an empty one and `true` when it could not be.
+fn or_unread<T: Default>(read: Result<T, Error>) -> (T, bool) {
+    read.map_or_else(|_| (T::default(), true), |v| (v, false))
 }
 
 /// A goal and where it stands.
@@ -138,11 +157,16 @@ pub struct Running {
 }
 
 /// What is in flight for `project`, next to the board `b` (whose flag
-/// cohorts it reuses).
+/// cohorts it reuses). What cannot be read is marked, without the reason:
+/// the card is on share links too.
 #[must_use]
 pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
-    let (measured, suggestion) = goals::measured(meta, project);
-    let all_goals: Vec<GoalProgress> = goals::load(meta, project)
+    let (((measured, suggestion), set), goals_unread) = or_unread(
+        goals::measured(meta, project).and_then(|m| Ok((m, goals::stored(meta, project)?))),
+    );
+    let (recorded, tickets_unread) = or_unread(tickets::read(meta, project));
+    let (all_flags, flags_unread) = or_unread(flags::read(meta, project));
+    let all_goals: Vec<GoalProgress> = set
         .into_iter()
         .map(|g| {
             let (label, _, share) = crate::goals::kpi_info(&g.kpi);
@@ -158,7 +182,7 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
             }
         })
         .collect();
-    let mut filed: Vec<(bool, String, Measured)> = tickets::load(meta, project)
+    let mut filed: Vec<(bool, String, Measured)> = recorded
         .into_iter()
         .filter_map(|t| {
             let issue = t.issue.clone()?;
@@ -176,7 +200,7 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
         .collect();
     // Without a conclusion first, then the newest.
     filed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
-    let mut running: Vec<Running> = flags::load(meta, project)
+    let mut running: Vec<Running> = all_flags
         .into_iter()
         .filter(|f| f.enabled)
         .map(|f| Running {
@@ -203,6 +227,9 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
         tickets: filed.into_iter().take(SHOWN).map(|t| t.2).collect(),
         more_flags: running.len().saturating_sub(SHOWN),
         flags: running.into_iter().take(SHOWN).collect(),
+        goals_unread,
+        tickets_unread,
+        flags_unread,
     }
 }
 
@@ -354,6 +381,41 @@ mod tests {
         assert!(d.flags[0].cohort.is_some() && d.flags[1].cohort.is_none());
         let seen = d.flags[0].cohort.as_ref().unwrap();
         assert_eq!(seen.p_errors, Some(0.01));
+    }
+
+    /// Each part that cannot be read is marked, and the others still show.
+    #[test]
+    fn what_cannot_be_read_is_not_nothing_in_flight() {
+        let meta = Meta::in_memory().unwrap();
+        let p = meta.create_project("Shop", None).unwrap().id;
+        let read = || in_flight(&meta, &p, &Board::default());
+        assert!(!read().unread(), "a new project has nothing yet");
+        let mut filed = ticket();
+        filed.created = "2026-11-20".into();
+        let tickets = serde_json::json!([filed]).to_string();
+        meta.set_project_setting(&p, "tickets", &tickets).unwrap();
+
+        meta.set_project_setting(&p, "goals", "[{").unwrap();
+        let d = read();
+        assert!(d.goals_unread && !d.tickets_unread && !d.flags_unread);
+        assert_eq!(d.tickets.len(), 1, "the rest still shows");
+        meta.set_project_setting(&p, "goals", "[]").unwrap();
+        meta.set_project_setting(&p, "goals_snapshot", "{").unwrap();
+        assert!(read().goals_unread, "nor their last values");
+        meta.set_project_setting(&p, "tickets", "[{").unwrap();
+        assert!(read().tickets_unread);
+
+        // The store itself fails.
+        for table in ["flags", "findings", "settings"] {
+            let meta = Meta::in_memory().unwrap();
+            let p = meta.create_project("Shop", None).unwrap().id;
+            meta.set_project_setting(&p, "tickets", &tickets).unwrap();
+            meta.lose_table_for_tests(table).unwrap();
+            let d = in_flight(&meta, &p, &Board::default());
+            assert_eq!(d.flags_unread, table == "flags", "{table}");
+            assert_eq!(d.tickets_unread, table != "flags", "{table}");
+            assert_eq!(d.goals_unread, table == "settings", "{table}");
+        }
     }
 
     #[test]

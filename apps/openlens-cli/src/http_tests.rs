@@ -1,5 +1,54 @@
 //! Tests of the CLI's HTTP client in `main.rs`, kept apart for the file length limit (#307).
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
 use super::{api_error, plain_http_ok};
+
+/// A client, and the server it calls: one scripted answer (status, body)
+/// per request, in order. `None` closes the connection without an answer,
+/// and so does the server after the last one. Also the first line of each
+/// request received.
+pub(crate) fn scripted(
+    answers: Vec<Option<(u16, String)>>,
+) -> (super::Client, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let client = super::Client::new(Some(server), Some("t".into())).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let requests = seen.clone();
+    std::thread::spawn(move || {
+        for answer in answers {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let (mut first, mut length) = (String::new(), 0usize);
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                let line = line.to_ascii_lowercase();
+                if let Some(n) = line.strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            requests.lock().unwrap().push(first.trim().to_owned());
+            if let Some((status, text)) = answer {
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    text.len()
+                );
+                let mut stream = reader.into_inner();
+                stream.write_all((head + &text).as_bytes()).unwrap();
+            }
+        }
+    });
+    (client, seen)
+}
 
 /// `/api/projects/{project}/flows?{}` as `/api/projects/{}/flows`.
 fn template(path: &str) -> String {

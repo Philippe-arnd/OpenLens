@@ -183,6 +183,18 @@ fn not_found() -> Response {
     )
 }
 
+/// The page when something could not be read: that is not a link that
+/// expired. It never says why, to someone without an account.
+fn unread() -> Response {
+    html_page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        openlens_ui::message(
+            "Could not be read now",
+            "This shared page could not be read. Try again in a moment.",
+        ),
+    )
+}
+
 /// `GET /s/{token}`: the shared board or digest, no login.
 pub(crate) async fn view(
     State(state): State<AppState>,
@@ -192,33 +204,46 @@ pub(crate) async fn view(
     if token.len() > 80 || !token.starts_with("sh_") {
         return not_found();
     }
-    let Ok(Some(link)) = state.meta.share_link(&token) else {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        return not_found();
+    let link = match state.meta.share_link(&token) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            return not_found();
+        }
+        Err(_) => return unread(),
     };
     let key = crate::short_hash(&token);
-    // Rendered views are kept a few minutes (token hash → html).
+    // Rendered views are kept a few minutes (token hash → html), when all
+    // of the page could be read.
     let cached = state.caches.share_pages.get(&key);
-    let body = match cached {
-        Some(h) => h,
+    let (body, whole) = match cached {
+        Some(h) => (h, true),
         None => {
-            let Ok(Some(p)) = state.meta.project(&link.project) else {
-                return not_found();
+            let p = match state.meta.project(&link.project) {
+                Ok(Some(p)) => p,
+                Ok(None) => return not_found(),
+                Err(_) => return unread(),
+            };
+            let Ok(map) = crate::read_map(&state, &p.id).await else {
+                return unread();
             };
             let info = openlens_ui::ProjectInfo {
                 id: &p.id,
                 name: &p.name,
                 key: "",
             };
-            let markup = if link.scope == "digest" {
+            let (markup, whole) = if link.scope == "digest" {
                 match crate::digest::compute(&state, &p, &crate::public_url(&headers)).await {
                     Ok((mut d, _)) => {
                         // No account names, clicked elements or feedback
                         // on a share link (#1064).
                         d.for_share();
-                        openlens_ui::render_shared(|| openlens_ui::digest(&info, &d, false))
+                        let whole = !d.goals_unread && d.findings_unavailable.is_none();
+                        let page =
+                            openlens_ui::render_shared(|| openlens_ui::digest(&info, &d, false));
+                        (page, whole)
                     }
-                    Err(_) => return not_found(),
+                    Err(_) => return unread(),
                 }
             } else {
                 let f = openlens_engine::Filters {
@@ -226,12 +251,11 @@ pub(crate) async fn view(
                     release: link.release.clone(),
                     ..openlens_engine::Filters::default()
                 };
-                let map = crate::load_map(&state, &p.id).await;
                 let Ok(mut b) =
                     crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
                         .await
                 else {
-                    return not_found();
+                    return unread();
                 };
                 // The status strip's App and Incidents cells (#614).
                 b.alerts = Some(openlens_engine::commands::alerts::status_kept(
@@ -247,11 +271,16 @@ pub(crate) async fn view(
                 // Of a finding, what it concludes and when: not why, nor
                 // who wrote it (#1148).
                 b.share_findings();
-                openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]))
+                let whole = !b.in_flight.unread() && b.analysed.unavailable.is_none();
+                let page =
+                    openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]));
+                (page, whole)
             };
             let h = markup.into_string();
-            state.caches.share_pages.insert(key, h.clone());
-            h
+            if whole {
+                state.caches.share_pages.insert(key, h.clone());
+            }
+            (h, whole)
         }
     };
     let mut r = (StatusCode::OK, axum::response::Html(body)).into_response();
@@ -278,7 +307,11 @@ pub(crate) async fn view(
     );
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=60"),
+        HeaderValue::from_static(if whole {
+            "private, max-age=60"
+        } else {
+            "no-store"
+        }),
     );
     h.insert("x-robots-tag", HeaderValue::from_static("noindex"));
     r

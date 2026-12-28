@@ -180,13 +180,31 @@ pub struct ProposeInput {
     /// The app's public address, for the links of the drafted ticket.
     #[serde(default)]
     pub host: String,
+    /// The caller's token only reads (set by the adapter, never by the
+    /// agent).
+    #[serde(default)]
+    pub reader: bool,
+}
+
+/// Whether a proposal may be kept on an action in `state` (D-255): on a new
+/// one, whoever proposes. What a person asked for, and the place of a
+/// reader's proposal, are for a caller that writes.
+fn open_to(reader: bool, state: State, proposed: Option<&Proposal>) -> bool {
+    match state {
+        State::New => true,
+        State::NeedsEvidence => !reader,
+        State::Proposed => !reader && proposed.is_some_and(|p| p.reader),
+        _ => false,
+    }
 }
 
 /// `actions.propose`: an agent proposes to work on an action. Its ticket
 /// is drafted and kept with the action, never posted. One a person asked
-/// more about (`needs_evidence`) is proposed again, with the answer. An
-/// action already proposed or further is given back unchanged; a dismissed one, or one
-/// not on the list, is [`Error::Invalid`].
+/// more about (`needs_evidence`) is proposed again, with the answer, by a
+/// caller that writes. An action already proposed or further is given back
+/// unchanged, but for a reader's proposal, which a caller that writes
+/// replaces (D-255); a dismissed one, or one not on the list, is
+/// [`Error::Invalid`].
 pub struct Propose;
 
 impl Command for Propose {
@@ -205,6 +223,13 @@ impl Command for Propose {
                 "A person dismissed this action; it comes back when the dismissal ends.".into(),
             ));
         }
+        if input.reader && a.state == State::NeedsEvidence {
+            return Err(Error::Invalid(
+                "A person asked for more about this action: answer with a token that has the write scope."
+                    .into(),
+            ));
+        }
+        let read = record(&a, &tracked);
         let expected = predictions::ready(
             host.meta(),
             &p.id,
@@ -212,11 +237,10 @@ impl Command for Propose {
             predictions::Author::Agent,
             input.prediction.as_ref(),
         )?;
-        if !matches!(a.state, State::New | State::NeedsEvidence) {
+        if !open_to(input.reader, a.state, read.proposed.as_ref()) {
             predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
-        let read = record(&a, &tracked);
         let draft = tickets::draft(
             host,
             &p,
@@ -248,16 +272,15 @@ impl Command for Propose {
             day: ymd(today()),
             note: bounded(input.note.as_deref().unwrap_or("")),
             draft,
+            reader: input.reader,
             case,
         };
         predictions::keep(host.meta(), &p.id, expected.as_ref())?;
         let (_, t) = change(host, &p.id, &a, |t| {
             // Decided, proposed or asked about again while this was
             // written: what is stored stands, and is given back.
-            let open = matches!(
-                state_of(Some(&*t), None, today()),
-                State::New | State::NeedsEvidence
-            );
+            let state = state_of(Some(&*t), None, today());
+            let open = open_to(input.reader, state, t.proposed.as_ref());
             if open && t.asked == read.asked {
                 t.finding = a.finding.clone();
                 t.asked = None;

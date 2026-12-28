@@ -414,6 +414,12 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                     ))
                 }
                 (crate::digest_story::parts(p.id, d))
+                @if d.goals_unread {
+                    section.card.pad {
+                        h2 { (icon("star")) "Goals" }
+                        p.muted { "The goals could not be read now." }
+                    }
+                }
                 @if !d.goals.is_empty() {
                     section.card.pad {
                         h2 { (icon("star")) "Goals" }

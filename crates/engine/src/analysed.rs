@@ -274,8 +274,8 @@ impl Board {
 
     /// What a share link shows of the findings ([`Analysed::for_share`]),
     /// the one on the newest release and those on the tickets in flight
-    /// included; and the accounts counted, never named, as in a shared
-    /// digest.
+    /// included; and, as in a shared digest, the accounts counted, never
+    /// named, and the frictions without the element.
     pub fn share_findings(&mut self) {
         self.analysed.for_share();
         for t in &mut self.in_flight.tickets {
@@ -286,6 +286,9 @@ impl Board {
         }
         if let Some(a) = &mut self.accounts {
             a.falls.clear();
+        }
+        for g in self.frictions.iter_mut().flatten() {
+            g.element = None;
         }
         if let Some(LatestRelease::Compared(r)) = &mut self.latest_release
             && let Some(mut f) = r.finding.clone()

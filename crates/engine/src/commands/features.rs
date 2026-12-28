@@ -429,7 +429,9 @@ impl Command for Brief {
         }
         let tickets = super::tickets::load(host.meta(), &p.id);
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
-        let goals = super::goals::load(host.meta(), &p.id);
+        let goals = super::goals::stored(host.meta(), &p.id);
+        let goals_unread = goals.is_err();
+        let goals = goals.unwrap_or_default();
         let users = host.meta().users().unwrap_or_default();
         let findings = crate::analysed::on_features(host.meta(), &p.id, chrono::Utc::now());
         let findings_unread = findings.is_err();
@@ -464,6 +466,9 @@ impl Command for Brief {
         let mut notes = brief::notes(&r, files.len(), &unread);
         if findings_unread {
             notes.push(format!("{}.", crate::analysed::UNREAD));
+        }
+        if goals_unread {
+            notes.push("The goals could not be read now.".to_owned());
         }
         Ok(brief::Brief {
             project: p.id.clone(),
