@@ -22,12 +22,14 @@ pub use feedback::trim_feedback;
 mod pending;
 mod recent;
 pub mod relabel;
+mod rewrite;
 mod segments;
 mod typed;
 pub use disk::{COST_DAYS, DiskUse, disk_use, tree_bytes};
 pub use pending::Pending;
 use pending::projects_of;
 use recent::{Recent, uuid_key};
+use rewrite::rewrite_day;
 pub use segments::{
     DaySize, SegmentFacts, count_rows, day_sizes, days_without_events, segment_facts, segment_files,
 };
@@ -44,7 +46,6 @@ use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit};
 use chrono::{DateTime, Utc};
 use openlens_event::Event;
 use parquet::arrow::ArrowWriter;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::basic::{Compression, ZstdLevel};
 use parquet::file::properties::WriterProperties;
 
@@ -751,41 +752,6 @@ fn rewrite_files(
         if date.is_dir() {
             total += rewrite_day(&date, &mut f)?;
         }
-    }
-    Ok(total)
-}
-
-/// [`rewrite_files`] for one day directory.
-fn rewrite_day(
-    date: &Path,
-    f: &mut impl FnMut(&RecordBatch) -> Result<(RecordBatch, usize)>,
-) -> Result<usize> {
-    let mut total = 0;
-    let files: Vec<PathBuf> = fs::read_dir(date)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "parquet"))
-        .collect();
-    for file in files {
-        let reader = ParquetRecordBatchReaderBuilder::try_new(File::open(&file)?)?.build()?;
-        let mut out = Vec::new();
-        let mut changed = 0;
-        for b in reader {
-            let (nb, n) = f(&b?)?;
-            changed += n;
-            out.push(nb);
-        }
-        if changed == 0 {
-            continue;
-        }
-        total += changed;
-        // A file written before the typed columns gets them (#449).
-        let out = out.iter().map(typed::conform).collect::<Result<Vec<_>>>()?;
-        let merged = arrow::compute::concat_batches(&event_schema(), &out)?;
-        if merged.num_rows() > 0 {
-            write_parquet(date, &merged)?;
-        }
-        fs::remove_file(&file)?;
-        sync_dir(date)?;
     }
     Ok(total)
 }
