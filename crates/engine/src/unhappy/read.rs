@@ -151,7 +151,7 @@ async fn met(
                      AND (event IN ('$error', '$request_failed', '$vital') \
                           OR ({INTERACTION} AND feature IS NOT NULL))) e \
                JOIN a ON e.session_id = a.sid WHERE e.timestamp <= a.answered_at) \
-         SELECT kind, what, min(sample) AS sample, array_agg(DISTINCT sid) AS sids, \
+         SELECT kind, what, min(sample) AS sample, array_agg(DISTINCT CAST(sid AS VARCHAR)) AS sids, \
              count(DISTINCT sid) AS n FROM \
            (SELECT sid, \
               CASE WHEN event = '$error' THEN 'error' WHEN event = '$request_failed' THEN 'request' \
