@@ -5,6 +5,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **A calendar of the last 12 months** (#1155, D-199): Uptime and an app's status page show each day and each month's availability, with the days that had down time or no check in words. A month shows "—" until half of it is measured.
 - **Response time over time** (#1154, D-199): Uptime and an app's status page draw the median and p95 response time over 24 hours, 7, 30 or 90 days. A gap in the checks breaks the line. On the public page the chart shows only for a component whose response time an admin chose to show.
 - **The last 24 hours, in detail** (#1153, D-199): the status pages and the Uptime page show the last day in slots of 15 minutes, with the time and the length of each outage in words. Time without a check stays grey, and planned maintenance is not drawn as down time.
 - **Open the app from its status page** (#1152, D-197): one link holds the app's icon and its name, on `/status` and now on `/status/<app>` too. The project's page has its own *Link to the app* box in Settings → Sharing, off by default, since it makes the app's address public on the page and in its JSON. Also `link` in the API and the MCP tool `set_status_page`, and `openlens-cli status-page set --link` or `--no-link`. Without an app address, the settings say that no link will show and lead to the place where it is set.

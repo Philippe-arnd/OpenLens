@@ -865,6 +865,10 @@ pub(crate) async fn uptime(
         Ok(s) => s,
         Err(e) => return oops(&e.to_string()),
     };
+    let calendar = match views::calendar(&state.meta, &p.id, production, clock) {
+        Ok(c) => c,
+        Err(e) => return oops(&e.to_string()),
+    };
     let range = views::range(q.range.as_deref());
     let response = match views::response_times(&state.meta, &p.id, production, range, clock) {
         Ok(r) => r,
@@ -928,6 +932,7 @@ pub(crate) async fn uptime(
             .collect(),
         slots,
         response: Some(response),
+        calendar,
         tz: tz.clone(),
         days_avail: days.availability,
         days_measured: days.measured_seconds,

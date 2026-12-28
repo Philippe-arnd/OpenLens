@@ -3,12 +3,13 @@
 //! [`PROBE_SECS`], down time is the measured part of a *down* incident,
 //! and planned maintenance is neither up nor down.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Months, Utc};
 use openlens_meta::Meta;
 use openlens_meta::uptime_history::PROBE_SECS;
 use serde::Serialize;
 
-use super::{DAY, Data, Span, clip, storage, total};
+use super::{DAY, Data, Span, clip, day_start, storage, total};
+use crate::commands::status_page::PublicDay;
 use crate::commands::{Error, uptime};
 
 /// Slots of [`last_day`].
@@ -202,7 +203,7 @@ fn day_points(
         .checked_sub_days(chrono::Days::new(n - 1))
         .unwrap_or(today);
     let days = uptime::days(meta, project, env, first, today, now)?.days;
-    let from = super::day_start(first);
+    let from = day_start(first);
     let mut points = Vec::new();
     let mut whole_before = false;
     for (at, d) in (0i64..).map(|k| from + k * DAY + DAY / 2).zip(&days) {
@@ -221,8 +222,58 @@ fn day_points(
     Ok(ResponseTimes {
         range,
         from,
-        to: super::day_start(today) + DAY,
+        to: day_start(today) + DAY,
         step_seconds: DAY,
         points,
     })
+}
+
+/// Months of [`calendar`], this one included.
+pub const MONTHS: u32 = 12;
+
+/// One calendar month (UTC) of the calendar.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Month {
+    /// `YYYY-MM`.
+    pub month: String,
+    /// Time up over time measured; `None` until half of the month so far
+    /// is measured (D-145).
+    pub availability: Option<f64>,
+    /// Its days up to today, in the states of the 90 daily bars.
+    pub days: Vec<PublicDay>,
+}
+
+/// The last [`MONTHS`] calendar months of `env`, day by day, oldest first
+/// (#1155). A month's figure is the one of `uptime.report` over it; a day
+/// without a check, also before the first one, is `none`.
+///
+/// # Errors
+/// An odd environment name, or the store.
+pub fn calendar(
+    meta: &Meta,
+    project: &str,
+    env: &str,
+    now: DateTime<Utc>,
+) -> Result<Vec<Month>, Error> {
+    uptime::valid_env(env)?;
+    let today = now.date_naive();
+    let first = today
+        .with_day(1)
+        .and_then(|d| d.checked_sub_months(Months::new(MONTHS - 1)))
+        .unwrap_or(today);
+    let days = uptime::days(meta, project, env, first, today, now)?.days;
+    let mut from = day_start(first);
+    let data = Data::load(meta, project, env, from, now.timestamp())?;
+    let mut out = Vec::new();
+    for days in days.chunk_by(|a, b| a.day.get(..7) == b.day.get(..7)) {
+        let end = from + DAY * i64::try_from(days.len()).unwrap_or(0);
+        let (figure, _) = data.figure("month", from, end.min(now.timestamp()));
+        out.push(Month {
+            month: days[0].day.get(..7).unwrap_or_default().to_owned(),
+            availability: figure.availability,
+            days: days.iter().map(PublicDay::of).collect(),
+        });
+        from = end;
+    }
+    Ok(out)
 }

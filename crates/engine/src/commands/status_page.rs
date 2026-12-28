@@ -33,7 +33,7 @@ use super::instance_status_page::app_address;
 use super::{Access, Caller, Command, Error, Host, announcements, uptime};
 use crate::environments::{MAX_MONITORS, Rules, split_incident_rule};
 use crate::maintenance::{PRODUCTION, Window, covers, running_at, state_at};
-use crate::slo::views::{self, ResponseTimes, Slot};
+use crate::slo::views::{self, Month, ResponseTimes, Slot};
 
 /// Shortest slug.
 pub const SLUG_MIN: usize = 3;
@@ -419,6 +419,24 @@ pub struct PublicDay {
     /// Time up over time measured, `None` until half the day is
     /// measured (D-145).
     pub availability: Option<f64>,
+    /// Seconds down.
+    pub down_seconds: i64,
+}
+
+impl PublicDay {
+    /// What the page shows of a day.
+    #[must_use]
+    pub fn of(d: &uptime::Day) -> Self {
+        Self {
+            day: d.day.clone(),
+            state: d.state,
+            availability: d.availability,
+            down_seconds: d
+                .stats
+                .as_ref()
+                .map_or(0, |s| s.measured_seconds - s.up_seconds()),
+        }
+    }
 }
 
 /// Availability over one of [`WINDOWS`].
@@ -465,6 +483,9 @@ pub struct PublicComponent {
     /// app's own page, and only when the admin shows them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub response_times: Vec<ResponseTimes>,
+    /// The last 12 months, day by day (#1155): only on the app's own page.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calendar: Vec<Month>,
     /// The SLO, when a target is set.
     pub slo: Option<PublicSlo>,
 }
@@ -704,18 +725,15 @@ fn component(
         state,
         since,
         availability,
-        days: days
-            .days
-            .into_iter()
-            .map(|d| PublicDay {
-                day: d.day,
-                state: d.state,
-                availability: d.availability,
-            })
-            .collect(),
+        days: days.days.iter().map(PublicDay::of).collect(),
         last_24h: views::last_day(meta, project, env, now)?,
         response_p95_ms,
         response_times,
+        calendar: if detail {
+            views::calendar(meta, project, env, now)?
+        } else {
+            Vec::new()
+        },
         slo: report.and_then(|r| r.slo).map(|s| PublicSlo {
             target: s.target,
             availability: s.availability,
@@ -728,7 +746,7 @@ fn component(
 /// What the page of `project` (named `name`) shows for `components`, as
 /// of `now`: only public fields. Its `url` is left empty: linking the app
 /// is each page's own choice. `detail` adds what only the app's own page
-/// shows ([`PublicComponent::response_times`]): the instance page, with up
+/// shows (its response times and its calendar): the instance page, with up
 /// to 20 apps, stays light without it.
 ///
 /// # Errors

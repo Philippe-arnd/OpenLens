@@ -134,6 +134,7 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     // The last 24 hours, in slots, with their outage in words (#1153).
     assert!(html.contains("Last 24 hours") && html.contains("class=\"slot down\""));
     assert!(html.contains("Down 19 min between"), "{html}");
+    assert!(html.contains("Last 12 months"), "the calendar (#1155)");
     assert!(!html.contains(" style="), "no inline style");
     assert!(html.contains("Slower exports"));
     assert!(!html.contains("<script"), "no script, posted or ours");

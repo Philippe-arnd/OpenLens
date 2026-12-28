@@ -5,7 +5,7 @@
 
 use maud::{Markup, html};
 use openlens_engine::maintenance::length;
-use openlens_engine::slo::views::{RANGES, ResponsePoint, ResponseTimes, SLOT_SECS, Slot};
+use openlens_engine::slo::views::{Month, RANGES, ResponsePoint, ResponseTimes, SLOT_SECS, Slot};
 
 /// A whole day, in seconds.
 const DAY_SECS: i64 = 86_400;
@@ -231,8 +231,76 @@ pub(crate) fn response_times(r: &ResponseTimes, tz: &str, href: &dyn Fn(&str) ->
     }
 }
 
+/// Days of a month as text: `1–14, 20`.
+fn day_numbers(days: &[u32]) -> String {
+    days.chunk_by(|a, b| a + 1 == *b)
+        .map(|run| match run {
+            [first, .., last] => format!("{first}–{last}"),
+            _ => run.iter().map(u32::to_string).collect(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What a month's row does not say with a full bar: each day with down
+/// time, and the days not checked.
+fn month_words(m: &Month) -> String {
+    let number = |day: &str| day.get(8..).and_then(|d| d.parse::<u32>().ok());
+    let down: Vec<String> = m
+        .days
+        .iter()
+        .filter(|d| matches!(d.state, "partial" | "down"))
+        .filter_map(|d| number(&d.day).map(|n| format!("{n} ({})", length(d.down_seconds))))
+        .collect();
+    let unseen: Vec<u32> = m
+        .days
+        .iter()
+        .filter(|d| d.state == "none")
+        .filter_map(|d| number(&d.day))
+        .collect();
+    let mut says = Vec::new();
+    if !down.is_empty() {
+        says.push(format!("Down on {}.", down.join(", ")));
+    }
+    if unseen.len() == m.days.len() {
+        says.push("Not checked.".to_owned());
+    } else if !unseen.is_empty() {
+        says.push(format!("Not checked on {}.", day_numbers(&unseen)));
+    }
+    says.join(" ")
+}
+
+/// The last 12 months (#1155), the latest first, under the caller's
+/// heading: a row per month, a bar per UTC day, the month's availability
+/// and, in words, each day that was not fully up.
+pub(crate) fn calendar(months: &[Month]) -> Markup {
+    html! {
+        div.uptime-view.cal {
+            @for m in months.iter().rev() {
+                @let name = chrono::NaiveDate::parse_from_str(&format!("{}-01", m.month), "%Y-%m-%d")
+                    .map_or_else(|_| m.month.clone(), |d| d.format("%b %Y").to_string());
+                @let figure = m.availability.map_or_else(|| "—".to_owned(), |a| format!("{:.2}%", a * 100.0));
+                @let says = month_words(m);
+                @let drawn: Vec<Bar> = m.days.iter().map(|d| {
+                    let down = (d.down_seconds > 0).then(|| format!("{}: {} down", d.day, length(d.down_seconds)));
+                    (d.state, down)
+                }).collect();
+                div.cal-month {
+                    span { (name) }
+                    (bars(&drawn, 31, "cal-day", &format!("{name}, one bar per day: {figure} available. {says}")))
+                    strong { (figure) }
+                    @if !says.is_empty() { p.muted.small { (says) } }
+                }
+            }
+            p.muted.small { "Days and months are UTC. A month has a figure once half of it is measured." }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use openlens_engine::commands::status_page::PublicDay;
+
     use super::*;
 
     const STATES: [&str; 5] = ["up", "partial", "down", "maintenance", "none"];
@@ -297,6 +365,36 @@ mod tests {
             assert!(html.contains(&format!("href=\"/status/a?range={k}\"")));
         }
         assert_eq!(html.matches("aria-current").count(), 1);
+        assert!(!html.contains(" style=") && !html.contains("<script"));
+    }
+
+    /// #1155: each day that was not fully up is in the text, and a month
+    /// too little measured has no figure.
+    #[test]
+    fn the_calendar_names_each_day_that_was_not_fully_up() {
+        let day = |n: usize, state: &'static str| PublicDay {
+            day: format!("2026-11-{n:02}"),
+            state,
+            availability: None,
+            down_seconds: if matches!(state, "partial" | "down") {
+                n as i64 * 60
+            } else {
+                0
+            },
+        };
+        let states = [
+            "none", "none", "none", "up", "partial", "none", "down", "up",
+        ];
+        let month = Month {
+            month: "2026-11".into(),
+            availability: None,
+            days: states.iter().zip(1..).map(|(s, n)| day(n, *s)).collect(),
+        };
+        let html = calendar(&[month]).into_string();
+        assert!(html.contains("Down on 5 (5 min), 7 (7 min)."), "{html}");
+        assert!(html.contains("Not checked on 1–3, 6."), "{html}");
+        assert!(html.contains("Nov 2026") && html.contains("<strong>—</strong>"));
+        assert_eq!(html.matches("class=\"cal-day ").count(), 2);
         assert!(!html.contains(" style=") && !html.contains("<script"));
     }
 

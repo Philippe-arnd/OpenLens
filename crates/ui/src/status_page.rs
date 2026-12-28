@@ -171,6 +171,10 @@ pub fn status_page(v: &Public, slug: &str, range: &str) -> Markup {
                 h3 { "Response time" }
                 (crate::uptime_views::response_times(r, "UTC", &|k| format!("{base}?range={k}")))
             }
+            @if !c.calendar.is_empty() {
+                h3 { "Last 12 months" }
+                (crate::uptime_views::calendar(&c.calendar))
+            }
         }
     };
     let (current, past): (Vec<&PublicAnnouncement>, Vec<&PublicAnnouncement>) = v

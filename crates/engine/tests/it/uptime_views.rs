@@ -159,3 +159,77 @@ async fn a_gap_breaks_the_response_times_and_an_unknown_period_is_the_default() 
         assert_eq!(joined, [false, true, true, false, true], "{range}");
     }
 }
+
+/// #1155: a month's figure is the one of its days, a month too little
+/// measured has none, the days before the first check are not measured,
+/// and a day has the state of its daily bar.
+#[tokio::test]
+async fn the_calendar_agrees_with_the_days_and_their_bars() {
+    let (h, p) = TestHost::new();
+    let m = h.meta();
+    // The last day of a month, late in the evening.
+    let day = |s: &str| {
+        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+            .unwrap()
+            .and_time(chrono::NaiveTime::MIN)
+            .and_utc()
+            .timestamp()
+    };
+    let now = day("2026-12-01") - 600;
+    let write = |d: &str, down: i64| {
+        let from = day(d);
+        if down > 0 {
+            self::down(m, &p.id, from + 3600, from + 3600 + down);
+        }
+        probe(m, &p.id, from, (from + DAY).min(now), 0..0);
+        let date = at(from).date_naive();
+        m.rebuild_uptime_day(&p.id, "production", date, now)
+            .unwrap();
+    };
+    // Four days of October, November from the 10th.
+    for d in 28..=31 {
+        write(&format!("2026-10-{d}"), 0);
+    }
+    for d in 10..=30 {
+        let down = match d {
+            12 => 2 * 3600,
+            20 => 600,
+            _ => 0,
+        };
+        write(&format!("2026-11-{d}"), down);
+    }
+
+    let months = views::calendar(m, &p.id, "production", at(now)).unwrap();
+    assert_eq!(months.len() as u32, views::MONTHS);
+    let of = |name: &str| months.iter().find(|x| x.month == name).unwrap();
+    let (oct, nov) = (of("2026-10"), of("2026-11"));
+    assert_eq!((oct.days.len(), nov.days.len()), (31, 30));
+    assert_eq!(oct.availability, None, "four days are too little");
+    assert!(oct.days[..27].iter().all(|d| d.state == "none"));
+
+    let today = at(now).date_naive();
+    let first = today.checked_sub_days(chrono::Days::new(89)).unwrap();
+    let bars =
+        openlens_engine::commands::uptime::days(m, &p.id, "production", first, today, at(now))
+            .unwrap()
+            .days;
+    let (mut up, mut measured) = (0, 0);
+    for d in &nov.days {
+        let bar = bars.iter().find(|b| b.day == d.day).unwrap();
+        assert_eq!(d.state, bar.state, "{}", d.day);
+        up += bar.up_seconds;
+        measured += bar.stats.as_ref().map_or(0, |s| s.measured_seconds);
+    }
+    assert_eq!(
+        (nov.days[11].state, nov.days[19].state),
+        ("down", "partial")
+    );
+    let figure = nov.availability.unwrap();
+    assert!(
+        (figure - up as f64 / measured as f64).abs() < 1e-6,
+        "{figure} for {up} of {measured} s"
+    );
+    let report = slo::report(m, &p.id, "production", "UTC", at(now)).unwrap();
+    let month = report.windows.iter().find(|w| w.label == "month").unwrap();
+    assert_eq!(nov.availability, month.availability, "the report's own");
+}

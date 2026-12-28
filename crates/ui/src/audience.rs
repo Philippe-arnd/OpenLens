@@ -236,6 +236,8 @@ pub struct UptimeView<'a> {
     pub slots: Vec<openlens_engine::slo::views::Slot>,
     /// Response times over the period asked for (#1154).
     pub response: Option<openlens_engine::slo::views::ResponseTimes>,
+    /// The last 12 months, day by day (#1155).
+    pub calendar: Vec<openlens_engine::slo::views::Month>,
     /// The reader's time zone.
     pub tz: String,
     /// Availability over the days checked: time up over time measured,
@@ -343,6 +345,12 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
                         @else if v.days_measured > 0 { "Measuring: " (openlens_engine::maintenance::length(v.days_measured)) " checked so far, too little for a figure. " }
                         "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC; hover a day for its numbers."
                     }
+                }
+            }
+            @if v.url.is_some() && !v.calendar.is_empty() {
+                section.card.wide {
+                    h2 { (icon("grid")) "Last 12 months" }
+                    (crate::uptime_views::calendar(&v.calendar))
                 }
             }
             (check_ins_card(p, &v.jobs))
