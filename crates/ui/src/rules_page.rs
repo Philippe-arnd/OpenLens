@@ -289,6 +289,7 @@ fn removed(base: &str, v: &RulesPage<'_>) -> Markup {
 fn replay_words(r: &Replay) -> Markup {
     html! {
         p.small { (r.words()) "." }
+        @if let Some(n) = r.note.as_ref().filter(|_| r.read) { p.muted.small { (n) "." } }
         @if !r.firings.is_empty() {
             details {
                 summary.small { "When" }

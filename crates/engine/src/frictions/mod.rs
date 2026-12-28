@@ -595,7 +595,7 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str, pick: &Pick) 
                     share: then_share.map(round),
                     page_sessions: then_base,
                 },
-                difference: moved.as_ref().map(|c| round(c.difference)),
+                difference: moved.as_ref().and_then(|c| c.difference).map(round),
                 interval: moved
                     .as_ref()
                     .and_then(|c| c.interval)
@@ -686,6 +686,10 @@ pub fn candidates(groups: &[Group], days: i64) -> Vec<Candidate> {
                     n: n(g.before.page_sessions),
                 },
             );
+            if g.before.share.is_none() {
+                // Nothing recorded then: the share of now is no change.
+                c = c.alone();
+            }
             (c.interval, c.p) = (g.interval, g.p);
             c.sessions = g.examples.iter().map(|e| e.session.clone()).collect();
             c

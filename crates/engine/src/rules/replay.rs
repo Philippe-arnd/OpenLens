@@ -15,7 +15,7 @@ use openlens_meta::jobs::Job;
 use serde::Serialize;
 
 use super::hours::Hours;
-use super::pass::{budget, holds, judge, watching};
+use super::pass::{asks_reach, budget, holds, judge, reached, watching};
 use super::read::{self, Ask, Got, Grid, Slot};
 use super::{Against, Condition, Measure, Rule, Subject};
 use crate::commands::Host;
@@ -27,6 +27,9 @@ pub const DAYS: i64 = 28;
 const MAX_WINDOWS: i64 = 9_900;
 /// Firings listed at most, the latest.
 pub const MAX_LISTED: usize = 50;
+/// Windows whose people out of reach are looked for at most, the latest:
+/// each one is a read of its own.
+const MAX_REACH: usize = 100;
 /// How often silence is watched, in seconds.
 const STEP: i64 = 300;
 
@@ -172,6 +175,39 @@ pub(crate) async fn history<H: Host>(
         from,
         first,
     }))
+}
+
+/// Leave out of `h` the people the app could not reach, as the live pass
+/// does. True when there were more windows to look at than
+/// [`MAX_REACH`]: the older ones still count everybody.
+async fn leave_out<H: Host>(
+    host: &H,
+    p: &Project,
+    rule: &Rule,
+    h: &mut History,
+) -> crate::Result<bool> {
+    if rule.measure != Measure::FailedRequests {
+        return Ok(false);
+    }
+    let mut looked = 0;
+    for i in read::traced(host.query(), &p.id, &h.grid).await? {
+        let slot = Slot {
+            from: h.grid.at(i),
+            to: h.grid.at(i + 1),
+        };
+        let Some(got) = usize::try_from(i).ok().and_then(|i| h.got.get_mut(i)) else {
+            continue;
+        };
+        if !asks_reach(rule, got) {
+            continue;
+        }
+        if looked == MAX_REACH {
+            return Ok(true);
+        }
+        looked += 1;
+        reached(host.query(), &p.id, slot, got).await;
+    }
+    Ok(false)
 }
 
 /// When the rule would have fired, as spans of announced time.
@@ -452,7 +488,18 @@ pub async fn replay<H: Host>(
                 None
             };
             match history(host, p, map.as_ref(), rule, now).await {
-                Ok(Some(h)) => over(rule, &h, tz, now),
+                Ok(Some(mut h)) => {
+                    let Ok(cut) = leave_out(host, p, rule, &mut h).await else {
+                        return Replay::unread("The history could not be read");
+                    };
+                    let mut r = over(rule, &h, tz, now);
+                    if cut && r.read {
+                        r.note = Some(format!(
+                            "People the app could not reach are left out of the latest {MAX_REACH} windows with failed requests only: before them, the rule may have fired less often"
+                        ));
+                    }
+                    r
+                }
                 Ok(None) => Replay::unread("No history yet: production sent no event"),
                 Err(crate::EngineError::InvalidFilter(why)) => {
                     Replay::unread(&format!("Not replayed ({why})"))

@@ -12,7 +12,7 @@ use openlens_sqlgen::Params;
 
 use super::{Measure, Subject};
 use crate::dependencies::{self, DependencyStat};
-use crate::errors::{FINGERPRINT, INTERRUPTED, SERVER_ID};
+use crate::errors::{FINGERPRINT, INTERRUPTED, SERVER_ID, TRACE_ID};
 use crate::routes::{self, RouteStat};
 use crate::{EngineError, NOT_SERVER, Result, before, bind, float, int, text};
 
@@ -728,6 +728,25 @@ pub(crate) async fn series(
         }
     }
     Ok(out)
+}
+
+/// The windows of `g` that hold a failed request with a trace id, the
+/// latest first: the only ones where somebody can be shown not to have
+/// reached the server (D-157).
+///
+/// # Errors
+/// A failed query.
+pub(crate) async fn traced(q: &QueryEngine, project: &str, g: &Grid) -> Result<Vec<i64>> {
+    let Some(w) = within(&[g.all()]) else {
+        return Ok(Vec::new());
+    };
+    let sql = format!(
+        "SELECT DISTINCT {} AS part FROM events WHERE {w} AND event = '$request_failed' \
+         AND NOT {INTERRUPTED} AND {TRACE_ID} IS NOT NULL ORDER BY part DESC",
+        g.sql()
+    );
+    let rows = q.sql(project, &sql).await?.rows;
+    Ok(rows.iter().map(|r| int(r, "part")).collect())
 }
 
 /// When the project's production events start, looking back a month

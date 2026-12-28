@@ -39,10 +39,13 @@ pub struct Before {
     pub n_n: f64,
 }
 
+/// One person's `(k, n)` in the period, then before it.
+pub type Pair = ((f64, f64), (f64, f64));
+
 impl Before {
     /// The sums of `people`, each `((k, n), (k0, n0))`.
     #[must_use]
-    pub fn of(people: &[((f64, f64), (f64, f64))]) -> Self {
+    pub fn of(people: &[Pair]) -> Self {
         people
             .iter()
             .fold(Self::default(), |s, ((k, n), (k0, n0))| Self {

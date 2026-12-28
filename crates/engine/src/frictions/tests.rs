@@ -308,7 +308,21 @@ fn the_caller_sets_the_limits_and_the_order_and_pauses_come_last_by_default() {
     let all = candidates(&list(&Pick::default()).groups, 7);
     assert_eq!(all[0].subject, "/a:help");
     assert_eq!((all[0].size(), all[0].b.n), (10, 0));
-    assert!((all[0].difference - 0.6).abs() < 1e-9, "{:?}", all[0]);
+    // Nothing recorded before: the share of now is not a change.
+    assert!((all[0].a.value - 0.6).abs() < 1e-9, "{:?}", all[0]);
+    let told = |c: &Candidate| (c.difference.is_some(), c.interval.is_some(), c.p.is_some());
+    assert_eq!(told(&all[0]), (false, false, false), "{:?}", all[0]);
+    // Recorded before without the friction: the whole share is new.
+    let quiet = vec![session("q", "u", &["/a", "/b"], Vec::new())];
+    let was = count(&quiet, &Filter::default());
+    let new = candidates(&rank(&now, &was, "/r", &Pick::default()).groups, 7);
+    assert!(
+        new[0]
+            .difference
+            .is_some_and(|d| (d - new[0].a.value).abs() < 1e-9),
+        "{:?}",
+        new[0]
+    );
 }
 
 #[test]

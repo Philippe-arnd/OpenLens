@@ -363,7 +363,7 @@ mod tests {
         let new = row(json!({"release": "2", "sessions": 200, "bad": 40}));
         let old = row(json!({"release": "1", "sessions": 200, "bad": 10}));
         let c = release(&[new.clone(), old]).unwrap();
-        assert!((c.difference - 0.15).abs() < 1e-9 && c.p.unwrap() < 0.05);
+        assert!((c.difference.unwrap() - 0.15).abs() < 1e-9 && c.p.unwrap() < 0.05);
         assert!(release(&[new]).is_none());
 
         // Friction: 6 of 20 finish. A drop of 40% at a step.
@@ -400,7 +400,10 @@ mod tests {
             samples: 9,
         };
         let got = found(vitals(&[v]), &limits("vital", 0.0));
-        assert!(got[0].difference > 0.0 && got[0].size() == 9, "{got:?}");
+        assert!(
+            got[0].difference.unwrap() > 0.0 && got[0].size() == 9,
+            "{got:?}"
+        );
     }
 
     #[test]
@@ -422,8 +425,8 @@ mod tests {
         };
         let got = flags(&[c]);
         assert_eq!(got.len(), 2);
-        assert!((got[0].difference - 0.15).abs() < 1e-9, "{got:?}");
-        assert!((got[1].difference + 0.25).abs() < 1e-9, "{got:?}");
+        assert!((got[0].difference.unwrap() - 0.15).abs() < 1e-9, "{got:?}");
+        assert!((got[1].difference.unwrap() + 0.25).abs() < 1e-9, "{got:?}");
         assert!(got.iter().all(|c| c.size() == 10 && c.interval.is_some()));
     }
 

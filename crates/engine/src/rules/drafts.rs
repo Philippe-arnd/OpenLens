@@ -173,7 +173,7 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
 }
 
 /// One rule per target the map sets (#1112): the owner's own bar, over a
-/// week, with the sample feature health asks for.
+/// week, with a minimum sample whoever accepts it can change.
 fn targets(features: &[Feature]) -> Vec<Plan> {
     let mut out = Vec::new();
     for f in features {

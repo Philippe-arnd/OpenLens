@@ -56,7 +56,7 @@ impl Share {
         Self {
             count,
             of,
-            share: (of > 0).then(|| count as f64 / of as f64),
+            share: (of > 0).then_some(count as f64 / of as f64),
             low: range.map(|r| r.0),
             high: range.map(|r| r.1),
         }

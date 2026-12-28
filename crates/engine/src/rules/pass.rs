@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use openlens_meta::{Meta, Project};
+use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
 use super::hours::Hours;
@@ -64,6 +65,9 @@ pub struct Check {
     pub sample: i64,
     /// The same, in words.
     pub text: String,
+    /// The feature it watches, or its success event, left the map.
+    #[serde(skip)]
+    pub gone: bool,
 }
 
 /// The windows a rule reads at `now`: the one it judges, and the one it
@@ -132,6 +136,7 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
         (None, _) => got.sample,
     };
     if rule.measure.sample().is_some() && got.sample == 0 {
+        c.gone = rule.measure.by_feature() && got.note.is_some();
         c.outcome = Outcome::NoData;
         c.text = got
             .note
@@ -208,11 +213,12 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
 /// nothing (`None`: the incident stays as it is). With no request, session
 /// or period to compare with, a problem seen before is not over: an app
 /// that is fully down also has none. A subject that is gone (its success
-/// event, the availability target, the job) ends it.
+/// event, the availability target, the job, the feature) ends it.
 pub(crate) fn holds(rule: &Rule, c: &Check) -> Option<bool> {
     match c.outcome {
         Outcome::Firing => Some(true),
         Outcome::Ok => Some(false),
+        Outcome::NoData if c.gone => Some(false),
         // A job rule reads what OpenLens keeps: with no job left to judge,
         // its subject is gone.
         Outcome::NoData
@@ -224,6 +230,24 @@ pub(crate) fn holds(rule: &Rule, c: &Check) -> Option<bool> {
         Outcome::NoData => Some(false),
         _ => None,
     }
+}
+
+/// Whether the people the app could not reach have to be looked for in
+/// `got`: who never reached the server had a network problem, not the
+/// app's (D-157). They are left out before the rule is said to fire, and
+/// of both periods compared.
+pub(crate) fn asks_reach(rule: &Rule, got: &Got) -> bool {
+    rule.measure == Measure::FailedRequests
+        && (rule.condition.compares() || judge(rule, got, None).outcome == Outcome::Firing)
+}
+
+/// `got` without the people `slot` could not reach; as it was when that
+/// is not known.
+pub(crate) async fn reached(q: &QueryEngine, project: &str, slot: Slot, got: &mut Got) {
+    let away = crate::reach::read::unreached_users(q, project, slot.from, slot.to)
+        .await
+        .unwrap_or(0);
+    got.value = got.value.map(|v| (v - away as f64).max(0.0));
 }
 
 /// Whether the rule fires on something missing: then a time when nothing
@@ -432,25 +456,12 @@ async fn read_all<H: Host>(
             } else {
                 None
             };
-            // Who never reached the server had a network problem, not the
-            // app's (D-157): left out before the rule is said to fire, and
-            // of the period compared as well.
-            if m == Measure::FailedRequests
-                && (compared || judge(r, &first, None).outcome == Outcome::Firing)
-            {
+            if asks_reach(r, &first) {
                 for (got, ask) in [(Some(&mut first), i), (base.as_mut(), i + 1)] {
                     let (Some(got), Some(a)) = (got, asks.get(ask)) else {
                         continue;
                     };
-                    let away = crate::reach::read::unreached_users(
-                        host.query(),
-                        &p.id,
-                        a.slot.from,
-                        a.slot.to,
-                    )
-                    .await
-                    .unwrap_or(0);
-                    got.value = got.value.map(|v| (v - away as f64).max(0.0));
+                    reached(host.query(), &p.id, a.slot, got).await;
                 }
             }
             out.insert(key.to_owned(), (first, base));
@@ -460,6 +471,8 @@ async fn read_all<H: Host>(
 }
 
 /// The error budget of production: the days left at the last day's rate.
+/// Once it is spent there are none to announce: the rule holds while it
+/// still goes down, and says that the budget is spent.
 pub(crate) fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>) -> Check {
     let Some(target) = crate::slo::target(meta, project, crate::maintenance::PRODUCTION) else {
         return Check {
@@ -472,6 +485,19 @@ pub(crate) fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>
     else {
         return not_read();
     };
+    if slo.spent() {
+        let down = slo.down_per_day() > 0.0;
+        let fires = down && rule.value.is_some_and(|v| v > 0.0);
+        return Check {
+            outcome: if fires { Outcome::Firing } else { Outcome::Ok },
+            text: if down {
+                "the budget is already spent".into()
+            } else {
+                "the budget is already spent, no down time in the last day".into()
+            },
+            ..Check::default()
+        };
+    }
     let Some(days) = slo.days_left() else {
         return Check {
             outcome: Outcome::Ok,

@@ -43,7 +43,9 @@ async fn insights_gives_what_was_compared_and_the_caller_filters() {
             assert!(c.get(told).is_none(), "a number, not a conclusion: {c}");
         }
         assert!(c["a"]["n"].is_i64() || c["a"]["n"].is_u64(), "{c}");
-        assert!(c["difference"].is_number(), "{c}");
+        // A friction with no recording in the days before has no change.
+        let alone = c["kind"] == "friction" && c["b"]["n"] == 0;
+        assert_eq!(c["difference"].is_null(), alone, "{c}");
         assert!(c.get("interval").is_some() && c.get("p").is_some(), "{c}");
     }
     assert!(all.to_string().len() < MAX_ANSWER);

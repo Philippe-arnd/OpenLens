@@ -286,6 +286,20 @@ fn a_sample_under_the_minimum_gives_no_verdict() {
     };
     let c = judge(&gone, &Got::default(), None);
     assert_eq!(pass::holds(&gone, &c), Some(false), "its subject is gone");
+    // A feature that nobody used says nothing; one that left the map ends it.
+    let feature = Rule {
+        measure: Measure::Completion,
+        subject: Some("checkout".into()),
+        ..above(Measure::Completion, 80.0, 10)
+    };
+    let c = judge(&feature, &Got::default(), None);
+    assert_eq!(pass::holds(&feature, &c), None);
+    let left = Got {
+        note: Some("`checkout` is not in the feature map".into()),
+        ..Got::default()
+    };
+    let c = judge(&feature, &left, None);
+    assert_eq!(pass::holds(&feature, &c), Some(false));
 }
 
 #[test]

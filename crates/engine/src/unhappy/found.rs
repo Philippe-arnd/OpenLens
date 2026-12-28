@@ -148,7 +148,7 @@ mod tests {
         // A gap no card would show is a candidate too, and one person's
         // session is never its example.
         let (all, _) = candidates(&sample(5, 5, 1, 1));
-        assert!(all.iter().all(|c| c.difference == 0.0), "{all:?}");
+        assert!(all.iter().all(|c| c.difference == Some(0.0)), "{all:?}");
         assert!(all.iter().all(|c| c.sessions.is_empty()), "{all:?}");
         assert_eq!(all.len(), 1);
     }

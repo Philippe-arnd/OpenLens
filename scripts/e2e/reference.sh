@@ -43,6 +43,8 @@ for app in notes-ssr tasks-spa; do
     '{app: $app, wire_seconds: $wire, verify_seconds: $verify, features: ($report.features | length), comparisons: $comparisons}')")
   port=$((port + 1))
 done
+# The journeys exported from the app, walked as its own tests (#1093).
+node --test examples/notes-ssr/e2e/journeys.test.mjs
 echo "reference apps: green"
 printf '%s\n' "${results[@]}" | jq -s --arg date "$(date -u +%F)" --arg commit "${GITHUB_SHA:-local}" \
   '{date: $date, commit: $commit, apps: .}' > "$RUNNER_TEMP/reference.json"

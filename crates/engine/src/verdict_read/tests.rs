@@ -332,3 +332,40 @@ async fn the_caller_chooses_the_days_or_the_release_compared_with() {
         .unwrap();
     assert!(first.previous.is_none() && check(&first, "error_rate").previous.is_none());
 }
+
+/// A session still open may complete its task yet: it is not counted for
+/// it, on either side of the comparison, and stays among the sessions.
+#[tokio::test]
+async fn a_task_still_open_is_not_counted_as_not_completed() {
+    let map = openlens_featuremap::parse(
+        "features:\n  - key: pay\n    name: Pay\n    success: paid\n    entry: { routes: ['/pay'] }\n",
+    )
+    .map
+    .unwrap();
+    let now = Utc::now();
+    let mut all = sessions("v2", now - Duration::hours(2), 3, ("a", 3), ("", 0));
+    for e in all.iter_mut().filter(|e| e.event == "$click") {
+        e.event = "paid".into();
+    }
+    let open = now - Duration::minutes(5);
+    all.extend(sessions("v2", open, 2, ("b", 2), ("", 0)));
+    for e in &mut all {
+        e.path = Some("/pay".into());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    w.append(&all).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let map = Some((&map, 1));
+    let of_release = sides(&q, "p", "production", map, now, 2).await.unwrap();
+    let days = (now - Duration::days(1), now);
+    let of_days = period::read(&q, "p", "production", map, now, days)
+        .await
+        .unwrap();
+    for side in [of_release.get("v2").unwrap(), &of_days] {
+        assert_eq!(side.sessions, 5, "{side:?}");
+        let pay = side.features.iter().find(|f| f.feature == "pay").unwrap();
+        assert_eq!((pay.sessions, pay.succeeded), (3, 3), "{side:?}");
+    }
+}

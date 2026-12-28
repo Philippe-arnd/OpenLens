@@ -45,7 +45,7 @@ fn points(c: &openlens_engine::candidates::Candidate) -> Markup {
         }
     };
     html! {
-        strong { (signed(c.difference)) " pts" }
+        strong { (c.difference.map_or_else(|| "—".to_owned(), |d| format!("{} pts", signed(d)))) }
         @if let Some((lo, hi)) = c.interval {
             " " span.muted.small { (signed(lo)) " to " (signed(hi)) }
         }

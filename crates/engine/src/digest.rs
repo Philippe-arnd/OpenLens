@@ -622,7 +622,11 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     if !d.below_target.is_empty() {
         s.push_str("\n## Below target\n\n");
         for b in &d.below_target {
-            s.push_str(&format!("- **{}:** {}\n", b.name, b.words()));
+            s.push_str(&format!(
+                "- **{}:** {}\n",
+                crate::digest_week::clean(&b.name),
+                b.words()
+            ));
         }
     }
     if !d.frictions.is_empty() {

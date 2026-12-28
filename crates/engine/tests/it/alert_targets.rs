@@ -47,14 +47,14 @@ pub(crate) fn sessions(t: DateTime<Utc>, bad: bool) -> Vec<Event> {
             add(n, "order_paid", "/checkout", "{}");
         }
         if bad && n < 3 {
-            add(n, "$error", "/checkout", r#"{"message":"boom"}"#);
+            add(n, "$error", "/checkout", r#"{"$message":"boom"}"#);
         }
         // An error elsewhere is not the feature's.
         if n == 9 {
-            add(n, "$error", "/", r#"{"message":"elsewhere"}"#);
+            add(n, "$error", "/", r#"{"$message":"elsewhere"}"#);
         }
         let ms = if bad { 3000 } else { 1000 };
-        let lcp = format!(r#"{{"name":"LCP","value":{ms},"rating":"good"}}"#);
+        let lcp = format!(r#"{{"$name":"LCP","$value":{ms},"$rating":"good"}}"#);
         add(n, "$vital", "/checkout", &lcp);
         if n < 5 {
             let r = if bad { 3 } else { 5 };
