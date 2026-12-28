@@ -55,7 +55,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/vitals",
         "read",
-        "Web Vitals at p75 with thresholds, worst pages, likely cause and ranked actions.",
+        "Web Vitals at p75 with the published thresholds, the pages with the most slow measurements, the part that takes the most time (`heaviest_part`, with its share and sample) and the actions known to help.",
     ),
     (
         "DELETE",
@@ -109,7 +109,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/breakdown",
         "read",
-        "Users (identified people), all visitors (`all_visitors`: anonymous ones included), sessions and events by one dimension.",
+        "Users (identified people), all visitors (`all_visitors`: anonymous ones included), sessions, events and errors by one dimension; `tasks` counts the uses of the map's features, not the completed tasks of the KPIs.",
     ),
     (
         "GET",
@@ -151,7 +151,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",
-        "Map health: score and defects, each with a YAML fix, the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`).",
+        "Map health: `coverage` (the share of pages and clicks a feature claims), `warnings` (their count), `findings`, each with its `numbers` and a YAML fix (`findings_left_out`: how many more), the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`).",
     ),
     (
         "GET",
@@ -163,7 +163,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/overview",
         "read",
-        "Map health's score, coverage, features, areas and adoption ladder, each rate with its 95% range (`<rate>_range`), without the findings.",
+        "Map health's coverage, warnings, features, areas and adoption ladder, each rate with its 95% range (`<rate>_range`), without the findings.",
     ),
     (
         "GET",
@@ -271,7 +271,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases",
         "read",
-        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the verdict counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up.",
+        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the release report counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up.",
     ),
     (
         "GET",
@@ -343,7 +343,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feedback",
         "read",
-        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127), each with its people's `behaviour` against the feature's other users (#1128). Texts are removed after 90 days; the ratings stay.",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). Texts are removed after 90 days; the ratings stay.",
     ),
     (
         "GET",
@@ -506,7 +506,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/jobs",
         "read",
-        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed, slower), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when it counts as missed, and its usual duration; and whether jobs count in availability. Alerts by itself: a failed run, and one missed on a declared schedule.",
+        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when a declared run counts as missed, and its usual duration, with no word on a run that is late or slow; and whether jobs count in availability. Alerts by itself: a failed run, and one missed on a declared schedule.",
     ),
     (
         "POST",
@@ -770,7 +770,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/setup",
         "read",
-        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_score`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
+        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_coverage`, a percentage, and `map_warnings`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
     ),
     (
         "GET",

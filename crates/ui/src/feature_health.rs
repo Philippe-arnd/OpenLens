@@ -11,6 +11,8 @@ use openlens_engine::feature_health::{
     targets,
 };
 
+use crate::pct;
+
 /// The class of a tone, none for muted (the figure keeps the ink).
 fn tone(t: &str) -> &'static str {
     match t {
@@ -72,10 +74,11 @@ pub(crate) fn signals(h: &FeatureHealth) -> Markup {
 /// One target's row: its value in its state's tone, the state with the
 /// target, and the sample behind it.
 fn target_row(c: &TargetCheck) -> (String, &'static str, String, String) {
-    let value = c
-        .value
-        .map_or_else(|| "—".to_owned(), |v| targets::show(c.measure, v));
-    let target = targets::show(c.measure, c.target);
+    let value = c.value.map_or_else(
+        || "—".to_owned(),
+        |v| targets::show_beside(c.measure, v, c.target),
+    );
+    let target = targets::show_target(c.measure, c.target);
     let (tone, state) = match c.state {
         targets::MET => ("tone-good", format!("met, its target is {target}")),
         targets::MISSED => ("tone-bad", format!("missed, its target is {target}")),
@@ -170,11 +173,29 @@ fn speed(p: &PageHealth) -> (String, &'static str, String) {
             },
             p.cause
                 .as_ref()
-                .map_or_else(|| "Slow".to_owned(), |c| c.sentence.clone()),
+                .map_or_else(|| "Slow".to_owned(), slow_in_numbers),
         ),
         "not measured" => ("—".to_owned(), "", "Not measured".to_owned()),
         NOT_READ => ("—".to_owned(), "", "Could not be read right now".to_owned()),
         _ => (v, "", String::new()),
+    }
+}
+
+/// Why a page is slow, with the share of that part and its sample.
+fn slow_in_numbers(c: &openlens_engine::feature_health::SlowCause) -> String {
+    match c.share {
+        Some(share) if c.samples > 0 => format!(
+            "{} ({} of the load in {} slow {})",
+            c.sentence,
+            pct(share),
+            c.samples,
+            if c.samples == 1 {
+                "measurement"
+            } else {
+                "measurements"
+            }
+        ),
+        _ => c.sentence.clone(),
     }
 }
 
@@ -234,7 +255,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                             @let share = r.users as f64 / r.active.max(1) as f64;
                             tr {
                                 th scope="row" { (r.role) }
-                                td.bar { (crate::board::bar_with(share, &format!("{:.0}%", share * 100.0))) }
+                                td.bar { (crate::board::bar_with(share, &pct(share))) }
                             }
                         }
                     } }
@@ -257,7 +278,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                             @if i > 0 || !ctx.touched_by.is_empty() { " · " }
                             "flag "
                             a href={ "/p/" (pid) "/flags-edit?key=" (crate::url_enc(&x.flag)) } { code { (x.flag) } }
-                            @if users > 0 { " on for " (format!("{:.0}%", x.users as f64 / users as f64 * 100.0)) " of its users" }
+                            @if users > 0 { " on for " (pct(x.users as f64 / users as f64)) " of its users" }
                         }
                     }
                 }

@@ -92,8 +92,10 @@ pub struct ChurnReport {
     /// The churn window used (days).
     pub window: i64,
     /// A window suggested by the data (the 90th percentile of gaps between
-    /// active days, rounded to 7, 14, 21, 30, 45 or 60), when enough data.
+    /// active days, rounded to 7, 14, 21, 30, 45 or 60).
     pub suggested: Option<i64>,
+    /// The gaps between active days it rests on.
+    pub suggested_from: i64,
     /// Users active at the start of the last window.
     pub active_at_start: i64,
     /// Of them, churned since.
@@ -740,7 +742,8 @@ pub async fn churn(
     rr.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     rr.truncate(12);
     out.by_role = rr;
-    if gaps.len() >= 50 {
+    out.suggested_from = gaps.len() as i64;
+    if !gaps.is_empty() {
         gaps.sort_unstable();
         let p90 = gaps[(gaps.len() - 1) * 9 / 10];
         out.suggested = [7, 14, 21, 30, 45, 60]

@@ -75,11 +75,15 @@ fn a_rename_in_a_release_is_missing_and_its_new_name_undeclared() {
         "{f:#?}"
     );
     let missing = &f[0].1;
-    assert_eq!(missing.level, "warning");
-    assert!(
-        missing.evidence.contains("about 100 were expected"),
+    // It did arrive in the 30 days: what the release gives is a number,
+    // next to what the rate before gives (D-253).
+    assert_eq!(missing.level, "info");
+    assert_eq!(
+        (missing.numbers.n, missing.numbers.expected),
+        (0, Some(100.0)),
         "{missing:?}"
     );
+    assert!(missing.evidence.contains("about 100.0"), "{missing:?}");
     let fix = missing.fix.as_deref().unwrap();
     assert!(
         fix.contains("- name: entry_save   # was entry_saved"),
@@ -100,7 +104,7 @@ fn a_rename_in_a_release_is_missing_and_its_new_name_undeclared() {
 }
 
 #[test]
-fn absence_waits_for_enough_evidence() {
+fn absence_is_told_with_what_was_expected_however_little() {
     let m = map();
     let used: HashSet<&str> = ["write"].into();
     // A rare event: 3 in 150 sessions before, so 1 expected in 50.
@@ -108,24 +112,30 @@ fn absence_waits_for_enough_evidence() {
         ("entry_saved", counts(300, 40, 260)),
         ("entry_tagged", counts(3, 0, 3)),
     ]);
-    assert!(findings(&m, &o, &used, false).is_empty());
-    // Never arrived: judged from 20 sessions in 30 days.
+    let f = findings(&m, &o, &used, false);
+    assert_eq!(kinds(&f), [("event_missing", "entry_tagged")]);
+    assert_eq!(f[0].1.numbers.expected, Some(1.0));
+    assert_eq!(f[0].1.level, "info");
+    // No session in the release yet: nothing to compare.
+    let mut early = o;
+    early.sessions.release = 0;
+    assert!(findings(&m, &early, &used, false).is_empty());
+    // Never arrived: from the first session, with their count.
     let mut o = Observed::default();
     o.events.insert("entry_saved".into(), counts(500, 0, 0));
-    o.sessions.all = 19;
-    assert!(findings(&m, &o, &used, false).is_empty());
-    o.sessions.all = 20;
-    assert_eq!(
-        kinds(&findings(&m, &o, &used, false)),
-        [("event_missing", "entry_tagged")]
-    );
+    assert!(findings(&m, &o, &used, false).is_empty(), "no session");
+    o.sessions.all = 3;
+    let f = findings(&m, &o, &used, false);
+    assert_eq!(kinds(&f), [("event_missing", "entry_tagged")]);
+    assert_eq!(f[0].1.level, "warning");
+    assert!(f[0].1.evidence.contains("3 sessions"), "{f:?}");
     // A solo audience, or a feature nobody used: no absence at all.
     assert!(findings(&m, &o, &used, true).is_empty());
     assert!(findings(&m, &o, &HashSet::new(), false).is_empty());
 }
 
 #[test]
-fn a_required_property_is_missing_above_a_tenth_of_enough_events() {
+fn a_required_property_is_missing_from_the_first_event_without_it() {
     let m = map();
     let used: HashSet<&str> = ["write"].into();
     let with = |all: i64, without: i64| {
@@ -140,8 +150,14 @@ fn a_required_property_is_missing_above_a_tenth_of_enough_events() {
     let f = with(100, 11);
     assert_eq!(kinds(&f), [("prop_missing", "entry_saved")], "{f:#?}");
     assert!(f[0].1.message.starts_with("11% of `entry_saved`"));
-    assert!(with(100, 10).is_empty(), "a tenth is still fine");
-    assert!(with(19, 19).is_empty(), "too few to judge");
+    // *Required* means every one: a single event without it is told, with
+    // its share and how sure that share is.
+    let one = with(1000, 1);
+    let n = &one[0].1.numbers;
+    assert_eq!((n.n, n.of), (1, Some(1000)));
+    assert!(n.share_range.is_some_and(|r| r.high < 0.01));
+    assert_eq!(with(2, 2).len(), 1, "however few");
+    assert!(with(100, 0).is_empty(), "always there");
 }
 
 #[test]
@@ -157,14 +173,14 @@ fn a_map_without_events_reads_as_before() {
     o.undeclared = vec![("entry_save".into(), 120, Some("write".into()))];
     assert!(findings(&m, &o, &["write"].into(), false).is_empty());
     assert!(declared(&m, &o).is_empty());
-    // Map health keeps its `success_never`, and its score.
+    // Map health keeps its `success_never`, and its warnings.
     let mut u = crate::maphealth::Usage::default();
     u.by_feature = vec![(Some("write".into()), true, 500, 40)];
     let before = crate::maphealth::assess(&m, &u);
     u.tracking = o;
     let after = crate::maphealth::assess(&m, &u);
     assert_eq!(after.findings, before.findings);
-    assert_eq!(after.score, before.score);
+    assert_eq!(after.warnings, before.warnings);
     assert!(after.findings.iter().any(|f| f.kind == "success_never"));
 }
 

@@ -144,21 +144,15 @@ fn verify_lists_every_release_layer_as_active_on_a_wired_app() {
 }
 
 #[test]
-fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic() {
-    fn probe_check(sql: fn(&str) -> Vec<Value>) -> Value {
+fn verify_gives_the_busiest_route_without_a_session_and_not_real_traffic() {
+    fn probe(sql: fn(&str) -> Vec<Value>) -> Value {
         let mut fake = wired();
         fake.sql = sql;
         let report = verify_report(&fake, "app").unwrap();
         assert_eq!(report["ok"], true, "a probe is not a wiring failure");
-        report["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["check"] == "route stats are app traffic")
-            .cloned()
-            .unwrap()
+        report["busiest_route_without_session"].clone()
     }
-    let probed = probe_check(|q| {
+    let probed = probe(|q| {
         if q.contains("$request_stats") {
             vec![
                 json!({ "route": "GET (unmatched)", "n": 960, "sessions": 0 }),
@@ -170,11 +164,15 @@ fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic()
             n(5)
         }
     });
-    assert_eq!(probed["ok"], false);
-    assert_eq!(probed["detail"]["route"], "GET (unmatched)");
-    assert!(probed["fix"].as_str().unwrap().contains("/api/health"));
+    assert_eq!(probed["route"], "GET (unmatched)");
+    assert_eq!(
+        (&probed["requests"], &probed["of"]),
+        (&json!(960), &json!(974))
+    );
+    assert!(probed["share"].as_f64().unwrap() > 0.9);
+    assert!(probed["note"].as_str().unwrap().contains("/api/health"));
     // The same volume, but people behind it (sessions): app traffic.
-    let real = probe_check(|q| {
+    let real = probe(|q| {
         if q.contains("$request_stats") {
             vec![
                 json!({ "route": "GET /", "n": 960, "sessions": 40 }),
@@ -186,7 +184,7 @@ fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic()
             n(5)
         }
     });
-    assert_eq!(real["ok"], true);
+    assert!(real.is_null(), "{real}");
 }
 
 #[test]
@@ -416,8 +414,8 @@ fn mcp_init_returns_the_deploy_hook_like_the_cli() {
 #[test]
 fn suggested_features_turns_unclaimed_production_usage_into_entries() {
     // Findings as map health writes them (crates/engine/src/maphealth.rs, drift.rs).
-    let health = json!({ "score": 70, "findings": [
-        { "kind": "coverage", "level": "error", "feature": null,
+    let health = json!({ "coverage": 0.7, "findings": [
+        { "kind": "coverage", "level": "warning", "feature": null,
           "message": "`/billing/:id/invoices` is used but belongs to no feature",
           "evidence": "400 pages and clicks in 30 days (20% of all)",
           "fix": "# Add the route to the feature it belongs to, or declare it:\n- key: billing-invoices\n  name: billing invoices\n  entry:\n    routes: [\"/billing/:id/invoices\"]",

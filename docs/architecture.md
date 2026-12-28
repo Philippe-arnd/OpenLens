@@ -1,18 +1,18 @@
 # Architecture
 
-One process, few moving parts. The server takes events over HTTP, appends them to a write-ahead log, flushes them into compressed columnar Parquet files, and answers queries with DataFusion. Metadata (projects, keys, persons with their role and plan history, flags, feature maps, login links) lives in SQLite. The UI is server-rendered HTML (maud) with SVG charts, served by the same binary. The only script on the dashboard is the replay player, on the replay page.
+One process. The server takes events over HTTP, appends them to a write-ahead log, flushes them into compressed Parquet files, and answers queries with DataFusion. SQLite holds the metadata: projects, keys, people with their role and plan history, flags, feature maps, findings, alert rules. The same binary renders the dashboard as HTML (maud) with SVG charts. Every page works without JavaScript, apart from the replay player; a few small first-party scripts add comfort (D-136).
 
 ```
 browser SDK (@openlens-obs/web, /c.js)          agents (openlens-cli, MCP)
-   │ POST /capture  GET /flags  POST /r (replay)        │ HTTP API + admin token
+   │ POST /capture  GET /flags  POST /r (replay)        │ HTTP API + API token
    ▼                                                    ▼
 ┌──────────────────────────── openlens (one binary) ─────────────────────────────┐
-│ server (axum) ──► engine (board, insights, KPIs) ──► query (DataFusion)        │
+│ server (axum) ──► engine (board, KPIs, findings) ──► query (DataFusion)        │
 │   │ capture · api · dashboard      │                    │                       │
 │   │                                ├─ featuremap (roles, features, lint)        │
 │   │                                ├─ flags · replay · errors (source maps)     │
 │   ▼                                ▼                    ▼                       │
-│ ui (maud, no JS)              meta (SQLite)      storage: WAL → Parquet (zstd)  │
+│ ui (maud, HTML)               meta (SQLite)      storage: WAL → Parquet (zstd)  │
 └────────────────────────────────────────────────────────────────────────────────┘
                      one data dir: events/ wal/ replay/ sourcemaps/ meta.db
 ```
@@ -26,10 +26,12 @@ A crate depends only on crates in strictly lower layers. `cargo xtask layers` en
 | L0 | `event`, `sqlgen` | Event schema, ids, validation of hostile input; the one place SQL values are bound or quoted (D-027) |
 | L1 | `storage`, `meta` | WAL, Parquet segments, compaction, retention; SQLite metadata |
 | L2 | `query`, `flags`, `replay`, `errors`, `featuremap` | Feature logic, each independent of the others |
-| L3 | `engine` | Board, insights, KPIs, pages (scroll, clicks), error groups: the only API the upper layers use |
-| L4 | `ui`, `mcp` | Rendering (HTML) and the agent protocol |
+| L3 | `engine`, `mcp` | The commands: the only API the upper layers use; the agent protocol |
+| L4 | `ui`, `agentkit` | HTML rendering; the MCP tools and the feature map lint |
 | L5 | `server` | HTTP: capture, API, dashboard |
 | L6 | `apps/openlens`, `apps/openlens-cli` | Binaries |
+
+`testkit` holds test helpers, for dev-dependencies only.
 
 ## Data model
 
@@ -39,14 +41,14 @@ A crate depends only on crates in strictly lower layers. `cargo xtask layers` en
 
 ## Storage
 
-- Partitioning: `<root>/events/project=<p>/date=<yyyy-mm-dd>/<segment>.parquet` (daily: hourly partitions made 24× more small files and slowed every query). Closed days compact to one file; the current day compacts once it holds more than 24 segments.
-- Rollups of closed days (#322, D-025): `<root>/rollups/v1/project=<p>/date=<d>/{person_q,metric_q,click_q,label_q,scroll_q}.parquet`: one row per person or per metric and 15-minute bucket, and per page for clicks and scroll (D-028), written by the background job once a day has been over for a full day (seven days per pass while an older history is caught up). They are kept after their events expire (D-026), so they are part of backups. Queries see them as the `person_q` and `metric_q` tables. The board does not read them yet (#323).
-- The write-ahead log is fsynced per batch. On restart, unflushed segments are replayed.
-- Replay chunks are stored separately, one zstd file per chunk: `<root>/replay/project=<p>/<session>/<seq>.zst`, plus `info.json` (owner, start). Sessions are capped at 32 MB compressed.
-- Source maps are stored per release, `<root>/sourcemaps/project=<p>/release=<r>/<bundle>.map`, uploaded by `openlens-cli sourcemaps`, and used to show each error group's original frame.
-- Retention is fixed (D-015): event days older than 400 days and recordings idle for 30 days are deleted by the background job.
-- One local data directory (one volume to back up with `openlens backup`), the source of truth. Optionally, closed days and a daily metadata snapshot are copied to S3-compatible storage (D-016); with the opt-in cold tier, days older than 120 days then live on S3 only (D-031, D-032).
+- **Events:** `<root>/events/project=<p>/date=<yyyy-mm-dd>/<segment>.parquet`, one folder per day. A closed day compacts to one file; the current day compacts once it holds more than 24 segments.
+- **Rollups of closed days** (D-025): `<root>/rollups/v1/project=<p>/date=<d>/`, with `person_q`, `metric_q`, `click_q`, `label_q` and `scroll_q`. They hold one row per person or per metric and 15-minute bucket, and per page for clicks and scroll (D-028). A day is rolled up once it has been over for a full day. Rollups outlive their events (D-026), so they are in backups. The board reads closed days from them.
+- **Write-ahead log:** fsynced per batch. On restart, unflushed segments are replayed.
+- **Replays:** one zstd file per chunk, `<root>/replay/project=<p>/<session>/<seq>.zst`, plus `info.json` (owner, start). A session is capped at 32 MB compressed.
+- **Source maps:** `<root>/sourcemaps/project=<p>/release=<r>/<bundle>.map`, uploaded by `openlens-cli sourcemaps`.
+- **Retention is fixed** (D-015): events 400 days, recordings 30 days after their last activity.
+- **The data directory is the source of truth,** and the one thing to back up (`openlens backup`). S3 can hold a copy of closed days and a daily metadata snapshot (D-016). With the opt-in cold tier, days older than 120 days live on S3 only (D-031, D-032).
 
-## Why not ClickHouse / Kafka / Postgres
+## Why no separate database or queue
 
-The target is a single 1 vCPU / 1 GB VPS run by one person. Parquet + DataFusion gives columnar scans, and one process means one thing to back up and one thing to upgrade. If scale demands it later, the storage layer is the seam for swapping backends.
+The target is one server with 1 vCPU and 1 GB, run by one person. Parquet and DataFusion give columnar scans in the same process, so there is one thing to back up and one to upgrade. If scale demands it later, the storage layer is where another backend would go.

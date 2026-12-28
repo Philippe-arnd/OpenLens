@@ -148,16 +148,16 @@ pub fn flag_edit(
                         thead { tr { th { "Variant" } (th_num("All visitors")) (th_num("Reached value")) (th_def("vs baseline")) (th_num("Sessions with errors")) (th_def("vs baseline")) } }
                         tbody { @for r in readout {
                             tr {
-                                th scope="row" { code { (r.variant) } @if r.baseline { " " span.chip { "baseline" } } @if r.all_visitors < 30 { " " span.chip { "low sample" } } }
+                                th scope="row" { code { (r.variant) } @if r.baseline { " " span.chip { "baseline" } } }
                                 td.num { (compact(r.all_visitors)) }
                                 td.num { strong { (pct(r.value_rate)) } }
-                                td.small { (versus(r.baseline, r.value_p, r.value_significant())) }
+                                td.small { (versus(r.value.as_ref())) }
                                 td.num { (pct(r.error_rate)) }
-                                td.small { (versus(r.baseline, r.error_p, r.error_significant())) }
+                                td.small { (versus(r.error.as_ref())) }
                             }
                         } }
                     } }
-                    p.muted.small { "An arm counts everyone who got it, logged in or not. Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test; a difference counts when p is under " (readout.first().map_or(0.05, |r| r.alpha)) ", 0.05 shared by the arms compared (Bonferroni). Under 30 visitors or sessions: too few to tell." }
+                    p.muted.small { "An arm counts everyone who got it, logged in or not. Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test: the difference in points, its 95% interval and its p. Each p is for one arm alone: with several arms, one low p comes more easily by chance." }
                 }
             }
             @if !new {
@@ -369,7 +369,7 @@ pub fn pages(
         Some(p),
         context_bar(p.id, b, f, "/pages", false),
         html! {
-            div.heading { div { h1 { "Pages" } p.muted { "How far people scroll, what they click, where they get frustrated. Last 30 days; Web Vitals: p75 over 7 days, on the slowest pages." } } }
+            div.heading { div { h1 { "Pages" } p.muted { "How far people scroll, what they click, where they get frustrated. Last 30 days; Web Vitals: p75 over 7 days, on the pages with the most slow measurements." } } }
             (crate::vitals::web_vitals(p.id, f, vitals))
             (crate::struggle::section(
                 p.id,
@@ -417,9 +417,9 @@ pub fn pages(
                                     }
                                     " "
                                 }
-                                @if let Some((t, side)) = slow_ttfb.and_then(|t| Some((t, t.breakdown.side()?))) {
+                                @if let Some((t, part)) = slow_ttfb.and_then(|t| Some((t, t.breakdown.leading()?))) {
                                     span.small.muted title=(t.sentence()) {
-                                        "Slow first byte: " (openlens_engine::ttfb::short(side))
+                                        "Slow first byte: " (openlens_engine::ttfb::short(part))
                                     }
                                 }
                             }
@@ -793,14 +793,9 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
     let budget = r.budget;
     let triggers = "plus every session with an error or a rage click";
     if r.rate < 1.0 {
-        let pct = r.rate * 100.0;
-        let share = if pct >= 10.0 {
-            format!("{pct:.0}")
-        } else {
-            format!("{pct:.1}")
-        };
+        let share = pct(r.rate);
         format!(
-            "{budget} recordings a day budget: {share} % of yesterday's {} active users, {triggers}.",
+            "{budget} recordings a day budget: {share} of yesterday's {} active users, {triggers}.",
             crate::compact(r.active_users)
         )
     } else if r.day.is_empty() {

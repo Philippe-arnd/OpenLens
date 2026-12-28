@@ -1,6 +1,6 @@
 //! Tickets as commands (#245, #503): close the DMAIC loop. A finding
 //! (a recorded one, a comparison of `insights`, an error group, a goal, a
-//! map health finding, a release found regressed, a slowing route, a
+//! map health finding, a release found regressed, a route over weeks, a
 //! feature to retire) is drafted as a ticket for a coding agent
 //! (problem, evidence, links, hypothesis, success metric, acceptance
 //! criteria): `tickets.draft`.
@@ -164,9 +164,35 @@ pub struct GitHub {
 
 fn fmt(v: f64, share: bool) -> String {
     if share {
-        format!("{:.1}%", v * 100.0)
+        crate::shares::words(v)
     } else {
         format!("{v:.2}")
+    }
+}
+
+/// A goal's target, as it was written.
+fn limit(v: f64, share: bool) -> String {
+    if share {
+        crate::shares::limit(v)
+    } else {
+        fmt(v, false)
+    }
+}
+
+/// What a ticket of `kind` comes from, for a person. A kind this version
+/// does not know stays as it is.
+#[must_use]
+pub fn from_words(kind: &str) -> &str {
+    match kind {
+        "insight" => "A comparison",
+        "release" => "A release",
+        "error" => "An error",
+        "goal" => "A goal",
+        "map" => "The feature map",
+        "route" => "A slow route",
+        "retire" => "A feature to retire",
+        "finding" => "A finding",
+        _ => kind,
     }
 }
 
@@ -280,20 +306,20 @@ pub async fn draft<H: Host>(
                 .ok_or("No such goal.")?;
             let (label, _, share) = goals::kpi_info(&g.kpi);
             (
-                format!("Move {label} to {}", fmt(g.target, share)),
+                format!("Move {label} to {}", limit(g.target, share)),
                 format!("The goal on {label} is not reached yet."),
                 vec![format!(
                     "from {} when set ({}), target {} by {}",
                     fmt(g.baseline, share),
                     g.created,
-                    fmt(g.target, share),
+                    limit(g.target, share),
                     g.deadline
                 )],
                 vec![format!("Goals: {base}/goals")],
                 Some(g.kpi.clone()),
                 format!(
                     "If we ship the change, {label} moves toward {}.",
-                    fmt(g.target, share)
+                    limit(g.target, share)
                 ),
             )
         }
@@ -314,36 +340,34 @@ pub async fn draft<H: Host>(
                 vec![x.evidence.clone()],
                 vec![format!("Feature map: {base}/features")],
                 None,
-                "If we apply the change below, the map's health score goes up.".into(),
+                "If we apply the change below, map health does not list it any more.".into(),
             )
         }
-        // A route slowing down over weeks (#771): `<environment>:<METHOD> <route>`.
+        // A route over weeks, whatever its numbers (#771, D-253): `<environment>:<METHOD> <route>`.
         "route" => {
             let (env, name) = subject
                 .split_once(':')
                 .ok_or("Name the environment and the route.")?;
-            let found = crate::routes::drift::find(
+            let d = crate::routes::drift::one(
                 host.query(),
                 host.meta(),
                 &p.id,
                 env,
                 map.as_ref().map(|(m, _)| m),
+                name,
             )
             .await
-            .map_err(|e| e.to_string())?;
-            let d = found
-                .iter()
-                .find(|d| d.recent.name() == name)
-                .ok_or("This route is not slowing down any more.")?;
-            let fd = super::actions::from_drift(&p.id, env, d);
+            .map_err(|e| e.to_string())?
+            .ok_or("This route had no request in the last 7 days, or none 22 to 28 days ago.")?;
+            let fd = super::actions::from_drift(&p.id, env, &d);
             (
                 fd.title.clone(),
-                format!("`{name}` got slower over weeks without a release that explains it."),
+                format!("`{name}` over the last 7 days, against days 22 to 28 ago."),
                 fd.evidence.clone(),
                 fd.links.iter().map(|l| format!("{host_url}{l}")).collect(),
                 None,
                 format!(
-                    "If we fix the cause, the p95 of {name} gets back to about {:.0} ms.",
+                    "If we fix what changed, the p95 of {name} gets back to about {:.0} ms.",
                     d.before.p95()
                 ),
             )
@@ -436,7 +460,11 @@ pub async fn draft<H: Host>(
     if let (Some(c), Some(t)) = (current, target) {
         md.push_str(&format!(
             "\n## Success metric\n\n- **{label}:** {} now → target {} ({} is better)\n- Measured by OpenLens whenever you ask (`measure_ticket`), from the release that ships the fix, once this issue's link is recorded in OpenLens. It says nothing by itself: conclude with `record_finding` (kind `ticket`) when the evidence is enough for you.\n",
-            fmt(c, share),
+            if share {
+                crate::shares::beside(c, t)
+            } else {
+                fmt(c, false)
+            },
             fmt(t, share),
             if up { "higher" } else { "lower" }
         ));

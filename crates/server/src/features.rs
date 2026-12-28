@@ -502,7 +502,7 @@ async fn api_guard(
     }
 }
 
-/// `GET /api/projects/{id}/feature-map/health`: score, findings with fixes,
+/// `GET /api/projects/{id}/feature-map/health`: coverage, findings with fixes,
 /// per-feature numbers, areas and the adoption ladder (#240).
 pub(crate) async fn api_health(
     State(state): State<AppState>,
@@ -570,7 +570,7 @@ fn view_answer(r: Result<serde_json::Value, openlens_engine::commands::Error>) -
 }
 
 /// `GET /api/projects/{id}/feature-map/overview`: `featuremap.overview`,
-/// map health's score, coverage, features, areas and ladder (#690).
+/// map health's coverage, warnings, features, areas and ladder (#690).
 pub(crate) async fn api_overview(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -279,16 +279,24 @@ async fn the_portfolio_reads_the_last_7_days_right_after_a_release() {
 }
 
 #[tokio::test]
-async fn too_few_sessions_in_7_days_say_not_enough_data_instead_of_zero() {
-    let (_d, q) = store(&[(Some("v1"), 0..2, 2 * 24)]);
-    let b = board(&q, "p", &default_window(), None).await.unwrap();
-    let o = openlens_engine::commands::portfolio::Outcomes::of(&b);
-    assert!(o.reach > 0, "{o:?}");
+async fn a_week_without_sessions_says_so_instead_of_zero() {
+    let outcomes = async |hours: i64| {
+        let (_d, q) = store(&[(Some("v1"), 0..2, hours)]);
+        let b = board(&q, "p", &default_window(), None).await.unwrap();
+        openlens_engine::commands::portfolio::Outcomes::of(&b)
+    };
+    // No session in the 7 days: no number, and why.
+    let o = outcomes(10 * 24).await;
     assert!(o.value.is_none() && o.quality.is_none(), "{o:?}");
     assert!(
         o.not_enough_data
             .as_deref()
-            .is_some_and(|why| why.contains("not enough data")),
+            .is_some_and(|why| why.contains("no session")),
         "{o:?}"
     );
+    // Two sessions are a number, beside how many they are (D-212).
+    let o = outcomes(2 * 24).await;
+    assert_eq!((o.reach, o.sessions), (2, 2), "{o:?}");
+    assert!(o.value.is_some() && o.quality.is_some(), "{o:?}");
+    assert!(o.not_enough_data.is_none(), "{o:?}");
 }

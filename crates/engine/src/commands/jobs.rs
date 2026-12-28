@@ -35,12 +35,11 @@ pub const MAX_SLUG: usize = 64;
 pub const MAX_JOBS: i64 = 200;
 /// Gaps between check-ins needed before a schedule is learned.
 pub const MIN_GAPS: usize = 3;
-/// Earlier durations needed before a run can be judged slower.
+/// Earlier durations needed before a job has a usual one.
 pub const MIN_DURATIONS: usize = 3;
-/// A job is missed after this many times its gap with no check-in.
+/// What missing a declared schedule means: no check-in for this many times
+/// the gap the job declared (`expectEvery`).
 pub const LATE: f64 = 1.5;
-/// A run is slower at this many times its usual duration or more.
-pub const SLOWER: f64 = 2.0;
 /// The shortest and longest gap a job may declare (`expectEvery`), in
 /// seconds: one check-in per 10 seconds is the most the endpoint takes,
 /// and a job that runs less than monthly is not watched by a heartbeat.
@@ -120,14 +119,15 @@ pub fn usual_ms(runs: &[JobRun]) -> Option<i64> {
     median(ms)
 }
 
-/// A job as shown and judged.
+/// A job as shown: facts and numbers. Late on a schedule it never declared,
+/// or slower than usual, is for the reader or an alert rule to say (D-253).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct JobState {
     /// Its slug.
     pub slug: String,
-    /// `learning` (no schedule yet, last run fine), `ok`, `missed`,
-    /// `failed` or `slower` (the first of missed, failed, slower that
-    /// applies).
+    /// `missed` (the schedule it declared), `failed`, `learning` (no
+    /// schedule yet) or `ok` (the last run succeeded): the first that
+    /// applies.
     pub state: &'static str,
     /// The last check-in (Unix seconds).
     pub last_at: Option<i64>,
@@ -140,7 +140,8 @@ pub struct JobState {
     pub every: Option<i64>,
     /// `every` was declared by the job (`expectEvery`), not learned.
     pub declared: bool,
-    /// When it counts as missed without a new check-in (Unix seconds).
+    /// When a declared run counts as missed without a new check-in (Unix
+    /// seconds); `None` on a learned schedule.
     pub due_by: Option<i64>,
     /// The usual duration (median of the runs before the last), in ms.
     pub usual_ms: Option<i64>,
@@ -148,12 +149,10 @@ pub struct JobState {
     pub runs: usize,
     /// Check-ins still needed before the schedule is learned.
     pub to_learn: usize,
-    /// The job is missed now.
+    /// A declared run is missed now.
     pub missed: bool,
     /// The last run failed.
     pub failed: bool,
-    /// The last run took [`SLOWER`] times its usual duration or more.
-    pub slower: bool,
 }
 
 fn utc(t: i64) -> String {
@@ -183,23 +182,18 @@ pub fn every_words(secs: i64) -> String {
 pub fn state_of(job: &Job, now: i64) -> JobState {
     let last = job.runs.last();
     let every = job.expect_every.or_else(|| learned_gap(&job.runs));
-    let due_by = every
+    let due_by = job
+        .expect_every
         .zip(last)
         .map(|(e, l)| l.at + (e as f64 * LATE).round() as i64);
     let before = job.runs.len().saturating_sub(1);
     let usual = usual_ms(job.runs.get(..before).unwrap_or_default());
     let missed = due_by.is_some_and(|d| now > d);
     let failed = last.is_some_and(|l| !l.ok);
-    let slower = last
-        .and_then(|l| l.ms)
-        .zip(usual)
-        .is_some_and(|(ms, u)| u > 0 && ms as f64 >= SLOWER * u as f64);
     let state = if missed {
         "missed"
     } else if failed {
         "failed"
-    } else if slower {
-        "slower"
     } else if every.is_none() {
         "learning"
     } else {
@@ -223,7 +217,6 @@ pub fn state_of(job: &Job, now: i64) -> JobState {
         },
         missed,
         failed,
-        slower,
     }
 }
 
@@ -237,7 +230,7 @@ pub fn checks(s: &JobState) -> [(String, bool, String); 2] {
     [
         (
             format!("job:{slug}:missed"),
-            s.missed && s.declared,
+            s.missed,
             format!("{slug}: no check-in since {last} UTC (it declared a run every {every})"),
         ),
         (

@@ -19,6 +19,7 @@ use openlens_featuremap::Targets;
 use serde::Serialize;
 
 use super::{Completion, DAYS, Measures, PageHealth, Unread};
+use crate::shares;
 
 /// Shares and ratings closer than this are equal.
 const EPSILON: f64 = 1e-9;
@@ -70,18 +71,36 @@ pub fn label(measure: &str) -> &'static str {
     }
 }
 
+/// Whether `measure` is a share, 0 to 1.
+fn is_share(measure: &str) -> bool {
+    matches!(measure, "completion" | "error_free_sessions")
+}
+
+/// A target of `measure`, as the map writes it: `80%`, `99.5%`, `2.5 s`.
+#[must_use]
+pub fn show_target(measure: &str, target: f64) -> String {
+    if is_share(measure) {
+        shares::limit(target)
+    } else {
+        show(measure, target)
+    }
+}
+
+/// A value beside its target: a missed one never reads as met.
+#[must_use]
+pub fn show_beside(measure: &str, v: f64, target: f64) -> String {
+    if is_share(measure) {
+        shares::beside(v, target)
+    } else {
+        show(measure, v)
+    }
+}
+
 /// A value of `measure` in words: `98%`, `99.5%`, `2.5 s`, `4.0 / 5`.
 #[must_use]
 pub fn show(measure: &str, v: f64) -> String {
     match measure {
-        "completion" | "error_free_sessions" => {
-            let x = (v * 1000.0).round() / 10.0;
-            if x.fract() == 0.0 {
-                format!("{x:.0}%")
-            } else {
-                format!("{x:.1}%")
-            }
-        }
+        "completion" | "error_free_sessions" => shares::words(v),
         "lcp_p75_ms" => crate::vitals::show("LCP", v),
         "inp_p75_ms" => crate::vitals::show("INP", v),
         _ => format!("{v:.1} / 5"),
@@ -233,7 +252,11 @@ pub(super) fn missed(c: &TargetCheck) -> Option<String> {
         return None;
     }
     let v = c.value?;
-    let (value, target, n) = (show(c.measure, v), show(c.measure, c.target), c.sample);
+    let (value, target, n) = (
+        show_beside(c.measure, v, c.target),
+        show_target(c.measure, c.target),
+        c.sample,
+    );
     let of = (v * n as f64).round();
     let page = c.page.as_deref().unwrap_or("its pages");
     Some(match c.measure {

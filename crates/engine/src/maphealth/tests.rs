@@ -72,17 +72,19 @@ fn planted_defects_are_all_found_with_fixes() {
         assert!(kinds.contains(&want), "{want:?} missing from {kinds:?}");
     }
     assert!(h.findings.iter().all(|f| f.fix.is_some()));
-    // `/billing/:id` is 20% of all: an error, ranked first.
-    assert_eq!(h.findings[0].kind, "coverage");
-    assert!(
-        h.findings[0]
-            .fix
-            .as_deref()
-            .unwrap()
-            .contains("/billing/:id")
-    );
+    // `/billing/:id` is 20% of all, with its numbers.
+    let billing = h.findings.iter().find(|f| f.kind == "coverage").unwrap();
+    let n = &billing.numbers;
+    assert_eq!((n.n, n.of, n.share), (200, Some(1000), Some(0.2)));
+    assert!(billing.fix.as_deref().unwrap().contains("/billing/:id"));
     assert!((h.coverage - 0.8).abs() < 1e-9);
-    assert!(h.score < 60, "{}", h.score);
+    assert!(h.warnings > 0 && h.warnings <= h.findings.len());
+    // A step skipped, or a success everyone reaches, contradicts nothing:
+    // the numbers are given, and the reader decides (D-253).
+    for (kind, n, of) in [("requires", 20, 25), ("success_always", 40, 40)] {
+        let f = h.findings.iter().find(|f| f.kind == kind).unwrap();
+        assert_eq!((f.level, f.numbers.n, f.numbers.of), ("info", n, Some(of)));
+    }
     let share = &h.ladder[0];
     assert_eq!((share.from_users, share.reached, share.skipped), (5, 5, 20));
     // Five of five is 100%, and far from sure (#1097).
@@ -97,8 +99,58 @@ fn planted_defects_are_all_found_with_fixes() {
     assert_eq!((old.status, old.prev_uses), ("dead", 12));
 }
 
+/// No limit hides a number (D-253): the same defects on a handful of uses
+/// are listed too, and no finding is worse than a warning.
 #[test]
-fn a_clean_map_scores_100() {
+fn a_small_app_gets_the_same_findings_as_a_busy_one() {
+    let m = openlens_featuremap::parse(MAP).map.unwrap();
+    let mut u = Usage::default();
+    u.by_feature = vec![
+        (Some("docs".into()), true, 5, 2),
+        (Some("share".into()), true, 3, 2),
+    ];
+    u.success = vec![("docs".into(), true, 2), ("share".into(), true, 1)];
+    u.paths = vec![
+        ("/docs/1".into(), 999, true),
+        ("/billing/42".into(), 1, false),
+    ];
+    u.pairs = vec![
+        ("u1".into(), "share".into()),
+        ("u2".into(), "share".into()),
+        ("u1".into(), "edit".into()),
+    ];
+    let h = assess(&m, &u);
+    let found = |kind: &str| h.findings.iter().find(|f| f.kind == kind).cloned();
+    let unclaimed = found("coverage").unwrap();
+    assert_eq!((unclaimed.level, unclaimed.numbers.n), ("warning", 1));
+    assert!(unclaimed.numbers.share_range.is_some());
+    assert_eq!(found("requires").unwrap().numbers.of, Some(2));
+    assert_eq!(found("success_always").unwrap().numbers.of, Some(2));
+    assert!(
+        h.findings
+            .iter()
+            .all(|f| matches!(f.level, "warning" | "info"))
+    );
+    assert!(h.features.iter().all(|f| f.status != "low_sample"));
+}
+
+/// The list is bounded, and says what it leaves out.
+#[test]
+fn a_long_list_of_unclaimed_routes_says_how_many_are_left_out() {
+    let m = openlens_featuremap::parse(MAP).map.unwrap();
+    let mut u = usage();
+    for i in 0..30 {
+        let name = char::from(b'a' + (i % 26) as u8);
+        u.paths.push((format!("/more-{name}{i}"), 1, false));
+    }
+    let h = assess(&m, &u);
+    let listed = h.findings.iter().filter(|f| f.kind == "coverage").count();
+    assert_eq!(listed + h.findings_left_out, 31);
+    assert!(h.warnings > h.findings.len());
+}
+
+#[test]
+fn a_clean_map_has_nothing_to_report() {
     let m = openlens_featuremap::parse(
         "features:\n  - key: a\n    name: A\n    success: done\n    entry: {routes: ['/a']}\n",
     )
@@ -109,7 +161,8 @@ fn a_clean_map_scores_100() {
     u.success = vec![("a".into(), true, 12)];
     u.paths = vec![("/a".into(), 100, true)];
     let h = assess(&m, &u);
-    assert_eq!(h.score, 100, "{:?}", h.findings);
+    assert_eq!((h.warnings, h.coverage), (0, 1.0), "{:?}", h.findings);
+    assert!(h.findings.is_empty(), "{:?}", h.findings);
     assert!(h.areas.is_empty());
     assert_eq!(h.features[0].success_rate(), Some(0.4));
     // The rate is served with its range (#1097).
@@ -132,9 +185,9 @@ fn routes_and_keys_are_suggested_from_paths() {
 
 /// #988: clicks on elements with no `data-feature` that a route gives to
 /// a feature are listed with their author labels, as information: the
-/// score and the feature's status do not move.
+/// warnings and the feature's status do not move.
 #[test]
-fn clicks_that_fall_back_to_their_page_feature_are_listed_without_lowering_the_score() {
+fn clicks_that_fall_back_to_their_page_feature_are_listed_as_information() {
     let m = openlens_featuremap::parse(MAP).map.unwrap();
     let before = assess(&m, &usage());
     let mut u = usage();
@@ -146,10 +199,14 @@ fn clicks_that_fall_back_to_their_page_feature_are_listed_without_lowering_the_s
     ];
     let h = assess(&m, &u);
     let hints: Vec<&Finding> = h.findings.iter().filter(|f| f.kind == "fallback").collect();
+    let clicks: Vec<(Option<&str>, i64)> = hints
+        .iter()
+        .map(|f| (f.feature.as_deref(), f.numbers.n))
+        .collect();
     assert_eq!(
-        hints.len(),
-        1,
-        "a feature with a few such clicks is not listed: {hints:?}"
+        clicks,
+        [(Some("docs"), 60), (Some("share"), 2)],
+        "however few, the most clicked first: {hints:?}"
     );
     let docs = hints[0];
     assert_eq!(docs.feature.as_deref(), Some("docs"));
@@ -168,7 +225,7 @@ fn clicks_that_fall_back_to_their_page_feature_are_listed_without_lowering_the_s
         "{}",
         docs.evidence
     );
-    assert_eq!(h.score, before.score);
+    assert_eq!(h.warnings, before.warnings);
     let status = |h: &MapHealth| {
         h.features
             .iter()
@@ -219,7 +276,7 @@ fn a_server_route_several_features_claim_is_listed_as_information() {
     .unwrap();
     let apart = assess(&apart, &u);
     assert!(apart.findings.iter().all(|f| f.kind != "shared_route"));
-    assert_eq!(apart.score, h.score, "information only");
+    assert_eq!(apart.warnings, h.warnings, "information only");
 }
 
 /// A solo audience (#1002, D-160): a feature the one person never used is
@@ -289,7 +346,7 @@ fn a_quiet_spell_the_map_expects_is_no_warning() {
     );
     let retiring = assess(&with("    stage: retiring\n"), &usage());
     assert_eq!((dead(&retiring), status(&retiring)), (None, Some("quiet")));
-    assert!(retiring.score > before.score, "one warning fewer");
+    assert_eq!(retiring.warnings + 1, before.warnings, "one warning fewer");
     for cadence in ["occasional", "monthly"] {
         let h = assess(&with(&format!("    cadence: {cadence}\n")), &usage());
         assert_eq!(
@@ -297,7 +354,7 @@ fn a_quiet_spell_the_map_expects_is_no_warning() {
             (Some("info"), Some("quiet")),
             "{cadence}"
         );
-        assert_eq!(h.score, retiring.score, "{cadence}: information only");
+        assert_eq!(h.warnings, retiring.warnings, "{cadence}: information only");
     }
     // Monthly with no use in either window, or weekly: dead, as before.
     let mut none = usage();

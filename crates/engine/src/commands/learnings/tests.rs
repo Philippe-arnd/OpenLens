@@ -1,7 +1,7 @@
 use openlens_meta::findings::{FindingSubject, FindingVersion};
 use openlens_meta::product_memory::PredictionRow;
 
-use super::predictions::{Author, MIN_JUDGED, Prediction, brier, ready};
+use super::predictions::{Author, Prediction, brier, ready};
 use super::*;
 
 fn close(a: f64, b: f64) -> bool {
@@ -65,8 +65,9 @@ fn a_sure_miss_scores_worse_than_a_sure_hit() {
 }
 
 #[test]
-fn calibration_shows_only_from_enough_judged_predictions() {
-    let fps: Vec<String> = (0..=MIN_JUDGED).map(|i| format!("t{i}")).collect();
+fn calibration_gives_the_score_with_how_many_it_rests_on() {
+    const JUDGED: usize = 20;
+    let fps: Vec<String> = (0..=JUDGED).map(|i| format!("t{i}")).collect();
     let (meta, p) = project(&fps);
     let now = chrono::Utc::now().timestamp();
     for (i, fp) in fps.iter().enumerate() {
@@ -88,16 +89,19 @@ fn calibration_shows_only_from_enough_judged_predictions() {
             .cloned()
             .unwrap()
     };
-    assert_eq!(agents(&all).judged, MIN_JUDGED - 1);
-    assert_eq!(agents(&all).brier, None, "one too few");
+    assert_eq!(agents(&all).judged, JUDGED - 1);
+    assert!(close(
+        agents(&all).brier.unwrap(),
+        1.0 / (JUDGED - 1) as f64
+    ));
     let last = fps.last().unwrap();
     conclude(&meta, &p, last, now, "improved");
     let (tried, all) = on_tickets(&meta, &p).unwrap();
-    assert_eq!(agents(&all).judged, MIN_JUDGED);
-    assert!(close(agents(&all).brier.unwrap(), 1.0 / MIN_JUDGED as f64));
+    assert_eq!(agents(&all).judged, JUDGED);
+    assert!(close(agents(&all).brier.unwrap(), 1.0 / JUDGED as f64));
     assert!(
         all.iter()
-            .any(|c| c.author == Author::Person && c.judged == 0)
+            .any(|c| c.author == Author::Person && c.judged == 0 && c.brier.is_none())
     );
     // The ticket holds its prediction next to its conclusion.
     let t = tried.iter().find(|t| t.id == "t1").unwrap();

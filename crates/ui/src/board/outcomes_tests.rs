@@ -113,7 +113,7 @@ fn a_tile_without_a_comparison_shows_no_delta() {
     for label in ["Churn rate", "Largest paint p75"] {
         let tile = outcome(&html, label);
         assert!(!tile.contains(r#"class="delta "#), "{tile}");
-        assert!(tile.contains("—") && !tile.contains("0.0%"), "{tile}");
+        assert!(tile.contains("—") && !tile.contains(">0%"), "{tile}");
     }
 }
 
@@ -248,7 +248,7 @@ fn how_people_feel_shows_its_range_whatever_the_number_of_answers() {
     let few = outcome(&html, "How people feel");
     assert!(few.contains("+33") && few.contains("6 answers"), "{few}");
     assert!(few.contains("range −"), "{few}");
-    assert!(few.contains("50.0% of those asked answered"), "{few}");
+    assert!(few.contains("50% of those asked answered"), "{few}");
     b.mood = MoodScore::of(
         Answers {
             levels: [2, 4, 24],

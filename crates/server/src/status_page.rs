@@ -200,6 +200,9 @@ fn xml(s: &str) -> String {
     out
 }
 
+/// The colour of a measured number, the colour of no state.
+const MEASURED: &str = "#3f4a8a";
+
 fn colour(state: &str) -> &'static str {
     match state {
         "operational" => "#2b7a3d",
@@ -233,13 +236,10 @@ pub(crate) fn badge_parts(v: &Public, window: &str) -> Option<(String, String, &
     }
     let a = v.availability(window);
     let value = a.map_or_else(|| "no data".to_owned(), |a| format!("{:.2}%", a * 100.0));
-    let state = match a {
-        None => "unknown",
-        Some(a) if a >= 0.999 => "operational",
-        Some(a) if a >= 0.99 => "degraded",
-        Some(_) => "down",
-    };
-    Some((format!("uptime {window}"), value, colour(state)))
+    // One colour whatever the number (D-253): the page has no target to hold
+    // it to. Grey without data.
+    let fill = a.map_or_else(|| colour("unknown"), |_| MEASURED);
+    Some((format!("uptime {window}"), value, fill))
 }
 
 /// A flat two-part badge.

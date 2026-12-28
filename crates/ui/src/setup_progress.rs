@@ -400,7 +400,8 @@ mod tests {
             total: 3,
             steps,
             watch_url: "/p/shop/setup".into(),
-            map_score: None,
+            map_coverage: None,
+            map_warnings: None,
         }
     }
 

@@ -317,7 +317,7 @@ async fn the_action_and_a_ticket_name_the_outcome_of_the_feature() {
     // The name of before 0.19 finds the comparison that replaced the card
     // (#1148): its numbers, and no conclusion.
     assert_eq!(d.ticket.metric.as_deref(), Some("success:checkout"));
-    for says in ["50.0% (n = 240)", "95% interval", "concludes nothing"] {
+    for says in ["50% (n = 240)", "95% interval", "concludes nothing"] {
         assert!(d.markdown.contains(says), "{says}: {}", d.markdown);
     }
     let now = tickets::draft(&h, &p, "insight", "finish:checkout", "", None).await;

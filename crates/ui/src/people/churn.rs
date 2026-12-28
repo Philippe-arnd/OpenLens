@@ -154,7 +154,7 @@ pub fn churn(
             div.board.people {
                 (head("Churn", html! { "A user has churned after " strong { (c.window) " days" } " without using the app (" code { "churn_after_days" } " in the feature map). Last 90 days, " strong { (f.environment) } ", logged-in users." }))
                 @if let Some(s) = c.suggested.filter(|s| *s != c.window) {
-                    p.notice { "Your users usually come back within " strong { (s) " days" } " (9 gaps out of 10 between active days are shorter): " code { "churn_after_days: " (s) } " would fit this app better. Nothing changes until the feature map says so." }
+                    p.notice { "9 gaps out of 10 between your users' active days last " strong { (s) " days" } " at most, over " (compact(c.suggested_from)) @if c.suggested_from == 1 { " gap" } @else { " gaps" } ". To follow them, set " code { "churn_after_days: " (s) } ". Nothing changes until the feature map says so." }
                 }
                 (key_numbers(tiles))
                 div.split {

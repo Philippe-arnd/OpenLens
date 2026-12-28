@@ -11,7 +11,8 @@ use openlens_query::QueryEngine;
 use serde_json::{Map, Value};
 
 use super::{
-    Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, Use, rate, slow_cause,
+    Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, SlowCause, Use, rate,
+    slow_cause,
 };
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
@@ -222,7 +223,10 @@ pub(crate) async fn roles(
 struct Lcp {
     p75: f64,
     n: i64,
-    phase: Option<&'static str>,
+    /// The heaviest part and its share.
+    phase: Option<(&'static str, f64)>,
+    /// Slow measurements that carried the parts.
+    timed: i64,
     first_byte: Option<f64>,
 }
 
@@ -302,23 +306,24 @@ pub(crate) async fn speed(
             continue;
         };
         let timed = int(r, "timed");
-        let phase = if timed > 0 {
-            PHASES
-                .iter()
-                .filter(|p| p.vital == "LCP")
-                .map(|p| (p.key, float(r, p.key)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .filter(|(_, v)| *v > 0.0)
-                .map(|(k, _)| k)
-        } else {
-            None
-        };
+        let sums: Vec<(&'static str, f64)> = PHASES
+            .iter()
+            .filter(|p| p.vital == "LCP")
+            .map(|p| (p.key, float(r, p.key).max(0.0)))
+            .collect();
+        let all: f64 = sums.iter().map(|(_, v)| v).sum();
+        let phase = sums
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, v)| timed > 0 && *v > 0.0)
+            .map(|(k, v)| (k, v / all));
         measured.insert(
             path,
             Lcp {
                 p75,
                 n: int(r, "n"),
                 phase,
+                timed,
                 first_byte: (timed > 0).then(|| float(r, "ttfb") / timed as f64),
             },
         );
@@ -328,7 +333,8 @@ pub(crate) async fn speed(
     let by_ttfb: Vec<String> = measured
         .iter()
         .filter(|(_, m)| {
-            matches!(rate(Some(m.p75)), "poor" | "needs-improvement") && m.phase == Some("ttfb")
+            matches!(rate(Some(m.p75)), "poor" | "needs-improvement")
+                && m.phase.is_some_and(|(k, _)| k == "ttfb")
         })
         .map(|(p, _)| p.clone())
         .collect();
@@ -346,7 +352,11 @@ pub(crate) async fn speed(
                     let t = ttfb
                         .get(path)
                         .and_then(|b| Some((b.leading()?, b.median_ms.as_ref().map(|x| x.server))));
-                    slow_cause(m.phase, t, m.first_byte)
+                    SlowCause {
+                        share: m.phase.map(|(_, share)| share),
+                        samples: m.timed,
+                        ..slow_cause(m.phase.map(|(k, _)| k), t, m.first_byte)
+                    }
                 });
             let (inp_p75, inp_samples) = inp.get(path).map_or((None, 0), |(v, n)| (Some(*v), *n));
             PageHealth {

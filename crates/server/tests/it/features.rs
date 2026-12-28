@@ -304,7 +304,18 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     for k in ["coverage", "overlap", "dead"] {
         assert!(kinds.contains(&k), "{k} missing: {health}");
     }
-    assert!(health["score"].as_u64().unwrap() < 100);
+    // Numbers and no score (D-253): the share covered and the warnings.
+    assert!(health.get("score").is_none() && health["coverage"].as_f64() < Some(1.0));
+    assert!(health["warnings"].as_u64() >= Some(3), "{health}");
+    let gap = health["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "coverage")
+        .unwrap();
+    assert_eq!(gap["level"], "warning");
+    assert_eq!(gap["numbers"]["n"], 5, "{gap}");
+    assert!(gap["numbers"]["share_range"]["high"].is_f64(), "{gap}");
     let reading = &health["features"][0];
     assert_eq!(reading["key"], "reading");
     assert!(

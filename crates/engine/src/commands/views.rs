@@ -125,16 +125,16 @@ async fn board<H: Host>(host: &H, project_id: &str, f: &Filters) -> Result<Value
     as_value(&board_of(host, project_id, f).await?.1)
 }
 
-/// The overview of map health `h`: score, coverage, features, areas and
+/// The overview of map health `h`: coverage, warnings, features, areas and
 /// the adoption ladder.
 #[must_use]
 pub fn overview(h: &Value) -> Value {
     json!({
         "audience": h["audience"],
         "audience_note": h["audience_note"],
-        "score": h["score"],
         "coverage": h["coverage"],
         "coverage_range": h["coverage_range"],
+        "warnings": h["warnings"],
         "features": h["features"],
         "areas": h["areas"],
         "ladder": h["ladder"],
@@ -155,11 +155,11 @@ pub fn suggestions(h: &Value, limit: Option<u64>) -> Value {
             a.iter()
                 .filter(|f| !f["fix"].is_null())
                 .take(limit)
-                .map(|f| json!({ "change": f["message"], "evidence": f["evidence"], "patch": f["fix"], "feature": f["feature"], "impact": f["impact"] }))
+                .map(|f| json!({ "change": f["message"], "evidence": f["evidence"], "numbers": f["numbers"], "patch": f["fix"], "feature": f["feature"], "impact": f["impact"] }))
                 .collect()
         })
         .unwrap_or_default();
-    json!({ "score": h["score"], "suggestions": picks, "candidates": h["candidates"], "candidates_left_out": h["candidates_left_out"], "apply": "edit openlens.features.yaml, then push_feature_map" })
+    json!({ "coverage": h["coverage"], "warnings": h["warnings"], "suggestions": picks, "candidates": h["candidates"], "candidates_left_out": h["candidates_left_out"], "apply": "edit openlens.features.yaml, then push_feature_map" })
 }
 
 /// The board `b`'s audience, paths to value, readiness and role gaps: what
@@ -234,7 +234,7 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
     report
 }
 
-/// `featuremap.overview`: map health's score, coverage, features, areas
+/// `featuremap.overview`: map health's coverage, warnings, features, areas
 /// and adoption ladder, and the features grouped by app outcome when the
 /// map declares some (#1077).
 pub struct MapOverview;
@@ -383,7 +383,7 @@ mod tests {
         let mut findings = vec![finding(Value::Null)];
         findings.extend((0..60).map(|i| finding(json!(format!("patch {i}")))));
         let total = findings.len();
-        let h = json!({"score": 70, "findings": findings});
+        let h = json!({"coverage": 0.7, "findings": findings});
         let n = |limit| {
             suggestions(&h, limit)["suggestions"]
                 .as_array()

@@ -57,7 +57,7 @@ struct Cli {
     /// Admin token.
     #[arg(long, env = "OPENLENS_TOKEN", global = true, hide_env_values = true)]
     token: Option<String>,
-    /// Read times and days in this IANA zone (default: each project's).
+    /// Read times and days in this IANA zone (default: UTC).
     #[arg(long, env = "OPENLENS_TZ", global = true)]
     tz: Option<String>,
     #[command(subcommand)]
@@ -305,7 +305,8 @@ fn run(cli: Cli) -> Result<bool, String> {
                     src,
                     live,
                     project,
-                    min_score,
+                    min_coverage,
+                    max_warnings,
                 },
         } => {
             let text = std::fs::read_to_string(file)
@@ -320,8 +321,14 @@ fn run(cli: Cli) -> Result<bool, String> {
                 )?;
                 if status != 200 {
                     ok = false;
-                } else if let Some(min) = min_score {
-                    ok &= h["score"].as_u64().unwrap_or(0) >= u64::from(*min);
+                } else {
+                    // The bars are the caller's (D-253).
+                    if let Some(min) = min_coverage {
+                        ok &= h["coverage"].as_f64().unwrap_or(0.0) * 100.0 >= f64::from(*min);
+                    }
+                    if let Some(max) = max_warnings {
+                        ok &= h["warnings"].as_u64().unwrap_or(u64::MAX) <= *max;
+                    }
                 }
                 report["live"] = h;
             }

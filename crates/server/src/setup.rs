@@ -62,7 +62,7 @@ pub(crate) async fn pending_for(state: &AppState, viewer: Option<&Viewer>) -> Op
 }
 
 /// `GET /api/setup` (#779): any token; a token limited to some projects
-/// sees those. `?project=` adds that project's map score (#799); the
+/// sees those. `?project=` adds what that project's map covers (#799); the
 /// *Setup progress* addresses are absolute.
 async fn api(
     State(state): State<AppState>,

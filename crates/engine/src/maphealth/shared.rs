@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use openlens_featuremap::FeatureMap;
 
-use super::{FeatureHealth, Finding, finding};
+use super::{FeatureHealth, Finding, Numbers, finding};
 
 /// A `server:` route several features claim (#999): fine, a REST update
 /// route often serves several features, but its route checks and alerts
@@ -24,14 +24,14 @@ pub(super) fn shared_routes(m: &FeatureMap, rows: &[FeatureHealth]) -> Vec<Findi
             .collect::<Vec<_>>()
             .join(", ");
         out.push(finding(
-            "shared_route",
-            "info",
+            ("shared_route", "info"),
             fs.first().map(String::as_str),
             format!(
                 "`{route}` is a key action of {} features: {listed}; fine for a route that serves several features, and its route checks name all of them",
                 fs.len()
             ),
             format!("{n} events in 30 days of the features that share it"),
+            Numbers::count(n),
             fs.first().map(|first| {
                 format!(
                     "# Nothing to change when the route serves all of them. To name one only,\n# keep the route under that feature's `server:` alone:\n- key: {first}\n  server: [\"{route}\"]"

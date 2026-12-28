@@ -96,7 +96,7 @@ impl Candidate {
             },
             difference: Some(a - b),
             interval: stats::difference(ka, na, kb, nb),
-            p: stats::two_proportions_from(1, a, na, b, nb),
+            p: stats::two_proportions(a, na, b, nb),
             sessions: Vec::new(),
         })
     }
@@ -183,7 +183,7 @@ impl Candidate {
     #[must_use]
     pub fn shown(&self, v: f64) -> String {
         match self.unit {
-            "share" => format!("{:.1}%", v * 100.0),
+            "share" => crate::shares::words(v),
             "ms" => format!("{v:.0} ms"),
             "count" => format!("{v:.0}"),
             _ => format!("{v:.2}"),
@@ -475,7 +475,7 @@ mod tests {
         let line = c.unwrap().line();
         assert!(
             line.starts_with(
-                "stayed: with 90.0% (n = 50); without 20.0% (n = 50); difference +70.0 points, 95% interval +"
+                "stayed: with 90% (n = 50); without 20% (n = 50); difference +70.0 points, 95% interval +"
             ),
             "{line}"
         );

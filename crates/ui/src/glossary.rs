@@ -26,7 +26,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Paid",
-        "Accounts created in the period with revenue on a success event.",
+        "Accounts created in the period whose plan is one of the map's paid `plans:`, or, when the map declares none, with revenue on a success event.",
     ),
     (
         "Retained",
@@ -42,7 +42,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Task completion",
-        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before, or the previous release when one release is picked. Tasks per session is shown on the Releases page, not judged (D-165).",
+        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before, or the previous release when one release is picked.",
     ),
     (
         "Sessions with a completed task",
@@ -134,7 +134,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Users",
-        "Distinct users who used this feature in the last 30 days: identified people, or every visitor when nobody was ever identified.",
+        "Distinct users who used this feature in the last 30 days: identified people, or every visitor until somebody outside the team is identified.",
     ),
     (
         "Uses",
@@ -194,15 +194,11 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Users",
-        "Distinct users in this row, over the page's window: identified people, or every visitor when nobody was ever identified. Robots and, unless ticked, the team are left out.",
+        "Distinct users in this row, over the page's window: identified people, or every visitor until somebody outside the team is identified. Robots and, unless ticked, the team are left out.",
     ),
     (
         "Sessions",
         "Visits in this row. A session ends after 30 minutes without an event.",
-    ),
-    (
-        "Tasks",
-        "Feature uses (events tied to a feature of the map) in this row, by everyone, visitors included.",
     ),
     ("Errors", "Captured errors in this row."),
     (
@@ -356,32 +352,10 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Active time",
         "Time with user input in the recording; idle stretches of over 2 minutes are left out. The full length is below.",
     ),
-    (
-        "Users with / without",
-        "Users who had the flag on, and users who did not, in the last 30 days.",
-    ),
-    ("Avg session", "Mean session length."),
-    (
-        "Tasks / session",
-        "Feature uses per session: higher means more gets done in a visit.",
-    ),
     ("Bounce", "Share of sessions with at most one interaction."),
-    (
-        "% users",
-        "Share of active users who used it (last 30 days).",
-    ),
     (
         "Adoption",
         "Share of the period's active users who used the feature; hover for the count.",
-    ),
-    ("Uses / user", "Average uses per user."),
-    (
-        "Days / user",
-        "Average distinct days each user came back to it.",
-    ),
-    (
-        "Completion",
-        "Users who reached its success event, ÷ its users.",
     ),
     (
         "Task time",
@@ -399,10 +373,9 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Users with it on",
         "Users of this feature who had the flag on while using it, last 30 days.",
     ),
-    ("Uses", "Times the feature was used."),
     (
-        "Confidence",
-        "Whether the difference can be trusted yet: a two-sided test at p < 0.05, with at least 30 sessions on each side.",
+        "Uses",
+        "Uses of the map's features, by everyone, visitors included.",
     ),
     (
         "Requests",
@@ -426,7 +399,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "vs baseline",
-        "The difference with the baseline variant, and whether it is significant yet (p < 0.05, at least 30 visitors each).",
+        "The difference with the baseline variant in points, its 95% interval, and the chance p of a difference at least as large if the two were the same.",
     ),
     // Recurring revenue (#1102, docs/kpis.md).
     ("Start", "Recurring revenue a month when the month started."),
@@ -743,9 +716,9 @@ mod tests {
         assert!(a.contains("popovertarget=\"col-") && a.contains("popover=\"auto\""));
         assert_ne!(a, b, "a repeated header gets its own id");
         assert!(
-            super::th_def("Confidence")
+            super::th_def("vs baseline")
                 .into_string()
-                .contains("p &lt; 0.05")
+                .contains("95% interval")
         );
     }
 

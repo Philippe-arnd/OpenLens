@@ -25,11 +25,11 @@
 //!   health probes are dropped at ingestion, so none of these reads sees
 //!   them.
 //!
-//! - **Slowing down over weeks** ([`drift`], #771, D-121): a route whose
-//!   last 7 days are slower than days 22 to 28 ago, across releases.
+//! - **Over weeks** ([`drift`], #771, D-121): a route's last 7 days
+//!   against days 22 to 28 ago, across releases.
 //! - **Data stores** ([`StoreStat`], #772, D-122): per route and kind, the
 //!   calls, their time and the wait for a connection, when the app sends
-//!   them; read by the routes list and the slowing-down finding only.
+//!   them; read by the routes list and a route's ticket only.
 //!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
@@ -63,17 +63,6 @@ pub const BOUNDS_MS: [f64; 14] = [
 ];
 /// Buckets per histogram.
 pub const BUCKETS: usize = BOUNDS_MS.len() + 1;
-/// Requests a route needs on both sides for the slowing-down finding
-/// ([`drift`]).
-pub const MIN_REQUESTS: i64 = 50;
-/// Smallest rise of a failed share the slowing-down finding names
-/// ([`crate::dependencies::changes`]).
-pub const MIN_5XX_MOVE: f64 = 0.02;
-/// Ratio of p95 from which the slowing-down finding counts a route as
-/// slower…
-pub const P95_RATIO: f64 = 1.5;
-/// …when it is also this many milliseconds slower.
-pub const P95_MIN_MS: f64 = 200.0;
 /// Routes read at most.
 pub const MAX_ROUTES: usize = 500;
 /// Days `routes.list` reads at most.
@@ -112,7 +101,7 @@ pub struct RouteStat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_5xx: Option<Exemplar>,
     /// Data-store use per kind (#772), read by the routes list and the
-    /// slowing-down finding only; empty when the app does not measure it.
+    /// ticket only; empty when the app does not measure it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stores: Vec<StoreStat>,
 }
@@ -790,21 +779,6 @@ pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String,
         .collect()
 }
 
-/// The routes whose p95 is at least [`P95_RATIO`] times and [`P95_MIN_MS`]
-/// above the one before, on [`MIN_REQUESTS`] requests on both sides: the
-/// rule of the slowing-down finding ([`drift`], #771), by route name.
-#[must_use]
-pub fn slower(current: &[RouteStat], previous: &[RouteStat]) -> Vec<String> {
-    pairs(current, previous)
-        .filter(|(c, p)| c.requests >= MIN_REQUESTS && p.requests >= MIN_REQUESTS)
-        .filter(|(c, p)| {
-            let (pc, pp) = (c.p95(), p.p95());
-            pc >= pp * P95_RATIO && pc - pp >= P95_MIN_MS
-        })
-        .map(|(c, _)| c.name())
-        .collect()
-}
-
 fn label(s: &RouteStat) -> String {
     match s.key_names() {
         Some(f) => format!("{} (key action of {f})", s.name()),
@@ -843,7 +817,7 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
                 format!("5xx of {}", label(c)),
                 now,
                 p.and_then(|p| Value::share(p.errors, p.requests)),
-                &|v| format!("{:.1}%", v * 100.0),
+                &crate::shares::words,
             ));
         }
         let mut p95 = Check::of(

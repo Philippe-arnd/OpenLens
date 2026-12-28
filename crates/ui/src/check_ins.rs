@@ -11,7 +11,7 @@ use super::*;
 pub struct CheckInRow {
     /// Its slug.
     pub slug: String,
-    /// `learning`, `ok`, `missed`, `failed` or `slower`.
+    /// `learning`, `ok`, `missed` or `failed`.
     pub state: &'static str,
     /// The last check-in, in the reader's zone.
     pub last: Option<String>,
@@ -50,9 +50,8 @@ fn state_tag(state: &str) -> Markup {
     let (tone, words) = match state {
         "missed" => ("bad", "Did not run"),
         "failed" => ("bad", "Failed"),
-        "slower" => ("warn", "Slower"),
         "learning" => ("info", "Learning"),
-        _ => ("good", "On time"),
+        _ => ("good", "Last run OK"),
     };
     html! { span class={ "tag tone-" (tone) } { (words) } }
 }

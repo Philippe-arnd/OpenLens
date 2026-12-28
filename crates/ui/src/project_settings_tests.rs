@@ -272,6 +272,8 @@ fn install_snippets_fold_under_the_check_once_events_arrive() {
     let waiting = project_settings(&P, &view(SettingsTab::Install)).into_string();
     assert!(!waiting.contains("install-more"));
     assert!(waiting.find("Script tag") < waiting.find("Wiring check"));
+    // Without a map, the check names the command that exists.
+    assert!(waiting.contains("openlens-cli features push"));
     let mut v = view(SettingsTab::Install);
     v.checks = &[("Pageviews", 12, "add the script tag")];
     let live = project_settings(&P, &v).into_string();

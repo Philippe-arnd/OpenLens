@@ -10,15 +10,19 @@ use super::*;
 /// A shipped ticket, an agent's prediction on it, and what was concluded.
 fn tried(h: &Harness) {
     let meta = &h.state.meta;
-    let ticket = r#"[{"fp":"t1","kind":"error","subject":"abc","title":"Fix the empty cart","created":"2026-01-01","closed":"2026-01-02","shipped_in":"1.2|2026-01-03"}]"#;
-    meta.set_project_setting("default", "tickets", ticket)
+    // Closed on the day of the prediction: a later one would not be scored.
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let ticket = serde_json::json!([{"fp": "t1", "kind": "error", "subject": "abc",
+        "title": "Fix the empty cart", "created": "2026-01-01", "closed": today,
+        "shipped_in": format!("1.2|{today}")}]);
+    meta.set_project_setting("default", "tickets", &ticket.to_string())
         .unwrap();
     let now = chrono::Utc::now().timestamp();
     let predicted = PredictionRow {
         fp: "t1".into(),
         author: "agent".into(),
         attempt: 0,
-        at: now - 100,
+        at: now,
         direction: "improve".into(),
         size: None,
         confidence: 0.7,
@@ -49,7 +53,9 @@ async fn a_ticket_shows_its_prediction_next_to_its_conclusion() {
     let page = body_text(get(&h, "/p/default/tickets", Some(&admin), false).await).await;
     assert!(page.contains("An agent predicted, 70% sure"), "{page}");
     assert!(page.contains("(wrong)") && page.contains("Carts stay empty."));
-    assert!(page.contains("not enough judged predictions"));
+    // (0.7 − 0)² over the only judged one; no person predicted.
+    assert!(page.contains("0.49") && page.contains("over 1 judged prediction"));
+    assert!(page.contains("no judged prediction yet"), "{page}");
 
     let (_, token) = h
         .state

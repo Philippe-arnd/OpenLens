@@ -3,6 +3,7 @@
 
 use super::hours::DAYS;
 use super::{Against, Condition, Measure, Rule};
+use crate::shares;
 
 /// The days in words, Monday first.
 const DAY_WORDS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -54,6 +55,19 @@ impl Measure {
             Self::ErrorBudget => format!("{n} days"),
             _ => n,
         }
+    }
+
+    /// A measured value with its unit: a share by the rounding rule of
+    /// every page, beside the rule's `limit` when it is compared with one.
+    #[must_use]
+    pub fn read(self, v: f64, limit: Option<f64>, subject: Option<&str>) -> String {
+        if !self.percent() {
+            return self.show(v, subject);
+        }
+        limit.map_or_else(
+            || shares::words(v / 100.0),
+            |l| shares::beside(v / 100.0, l / 100.0),
+        )
     }
 
     /// What it measures, of `subject`, in words.

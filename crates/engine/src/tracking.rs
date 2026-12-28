@@ -2,21 +2,23 @@
 //! the events the map declares (`events:` per feature). Three map health
 //! findings, each with its counts and a YAML fix:
 //!
-//! - `event_missing` (warning): a declared event that stopped arriving in
-//!   the current release, judged from its own rate before it (at least
-//!   [`MIN_EXPECTED`] were expected and none came), or that never arrived
-//!   in 30 days of at least [`MIN_SESSIONS`] sessions. On a success event
-//!   it replaces `success_never`;
-//! - `prop_missing` (warning): more than [`MAX_MISSING_SHARE`] of at least
-//!   [`MIN_OCCURRENCES`] occurrences of a declared event without one of its
-//!   `required` properties (absent or null), in the current release, else
-//!   the last 30 days;
+//! - `event_missing`: a declared event that never arrived in 30 days (a
+//!   warning: the map says it does), or that arrived before the current
+//!   release and not since (`info`, with how many its own rate before would
+//!   have given: a release an hour old has few of anything). On a success
+//!   event it replaces `success_never`;
+//! - `prop_missing` (warning): occurrences of a declared event without one
+//!   of its `required` properties (absent or null), in the current release,
+//!   else the last 30 days, with their share of all. *Required* means every
+//!   one, so a single one contradicts the map;
 //! - `event_undeclared` (info): the [`MAX_UNDECLARED`] most frequent custom
 //!   events no feature declares (`events`, `success`, `steps` or the
 //!   `churn_event`).
 //!
-//! Only a map with some `events:` list is read and judged: another runs
-//! no extra query and scores as before. A solo audience gets no absence
+//! No limit says when a count is enough (D-200, D-253): the numbers do.
+//!
+//! Only a map with some `events:` list is read: another runs no extra
+//! query. A solo audience gets no absence
 //! finding (D-160), and a feature nobody used gets its `dead` finding, not
 //! one per event. Declared events never count toward a feature's use:
 //! attribution stays `data-feature`, the success event and the routes.
@@ -27,20 +29,9 @@ use openlens_featuremap::{DeclaredEvent, FeatureMap};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::maphealth::Finding;
+use crate::maphealth::{Finding, Numbers};
 use crate::{Filters, Result, int, source, text};
 
-/// Sessions in 30 days from which a declared event that never arrived is
-/// missing.
-pub const MIN_SESSIONS: i64 = 20;
-/// Occurrences expected in the current release, from the event's rate
-/// before it, from which none arriving is missing.
-pub const MIN_EXPECTED: f64 = 5.0;
-/// Occurrences of an event from which its required properties are judged.
-pub const MIN_OCCURRENCES: i64 = 20;
-/// The share of an event's occurrences without a required property above
-/// which the property is missing.
-pub const MAX_MISSING_SHARE: f64 = 0.1;
 /// Undeclared custom events reported, the most frequent first.
 pub const MAX_UNDECLARED: usize = 10;
 /// Custom event names read to find the undeclared ones.
@@ -58,7 +49,7 @@ pub struct Counts {
     /// When the last one arrived (UTC).
     pub last: Option<String>,
     /// Per required property of the map, the occurrences without it in the
-    /// period judged: the current release, else the 30 days.
+    /// period counted: the current release, else the 30 days.
     pub without: BTreeMap<String, i64>,
 }
 
@@ -89,8 +80,8 @@ pub struct Observed {
 }
 
 impl Observed {
-    /// The occurrences of `c` in the period judged.
-    fn judged(&self, c: &Counts) -> i64 {
+    /// The occurrences of `c` in the period counted.
+    fn counted(&self, c: &Counts) -> i64 {
         if self.release.is_some() {
             c.release
         } else {
@@ -98,7 +89,7 @@ impl Observed {
         }
     }
 
-    /// The period judged, in words.
+    /// The period counted, in words.
     fn period(&self) -> String {
         match &self.release {
             Some((r, _)) => format!("in release `{r}`"),
@@ -184,7 +175,7 @@ fn windows(release: Option<&(String, i64)>) -> Result<(String, String)> {
 
 /// Per declared event of `m`, how often it arrived in the last 30 days, in
 /// `release` and before it, and without each required property in the
-/// period judged: one query.
+/// period counted: one query.
 async fn counts(
     q: &QueryEngine,
     project: &str,
@@ -202,7 +193,7 @@ async fn counts(
     }
     let w30 = f.clause(30)?;
     let (in_release, before) = windows(release)?;
-    let judged = if release.is_some() {
+    let counted = if release.is_some() {
         in_release.clone()
     } else {
         "TRUE".to_owned()
@@ -220,7 +211,7 @@ async fn counts(
         let key = crate::lit(&format!("\"{p}\":"))?;
         let null = crate::lit(&format!("\"{p}\":null"))?;
         cols.push_str(&format!(
-            ", sum(CASE WHEN ({judged}) AND (coalesce(strpos(properties, {key}), 0) = 0 \
+            ", sum(CASE WHEN ({counted}) AND (coalesce(strpos(properties, {key}), 0) = 0 \
              OR coalesce(strpos(properties, {null}), 0) > 0) THEN 1 ELSE 0 END) AS m{i}"
         ));
     }
@@ -255,8 +246,8 @@ async fn counts(
     Ok(out)
 }
 
-/// Read what arrived of `m`'s declared events, the sessions they are
-/// judged against and the custom events no feature declares; nothing is
+/// Read what arrived of `m`'s declared events, the sessions of the same
+/// days and the custom events no feature declares; nothing is
 /// read when the map declares no event. `release` is the current release
 /// and its first event, as drift found it; `q` is bound to `f`'s values.
 pub(crate) async fn load(
@@ -340,7 +331,7 @@ pub(crate) async fn load(
 
 /// The tracking plan's findings (pure), each with the event it is about:
 /// `used` are the features someone used in the last 30 days, `solo` says
-/// the audience is solo (no absence is judged then).
+/// the audience is solo (no absence is reported then).
 #[must_use]
 pub fn findings(
     m: &FeatureMap,
@@ -361,13 +352,10 @@ pub fn findings(
         {
             out.push((e.name.clone(), f));
         }
-        let judged = o.judged(&c);
-        if judged < MIN_OCCURRENCES {
-            continue;
-        }
+        let counted = o.counted(&c);
         for p in &e.required {
             let without = c.without.get(p).copied().unwrap_or(0);
-            if without as f64 <= MAX_MISSING_SHARE * judged as f64 {
+            if without == 0 || counted == 0 {
                 continue;
             }
             let name = &e.name;
@@ -378,10 +366,11 @@ pub fn findings(
                     level: "warning",
                     feature: Some(key.to_owned()),
                     message: format!(
-                        "{:.0}% of `{name}` events arrive without `{p}`, which `{key}` declares required",
-                        100.0 * without as f64 / judged as f64
+                        "{} of `{name}` events arrive without `{p}`, which `{key}` declares required",
+                        crate::shares::words(without as f64 / counted as f64)
                     ),
-                    evidence: format!("{without} of {judged} events {period} without it or with it null"),
+                    evidence: format!("{without} of {counted} events {period} without it or with it null"),
+                    numbers: Numbers::share(without, counted),
                     fix: Some(format!(
                         "# Send `{p}` with every `{name}`: openlens.track(\"{name}\", {{ {p}: … }})\n# or, if it is optional, move it from `required` to `props`:\n- key: {key}\n  events:\n    - name: {name}\n      props: [{p}]"
                     )),
@@ -402,6 +391,7 @@ pub fn findings(
                     Some(k) => format!("{n} events in 30 days, most of them on `{k}`"),
                     None => format!("{n} events in 30 days"),
                 },
+                numbers: Numbers::count(*n),
                 fix: Some(format!(
                     "# Declare it on the feature that sends it:\n- key: {}\n  events:\n    - name: {name}",
                     feature.as_deref().unwrap_or("<feature>")
@@ -416,30 +406,31 @@ pub fn findings(
 /// Whether the declared event `e` of `key` is missing, and why.
 fn missing(key: &str, e: &DeclaredEvent, c: &Counts, o: &Observed) -> Option<Finding> {
     let name = &e.name;
-    let (message, evidence, impact) = if c.all == 0 {
-        if o.sessions.all < MIN_SESSIONS {
+    let (level, message, evidence, expected, impact) = if c.all == 0 {
+        if o.sessions.all == 0 {
             return None;
         }
         (
+            "warning",
             format!("`{name}`, declared by `{key}`, never arrived in 30 days"),
             format!("0 events in {} sessions over 30 days", o.sessions.all),
+            None,
             o.sessions.all,
         )
     } else {
         let (release, _) = o.release.as_ref()?;
-        if c.release > 0 || c.before == 0 || o.sessions.before == 0 {
+        if c.release > 0 || c.before == 0 || o.sessions.before == 0 || o.sessions.release == 0 {
             return None;
         }
         let expected = c.before as f64 * o.sessions.release as f64 / o.sessions.before as f64;
-        if expected < MIN_EXPECTED {
-            return None;
-        }
         (
-            format!("`{name}`, declared by `{key}`, stopped arriving in release `{release}`"),
+            "info",
+            format!("`{name}`, declared by `{key}`, has not arrived in release `{release}`"),
             format!(
-                "{} events in the {} sessions before `{release}`, none in its {} sessions, where about {expected:.0} were expected",
+                "{} events in the {} sessions before `{release}`, none in its {} sessions, where the same rate gives about {expected:.1}",
                 c.before, o.sessions.before, o.sessions.release
             ),
+            Some(expected),
             c.before,
         )
     };
@@ -459,10 +450,14 @@ fn missing(key: &str, e: &DeclaredEvent, c: &Counts, o: &Observed) -> Option<Fin
     };
     Some(Finding {
         kind: "event_missing",
-        level: "warning",
+        level,
         feature: Some(key.to_owned()),
         message,
         evidence,
+        numbers: Numbers {
+            expected,
+            ..Numbers::count(0)
+        },
         fix: Some(fix),
         impact,
     })

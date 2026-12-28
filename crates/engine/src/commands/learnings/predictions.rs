@@ -18,9 +18,6 @@ use crate::commands::Error;
 use crate::commands::tickets::{self, Ticket};
 use crate::findings::{self, Kind, NOT_ENOUGH};
 
-/// Judged predictions a group needs before its score is given.
-pub const MIN_JUDGED: usize = 20;
-
 /// What a change is expected to do to its metric.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -196,11 +193,9 @@ impl PredictionView {
 pub struct Calibration {
     /// The group.
     pub author: Author,
-    /// Its predictions with a conclusion.
+    /// Its predictions with a conclusion: how much its score rests on.
     pub judged: usize,
-    /// How many it needs before its score is given.
-    pub needed: usize,
-    /// Its Brier score, 0 (best) to 1; none with fewer than `needed`.
+    /// Its Brier score, 0 (best) to 1; none without a judged prediction.
     pub brier: Option<f64>,
 }
 
@@ -366,8 +361,7 @@ impl Judged {
                 Calibration {
                     author,
                     judged: of.len(),
-                    needed: MIN_JUDGED,
-                    brier: (of.len() >= MIN_JUDGED).then(|| brier(&of)),
+                    brier: (!of.is_empty()).then(|| brier(&of)),
                 }
             })
             .collect()

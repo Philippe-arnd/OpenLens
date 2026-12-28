@@ -19,9 +19,6 @@ pub mod found;
 pub(crate) use self::flags::*;
 use crate::candidates::Candidate;
 
-/// Smallest group size a comparison of the measures may rest on.
-pub const MIN_GROUP: i64 = 8;
-
 /// How many people retention can be judged on.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Readiness {
@@ -345,7 +342,9 @@ async fn journeys_now(
         {
             let users = int(r, "users");
             let reached = int(r, "reached").max(1);
-            if users < 3 {
+            // Fewer people than an account needs to be shown: their path would
+            // tell who they are.
+            if users < crate::accounts::MIN_USERS {
                 continue;
             }
             let path: Vec<String> = ["a", "b", "c"].iter().filter_map(|k| text(r, k)).collect();
@@ -391,7 +390,8 @@ pub struct FlagCohort {
     pub with: CohortStats,
     /// All other sessions.
     pub without: CohortStats,
-    /// p-value of the difference in sessions with errors (`None`: too few sessions).
+    /// p-value of the difference in sessions with errors (`None`: no session
+    /// on a side, or no error at all).
     pub p_errors: Option<f64>,
     /// p-value of the difference in tasks per session: shown, not judged
     /// (D-165).
@@ -399,6 +399,24 @@ pub struct FlagCohort {
     /// p-value of the difference in the value number (two proportions,
     /// D-165).
     pub p_value: Option<f64>,
+}
+
+impl FlagCohort {
+    /// The 95% interval of the difference in sessions with errors, the flag
+    /// on less off.
+    #[must_use]
+    pub fn errors_interval(&self) -> Option<(f64, f64)> {
+        let bad = |s: &CohortStats| (s.error_rate * s.sessions as f64).round() as i64;
+        let (w, o) = (&self.with, &self.without);
+        crate::stats::difference(bad(w), w.sessions, bad(o), o.sessions)
+    }
+
+    /// The same for the value number.
+    #[must_use]
+    pub fn value_interval(&self) -> Option<(f64, f64)> {
+        let (w, o) = (&self.with.value, &self.without.value);
+        crate::stats::difference(w.completed, w.started, o.completed, o.started)
+    }
 }
 
 pub(crate) fn valid_flag(k: &str) -> bool {

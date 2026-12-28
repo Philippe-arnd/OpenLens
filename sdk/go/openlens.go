@@ -458,7 +458,7 @@ func RequestContext(h http.Header) ErrorContext {
 }
 
 // CaptureException reports a server error. It is sent as $error with
-// $kind "server", so it is grouped, alerted on and judged per release like
+// $kind "server", so it is grouped and compared per release like
 // a browser error. The stack is the caller's. It never panics.
 func (c *Client) CaptureException(err error, ctx ErrorContext) {
 	if err == nil {
