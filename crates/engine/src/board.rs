@@ -509,6 +509,7 @@ pub async fn board_reusing(
         b.sessions = sessions_of(r);
     }
     b.sessions_7d = week?.map(|w| w.rows.first().map(sessions_of).unwrap_or_default());
+    let agent_span = span(30);
     if let Some(w) = win {
         let estimate = match &costed {
             Some((rolled, first)) => {
@@ -724,7 +725,8 @@ pub async fn board_reusing(
                 return Ok::<_, EngineError>(None);
             }
             let m = map.map(|(m, _)| m);
-            let v = crate::agent_visitors::sessions(q, project, &src, m, f, span(30), now).await?;
+            let v =
+                crate::agent_visitors::sessions(q, project, &src, m, f, agent_span, now).await?;
             Ok((v.sessions > 0).then_some(v))
         },
     )?;
