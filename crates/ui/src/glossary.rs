@@ -718,7 +718,7 @@ mod tests {
         assert!(
             super::th_def("vs baseline")
                 .into_string()
-                .contains("p &lt; 0.05")
+                .contains("95% interval")
         );
     }
 
