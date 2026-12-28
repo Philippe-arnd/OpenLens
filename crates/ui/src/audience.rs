@@ -5,17 +5,20 @@
 use super::*;
 
 /// Feature flow (#224): a Sankey of how sessions move between features,
-/// drawn in SVG on the server, with a table view.
+/// drawn in SVG on the server, with a table view. `asked`: the view; `paths`:
+/// the paths of its *Paths to success* view, `None` when they could not be
+/// read.
 pub fn flows(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
     flow: &openlens_engine::Flow,
     features: &[(String, String)],
-    from: Option<&str>,
-    to_success: bool,
+    asked: &openlens_engine::FlowQuery,
+    paths: Option<&[openlens_engine::Journey]>,
 ) -> Markup {
     use openlens_engine::flows::{EXIT, SUCCESS};
+    let (from, to_success) = (asked.from.as_deref(), asked.to_success);
     let label = |k: &str| -> String {
         features
             .iter()
@@ -136,7 +139,7 @@ pub fn flows(
                     }
                 }
             }
-            @if to_success { (paths_to_success(&b.journeys, &label)) }
+            @if to_success { (paths_to_success(paths, &label)) }
             @if flow.sessions > 0 {
                 details.card.disclose.flow-table {
                     summary {
@@ -163,16 +166,20 @@ pub fn flows(
 
 /// The paths to a first success (#620, the board's "Paths to value"
 /// until then): the last features users started before reaching each
-/// success event for the first time. `name`: a feature's name from its key.
+/// success event for the first time; none when they could not be read.
+/// `name`: a feature's name from its key.
 fn paths_to_success(
-    journeys: &[openlens_engine::Journey],
+    journeys: Option<&[openlens_engine::Journey]>,
     name: &dyn Fn(&str) -> String,
 ) -> Markup {
     html! {
         section.card.pad.stack aria-labelledby="pts-h" {
             div.section-head { h2 id="pts-h" { "Paths to success" } }
             p.muted.small { "The last features each user started in the day before reaching a success event for the first time, last 30 days: the 3 most taken per success event." }
-            (journey_list(journeys, name))
+            @match journeys {
+                Some(j) => (journey_list(j, name)),
+                None => p.muted { "The paths are not available right now. Reload the page in a moment." },
+            }
         }
     }
 }

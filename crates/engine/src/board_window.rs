@@ -1,8 +1,8 @@
 //! The board's default window (#1030, D-161): the board pages read their
 //! period blocks (sessions, tasks, errors, the daily active series,
-//! features, roles and role × feature) over the **last 7 × 24 hours**, and
-//! compare them with the 7 × 24 hours before, as the portfolio (D-149)
-//! and the digest count their week.
+//! features and roles) over the **last 7 × 24 hours**, and compare them
+//! with the 7 × 24 hours before, as the portfolio (D-149) and the digest
+//! count their week.
 //!
 //! Releases are markers on that axis, not its unit: a project that deploys
 //! on every merge has releases of a few minutes, and a window "since the

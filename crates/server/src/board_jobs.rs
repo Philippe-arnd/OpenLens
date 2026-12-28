@@ -15,20 +15,22 @@
 //!   dropped query stops on the query runtime (`openlens_query`).
 //!
 //! The board itself is computed through the board cache
-//! ([`crate::boards::with_revenue`]), so a job and a request for the same
+//! ([`crate::boards::for_job`]), so a job and a request for the same
 //! filters share one computation, and a rollup pass still waits for both.
+//! A job started by the API computes the whole board; one started from the
+//! page, what the page shows (#1198).
 //! The registry lives in [`crate::cache::Caches`], not in a static.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use openlens_engine::{Board, Filters};
+use openlens_engine::{Board, Filters, FullBoard};
 use openlens_featuremap::FeatureMap;
 use serde::Serialize;
 
 use crate::AppState;
-use crate::boards::RevenueResult;
+use crate::boards::{Parts, RevenueResult};
 
 mod http;
 
@@ -105,7 +107,7 @@ pub(crate) struct Job {
     pub(crate) estimate_secs: f64,
     started: Option<Instant>,
     ended: Option<Instant>,
-    pub(crate) result: Option<Arc<(Board, RevenueResult)>>,
+    pub(crate) result: Option<Arc<Done>>,
     pub(crate) error: Option<String>,
     abort: Option<tokio::task::AbortHandle>,
 }
@@ -149,6 +151,33 @@ impl Job {
     }
 }
 
+/// What a finished job computed.
+pub(crate) struct Done {
+    /// What the board page shows.
+    pub(crate) board: Board,
+    pub(crate) revenue: RevenueResult,
+    /// The rest of the board, and the map it is computed with.
+    parts: Parts,
+    map: Option<(FeatureMap, i64)>,
+}
+
+impl Done {
+    /// The whole board of `j`, the job it belongs to: a job started from
+    /// the page left out what the page does not show, which is computed now.
+    pub(crate) async fn whole(
+        &self,
+        state: &AppState,
+        j: &Job,
+    ) -> openlens_engine::Result<FullBoard> {
+        let map = self.map.as_ref().map(|(m, v)| (m, *v));
+        let detail = self
+            .parts
+            .of(state, &j.project, &j.filters, map, &self.board)
+            .await?;
+        Ok(FullBoard::of(self.board.clone(), detail.clone()))
+    }
+}
+
 /// Why a job was not started.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
@@ -167,6 +196,8 @@ pub(crate) struct NewJob {
     pub(crate) params: Vec<(&'static str, String)>,
     pub(crate) label: String,
     pub(crate) estimate_secs: f64,
+    /// Compute the whole board, not only what its page shows.
+    pub(crate) whole: bool,
 }
 
 /// Every board job of the instance.
@@ -298,6 +329,7 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
         let (state, id) = (state.clone(), id.clone());
         let slots = registry.slots.clone();
         let (project, filters, map) = (new.project, new.filters, new.map);
+        let whole = new.whole;
         async move {
             let jobs = &state.caches.board_jobs;
             let Ok(_turn) = slots.acquire_owned().await else {
@@ -314,16 +346,21 @@ pub(crate) fn start(state: &AppState, new: NewJob) -> Result<String, Refused> {
             if !go {
                 return;
             }
-            let map = map.as_ref().map(|(m, v)| (m, *v));
-            let r = crate::boards::with_revenue(&state, &project, &filters, map).await;
+            let m = map.as_ref().map(|(m, v)| (m, *v));
+            let r = crate::boards::for_job(&state, &project, &filters, m, whole).await;
             jobs.update(&id, |j| {
                 if j.state != JobState::Running {
                     return;
                 }
                 match r {
-                    Ok(done) => {
+                    Ok((board, revenue, parts)) => {
                         j.state = JobState::Done;
-                        j.result = Some(Arc::new(done));
+                        j.result = Some(Arc::new(Done {
+                            board,
+                            revenue,
+                            parts,
+                            map,
+                        }));
                     }
                     Err(e) => {
                         tracing::warn!(project, err = %e, "board job failed");

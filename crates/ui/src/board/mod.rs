@@ -8,15 +8,16 @@
 //! D-212); `features`: what people use most and the most done tasks (#618,
 //! #1059); `friction`: the frictions of the recorded sessions (#1060);
 //! `seen`: the share of the pages served that a browser reported (#1099);
-//! `charts`: the daily curves, the Trends card and the retention line;
+//! `charts`: the daily curves and the Trends card;
 //! `in_flight`: what is in progress (#617); `lifecycle`: the stages from
 //! visitor to retained (#708); `visitors`: the anonymous traffic per
 //! entry page and channel (#709); `agent_visitors`: the sessions by
 //! agents (#1094). The other cards left for the pages that
 //! own them (#620): Web Vitals for Pages, the release table for Releases,
-//! paths to value for Feature flow, funnels and journeys for each
-//! feature's page, flag cohorts for Flags, role gaps and the roles ×
-//! features matrix for the Feature map, revenue for its tile's page.
+//! paths to value for Feature flow, funnels, journeys and task times
+//! (#1198) for each feature's page, the weekly cohorts for Retention, flag
+//! cohorts for Flags, role gaps and the roles × features matrix for the
+//! Feature map, revenue for its tile's page.
 
 use crate::*;
 
@@ -49,8 +50,8 @@ pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>) -> Markup {
 /// The Focus board (#543, #588, #1059): the page head, the status strip
 /// (#614), the outcomes with their curves (#616), the findings (#1148),
 /// what people use most (#618), the frictions, the Trends card and in
-/// flight side by side, the lifecycle, the visitors and the retention line
-/// (#619); nothing else (#620).
+/// flight side by side, the lifecycle, the visitors and a link to the
+/// weekly cohorts (#619); nothing else (#620).
 pub fn board(
     p: &ProjectInfo<'_>,
     b: &Board,
@@ -117,7 +118,9 @@ pub fn board(
                 (lifecycle::lifecycle(b))
                 (visitors::visitors(b))
                 (agent_visitors::agent_visitors(b))
-                (charts::retention_line(p.id, f, b))
+                @if !shared() {
+                    p.small { a href=(detail_url(p.id, "/retention", f)) { "Do they come back? The weekly cohorts →" } }
+                }
                 p.muted.small.center {
                     @match b.map_version {
                         Some(v) => { "Feature map v" (v) "." }
