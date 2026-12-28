@@ -33,6 +33,20 @@ fn filtered(p: &openlens_meta::Project, f: &openlens_engine::Filters) -> Filtere
     }
 }
 
+/// The options of a page's filter bar, for a page that reads nothing else
+/// from the board: computing one only for them cost the page a whole board
+/// (its fixed windows are not those the board page keeps in the cache).
+async fn filter_bar(
+    state: &AppState,
+    project: &str,
+    f: &openlens_engine::Filters,
+    map: Option<&openlens_featuremap::FeatureMap>,
+) -> openlens_engine::Result<openlens_engine::Board> {
+    let mut b = openlens_engine::filter_options(&state.query, project, f, map).await?;
+    crate::environments::offer(state, project, &mut b, &f.environment).await;
+    Ok(b)
+}
+
 /// The page shown when a report cannot be computed.
 fn cant_show(e: &str) -> Response {
     html_page(
@@ -182,7 +196,7 @@ pub(crate) async fn breakdown(
     };
     let caller = Caller::default();
     let (b, rows) = tokio::join!(
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+        filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         cmd::Breakdown::run(&state, &caller, input)
     );
     let info = openlens_ui::ProjectInfo {
@@ -345,7 +359,7 @@ pub(crate) async fn acquisition(
     };
     let caller = Caller::default();
     let (b, a) = tokio::join!(
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+        filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         cmd::GetAcquisition::run(&state, &caller, input)
     );
     let info = openlens_ui::ProjectInfo {
@@ -381,7 +395,7 @@ pub(crate) async fn forms(
     let map = crate::load_map(&state, &p.id).await;
     let caller = Caller::default();
     let (b, list) = tokio::join!(
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+        filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         cmd::Forms::run(&state, &caller, filtered(&p, &f))
     );
     let info = openlens_ui::ProjectInfo {
@@ -467,7 +481,7 @@ pub(crate) async fn churn(
     };
     let caller = Caller::default();
     let (b, c) = tokio::join!(
-        crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+        filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         cmd::Churn::run(&state, &caller, input)
     );
     let info = openlens_ui::ProjectInfo {
@@ -674,7 +688,7 @@ pub(crate) async fn audience(
         let map = crate::load_map(&state, &p.id).await;
         let caller = Caller::default();
         let (b, a, accounts) = tokio::join!(
-            crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
+            filter_bar(&state, &p.id, &f, map.as_ref().map(|(m, _)| m)),
             cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
             // Account health, shown when the app sends `account` (#719).
             crate::accounts::of_project(&state, &p.id, &f.environment, sort.as_deref())
