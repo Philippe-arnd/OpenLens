@@ -6,12 +6,17 @@
 //! on: it comes after the partition pruning on `date`, before anything is
 //! read. An engine made by [`QueryEngine::noting`] writes it down, any other
 //! one does nothing.
+//!
+//! A scan held to a few event names is left out: files are sorted by event
+//! name, so it skips most of each one.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use datafusion::datasource::physical_plan::FileScanConfig;
 use datafusion::datasource::source::DataSourceExec;
+use datafusion::physical_expr::PhysicalExpr;
+use datafusion::physical_expr::utils::{collect_columns, split_conjunction};
 use datafusion::physical_plan::ExecutionPlan;
 
 use crate::QueryEngine;
@@ -22,7 +27,8 @@ pub struct QueryReads {
     /// Its SQL.
     pub sql: String,
     /// The UTC days (`YYYY-MM-DD`) whose stored events it was planned to
-    /// read; the daily tables do not count.
+    /// read, whatever their name or page views included. The daily tables do
+    /// not count.
     pub event_days: BTreeSet<String>,
 }
 
@@ -68,6 +74,7 @@ fn days_of(plan: &Arc<dyn ExecutionPlan>, days: &mut BTreeSet<String>) {
     if let Some(scan) = plan
         .downcast_ref::<DataSourceExec>()
         .and_then(|s| s.data_source().downcast_ref::<FileScanConfig>())
+        && !scan.file_source.filter().is_some_and(|f| few_names(&f))
     {
         days.extend(
             scan.file_groups
@@ -80,6 +87,21 @@ fn days_of(plan: &Arc<dyn ExecutionPlan>, days: &mut BTreeSet<String>) {
     for child in plan.children() {
         days_of(child, days);
     }
+}
+
+/// Whether `filter` holds a scan to some event names, page views not among
+/// them: they are a large part of the events of an app.
+fn few_names(filter: &Arc<dyn PhysicalExpr>) -> bool {
+    split_conjunction(filter).into_iter().any(|part| {
+        let columns = collect_columns(part);
+        let sql = part.to_string();
+        columns.len() == 1
+            && columns.iter().all(|c| c.name() == "event")
+            && (sql.contains(" = ") || sql.contains(" IN "))
+            && !["!=", "NOT ", "LIKE", "$pageview"]
+                .iter()
+                .any(|no| sql.contains(no))
+    })
 }
 
 /// The day of a stored segment, `…/events/project=P/date=DAY/FILE`; none for
