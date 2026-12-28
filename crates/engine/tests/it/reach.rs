@@ -230,6 +230,42 @@ async fn requests_that_never_reached_the_server_do_not_fire_a_rule() {
     );
 }
 
+/// The replay leaves them out as the live rule does.
+#[tokio::test]
+async fn the_replay_leaves_out_who_never_reached_the_server() {
+    use openlens_engine::rules::{Measure, Rule, replay::replay};
+    let now = Utc::now();
+    // One minute into a window that is over for three hours.
+    let at = now - Duration::hours(3) + Duration::minutes(1);
+    let rule = Rule {
+        measure: Measure::FailedRequests,
+        value: Some(4.0),
+        window_minutes: 15,
+        ..Rule::default()
+    };
+    for (server, times) in [(Server::Received, 1), (Server::NotReceived, 0)] {
+        let (h, p) = crate::maintenance::TestHost::new();
+        let mut evs = events(at, server);
+        // The app was there before.
+        let old = now - Duration::days(10);
+        evs.push(event(
+            "old",
+            "u0",
+            Some("s-old"),
+            "$pageview",
+            old,
+            serde_json::json!({}),
+        ));
+        for e in &mut evs {
+            e.project.clone_from(&p.id);
+        }
+        crate::alert_rules::store(&h, &evs);
+        let r = replay(&h, &p, &rule, chrono_tz::UTC, now).await;
+        assert!(r.read, "{:?}", r.note);
+        assert_eq!(r.times, times, "{:?}", r.firings);
+    }
+}
+
 #[tokio::test]
 async fn requests_that_never_reached_the_server_are_no_regression() {
     let at = Utc::now() - Duration::hours(3);

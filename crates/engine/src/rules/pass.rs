@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use openlens_meta::{Meta, Project};
+use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
 use super::hours::Hours;
@@ -217,6 +218,24 @@ pub(crate) fn holds(rule: &Rule, c: &Check) -> Option<bool> {
         Outcome::NoData => Some(false),
         _ => None,
     }
+}
+
+/// Whether the people the app could not reach have to be looked for in
+/// `got`: who never reached the server had a network problem, not the
+/// app's (D-157). They are left out before the rule is said to fire, and
+/// of both periods compared.
+pub(crate) fn asks_reach(rule: &Rule, got: &Got) -> bool {
+    rule.measure == Measure::FailedRequests
+        && (rule.condition.compares() || judge(rule, got, None).outcome == Outcome::Firing)
+}
+
+/// `got` without the people `slot` could not reach; as it was when that
+/// is not known.
+pub(crate) async fn reached(q: &QueryEngine, project: &str, slot: Slot, got: &mut Got) {
+    let away = crate::reach::read::unreached_users(q, project, slot.from, slot.to)
+        .await
+        .unwrap_or(0);
+    got.value = got.value.map(|v| (v - away as f64).max(0.0));
 }
 
 /// Whether the rule fires on something missing: then a time when nothing
@@ -425,25 +444,12 @@ async fn read_all<H: Host>(
             } else {
                 None
             };
-            // Who never reached the server had a network problem, not the
-            // app's (D-157): left out before the rule is said to fire, and
-            // of the period compared as well.
-            if m == Measure::FailedRequests
-                && (compared || judge(r, &first, None).outcome == Outcome::Firing)
-            {
+            if asks_reach(r, &first) {
                 for (got, ask) in [(Some(&mut first), i), (base.as_mut(), i + 1)] {
                     let (Some(got), Some(a)) = (got, asks.get(ask)) else {
                         continue;
                     };
-                    let away = crate::reach::read::unreached_users(
-                        host.query(),
-                        &p.id,
-                        a.slot.from,
-                        a.slot.to,
-                    )
-                    .await
-                    .unwrap_or(0);
-                    got.value = got.value.map(|v| (v - away as f64).max(0.0));
+                    reached(host.query(), &p.id, a.slot, got).await;
                 }
             }
             out.insert(key.to_owned(), (first, base));
