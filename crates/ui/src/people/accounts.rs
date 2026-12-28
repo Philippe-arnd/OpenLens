@@ -58,10 +58,10 @@ pub(super) fn section(x: &Accounts) -> Markup {
                             th scope="row" { (a.account) }
                             td { span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) } }
                             td.num { (compact(a.users)) }
-                            td.num { (compact(a.active)) " " span.muted.small { (pct(a.active_share)) } }
-                            td.num.muted { (pct(a.previous_share)) }
-                            td.num { @match a.retention { Some(r) => { (pct(r)) }, None => span.muted { "—" } } }
-                            td.num { (compact(a.churned)) }
+                            td.num { (compact(a.active)) " " span.muted.small { (ranged(a.active_share, a.active_share_range)) } }
+                            td.num.muted { (ranged(a.previous_share, a.previous_share_range)) }
+                            td.num { @match a.retention { Some(r) => { (ranged(r, a.retention_range)) }, None => span.muted { "—" } } }
+                            td.num { (compact(a.churned)) " " span.muted.small { (ranged(a.churned_share, a.churned_share_range)) } }
                             td { (a.plan.as_deref().unwrap_or("—")) }
                             @if asked { td.num { (felt(a.mood.as_ref())) } }
                         }
@@ -76,7 +76,7 @@ pub(super) fn section(x: &Accounts) -> Markup {
                 }
             }
             @if x.truncated { p.muted.small { "Only part of the accounts could be read." } }
-            p.muted.small { "Last " (x.days) " days in " (x.environment) ". At risk: the share of active users fell by a third or more against the 30 days before, or a quarter of the users churned. Inactive: no active user for 14 days." }
+            p.muted.small { "Last " (x.days) " days in " (x.environment) ". At risk: the share of active users fell by a third or more against the 30 days before, or a quarter of the users churned. Inactive: no active user for 14 days. Each share has its 95% range on hover, and accounts are ordered by what their size supports." }
             @if asked { p.muted.small { "How people feel: the mood check's net score with its range, shown once at least 3 different people in the account answered." } }
         }
     }
@@ -94,15 +94,37 @@ mod tests {
             users: 5,
             active: 3,
             active_share: 0.6,
+            active_share_range: None,
             previous_share: 0.6,
+            previous_share_range: None,
             retention: None,
+            retention_range: None,
             churned: 0,
             churned_share: 0.0,
+            churned_share_range: None,
             plan: None,
             last_active: None,
             state: AccountState::Healthy,
             mood,
         }
+    }
+
+    /// #1097: a share says how sure it is, on hover.
+    #[test]
+    fn an_accounts_share_carries_its_range() {
+        let mut a = account("acme", None);
+        a.active_share_range = openlens_engine::ranges::Range::of(a.active, a.users);
+        let x = Accounts {
+            accounts: vec![a.clone()],
+            healthy: 1,
+            ..Accounts::default()
+        };
+        let html = section(&x).into_string();
+        let words = range_words(a.active_share_range.unwrap());
+        assert!(
+            html.contains(&format!("title=\"95% range: {words}\"")),
+            "{html}"
+        );
     }
 
     #[test]

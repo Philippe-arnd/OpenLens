@@ -24,7 +24,6 @@ The vision ([vision.md](vision.md), D-170) plans to close these gaps. Each one h
   - churn follows `churn_after_days`.
 
   Verdicts also wait for a fixed sample or a fixed date, not for clear evidence.
-- **Rates come without their range** (M15, #1097), and a small group can top a ranking.
 - **The feature map says what the app is, not what it is for** (M12, #1077–#1082). It has no outcomes, quality targets, declared events, cadence or stage.
 - **Agents read OpenLens after a release** (M14, #1088–#1093). They do not read it before they code or merge, and they cannot react to a breach without a person.
 - **Browsing agents count as people** (M14, #1094). An agent acting for a person counts as that person, or as a visitor. Only user agents that call themselves a bot are set apart (D-150).

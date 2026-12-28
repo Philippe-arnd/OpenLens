@@ -5,6 +5,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **A range on every headline rate** (#1097, D-240): `board`, `kpi_report`, `accounts` and `map_overview` serve a `<rate>_range` beside each rate, its 95% range (`low`, `high`). The board, the accounts and the feature map show it on hover, and *Trends* draws it as a band and lists it in its table.
+  - Accounts and the board's key actions are ordered on the careful end of the range, so a group of two or three people does not lead a list by luck. The rates themselves do not change, and nothing is hidden.
 - **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.

@@ -36,7 +36,26 @@ impl Range {
     /// counted. `k` is held within 0 and `n`.
     #[must_use]
     pub fn of(k: i64, n: i64) -> Option<Self> {
-        stats::wilson(k, n).map(|(low, high)| Self { low, high })
+        stats::wilson(k, n).map(|(low, high)| Self::rounded(low, high))
+    }
+
+    /// Four decimals, rounded outwards: a range is not known better than
+    /// that, and the figure stays inside it.
+    fn rounded(low: f64, high: f64) -> Self {
+        Self {
+            low: (low * 1e4).floor() / 1e4,
+            high: (high * 1e4).ceil() / 1e4,
+        }
+    }
+
+    /// [`Self::of`] from the share itself and what it is out of, for a
+    /// share a query already divided.
+    #[must_use]
+    pub fn of_share(share: f64, n: i64) -> Option<Self> {
+        if !share.is_finite() {
+            return None;
+        }
+        Self::of((share * n as f64).round() as i64, n)
     }
 }
 
@@ -46,29 +65,29 @@ impl Range {
 #[must_use]
 pub fn change(before: (i64, i64), after: (i64, i64)) -> Option<Range> {
     let side = |(k, n): (i64, i64)| {
-        let r = Range::of(k, n)?;
-        Some((k.clamp(0, n) as f64 / n as f64, r))
+        let (low, high) = stats::wilson(k, n)?;
+        Some((k.clamp(0, n) as f64 / n as f64, low, high))
     };
-    let ((b, rb), (a, ra)) = (side(before)?, side(after)?);
+    let ((b, b_low, b_high), (a, a_low, a_high)) = (side(before)?, side(after)?);
     let d = a - b;
-    Some(Range {
-        low: (d - (a - ra.low).hypot(rb.high - b)).clamp(-1.0, 1.0),
-        high: (d + (ra.high - a).hypot(b - rb.low)).clamp(-1.0, 1.0),
-    })
+    Some(Range::rounded(
+        (d - (a - a_low).hypot(b_high - b)).clamp(-1.0, 1.0),
+        (d + (a_high - a).hypot(b - b_low)).clamp(-1.0, 1.0),
+    ))
 }
 
 /// What a list of shares is ordered on, highest first: the low end of the
 /// range, 0 when nothing was counted.
 #[must_use]
 pub fn at_least(k: i64, n: i64) -> f64 {
-    Range::of(k, n).map_or(0.0, |r| r.low)
+    stats::wilson(k, n).map_or(0.0, |(low, _)| low)
 }
 
 /// What a list of shares is ordered on, lowest first: the high end of the
 /// range, 1 when nothing was counted.
 #[must_use]
 pub fn at_most(k: i64, n: i64) -> f64 {
-    Range::of(k, n).map_or(1.0, |r| r.high)
+    stats::wilson(k, n).map_or(1.0, |(_, high)| high)
 }
 
 #[cfg(test)]
@@ -81,7 +100,7 @@ mod tests {
         let mut width = f64::INFINITY;
         for n in [5, 50, 500, 5_000] {
             let r = Range::of(n * 3 / 5, n).unwrap();
-            assert!(0.0 <= r.low && r.low < 0.6 && 0.6 < r.high && r.high <= 1.0);
+            assert!(r.low < 0.6 && 0.6 < r.high, "{r:?}");
             assert!(r.high - r.low < width);
             width = r.high - r.low;
         }

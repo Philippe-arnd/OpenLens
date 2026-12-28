@@ -75,6 +75,7 @@ fn a_tile_without_a_comparison_shows_no_delta() {
         active_at_start: 185,
         churned_recent: 41,
         median_days: Some(19),
+        ..openlens_engine::ChurnLine::default()
     };
     b.churn = Some(churn.clone());
     b.vitals = vec![openlens_engine::Vital {

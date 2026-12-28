@@ -369,7 +369,7 @@ pub(super) fn outcomes(
                 )
             };
             Kpi {
-                value: html! { (pct(rate)) },
+                value: ranged(rate, v.rate_range),
                 sub,
                 moved: vs,
                 graded: None,
@@ -390,7 +390,7 @@ pub(super) fn outcomes(
                 sub.push_str(&format!(" · half are gone by day {d}"));
             }
             Kpi {
-                value: html! { (pct(rate)) },
+                value: ranged(rate, c.churn_rate_range),
                 sub,
                 moved: None,
                 graded: None,
@@ -413,7 +413,7 @@ pub(super) fn outcomes(
         value: if now.count == 0 {
             none_yet()
         } else {
-            html! { (pct(now.error_rate)) }
+            ranged(now.error_rate, now.error_rate_range)
         },
         sub: period("last 7 days"),
         moved: compared.and_then(|p| {

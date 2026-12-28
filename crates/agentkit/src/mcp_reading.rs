@@ -7,8 +7,27 @@
 /// How a release is judged, for `releases` and `release_report`.
 const VERDICTS: &str = "Verdict: healthy, regressed or inconclusive; null until 30 sessions and 8 identified users or 24 h. A release too short to judge alone (not 30 sessions and 8 identified users before the next release, nor 24 h) is judged with the next ones until the group is (#1031): each release of that batch carries the batch's verdict, a reason saying it was judged with N releases, and `batch` (`first`, `last`, `releases`, and on a regression `candidates`: the releases it can come from: a new error group's first release, the releases whose notes touched the feature or route, else every one; each worse check has them as `candidates` and in its note); a release due on its own is a batch of one. A batch is compared with the 7 days before its first event, 28 when those hold under 30 sessions, in `baseline` (`from`, `to`, `days`, `sessions`); a baseline still short cannot make a batch healthy (inconclusive, with the reason). Below that traffic it is judged with low confidence: regressed_low_confidence (a new error group, even with one user, a Web Vital rated worse or fewer sessions with a completed task than before, on 3 sessions or samples each) at once, else no_regression_seen_low_confidence once 24 h old; low-confidence verdicts are never written to GitHub. `audience`: `solo` (2 identified users at most over 30 days) or `normal`; with a solo audience a release is judged healthy or regressed on sessions alone (30 per side, no user minimum), its last reason says it is judged on one person's sessions, and it is written to GitHub with that solo confidence.";
 
+/// How sure a rate is (#1097, D-240), for the tools that serve one.
+const RANGES: &str = "A field `<rate>_range` is the 95% range of the rate beside it, `low`..`high` on the same 0 to 1 scale: the fewer people or sessions, the wider; null with nothing counted. It is information, not a verdict: nothing is hidden or judged by it. Two rates whose ranges overlap a lot are not surely different. Counts of sessions from the same few people are a little less sure than their range says.";
+
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[
+    ("board", &[RANGES]),
+    ("kpi_report", &[RANGES]),
+    (
+        "accounts",
+        &[
+            RANGES,
+            "Order: the fall or the share is ranked by the careful end of its range, so a small account does not lead on two or three people.",
+        ],
+    ),
+    (
+        "map_overview",
+        &[
+            RANGES,
+            "`success_rate`: users who reached the feature's success event over its users, null without a success event. In `ladder`, `reached_rate`: of the users of `from`, the share who went on to `to`.",
+        ],
+    ),
     (
         "releases",
         &[

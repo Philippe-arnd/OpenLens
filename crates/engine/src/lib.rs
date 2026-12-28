@@ -401,6 +401,9 @@ pub struct Users {
     pub mau: i64,
     /// DAU / MAU.
     pub stickiness: f64,
+    /// Its 95% range (#1097, D-240), as every `*_range` below; none
+    /// without a user.
+    pub stickiness_range: Option<ranges::Range>,
     /// Users back in the last 30 days after being inactive for longer
     /// than the churn window.
     pub resurrected: i64,
@@ -443,8 +446,12 @@ pub struct Sessions {
     pub avg_secs: f64,
     /// Share of single-event sessions.
     pub bounce_rate: f64,
+    /// Its 95% range; none without a session.
+    pub bounce_rate_range: Option<ranges::Range>,
     /// Share of sessions with at least one `$error`.
     pub error_rate: f64,
+    /// Its 95% range; none without a session.
+    pub error_rate_range: Option<ranges::Range>,
     /// Completed tasks (success events; feature uses without a map) per
     /// person and active day, everyone included (#1165).
     pub tasks_per_user_day: f64,
@@ -477,6 +484,8 @@ pub struct TaskValue {
     pub completion: bool,
     /// `completed / started`; none with nothing started.
     pub rate: Option<f64>,
+    /// The 95% range of `rate` (#1097, D-240).
+    pub rate_range: Option<ranges::Range>,
 }
 
 impl TaskValue {
@@ -490,6 +499,7 @@ impl TaskValue {
             completed,
             completion,
             rate: (started > 0).then_some(completed as f64 / started as f64),
+            rate_range: ranges::Range::of(completed, started),
         }
     }
 
@@ -572,10 +582,14 @@ pub struct ReleaseRow {
     pub sessions: i64,
     /// Share of sessions with an error.
     pub error_rate: f64,
+    /// Its 95% range (#1097, D-240); none without a session.
+    pub error_rate_range: Option<ranges::Range>,
     /// Mean duration of non-bounce sessions, seconds.
     pub avg_secs: f64,
     /// Share of single-event sessions.
     pub bounce_rate: f64,
+    /// Its 95% range; none without a session.
+    pub bounce_rate_range: Option<ranges::Range>,
     /// Completed tasks per session: shown, not judged (D-165).
     pub tasks_per_session: f64,
     /// The value number of the release (D-165).

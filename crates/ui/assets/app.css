@@ -1108,7 +1108,7 @@
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .tchart { display: block; width: 100%; height: auto; overflow: visible; }
   .tchart text { font-size: 11px; fill: var(--muted); }
-  .tchart .grid { stroke: var(--line-2); }
+  .tchart .grid { stroke: var(--line-2); } .tchart .band { fill: var(--accent); opacity: .12; }
   .tr .prev { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
   .tchart .end, .tchart .b { font-weight: 600; fill: var(--ink); }
   .tchart .end { font-size: 12px; }

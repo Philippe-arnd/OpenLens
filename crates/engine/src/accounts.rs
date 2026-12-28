@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
+use crate::ranges::{Range, at_most, change};
 use crate::{Filters, INTERACTION, NOT_SERVER, Result, before, int, text};
 
 /// Days of the period; the 30 before it are the comparison.
@@ -78,15 +79,23 @@ pub struct AccountHealth {
     pub active: i64,
     /// `active` over `users`.
     pub active_share: f64,
+    /// Its 95% range (#1097, D-240), as the other `*_range` below.
+    pub active_share_range: Option<Range>,
     /// The same share over the 30 days before.
     pub previous_share: f64,
+    /// Its 95% range.
+    pub previous_share_range: Option<Range>,
     /// Of its users active 8 to 14 days ago, the share active again in the
     /// last 7 days; none when nobody was.
     pub retention: Option<f64>,
+    /// Its 95% range.
+    pub retention_range: Option<Range>,
     /// Users active in the 30 days before and not in the last 30.
     pub churned: i64,
     /// `churned` over `users`.
     pub churned_share: f64,
+    /// Its 95% range.
+    pub churned_share_range: Option<Range>,
     /// The plan most of its users have now; none when none has one.
     pub plan: Option<String>,
     /// Its last interaction (UTC day), within the 60 days read.
@@ -98,6 +107,18 @@ pub struct AccountHealth {
     /// [`crate::mood_score::MIN_PEOPLE`] different people in it answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<crate::mood_score::GroupMood>,
+}
+
+impl AccountHealth {
+    /// The fall of its active share that its size supports: the careful
+    /// end of the change's 95% range (#1097, D-240). A list by fall is
+    /// ordered on it, so three people who left do not come before half of
+    /// a large account.
+    #[must_use]
+    pub fn sure_fall(&self) -> f64 {
+        let before = (self.previous_share * self.users as f64).round() as i64;
+        change((before, self.users), (self.active, self.users)).map_or(0.0, |r| -r.high)
+    }
 }
 
 /// The accounts with fewer than [`MIN_USERS`] known users, together.
@@ -222,10 +243,14 @@ pub fn assemble(
             users,
             active,
             active_share: share(a.active),
+            active_share_range: Range::of(a.active, users),
             previous_share: share(a.before),
+            previous_share_range: Range::of(a.before, users),
             retention: (a.week_before > 0).then_some(a.returned as f64 / a.week_before as f64),
+            retention_range: Range::of(a.returned, a.week_before),
             churned: a.churned.min(users),
             churned_share: share(a.churned),
+            churned_share_range: Range::of(a.churned, users),
             plan,
             last_active: a.last.clone(),
             state: state(users, a),
@@ -236,12 +261,11 @@ pub fn assemble(
     out.sort_by(|x, y| {
         x.state
             .cmp(&y.state)
-            .then_with(|| {
-                let drop = |h: &AccountHealth| h.previous_share - h.active_share;
-                match x.state {
-                    AccountState::AtRisk => drop(y).total_cmp(&drop(x)),
-                    AccountState::Inactive => y.users.cmp(&x.users),
-                    AccountState::Healthy => x.active_share.total_cmp(&y.active_share),
+            .then_with(|| match x.state {
+                AccountState::AtRisk => y.sure_fall().total_cmp(&x.sure_fall()),
+                AccountState::Inactive => y.users.cmp(&x.users),
+                AccountState::Healthy => {
+                    at_most(x.active, x.users).total_cmp(&at_most(y.active, y.users))
                 }
             })
             .then_with(|| y.users.cmp(&x.users))
@@ -379,6 +403,36 @@ mod tests {
             ..active(9, 9, 7)
         };
         assert_eq!(state(9, &mild), AccountState::Healthy);
+    }
+
+    /// #1097: a small account that lost everybody does not come before a
+    /// large one that surely lost half, and among the healthy the few
+    /// people of a small one do not lead. The shares stay as measured.
+    #[test]
+    fn a_small_account_does_not_lead_on_luck() {
+        let known = [("big", 100), ("tiny", 3), ("calm", 200), ("few", 3)]
+            .map(|(a, n)| (a.to_owned(), None::<String>, n));
+        let activity = [
+            ("big", active(100, 80, 40)),
+            // Everybody left but one, who came back once.
+            ("tiny", active(3, 3, 1)),
+            // Steady at 40%, and at 1 of 3.
+            ("calm", active(200, 80, 80)),
+            ("few", active(3, 1, 1)),
+        ]
+        .map(|(a, x)| (a.to_owned(), x))
+        .into_iter()
+        .collect();
+        let (list, _) = assemble(&known, &activity);
+        let names: Vec<&str> = list.iter().map(|a| a.account.as_str()).collect();
+        assert_eq!(names, ["big", "tiny", "calm", "few"]);
+        let fall = |a: &AccountHealth| a.previous_share - a.active_share;
+        assert!(fall(&list[0]) < fall(&list[1]));
+        assert!(list[2].active_share > list[3].active_share);
+        for a in &list {
+            let r = a.active_share_range.unwrap();
+            assert!(r.low < a.active_share && a.active_share < r.high);
+        }
     }
 
     #[test]

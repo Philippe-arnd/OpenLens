@@ -319,6 +319,10 @@ pub struct ChurnLine {
     /// Median lifetime in days (Kaplan–Meier), when the curve crosses
     /// one half.
     pub median_days: Option<i64>,
+    /// The churn rate, `churned_recent` over `active_at_start`.
+    pub churn_rate: Option<f64>,
+    /// Its 95% range (#1097, D-240).
+    pub churn_rate_range: Option<crate::ranges::Range>,
 }
 
 impl ChurnLine {

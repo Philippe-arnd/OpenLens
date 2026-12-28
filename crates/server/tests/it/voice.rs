@@ -427,6 +427,12 @@ async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
         acme["active_share"].as_f64().unwrap() < acme["previous_share"].as_f64().unwrap(),
         "{v}"
     );
+    // #1097: the share with its range, wide for four people.
+    let range = &acme["active_share_range"];
+    assert!(
+        range["high"].as_f64().unwrap() - range["low"].as_f64().unwrap() > 0.5,
+        "{v}"
+    );
     assert_eq!(acme["plan"], "pro", "{v}");
     assert_eq!(v["small"]["accounts"], 1, "{v}");
     assert!(!v.to_string().contains("duo"), "{v}");

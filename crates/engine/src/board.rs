@@ -15,6 +15,7 @@
 //! D-060).
 
 use super::*;
+use crate::ranges::Range;
 
 /// What the filter bar of a page needs, without the board (#329): the
 /// environments, the roles (with the unmatched ones apart, as on the
@@ -496,6 +497,7 @@ pub async fn board_reusing(
             } else {
                 0.0
             },
+            stickiness_range: Range::of(int(r, "dau"), int(r, "mau")),
             resurrected: 0,
             anonymous: anonymous?.rows.first().map_or(0, |r| int(r, "n")),
             known: known?.rows.first().map_or(0, |r| int(r, "n")),
@@ -622,8 +624,10 @@ pub async fn board_reusing(
             users: int(r, "users"),
             sessions: int(r, "sessions"),
             error_rate: float(r, "error_rate"),
+            error_rate_range: Range::of_share(float(r, "error_rate"), int(r, "sessions")),
             avg_secs: float(r, "avg_secs"),
             bounce_rate: float(r, "bounce_rate"),
+            bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
             tasks_per_session: float(r, "tasks_per_session"),
             value: value_of(r, int(r, "sessions")),
         })
@@ -778,7 +782,9 @@ fn sessions_of(r: &Map<String, Value>) -> Sessions {
         count: int(r, "sessions"),
         avg_secs: float(r, "avg_secs"),
         bounce_rate: float(r, "bounce_rate"),
+        bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
         error_rate: float(r, "error_rate"),
+        error_rate_range: Range::of_share(float(r, "error_rate"), int(r, "sessions")),
         tasks_per_user_day: int(r, "tasks") as f64 / user_days,
         tasks_per_session: int(r, "tasks") as f64 / int(r, "sessions").max(1) as f64,
         value: value_of(r, int(r, "sessions")),

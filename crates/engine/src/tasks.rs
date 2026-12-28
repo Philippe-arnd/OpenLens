@@ -4,6 +4,7 @@ use chrono::Datelike;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use crate::ranges::Range;
 use crate::{Filters, Result, USER, float, int, lit, source_from, text};
 
 /// Time to complete one feature's tasks, last 30 days.
@@ -244,8 +245,12 @@ pub struct RetentionTrend {
     pub week: usize,
     /// The oldest complete cohort's week (YYYY-MM-DD) and its week-N share.
     pub oldest: (String, f64),
+    /// The 95% range of that share (#1097, D-240).
+    pub oldest_range: Option<Range>,
     /// The newest complete cohort's week and its week-N share.
     pub newest: (String, f64),
+    /// The 95% range of that share.
+    pub newest_range: Option<Range>,
     /// None when both shares read the same at 0.1 %.
     pub trend: Option<Trend>,
 }
@@ -259,10 +264,10 @@ pub struct RetentionTrend {
 #[must_use]
 pub fn retention_trend(rows: &[RetentionRow]) -> Option<RetentionTrend> {
     (1..=TREND_WEEK).rev().find_map(|n| {
-        let done: Vec<(&str, f64)> = rows
+        let done: Vec<(&str, f64, i64)> = rows
             .iter()
             .filter(|r| r.users > 0 && r.weeks.len() > n)
-            .filter_map(|r| Some((r.week.as_str(), *r.weeks.get(n - 1)?)))
+            .filter_map(|r| Some((r.week.as_str(), *r.weeks.get(n - 1)?, r.users)))
             .collect();
         if done.len() < 2 {
             return None;
@@ -281,7 +286,9 @@ pub fn retention_trend(rows: &[RetentionRow]) -> Option<RetentionTrend> {
         Some(RetentionTrend {
             week: n,
             oldest: (oldest.0.to_owned(), oldest.1),
+            oldest_range: Range::of_share(oldest.1, oldest.2),
             newest: (newest.0.to_owned(), newest.1),
+            newest_range: Range::of_share(newest.1, newest.2),
             trend,
         })
     })

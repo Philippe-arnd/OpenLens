@@ -162,6 +162,7 @@ pub fn overview(h: &Value) -> Value {
         "audience_note": h["audience_note"],
         "score": h["score"],
         "coverage": h["coverage"],
+        "coverage_range": h["coverage_range"],
         "features": h["features"],
         "areas": h["areas"],
         "ladder": h["ladder"],
