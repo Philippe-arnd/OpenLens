@@ -355,6 +355,26 @@ fn success_sql(map: Option<&FeatureMap>) -> (String, String) {
     (format!("CASE{arms} END"), events.join(", "))
 }
 
+/// The column `f` as the feature's current key: an answer shown under a
+/// former key and accepted under the new one is one answer.
+fn current_sql(map: Option<&FeatureMap>) -> String {
+    let mut arms = String::new();
+    for m in map {
+        for old in m.features.iter().flat_map(|x| &x.renamed_from) {
+            if let Some(now) = m.current_key(old)
+                && now != old
+                && let (Ok(old), Ok(now)) = (lit(old), lit(now))
+            {
+                arms.push_str(&format!(" WHEN f = {old} THEN {now}"));
+            }
+        }
+    }
+    if arms.is_empty() {
+        return "f".into();
+    }
+    format!("CASE{arms} ELSE f END")
+}
+
 /// The AI features of `f`'s environment over the last `days` (1 to
 /// [`MAX_DAYS`]): one (its current key), or all.
 pub(crate) async fn outcomes(
@@ -377,7 +397,8 @@ pub(crate) async fn outcomes(
          i AS (SELECT f, k, \
                 last_value(outcome ORDER BY CASE WHEN outcome = '{SHOWN}' THEN 0 ELSE 1 END, t) AS outcome, \
                 max(prompt) AS prompt, max(model) AS model, max(sid) AS sid, min(t) AS began \
-                FROM o GROUP BY f, k), \
+                FROM (SELECT {current} AS f, k, outcome, prompt, model, sid, t FROM o) AS r \
+                GROUP BY f, k), \
          d AS (SELECT f, outcome, prompt, model, sid, began, {want} AS want FROM i), \
          s AS (SELECT session_id, event, max(timestamp) AS done FROM {src} \
                 WHERE {w} AND session_id IS NOT NULL AND event IN ({events}) \
@@ -389,6 +410,7 @@ pub(crate) async fn outcomes(
          FROM d LEFT JOIN s ON s.session_id = d.sid AND s.event = d.want \
          GROUP BY d.f, d.prompt, d.model, d.outcome \
          ORDER BY since DESC LIMIT {limit}",
+        current = current_sql(map),
         about = prop(ABOUT),
         id = prop(INTERACTION),
         outcome = prop(OUTCOME),

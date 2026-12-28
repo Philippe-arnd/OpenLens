@@ -168,7 +168,9 @@ mod tests {
                 ..openlens_query::Limits::default()
             };
             let q = QueryEngine::new(dir.path(), limits);
-            load(&q, "p", &map, &Filters::default()).await.unwrap()
+            let f = Filters::default();
+            let q = q.with_params(&f.params().unwrap());
+            load(&q, "p", &map, &f).await.unwrap()
         };
         assert_eq!(read(100).await.len(), 4);
         // Five rows: two whole sessions, and half of the third.

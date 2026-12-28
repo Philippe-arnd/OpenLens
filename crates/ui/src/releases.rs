@@ -405,7 +405,7 @@ mod tests {
         };
         let html = releases(&p, &r, None, &hook).into_string();
         let row = |name: &str| {
-            html.split("<tr>")
+            html.split("<tr")
                 .find(|r| r.contains(&format!("<code>{name}</code>")))
                 .unwrap_or_default()
                 .to_owned()
@@ -508,7 +508,7 @@ mod tests {
             releases(&p, &r, None, &hook).into_string()
         };
         let row = |html: &str, name: &str| {
-            html.split("<tr>")
+            html.split("<tr")
                 .find(|r| r.contains(&format!("<code>{name}</code>")))
                 .and_then(|r| r.split("</tr>").next())
                 .unwrap_or_default()
