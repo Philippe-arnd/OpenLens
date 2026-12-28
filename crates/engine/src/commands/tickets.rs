@@ -390,13 +390,20 @@ pub async fn draft<H: Host>(
     };
     let (current, n) = match metric.as_deref() {
         Some(k) => {
-            let w =
+            let read =
                 super::subscriptions::weekly(host, &p.id, map.as_ref().map(|(m, _)| m), &f).await;
+            let (w, failed) = match read {
+                Ok(w) => (w, None),
+                Err(e) => (goals::Weekly::default(), Some(e)),
+            };
             let n = crate::not_great::answers(&w.not_great, k);
-            (
-                goals::kpi_values_with(&b, &w, k).0,
-                n.unwrap_or(b.sessions.count),
-            )
+            let current = goals::kpi_values_with(&b, &w, k).0;
+            // Not a metric without a value: the ticket would keep no
+            // baseline for good.
+            if let (None, Some(e)) = (current, failed) {
+                return Err(format!("`{k}` could not be read now ({e}). Try again."));
+            }
+            (current, n.unwrap_or(b.sessions.count))
         }
         None => (None, 0),
     };

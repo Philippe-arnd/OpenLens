@@ -11,33 +11,9 @@ use super::{Access, Caller, Change, Command, Error, Host, short_hash};
 use crate::Filters;
 use crate::goals::{self, Goal, Move, Objective, Status};
 
-pub(crate) fn load(meta: &Meta, project: &str) -> Vec<Goal> {
-    meta.project_setting(project, "goals")
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default()
-}
-
-fn save(meta: &Meta, project: &str, g: &[Goal]) -> Result<(), Error> {
-    let j = serde_json::to_string(g).map_err(|e| Error::Storage(e.to_string()))?;
-    meta.set_project_setting(project, "goals", &j)
-        .map_err(|e| Error::Storage(e.to_string()))
-}
-
-fn load_objectives(meta: &Meta, project: &str) -> Vec<Objective> {
-    meta.project_setting(project, "objectives")
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default()
-}
-
-fn save_objectives(meta: &Meta, project: &str, o: &[Objective]) -> Result<(), Error> {
-    let j = serde_json::to_string(o).map_err(|e| Error::Storage(e.to_string()))?;
-    meta.set_project_setting(project, "objectives", &j)
-        .map_err(|e| Error::Storage(e.to_string()))
-}
+mod store;
+pub(crate) use self::store::load;
+use self::store::{GOALS, OBJECTIVES, edit, read};
 
 async fn project<H: Host>(host: &H, id: &str) -> Result<Project, Error> {
     host.project(id).await.ok_or(Error::NotFound)
@@ -136,6 +112,9 @@ pub struct Evaluated {
     /// The business KPIs (#714) this project cannot set a goal on now:
     /// (key, label, why), so a refusal says why (rule 11).
     pub unavailable: Vec<(String, String, String)>,
+    /// Why the weekly values could not be read, when they could not: a
+    /// KPI without a value then says nothing about it.
+    pub unread: Option<String>,
     /// First-seen days of the releases (for deadlines in releases).
     release_days: Vec<String>,
 }
@@ -179,8 +158,11 @@ impl Serialize for Evaluated {
 /// objectives, and a suggestion per KPI, with days counted in `tz`.
 ///
 /// # Errors
-/// [`Error::Unavailable`] when the board cannot be computed.
+/// [`Error::Unavailable`] when the board cannot be computed,
+/// [`Error::Storage`] when the goals cannot be read.
 pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evaluated, Error> {
+    let stored: Vec<Goal> = read(host.meta(), &p.id, GOALS)?;
+    let planned: Vec<Objective> = read(host.meta(), &p.id, OBJECTIVES)?;
     let map = host.feature_map(&p.id).await;
     let f = Filters {
         tz: tz.to_owned(),
@@ -190,7 +172,11 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
-    let w = super::subscriptions::weekly(host, &p.id, map.as_ref().map(|(m, _)| m), &f).await;
+    let (w, unread) =
+        match super::subscriptions::weekly(host, &p.id, map.as_ref().map(|(m, _)| m), &f).await {
+            Ok(w) => (w, None),
+            Err(e) => (goals::Weekly::default(), Some(e.to_string())),
+        };
     let today = chrono::Utc::now().date_naive();
     let releases: Vec<(String, String)> = b
         .releases
@@ -202,7 +188,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         .into_iter()
         .filter(|m| m.kind != "release")
         .collect();
-    let rows: Vec<GoalRow> = load(host.meta(), &p.id)
+    let rows: Vec<GoalRow> = stored
         .into_iter()
         .map(|g| {
             let (current, series) = goals::kpi_values_with(&b, &w, &g.kpi);
@@ -276,7 +262,14 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         // Offered once its pages got answers: no value, no choice (#1124).
         keys.extend(m.features.iter().map(|x| format!("not_great:{}", x.key)));
     }
-    let unavailable = unavailable(map.as_ref().map(|(m, _)| m), &b, &w);
+    let unavailable = match &unread {
+        Some(why) => vec![(
+            "weekly".to_owned(),
+            "The KPIs read by week".to_owned(),
+            format!("they could not be read now ({why}), so a goal on one shows no value"),
+        )],
+        None => unavailable(map.as_ref().map(|(m, _)| m), &b, &w),
+    };
     let choices = keys
         .into_iter()
         .filter_map(|k| {
@@ -294,7 +287,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
             })
         })
         .collect();
-    let objectives = load_objectives(host.meta(), &p.id)
+    let objectives = planned
         .into_iter()
         .map(|o| {
             let krs: Vec<&GoalRow> = rows
@@ -327,6 +320,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         choices,
         objectives,
         unavailable,
+        unread,
         release_days: b.releases.iter().map(|r| r.first_seen.clone()).collect(),
     })
 }
@@ -381,6 +375,11 @@ fn unavailable(
 
 /// Why a KPI that is not among the choices cannot be a goal, in words.
 fn refusal(ev: &Evaluated, kpi: &str) -> String {
+    if let Some(why) = &ev.unread {
+        return format!(
+            "`{kpi}` has no value to set a goal from: the KPIs read by week could not be read now ({why}). Try again."
+        );
+    }
     if let Some((_, label, why)) = ev.unavailable.iter().find(|u| u.0 == kpi) {
         return format!("{label} (`{kpi}`) is not available for this project: {why}.");
     }
@@ -541,11 +540,11 @@ pub fn set_evaluated(
     ev: &Evaluated,
     goal: NewGoal,
 ) -> Result<Goal, Error> {
-    let mut all = load(meta, project);
-    let goal = build_goal(ev, all.len(), goal).map_err(Error::Invalid)?;
-    all.push(goal.clone());
-    save(meta, project, &all)?;
-    Ok(goal)
+    edit(meta, project, GOALS, |all| {
+        let goal = build_goal(ev, all.len(), goal).map_err(Error::Invalid)?;
+        all.push(goal.clone());
+        Ok(goal)
+    })
 }
 
 /// The input of `goals.delete`.
@@ -567,9 +566,10 @@ impl Command for Delete {
     type Output = ();
 
     async fn run<H: Host>(host: &H, _: &Caller, input: DeleteGoalInput) -> Result<(), Error> {
-        let mut all = load(host.meta(), &input.project);
-        all.retain(|g| g.id != input.goal);
-        save(host.meta(), &input.project, &all)
+        edit(host.meta(), &input.project, GOALS, |all: &mut Vec<Goal>| {
+            all.retain(|g| g.id != input.goal);
+            Ok(())
+        })
     }
 }
 
@@ -608,7 +608,7 @@ impl Command for SetObjective {
         if title.is_empty() {
             return Err(bad("Say what the objective is, in a sentence."));
         }
-        let known = load(host.meta(), &p.id);
+        let known: Vec<Goal> = read(host.meta(), &p.id, GOALS)?;
         let mut ids: Vec<String> = input.goals.into_iter().filter(|g| !g.is_empty()).collect();
         ids.dedup();
         if ids.is_empty() || ids.len() > 3 || ids.iter().any(|g| !known.iter().any(|k| &k.id == g))
@@ -619,10 +619,6 @@ impl Command for SetObjective {
         match chrono::NaiveDate::parse_from_str(&input.end, "%Y-%m-%d") {
             Ok(d) if d > today && d <= today + chrono::Duration::days(366) => {}
             _ => return Err(bad("The period ends on a date within a year.")),
-        }
-        let mut all = load_objectives(host.meta(), &p.id);
-        if all.iter().filter(|o| o.archived.is_none()).count() >= 10 {
-            return Err(bad("At most 10 open objectives per project."));
         }
         let objective = Objective {
             id: short_hash(&format!(
@@ -635,9 +631,18 @@ impl Command for SetObjective {
             end: input.end,
             archived: None,
         };
-        all.push(objective.clone());
-        save_objectives(host.meta(), &p.id, &all)?;
-        Ok(objective)
+        edit(
+            host.meta(),
+            &p.id,
+            OBJECTIVES,
+            |all: &mut Vec<Objective>| {
+                if all.iter().filter(|o| o.archived.is_none()).count() >= 10 {
+                    return Err(bad("At most 10 open objectives per project."));
+                }
+                all.push(objective.clone());
+                Ok(objective)
+            },
+        )
     }
 }
 
@@ -661,9 +666,15 @@ impl Command for DeleteObjective {
     type Output = ();
 
     async fn run<H: Host>(host: &H, _: &Caller, input: DeleteObjectiveInput) -> Result<(), Error> {
-        let mut all = load_objectives(host.meta(), &input.project);
-        all.retain(|o| o.id != input.objective);
-        save_objectives(host.meta(), &input.project, &all)
+        edit(
+            host.meta(),
+            &input.project,
+            OBJECTIVES,
+            |all: &mut Vec<Objective>| {
+                all.retain(|o| o.id != input.objective);
+                Ok(())
+            },
+        )
     }
 }
 
@@ -701,50 +712,58 @@ pub fn guard_checks(ev: &Evaluated) -> Vec<GuardCheck> {
     out
 }
 
+/// `o` at the end of its period: its key results with their last values.
+fn archived(o: &Objective, ev: &Evaluated, today: &str) -> goals::Archived {
+    let results: Vec<(String, String, Option<f64>, f64, bool)> = ev
+        .rows
+        .iter()
+        .filter(|r| o.goals.contains(&r.goal.id))
+        .map(|r| {
+            let reached = r.current.is_some_and(|c| {
+                if r.goal.up {
+                    c >= r.goal.target
+                } else {
+                    c <= r.goal.target
+                }
+            });
+            (
+                r.goal.id.clone(),
+                r.label.clone(),
+                r.current,
+                r.goal.target,
+                reached,
+            )
+        })
+        .collect();
+    goals::Archived {
+        at: today.to_owned(),
+        achieved: !results.is_empty() && results.iter().all(|x| x.4),
+        results,
+    }
+}
+
 /// The rest of the hourly pass (#272): objectives past their period are
 /// archived with the final values, and a snapshot feeds the board banner
-/// and the digest.
+/// and the digest. Nothing is done without the weekly values: an archived
+/// objective is final, and would be kept as missed.
 pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
+    if ev.unread.is_some() {
+        return;
+    }
     let today = chrono::Utc::now()
         .date_naive()
         .format("%Y-%m-%d")
         .to_string();
-    let mut objectives = load_objectives(meta, project);
-    let mut changed = false;
-    for o in objectives
-        .iter_mut()
-        .filter(|o| o.archived.is_none() && o.end < today)
-    {
-        let results: Vec<(String, String, Option<f64>, f64, bool)> = ev
-            .rows
-            .iter()
-            .filter(|r| o.goals.contains(&r.goal.id))
-            .map(|r| {
-                let reached = r.current.is_some_and(|c| {
-                    if r.goal.up {
-                        c >= r.goal.target
-                    } else {
-                        c <= r.goal.target
-                    }
-                });
-                (
-                    r.goal.id.clone(),
-                    r.label.clone(),
-                    r.current,
-                    r.goal.target,
-                    reached,
-                )
-            })
-            .collect();
-        o.archived = Some(goals::Archived {
-            at: today.clone(),
-            achieved: !results.is_empty() && results.iter().all(|x| x.4),
-            results,
+    if store::ended(meta, project, &today) {
+        let _ = edit(meta, project, OBJECTIVES, |all: &mut Vec<Objective>| {
+            for o in all
+                .iter_mut()
+                .filter(|o| o.archived.is_none() && o.end < today)
+            {
+                o.archived = Some(archived(o, ev, &today));
+            }
+            Ok(())
         });
-        changed = true;
-    }
-    if changed {
-        let _ = save_objectives(meta, project, &objectives);
     }
     let missed: Vec<String> = ev
         .objectives
@@ -840,97 +859,4 @@ fn fmt(v: f64, share: bool) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn evaluated(
-        choices: Vec<GoalChoice>,
-        unavailable: Vec<(String, String, String)>,
-    ) -> Evaluated {
-        Evaluated {
-            rows: Vec::new(),
-            choices,
-            objectives: Vec::new(),
-            unavailable,
-            release_days: Vec::new(),
-        }
-    }
-
-    fn new_goal(kpi: &str, target: f64) -> NewGoal {
-        let deadline = chrono::Utc::now().date_naive() + chrono::Duration::days(60);
-        NewGoal {
-            kpi: kpi.to_owned(),
-            target,
-            deadline: Some(deadline.format("%Y-%m-%d").to_string()),
-            releases: None,
-            owner: String::new(),
-            guardrails: Vec::new(),
-        }
-    }
-
-    /// #714: a project whose map declares no plans is refused a free →
-    /// paid conversion goal, with the reason; a feature's adoption needs a
-    /// feature of the map.
-    #[test]
-    fn business_goals_without_their_data_are_refused_with_the_reason() {
-        let map = openlens_featuremap::parse(
-            "version: 1\nfeatures:\n  - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n",
-        )
-        .map
-        .unwrap();
-        assert!(map.plans.is_empty());
-        let (b, w) = (crate::Board::default(), goals::Weekly::default());
-        let ev = evaluated(Vec::new(), unavailable(Some(&map), &b, &w));
-        let err = build_goal(&ev, 0, new_goal("paid_conversion", 0.2)).unwrap_err();
-        assert!(err.contains("plans:"), "{err}");
-        let err = build_goal(&ev, 0, new_goal("feature_adoption:nope", 0.5)).unwrap_err();
-        assert!(
-            err.contains("`nope`") && err.contains("feature map"),
-            "{err}"
-        );
-        // A feature of the map with no active user is refused for that.
-        let err = build_goal(&ev, 0, new_goal("feature_adoption:search", 0.5)).unwrap_err();
-        assert!(!err.contains("no feature"), "{err}");
-    }
-
-    /// #714: a revenue goal is set like any other, from the value now.
-    #[test]
-    fn a_revenue_goal_is_set_from_its_value_now() {
-        let today = chrono::Utc::now().date_naive();
-        let day = |back: i64| {
-            (today - chrono::Duration::days(back))
-                .format("%Y-%m-%d")
-                .to_string()
-        };
-        let rows: Vec<(String, Option<String>, f64)> = (0..60)
-            .map(|i| (day(i), Some("EUR".to_owned()), 10.0 + (60 - i) as f64))
-            .collect();
-        let w = goals::Weekly {
-            revenue: goals::fold_revenue(&rows, None, today),
-            ..goals::Weekly::default()
-        };
-        let b = crate::Board::default();
-        let (current, series) = goals::kpi_values_with(&b, &w, "revenue");
-        let current = current.unwrap();
-        let (label, up, share) = goals::kpi_info("revenue");
-        let (_, suggested) = goals::suggest(current, &series, up, share);
-        let ev = evaluated(
-            vec![GoalChoice {
-                kpi: "revenue".into(),
-                label,
-                up,
-                share,
-                current,
-                suggested,
-            }],
-            unavailable(None, &b, &w),
-        );
-        assert!(ev.unavailable.iter().all(|u| u.0 != "revenue"));
-        let g = build_goal(&ev, 0, new_goal("revenue", current * 1.5)).unwrap();
-        // Its gap: the target is above the value it was set at.
-        assert!(g.up && g.target > g.baseline, "{g:?}");
-        let (st, projected) = goals::status(&g, Some(current), &series, today);
-        assert_eq!(st, Status::Open);
-        assert!(projected.is_some(), "revenue has a weekly trend");
-    }
-}
+mod tests;

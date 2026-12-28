@@ -295,17 +295,20 @@ impl Command for Report {
 }
 
 /// [`goals::weekly`] with recurring revenue: what goals and tickets read.
-/// What cannot be read is left empty, so its KPIs have no value.
+///
+/// # Errors
+/// [`Error::Unavailable`] when the weeks cannot be read: that is not a week
+/// without use.
 pub(crate) async fn weekly<H: Host>(
     host: &H,
     project: &str,
     map: Option<&FeatureMap>,
     f: &crate::Filters,
-) -> Weekly {
+) -> Result<Weekly, Error> {
     let w = goals::weekly(host.query(), project, map, f)
         .await
-        .unwrap_or_default();
-    with_recurring(host, project, map, f, w)
+        .map_err(|e| Error::Unavailable(e.to_string()))?;
+    Ok(with_recurring(host, project, map, f, w))
 }
 
 /// `w` with the recurring revenue of `project`, for a caller that must say
@@ -331,9 +334,6 @@ pub(crate) fn with_recurring<H: Host>(
 mod tests {
     use super::*;
 
-    fn input() -> RecordInput {
-        RecordInput {
-            account: "acme".into(),
     #[test]
     fn a_full_project_is_the_callers_to_know() {
         let full = refused(MetaError::Invalid("this project is full"));
@@ -341,6 +341,9 @@ mod tests {
         assert!(matches!(refused(MetaError::Poisoned), Error::Storage(_)));
     }
 
+    fn input() -> RecordInput {
+        RecordInput {
+            account: "acme".into(),
             amount: 588.0,
             currency: "eur".into(),
             interval: Some("year".into()),

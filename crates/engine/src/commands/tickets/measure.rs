@@ -279,9 +279,15 @@ impl Command for Measure {
             };
             let map = host.feature_map(&p.id).await;
             let m = map.as_ref().map(|(m, _)| m);
-            let w = subscriptions::weekly(host, &p.id, m, &f).await;
-            let series = goals::weekly_series(&w, metric);
-            if series.is_empty() {
+            let read = subscriptions::weekly(host, &p.id, m, &f).await;
+            let series = read
+                .as_ref()
+                .map(|w| goals::weekly_series(w, metric))
+                .unwrap_or_default();
+            if let Err(e) = &read {
+                out.missing
+                    .push(format!("the weeks could not be read now: {e}"));
+            } else if series.is_empty() {
                 out.missing
                     .push("this metric has no weekly series: read `kpi_report`".into());
             } else {
