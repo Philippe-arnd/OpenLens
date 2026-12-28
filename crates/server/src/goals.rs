@@ -33,11 +33,6 @@ pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project) {
     cmd::close_periods(&state.meta, &p.id, &ev);
 }
 
-/// The last hourly snapshot: (objectives missed, goal lines with status).
-pub(crate) fn snapshot(state: &AppState, project: &str) -> (Vec<String>, Vec<(String, String)>) {
-    cmd::snapshot(&state.meta, project)
-}
-
 /// `GET /p/{id}/goals` (`?confirm=remove&item=<id>`: the dialog that
 /// removes that goal or objective, #681).
 pub(crate) async fn page(

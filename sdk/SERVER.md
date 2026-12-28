@@ -400,7 +400,7 @@ public final class OpenLensClient {
 }
 ```
 
-`GET /flags` answers `{"flags": [...]}`, the names of the flags that are on for that user. It also takes `account`, `plan` and `p.<name>` (a property for the flag's rules, never stored). Use the same `distinct_id` as the browser SDK's `identify()`. This client sends one request per event: an app that sends many queues them and posts one `batch` every few seconds, as the server SDKs do (every 5 s). A job check-in is one call, `POST /check-in/<slug>` with the key in `X-OpenLens-Key` (see [Job check-ins](#job-check-ins)).
+`GET /flags` answers `{"flags": [...]}`, the names of the flags that are on for that user, or `503` without `flags` when the server cannot read them now (an app that keeps the last answer keeps it then). It also takes `account`, `plan` and `p.<name>` (a property for the flag's rules, never stored). Use the same `distinct_id` as the browser SDK's `identify()`. This client sends one request per event: an app that sends many queues them and posts one `batch` every few seconds, as the server SDKs do (every 5 s). A job check-in is one call, `POST /check-in/<slug>` with the key in `X-OpenLens-Key` (see [Job check-ins](#job-check-ins)).
 
 **Server errors with Spring MVC:** one `@ControllerAdvice` sends the same `$error` of kind *server* as the other SDKs, with the route template, the trace id and the session:
 

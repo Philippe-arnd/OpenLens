@@ -186,7 +186,7 @@ impl Command for Goals {
     type Output = GoalsStatus;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<GoalsStatus, Error> {
-        let (missed, goals) = super::goals::snapshot(host.meta(), &input.project);
+        let (missed, goals) = super::goals::snapshot(host.meta(), &input.project)?;
         Ok(GoalsStatus { missed, goals })
     }
 }

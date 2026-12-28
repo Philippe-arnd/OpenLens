@@ -6,7 +6,7 @@
 use openlens_meta::Meta;
 use serde::{Deserialize, Serialize};
 
-use super::Ticket;
+use super::{Error, Ticket};
 use crate::findings::{self, Finding, Kind, NOT_ENOUGH};
 
 /// The metric moved the right way.
@@ -78,6 +78,28 @@ pub fn load(meta: &Meta, project: &str) -> Vec<Ticket> {
         attach(&mut all, &found);
     }
     all
+}
+
+/// [`load`], for a place that can say what was not read.
+///
+/// # Errors
+/// The tickets or the findings on them cannot be read: that is not a
+/// project without tickets, nor one where nobody concluded.
+pub(crate) fn read(meta: &Meta, project: &str) -> Result<Vec<Ticket>, Error> {
+    let json = meta
+        .project_setting(project, "tickets")
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    let mut all: Vec<Ticket> = match json.as_deref().filter(|j| !j.is_empty()) {
+        Some(j) => serde_json::from_str(j)
+            .map_err(|e| Error::Storage(format!("the recorded tickets cannot be read: {e}")))?,
+        None => Vec::new(),
+    };
+    read_old(&mut all);
+    if all.iter().any(|t| t.outcome.is_none()) {
+        let found = findings::on_tickets(meta, project).map_err(Error::Storage)?;
+        attach(&mut all, &found);
+    }
+    Ok(all)
 }
 
 /// Mark the outcomes OpenLens judged, and read their old word.

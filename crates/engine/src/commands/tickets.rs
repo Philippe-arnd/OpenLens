@@ -40,10 +40,10 @@ mod record;
 pub use self::hourly::hourly;
 #[cfg(test)]
 use self::learning::save;
-pub(crate) use self::learning::stored;
 pub use self::learning::{
     Concluded, IMPROVED, INCONCLUSIVE, Learning, NO_CHANGE, OPENLENS, WORSE, load,
 };
+pub(crate) use self::learning::{read, stored};
 pub(super) use self::measure::numbers;
 pub use self::measure::{Measure, MeasureInput, TicketMeasure, Week, Weeks};
 pub use self::record::{Record, RecordInput};

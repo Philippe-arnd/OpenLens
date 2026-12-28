@@ -83,6 +83,9 @@ pub struct Digest {
     pub goals: Vec<(String, String)>,
     /// Objectives with a key result missed at its deadline (#272).
     pub objectives_missed: Vec<String>,
+    /// The goals and the objectives could not be read.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub goals_unread: bool,
     /// The production releases first seen in the last 7 days, newest
     /// first: (release, the finding on it) (#522, D-067, D-210; set by
     /// the server from `releases.list`).
@@ -685,6 +688,9 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
         if let Some((k, n)) = &f.top {
             s.push_str(&format!("- Most about **{k}** ({n})\n"));
         }
+    }
+    if d.goals_unread {
+        s.push_str("\n## Goals\n\nThe goals could not be read now.\n");
     }
     if !d.goals.is_empty() {
         s.push_str("\n## Goals\n\n");

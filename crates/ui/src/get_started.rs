@@ -47,13 +47,15 @@ pub fn get_started_card(s: &Status) -> Markup {
 /// "2 waiting for you": the approval requests of the agent (#804),
 /// linking to the first one's *Setup progress*; nothing when none waits.
 fn waiting_line(s: &Status) -> Markup {
-    let Some(first) = s.waiting_on_human.first() else {
-        return html! {};
-    };
     html! {
-        p.small {
-            a href=(first.approve_at) { (s.waiting_on_human.len()) " waiting for you" }
-            ": changes your agent prepared, to approve or decline."
+        @if let Some(first) = s.waiting_on_human.first() {
+            p.small {
+                a href=(first.approve_at) { (s.waiting_on_human.len()) " waiting for you" }
+                ": changes your agent prepared, to approve or decline."
+            }
+        }
+        @if !s.waiting_unread.is_empty() {
+            p.small { "The approval requests of " (s.waiting_unread.join(", ")) " could not be read now: some may be waiting." }
         }
     }
 }
@@ -342,6 +344,7 @@ mod tests {
             next: None,
             suggestions: Vec::new(),
             waiting_on_human: Vec::new(),
+            waiting_unread: Vec::new(),
         }
     }
 
@@ -353,6 +356,11 @@ mod tests {
         assert_eq!(half.matches("Set it up").count(), 2);
         let line = get_started_line(&status(2)).into_string();
         assert!(line.contains("href=\"/setup\"") && line.contains("2 of 4"));
+        assert!(!half.contains("could not be read"));
+        let mut unread = status(2);
+        unread.waiting_unread = vec!["shop".into()];
+        let unread = get_started_card(&unread).into_string();
+        assert!(unread.contains("requests of shop could not be read now"));
         let mut warned = status(2);
         warned.admin_token_agent = Some("Claude Code 2.1 · 3 min ago".into());
         let warned = get_started_card(&warned).into_string();

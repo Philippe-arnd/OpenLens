@@ -161,6 +161,12 @@ impl Meta {
         Ok(self.projects()?.into_iter().find(|p| p.id == id))
     }
 
+    /// Take `table` away, so that every read of it fails (tests).
+    #[doc(hidden)]
+    pub fn lose_table_for_tests(&self, table: &str) -> Result<()> {
+        self.with(|c| Ok(c.execute_batch(&format!("ALTER TABLE {table} RENAME TO lost_{table}"))?))
+    }
+
     /// Ensure at least one project exists; returns the first one.
     pub fn ensure_default_project(&self, key: Option<&str>) -> Result<Project> {
         match self.projects()?.into_iter().next() {
