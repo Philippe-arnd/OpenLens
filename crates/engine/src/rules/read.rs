@@ -617,7 +617,7 @@ pub(crate) async fn series(
             &mut params,
         )?,
         _ => {
-            let who = who(q, project, m).await?;
+            let who = who(m);
             let (cols, only) = match m {
                 Measure::ActiveUsers => {
                     ("count(DISTINCT distinct_id) AS v".to_owned(), String::new())
