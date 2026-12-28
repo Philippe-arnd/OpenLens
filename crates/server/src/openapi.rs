@@ -151,7 +151,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",
-        "Map health: `coverage` (the share of pages and clicks a feature claims), `warnings` (their count), `findings`, each with its `numbers` and a YAML fix (`findings_left_out`: how many more), the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`).",
+        "Map health: `coverage` (the share of pages and clicks a feature claims), `warnings` (their count), `findings`, each with its `numbers` and a YAML fix (`findings_left_out`: how many more), the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`). `partial`, when present, says in words what was measured on part of the 30 days only.",
     ),
     (
         "GET",
@@ -241,7 +241,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/flows",
         "read",
-        "Feature flows.",
+        "Feature flows over 30 days. `partial`: measured on part of the sessions, each of them whole, when there are more than one read returns.",
     ),
     (
         "GET",
@@ -301,7 +301,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/delivery",
         "read",
-        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and releases a finding says regressed) and time to restore, as medians in seconds.",
+        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and releases a finding says regressed) and time to restore, as medians in seconds. `read_from`, when present: the first day whose traffic was read, the older ones being more than one read returns.",
     ),
     (
         "GET",
@@ -710,7 +710,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/forms",
         "read",
-        "Forms and where people give up.",
+        "Forms and where people give up. `partial` on each: counted on part of the 30 days' sessions, each of them whole, when there are more than one read returns.",
     ),
     (
         "GET",

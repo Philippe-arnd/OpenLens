@@ -750,7 +750,7 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
     let mut batch = Vec::new();
     // "=evil": quiet for 10 of 14 days and slowing down.
     for d in [27, 26, 25, 20, 18, 10] {
-        batch.push(serde_json::json!({"event": "$pageview", "distinct_id": "=evil,\"x\"", "timestamp": ts(d), "properties": {"$pathname": "/notes"}}));
+        batch.push(serde_json::json!({"event": "$pageview", "distinct_id": "=evil,\"x\"", "timestamp": ts(d), "properties": {"$pathname": "/notes", "$role": "owner"}}));
     }
     batch.push(serde_json::json!({"event": "$identify", "distinct_id": "=evil,\"x\"", "timestamp": ts(27), "properties": {"$role": "owner"}}));
     // "quitter" cancels explicitly, yesterday.

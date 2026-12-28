@@ -29,13 +29,12 @@ use crate::deploys::{self, Seen, Status};
 use crate::releases::{
     LIVE_SHARE, PRODUCTION, Release, STAGING, VISITORS, WINDOW_DAYS, visited, visitors_of,
 };
+use crate::whole::{ASK, whole};
 use crate::{EngineError, Filters, Result, float, text};
 
 /// The default period, in days, and the longest: release traffic is read
 /// over [`WINDOW_DAYS`].
 pub const DEFAULT_DAYS: i64 = WINDOW_DAYS;
-/// (environment, release, day) rows read at most (latest days first).
-const MAX_DAILY: usize = 20_000;
 /// Why lead time is unknown when no commit range was recorded.
 pub const NO_COMMITS: &str = "unknown: no first commit recorded; set it with `openlens-cli release --commit` or a GitHub link";
 
@@ -125,6 +124,11 @@ pub struct Delivery {
     pub timezone: String,
     /// Production first, then staging, then the others by name.
     pub environments: Vec<Metrics>,
+    /// The first day whose traffic was read, when the oldest days are
+    /// missing: more releases and days than one read returns (#1184).
+    /// Changes before it are not counted from traffic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_from: Option<String>,
 }
 
 /// Visitors of one release on one day of one environment, with its first
@@ -404,12 +408,16 @@ pub async fn delivery(
     let sql = format!(
         "SELECT environment, release, {day} AS day, {VISITORS}, count(DISTINCT distinct_id) AS everyone, \
          date_part('epoch', min(timestamp)) AS first \
-         FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
+         FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {ASK}"
     );
-    let rows = q.with_params(&params).sql(project, &sql).await?;
+    // The latest days first: a cut read lacks the oldest ones.
+    let (rows, cut) = whole(q.with_params(&params).sql(project, &sql).await?, "day");
+    let read_from = cut
+        .then(|| rows.last().and_then(|r| text(r, "day")))
+        .flatten();
     let mut per_env: HashMap<String, Vec<Day>> = HashMap::new();
-    let visited = visited(&rows.rows);
-    for row in &rows.rows {
+    let visited = visited(&rows);
+    for row in &rows {
         let env = text(row, "environment").unwrap_or_default();
         let visitors = visitors_of(row, &env, &visited);
         per_env.entry(env).or_default().push(Day {
@@ -420,14 +428,10 @@ pub async fn delivery(
         });
     }
     let since = Utc::now().timestamp() - days * 86_400;
-    Ok(assemble(
-        &per_env,
-        deploys,
-        environment,
-        (since, days),
-        tz,
-        known,
-    ))
+    Ok(Delivery {
+        read_from,
+        ..assemble(&per_env, deploys, environment, (since, days), tz, known)
+    })
 }
 
 /// The metrics of every environment with traffic or deploys; `period` is
@@ -505,6 +509,7 @@ fn assemble(
         days,
         timezone: tz.to_owned(),
         environments: out,
+        read_from: None,
     }
 }
 
@@ -678,5 +683,37 @@ mod tests {
         assert_eq!(prod.source, Source::Deploys);
         assert_eq!((prod.deploys, prod.failures, prod.restored), (2, 1, 1));
         assert_eq!(d.environments[1].source, Source::Releases);
+    }
+
+    /// Past the engine's rows, the oldest days are left out whole and said
+    /// to be missing (#1184).
+    #[tokio::test]
+    async fn a_cut_read_says_from_which_day_on() {
+        use crate::whole::tests::{engine, event};
+        let all: Vec<_> = (1..=4)
+            .flat_map(|ago| {
+                ["v1", "v2"].map(|r| {
+                    let mut e = event("u1", &format!("{r}-{ago}"), "$pageview");
+                    e.release = Some(r.into());
+                    e.timestamp -= chrono::Duration::days(ago);
+                    e
+                })
+            })
+            .collect();
+        let day = |ago: usize| all[ago * 2 - 1].timestamp.format("%Y-%m-%d").to_string();
+        // Five rows: two whole days, and half of the third.
+        for (max_rows, from) in [(100, None), (5, Some(day(2)))] {
+            let (_dir, q) = engine(&all, max_rows);
+            let known = Known::default();
+            let d = delivery(&q, "p", "UTC", None, 90, &[], &known)
+                .await
+                .unwrap();
+            assert_eq!(d.read_from, from);
+            let r = crate::releases::releases(&q, "p", "UTC", None, &[], &[])
+                .await
+                .unwrap();
+            assert_eq!(r.read_from, from);
+            assert_eq!(r.releases.len(), 2);
+        }
     }
 }

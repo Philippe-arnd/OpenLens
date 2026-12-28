@@ -270,6 +270,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **No report is cut at 10,000 rows without a word** (#1184). Weekly active users, stickiness, adoption and success per feature, Churn, Revenue and Map health count every person and payment, however many there are: past 10,000 rows they were computed on part of the people.
+  - Forms, Feature flow and the feature map's candidates leave out sessions read in part, and say when they are measured on part of the sessions (`partial`).
+  - Releases and Delivery say from which day on they read when the oldest days are missing (`read_from`).
 - **A default board that fails is no longer tried again every 10 seconds.** The server waits four times as long as the failed attempt ran, at least a minute. Opening the page still computes it at once (D-072).
 - **The 68 M event benchmark gave failed boards as results.** The default board does not finish at that size: `docs/benchmarks.md` now says so, and why.
 - **Agents see every argument a tool reads** (#1188): the MCP tools `accounts` and `feedback` declare `env`, and `record_release` declares `dry_run`.
