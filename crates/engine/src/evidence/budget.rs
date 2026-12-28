@@ -306,7 +306,10 @@ pub fn points(v: f64) -> String {
 /// sentence that says so (pure).
 #[must_use]
 pub fn summary(ways: &[Way], measure: Measure, r: &Request) -> (bool, String) {
-    let tests = || ways.iter().filter(|w| w.measure == Some(measure.key()));
+    let tests = || {
+        ways.iter()
+            .filter(move |w| w.measure == Some(measure.key()))
+    };
     let (size, days) = (points(r.effect), r.days);
     if let Some((w, n)) = tests()
         .filter_map(|w| Some((w, w.days_needed?)))
