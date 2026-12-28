@@ -85,6 +85,26 @@ func TestAIOutcomeCarriesLabelsAndItsSession(t *testing.T) {
 	ol.Shutdown()
 }
 
+func TestAFlagThatCannotBeCheckedIsOffAndReported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"the flags could not be read now, try again"}`))
+	}))
+	defer srv.Close()
+	var errs []error
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", FlushInterval: time.Minute, OnError: func(e error) { errs = append(errs, e) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	if ol.IsEnabled(context.Background(), "beta", "u1", Traits{}) {
+		t.Fatal("flag on without an answer")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "503") {
+		t.Fatalf("reported %v", errs)
+	}
+}
+
 func TestNeverPanicsWhenDown(t *testing.T) {
 	var errs []error
 	var mu sync.Mutex

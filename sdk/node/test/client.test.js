@@ -46,6 +46,19 @@ test("batches events with key, release and role, and checks flags", async () => 
   s.close();
 });
 
+test("a flag that cannot be checked is off, and reported", async () => {
+  const s = await server((_, res) => {
+    res.statusCode = 503;
+    res.end('{"error":"the flags could not be read now, try again"}');
+  });
+  const errors = [];
+  const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", onError: (e) => errors.push(e), flushInterval: 60000 });
+  assert.equal(await ol.isEnabled("beta", "u1"), false);
+  assert.match(String(errors[0]), /503/);
+  await ol.shutdown();
+  s.close();
+});
+
 test("never throws when the server is down", async () => {
   const errors = [];
   const ol = new OpenLens({ host: "http://127.0.0.1:9", key: "pk_t", onError: (e) => errors.push(e), flushInterval: 60000 });
