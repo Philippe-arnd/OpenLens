@@ -120,17 +120,15 @@ impl MapDays {
                 .flat_map(|x| &x.requires)
                 .map(String::as_str),
         )?;
+        // Each side keeps its own features: a list of both would not fit in
+        // a query with them on a large map.
         let both = format!(
             "WITH p AS (SELECT DISTINCT distinct_id, feature FROM {people} \
-             WHERE cur AND {USER} AND feature IN ({all})) \
+             WHERE cur AND {USER} AND feature IS NOT NULL) \
              SELECT a.feature AS f, b.feature AS r, count(*) AS n \
              FROM p a JOIN p b ON a.distinct_id = b.distinct_id \
              WHERE a.feature IN ({to}) AND b.feature IN ({from}) \
              GROUP BY a.feature, b.feature ORDER BY n DESC, f, r LIMIT {ASK}",
-            all = keys(m, |x| {
-                !x.requires.is_empty() || m.features.iter().any(|y| y.requires.contains(&x.key))
-            })?
-            .join(", "),
             to = to.join(", "),
             from = from.join(", "),
         );
@@ -360,4 +358,45 @@ pub async fn feature_relations(
     let days = MapDays::load(q, project, version).await?;
     let c = days.relations(q, project, m, f).await?;
     Ok(crate::relations::from_counts(m, &c))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::whole::tests::{engine, event};
+
+    /// The query on the `requires` fits in what one query may be, on a map
+    /// of 250 features that each require the one before.
+    #[tokio::test]
+    async fn a_large_map_has_its_ladder() {
+        let key = |i: usize| format!("feature-with-a-long-name-{i:03}");
+        let mut yaml = String::from("features:\n");
+        for i in 0..250 {
+            yaml.push_str(&format!(
+                "  - key: {}\n    name: F{i}\n    entry: {{ routes: ['/f{i}'] }}\n",
+                key(i)
+            ));
+            if i > 0 {
+                yaml.push_str(&format!("    requires: [{}]\n", key(i - 1)));
+            }
+        }
+        let map = openlens_featuremap::parse(&yaml).map.unwrap();
+        // Two people use the second feature, one of them the first too.
+        let all: Vec<_> = [("u1", "/f0"), ("u1", "/f1"), ("u2", "/f1")]
+            .into_iter()
+            .map(|(user, path)| {
+                let mut e = event(user, &format!("s{path}"), "$pageview");
+                e.path = Some(path.into());
+                e
+            })
+            .collect();
+        let (_dir, q) = engine(&all, 100);
+        let f = Filters::default();
+        let q = q.with_params(&f.params().unwrap());
+        let days = MapDays::load(&q, "p", None).await.unwrap();
+        let mut u = crate::maphealth::Usage::default();
+        days.usage(&q, "p", &map, &f, &mut u).await.unwrap();
+        assert_eq!(u.both, [(key(1), key(0), 1)]);
+    }
 }
