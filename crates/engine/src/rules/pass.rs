@@ -459,6 +459,8 @@ async fn read_all<H: Host>(
 }
 
 /// The error budget of production: the days left at the last day's rate.
+/// Once it is spent there are none to announce: the rule holds while it
+/// still goes down, and says that the budget is spent.
 pub(crate) fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>) -> Check {
     let Some(target) = crate::slo::target(meta, project, crate::maintenance::PRODUCTION) else {
         return Check {
@@ -471,6 +473,19 @@ pub(crate) fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>
     else {
         return not_read();
     };
+    if slo.spent() {
+        let down = slo.down_per_day() > 0.0;
+        let fires = down && rule.value.is_some_and(|v| v > 0.0);
+        return Check {
+            outcome: if fires { Outcome::Firing } else { Outcome::Ok },
+            text: if down {
+                "the budget is already spent".into()
+            } else {
+                "the budget is already spent, no down time in the last day".into()
+            },
+            ..Check::default()
+        };
+    }
     let Some(days) = slo.days_left() else {
         return Check {
             outcome: Outcome::Ok,
