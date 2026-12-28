@@ -5,7 +5,7 @@
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::{Body, Client, out};
+use crate::{Body, Client, out, query_value};
 
 #[derive(Subcommand)]
 pub(crate) enum MaintenanceCmd {
@@ -75,7 +75,9 @@ pub(crate) enum MaintenanceCmd {
 
 /// Run one `maintenance` subcommand: true when the server agreed.
 pub(crate) fn run(c: &Client, cmd: &MaintenanceCmd) -> Result<bool, String> {
-    let at = |project: &str, tail: &str| format!("/api/projects/{project}/maintenance{tail}");
+    let at = |project: &str, tail: &str| {
+        format!("/api/projects/{}/maintenance{tail}", query_value(project))
+    };
     let (status, v): (u16, Value) = match cmd {
         MaintenanceCmd::List { project } => c.call("GET", &at(project, ""), None)?,
         MaintenanceCmd::Schedule {

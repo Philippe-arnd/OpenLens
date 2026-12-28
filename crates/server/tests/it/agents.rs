@@ -223,6 +223,70 @@ async fn ask_answers_with_evidence_and_only_proposes_changes() {
     assert!(md.contains("## Why did writing drop?"));
 }
 
+/// A model that asks for 5 lookups, then for 20 more: past the limit of
+/// the question, a call is not run, every call still gets its result, and
+/// the question gets its answer (#1189).
+#[tokio::test]
+async fn a_question_runs_a_bounded_number_of_tool_calls() {
+    let seen: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let kept = seen.clone();
+    let answer = move |axum::Json(v): axum::Json<serde_json::Value>| {
+        let kept = kept.clone();
+        async move {
+            let results: Vec<serde_json::Value> = v["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|m| m["role"] == "tool")
+                .cloned()
+                .collect();
+            let asked = results.len();
+            *kept.lock().unwrap() = results;
+            let more = match asked {
+                0 => 5,
+                5 => 20,
+                _ => 0,
+            };
+            let calls: Vec<serde_json::Value> = (asked..asked + more)
+                .map(|i| {
+                    serde_json::json!({"id": format!("c{i}"), "type": "function",
+                        "function": {"name": "goals", "arguments": "{}"}})
+                })
+                .collect();
+            let text = if more == 0 { "All looked up." } else { "" };
+            axum::Json(serde_json::json!({
+                "choices": [{"message": {"content": text, "tool_calls": calls}}]
+            }))
+        }
+    };
+    let app = axum::Router::new().route("/v1/chat/completions", axum::routing::post(answer));
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let save = format!("action=save&provider=openai-compatible&base_url={base}&model=m1");
+    let (s, page) = post_form_body(&h, "/settings/ai", &owner, &save).await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    let (s, page) = post_form_body(&h, "/p/default/ask", &owner, "question=Goals%3F").await;
+    assert_eq!(s, StatusCode::SEE_OTHER, "{page}");
+    let page = body_text(get(&h, "/p/default/ask", Some(&owner), false).await).await;
+    assert!(page.contains("All looked up."), "{page}");
+
+    let results = seen.lock().unwrap().clone();
+    let refused = |r: &serde_json::Value| r["content"].as_str().unwrap().contains("not run");
+    let ran = results.iter().take_while(|r| !refused(r)).count();
+    assert_eq!(results.len(), 25, "one result per call");
+    assert!(
+        results.iter().skip(ran).all(refused),
+        "none after the limit"
+    );
+    let limit = format!("{ran} tool calls at most");
+    let last = results[24]["content"].as_str().unwrap();
+    assert!(last.contains(&limit), "the limit is per question: {last}");
+}
+
 /// A fake GitHub API (#245): records calls; issue 7 reads as closed 30
 /// days ago. Opening an issue is recorded too, to prove none is (D-166).
 async fn fake_github(seen: Arc<Mutex<Vec<String>>>) -> String {
