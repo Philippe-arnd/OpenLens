@@ -114,7 +114,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     // default that takes everything, as before routing.
     let routing = || {
         json!({"description":"Which alerts the channel takes; fields left out take their default (in update_channel, the routing given replaces the stored one)","type":"object","properties":{
-            "rules":{"description":"Rule groups it takes; empty: every rule","type":"array","items":{"type":"string","enum":["down","cert","traffic","failing","regressions","budget","jobs","status"]}},
+            "rules":{"description":"Rule groups it takes; empty: every rule","type":"array","items":{"type":"string","enum":["down","cert","traffic","failing","regressions","budget","jobs","status","rules"]}},
             "environments":{"description":"Environments it takes (production, or a monitored one at its notify level); empty: production and every monitored one","type":"array","items":{"type":"string"}},
             "projects":{"description":"Instance channels only: the project ids it serves; empty: every project that inherits the instance's channels","type":"array","items":{"type":"string"}},
             "min_severity":{"description":"The lowest severity it takes: info (everything, the default), warning (skips regressions, slower jobs, maintenance and announcements), critical (down and an expired certificate)","type":"string","enum":["info","warning","critical"]},
@@ -358,6 +358,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             effect: Effect::ReadOnly,
             description: "Who comes to the app, from page views of 30 days, logged in or not: `all_visitors`, how many of them are `users` (identified people), and all visitors per country, device class, browser, OS, language and screen width. `geo` false means countries cannot be known on this server.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
+        },
+        ToolSpec {
+            name: "agent_visitors",
+            effect: Effect::ReadOnly,
+            description: "The sessions browsing agents made for people, which no other number counts, with their task success, and the controls no agent can use because they have no accessible name.",
+            input_schema: json!({"type":"object","properties":with(json!({
+                "days":{"description":"Days read, 1 to 30 (default: 30)","type":"integer","minimum":1,"maximum":30}
+            }))}),
         },
         ToolSpec {
             name: "live",
@@ -904,6 +912,11 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             get(c, &query(args, "/lifecycle", &keys))
         }
         "forms" => get(c, &query(args, "/forms", FILTERS)),
+        "agent_visitors" => {
+            let days = args.get("days").and_then(Value::as_i64);
+            let q = days.map_or_else(String::new, |d| format!("?days={d}"));
+            get(c, &at(args, &format!("/agent-visitors{q}")))
+        }
         "audience" => get(c, &query(args, "/audience", FILTERS)),
         "live" => get(c, &query(args, "/live", FILTERS)),
         "accounts" => {

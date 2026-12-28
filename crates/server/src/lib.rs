@@ -5,8 +5,10 @@
 
 mod access;
 mod accounts;
+mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
+mod alert_rules;
 mod alert_send;
 mod alerts;
 mod allowlist;
@@ -42,6 +44,7 @@ mod explore;
 mod features;
 mod feedback;
 mod feedback_themes;
+mod findings;
 mod flags;
 mod goals;
 mod handbook;
@@ -83,6 +86,7 @@ mod serve;
 mod settings;
 mod setup;
 mod share;
+mod signed_agent;
 mod slo;
 mod status_page;
 mod storage;
@@ -214,12 +218,14 @@ pub fn router(state: AppState) -> Router {
         .merge(instance_status_page::routes())
         .merge(check_ins::routes())
         .merge(alert_channels::routes())
+        .merge(alert_rules::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
         .merge(approvals::routes())
         .merge(mcp_http::routes())
         .merge(feedback::routes())
+        .merge(findings::routes())
         .merge(accounts::routes())
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are

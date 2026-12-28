@@ -14,8 +14,8 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
-    Caller, Command, Error, alerts, explore, features, frictions, goals, journeys, mood, pages,
-    replays, tickets, usage,
+    Caller, Command, Error, agent_visitors, alerts, explore, features, frictions, goals, journeys,
+    mood, pages, replays, tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -47,6 +47,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/lifecycle", get(lifecycle))
         .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/audience", get(audience))
+        .route("/api/projects/{project}/agent-visitors", get(agents))
         .route("/api/projects/{project}/live", get(live))
         .route("/api/projects/{project}/pages", get(pages_list))
         .route("/api/projects/{project}/pages/map", get(pages_map))
@@ -497,6 +498,43 @@ async fn audience(
         Ok(a) => Json(json!({ "audience": a, "geo": crate::audience::has_geo() })).into_response(),
         Err(e) => failed(e),
     }
+}
+
+#[derive(Deserialize)]
+struct AgentsQuery {
+    /// Days read (a string: a query takes no numbers).
+    days: Option<String>,
+}
+
+/// `GET /api/projects/{id}/agent-visitors[?days=]`: `visitors.agents`
+/// (#1094, D-233).
+async fn agents(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<AgentsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let days = match q.days.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        None => None,
+        Some(v) => match v.parse::<i64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "days must be a whole number",
+                );
+            }
+        },
+    };
+    let input = agent_visitors::Input {
+        project: p.id,
+        days,
+    };
+    answer(agent_visitors::Agents::run(&state, &Caller::default(), input).await)
 }
 
 /// `GET /api/projects/{id}/live`: `explore.live`.

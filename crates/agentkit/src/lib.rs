@@ -8,12 +8,14 @@
 mod agent_kit;
 mod lint;
 mod mcp;
+mod mcp_alert_rules;
 mod mcp_announcements;
 mod mcp_approvals;
 mod mcp_change;
 mod mcp_commands;
 mod mcp_environments;
 mod mcp_files;
+mod mcp_findings;
 mod mcp_maintenance;
 mod mcp_profile;
 mod mcp_reading;

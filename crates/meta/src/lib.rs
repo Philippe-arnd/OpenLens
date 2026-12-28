@@ -65,10 +65,14 @@ mod access;
 /// Alert channels and their delivery log (#800, D-128).
 pub mod alert_channels;
 pub use alert_channels::{AlertChannel, AlertDelivery};
+/// Alert rules, their last check and their history (#1139, D-201).
+pub mod alert_rules;
 /// Status announcements and their updates (#562).
 pub mod announcements;
 mod collab;
 mod config;
+/// Findings: recorded conclusions, every version kept (#1144, D-209).
+pub mod findings;
 mod forget;
 mod identity;
 pub use identity::{Identified, IdentityTables, PersonIdentity};
@@ -782,6 +786,8 @@ impl Meta {
         conn.execute_batch(release_impacts::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
+        conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
@@ -831,6 +837,8 @@ impl Meta {
         conn.execute_batch(release_impacts::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
+        conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;

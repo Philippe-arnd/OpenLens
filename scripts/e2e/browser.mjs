@@ -3,6 +3,9 @@
 // Requires Playwright with Chromium installed next to this script (CI does
 // `npm install playwright@1` in scripts/e2e; ESM ignores NODE_PATH).
 import { chromium } from "playwright";
+// These scripts play people: without this, the browser says it is automated
+// and its sessions count as an agent's (#1094).
+const PERSON = { args: ["--disable-blink-features=AutomationControlled"] };
 import http from "node:http";
 import { createRequire } from "node:module";
 
@@ -65,7 +68,7 @@ const site = http
   .listen(0);
 const port = site.address().port;
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(PERSON);
 const tab = await browser.newPage();
 const sent = [];
 tab.on("request", (r) => r.url().includes("/capture") && sent.push(r.postData()));
@@ -125,7 +128,7 @@ console.log("replay chunk stored");
 // list, keyboard control, on a desktop and on a phone.
 if (admin) {
   const sid = sent.flatMap((b) => JSON.parse(b).batch).find((e) => e.session_id)?.session_id;
-  const b = await chromium.launch();
+  const b = await chromium.launch(PERSON);
   for (const [name, opts] of [["desktop", { viewport: { width: 1280, height: 900 } }], ["phone", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }]]) {
     const ctx = await b.newContext(opts);
     const p = await ctx.newPage();
@@ -171,7 +174,7 @@ if (admin) {
 }
 // Through the proxy: the SDK posts to /_l/capture on the site itself.
 {
-  const b = await chromium.launch();
+  const b = await chromium.launch(PERSON);
   const t = await b.newPage();
   const via = [];
   t.on("request", (r) => r.url().includes("/capture") && via.push(r.url()));
@@ -189,7 +192,7 @@ if (admin) {
   console.log("proxied capture ok");
 }
 {
-  const b = await chromium.launch();
+  const b = await chromium.launch(PERSON);
   for (const [name, storesState] of [["exempt", false], ["standard", true]]) {
     const ctx = await b.newContext();
     const t = await ctx.newPage();
@@ -228,7 +231,7 @@ if (admin) {
   const map = "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/mood'] }\n    success: export_done\n";
   if (!(await api("/api/projects/default/feature-map", map, "text/plain")).ok) throw new Error("map push failed");
   if (!(await api("/api/projects/default/mood", JSON.stringify({ on: true }), "application/json")).ok) throw new Error("mood check not turned on");
-  const b = await chromium.launch();
+  const b = await chromium.launch(PERSON);
   const open = async (opts) => {
     const ctx = await b.newContext(opts);
     const p = await ctx.newPage();

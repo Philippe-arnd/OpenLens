@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { MAX_LABEL, MAX_SELECTOR, authorLabel, deviceClass, hidden, inpParts, lcpParts, resourcePath, selector, stable, type El } from "../src/attribution";
+import { MAX_LABEL, MAX_SELECTOR, authorLabel, deviceClass, hidden, inpParts, lcpParts, resourcePath, selector, stable, unnamed, type Control, type El } from "../src/attribution";
 
 /** A fake element: tag, attributes, parent. */
 function node(tag: string, attrs: Record<string, string> = {}, parent: El | null = null): El {
@@ -106,4 +106,14 @@ test("an author label survives a bare mask but not ignore, mask=all or personal 
   assert.equal(authorLabel(up(node("button", { "aria-label": "Call 0612345678" }))), "");
   // mask="all" still masks like a bare mask everywhere else.
   assert.ok(hidden(strict) === hidden(masked) && hidden(strict) > 0);
+});
+
+test("a control is unnamed only without text, label or alternative text", () => {
+  /** A fake control: named by another element, or holding a labelled part. */
+  const control = (labelledby = false, part = false) =>
+    ({ matches: () => labelledby, querySelector: () => (part ? {} : null) }) as unknown as Control;
+  assert.ok(unnamed(control(), ""), "an icon alone");
+  assert.ok(!unnamed(control(), "Save"), "its text or author label");
+  assert.ok(!unnamed(control(true), ""), "another element names it");
+  assert.ok(!unnamed(control(false, true), ""), "an image with a text");
 });

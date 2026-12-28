@@ -19,6 +19,7 @@ use crate::{Board, Filters};
 
 pub mod accounts;
 pub mod actions;
+pub mod agent_visitors;
 pub mod ai_outcomes;
 pub mod alert_channels;
 pub mod alerts;
@@ -33,6 +34,7 @@ pub mod deploys;
 pub mod explore;
 pub mod features;
 pub mod feedback;
+pub mod findings;
 pub mod flags;
 pub mod frictions;
 pub mod goals;
@@ -51,6 +53,7 @@ pub mod release_notes;
 pub mod releases;
 pub mod replays;
 pub mod routes;
+pub mod rules;
 pub mod runtime;
 pub mod searches;
 pub mod setup;
@@ -137,6 +140,13 @@ pub const REGISTRY: &[Spec] = &[
     spec::<alert_channels::Remove>(),
     spec::<alert_channels::Test>(),
     spec::<alert_channels::SetInherit>(),
+    // Alert rules the owner and the agent write (#1139, D-201).
+    spec::<rules::List>(),
+    spec::<rules::Set>(),
+    spec::<rules::Pause>(),
+    spec::<rules::Remove>(),
+    spec::<rules::GetHistory>(),
+    spec::<rules::Restore>(),
     spec::<releases::List>(),
     spec::<releases::ReleaseReport>(),
     // A release's notes from the git host (#574).
@@ -145,6 +155,11 @@ pub const REGISTRY: &[Spec] = &[
     spec::<tickets::DraftTicket>(),
     spec::<tickets::Record>(),
     spec::<tickets::SetTarget>(),
+    // Findings: what the agent and the owner conclude (#1144, D-209).
+    spec::<findings::List>(),
+    spec::<findings::Record>(),
+    spec::<findings::Revise>(),
+    spec::<findings::Close>(),
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
     spec::<actions::Propose>(),
@@ -182,6 +197,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<explore::GetAudience>(),
     spec::<explore::Flows>(),
     spec::<explore::GetLive>(),
+    // The sessions browsing agents made (#1094).
+    spec::<agent_visitors::Agents>(),
     // The board's cost estimate (#514).
     spec::<board::GetEstimate>(),
     // Delivery metrics (#523).

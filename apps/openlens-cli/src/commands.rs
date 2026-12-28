@@ -353,6 +353,10 @@ pub(super) enum Command {
     /// … N days of the last period, and per period how many are new, back,
     /// stayed or left.
     UseShape(crate::usage::ShapeArgs),
+    /// The sessions browsing agents made (#1094, JSON), apart from people,
+    /// with their task success, and the clicked controls with no
+    /// accessible name.
+    AgentVisitors(crate::agent_visitors::AgentVisitorsArgs),
     /// The impact of a change before its merge (#1089, JSON; --markdown
     /// for the pull request): the features the files changed since --base
     /// touch, who uses them, and the measures to read first once it ships.
@@ -395,6 +399,12 @@ pub(super) enum Command {
         /// Only the actions in this state.
         #[arg(long, value_parser = ["new", "proposed", "approved", "shipped", "learned", "dismissed"])]
         state: Option<String>,
+    },
+    /// What the agents and the owner concluded (#1144): list the findings,
+    /// record or revise one, close one.
+    Findings {
+        #[command(subcommand)]
+        action: crate::findings::FindingsCmd,
     },
     /// Status announcements and incident updates (#562): list, post,
     /// update, edit, close, delete, and whether they go to the alert
@@ -467,6 +477,12 @@ pub(super) enum Command {
         /// Page size, 1 to 100.
         #[arg(long, default_value_t = 50)]
         limit: u32,
+    },
+    /// Alert rules (#1139): what to be warned about, in values you chose.
+    /// Every change keeps its author, its reason and the value before.
+    AlertRules {
+        #[command(subcommand)]
+        action: crate::alert_rules::AlertRulesCmd,
     },
     /// Planned maintenance windows (#563): incidents during one are not
     /// announced and its time is not counted against availability.

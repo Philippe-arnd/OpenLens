@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-200). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-201). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -116,7 +116,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
 | [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md) and [D-200](D-200.md) |
-| [D-115](D-115.md) | 2026-11-28 | MCP profiles: product tools by default, operations tools behind `--profile ops`, operations scope frozen | accepted |
+| [D-115](D-115.md) | 2026-11-28 | MCP profiles: product tools by default, operations tools behind `--profile ops`, operations scope frozen | amended by [D-201](D-201.md) |
 | [D-116](D-116.md) | 2026-11-28 | What users say: a `$feedback` event, its text kept 90 days and read by admins only | accepted |
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | amended by [D-250](D-250.md) |
 | [D-118](D-118.md) | 2026-11-28 | The portfolio reads kept boards, and the digest across projects follows its order | accepted |
@@ -152,6 +152,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
 | [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | amended by [D-191](D-191.md) |
+| [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | amended by D-233 |
 | [D-151](D-151.md) | 2026-12-11 | Small releases get a low-confidence verdict, not their own thresholds | amended by [D-200](D-200.md) |
 | [D-152](D-152.md) | 2026-12-11 | The `events` table names the page views' audience as columns, and SQL gets `json_get_str` | accepted |
 | [D-153](D-153.md) | 2026-12-11 | TTFB's parts, the visitor's network and interrupted requests are typed columns, under `facts_version` 3 | accepted |
@@ -208,6 +209,9 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-220](D-220.md) | 2026-12-28 | Searches with no result (`$search`, text kept only when nothing was found, 90 days, admins only) and help asked for (`data-openlens-help`, the map's `help` addresses) are frictions of the session digest, and `searches.list` counts them over every session (#1104) | accepted |
 | [D-226](D-226.md) | 2026-12-28 | The app's rhythm (`use.rhythm`: API, MCP `rhythm`, CLI, People › Retention): the median days between uses over the people active on 3 days or more in 90, with its 95% range, per app and per feature; daily, weekly or monthly only when the whole range agrees; it proposes windows and changes none (#1098) | accepted |
 | [D-227](D-227.md) | 2026-12-28 | The shape of use (`use.shape`: API, MCP `use_shape`, CLI, People › Retention, a sentence in `kpi_report` and the digest): people per number of active days, and new, back, stayed and left per period, which add up to the change; the period follows the rhythm; no account under 3 people (#1105) | accepted |
+| [D-233](D-233.md) | 2026-12-28 | Browsing agents are counted apart: their production events are filed under the environment `agent`; named only by a signature the server verified, else a hint (`claim`, `automation`); key directories read through the protected client; the controls with no accessible name (#1094) | accepted |
+| [D-201](D-201.md) | 2026-12-28 | Alert rules: measures from a closed list, a condition and a value the project chose, hours and days in the rule's own zone; up to 50, author, reason, history and undo; one read per measure; what was not measured opens nothing; in the default MCP profile (#1139) | accepted |
+| [D-209](D-209.md) | 2026-12-28 | Findings: a conclusion on a release, a ticket, a feature, an account or the app, from a short list per subject, with its reason, the numbers OpenLens read itself, its author and date; every version kept (#1144) | accepted |
 | [D-247](D-247.md) | 2026-12-28 | The impact of a change before its merge (`releases.impact`, `openlens-cli impact`, MCP `change_impact`): features touched, people, accounts, revenue, and guardrails with their values, never a verdict; recorded once against the commit that ships (`releases.arm`, write token, from the deploy step), so its release lists them first (#1089) | accepted |
 | [D-250](D-250.md) | 2026-12-28 | Teams that grow: `invite_sent` and `invite_accepted` without an address, `seats` on `identify`, invitations, seats, team activation and days to 3 members per account, an *invited* stage in the lifecycle (#1103) | accepted |
 | [D-248](D-248.md) | 2026-12-28 | The journeys people really take, as a spec for end-to-end tests (`journeys.export`, MCP `real_journeys`, `openlens-cli journeys`): the most frequent paths into each success event, covering 80% of its sessions when 10 paths can, each with its success rate; nothing fewer than 3 people did, no typed value, id or full address (#1093) | accepted |

@@ -694,6 +694,7 @@ pub async fn board_reusing(
         (plan_moves, conversion),
         audience,
         feature_curves,
+        agent_visitors,
     ) = futures::try_join!(
         insights::compute(q, project, &card_rows, f, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
@@ -716,11 +717,22 @@ pub async fn board_reusing(
             curve_plan.as_ref().filter(|_| !reuse),
             &top_features,
         ),
+        // The sessions by agents (#1094): their own environment, so the
+        // blocks above never count them.
+        async {
+            if f.environment != openlens_event::DEFAULT_ENVIRONMENT {
+                return Ok::<_, EngineError>(None);
+            }
+            let m = map.map(|(m, _)| m);
+            let v = crate::agent_visitors::sessions(q, project, &src, m, f, span(30), now).await?;
+            Ok((v.sessions > 0).then_some(v))
+        },
     )?;
     if let Some(c) = b.curves.as_mut().filter(|_| !reuse) {
         c.features = feature_curves;
     }
     b.audience = audience;
+    b.agent_visitors = agent_visitors;
     b.plans = plan_moves;
     if !conversion.is_empty() {
         cards.extend(conversion);

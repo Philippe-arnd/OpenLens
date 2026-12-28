@@ -5,8 +5,9 @@
 //!
 //! `/api/v1/...` is the versioned prefix; `/api/...` stays as an alias.
 
-use axum::Json;
-use serde_json::{Map, Value, json};
+mod document;
+
+pub(crate) use document::{document, serve};
 
 /// `(method, path, scope, summary)` of every API route.
 pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
@@ -195,6 +196,30 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/tickets",
         "write",
         "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens measures its effect. OpenLens opens no issue.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/findings",
+        "read",
+        "What the agents and the owner concluded (#1144), by the priority they gave, then the latest: conclusion, reason, numbers read when it was written, author, date, and what changed since. `id` gives one with every version, `kind` and `subject` filter, `closed=true` adds the closed ones, `limit` 1 to 200 (default 50). `last_analysis` says when and by whom.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/findings",
+        "write",
+        "Record a conclusion (`kind`: release, ticket, feature, account or app; `subject`, `environment`, `conclusion`, `reason`, optional `priority`, `next_step`, `reads`). OpenLens reads the numbers itself from the `reads` named. One open finding per release, ticket, feature and account.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/findings/{finding}/revise",
+        "write",
+        "Write a new version of an open finding (`conclusion`, `reason`, optional `priority`, `next_step`, `reads`), with its numbers read again. The earlier versions stay.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/findings/{finding}/close",
+        "write",
+        "Close a finding, with its `reason`. It stays readable.",
     ),
     (
         "GET",
@@ -411,6 +436,42 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/uptime",
         "read",
         "Status, availability over a day and a week (planned maintenance left out, and how long), response times, maintenance windows, incidents of 30 days and the last checks.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rules",
+        "read",
+        "Alert rules (#1139): `rules` with key, `state` (`draft`, `active`, `paused`, `dismissed`), the rule in `words` and its fields (`rule`), who changed it last (`by`), when and why (`reason`), its last `check` (`outcome`: `ok`, `firing`, `small_sample`, `no_data`, `outside_hours`, `not_read`, `not_heard`; `value`, `base`, `sample`, `text`), `last_fired` and whether it is `firing`; `max`, the most a project may have.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/alert-rules/{key}",
+        "write",
+        "Create a rule or change the fields sent, over the stored ones (`null` clears one). `reason` is required. Fields: `state` (`active`, the default of a new rule, or `draft`), `measure` (`events`, `active_users`, `error_sessions`, `failed_requests`, `route_5xx`, `route_p95`, `route_requests`, `dependency_failures`, `success_event`, `web_vital`, `error_budget`, `new_error`), `subject` (a route `POST /api/orders`, a host, a feature key, a Web Vital), `condition` (`above`, `below`, `nothing`, `rises`, `falls`), `value`, `against` (`previous`, `day`, `week`), `window_minutes` (5 to 10080), `min_sample`, `from_hour`, `to_hour`, `days` (`mon` to `sun`), `tz` (required with hours or days), `wait_minutes`, `urgent` (not held by quiet hours). Production only. The author is the token's.",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project}/alert-rules/{key}",
+        "write",
+        "Remove a rule (`?reason=`, required); its history is kept and restores it.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/pause",
+        "write",
+        "Pause a rule: `reason`, and `until` (RFC 3339 or YYYY-MM-DD HH:MM in UTC) or `minutes`; neither: until `state: active` is sent. It sends nothing meanwhile and resumes by itself at the end.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/restore",
+        "write",
+        "Undo a change (`change`, an id of the history; the last one by default): the value before it comes back. Undoing a creation removes the rule (answers null), undoing a removal brings it back.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rule-history",
+        "read",
+        "The last 50 changes of the rule `?key=` (of every rule without it), newest first: id, key, `at`, `by`, `action`, `reason`, the rule `before` and `after` in words, and the fields that `moved` with both values.",
     ),
     (
         "GET",
@@ -697,6 +758,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/agent-visitors",
+        "read",
+        "The sessions browsing agents made (#1094), over the last `days` (1 to 30, default 30), counted in no number about people. Per agent: its name (the host whose key signed its requests) or `unknown`, `by` (`signature`: verified; `claim`: it says it signed, not verified; `automation`: the browser says it is automated; the last two are hints), its sessions and its task success. `unnamed_controls`: the clicked controls with no accessible name, which an agent or a screen reader cannot tell apart, with their page, a CSS selector, and the clicks of people and agents.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/live",
         "read",
         "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`.",
@@ -904,59 +971,3 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "Upload a source map for a release.",
     ),
 ];
-
-fn params(path: &str) -> Vec<Value> {
-    path.split('/')
-        .filter_map(|s| s.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
-        .map(|name| json!({"name": name, "in": "path", "required": true, "schema": {"type": "string"}}))
-        .collect()
-}
-
-/// The OpenAPI 3.1 document of [`ROUTES`], relative to `/api/v1`.
-pub(crate) fn document() -> Value {
-    let mut paths: Map<String, Value> = Map::new();
-    for (method, path, scope, summary) in ROUTES {
-        let rel = path.strip_prefix("/api").unwrap_or(path);
-        let mut op = json!({
-            "summary": summary,
-            "x-scope": scope,
-            "parameters": params(path),
-            "responses": {
-                "200": {"description": "OK", "content": {"application/json": {}}},
-                "default": {"description": "An error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-            },
-        });
-        if matches!(*method, "POST" | "PUT" | "PATCH") {
-            op["requestBody"] =
-                json!({"content": {"application/json": {"schema": {"type": "object"}}}});
-        }
-        if *scope != "none" {
-            op["security"] = json!([{"bearer": []}]);
-        }
-        let entry = paths.entry(rel.to_owned()).or_insert_with(|| json!({}));
-        entry[method.to_ascii_lowercase()] = op;
-    }
-    json!({
-        "openapi": "3.1.0",
-        "info": {"title": "OpenLens API", "version": env!("CARGO_PKG_VERSION")},
-        "servers": [{"url": "/api/v1"}, {"url": "/api", "description": "Unversioned alias"}],
-        "paths": paths,
-        "components": {
-            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
-            "schemas": {"Error": {
-                "type": "object",
-                "required": ["code", "message"],
-                "properties": {
-                    "code": {"type": "string", "enum": crate::apierr::CODES},
-                    "message": {"type": "string"},
-                    "error": {"type": "string", "deprecated": true},
-                },
-            }},
-        },
-    })
-}
-
-/// `GET /api/openapi.json`.
-pub(crate) async fn serve() -> Json<Value> {
-    Json(document())
-}

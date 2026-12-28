@@ -223,6 +223,18 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
             ))
             .await;
         }
+        // The rules the owner and the agent wrote (#1139): those over a day
+        // or more once an hour.
+        if minute % 5 == 3 {
+            Box::pin(openlens_engine::rules::pass::run(
+                state,
+                &p,
+                chrono::Utc::now(),
+                state.caches.network.last_offline(),
+                minute % 60 == 3,
+            ))
+            .await;
+        }
         Box::pin(cmd::flush_queue(state, &p.id, &s)).await;
         if s.traffic && minute.is_multiple_of(5) {
             let seen = Box::pin(cmd::traffic_stopped(

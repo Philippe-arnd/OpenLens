@@ -3,7 +3,9 @@
 use openlens_event::sdk_guess;
 use serde::Serialize;
 
-use super::{BOT_ENVIRONMENT, Resolution, Rules, by_host, check_pattern, with_alias};
+use super::{
+    AGENT_ENVIRONMENT, BOT_ENVIRONMENT, Resolution, Rules, by_host, check_pattern, with_alias,
+};
 
 /// Days a re-labelling reaches back by default (#484).
 pub const RELABEL_DAYS: i64 = 30;
@@ -40,13 +42,13 @@ pub fn covers(pattern: &str, host: &str) -> bool {
 /// Where a past event of `host`, stored as `stored`, goes when re-labelled
 /// (engine command `relabel_environment`, #484): the environment a newly
 /// detected event of that host gets from the current rules and aliases.
-/// `None` when it stays: already there, a bot, or a host the rules now
+/// `None` when it stays: already there, a bot, an agent, or a host the rules now
 /// `ignore` (re-labelling never deletes events). What the app set itself
 /// is not told apart once stored, so it moves too; the dry run shows each
 /// move first.
 #[must_use]
 pub fn relabel_target(rules: &Rules, seeded: bool, host: &str, stored: &str) -> Option<String> {
-    if stored == BOT_ENVIRONMENT {
+    if stored == BOT_ENVIRONMENT || stored == AGENT_ENVIRONMENT {
         return None;
     }
     let guess = sdk_guess(host);
@@ -136,6 +138,7 @@ mod tests {
         );
         assert_eq!(relabel_target(&r, true, h, "qa"), None, "already there");
         assert_eq!(relabel_target(&r, true, h, "bot"), None, "bots stay bots");
+        assert_eq!(relabel_target(&r, true, h, "agent"), None, "agents too");
         // A host with no rule and no pattern: unknown once seeded.
         assert_eq!(
             relabel_target(&r, true, "other.example.com", "production").as_deref(),

@@ -69,6 +69,18 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/projects/{project}/tickets", Api),
     ("POST", "/api/projects/{project}/tickets", Api),
     ("GET", "/api/projects/{project}/tickets/draft", Api),
+    ("GET", "/api/projects/{project}/findings", Api),
+    ("POST", "/api/projects/{project}/findings", Api),
+    (
+        "POST",
+        "/api/projects/{project}/findings/{finding}/revise",
+        Api,
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/findings/{finding}/close",
+        Api,
+    ),
     ("GET", "/api/projects/{project}/next-actions", Api),
     (
         "POST",
@@ -170,6 +182,21 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
         "/api/projects/{project}/alert-channels/{id}/test",
         Api,
     ),
+    // Alert rules (#1139).
+    ("GET", "/api/projects/{project}/alert-rules", Api),
+    ("PUT", "/api/projects/{project}/alert-rules/{key}", Api),
+    ("DELETE", "/api/projects/{project}/alert-rules/{key}", Api),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/pause",
+        Api,
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/restore",
+        Api,
+    ),
+    ("GET", "/api/projects/{project}/alert-rule-history", Api),
     ("GET", "/api/projects/{project}/maintenance", Api),
     ("POST", "/api/projects/{project}/maintenance", Api),
     (
@@ -241,6 +268,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/projects/{project}/frictions", Api),
     ("GET", "/api/projects/{project}/features/{key}/health", Api),
     ("GET", "/api/projects/{project}/handbook", Api),
+    ("GET", "/api/projects/{project}/agent-visitors", Api),
     ("GET", "/api/projects/{project}/subtraction", Api),
     ("GET", "/api/projects/{project}/searches", Api),
     ("GET", "/api/projects/{project}/ai-outcomes", Api),

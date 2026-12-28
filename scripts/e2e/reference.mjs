@@ -3,9 +3,12 @@
 // Afterwards CI runs `openlens-cli features push` and `verify`, which must
 // say ok with every feature fired (docs/agents/wire.md, step 6).
 import { chromium } from "playwright";
+// These scripts play people: without this, the browser says it is automated
+// and its sessions count as an agent's (#1094).
+const PERSON = { args: ["--disable-blink-features=AutomationControlled"] };
 
 const [app, url] = process.argv.slice(2);
-const browser = await chromium.launch();
+const browser = await chromium.launch(PERSON);
 const problems = [];
 
 async function as(user, steps) {

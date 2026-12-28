@@ -59,8 +59,10 @@ fn env_select(p: &EnvPick<'_>, e: &Environments, er: &crate::FormErrors, hint: M
         .chain(e.monitors.iter().map(|m| m.env.as_str()))
         .chain(e.hidden.iter().map(String::as_str));
     for n in used {
-        // `unknown` and `bot` are set by OpenLens, never by a rule.
-        if !names.contains(&n) && !["unknown", "bot", "ignore", "production", ""].contains(&n) {
+        // `unknown`, `bot` and `agent` are set by OpenLens, never by a rule.
+        if !names.contains(&n)
+            && !["unknown", "bot", "agent", "ignore", "production", ""].contains(&n)
+        {
             names.push(n);
         }
     }

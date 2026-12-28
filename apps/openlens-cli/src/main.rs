@@ -16,8 +16,11 @@ use clap::{Parser, Subcommand};
 use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
+mod agent_visitors;
+mod alert_rules;
 mod brief;
 mod commands;
+mod findings;
 mod frictions;
 mod handbook;
 mod impact;
@@ -382,6 +385,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Signals(cmd) => commands::signals::run(&client()?, cmd),
+        Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::Rhythm(args) => usage::rhythm(&client()?, args),
         Command::UseShape(args) => usage::shape(&client()?, args),
@@ -619,14 +623,10 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::NextActions { project, state } => {
-            let mut path = format!("/api/projects/{project}/next-actions");
-            if let Some(s) = state {
-                path.push_str(&format!("?state={s}"));
-            }
-            let (status, v) = client()?.call("GET", &path, None)?;
-            out(&v);
-            Ok(status == 200)
+            findings::next_actions(&client()?, project, state.as_deref())
         }
+        Command::AlertRules { action } => alert_rules::run(&client()?, action),
+        Command::Findings { action } => findings::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),

@@ -367,6 +367,7 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_commands::specs());
         // Planned maintenance (#563).
         tools.extend(crate::mcp_maintenance::specs());
+        tools.extend(crate::mcp_findings::specs());
         tools.extend(crate::mcp_change::specs());
         // Status announcements and incident updates (#562).
         tools.extend(crate::mcp_announcements::specs());
@@ -376,6 +377,8 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_tokens::specs());
         // Approval requests (#804).
         tools.extend(crate::mcp_approvals::specs());
+        // Alert rules (#1139).
+        tools.extend(crate::mcp_alert_rules::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -888,11 +891,13 @@ impl<A: Api> Tools for OpenLensTools<A> {
             // Tools over the commands only a page ran before (#525).
             _ => crate::mcp_commands::call(c, name, args)
                 .or_else(|| crate::mcp_maintenance::call(c, name, args))
+                .or_else(|| crate::mcp_findings::call(c, name, args))
                 .or_else(|| crate::mcp_change::call(c, name, args))
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
+                .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

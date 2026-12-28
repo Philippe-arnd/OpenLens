@@ -70,6 +70,7 @@ pub(crate) fn collect(
             "down" => "App down",
             "traffic" => "Traffic stopped",
             r if r.starts_with("error:") => "New error",
+            r if r.starts_with("rule:") => "Alert rule",
             _ => "Regression",
         };
         let mins = (end.unwrap_or(now.timestamp()) - start).max(0) / 60;

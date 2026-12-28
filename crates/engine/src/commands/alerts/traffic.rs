@@ -74,7 +74,7 @@ pub async fn traffic_stopped_at(
          count(CASE WHEN {then} THEN 1 END) AS same, \
          count(DISTINCT CASE WHEN {then} THEN date END) AS weeks, \
          CAST(max(timestamp) AS VARCHAR) AS last \
-         FROM raw_events WHERE date >= '{since}' AND environment <> 'bot' AND event NOT IN ('$request_stats', '$runtime_stats', '$client_stats', '$trace_filter')"
+         FROM raw_events WHERE date >= '{since}' AND environment NOT IN ('bot', 'agent') AND event NOT IN ('$request_stats', '$runtime_stats', '$client_stats', '$trace_filter')"
     );
     let Ok(r) = query.sql(project, &sql).await else {
         return Traffic::Unread;

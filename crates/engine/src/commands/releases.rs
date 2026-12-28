@@ -80,6 +80,30 @@ async fn list<H: Host>(
     Ok((r, p))
 }
 
+/// The releases of `environment` over the last 90 days, by name and first
+/// event (in the caller's zone, else UTC): what a finding can be about,
+/// and what tells how old one is (#1144).
+///
+/// # Errors
+/// The project is unknown, or its releases could not be read.
+pub(crate) async fn names<H: Host>(
+    host: &H,
+    caller: &Caller,
+    project: &str,
+    environment: &str,
+) -> Result<Vec<(String, String)>, Error> {
+    let input = ListInput {
+        project: project.to_owned(),
+        environment: Some(environment.to_owned()),
+    };
+    let (r, _) = list(host, caller, &input).await?;
+    Ok(r.releases
+        .into_iter()
+        .filter(|x| x.environment == environment)
+        .map(|x| (x.release, x.first_seen))
+        .collect())
+}
+
 /// The verdicts of the releases of `environment` in `r`.
 async fn judge<H: Host>(
     host: &H,

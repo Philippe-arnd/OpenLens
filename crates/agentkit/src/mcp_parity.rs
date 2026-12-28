@@ -58,6 +58,13 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alerts.uptime", "alerts"),
     ("alerts.settings", "alerts"),
     ("alerts.set", "set_alerts"),
+    // Alert rules (#1139).
+    ("rules.list", "alert_rules"),
+    ("rules.history", "alert_rules"),
+    ("rules.set", "set_alert_rule"),
+    ("rules.pause", "set_alert_rule"),
+    ("rules.remove", "set_alert_rule"),
+    ("rules.restore", "set_alert_rule"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),
@@ -67,6 +74,11 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alert_channels.test", "set_alerts"),
     ("alert_channels.inherit", "set_alerts"),
     ("tickets.target", "set_ticket_target"),
+    // Findings (#1144, D-209): `record_finding` with an id revises.
+    ("findings.list", "findings"),
+    ("findings.record", "record_finding"),
+    ("findings.revise", "record_finding"),
+    ("findings.close", "close_finding"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
     ("actions.propose", "propose_action"),
@@ -88,6 +100,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("explore.make_audience", "create_winback_flag"),
     ("explore.vitals", "vitals"),
     ("explore.audience", "audience"),
+    // The sessions browsing agents made (#1094).
+    ("visitors.agents", "agent_visitors"),
     ("explore.flows", "flows"),
     ("explore.live", "live"),
     // `GET /api/projects/{id}/board` runs it for a date range or a past

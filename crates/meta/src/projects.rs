@@ -178,6 +178,10 @@ impl Meta {
                 "job_runs",
                 "alert_channels",
                 "alert_deliveries",
+                "alert_rules",
+                "alert_rule_changes",
+                "findings",
+                "finding_versions",
                 "setup_notes",
                 "board_visits",
             ] {
