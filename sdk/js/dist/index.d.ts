@@ -50,6 +50,8 @@ export interface Dimensions {
      * user who signed up long before the wiring is not counted as new. Sent
      * on `$identify` only, never stored on the device. */
     created_at?: string | Date;
+    /** The seats the account pays (#1103). Sent on `$identify` only. */
+    seats?: number;
     /** Other properties flag rules can target (`seats`, `beta_tester`…): sent
      * to `/flags` to decide, never stored on events. At most 20. */
     properties?: Record<string, string | number | boolean>;
@@ -64,6 +66,10 @@ export interface SurveyDef {
 }
 /** Record an event. */
 export declare function track(event: string, props?: Props): void;
+/** A search in the app and how many results it gave. Its text is sent only when it found nothing. */
+export declare function search(query: string, opts: {
+    results: number;
+}): void;
 /** Mark a use of a feature (a task start), for features without a data-feature control. */
 export declare function feature(key: string, props?: Props): void;
 /** What the user says (#718): a free text (1,000 characters kept), optionally about a feature
@@ -99,6 +105,7 @@ declare const _default: {
     track: typeof track;
     feature: typeof feature;
     feedback: typeof feedback;
+    search: typeof search;
     isEnabled: typeof isEnabled;
     variant: typeof variant;
     reset: typeof reset;
