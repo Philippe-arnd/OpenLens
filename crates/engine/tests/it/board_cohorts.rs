@@ -145,12 +145,12 @@ async fn roll_up(root: &std::path::Path) -> Vec<chrono::NaiveDate> {
 
 /// The cohort blocks of a board, in a stable order.
 fn cohorts(b: &Board) -> String {
-    let mut cards: Vec<String> = b
-        .insights
+    let mut compared: Vec<String> = b
+        .comparisons()
         .iter()
-        .map(|c| format!("{} {} | {} | {}", c.kind, c.subject, c.title, c.evidence))
+        .map(|c| format!("{} {} | {}", c.kind, c.subject, c.line()))
         .collect();
-    cards.sort();
+    compared.sort();
     let mut completed: Vec<_> = b
         .features
         .iter()
@@ -158,7 +158,7 @@ fn cohorts(b: &Board) -> String {
         .collect();
     completed.sort();
     format!(
-        "readiness {}\nresurrected {}\nretention {:?}\njourneys {:?}\ncards {cards:?}\ncompleted {completed:?}",
+        "readiness {}\nresurrected {}\nretention {:?}\njourneys {:?}\ncompared {compared:?}\ncompleted {completed:?}",
         b.readiness.judged_users, b.users.resurrected, b.retention, b.journeys
     )
 }

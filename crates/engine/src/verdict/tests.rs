@@ -116,8 +116,6 @@ fn with_success_events_the_value_is_task_completion_else_sessions_with_a_task() 
 
 #[test]
 fn a_new_error_group_is_listed_with_its_users() {
-    // The insight card's own rule still stands (#1149).
-    assert!(errors_regressed(400, 80, 500, 10));
     let mut fresh = side("v2", 120, 400, 8);
     fresh.new_errors = (0..NEW_ERRORS_LISTED + 2)
         .map(|i| NewError {

@@ -2,15 +2,9 @@
 //! *Latest release* cell reads it. It is compared as the Releases page
 //! compares it ([`crate::verdict`]), by the server next to the board and
 //! cached with it: numbers, and no verdict.
-//!
-//! When the owner or their agent concluded that it *regressed* (#1144),
-//! [`lead`] gives that finding with its author and date and the measures
-//! grouped by layer beside it: `tickets.draft` writes the issue from it
-//! (#615).
 
 use serde::Serialize;
 
-use crate::Board;
 use crate::verdict::{Check, Report};
 
 /// The newest release of the board's environment, compared.
@@ -97,28 +91,6 @@ pub(crate) fn points((lo, hi): (f64, f64)) -> String {
     format!("{:+.1} to {:+.1} points", lo * 100.0, hi * 100.0)
 }
 
-/// The lead card of a release its finding says regressed (#615, #1145):
-/// the author's words, with the measures beside them.
-#[derive(Debug, Clone, Serialize)]
-pub struct Lead {
-    /// The release.
-    pub release: String,
-    /// What it is compared with.
-    pub previous: Option<String>,
-    /// Sessions on each (this release, before).
-    pub sessions: (i64, Option<i64>),
-    /// What the finding concludes.
-    pub headline: String,
-    /// The author's reason, who wrote it and when.
-    pub evidence: String,
-    /// What the author says to do first, or where the measures are.
-    pub next_step: String,
-    /// The measures by layer, the layers with none left out.
-    pub layers: Vec<Layer>,
-    /// The KPI a ticket follows: none, a finding names no metric.
-    pub metric: Option<String>,
-}
-
 /// Rows a layer shows at most.
 const MAX_ROWS: usize = 10;
 
@@ -152,31 +124,6 @@ fn shown(c: &Check, v: f64) -> String {
         _ if c.share => format!("{:.1}%", v * 100.0),
         _ => format!("{v:.1}"),
     }
-}
-
-/// The lead of a release whose finding concludes that it regressed; none
-/// without that finding, whatever the numbers.
-#[must_use]
-pub fn lead(r: &Report) -> Option<Lead> {
-    let f = r
-        .finding
-        .as_ref()
-        .filter(|f| f.latest.said.conclusion == "regressed")?;
-    Some(Lead {
-        release: r.release.clone(),
-        previous: r.previous_release.clone(),
-        sessions: (r.current.sessions, r.previous.as_ref().map(|p| p.sessions)),
-        headline: f.headline(),
-        evidence: format!("{} ({})", f.latest.said.reason, f.byline()),
-        next_step: f
-            .latest
-            .said
-            .next_step
-            .clone()
-            .unwrap_or_else(|| format!("Open the measures of {} and decide.", r.release)),
-        layers: layers(r),
-        metric: None,
-    })
 }
 
 /// A comparison's measures by layer: Browser, Backend (#623) and Features,
@@ -224,23 +171,10 @@ pub fn layers(r: &Report) -> Vec<Layer> {
         .collect()
 }
 
-impl Board {
-    /// The lead of a latest release found regressed (#615, #1145); none
-    /// otherwise.
-    #[must_use]
-    pub fn release_lead(&self) -> Option<Lead> {
-        self.latest_release
-            .as_ref()
-            .and_then(LatestRelease::report)
-            .and_then(lead)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::audience::Audience;
-    use crate::findings::Finding;
     use crate::verdict::{NewError, Side, compare};
 
     fn side(release: &str, users: i64, sessions: i64, bad: i64) -> Side {
@@ -257,43 +191,6 @@ mod tests {
         }
     }
 
-    /// Release v2 compared with v1, `new` its numbers, with the finding on
-    /// it.
-    fn board(new: &Side, finding: Option<Finding>) -> Board {
-        let before = side("v1", 150, 500, 10);
-        let mut r = compare(Audience::Normal, "production", new, Some(&before), 30, &[]);
-        r.set_finding(finding);
-        Board {
-            latest_release: Some(LatestRelease::Compared(Box::new(r))),
-            ..Board::default()
-        }
-    }
-
-    #[test]
-    fn only_a_finding_leads_with_its_author_whatever_the_numbers() {
-        // One session in five hits an error on v2, one in fifty on v1:
-        // numbers, and nobody has concluded.
-        let bad = side("v2", 120, 400, 80);
-        let b = board(&bad, None);
-        assert!(b.release_lead().is_none());
-        // The agent concludes: its words lead, once, with who and when.
-        let f = crate::findings::tests::on_release("v2", "regressed", Some("Fix the export."));
-        let b = board(&bad, Some(f));
-        let l = b.release_lead().unwrap();
-        assert_eq!(l.headline, "Release v2: regressed");
-        assert!(l.evidence.contains("by agent"), "{}", l.evidence);
-        assert_eq!(l.next_step, "Fix the export.");
-        // Another conclusion, or nothing compared: nothing leads.
-        let f = crate::findings::tests::on_release("v2", "healthy", None);
-        let healthy = board(&bad, Some(f));
-        assert!(healthy.release_lead().is_none());
-        let none = Board {
-            latest_release: Some(LatestRelease::NoRelease),
-            ..healthy
-        };
-        assert!(none.release_lead().is_none());
-    }
-
     #[test]
     fn the_layers_give_each_measure_with_its_interval_and_samples() {
         let mut v2 = side("v2", 120, 400, 80);
@@ -305,9 +202,9 @@ mod tests {
             server,
         };
         v2.new_errors = vec![error("in the page", false), error("on the server", true)];
-        let b = board(&v2, None);
-        let r = b.latest_release.as_ref().and_then(LatestRelease::report);
-        let all = layers(r.unwrap());
+        let v1 = side("v1", 150, 500, 10);
+        let r = compare(Audience::Normal, "production", &v2, Some(&v1), 30, &[]);
+        let all = layers(&r);
         let browser = all.iter().find(|x| x.name == "Browser").unwrap();
         let errors = &browser.rows[0];
         assert_eq!(errors.label, "Sessions with errors");

@@ -272,9 +272,12 @@ async fn requests_that_never_reached_the_server_are_no_regression() {
     let (_n, not) = store(at, Server::NotReceived);
     let b = board(&not, "p", &Filters::default(), None).await.unwrap();
     assert!(
-        b.insights.iter().all(|i| i.kind != "release_regression"),
+        b.comparisons()
+            .iter()
+            .filter(|c| c.kind == "release_errors")
+            .all(|c| c.difference.is_some_and(|d| d.abs() < f64::EPSILON)),
         "{:?}",
-        b.insights
+        b.compared
     );
     assert!(b.sessions.error_rate.abs() < f64::EPSILON, "not errors");
 }

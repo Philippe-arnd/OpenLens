@@ -191,13 +191,9 @@ fn a_finding_on_a_feature_comes_first_with_its_words() {
     );
     assert_eq!(keys(&s)[..3], ["reports", "editor", "export"]);
     let reports = &s.features[0];
-    assert!(reports.why.contains("Nobody asked for it."));
-    // A ticket can be drafted for any feature not retiring yet.
-    assert_eq!(reports.verdict, "retire");
-    let plan = reports.retire.as_ref().unwrap();
-    assert_eq!(plan.flag, "retire-reports");
-    assert_eq!(plan.yaml, "- key: reports\n  stage: retiring");
-    assert_eq!(one(&s, "legacy").verdict, "retiring");
+    assert!(reports.why().contains("Nobody asked for it."));
+    // Without one, its use says it.
+    assert!(one(&s, "export").why().contains("used it in"));
     // Findings that could not be read are said, never taken for none.
     v.findings = Err("disk".into());
     let s = review(
@@ -314,8 +310,8 @@ fn a_retirement_flag_names_its_feature() {
     assert_eq!(retired_by("beta-export"), None);
     // A key too long for a flag gets no plan.
     let long = "a".repeat(60);
-    let m = openlens_featuremap::parse(&format!("features:\n  - key: {long}\n    name: Long\n"))
-        .map
-        .unwrap();
-    assert!(plan(&m.features[0]).is_none());
+    assert!(plan(&long).is_none());
+    let p = plan("export").unwrap();
+    assert_eq!(p.flag, "retire-export");
+    assert!(p.steps[0].contains("`stage: retiring` on `export`"));
 }

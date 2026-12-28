@@ -1,6 +1,7 @@
 //! Tickets as commands (#245, #503): close the DMAIC loop. A finding
-//! (insight card, error group, goal, map health finding, regressed
-//! release, slowing route) is drafted as a ticket for a coding agent
+//! (a recorded one, a comparison of `insights`, an error group, a goal, a
+//! map health finding, a release found regressed, a slowing route, a
+//! feature to retire) is drafted as a ticket for a coding agent
 //! (problem, evidence, links, hypothesis, success metric, acceptance
 //! criteria): `tickets.draft`.
 //!
@@ -28,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::Filters;
 use crate::goals;
+use crate::insights::found::kind_of;
 
+mod compared;
 mod hourly;
 mod learning;
 mod measure;
@@ -120,6 +123,17 @@ pub struct Ticket {
     pub recorded: bool,
 }
 
+/// What a kind of finding puts in its ticket: title, problem, evidence,
+/// links, metric and hypothesis.
+pub(crate) type Parts = (
+    String,
+    String,
+    Vec<String>,
+    Vec<String>,
+    Option<String>,
+    String,
+);
+
 /// A drafted ticket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Draft {
@@ -157,7 +171,7 @@ fn fmt(v: f64, share: bool) -> String {
 
 /// The ticket for a finding, from what the board shows now. `host_url`
 /// is the app's public address, for the links. `flag` names the flag the
-/// change will ship behind; a flag card names its own.
+/// change will ship behind; a comparison of a flag names its own.
 ///
 /// # Errors
 /// Why it cannot be drafted, for the person.
@@ -172,10 +186,11 @@ pub async fn draft<H: Host>(
     let flag = match flag.map(str::trim).filter(|f| !f.is_empty()) {
         Some(f) if crate::insights::valid_flag(f) => Some(f.to_owned()),
         Some(_) => return Err("A flag key is lowercase letters, digits, - and _.".into()),
-        // A flag card (#704): the change ships behind that flag.
+        // A comparison of a flag (#704): the change ships behind that flag.
         None => match (kind, subject.split_once(':')) {
-            ("insight", Some(("flag_regression" | "flag_win", key)))
-                if crate::insights::valid_flag(key) =>
+            ("insight", Some((k, key)))
+                if matches!(kind_of(k, key), "flag_errors" | "flag_value")
+                    && crate::insights::valid_flag(key) =>
             {
                 Some(key.to_owned())
             }
@@ -196,125 +211,18 @@ pub async fn draft<H: Host>(
         .releases
         .first()
         .map_or("—".to_owned(), |r| r.release.clone());
-    let feature_of = |s: &str| {
-        map.as_ref()
-            .and_then(|(m, _)| {
-                m.features
-                    .iter()
-                    .find(|x| x.key == s && x.success.is_some())
-            })
-            .map(|x| x.key.clone())
-    };
-    let (title, problem, evidence, links, metric, hypothesis): (
-        String,
-        String,
-        Vec<String>,
-        Vec<String>,
-        Option<String>,
-        String,
-    ) = match kind {
+    let (title, problem, evidence, links, metric, hypothesis): Parts = match kind {
+        // A comparison `insights` lists: `<kind>:<subject>` (#1148).
         "insight" => {
-            let (k, s) = subject.split_once(':').unwrap_or((subject, ""));
-            let on_board = b
-                .insights
-                .iter()
-                .find(|c| c.kind == k && c.subject == s)
-                .cloned();
-            let c = match on_board {
-                Some(c) => c,
-                // A friction across recordings (#961, D-155):
-                // `friction:<page>:<element>`, from the insights' cards.
-                None if k == "friction" && s.contains(':') => {
-                    super::frictions::cards(host, p, None)
-                        .await
-                        .into_iter()
-                        .find(|c| c.subject == s)
-                        .ok_or("This card is not among the insights any more.")?
-                }
-                // What unhappy sessions have in common (#1085, D-181):
-                // `unhappy:<family>:<what>`, from the insights' cards.
-                None if k == "unhappy" => crate::unhappy::read::cards(host, p, &f)
-                    .await
-                    .map(|(cards, _)| cards)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|c| c.subject == s)
-                    .ok_or("This card is not among the insights any more.")?,
-                None => return Err("This card is not on the board any more.".into()),
-            };
-            // An `unhappy` card measures the share of *Not great* answers
-            // (#1124, D-187) on its feature's pages when it has one (the
-            // feature used, or the page of the friction or the poor
-            // vital), else in the whole app.
-            let about = match (c.kind, &map) {
-                ("unhappy", Some((m, _))) => crate::outcomes::card_feature(m, c.kind, &c.subject)
-                    .unwrap_or_default()
-                    .to_owned(),
-                _ => c.subject.clone(),
-            };
-            let known = |f: &str| {
-                map.as_ref()
-                    .is_some_and(|(m, _)| m.features.iter().any(|x| x.key == f))
-            };
-            let metric = match (c.kind, feature_of(&about)) {
-                ("unhappy", _) if known(&about) => format!("not_great:{about}"),
-                ("unhappy", _) => crate::not_great::KPI.to_owned(),
-                (_, Some(f)) => format!("success:{f}"),
-                (_, None) => "error_rate".to_owned(),
-            };
-            let mut links = vec![
-                format!("Focus board: {base}"),
-                format!("Replays: {base}/replays"),
-            ];
-            links.extend(
-                c.sessions
-                    .iter()
-                    .map(|id| format!("Not great session: {base}/replays/{id}")),
-            );
-            (
-                c.title.clone(),
-                c.title.clone(),
-                vec![c.evidence.clone()],
-                links,
-                Some(metric),
-                format!(
-                    "If we act on it ({}), the metric below improves.",
-                    c.next_step
-                ),
-            )
+            compared::draft(host, p, &b, map.as_ref().map(|(m, _)| m), &base, subject).await?
         }
-        // The board's lead when the latest release regressed (#615):
+        // A release an open finding says regressed (#615, #1148):
         // `<environment>:<release>`.
         "release" => {
-            let (env, rel) = subject
+            let at = subject
                 .split_once(':')
                 .ok_or("Name the environment and the release.")?;
-            let fe = Filters {
-                environment: env.to_owned(),
-                ..f.clone()
-            };
-            let on = host
-                .board(&p.id, &fe, map.as_ref().map(|(m, v)| (m, *v)))
-                .await
-                .map_err(|e| e.to_string())?;
-            let l = on
-                .release_lead()
-                .filter(|l| l.release == rel)
-                .ok_or("No open finding says this release regressed.")?;
-            (
-                format!("Fix the regression of {rel}"),
-                l.headline.clone(),
-                vec![l.evidence.clone()],
-                vec![
-                    format!("Releases: {base}/releases?env={env}"),
-                    format!("Focus board: {base}"),
-                ],
-                l.metric.clone(),
-                format!(
-                    "If we fix what {rel} broke ({}), the metric below gets back to its level before {rel}.",
-                    l.next_step
-                ),
-            )
+            super::actions::noted::regressed(host.meta(), &p.id, &base, at)?
         }
         "error" => {
             let src = crate::source(map.as_ref().map(|(m, _)| m));
@@ -439,7 +347,7 @@ pub async fn draft<H: Host>(
                 ),
             )
         }
-        // A candidate of the subtraction review (#1082, D-176): `<feature>`.
+        // A feature its owner or their agent decided to retire (#1082, D-176): `<feature>`.
         "retire" => {
             let (m, v) = map.as_ref().ok_or("No feature map.")?;
             let x = crate::subtraction::read(host, &p.id, &f.environment, m, *v)
@@ -447,11 +355,9 @@ pub async fn draft<H: Host>(
                 .map_err(|e| e.to_string())?
                 .features
                 .into_iter()
-                .find(|x| x.key == subject && matches!(x.verdict, "retire" | "simplify"))
-                .ok_or("The subtraction review does not list this feature to retire any more.")?;
-            let plan = x
-                .retire
-                .as_ref()
+                .find(|x| x.key == subject)
+                .ok_or("No feature of the map has this key.")?;
+            let plan = crate::subtraction::plan(&x.key)
                 .ok_or("Its key is too long for a flag key (64 characters).")?;
             let steps: String = plan
                 .steps
@@ -465,7 +371,7 @@ pub async fn draft<H: Host>(
                     x.name,
                     flag.as_deref().unwrap_or(&plan.flag)
                 ),
-                format!("{}\n\nRetire it as a measured change:\n\n{steps}", x.why),
+                format!("{}\n\nRetire it as a measured change:\n\n{steps}", x.why()),
                 x.evidence(),
                 vec![
                     format!("Feature: {base}/features/{}", x.key),
@@ -636,16 +542,17 @@ impl Command for List {
 pub struct FindingInput {
     /// Project id.
     pub project: String,
-    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire`.
+    /// `insight`, `release`, `error`, `goal`, `map`, `route`, `retire` or
+    /// `finding`.
     pub kind: String,
-    /// The finding within its kind (`<kind>:<subject>` of an insight
-    /// card, an error fingerprint, a goal id, `<kind>:<feature>` of a map
+    /// The finding within its kind (`<kind>:<subject>` of a comparison
+    /// `insights` lists, `<environment>:<release>`, an error fingerprint, a goal id, `<kind>:<feature>` of a map
     /// finding).
     pub subject: String,
     /// The app's public address, for the links in the ticket.
     pub host: String,
     /// The flag the change will ship behind (#704): its sessions are then
-    /// compared with the others. A flag card names its own.
+    /// compared with the others. A comparison of a flag names its own.
     #[serde(default)]
     pub flag: Option<String>,
 }

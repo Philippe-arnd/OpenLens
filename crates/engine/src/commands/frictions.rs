@@ -2,7 +2,7 @@
 //! friction moments of the recorded sessions of a window grouped by
 //! (kind, page, element). `GET /api/projects/{id}/frictions`,
 //! `openlens-cli frictions` and the MCP `frictions` tool run it; the
-//! insights and the tickets read its top groups as `friction` cards. The
+//! insights and the tickets read its groups as `friction` comparisons. The
 //! rules are in [`crate::frictions`].
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -485,28 +485,6 @@ async fn compute_with<H: Host>(
     })
 }
 
-/// What `tickets.draft` writes a ticket about a friction from (#961): the
-/// groups of the default window, of `release` when given, each a subject
-/// `insights` may list. None when they cannot be computed.
-pub(crate) async fn cards<H: Host>(
-    host: &H,
-    p: &Project,
-    release: Option<&str>,
-) -> Vec<crate::Insight> {
-    let f = Filter {
-        release: release.map(str::to_owned),
-        pick: Pick {
-            compared: true,
-            ..Pick::default()
-        },
-        ..Filter::default()
-    };
-    match compute(host, p, frictions::DEFAULT_DAYS, &f, false).await {
-        Ok(r) => frictions::cards(&r.groups, frictions::DEFAULT_DAYS),
-        Err(_) => Vec::new(),
-    }
-}
-
 /// Every friction group of the default window as a candidate (#1149), in
 /// `environment`, of `release` when given.
 pub(crate) async fn candidates<H: Host>(
@@ -532,7 +510,7 @@ pub(crate) async fn candidates<H: Host>(
 /// The friction groups the board shows (#1060).
 pub struct BoardFrictions {
     /// The [`frictions::CARDS`] that touched the most sessions
-    /// ([`frictions::card_groups`]).
+    /// ([`frictions::element_groups`]).
     pub groups: Vec<Group>,
     /// Recordings whose frictions were not cached yet, left out: the
     /// caller derives them apart ([`derive_board`]).
@@ -571,7 +549,7 @@ pub async fn board_groups<H: Host>(
         .await
         .ok()?;
     Some(BoardFrictions {
-        groups: frictions::card_groups(&r.groups)
+        groups: frictions::element_groups(&r.groups)
             .into_iter()
             .take(frictions::CARDS)
             .cloned()
