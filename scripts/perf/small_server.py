@@ -360,8 +360,9 @@ def traffic(server, minutes):
         "lost": None if kept is None else events - kept,
         "capture_ms": sent["latency_ms"],
         "cpu_percent": round(since_start["usage_usec"] / 1e4 / elapsed / CPUS, 1),
-        # The share of the 100 ms periods in which it asked for more.
-        "cpu_short_percent": round(100 * since_start["nr_throttled"] / max(1, since_start["nr_periods"]), 1),
+        # The share of the time, in periods of 100 ms, in which it asked for
+        # more. Not of `nr_periods`, which leaves out those it slept through.
+        "cpu_short_percent": round(100 * since_start["nr_throttled"] / (elapsed * 10), 1),
         "board_loads": len(loads),
         "board_loads_failed": sum(not p["ok"] for p in loads),
         "board_open_s": spread([p["s"] for p in loads if p["ok"]]),

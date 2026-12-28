@@ -76,8 +76,11 @@ def disk_per_event(*folders):
     return read
 
 
-# Numbers with no target.
+# Numbers with no target. The app is about the size asked for: a small one
+# holds more events, since the profile samples only the busy ones.
 ALSO = [
+    ("Events in the app", lambda d: get(d, "generator", "events"), ""),
+    ("People a day", lambda d: get(d, "generator", "persona", "daily_users"), ""),
     ("Start-up work", lambda d: get(d, "steps", "start-up", "s"), "s"),
     ("Default board, another time zone, computed", page("board in another zone"), "s"),
     ("Open board, one computation (median)", lambda d: scaled(traffic("board_compute_ms", "p50")(d), 1000), "s"),
@@ -193,8 +196,13 @@ def main():
         row(["Column", "Bytes per event", "Share"])
         row(["---", "---:", "---:"])
         columns = sorted(events["columns"].items(), key=lambda c: -c[1])
-        rest = events["bytes"] - sum(events["columns"].values())
-        for name, size in [*((f"`{c}`", s) for c, s in columns), ("footers and indexes", rest)]:
+        light = [c for c in columns if c[1] < 0.01 * events["rows"]]
+        rows = [(f"`{name}`", size) for name, size in columns[:len(columns) - len(light)]]
+        if light:
+            names = ", ".join(f"`{name}`" for name, _ in sorted(light))
+            rows.append((f"{len(light)} columns under 0.01 each: {names}", sum(size for _, size in light)))
+        rows.append(("footers and indexes", events["bytes"] - sum(events["columns"].values())))
+        for name, size in rows:
             row([name, f"{size / events['rows']:.2f}", f"{100 * size / events['bytes']:.1f} %"])
         print("\n</details>")
 
