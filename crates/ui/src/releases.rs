@@ -241,6 +241,7 @@ pub fn releases(
             @if let Some(l) = &r.latest {
                 (crate::release_verdict::latest(p.id, l, &r.timezone))
             }
+            (crate::release_impact::card(&r.armed))
             details.card.disclose {
                 summary { h2 { "How releases are judged" } (icon("chev")) }
                 div.body {
@@ -359,6 +360,7 @@ mod tests {
             deploys: Vec::new(),
             deploy_hook: None,
             notes: Default::default(),
+            armed: Vec::new(),
             latest: None,
         };
         let hook = HookView {
@@ -428,6 +430,7 @@ mod tests {
             deploys: Vec::new(),
             deploy_hook: None,
             notes: Default::default(),
+            armed: Vec::new(),
             latest: None,
         };
         let hook = HookView {
@@ -515,6 +518,7 @@ mod tests {
                 deploys: Vec::new(),
                 deploy_hook: None,
                 notes: Default::default(),
+                armed: Vec::new(),
                 latest: Some(LatestVerdict {
                     release: "v2".into(),
                     environment: "production".into(),

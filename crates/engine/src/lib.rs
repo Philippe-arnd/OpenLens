@@ -78,6 +78,9 @@ pub mod forms;
 pub mod frictions;
 pub mod goals;
 pub mod handbook;
+/// The impact of a change before its merge, and the guardrails its release
+/// lists first (#1089, D-247).
+pub mod impact;
 pub mod inforce;
 mod insights;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).

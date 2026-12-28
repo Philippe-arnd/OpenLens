@@ -53,6 +53,7 @@ mod pages;
 mod portfolio;
 mod privacy;
 mod reach;
+mod release_impact;
 mod releases;
 mod replay_csp;
 mod replay_story;

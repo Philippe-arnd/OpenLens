@@ -167,6 +167,7 @@ impl Meta {
                 "release_maps",
                 "release_attribution",
                 "release_attribution_features",
+                "release_impacts",
                 "deploy_hooks",
                 "deploys",
                 "maintenance_windows",

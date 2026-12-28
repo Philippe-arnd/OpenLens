@@ -38,6 +38,7 @@ pub mod flags;
 pub mod frictions;
 pub mod goals;
 pub mod goto;
+pub mod impact;
 pub mod in_flight;
 pub mod instance_status_page;
 pub mod jobs;
@@ -163,6 +164,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<deploys::Record>(),
     // A release recorded by its deploy step (#521).
     spec::<deploys::RecordRelease>(),
+    // The impact of a change, read before its merge and recorded against
+    // the commit that ships it (#1089).
+    spec::<impact::GetImpact>(),
+    spec::<impact::Arm>(),
     // Ask's lookups and its confirmed flag change (#508).
     spec::<ask::Board>(),
     spec::<ask::Feature>(),

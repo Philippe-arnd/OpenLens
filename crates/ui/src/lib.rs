@@ -81,6 +81,7 @@ mod people;
 mod portfolio;
 mod profile;
 mod project_settings;
+mod release_impact;
 mod release_notes;
 mod release_runtime;
 mod release_verdict;

@@ -407,6 +407,11 @@ pub struct Report {
     pub current: Side,
     /// The numbers of the release before.
     pub previous: Option<Side>,
+    /// The guardrails recorded for its commit before it shipped (#1089,
+    /// D-247), each with its value then: read them first. Shown, never
+    /// judged. Filled by `releases.report`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armed: Option<crate::impact::Armed>,
     /// Every number compared.
     pub checks: Vec<Check>,
     /// Runtime health shown next to the release before (#610): RSS and its
@@ -681,6 +686,7 @@ pub fn compare_for(
         age_hours,
         current: c.clone(),
         previous: previous.cloned(),
+        armed: None,
         checks,
         runtime: c
             .runtime

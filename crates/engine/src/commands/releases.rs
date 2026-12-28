@@ -130,15 +130,17 @@ async fn judge_some<H: Host>(
         Some((m, _)) => m.current_key(&k).map_or_else(|| k.clone(), str::to_owned),
         None => k,
     };
+    // What the deploy step recorded (#1089), then what the git host's list
+    // of files says (#576): the latter wins.
     let touched: HashMap<String, Vec<String>> =
-        crate::release_features::by_release(host.meta(), project, environment)
+        crate::impact::armed_features(host.meta(), project, environment)
             .into_iter()
-            .map(|(release, fs)| {
-                (
-                    release,
-                    fs.into_iter().map(|f| current_key(f.key)).collect(),
-                )
-            })
+            .chain(
+                crate::release_features::by_release(host.meta(), project, environment)
+                    .into_iter()
+                    .map(|(release, fs)| (release, fs.into_iter().map(|f| f.key).collect())),
+            )
+            .map(|(release, keys)| (release, keys.into_iter().map(&current_key).collect()))
             .collect();
     let scope = Scope {
         environment,
@@ -176,6 +178,7 @@ impl Command for List {
             .filter(|e| !e.is_empty())
             .unwrap_or(releases::PRODUCTION)
             .to_owned();
+        r.armed = crate::impact::armed(host.meta(), &p.id, &judged);
         let reports = judge(host, &p.id, &judged, &r).await?;
         r.audience = reports.first().map(|x| x.audience);
         // The newest judged release by layer, with its routes that got
@@ -271,6 +274,10 @@ impl Command for ReleaseReport {
             .into_iter()
             .find(|x| x.release == release)
             .ok_or_else(|| Error::Invalid(format!("No release {release} in {env}.")))?;
+        report.armed = crate::impact::armed(host.meta(), &p.id, &env)
+            .into_iter()
+            .find(|x| x.release == release)
+            .map(|x| x.armed);
         report.notes = Some(crate::release_git::notes(host, &p.id, &env, &release));
         // The app outcomes behind the features it touched (#1077, D-171).
         let touched: Vec<String> = report

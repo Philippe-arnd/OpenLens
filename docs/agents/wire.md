@@ -73,6 +73,38 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
 
    Recording a release is idempotent: the same commit recorded again in the same environment adds nothing. The answer then says `"duplicate": true` and gives the stored release (its time and range do not move; a range start or first commit time it lacked is filled in), and the CLI prints `duplicate, already recorded` on stderr. A deploy job that runs twice for one commit needs no check of its own before it records.
 
+   The CLI also records which measures the release should be read on first (#1089): it matches the files of the range against the map's `paths`, and `release_report` gives them in `armed`, with their values from before the release. The output's `impact` says what was recorded, or why not. When you record releases without the CLI, call `arm_release` with the same commit.
+5e. **Impact on each pull request (optional).** Before a merge, `openlens-cli impact --base origin/main --markdown` says which features the change touches, who uses them, and which measures to read first once it ships. It only reads: give the job a `read` token of its own, never the deploy step's. OpenLens has no access to the repository, so the workflow posts the text with its own token:
+
+   ```yaml
+   on: pull_request
+   permissions:
+     contents: read
+     pull-requests: write           # to post the comment
+   jobs:
+     impact:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v4
+           with:
+             fetch-depth: 0         # the history, to compare the branches
+         - uses: Philippe-arnd/OpenLens/actions/openlens-release@<OpenLens version tag>
+           id: openlens
+           with:
+             impact: true
+             server: ${{ vars.OPENLENS_SERVER }}
+             token: ${{ secrets.OPENLENS_READ_TOKEN }}
+             project: <id>
+         - if: steps.openlens.outputs.markdown != ''
+           env:
+             GH_TOKEN: ${{ github.token }}
+             PR: ${{ github.event.pull_request.number }}
+             FILE: ${{ steps.openlens.outputs.markdown }}
+           run: gh pr comment "$PR" --body-file "$FILE" --edit-last --create-if-none
+   ```
+
+   The text holds usage numbers and revenue. On a public repository the comment and the job's summary are public: ask the operator before you add this job there. A pull request from a fork gets no secret, and the action then skips with a notice. A feature added by the pull request itself is not in the map OpenLens reads yet, so its files are listed as belonging to no feature.
+
    **Merged by a bot with `GITHUB_TOKEN`?** GitHub starts no `on: push` workflow for a push made with `GITHUB_TOKEN`, so behind an auto-merge workflow that uses it the action above never runs. Use the deploy hook (5c) instead, or start the release job with a `workflow_dispatch` call from the merge workflow.
 6. **Verify.** Load a page of the app and click through the main features, then run `openlens-cli verify --project <id>`. It must say `"ok": true`: events arrive, users are identified with a role, a release is tagged, and the map is pushed. It also lists each feature's events, so a feature at 0 has not fired yet. Its check `visitor linked to the person` sends a test anonymous page view, then an `$identify` linking that id (a test person marked internal, in `development`, so it counts in no production number), and waits up to 45 s for the page view to belong to the person; its `detail` also says when the project has a single production host (no landing page to link). It does not change `ok`.
 7. **Keep it current.** Add the block printed by `openlens-cli rules` to the app's own `AGENTS.md` (or `CLAUDE.md`). In short:
