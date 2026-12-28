@@ -35,6 +35,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - Also `POST /api/projects/{id}/impact` and the MCP tool `change_impact`, with a read token. With `--markdown`, or the new `impact` input of the `openlens-release` action, the app's CI gets a text to post on the pull request with its own token.
   - `openlens-cli release` records these measures against the commit it ships (also `PUT /api/projects/{id}/impact/{commit}` and MCP `arm_release`, write token). The release then lists them first: *Read first* on the Releases page, `armed` in `release_report`.
   - Counts only. The last 200 records of a project are kept, for 90 days.
+- **Real journeys as end-to-end tests** (#1093, D-248): `openlens-cli journeys`, the MCP tool `real_journeys` and `GET /api/projects/{id}/journeys` give the most frequent paths people took to each success event, page by page, with their clicks, how often each is taken and how often it succeeds. An agent turns them into tests in the app's own framework (docs/agents/wire.md, step 5f).
+  - Paths aim to cover 80% of the successful sessions, 10 per event at most, and the export says what they do cover.
+  - No personal data: a page keeps only the words the feature map declares, a click only its author's name, and nothing fewer than 3 people did is told.
+  - `examples/notes-ssr/e2e` has a spec and its test, which fails when a planted change breaks a journey.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.
   - Files that belong to no feature are listed. Counts only: no user, account, feedback text or error message.

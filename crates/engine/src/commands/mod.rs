@@ -41,6 +41,7 @@ pub mod in_flight;
 mod input;
 pub mod instance_status_page;
 pub mod jobs;
+pub mod journeys;
 pub mod maintenance;
 pub mod mood;
 pub mod pages;
@@ -276,6 +277,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).
     spec::<usage::Shape>(),
+    // The journeys people really take, as a test spec (#1093).
+    spec::<journeys::Export>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

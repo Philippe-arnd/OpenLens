@@ -14,8 +14,8 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
-    Caller, Command, Error, alerts, explore, features, frictions, goals, mood, pages, replays,
-    tickets, usage,
+    Caller, Command, Error, alerts, explore, features, frictions, goals, journeys, mood, pages,
+    replays, tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -64,6 +64,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/brief", get(brief))
         .route("/api/projects/{project}/rhythm", get(rhythm))
         .route("/api/projects/{project}/use-shape", get(use_shape))
+        .route("/api/projects/{project}/journeys", get(journeys_export))
         .route(
             "/api/projects/{project}/mood",
             get(mood_state).put(mood_set),
@@ -821,6 +822,25 @@ async fn use_shape(
         period: s.period,
     };
     answer(usage::Shape::run(&state, &Caller::default(), input).await)
+}
+
+/// `GET /api/projects/{id}/journeys[?env=]`: `journeys.export` (#1093,
+/// D-248), the paths people really take, as a spec for tests.
+async fn journeys_export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HealthQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = journeys::ExportInput {
+        project: p.id,
+        environment: q.env,
+    };
+    answer(journeys::Export::run(&state, &Caller::default(), input).await)
 }
 
 /// `GET /api/projects/{id}/mood`: `mood.get` (#1083, D-177), whether

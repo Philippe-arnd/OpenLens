@@ -73,6 +73,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "portfolio",
     "projects",
     "propose_action",
+    "real_journeys",
     "record_feedback",
     "record_release",
     "record_ticket",

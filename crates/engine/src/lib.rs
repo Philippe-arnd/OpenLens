@@ -104,6 +104,9 @@ pub mod plans;
 pub mod ranges;
 pub mod reach;
 pub mod reads;
+/// The journeys people really take, as a spec for end-to-end tests
+/// (#1093, D-248).
+pub mod real_journeys;
 pub mod relations;
 /// The features each release touched, from its changed files and the map's
 /// code paths (#576).

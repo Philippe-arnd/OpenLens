@@ -21,6 +21,7 @@ mod commands;
 mod frictions;
 mod handbook;
 mod impact;
+mod journeys;
 mod maintenance;
 mod pages;
 mod release;
@@ -385,6 +386,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Rhythm(args) => usage::rhythm(&client()?, args),
         Command::UseShape(args) => usage::shape(&client()?, args),
         Command::Impact(args) => impact::run(&client()?, args),
+        Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {
             project,
             env,

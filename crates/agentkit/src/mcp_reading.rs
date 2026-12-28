@@ -57,6 +57,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "real_journeys",
+        &[
+            "`successes`: per success event, `sessions` that reached it, `covered` (the share of them the paths account for; the export aims at `cover`), `without_session` (successes sent by a server, whose path is unknown) and `paths`, most taken first, 10 at most. A path keeps the last pages before the success, 5 at most, fewer when longer paths are too different to cover enough.",
+            "Per path: `sessions` that succeeded this way and their `share`; `followed`, the sessions that went through the same pages, `succeeded` among them, and `success_rate` with its 95% `interval`. `steps` are the pages in order, each with its most frequent `clicks` in the order people make them: `feature` is the element's `data-feature`, `label` its `aria-label` or `title`. They are the common clicks, not all required: read the page's code to pick those the journey needs. The success event follows the last step.",
+            "A page or a click fewer than 3 people used is left out. `:id` is a part of an address the map does not declare: use a value of your test data. The spec never says what people typed: your test brings its own.",
+        ],
+    ),
+    (
         "manage_environments",
         &[
             "Hosts are listed over 30 days (events, last seen, the rule that applies). Hosts no rule classifies yet are stored as 'unknown' and counted in no production number. A hidden environment's events stay readable by name. `relabel` is the past events moved, or only counted in a dry run. `allow` shows the allow-list, its status and the events it dropped per host: events of other hosts are dropped only while a listed host has sent events in the last 7 days, otherwise the list is 'pending' and drops nothing; events without a page address always pass. A preview gives the hosts outside the list and their events over the last 24 h.",

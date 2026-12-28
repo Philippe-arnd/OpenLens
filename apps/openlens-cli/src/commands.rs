@@ -357,6 +357,10 @@ pub(super) enum Command {
     /// for the pull request): the features the files changed since --base
     /// touch, who uses them, and the measures to read first once it ships.
     Impact(crate::impact::ImpactArgs),
+    /// The journeys people really take to each success event (#1093,
+    /// JSON): the most frequent paths, page by page, with their clicks, as
+    /// a spec to write the app's end-to-end tests from.
+    Journeys(crate::journeys::JourneysArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).
