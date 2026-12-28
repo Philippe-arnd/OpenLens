@@ -87,6 +87,7 @@ pub fn board(
                             (crate::cost::cost_line(e))
                         }
                         (crate::cost::unavailable_note(&b.unavailable_days))
+                        @if let Some(at) = b.computed_at { (computed_line(at, &f.tz)) }
                     }
                     @if !shared() {
                         div.actions {
@@ -126,6 +127,19 @@ pub fn board(
             }
         },
     )
+}
+
+/// When the numbers were computed, in the reader's zone `tz`, for a board
+/// that is behind its data (D-264).
+fn computed_line(at: chrono::DateTime<chrono::Utc>, tz: &str) -> Markup {
+    let tz: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+    let clock = at.with_timezone(&tz).format("%H:%M");
+    html! {
+        p.muted.small {
+            "Numbers from " time datetime=(at.to_rfc3339()) { (clock) }
+            ". Newer events are added in the background."
+        }
+    }
 }
 
 /// What a period block covers, in a sentence: the window's label
