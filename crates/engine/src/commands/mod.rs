@@ -44,6 +44,7 @@ pub mod instance_status_page;
 pub mod jobs;
 pub mod maintenance;
 pub mod mood;
+pub mod orders;
 pub mod pages;
 pub mod portfolio;
 pub mod release_notes;
@@ -227,6 +228,11 @@ pub const REGISTRY: &[Spec] = &[
     // The mood check (#1083, D-177): on and off through an approval.
     spec::<mood::Get>(),
     spec::<mood::Set>(),
+    // Standing orders (#1090, D-234): switched on by a signed-in admin.
+    spec::<orders::List>(),
+    spec::<orders::Set>(),
+    spec::<orders::Revoke>(),
+    spec::<orders::Undo>(),
     // The sidebar's Go to… field (#541).
     spec::<goto::Lookup>(),
     // The public status page (#561).
@@ -315,6 +321,10 @@ pub struct Caller {
     /// The caller is an admin of every project, or holds the admin token
     /// (or a token the adapter checked as `admin`). Off by default.
     pub admin: bool,
+    /// A person signed in to the dashboard makes the call, with no token
+    /// in it. Off by default. Read by commands no token may run, such as
+    /// switching a standing order on (#1090, D-234).
+    pub session: bool,
 }
 
 impl Caller {

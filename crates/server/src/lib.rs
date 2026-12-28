@@ -63,6 +63,7 @@ mod network;
 mod next_actions;
 mod oidc;
 mod openapi;
+mod orders;
 mod otlp;
 mod password;
 mod portfolio;
@@ -218,6 +219,7 @@ pub fn router(state: AppState) -> Router {
         .merge(check_ins::routes())
         .merge(alert_channels::routes())
         .merge(alert_rules::routes())
+        .merge(orders::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())

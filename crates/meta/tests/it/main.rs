@@ -10,6 +10,7 @@ use openlens_meta::{Meta, slug};
 mod alert_channels;
 mod alert_rules;
 mod self_usage;
+mod standing_orders;
 mod tokens;
 mod uptime_history;
 

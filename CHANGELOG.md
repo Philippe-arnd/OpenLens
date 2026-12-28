@@ -5,6 +5,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **Standing orders** (#1090, D-234): decide before the night what OpenLens may do when one of your alert rules fires. An order turns a flag off, pauses a survey or pauses the mood check, by itself, on the next check.
+  - There is none by default. Only an admin signed in to the dashboard switches one on, on the Next actions page. No token can, and an agent can only propose one with `request_approval`.
+  - Each order has an end date (90 days at most) and a number of runs (5 at most). Each run is written to the audit log, announced on the alert channels even during quiet hours, and has an *Undo*.
+  - An order never acts when the condition could not be read, or when its alert rule changed since you allowed it. It touches nothing outside OpenLens.
+  - Read them with `standing_orders` (MCP), `openlens-cli orders` or `GET /api/projects/{id}/orders`.
 - **Browsing agents counted apart** (#1094, D-233): when an agent uses the app for someone, its production sessions leave every number about people. They are filed under the environment `agent`, and the board shows *Sessions by agents* with their task success.
   - An agent has a name only when OpenLens verified the signature of its requests. A signature that could not be verified, or a browser that says it is automated, is shown as a hint. An agent that gives neither still counts as a person.
   - `agent_visitors` (MCP), `openlens-cli agent-visitors` and `GET /api/projects/{id}/agent-visitors` also list the clicked controls with no accessible name, which agents and screen readers cannot use.

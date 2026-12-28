@@ -25,6 +25,7 @@ mod frictions;
 mod handbook;
 mod impact;
 mod maintenance;
+mod orders;
 mod pages;
 mod release;
 mod session_digest;
@@ -620,6 +621,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             findings::next_actions(&client()?, project, state.as_deref())
         }
         Command::AlertRules { action } => alert_rules::run(&client()?, action),
+        Command::Orders { project } => orders::run(&client()?, project),
         Command::Findings { action } => findings::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),

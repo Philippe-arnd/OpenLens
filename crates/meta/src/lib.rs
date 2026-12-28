@@ -75,6 +75,8 @@ mod config;
 pub mod findings;
 mod forget;
 mod identity;
+/// Standing orders and their runs (#1090, D-234).
+pub mod standing_orders;
 pub use identity::{Identified, IdentityTables, PersonIdentity};
 pub use projects::{Seen, plan_at};
 /// Deploys reported by the deploy hook, and its secret (#504).
@@ -786,6 +788,7 @@ impl Meta {
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(standing_orders::SCHEMA)?;
         conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
@@ -837,6 +840,7 @@ impl Meta {
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(standing_orders::SCHEMA)?;
         conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;

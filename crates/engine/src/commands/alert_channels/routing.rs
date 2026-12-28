@@ -112,7 +112,7 @@ pub fn rule_group(check: &str) -> Option<&'static str> {
         _ if starts("insight:") || starts("guardrail:") || starts("error:") => "regressions",
         _ if starts("budget_") => "budget",
         _ if starts("job:") => "jobs",
-        _ if starts(crate::rules::PREFIX) => "rules",
+        _ if starts(crate::rules::PREFIX) || starts(crate::commands::orders::PREFIX) => "rules",
         _ => return None,
     })
 }

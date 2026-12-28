@@ -265,14 +265,20 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
         // The rules the owner and the agent wrote (#1139): those over a day
         // or more once an hour.
         if minute % 5 == 3 {
+            let now = chrono::Utc::now();
             Box::pin(openlens_engine::rules::pass::run(
                 state,
                 &p,
-                chrono::Utc::now(),
+                now,
                 state.caches.network.last_offline(),
                 minute % 60 == 3,
             ))
             .await;
+            // What a person allowed OpenLens to do when one fires (#1090).
+            let ran = Box::pin(openlens_engine::commands::orders::pass::run(state, &p, now)).await;
+            if ran > 0 {
+                crate::cohorts::refresh(state, &p.id).await;
+            }
         }
         Box::pin(cmd::flush_queue(state, &p.id, &s)).await;
         if s.traffic

@@ -43,6 +43,13 @@ pub fn is_on(meta: &Meta, project: &str) -> bool {
         .is_some_and(|s| s.on)
 }
 
+/// Turn the mood check of `project` on or off.
+pub(crate) fn store(meta: &Meta, project: &str, on: bool) -> Result<(), Error> {
+    let j = serde_json::to_string(&Stored { on }).map_err(|e| Error::Storage(e.to_string()))?;
+    meta.set_project_setting(project, SETTING, &j)
+        .map_err(|e| Error::Storage(e.to_string()))
+}
+
 /// The success events of `m`, each once, in the map's order: the prompt
 /// may show after one of them.
 #[must_use]
@@ -132,11 +139,7 @@ impl Command for Set {
 
     async fn run<H: Host>(host: &H, _: &Caller, i: SetInput) -> Result<bool, Error> {
         let p = project(host, &i.project).await?;
-        let j = serde_json::to_string(&Stored { on: i.on })
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        host.meta()
-            .set_project_setting(&p.id, SETTING, &j)
-            .map_err(|e| Error::Storage(e.to_string()))?;
+        store(host.meta(), &p.id, i.on)?;
         Ok(i.on)
     }
 }

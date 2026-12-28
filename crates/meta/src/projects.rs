@@ -180,6 +180,8 @@ impl Meta {
                 "alert_deliveries",
                 "alert_rules",
                 "alert_rule_changes",
+                "standing_orders",
+                "standing_order_runs",
                 "findings",
                 "finding_versions",
                 "setup_notes",

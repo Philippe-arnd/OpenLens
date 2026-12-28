@@ -53,6 +53,12 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "standing_orders",
+        &[
+            "`state`: `on` acts the next time its rule fires; `blocked` never acts, because its rule is paused, removed or changed since the admin allowed it (`why`); `used_up`, `ended` and `stopped` are over. A run acts only on an incident that opened after the order was switched on. `done: false` in `runs`: the change failed. After a run, look for the cause; do not switch the object back on, an admin undoes the run.",
+        ],
+    ),
+    (
         "run_board_job",
         &[
             "`state`: queued, running, done, failed or cancelled. `progress`: 0 to 1, time against the estimate. Once done, `board` is what the `board` tool returns.",

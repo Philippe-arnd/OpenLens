@@ -8,7 +8,10 @@
 use axum::Json;
 use serde_json::{Map, Value, json};
 
-/// `(method, path, scope, summary)` of every API route.
+mod agents;
+
+/// `(method, path, scope, summary)` of every API route, with those of
+/// [`agents::ROUTES`].
 pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "GET",
@@ -242,7 +245,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -745,12 +748,6 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
-        "/api/projects/{project}/agent-visitors",
-        "read",
-        "The sessions browsing agents made (#1094), over the last `days` (1 to 30, default 30), counted in no number about people. Per agent: its name (the host whose key signed its requests) or `unknown`, `by` (`signature`: verified; `claim`: it says it signed, not verified; `automation`: the browser says it is automated; the last two are hints), its sessions and its task success. `unnamed_controls`: the clicked controls with no accessible name, which an agent or a screen reader cannot tell apart, with their page, a CSS selector, and the clicks of people and agents.",
-    ),
-    (
-        "GET",
         "/api/projects/{project}/live",
         "read",
         "Who is on the app now.",
@@ -951,7 +948,7 @@ fn params(path: &str) -> Vec<Value> {
 /// The OpenAPI 3.1 document of [`ROUTES`], relative to `/api/v1`.
 pub(crate) fn document() -> Value {
     let mut paths: Map<String, Value> = Map::new();
-    for (method, path, scope, summary) in ROUTES {
+    for (method, path, scope, summary) in ROUTES.iter().chain(agents::ROUTES) {
         let rel = path.strip_prefix("/api").unwrap_or(path);
         let mut op = json!({
             "summary": summary,

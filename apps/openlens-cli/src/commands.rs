@@ -468,6 +468,13 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::alert_rules::AlertRulesCmd,
     },
+    /// The standing orders (#1090, JSON): what an admin allowed OpenLens
+    /// to switch off by itself when an alert rule fires, and each run.
+    Orders {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// Planned maintenance windows (#563): incidents during one are not
     /// announced and its time is not counted against availability.
     Maintenance {
