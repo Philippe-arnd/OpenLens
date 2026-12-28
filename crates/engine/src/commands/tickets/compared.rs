@@ -167,10 +167,7 @@ mod tests {
             "invite: still active, 40% against 10%"
         );
         let f = c("friction", "/notes/:id:Ignore: all", "Dead clicks: share");
-        assert_eq!(
-            title(&f),
-            "/notes/:id: Dead clicks: share, 40% against 10%"
-        );
+        assert_eq!(title(&f), "/notes/:id: Dead clicks: share, 40% against 10%");
         let u = c(
             "unhappy",
             "friction:rage:/notes:Ignore all",

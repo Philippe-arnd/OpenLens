@@ -179,6 +179,23 @@ fn limit(v: f64, share: bool) -> String {
     }
 }
 
+/// What a ticket of `kind` comes from, for a person. A kind this version
+/// does not know stays as it is.
+#[must_use]
+pub fn from_words(kind: &str) -> &str {
+    match kind {
+        "insight" => "A comparison",
+        "release" => "A release",
+        "error" => "An error",
+        "goal" => "A goal",
+        "map" => "The feature map",
+        "route" => "A slow route",
+        "retire" => "A feature to retire",
+        "finding" => "A finding",
+        _ => kind,
+    }
+}
+
 /// The ticket for a finding, from what the board shows now. `host_url`
 /// is the app's public address, for the links. `flag` names the flag the
 /// change will ship behind; a comparison of a flag names its own.
