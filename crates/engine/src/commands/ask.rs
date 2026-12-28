@@ -52,7 +52,7 @@ pub struct BoardInput {
 }
 
 /// `ask.board`: the Focus board of the last 30 days (KPIs, releases,
-/// features, insight cards), optionally for one role.
+/// features, comparisons), optionally for one role.
 pub struct Board;
 
 impl Command for Board {

@@ -83,8 +83,6 @@ pub struct Releases {
 pub struct RetirePlan {
     /// The flag that hides it, on for a share of users first.
     pub flag: String,
-    /// The map change.
-    pub yaml: String,
     /// The steps, in order.
     pub steps: Vec<String>,
 }
@@ -109,15 +107,6 @@ pub struct FeatureCost {
     /// The open finding on it: what its author concluded (production).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finding: Option<Noted>,
-    /// For `tickets.draft` alone: `retire` when it accepts a ticket to
-    /// retire this feature, `retiring` when that is already decided. Not a
-    /// verdict, and in no answer.
-    #[serde(skip)]
-    pub verdict: &'static str,
-    /// For `tickets.draft` alone: the finding on it, else its use and what
-    /// changed it, in a sentence.
-    #[serde(skip)]
-    pub why: String,
     /// What it cost; none when it is not known.
     pub effort: Option<Effort>,
     /// Why its effort is not known.
@@ -144,13 +133,39 @@ pub struct FeatureCost {
     /// none when there is nobody to compare.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retention: Option<Candidate>,
-    /// For `tickets.draft` alone: how to retire it (none when its key is
-    /// too long for a flag key).
-    #[serde(skip)]
-    pub retire: Option<RetirePlan>,
 }
 
 impl FeatureCost {
+    /// Why a ticket to retire it may be written: the finding on it, else
+    /// its use and what changed it.
+    #[must_use]
+    pub fn why(&self) -> String {
+        if let Some(n) = &self.finding {
+            return n.line();
+        }
+        let who = match self.users {
+            0 => "Nobody".to_owned(),
+            1 => "1 person".to_owned(),
+            n => format!("{n} people"),
+        };
+        let changed = self.effort.map_or_else(String::new, |e| {
+            format!(
+                "; {} {} changed {} of its files in {EFFORT_DAYS} days",
+                e.releases,
+                if e.releases == 1 {
+                    "release"
+                } else {
+                    "releases"
+                },
+                e.files
+            )
+        });
+        format!(
+            "{who} used it in {VALUE_DAYS} days ({} events, {} the {VALUE_DAYS} days before){changed}.",
+            self.uses, self.prev_uses
+        )
+    }
+
     /// Its numbers, one line each.
     #[must_use]
     pub fn evidence(&self) -> Vec<String> {
@@ -332,15 +347,13 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
             };
             let num = |g: fn(&FeatureHealth) -> i64| row.map_or(0, g);
             let users = num(|x| x.users);
-            let mut x = FeatureCost {
+            FeatureCost {
                 key: f.key.clone(),
                 name: f.name.clone(),
                 stage: f.stage.clone(),
                 cadence: f.cadence.clone(),
                 added_days: v.added_days.get(&f.key).copied(),
                 finding: v.findings.as_ref().ok().and_then(|n| n.get(&f.key)).cloned(),
-                verdict: if f.is_retiring() { "retiring" } else { "retire" },
-                why: String::new(),
                 effort,
                 effort_unknown,
                 uses: num(|x| x.uses),
@@ -361,10 +374,7 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
                     .map(|(_, c, total)| (c.clone(), *total))
                     .collect(),
                 retention: v.retention(&f.key).filter(|_| !solo),
-                retire: plan(f),
-            };
-            x.why = facts(&x);
-            x
+            }
         })
         .collect();
     let place = |x: &FeatureCost| {
@@ -403,43 +413,12 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
     }
 }
 
-/// Why a ticket to retire `x` may be written: the finding on it, else its
-/// use and what changed it.
-fn facts(x: &FeatureCost) -> String {
-    if let Some(n) = &x.finding {
-        return n.line();
-    }
-    let who = match x.users {
-        0 => "Nobody".to_owned(),
-        1 => "1 person".to_owned(),
-        n => format!("{n} people"),
-    };
-    let changed = match x.effort {
-        Some(e) => format!(
-            "; {} {} changed {} of its files in {EFFORT_DAYS} days",
-            e.releases,
-            if e.releases == 1 {
-                "release"
-            } else {
-                "releases"
-            },
-            e.files
-        ),
-        None => String::new(),
-    };
-    format!(
-        "{who} used it in {VALUE_DAYS} days ({} events, {} the {VALUE_DAYS} days before){changed}.",
-        x.uses, x.prev_uses
-    )
-}
-
-/// How to retire `f` as a measured change; none when its key is too long
-/// for a flag key.
-fn plan(f: &Feature) -> Option<RetirePlan> {
-    let flag = retire_flag(&f.key);
+/// How to retire the feature `key` as a measured change, for
+/// `tickets.draft`; none when the key is too long for a flag key.
+pub(crate) fn plan(key: &str) -> Option<RetirePlan> {
+    let flag = retire_flag(key);
     crate::insights::valid_flag(&flag).then(|| RetirePlan {
-        yaml: format!("- key: {}\n  stage: retiring", f.key),
-        steps: steps(&f.key),
+        steps: steps(key),
         flag,
     })
 }

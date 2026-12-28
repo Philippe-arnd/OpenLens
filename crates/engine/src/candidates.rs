@@ -179,6 +179,52 @@ impl Candidate {
         self
     }
 
+    /// `v` in the candidate's unit, as a person reads it.
+    #[must_use]
+    pub fn shown(&self, v: f64) -> String {
+        match self.unit {
+            "share" => format!("{:.1}%", v * 100.0),
+            "ms" => format!("{v:.0} ms"),
+            "count" => format!("{v:.0}"),
+            _ => format!("{v:.2}"),
+        }
+    }
+
+    /// The comparison in one line: both groups with their sizes, the
+    /// difference, its 95% interval and its p-value, when it has them.
+    #[must_use]
+    pub fn line(&self) -> String {
+        let group = |g: &Group| {
+            let n = if g.n > 0 {
+                format!(" (n = {})", g.n)
+            } else {
+                String::new()
+            };
+            format!("{} {}{n}", g.who, self.shown(g.value))
+        };
+        let moved = |v: f64| {
+            let sign = if v < 0.0 { "-" } else { "+" };
+            match self.unit {
+                "share" => format!("{sign}{:.1} points", v.abs() * 100.0),
+                _ => format!("{sign}{}", self.shown(v.abs())),
+            }
+        };
+        let mut out = format!("{}: {}", self.measure, group(&self.a));
+        match self.difference {
+            Some(d) => out.push_str(&format!("; {}; difference {}", group(&self.b), moved(d))),
+            None => out.push_str(&format!("; {}: nothing measured", self.b.who)),
+        }
+        if let Some((low, high)) = self.interval {
+            out.push_str(&format!(", 95% interval {} to {}", moved(low), moved(high)));
+        }
+        match self.p {
+            Some(p) if p < 0.0001 => out.push_str(", p < 0.0001"),
+            Some(p) => out.push_str(&format!(", p = {p:.4}")),
+            None => {}
+        }
+        out
+    }
+
     /// The smaller of the two groups; the only one when the other side is
     /// not a group.
     #[must_use]
@@ -422,6 +468,40 @@ pub fn sort_by_p(list: &mut [Candidate]) {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn a_line_gives_both_groups_and_the_uncertainty() {
+        let c = Candidate::shares("k", "s", "stayed", ("with", 45, 50), ("without", 10, 50));
+        let line = c.unwrap().line();
+        assert!(
+            line.starts_with(
+                "stayed: with 90.0% (n = 50); without 20.0% (n = 50); difference +70.0 points, 95% interval +"
+            ),
+            "{line}"
+        );
+        assert!(line.ends_with("p < 0.0001"), "{line}");
+        let side = |value: f64, n: i64| Group {
+            who: "p75".to_owned(),
+            value,
+            n,
+        };
+        let c = Candidate::values(
+            "vital",
+            "LCP",
+            "p75",
+            "ms",
+            side(3000.0, 9),
+            side(4000.0, 0),
+        );
+        assert_eq!(
+            c.line(),
+            "p75: p75 3000 ms (n = 9); p75 4000 ms; difference -1000 ms"
+        );
+        assert_eq!(
+            c.alone().line(),
+            "p75: p75 3000 ms (n = 9); p75: nothing measured"
+        );
+    }
 
     #[test]
     fn two_shares_give_the_difference_its_interval_and_its_p_value() {
