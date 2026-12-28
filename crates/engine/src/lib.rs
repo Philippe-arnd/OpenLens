@@ -99,6 +99,7 @@ pub mod not_great;
 pub mod outcomes;
 mod pages;
 mod people;
+mod person_days;
 pub mod person_story;
 pub mod plans;
 pub mod reach;
@@ -114,6 +115,8 @@ pub mod release_write;
 pub mod releases;
 pub mod replay_rate;
 mod revenue;
+/// The app's rhythm, learnt from the days people use it (#1098, D-226).
+pub mod rhythm;
 pub mod rollups;
 pub mod routes;
 /// Runtime health per release (#610, D-087).

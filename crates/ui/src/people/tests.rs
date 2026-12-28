@@ -317,8 +317,47 @@ fn retention_page() -> (Board, String) {
         median_days: Some(21),
         ..ChurnReport::default()
     };
-    let html = render(retention(&project(), &b, &Filters::default(), &c));
+    let html = render(retention(&project(), &b, &Filters::default(), &c, None));
     (b, html)
+}
+
+/// #1098: the page says the rhythm, or that it is not known and why, and
+/// marks a feature used at another rhythm than the map expects.
+#[test]
+fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
+    use openlens_engine::rhythm::{ChurnInForce, FeatureRhythm, Interval, Rhythm, Windows};
+    let page = |app: Interval| {
+        let r = Rhythm {
+            environment: "production".into(),
+            days: 90,
+            windows: Windows::of(&app, None),
+            churn_in_force: ChurnInForce {
+                days: 14,
+                set: false,
+            },
+            features: vec![FeatureRhythm {
+                key: "report".into(),
+                name: Some("Report".into()),
+                declared: Some("daily".into()),
+                differs: app.rhythm.map(|_| true),
+                interval: app.clone(),
+            }],
+            unavailable_days: Vec::new(),
+            note: app.why.clone().unwrap_or_else(|| "The note.".into()),
+            app,
+        };
+        let c = ChurnReport::default();
+        let f = Filters::default();
+        render(retention(&project(), &Board::default(), &f, &c, Some(&r)))
+    };
+    let known = page(Interval::new(20, 12, 7.0, 6.0, 8.0));
+    assert!(
+        known.contains("<strong>Weekly</strong>") && known.contains(">differs<"),
+        "{known}"
+    );
+    let unknown = page(Interval::new(4, 2, 7.0, 6.0, 8.0));
+    assert!(unknown.contains("<strong>Not known</strong>") && unknown.contains("Not enough data"));
+    assert!(!unknown.contains(">differs<"));
 }
 
 #[test]

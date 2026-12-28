@@ -787,6 +787,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/rhythm",
+        "read",
+        "The app's rhythm (#1098): how often people come back, over the last 90 days (UTC days), for the app (`app`) and per feature of use (`features`, the most used first, 100 at most). `median_days` is the median, over the people active on 3 days or more (`sample`, of `used_by`), of the mean days between two active days, with its 95% range (`low`, `high`); `rhythm` is `daily`, `weekly` or `monthly` when the whole range gives the same one, else null and `why`. A feature has its `declared` cadence and whether the learnt one `differs`. `windows` are the periods that fit (`period_days`, `churn_after_days`, `cohort_days`; `learnt` false: today's windows). A measure: no number changes by itself, and `churn_in_force` is the churn window in use. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/mood",
         "read",
         "The mood check (#1083): `on` (the browser SDK asks the app's users \"How's it going today?\" with three answers), `every_days` (30: at most one prompt per browser in that time), `languages` (the page languages it speaks, English otherwise), `after` (the map's success events it may follow; with none, only quiet moments) and `how` to change it. Off by default.",

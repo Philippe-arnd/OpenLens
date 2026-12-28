@@ -35,6 +35,7 @@ mod reach;
 mod release_git;
 mod release_write;
 mod releases;
+mod rhythm;
 mod sampled;
 mod server_errors;
 mod slo;

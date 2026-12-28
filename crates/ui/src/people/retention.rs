@@ -138,6 +138,7 @@ pub fn retention(
     b: &Board,
     f: &Filters,
     c: &openlens_engine::ChurnReport,
+    rhythm: Option<&openlens_engine::rhythm::Rhythm>,
 ) -> Markup {
     layout_in(
         "Retention",
@@ -148,6 +149,10 @@ pub fn retention(
                 (head("Retention", html! { "Whether new users come back, week after week, and how long they stay, in " strong { (f.environment) } ". The cohorts: users first seen in the last 8 weeks. The curve: logged-in users of the last 90 days." }))
                 (cohort_table(b))
                 (how_long(c))
+                @match rhythm {
+                    Some(r) => (super::usage::rhythm_card(r)),
+                    None => p.muted { "How often people come back cannot be read now." },
+                }
                 p.small { a href=(detail_url(p.id, "/churn", f)) { "Who leaves, and when →" } }
             }
         },

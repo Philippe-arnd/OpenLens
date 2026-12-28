@@ -287,6 +287,14 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Users who stayed",
         "Users still active who also went through this place.",
     ),
+    (
+        "Days between uses",
+        "The middle value, over the people counted, of the mean number of days between two days with a use, with its 95% range.",
+    ),
+    (
+        "People counted",
+        "People active on 3 days or more in the last 90 days, of all who used it.",
+    ),
     ("Quiet for", "Time since this user's last event."),
     (
         "Active days, last window",
@@ -508,6 +516,7 @@ mod tests {
             include_str!("feature_page.rs"),
             include_str!("people/mod.rs"),
             include_str!("people/churn.rs"),
+            include_str!("people/usage.rs"),
             include_str!("tables.rs"),
             include_str!("live.rs"),
             include_str!("live_screens.rs"),

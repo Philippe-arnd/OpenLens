@@ -61,11 +61,11 @@ fn get(
     c: &Client,
     project: &str,
     read: &str,
-    query: &[(&str, Option<String>)],
+    query: &[(&str, Option<&str>)],
 ) -> Result<bool, String> {
     let q: Vec<String> = query
         .iter()
-        .filter_map(|(k, v)| Some(format!("{k}={}", query_value(v.as_deref()?))))
+        .filter_map(|(k, v)| Some(format!("{k}={}", query_value(v.as_ref()?))))
         .collect();
     let path = format!(
         "/api/projects/{}/evidence/{read}?{}",
@@ -78,26 +78,25 @@ fn get(
 }
 
 /// Run one read.
-pub(crate) fn run(c: &Client, action: EvidenceCmd) -> Result<bool, String> {
+pub(crate) fn run(c: &Client, action: &EvidenceCmd) -> Result<bool, String> {
     let number = |v: Option<f64>| v.map(|v| v.to_string());
     match action {
-        EvidenceCmd::Compare(a) => get(
-            c,
-            &a.project,
-            "compare",
-            &[
-                ("measure", Some(a.measure)),
-                ("feature", a.feature),
-                ("release", a.release),
-                ("flag", a.flag),
-                ("from", a.from),
-                ("to", a.to),
-                ("base_from", a.base_from),
-                ("base_to", a.base_to),
-                ("effect", number(a.effect)),
-                ("false_alarm", number(a.false_alarm)),
-                ("env", a.env),
-            ],
-        ),
+        EvidenceCmd::Compare(a) => {
+            let (effect, false_alarm) = (number(a.effect), number(a.false_alarm));
+            let q = [
+                ("measure", Some(a.measure.as_str())),
+                ("feature", a.feature.as_deref()),
+                ("release", a.release.as_deref()),
+                ("flag", a.flag.as_deref()),
+                ("from", a.from.as_deref()),
+                ("to", a.to.as_deref()),
+                ("base_from", a.base_from.as_deref()),
+                ("base_to", a.base_to.as_deref()),
+                ("effect", effect.as_deref()),
+                ("false_alarm", false_alarm.as_deref()),
+                ("env", a.env.as_deref()),
+            ];
+            get(c, &a.project, "compare", &q)
+        }
     }
 }
