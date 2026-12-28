@@ -253,7 +253,7 @@ impl Client {
     }
 
     pub(crate) fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
-        Api::sql(self, project, query)
+        Api::sql(self, &query_value(project), query)
     }
 }
 
@@ -718,8 +718,9 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => {
             let c = client()?;
             let path = format!(
-                "/api/projects/{}/replays/{session}/comments",
-                query_value(project)
+                "/api/projects/{}/replays/{}/comments",
+                query_value(project),
+                query_value(session)
             );
             let (status, v) = match add {
                 Some(body) => c.call(
@@ -774,7 +775,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     }
                     c.call(
                         "PATCH",
-                        &format!("/api/users/{id}"),
+                        &format!("/api/users/{}", query_value(id)),
                         Some(Body::Json(Value::Object(b))),
                     )?
                 }
@@ -782,11 +783,13 @@ fn run(cli: Cli) -> Result<bool, String> {
                     let off = matches!(action, UsersCmd::Disable { .. });
                     c.call(
                         "PATCH",
-                        &format!("/api/users/{id}"),
+                        &format!("/api/users/{}", query_value(id)),
                         Some(Body::Json(json!({ "disabled": off }))),
                     )?
                 }
-                UsersCmd::Delete { id } => c.call("DELETE", &format!("/api/users/{id}"), None)?,
+                UsersCmd::Delete { id } => {
+                    c.call("DELETE", &format!("/api/users/{}", query_value(id)), None)?
+                }
             };
             out(&v);
             Ok(status == 200)
@@ -851,7 +854,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                         .collect::<Result<Vec<_>, String>>()?;
                     c.call(
                         "PUT",
-                        &format!("/api/projects/{}/flags/{key}", query_value(project)),
+                        &format!(
+                            "/api/projects/{}/flags/{}",
+                            query_value(project),
+                            query_value(key)
+                        ),
                         Some(Body::Json(json!({
                             "key": key, "enabled": !off, "rollout": rollout, "roles": roles,
                             "accounts": accounts, "description": description, "rules": rules,
@@ -860,7 +867,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                 }
                 FlagsCmd::Delete { key, project } => c.call(
                     "DELETE",
-                    &format!("/api/projects/{}/flags/{key}", query_value(project)),
+                    &format!(
+                        "/api/projects/{}/flags/{}",
+                        query_value(project),
+                        query_value(key)
+                    ),
                     None,
                 )?,
             };
@@ -887,7 +898,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                     off,
                 } => c.call(
                     "PUT",
-                    &format!("/api/projects/{}/surveys/{key}", query_value(project)),
+                    &format!(
+                        "/api/projects/{}/surveys/{}",
+                        query_value(project),
+                        query_value(key)
+                    ),
                     Some(Body::Json(json!({
                         "key": key, "question": question, "kind": kind, "choices": choices,
                         "trigger": trigger, "sample": sample, "roles": roles, "enabled": !off,
@@ -895,7 +910,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                 )?,
                 SurveysCmd::Delete { key, project } => c.call(
                     "DELETE",
-                    &format!("/api/projects/{}/surveys/{key}", query_value(project)),
+                    &format!(
+                        "/api/projects/{}/surveys/{}",
+                        query_value(project),
+                        query_value(key)
+                    ),
                     None,
                 )?,
             };

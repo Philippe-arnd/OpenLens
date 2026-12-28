@@ -5,7 +5,7 @@ use super::*;
 
 /// The wiring checklist an agent must get to all-green before handing over.
 pub(super) fn verify<A: Api + ?Sized>(c: &A, project: &str) -> Result<bool, String> {
-    let report = verify_report(c, project)?;
+    let report = verify_report(c, &query_value(project))?;
     let ok = report["ok"] == true;
     out(&report);
     Ok(ok)
