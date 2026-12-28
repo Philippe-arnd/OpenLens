@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>OpenLens — See everything. Know what's next. Keep it yours.</title>
-<meta name="description" content="The product manager's best assistant, for the 99% of web apps, on your own server. OpenLens sees everything that happens in your app and tells you what to do next. Self-hosted in one binary, set up by your coding agents.">
+<meta name="description" content="Self-hosted product analytics for the 99% of web apps. OpenLens measures what happens in your app, your coding agent analyses it, and you decide what to change. One binary, set up by your agent.">
 <meta property="og:title" content="OpenLens — See everything. Know what's next. Keep it yours.">
-<meta property="og:description" content="The product manager's best assistant, for the 99% of web apps, on your own server. OpenLens sees everything that happens in your app and tells you what to do next. Self-hosted in one binary, set up by your coding agents.">
+<meta property="og:description" content="Self-hosted product analytics for the 99% of web apps. OpenLens measures what happens in your app, your coding agent analyses it, and you decide what to change. One binary, set up by your agent.">
 <meta property="og:image" content="https://philippe-arnd.github.io/OpenLens/img/social-preview.png?v=c89f0d7ce6">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
@@ -17,12 +17,11 @@
 <header class="top">
   <a class="brand" href="#"><img src="img/logo.svg" alt="" width="32" height="32"> OpenLens</a>
   <nav aria-label="Main">
-    <a href="#dmaic">DMAIC</a>
-    <a href="#agent-native">Agent-native</a>
+    <a href="#dmaic">The loop</a>
+    <a href="#agent-native">Setup</a>
     <a href="#board">The board</a>
-    <a href="#features">Features</a>
+    <a href="#features">What it measures</a>
     <a href="#deploy">Self-host</a>
-    <a href="#vision">Where it's going</a>
     <a href="#new">What's new</a>
     <a class="gh" href="https://github.com/Philippe-arnd/OpenLens">GitHub</a>
   </nav>
@@ -32,8 +31,8 @@
 <section class="hero">
   <img class="logo" src="img/logo.svg" alt="" width="120" height="120">
   <h1><span class="grad">See</span> everything. <span class="grad">Know</span> what's next.<br><span class="grad">Keep</span> it yours.</h1>
-  <p class="lead"><strong>The product manager's best assistant, for the 99% of web apps, on your own server.</strong> Self-hosted product analytics and monitoring in one Rust binary, made for the vibecoding world: <strong>your agents wire it in</strong>.</p>
-  <p class="lead">OpenLens sees everything that happens in your app, from every click and error to every release and what users say. It compares every release, shows what your agent concluded and what to do next, and drafts the tickets your coding agents ship. An agent deploys and configures it in <strong>one conversation</strong>.</p>
+  <p class="lead"><strong>OpenLens measures. Your agent analyses. You decide.</strong></p>
+  <p class="lead">Self-hosted product analytics for the 99% of web apps: a few thousand users or fewer, a small team, coding agents, and no analyst. One binary on your own server.</p>
   <p class="cta">
     <a class="button" href="https://philippe-arnd.github.io/OpenLens/demo/">See the demo</a>
     <a class="button ghost" href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md">Self-host it</a>
@@ -43,30 +42,28 @@
 </section>
 
 <section id="dmaic" class="dmaic reveal">
-  <h2>DMAIC, closed by software</h2>
-  <p class="sub">The Six Sigma loop for improving with data instead of opinions. Teams, and now their agents, are fast at <em>Improve</em>. What they lack is a reliable <em>Measure</em> and a <em>Control</em> that says whether the change held. A self-improving app needs both: an agent that ships without them is just guessing faster.</p>
-  <img class="loop" src="img/dmaic.svg" alt="The DMAIC loop: Define and Improve belong to your agents; Measure, Analyze and Control are OpenLens. Every release starts the next cycle." width="960" height="330">
+  <h2>Know what to change, and whether it worked</h2>
+  <p class="sub">Coding agents make changes quickly. OpenLens gives them the rest of the loop. It follows DMAIC, the Six Sigma way to improve with data, and each step says who does what.</p>
   <div class="phases">
-    <article class="agent"><span class="k">D · Define</span><h3>What is value here?</h3><p>The <b>feature map</b>: features, success moments, roles. Your agents draft it from the code and keep it current.</p></article>
-    <article class="core"><span class="k">M · Measure</span><h3>What really happens?</h3><p>One script, a backfill from your database, and every event tagged with its <b>release</b> and <b>environment</b>. Fixed KPI definitions.</p></article>
-    <article class="lens"><span class="k">A · Analyze</span><h3>Why, and where first?</h3><p>Every <b>comparison</b> with its sizes and its uncertainty. Your agent concludes, and the board shows its findings.</p></article>
-    <article class="agent"><span class="k">I · Improve</span><h3>What do we change?</h3><p>A finding becomes a drafted ticket, a human approves, your agent ships it as a release, optionally behind a flag.</p></article>
-    <article class="core"><span class="k">C · Control</span><h3>Did it work? Does it hold?</h3><p><b>Every release compared</b>, your agent's finding on it written back to GitHub, <b>control charts</b> (mean ± 3σ) on each ticket's metric, goals with projection, alerts.</p></article>
+    <article class="agent"><span class="k">Define</span><h3>What is value here?</h3><p>Your agent writes the <b>feature map</b> from the code: each feature and the event that means success. <b>You</b> set the goals and targets.</p></article>
+    <article class="core"><span class="k">Measure</span><h3>What really happens?</h3><p><b>OpenLens</b> counts use, errors and speed, by role and release. Headline rates come with their range and sample, and it says what it cannot see.</p></article>
+    <article class="agent"><span class="k">Analyse</span><h3>Why?</h3><p><b>Your agent</b> compares, then records a finding with its reason. “Not enough evidence” is a valid one.</p></article>
+    <article class="lens"><span class="k">Improve</span><h3>What do we change?</h3><p>The agent proposes options and a prediction. <b>You approve.</b> It reads a brief before it codes, and the impact before it merges.</p></article>
+    <article class="core"><span class="k">Control</span><h3>Did it work? Does it hold?</h3><p><b>OpenLens</b> measures again on request, and a finding concludes. The alert rules you agreed keep watch. What was tried is remembered.</p></article>
   </div>
-  <p class="note">The loop never ends, by design: what Control measures on this release is what the next cycle defines.</p>
+  <p class="note">Nothing wakes the agent by itself: run it on a schedule and after each release. <a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/method.md">The method, with one example through the five steps</a>.</p>
 </section>
 
 <section id="agent-native" class="native reveal">
-  <h2>Configured by an agent, not a console</h2>
-  <p class="sub">Most services are installed by a human who reads a manual, then configured through a settings page. OpenLens inverts that: the agent is the operator, and the product is built for it.</p>
+  <h2>Set up by your agent</h2>
+  <p class="sub">You paste one line and one prompt. The agent does the rest, and you open a board that already holds your app's history.</p>
   <div class="native-grid">
-    <img class="term" src="img/agent-setup.svg" alt="A coding agent connects to OpenLens over MCP with one line, then creates the project, adds the SDK, writes the feature map, backfills history, verifies, and hands the product manager a login link" width="860" height="400">
+    <img class="term" src="img/agent-setup.svg" alt="A coding agent connects to OpenLens over MCP with one line, then creates the project, adds the SDK, writes the feature map, backfills history, verifies, and hands over a login link" width="860" height="400">
     <ul class="why">
-      <li><b>One line to connect.</b> <code>claude mcp add --transport http openlens …/mcp</code>. Nothing to install.</li>
-      <li><b>The server explains itself.</b> <code>/agents.md</code> is its own manual, and the <code>onboarding</code> tool names the next step.</li>
-      <li><b>No settings to find.</b> No required variable. Anything that messages the outside, goes public or needs a secret is flagged: <b>the agent asks, you decide.</b></li>
-      <li><b>Configured means verified.</b> <code>verify</code> checks the round trip, the roles and the entry points. CI re-proves it on two reference apps every night.</li>
-      <li><b>Deploying is a one-liner too:</b> one container, one volume.</li>
+      <li><b>One line to connect:</b> <code>claude mcp add --transport http openlens …/mcp</code>. Nothing to install.</li>
+      <li><b>The server guides the agent.</b> <code>/agents.md</code> is its manual, and the <code>onboarding</code> tool names the next step.</li>
+      <li><b>No setting is required.</b> What sends data outside, goes public or needs a secret waits for your answer.</li>
+      <li><b>The wiring is checked.</b> <code>verify</code> tests the round trip, the roles and each feature's events.</li>
     </ul>
   </div>
 </section>
@@ -74,86 +71,58 @@
 <section id="board" class="shot reveal">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="img/board-dark.png?v=b1aa887b4d">
-    <img src="img/board-light.png?v=a021746821" alt="The OpenLens Focus board: KPIs by role, findings, feature pulse, retention cohorts and release comparison" loading="lazy">
+    <img src="img/board-light.png?v=a021746821" alt="The OpenLens Focus board, on demo data" loading="lazy">
   </picture>
 </section>
 
 <section class="answers">
-  <h2>A board that answers, instead of a toolbox to configure</h2>
+  <h2>Findings, in your agent's words</h2>
   <div class="cards">
-    <article><span class="k">Stick</span><p>“Users who use <b>export</b> in their first week stay <b>5.2×</b> more.”</p></article>
-    <article><span class="k">Churn</span><p>“<b>72%</b> of churned users were last seen in <b>billing</b>.” ▶ watch one of those sessions.</p></article>
-    <article><span class="k">Roles</span><p>“<b>Admins</b> almost never use <b>reports</b>.”</p></article>
-    <article><span class="k">Release</span><p>“Release <b>v2</b>: sessions with errors went from <b>3%</b> to <b>33%</b>.”</p></article>
+    <article><span class="k">App · opportunity</span><p>“People who use <b>export</b> in their first week stay more: <b>61%</b> of 84, against <b>38%</b> of 212.”</p></article>
+    <article><span class="k">Release · regressed</span><p>“Sessions with errors went from <b>3%</b> to <b>33%</b>. All the new errors are on checkout.”</p></article>
+    <article><span class="k">Not enough evidence</span><p>“Completion is <b>48%</b> of 31, was <b>57%</b> of 260. Read again after a full week.”</p></article>
   </div>
-  <p class="note">Every number comes with its sample, every comparison with its range. KPIs have fixed definitions, by role and by release.</p>
-</section>
-
-<section id="agents" class="steps">
-  <h2>What your agent does</h2>
-  <p class="sub">Built for apps that agents write and maintain. Every server serves its own wiring guide at <code>/agents.md</code>.</p>
-  <ol>
-    <li><b>Deploy</b> one binary or one container. No setting required: the admin token and keys generate themselves, and every optional feature is off until you set it.</li>
-    <li><b>Your agent wires the app:</b> one script, <code>identify(user, {role})</code>, and a small feature map of features, success moments and roles.</li>
-    <li><b>History on day one:</b> it backfills from the app's own database, then checks the wiring.</li>
-    <li><b>The PM gets a login link</b> and opens a board that already holds the numbers.</li>
-    <li><b>Agents stay in the loop</b> over MCP: insights, KPI reports, user timelines, errors, flags, surveys and read-only SQL.</li>
-  </ol>
+  <p class="note">Examples. Each finding keeps its reason, its numbers, its author and its date. The board says when the app was last analysed, or <em>Not analysed yet</em>.</p>
 </section>
 
 <section id="features" class="features">
-  <h2>Everything a product team needs, in one place</h2>
+  <h2>What it measures</h2>
   <div class="grid">
-    <article><h3>Focus board</h3><p>The measures, then what you or your agent concluded, by the priority you gave, with its date.</p></article>
-    <article><h3>KPIs by role and release</h3><p>Active users, stickiness, retention, resurrection, sessions, tasks, errors and Web Vitals, compared release to release.</p></article>
-    <article><h3>Features table</h3><p>Adoption, completion and uses for every feature, a bar per role, and which ones nobody uses.</p></article>
-    <article><h3>Journeys and funnels</h3><p>The paths into each success event and the step where people drop off.</p></article>
-    <article><h3>Flags and experiments</h3><p>Rollouts by percentage, role or account. Each flag is a cohort with a significance test.</p></article>
-    <article><h3>Micro-surveys</h3><p>One question right after a success, with results by role.</p></article>
-    <article><h3>Session replay</h3><p>Lazy-loaded recorder, inputs always masked, linked from every insight.</p></article>
-    <article><h3>Errors</h3><p>Grouped by cause, with source maps and the replay of the session.</p></article>
-    <article><h3>Heatmaps</h3><p>Clicks, rage clicks and scroll depth, over a real recorded visit of the page.</p></article>
-    <article><h3>Weekly digest</h3><p>On the dashboard, over MCP, and by email if you want it.</p></article>
-    <article><h3>Privacy first</h3><p>No cookies (or nothing stored on the device at all, in cookieless mode), input values never sent, Do Not Track and consent respected. Your data stays on your disk.</p></article>
-    <article><h3>Server SDKs</h3><p>Node, Python, Go, Ruby and PHP, or a plain HTTP call.</p></article>
+    <article><h3>People</h3><p>Active users, retention, churn, accounts and plans, by role.</p></article>
+    <article><h3>Features</h3><p>Adoption, completion and task time, the paths to each success, and where people drop off.</p></article>
+    <article><h3>Releases</h3><p>Each one compared with the days before it, with the range of every share.</p></article>
+    <article><h3>Quality</h3><p>Errors grouped by cause with source maps, Web Vitals and server routes.</p></article>
+    <article><h3>Sessions</h3><p>Replays with inputs always masked, click maps, and where people struggle.</p></article>
+    <article><h3>Users' voice</h3><p>Feedback, one-question surveys, and an optional check of how people feel.</p></article>
+    <article><h3>Flags</h3><p>Rollouts by percentage, role or account, with each group compared.</p></article>
+    <article><h3>Alerts and digest</h3><p>Uptime, the rules you agreed, and a weekly summary.</p></article>
+    <article><h3>Privacy</h3><p>No cookies, input values never sent, Do Not Track and consent respected. Data stays on your disk.</p></article>
   </div>
 </section>
 
 <section class="lean">
-  <h2>Lean by design</h2>
+  <h2>Small to run</h2>
   <div class="stats">
-    <div><b>1</b><span>binary, no Kafka, ClickHouse or Redis</span></div>
+    <div><b>1</b><span>binary, with its storage and dashboard</span></div>
     <div><b>0</b><span>required settings</span></div>
     <div><b>80k</b><span>events/s on one vCPU</span></div>
     <div><b>11 B</b><span>per event on disk</span></div>
-    <div><b>5.5 kB</b><span>browser SDK, gzipped</span></div>
+    <div><b>10 kB</b><span>browser SDK, gzipped</span></div>
   </div>
-  <p class="note">Rust, Parquet and DataFusion; a server-rendered dashboard with no JavaScript and a strict CSP. <a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/benchmarks.md">Benchmarks</a>.</p>
+  <p class="note">Rust, Parquet and DataFusion. The dashboard works without JavaScript. <a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/benchmarks.md">Benchmarks</a>.</p>
 </section>
 
 <section id="deploy" class="deploy">
-  <h2>Self-host it anywhere</h2>
-  <pre><code>docker run -d -p 8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:{{CHANNEL}}
-# the admin token is printed in the log on first start</code></pre>
+  <h2>Self-host it</h2>
+  <pre><code>docker run -d --name openlens -p 8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:{{CHANNEL}}
+docker exec openlens openlens owner-link   # a sign-in link, valid one hour</code></pre>
   <ul class="where">
     <li><a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/docker.md">Docker / Compose</a></li>
-    <li><a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/binary.md">Binary + systemd</a></li>
+    <li><a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/systemd.md">Binary + systemd</a></li>
     <li><a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/kubernetes.md">Kubernetes (Helm)</a></li>
-    <li><a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/coolify.md">Coolify</a></li>
+    <li><a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md">Other platforms</a></li>
   </ul>
-  <p class="note">Upgrades back up your data first and refuse data from a newer release, so updates can run unattended.</p>
-</section>
-
-<section id="vision" class="features">
-  <h2>Where it's going</h2>
-  <p class="sub">The plan behind the North Star, in five milestones. Their first version ships in v0.19.0. Follow them on <a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/vision.md">the vision page</a>.</p>
-  <div class="grid">
-    <article><h3>The feature map, the product's model</h3><p>What each feature is for, its quality bar, its events and what users call it, kept current by your agents. A handbook that writes itself.</p></article>
-    <article><h3>How's it going?</h3><p>One optional question with three answers, tied to the session and the release. Know how people feel, and why.</p></article>
-    <article><h3>Agents on both sides</h3><p>A brief before your agent codes, the impact before it merges, standing orders and a product memory. Agents that visit your app are told apart from people.</p></article>
-    <article><h3>Fast and honest at small scale</h3><p>Comparisons you may read at any time, a range on every rate, and windows that follow your app's rhythm.</p></article>
-    <article><h3>Everything that happens</h3><p>The outcomes of AI features, recurring revenue, teams that grow, and searches with no result.</p></article>
-  </div>
+  <p class="note">Each upgrade backs up your data first, and refuses data from a newer release.</p>
 </section>
 
 <section id="new" class="new">

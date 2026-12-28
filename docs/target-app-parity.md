@@ -12,7 +12,7 @@ Last updated: 2026-11-28, against v0.7.0 (latest stable) and the closed issues o
 | Capture | Backend signal: server errors, route stats, outgoing dependencies, runtime health, job check-ins; OTLP/HTTP metrics | — (v0.7.0) | ● (#593, #594, #605, #608–#610; route stats and runtime health from the Node SDK, OTLP route and dependency metrics only, no traces or logs) |
 | Capture | Native mobile SDKs (iOS, Android, React Native, Flutter) | — | — not planned: every page works on a phone instead (#162, #170) |
 | Capture | ★ Environment and release on every event | M1 | ● |
-| Platform | ★ Self-hosted with no required env vars: Docker, binary + systemd, Kubernetes, Coolify, Swarm, Nomad, NixOS, panel recipes, with hands-off updates | M1, M8, M10 | ● (#238, #198) |
+| Platform | ★ Self-hosted with no required env vars: Docker, binary + systemd, Kubernetes, Swarm, Nomad, NixOS, panel recipes, with hands-off updates | M1, M8, M10 | ● (#238, #198) |
 | Setup | ★ Feature map with roles, lint and verify, maintained by agents | M2 | ● |
 | Setup | ★ Backfill from the app's own data | M2 | ● |
 | Agents | ★ MCP server: insights, KPI report, user timeline, errors, read-only SQL, flags, export | M2–M3 | ● (every engine command an agent may run, #525) |
