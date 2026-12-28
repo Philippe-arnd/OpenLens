@@ -158,11 +158,26 @@ pub struct FeedbackReport {
     pub groups: Vec<FeedbackGroup>,
     /// The period held more than [`MAX_ROWS`]: the oldest were left out.
     pub capped: bool,
+    /// How many comparisons the themes' `behaviour` holds, and the false
+    /// discovery cutoff of their p-values (D-109, D-253): information, it
+    /// hides nothing. None without a comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behaviour_tests: Option<crate::candidates::Family>,
     /// Whether `latest` carries the texts: only for admins and the
     /// automation token.
     pub texts: bool,
     /// The latest feedbacks, newest first (empty when `texts` is false).
     pub latest: Vec<FeedbackItem>,
+}
+
+/// The feature a feedback names in its properties, as SQL.
+pub(crate) fn about_sql() -> String {
+    format!("regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1]")
+}
+
+/// Its rating, from 1 to 5, as SQL.
+pub(crate) fn rating_sql() -> String {
+    format!("TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT)")
 }
 
 /// The `$feedback` rows of `f`'s environment over `days`, with their
@@ -171,10 +186,10 @@ pub struct FeedbackReport {
 fn base(f: &Filters, days: i64) -> Result<String> {
     let w = f.clause(days)?;
     Ok(format!(
-        "SELECT regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1] AS about, \
-                TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT) AS rating, \
-                timestamp, distinct_id, properties \
-         FROM events WHERE {w} AND event = '{FEEDBACK}'"
+        "SELECT {} AS about, {} AS rating, timestamp, distinct_id, properties \
+         FROM events WHERE {w} AND event = '{FEEDBACK}'",
+        about_sql(),
+        rating_sql()
     ))
 }
 
@@ -188,8 +203,9 @@ fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
     let cols = |page: &str| {
         format!(
             "timestamp AS t, CAST(timestamp AS VARCHAR) AS ts, uuid, event, distinct_id, properties, {page} AS page, \
-             regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1] AS about, \
-             TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT) AS rating"
+             {} AS about, {} AS rating",
+            about_sql(),
+            rating_sql()
         )
     };
     Ok(format!(
@@ -416,6 +432,7 @@ pub async fn feedback(
         // How each theme's people behaved (#1128).
         crate::feedback_behaviour::fill(q, project, map, f, days, &mut out.groups, &held, store)
             .await;
+        out.behaviour_tests = crate::feedback_behaviour::family(&out.groups);
     }
     out.groups.sort_by(|a, b| {
         a.feature
@@ -428,7 +445,7 @@ pub async fn feedback(
 }
 
 /// Feedbacks of the last 7 days per feature key, the most first: the
-/// "N feedback this week" of the board's insight cards.
+/// "N feedback this week" of the board's findings.
 pub async fn feedback_week(
     q: &QueryEngine,
     project: &str,

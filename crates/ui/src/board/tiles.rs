@@ -14,12 +14,15 @@ use crate::*;
 
 /// How a number moved.
 pub(crate) struct Delta {
-    /// `good`, `bad` or `flat`.
+    /// `good` or `bad` when the range of the change leaves out zero, else
+    /// `flat` (D-253).
     pub(crate) tone: &'static str,
-    /// `up`, `down` or `right` (flat).
+    /// `up`, `down` or `right` (the same).
     pub(crate) glyph: &'static str,
     /// The signed change: "+12%", "−0.4 pts".
     pub(crate) text: String,
+    /// The 95% range of the change, in words, when it is known.
+    pub(crate) range: Option<String>,
 }
 
 /// `d` with its sign, a real minus.
@@ -27,49 +30,81 @@ fn signed(d: f64, decimals: usize) -> String {
     format!("{d:+.decimals$}").replacen('-', "−", 1)
 }
 
-/// `now` against `before`. `points`: shares compared in percentage
-/// points, else the relative change. `higher_good`: up is better. None
-/// when there is nothing to compare with.
-pub(crate) fn delta(now: f64, before: f64, higher_good: bool, points: bool) -> Option<Delta> {
-    if !now.is_finite() || !before.is_finite() {
+/// A count or an amount against the one before, as a relative change. It has
+/// no range, so an arrow and no colour. None when there is nothing to
+/// compare with.
+pub(crate) fn delta(now: f64, before: f64) -> Option<Delta> {
+    if !now.is_finite() || !before.is_finite() || before <= 0.0 {
         return None;
     }
-    let (text, flat) = if points {
-        let d = (now - before) * 100.0;
-        let decimals = if d.abs() < 10.0 { 1 } else { 0 };
-        (format!("{} pts", signed(d, decimals)), d.abs() < 0.5)
-    } else {
-        if before <= 0.0 {
-            return None;
-        }
-        let d = (now - before) / before * 100.0;
-        (format!("{}%", signed(d, 0)), d.abs() < 5.0)
-    };
-    if flat {
-        return Some(Delta {
-            tone: "flat",
-            glyph: "right",
-            text,
-        });
-    }
-    let up = now > before;
+    let d = (now - before) / before * 100.0;
     Some(Delta {
-        tone: if up == higher_good { "good" } else { "bad" },
-        glyph: if up { "up" } else { "down" },
-        text,
+        tone: "flat",
+        glyph: arrow(d, d.abs() < 0.5),
+        text: format!("{}%", signed(d, 0)),
+        range: None,
     })
 }
 
-/// A delta: icon, signed change, and the verdict in words for screen
-/// readers (the colour says it to the eye).
+/// The arrow of a change; `same` when it is shown as 0.
+fn arrow(d: f64, same: bool) -> &'static str {
+    if same {
+        "right"
+    } else if d > 0.0 {
+        "up"
+    } else {
+        "down"
+    }
+}
+
+/// `k` of `n` against `was_k` of `was_n`, in points, with the 95% range of
+/// the change. It is better or worse only when that range leaves out zero.
+/// `higher_good`: up is better.
+fn share_delta(now: (i64, i64), was: (i64, i64), higher_good: bool) -> Option<Delta> {
+    let (low, high) = openlens_engine::stats::difference(now.0, now.1, was.0, was.1)?;
+    let d = (now.0 as f64 / now.1 as f64 - was.0 as f64 / was.1 as f64) * 100.0;
+    let decimals = if d.abs() < 10.0 { 1 } else { 0 };
+    Some(Delta {
+        tone: if low <= 0.0 && high >= 0.0 {
+            "flat"
+        } else if (d > 0.0) == higher_good {
+            "good"
+        } else {
+            "bad"
+        },
+        glyph: arrow(d, d.abs() < 0.05),
+        text: format!("{} pts", signed(d, decimals)),
+        range: Some(format!(
+            "95% range of the change: {} to {} points",
+            signed(low * 100.0, 1),
+            signed(high * 100.0, 1)
+        )),
+    })
+}
+
+/// The sessions with an error, of all.
+fn failed(s: &openlens_engine::Sessions) -> (i64, i64) {
+    ((s.error_rate * s.count as f64).round() as i64, s.count)
+}
+
+/// A delta: icon, signed change, and in words, for screen readers and on
+/// hover, what the colour or the arrow says, with the range.
 pub(crate) fn delta_mark(d: &Delta) -> Markup {
     let word = match d.tone {
         "good" => "better",
         "bad" => "worse",
-        _ => "about the same",
+        _ => match d.glyph {
+            "up" => "up",
+            "down" => "down",
+            _ => "the same",
+        },
     };
+    let title = d
+        .range
+        .as_ref()
+        .map_or_else(|| word.to_owned(), |r| format!("{word}. {r}"));
     html! {
-        span class={ "delta " (d.tone) } title=(word) {
+        span class={ "delta " (d.tone) } title=(title) {
             (icon(d.glyph)) (d.text) span.sr-only { " (" (word) ")" }
         }
     }
@@ -106,25 +141,19 @@ fn def_id(label: &str) -> String {
 }
 
 /// A board tile that opens `href` (#409), its daily `curve` last
-/// (#1059). It is marked `is-alert` when its delta is bad and `alert`
-/// says that matters (sessions with errors).
-pub(super) fn kpi_to(href: &str, label: &str, k: Kpi, alert: bool, curve: Markup) -> Markup {
-    kpi_card(Some(href), label, k, alert, curve)
+/// (#1059). No tile stands out: which number matters is for a finding
+/// (#1148).
+pub(super) fn kpi_to(href: &str, label: &str, k: Kpi, curve: Markup) -> Markup {
+    kpi_card(Some(href), label, k, curve)
 }
 
 /// A plain tile when `href` is none: a detail page's own numbers (People
 /// screens, #550), which lead nowhere else.
-pub(crate) fn kpi_tile(href: Option<&str>, label: &str, k: Kpi, alert: bool) -> Markup {
-    kpi_card(href, label, k, alert, html! {})
+pub(crate) fn kpi_tile(href: Option<&str>, label: &str, k: Kpi) -> Markup {
+    kpi_card(href, label, k, html! {})
 }
 
-fn kpi_card(href: Option<&str>, label: &str, k: Kpi, alert: bool, curve: Markup) -> Markup {
-    let alerting = alert && k.moved.as_ref().is_some_and(|(d, _)| d.tone == "bad");
-    let cls = if alerting {
-        "card kpi is-alert"
-    } else {
-        "card kpi"
-    };
+fn kpi_card(href: Option<&str>, label: &str, k: Kpi, curve: Markup) -> Markup {
     let id = def_id(label);
     let inner = html! {
         div.kpi-head { span { (label) } }
@@ -141,8 +170,8 @@ fn kpi_card(href: Option<&str>, label: &str, k: Kpi, alert: bool, curve: Markup)
     html! {
         div.kpi-slot {
             @match href.filter(|_| !shared()) {
-                Some(href) => a class=(cls) href=(href) { (inner) },
-                None => div class=(cls) { (inner) },
+                Some(href) => a.card.kpi href=(href) { (inner) },
+                None => div.card.kpi { (inner) },
             }
             @if let Some(def) = crate::glossary::definition(label) {
                 button.info type="button" id={ (id) "-btn" } popovertarget=(id) aria-label={ "Definition: " (label) } { (icon("info")) }
@@ -184,6 +213,7 @@ fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
         let roles: Vec<String> = b
             .roles
             .iter()
+            .filter(|r| r.users > 0)
             .filter_map(|r| Some(format!("{}: {}", r.role.as_deref()?, compact(r.users))))
             .take(3)
             .collect();
@@ -206,23 +236,23 @@ fn server_line(b: &Board) -> Option<String> {
     })
 }
 
-/// The *Accounts at risk* tile (#1060, D-117): how many of the judged
-/// accounts are at risk, the first named (accounts with fewer than 3
-/// users never are), over the last 30 days.
-fn accounts_tile(a: &openlens_engine::board_focus::AccountsAtRisk) -> Kpi {
-    let more = a.at_risk.saturating_sub(a.names.len());
-    let sub = match a.names.as_slice() {
-        [] => "none in the last 30 days".to_owned(),
-        [one] if more == 0 => one.clone(),
-        [one, two] if more == 0 => format!("{one} and {two}"),
-        names => format!("{} and {more} more", names.join(", ")),
-    };
+/// The *Active accounts* tile (#1060, D-216): how many of the listed
+/// accounts had an active user in the last 30 days, and the largest falls
+/// of their share of active users (accounts with fewer than 3 users are
+/// never named). No colour: the number is not judged.
+fn accounts_tile(a: &openlens_engine::board_focus::AccountsTile) -> Kpi {
+    let falls: Vec<String> = a
+        .falls
+        .iter()
+        .map(|(name, change)| format!("{name} ↓ {:.0} pts", -change * 100.0))
+        .collect();
     Kpi {
-        value: html! {
-            @if a.at_risk > 0 { span.at-risk { (a.at_risk) } } @else { (a.at_risk) }
-            small { "of " (compact(a.listed as i64)) }
+        value: html! { (a.active) small { "of " (compact(a.listed as i64)) } },
+        sub: if falls.is_empty() {
+            "none lost active users, 30 days".to_owned()
+        } else {
+            falls.join(", ")
         },
-        sub,
         moved: None,
         graded: None,
         more: a
@@ -231,48 +261,53 @@ fn accounts_tile(a: &openlens_engine::board_focus::AccountsAtRisk) -> Kpi {
     }
 }
 
-/// The *How people feel* tile (#1118, D-178): the mood check's net score
-/// and its range, or *Not enough answers* with the count; against the
-/// window before only when both had enough answers, and better or worse
-/// only beyond chance.
+/// The *How people feel* tile (#1118, D-178, D-215): the mood check's net
+/// score and its range, and the difference with the window before, in
+/// points with its own range. Neither is called good or bad.
 fn mood_tile(m: &openlens_engine::mood_score::MoodScore, period: &str) -> Kpi {
-    use openlens_engine::mood_score::{Move, show};
+    use openlens_engine::mood_score::show;
     let asked = m
         .answer_rate
         .map(|r| format!("{} of those asked answered", pct(r)));
     let Some(n) = m.net else {
         return Kpi {
             value: none_yet(),
-            sub: format!(
-                "Not enough answers: {} of the {} needed, {period}",
-                compact(m.answers),
-                m.needed
-            ),
+            sub: format!("No answer, {period}"),
             moved: None,
             graded: None,
             more: asked,
         };
     };
-    let moved = m.moved.zip(m.before).map(|(how, before)| {
-        let (tone, glyph) = match how {
-            Move::Better => ("good", "up"),
-            Move::Worse => ("bad", "down"),
-            Move::Same => ("flat", "right"),
+    let moved = m.change.zip(m.before).map(|(d, before)| {
+        let glyph = if d.score > 0.0 {
+            "up"
+        } else if d.score < 0.0 {
+            "down"
+        } else {
+            "right"
         };
-        let d = Delta {
-            tone,
+        let delta = Delta {
+            tone: "flat",
             glyph,
-            text: format!("{} pts", signed(n.score - before.score, 0)),
+            text: format!("{} pts", signed(d.score, 0)),
+            range: None,
         };
-        (d, format!("was {}", show(before.score)))
+        let was = format!(
+            "was {}; the difference is {} to {}",
+            show(before.score),
+            show(d.low),
+            show(d.high)
+        );
+        (delta, was)
     });
     Kpi {
         value: html! { (show(n.score)) small { "net" } },
         sub: format!(
-            "range {} to {} · {} answers, {period}",
+            "range {} to {} · {} {}, {period}",
             show(n.low),
             show(n.high),
-            compact(m.answers)
+            compact(m.answers),
+            if m.answers == 1 { "answer" } else { "answers" }
         ),
         moved,
         graded: None,
@@ -293,16 +328,13 @@ pub(super) fn outcomes(
     let against = compared.map(|w| format!("vs the {} before", super::days_before(w)));
     let now = &b.sessions;
     let period = |fixed: &str| super::period(b, fixed);
-    let moved = |now: f64, then: f64, up_good: bool| {
-        Some((delta(now, then, up_good, false)?, against.clone()?))
-    };
+    let moved = |now: f64, then: f64| Some((delta(now, then)?, against.clone()?));
     // Reach: the window's users (#613), else the last 30 days' (MAU).
     let reach = match &b.window {
         Some(w) => Kpi {
             value: html! { (compact(w.current.users)) },
             sub: reach_sub(b, f, &period("")),
-            moved: compared
-                .and_then(|p| moved(w.current.users as f64, p.previous.users as f64, true)),
+            moved: compared.and_then(|p| moved(w.current.users as f64, p.previous.users as f64)),
             graded: None,
             more: None,
         },
@@ -328,7 +360,12 @@ pub(super) fn outcomes(
         },
         None => Kpi {
             value: none_yet(),
-            sub: format!("no task started {}", period("in the last 7 days")),
+            // A session still open is not counted yet (D-252).
+            sub: if v.completion {
+                format!("no task started {}", period("in the last 7 days"))
+            } else {
+                format!("no session over yet {}", period("in the last 7 days"))
+            },
             moved: None,
             graded: None,
             more: None,
@@ -341,15 +378,25 @@ pub(super) fn outcomes(
                     .filter(|_| r.value.completion == v.completion)
                     .and_then(|then| {
                         Some((
-                            delta(rate, then, true, true)?,
+                            share_delta(
+                                (v.completed, v.started),
+                                (r.value.completed, r.value.started),
+                                true,
+                            )?,
                             format!("{}: {}", r.release, pct(then)),
                         ))
                     }),
                 None => compared.and_then(|p| {
                     let then = p.previous.sessions.value;
-                    then.rate
-                        .filter(|_| then.completion == v.completion)
-                        .and_then(|then| Some((delta(rate, then, true, true)?, against.clone()?)))
+                    if then.completion != v.completion {
+                        return None;
+                    }
+                    let d = share_delta(
+                        (v.completed, v.started),
+                        (then.completed, then.started),
+                        true,
+                    )?;
+                    Some((d, against.clone()?))
                 }),
             };
             let sub = if v.completion {
@@ -368,7 +415,7 @@ pub(super) fn outcomes(
                 )
             };
             Kpi {
-                value: html! { (pct(rate)) },
+                value: ranged(rate, v.rate_range),
                 sub,
                 moved: vs,
                 graded: None,
@@ -389,7 +436,7 @@ pub(super) fn outcomes(
                 sub.push_str(&format!(" · half are gone by day {d}"));
             }
             Kpi {
-                value: html! { (pct(rate)) },
+                value: ranged(rate, c.churn_rate_range),
                 sub,
                 moved: None,
                 graded: None,
@@ -412,13 +459,13 @@ pub(super) fn outcomes(
         value: if now.count == 0 {
             none_yet()
         } else {
-            html! { (pct(now.error_rate)) }
+            ranged(now.error_rate, now.error_rate_range)
         },
         sub: period("last 7 days"),
         moved: compared.and_then(|p| {
             let was = p.previous.sessions.error_rate;
             Some((
-                delta(now.error_rate, was, false, true)?,
+                share_delta(failed(now), failed(&p.previous.sessions), false)?,
                 format!("was {}", pct(was)),
             ))
         }),
@@ -476,7 +523,7 @@ pub(super) fn outcomes(
         Kpi {
             value: html! { (compact(p.upgrades)) },
             sub,
-            moved: delta(p.upgrades as f64, p.prev_upgrades as f64, true, false).map(|d| {
+            moved: delta(p.upgrades as f64, p.prev_upgrades as f64).map(|d| {
                 (
                     d,
                     format!("was {} the 30 days before", compact(p.prev_upgrades)),
@@ -508,28 +555,29 @@ pub(super) fn outcomes(
                 }
             }
             div.kpis {
-                (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, false, tile_curve(b, |d| Some(d.users as f64))))
-                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, false, tile_curve(b, |d| d.value.rate)))
-                // Accounts at risk in the third place when the app sends
+                (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, tile_curve(b, |d| Some(d.users as f64))))
+                (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, tile_curve(b, |d| d.value.rate)))
+                // Active accounts in the third place when the app sends
                 // accounts (#1060, the v3 mockup), else the churn rate.
                 @if let Some(a) = &b.accounts {
-                    (kpi_to(&accounts_href, "Accounts at risk", accounts_tile(a), false, html! {}))
+                    (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), html! {}))
                 } @else {
-                    (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, false, html! {}))
+                    (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, html! {}))
                 }
-                (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, true, tile_curve(b, openlens_engine::CurveDay::error_rate)))
-                (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, false, tile_curve(b, |d| d.lcp_p75)))
+                (kpi_to(&detail_url(pid, "/errors", f), "Sessions with errors", quality, tile_curve(b, openlens_engine::CurveDay::error_rate)))
+                (kpi_to(&detail_url(pid, "/pages", f), "Largest paint p75", speed, tile_curve(b, |d| d.lcp_p75)))
                 @if let Some(k) = mood {
                     // no_detail: no page of the answers yet; the tile says it all.
-                    (kpi_card(None, "How people feel", k, false, tile_curve(b, openlens_engine::CurveDay::mood_net)))
+                    (kpi_card(None, "How people feel", k, tile_curve(b, openlens_engine::CurveDay::mood_net)))
                 }
                 @if let Some(k) = money_tile {
-                    (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, false, html! {}))
+                    (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, html! {}))
                 }
                 @if let Some(k) = plans_tile {
-                    (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", k, false, html! {}))
+                    (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", k, html! {}))
                 }
             }
+            (super::seen::seen(b))
         }
     }
 }

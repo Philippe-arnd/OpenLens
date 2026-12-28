@@ -1,7 +1,9 @@
 //! Web Vitals explained (#408): one knowledge table (what each vital
-//! means to a visitor, its thresholds, its likely causes and what to do,
-//! most likely first) and the `vitals` command, which adds the measured
-//! p75, the worst pages and, for LCP, the dominant cause.
+//! means to a visitor, its thresholds, its possible causes and what to do)
+//! and the `vitals` command, which adds the measured p75, the pages with
+//! the most slow measurements and the part of the vital that weighs most.
+//! The published thresholds rate; nothing else judges (D-200, D-253): the
+//! parts, the counts and the networks are given, and the reader decides.
 //!
 //! The thresholds are the public ones (web.dev, `docs/clean-room.md`), the
 //! same the SDK rates with. The wording is our own. `docs/kpis.md` carries
@@ -12,10 +14,10 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::ttfb::TtfbBreakdown;
-use crate::vital_parts::{Attribution, Culprit, DeviceVital, PhaseShare};
+use crate::vital_parts::{Attribution, Culprit, DeviceVital};
 use crate::{Filters, Result, Vital, float, int, text};
 
-/// A likely cause of a poor vital and what fixes it.
+/// A possible cause of a poor vital and what fixes it.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Cause {
     /// Stable key (`server`, `load`, …).
@@ -44,7 +46,7 @@ pub struct VitalGuide {
     /// Whether the board ranks its worst pages and causes (part 1 of #408:
     /// LCP, INP and CLS).
     pub pages: bool,
-    /// Likely causes, most likely first.
+    /// Possible causes, the most common first.
     pub causes: &'static [Cause],
 }
 
@@ -245,19 +247,9 @@ pub const VITALS_GUIDE: &[VitalGuide] = &[
 /// Worst pages listed per vital.
 pub const WORST_PAGES: usize = 5;
 
-/// From this share of LCP spent waiting for the first byte (on the same
-/// pages), the first byte is the dominant cause: more than half of the
-/// wait. Its own cause comes from TTFB's breakdown (#1007).
-pub const SERVER_SHARE: f64 = 0.5;
-
-/// The rating of a vital measured fewer than
-/// [`crate::insights::MIN_GROUP`] times over the 7 days: too few to rate,
-/// so no cause and no action are claimed (#1007).
-pub const TOO_FEW: &str = "too_few";
-
-/// LCP's lead cause when the first byte is most of it and TTFB's breakdown
-/// does not say where its time went (an SDK without the parts, or too few
-/// slow first bytes): the first byte is slow, no cause behind it named.
+/// LCP's first cause when the first byte is most of it and TTFB's breakdown
+/// does not say where its time went (an SDK without the parts): the first
+/// byte is slow, no cause behind it named.
 pub static FIRST_BYTE: Cause = Cause {
     key: "first_byte",
     what: "The first byte of the page arrives late; where its time goes is not measured yet.",
@@ -306,27 +298,36 @@ pub struct PageVital {
     pub p75: f64,
     /// Measurements on this page.
     pub samples: i64,
+    /// Of them, those beyond the published good limit.
+    pub over_good: i64,
     /// good / needs-improvement / poor.
     pub rating: &'static str,
 }
 
-/// The cause that weighs most, when the data shows one: from the part
-/// of the vital that weighs most when the SDK sends the parts (#467), else,
-/// for LCP, from the share of TTFB on the same pages.
+/// The part of a vital that weighs most in its slow measurements: LCP's
+/// and INP's from the parts the SDK sends (#467), LCP's without them from
+/// TTFB on the same pages, TTFB's from its breakdown (#958). What is
+/// measured, not a cause (D-253): [`VitalReport::causes`] lists what is
+/// known to make that part long.
 #[derive(Debug, Clone, Serialize)]
-pub struct Dominant {
-    /// Key of the cause in the table.
-    pub cause: &'static str,
-    /// The cause, in plain words.
-    pub what: &'static str,
-    /// The part of the vital that weighs most in its slow measurements.
-    pub phase: Option<PhaseShare>,
-    /// Without parts: mean share of LCP spent waiting for the first byte, 0-1.
-    pub ttfb_share: Option<f64>,
-    /// Without parts: pages where both LCP and TTFB were measured.
+pub struct HeaviestPart {
+    /// `ttfb`, `load_delay`, `load_time`, `render_delay`, `input_delay`,
+    /// `processing`, `presentation`; `after_first_byte` for LCP without its
+    /// parts; `connection`, `server` or `redirects` for TTFB.
+    pub part: &'static str,
+    /// In plain words.
+    pub label: &'static str,
+    /// Its share of the vital's time, 0-1; for TTFB, the share of the slow
+    /// measurements it is the largest part of.
+    pub share: f64,
+    /// Slow measurements behind it; 0 when it comes from the p75 of
+    /// `pages`.
+    pub samples: i64,
+    /// LCP without its parts: the pages where both LCP and TTFB were
+    /// measured.
     pub pages: usize,
-    /// The element most often behind the slow measurements, when known.
-    pub element: Option<String>,
+    /// The key of the table's cause listed first for it.
+    pub check: &'static str,
 }
 
 /// A vital explained: the table entry, the measure and what to do.
@@ -346,31 +347,26 @@ pub struct VitalReport {
     pub poor: f64,
     /// p75 over the last 7 days, when measured.
     pub p75: Option<f64>,
-    /// good / needs-improvement / poor, `not measured`, or `too_few`
-    /// under [`crate::insights::MIN_GROUP`] measurements (no cause, no
-    /// action then).
+    /// good / needs-improvement / poor by the published limits, whatever
+    /// the sample (read `samples`), or `not measured`.
     pub rating: &'static str,
     /// Measurements behind the p75.
     pub samples: i64,
-    /// Worst pages at p75 (LCP, INP, CLS; pages with enough measurements).
+    /// LCP, INP, CLS: the pages with the most measurements beyond the good
+    /// limit, then the slowest at p75.
     pub worst_pages: Vec<PageVital>,
-    /// The dominant cause (LCP and INP from their parts; LCP also when
-    /// TTFB is measured on its worst pages).
-    pub dominant_cause: Option<Dominant>,
+    /// The part that weighs most, when the parts were measured.
+    pub heaviest_part: Option<HeaviestPart>,
     /// The elements most often behind slow measurements on the worst pages
     /// (LCP, INP, CLS; SDK attribution, #467).
     pub elements: Vec<Culprit>,
     /// p75 per device class (phone, tablet, desktop), slowest first, then
-    /// `unknown` for measurements without a device class (#1008); only
-    /// classes with enough measurements.
+    /// `unknown` for measurements without a device class (#1008).
     pub devices: Vec<DeviceVital>,
-    /// Measurements left out of `devices` (classes with too few), so a
-    /// partial split reads as one. 0 when `devices` is empty.
-    pub devices_left_out: i64,
-    /// The likely cause in one sentence: the part, the element and the page
-    /// when known.
-    pub likely_cause: Option<String>,
-    /// Likely causes, most likely first (the dominant one leads).
+    /// Where the time goes, in a sentence: the heaviest part, the element
+    /// and the page when known.
+    pub where_time_goes: Option<String>,
+    /// Possible causes from the table: that of the heaviest part first.
     pub causes: Vec<&'static str>,
     /// What to do, in the order of the causes.
     pub actions: Vec<&'static str>,
@@ -423,20 +419,40 @@ pub(crate) fn p75_sql(src: &str, w7: &str) -> String {
     )
 }
 
-/// The worst pages at p75 of LCP, INP and CLS (at most [`WORST_PAGES`]
-/// each, with enough measurements), plus TTFB on LCP's worst pages.
+/// Counts the rows of a group beyond their vital's published good limit
+/// over the columns `name` and `v`: what ranks the worst pages, so one
+/// slow visit does not hide a page many wait for.
+pub(crate) fn over_good_sql() -> String {
+    let arms: String = VITALS_GUIDE
+        .iter()
+        .map(|g| format!(" WHEN name = '{}' AND v > {} THEN 1", g.name, g.good))
+        .collect();
+    format!("count(CASE{arms} END)")
+}
+
+/// The worst pages of LCP, INP and CLS (at most [`WORST_PAGES`] each, the
+/// most measurements beyond the good limit first), plus TTFB on LCP's.
 fn pages_sql(src: &str, w7: &str) -> String {
-    let min = crate::insights::MIN_GROUP;
+    let worst = |name: &str| {
+        format!(
+            "FROM g WHERE name = '{name}' ORDER BY over_good DESC, p75 DESC, path LIMIT {WORST_PAGES}"
+        )
+    };
+    let cols = "name, path, p75, samples, over_good";
     format!(
-        "WITH g AS (SELECT name, path, approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples \
-           FROM ({}) x WHERE name IN ('LCP', 'INP', 'CLS', 'TTFB') AND v IS NOT NULL AND path IS NOT NULL \
-           GROUP BY name, path HAVING count(*) >= {min}) \
-         SELECT * FROM (SELECT name, path, p75, samples FROM g WHERE name = 'LCP' ORDER BY p75 DESC, path LIMIT {WORST_PAGES}) l \
-         UNION ALL SELECT * FROM (SELECT name, path, p75, samples FROM g WHERE name = 'INP' ORDER BY p75 DESC, path LIMIT {WORST_PAGES}) i \
-         UNION ALL SELECT * FROM (SELECT name, path, p75, samples FROM g WHERE name = 'CLS' ORDER BY p75 DESC, path LIMIT {WORST_PAGES}) c \
-         UNION ALL SELECT name, path, p75, samples FROM g WHERE name = 'TTFB' AND path IN \
-           (SELECT path FROM g WHERE name = 'LCP' ORDER BY p75 DESC, path LIMIT {WORST_PAGES})",
-        values(src, w7)
+        "WITH g AS (SELECT name, path, approx_percentile_cont(v, 0.75) AS p75, count(*) AS samples, \
+           {over} AS over_good \
+           FROM ({values}) x WHERE name IN ('LCP', 'INP', 'CLS', 'TTFB') AND v IS NOT NULL AND path IS NOT NULL \
+           GROUP BY name, path) \
+         SELECT * FROM (SELECT {cols} {lcp}) l \
+         UNION ALL SELECT * FROM (SELECT {cols} {inp}) i \
+         UNION ALL SELECT * FROM (SELECT {cols} {cls}) c \
+         UNION ALL SELECT {cols} FROM g WHERE name = 'TTFB' AND path IN (SELECT path {lcp})",
+        over = over_good_sql(),
+        values = values(src, w7),
+        lcp = worst("LCP"),
+        inp = worst("INP"),
+        cls = worst("CLS"),
     )
 }
 
@@ -458,6 +474,7 @@ pub(crate) async fn pages(
                 rating: rating(&name, p75),
                 path: text(r, "path")?,
                 samples: int(r, "samples"),
+                over_good: int(r, "over_good"),
                 name,
                 p75,
             })
@@ -465,38 +482,32 @@ pub(crate) async fn pages(
         .collect())
 }
 
-/// The dominant cause: the heaviest part of the slow measurements when the
-/// SDK sent the parts, else for LCP the share of TTFB on the pages where
-/// both were measured.
-fn dominant(g: &VitalGuide, pages: &[PageVital], attr: &Attribution) -> Option<Dominant> {
+/// The heaviest part: of the slow measurements when the SDK sent the
+/// parts, else for LCP from TTFB on the pages where both were measured.
+fn heaviest(g: &VitalGuide, pages: &[PageVital], attr: &Attribution) -> Option<HeaviestPart> {
     if g.name == "TTFB" {
-        // From the breakdown only: without the parts, no cause is claimed.
-        let key = attr.ttfb.as_ref()?.cause_key()?;
-        let cause = g.causes.iter().find(|c| c.key == key)?;
-        return Some(Dominant {
-            cause: cause.key,
-            what: cause.what,
-            phase: None,
-            ttfb_share: None,
+        // From the breakdown only: without the parts, nothing is said.
+        let lead = attr.ttfb.as_ref()?.heaviest()?;
+        return Some(HeaviestPart {
+            part: lead.part,
+            label: lead.label,
+            share: lead.share,
+            samples: lead.samples,
             pages: 0,
-            element: None,
+            check: lead.part,
         });
     }
-    let element = attr.elements(g.name).first().map(|c| c.element.clone());
-    if let Some((phase, share)) = attr.dominant_phase(g.name) {
-        let cause = g.causes.iter().find(|c| c.key == phase.cause)?;
-        return Some(Dominant {
-            cause: cause.key,
-            what: cause.what,
-            phase: Some(share),
-            ttfb_share: None,
+    if let Some((phase, share)) = attr.heaviest_phase(g.name) {
+        return Some(HeaviestPart {
+            part: phase.key,
+            label: phase.label,
+            share: share.share,
+            samples: share.samples,
             pages: 0,
-            element,
+            check: phase.cause,
         });
     }
-    let mut d = ttfb_dominant(g, pages, attr.ttfb.as_ref())?;
-    d.element = element;
-    Some(d)
+    first_byte_or_after(g, pages, attr.ttfb.as_ref())
 }
 
 /// TTFB's causes in the knowledge table.
@@ -514,23 +525,22 @@ fn cause_by_key(g: &VitalGuide, key: &str) -> Option<&'static Cause> {
         .find(|c| c.key == key)
 }
 
-/// Why LCP's first byte is slow: the leading cause of TTFB's breakdown
-/// (connection, redirects, the server side…) when it names one, else
-/// [`FIRST_BYTE`], which names no cause (#1007).
+/// What to check when LCP's first byte weighs most: the part that leads
+/// TTFB's breakdown (connection, redirects, the server side) when it was
+/// sent, else [`FIRST_BYTE`], which names no cause (#1007).
 fn first_byte(g: &VitalGuide, t: Option<&TtfbBreakdown>) -> &'static Cause {
-    t.and_then(TtfbBreakdown::cause_key)
+    t.and_then(TtfbBreakdown::leading)
         .and_then(|k| cause_by_key(g, k))
         .unwrap_or(&FIRST_BYTE)
 }
 
-/// LCP's dominant cause, from the share of TTFB in LCP on the pages where
-/// both were measured (any SDK); when the first byte weighs most, its cause
-/// is the one TTFB's breakdown names.
-fn ttfb_dominant(
+/// LCP without its parts (any SDK): the first byte against the rest, from
+/// their p75 on the pages where both were measured. The larger of the two.
+fn first_byte_or_after(
     g: &VitalGuide,
     pages: &[PageVital],
     ttfb: Option<&TtfbBreakdown>,
-) -> Option<Dominant> {
+) -> Option<HeaviestPart> {
     if g.name != "LCP" {
         return None;
     }
@@ -554,46 +564,50 @@ fn ttfb_dominant(
         return None;
     }
     let share = shares.iter().sum::<f64>() / shares.len() as f64;
-    let cause = if share >= SERVER_SHARE {
-        first_byte(g, ttfb)
+    let after = 1.0 - share;
+    let (part, label, share, check) = if share >= after {
+        (
+            "ttfb",
+            "waiting for the first byte",
+            share,
+            first_byte(g, ttfb).key,
+        )
     } else {
-        g.causes.iter().find(|c| c.key == "load")?
+        (
+            "after_first_byte",
+            "what comes after the first byte (loading and drawing the main content)",
+            after,
+            "load",
+        )
     };
-    Some(Dominant {
-        cause: cause.key,
-        what: cause.what,
-        phase: None,
-        ttfb_share: Some(share),
+    Some(HeaviestPart {
+        part,
+        label,
+        share,
+        samples: 0,
         pages: shares.len(),
-        element: None,
+        check,
     })
 }
 
-/// One sentence: the part that weighs most, the element and its page.
-fn likely(g: &VitalGuide, d: Option<&Dominant>, elements: &[Culprit]) -> Option<String> {
-    let mut s = match d {
-        Some(Dominant {
-            phase: Some(p),
-            what,
-            ..
-        }) => format!(
-            "{} is {} of {} in its slow measurements: {}",
-            capital(p.label),
-            pct(p.share),
+/// In a sentence: the part that weighs most, the element and its page.
+fn told(g: &VitalGuide, h: Option<&HeaviestPart>, elements: &[Culprit]) -> Option<String> {
+    let mut s = match h {
+        Some(h) if h.samples > 0 => format!(
+            "{} is {} of {} in {} slow measurements.",
+            capital(h.label),
+            crate::shares::words(h.share),
             g.name,
-            lower(what)
+            h.samples
         ),
-        Some(Dominant {
-            ttfb_share: Some(t),
-            what,
-            ..
-        }) => format!(
-            "The first byte is {} of {} on its worst pages: {}",
-            pct(*t),
+        Some(h) => format!(
+            "{} is {} of {} on {} of its worst pages.",
+            capital(h.label),
+            crate::shares::words(h.share),
             g.name,
-            lower(what)
+            h.pages
         ),
-        _ => String::new(),
+        None => String::new(),
     };
     if let Some(c) = elements.first() {
         if !s.is_empty() {
@@ -615,26 +629,14 @@ fn likely(g: &VitalGuide, d: Option<&Dominant>, elements: &[Culprit]) -> Option<
     (!s.is_empty()).then_some(s)
 }
 
-fn pct(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
-}
-
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next()
         .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
 }
 
-fn lower(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map_or_else(String::new, |f| f.to_lowercase().chain(c).collect())
-}
-
 /// Explain the vitals: every vital of the table, or with `not_good` only
-/// the measured ones rated needs-improvement or poor. A vital measured
-/// fewer than [`crate::insights::MIN_GROUP`] times is rated [`TOO_FEW`],
-/// with no cause, no likely cause and no action (#1007).
+/// the measured ones rated needs-improvement or poor.
 pub fn explain(
     vitals: &[Vital],
     pages: &[PageVital],
@@ -647,46 +649,36 @@ pub fn explain(
             let measured = vitals.iter().find(|v| v.name == g.name);
             let rating = match measured {
                 None => "not measured",
-                Some(v) if v.samples < crate::insights::MIN_GROUP => TOO_FEW,
                 Some(v) => rating(g.name, v.p75),
             };
-            if not_good && matches!(rating, "good" | "not measured" | "too_few") {
+            if not_good && matches!(rating, "good" | "not measured") {
                 return None;
             }
-            let rated = rating != TOO_FEW;
             let mut worst: Vec<PageVital> = if g.pages {
                 pages.iter().filter(|p| p.name == g.name).cloned().collect()
             } else {
                 Vec::new()
             };
-            worst.sort_by(|a, b| b.p75.total_cmp(&a.p75).then_with(|| a.path.cmp(&b.path)));
+            worst.sort_by(|a, b| {
+                b.over_good
+                    .cmp(&a.over_good)
+                    .then_with(|| b.p75.total_cmp(&a.p75))
+                    .then_with(|| a.path.cmp(&b.path))
+            });
             worst.truncate(WORST_PAGES);
-            let dominant = if rated {
-                dominant(g, pages, attr)
+            let heaviest = heaviest(g, pages, attr);
+            let (elements, devices) = if g.pages {
+                (attr.elements(g.name), attr.device_split(g.name))
             } else {
-                None
+                (Vec::new(), Vec::new())
             };
-            let elements = if g.pages && rated {
-                attr.elements(g.name)
-            } else {
-                Vec::new()
-            };
-            let (devices, devices_left_out) = if g.pages {
-                attr.device_split(g.name)
-            } else {
-                (Vec::new(), 0)
-            };
-            let mut causes: Vec<&'static Cause> = if rated {
-                g.causes.iter().collect()
-            } else {
-                Vec::new()
-            };
-            if let Some(d) = &dominant {
+            let mut causes: Vec<&'static Cause> = g.causes.iter().collect();
+            if let Some(h) = &heaviest {
                 // LCP's first byte may lead with a cause of TTFB's (#1007).
-                if !causes.iter().any(|c| c.key == d.cause) {
-                    causes.extend(cause_by_key(g, d.cause));
+                if !causes.iter().any(|c| c.key == h.check) {
+                    causes.extend(cause_by_key(g, h.check));
                 }
-                causes.sort_by_key(|c| c.key != d.cause);
+                causes.sort_by_key(|c| c.key != h.check);
             }
             Some(VitalReport {
                 name: g.name,
@@ -699,22 +691,19 @@ pub fn explain(
                 rating,
                 samples: measured.map_or(0, |v| v.samples),
                 worst_pages: worst,
-                likely_cause: if !rated {
-                    None
-                } else if g.name == "TTFB" {
+                where_time_goes: if g.name == "TTFB" {
                     attr.ttfb.as_ref().map(TtfbBreakdown::sentence)
                 } else {
-                    likely(g, dominant.as_ref(), &elements)
+                    told(g, heaviest.as_ref(), &elements)
                 },
-                ttfb: if g.name == "TTFB" && rated {
+                ttfb: if g.name == "TTFB" {
                     attr.ttfb.clone()
                 } else {
                     None
                 },
                 devices,
-                devices_left_out,
                 elements,
-                dominant_cause: dominant,
+                heaviest_part: heaviest,
                 actions: causes
                     .iter()
                     .flat_map(|c| c.actions.iter().copied())
@@ -777,20 +766,20 @@ pub fn markdown() -> String {
             show(g.name, g.poor)
         ));
     }
-    s.push_str(&format!(
-        "\nA vital that is not good opens *Why and what to do* on the board: for LCP, INP and CLS, the worst pages at p75 \
-         (pages with at least {} measurements in the last 7 days), then the causes and actions below, most likely first. \
-         For LCP, when TTFB is measured on the same pages and is more than half of LCP, the cause TTFB's breakdown names \
-         (the connection, redirects, the server side…) comes first, else that the first byte is slow, with no cause named. \
-         A vital measured fewer than {} times is too few to rate: no cause and no action.\n\n\
+    s.push_str(
+        "\nA vital that is not good opens *Why and what to do* on the board: for LCP, INP and CLS, the pages with \
+         the most measurements beyond the good limit in the last 7 days, with their p75 and their count, then the \
+         causes and actions below, those of the part that weighs most first. The rating is the published one \
+         whatever the sample: read the number of measurements next to it. For LCP without its parts, the first \
+         byte is compared with the rest on the pages where TTFB is measured too: when it is the larger, what leads \
+         TTFB's breakdown (the connection, redirects, the server side) comes first, else that the first byte is \
+         slow, with no cause named.\n\n\
          The SDK also says where each vital comes from (raw facts, no text): the element (a short CSS selector), \
-         LCP's resource path and four parts, INP's interaction type and three parts, the element that moved most for CLS, \
-         and the device class. When at least {} slow measurements of the worst pages carry the parts, the part that weighs \
-         most picks the cause, and the elements most often behind them are listed:\n\n",
-        crate::insights::MIN_GROUP,
-        crate::insights::MIN_GROUP,
-        crate::insights::MIN_GROUP
-    ));
+         LCP's resource path and four parts, INP's interaction type and three parts, the element that moved most \
+         for CLS, and the device class. When slow measurements of the worst pages carry the parts, the one that \
+         weighs most is given with its share and its count (`heaviest_part`), what is known to make it long comes \
+         first, and the elements most often behind them are listed:\n\n",
+    );
     for p in crate::vital_parts::PHASES {
         let what = vitals_guide(p.vital)
             .and_then(|g| g.causes.iter().find(|c| c.key == p.cause))
@@ -799,7 +788,7 @@ pub fn markdown() -> String {
     }
     for g in VITALS_GUIDE {
         s.push_str(&format!(
-            "\n**{}: likely causes and what to do**\n\n",
+            "\n**{}: possible causes and what to do**\n\n",
             g.name
         ));
         for (i, c) in g.causes.iter().enumerate() {
@@ -829,6 +818,7 @@ mod tests {
             path: path.into(),
             p75,
             samples: 20,
+            over_good: 0,
             rating: rating(name, p75),
         }
     }
@@ -878,41 +868,44 @@ mod tests {
         let first = &explain(&v, &slow_first_byte, &Attribution::default(), true)[0];
         let image = &explain(&v, &slow_image, &Attribution::default(), true)[0];
         // No TTFB breakdown: the first byte is slow, the server not blamed.
-        let d = first.dominant_cause.as_ref().unwrap();
-        assert_eq!(d.cause, FIRST_BYTE.key);
-        assert!(!d.what.contains("server"), "{}", d.what);
+        let h = first.heaviest_part.as_ref().unwrap();
+        assert_eq!((h.part, h.check), ("ttfb", FIRST_BYTE.key));
+        assert!(h.share > 0.5 && h.pages == 1);
+        assert!(!first.causes[0].contains("server"), "{:?}", first.causes);
         assert!(
-            !first.likely_cause.as_deref().unwrap().contains("server"),
+            !first.where_time_goes.as_deref().unwrap().contains("server"),
             "{first:?}"
         );
         assert_ne!(first.first_action(), image.first_action());
+        let h = image.heaviest_part.as_ref().unwrap();
         assert_eq!(
-            image.dominant_cause.as_ref().unwrap().cause,
-            "load",
+            (h.part, h.check),
+            ("after_first_byte", "load"),
             "the wait is after the first byte"
         );
-        // Without TTFB on the same pages, no cause is claimed.
+        assert!(h.share > 0.5);
+        // Without TTFB on the same pages, no part is named.
         let alone = &explain(
             &v,
             &[page("LCP", "/a", 6000.0)],
             &Attribution::default(),
             true,
         )[0];
-        assert!(alone.dominant_cause.is_none());
+        assert!(alone.heaviest_part.is_none());
     }
 
     /// TTFB's breakdown says the connection: LCP's first byte says so too,
     /// instead of blaming the server (#1007).
     #[test]
-    fn lcp_takes_its_first_byte_cause_from_the_ttfb_breakdown() {
+    fn lcp_takes_what_to_check_from_the_ttfb_breakdown() {
         let v = [vital("LCP", 6000.0), vital("TTFB", 4000.0)];
         let pages = [page("LCP", "/a", 6000.0), page("TTFB", "/a", 4000.0)];
         let why = explain(&v, &pages, &cold_connections(), true);
         let cause = |n: &str| {
             why.iter()
                 .find(|r| r.name == n)
-                .and_then(|r| r.dominant_cause.as_ref())
-                .map(|d| d.cause)
+                .and_then(|r| r.heaviest_part.as_ref())
+                .map(|h| h.check)
         };
         assert_eq!(cause("LCP"), cause("TTFB"), "{why:?}");
         assert_eq!(cause("LCP"), Some("connection"));
@@ -921,35 +914,19 @@ mod tests {
         assert_eq!(lcp.first_action(), ttfb.first_action());
     }
 
-    /// Under the floor a vital is too few to rate: no cause, no action, and
-    /// the board does not explain it (#1007).
+    /// One measurement is rated by the published limits like a thousand,
+    /// with its count next to it (D-253): the reader weighs it.
     #[test]
-    fn a_vital_on_too_few_measurements_claims_nothing() {
+    fn a_vital_on_few_measurements_is_rated_with_its_sample() {
         let few = Vital {
-            samples: crate::insights::MIN_GROUP - 1,
+            samples: 1,
             ..vital("CLS", 0.4)
         };
-        let enough = Vital {
-            samples: crate::insights::MIN_GROUP,
-            ..vital("CLS", 0.4)
-        };
-        let r = &explain(
-            std::slice::from_ref(&few),
-            &[],
-            &Attribution::default(),
-            false,
-        )
-        .into_iter()
-        .find(|r| r.name == "CLS")
-        .unwrap();
-        assert_eq!(r.rating, TOO_FEW);
-        assert!(r.p75.is_some());
-        assert!(r.dominant_cause.is_none() && r.likely_cause.is_none());
-        assert!(r.actions.is_empty() && r.causes.is_empty());
-        assert!(explain(&[few], &[], &Attribution::default(), true).is_empty());
-        let rated = &explain(&[enough], &[], &Attribution::default(), true)[0];
-        assert_eq!(rated.rating, "poor");
-        assert!(!rated.actions.is_empty());
+        let r = &explain(&[few], &[], &Attribution::default(), true)[0];
+        assert_eq!((r.rating, r.samples), ("poor", 1));
+        assert!(!r.actions.is_empty() && !r.causes.is_empty());
+        // No part was sent: none is named.
+        assert!(r.heaviest_part.is_none() && r.where_time_goes.is_none());
     }
 
     #[test]
@@ -971,5 +948,12 @@ mod tests {
         assert!(r.worst_pages.len() <= WORST_PAGES);
         assert!(r.worst_pages.iter().all(|p| p.name == "INP"));
         assert!(r.worst_pages[0].p75 > r.worst_pages[1].p75);
+        // Many slow measurements come before one very slow (D-253).
+        let mut busy = page("INP", "/busy", 300.0);
+        busy.over_good = 12;
+        let mut once = page("INP", "/once", 9000.0);
+        (once.samples, once.over_good) = (1, 1);
+        let r = &explain(&v, &[once, busy], &Attribution::default(), true)[0];
+        assert_eq!(r.worst_pages[0].path, "/busy");
     }
 }

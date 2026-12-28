@@ -71,6 +71,12 @@ pub trait Tools {
     fn unavailable(&self, _name: &str) -> Option<String> {
         None
     }
+    /// How to read a result of `name`, when it needs explaining (D-208):
+    /// the server's own words, sent after the result and outside its
+    /// untrusted-data envelope, so never anything a visitor sent.
+    fn reading(&self, _name: &str) -> Option<String> {
+        None
+    }
     /// The client said who it is in `initialize` (`clientInfo`, #778), so
     /// the tools can name it to the server. Nothing by default.
     fn initialized(&self, _client: &ClientInfo) {}
@@ -162,10 +168,11 @@ pub fn handle(tools: &dyn Tools, name: &str, version: &str, req: &Value) -> Opti
                 Ok(v) => (envelope(&bounded_text(v)), false),
                 Err(e) => (envelope(&bounded_error(&e)), true),
             };
-            response(
-                &id,
-                json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }),
-            )
+            let mut content = vec![json!({ "type": "text", "text": text })];
+            if !is_error && let Some(note) = tools.reading(tool) {
+                content.push(json!({ "type": "text", "text": note }));
+            }
+            response(&id, json!({ "content": content, "isError": is_error }))
         }
         _ => error(&id, -32601, &format!("method `{method}` not found")),
     })
@@ -249,8 +256,8 @@ fn bounded_text(v: Value) -> String {
     };
     let Some(key) = obj
         .iter()
-        .filter_map(|(k, v)| v.as_array().map(|a| (k, a.len())))
-        .max_by_key(|(_, n)| *n)
+        .filter(|(_, v)| v.is_array())
+        .max_by_key(|(_, v)| serde_json::to_string(v).map_or(0, |t| t.len()))
         .map(|(k, _)| k.clone())
     else {
         return too_large(size);
@@ -555,6 +562,35 @@ mod tests {
         );
     }
 
+    /// D-208: the note on reading a result is the server's own text: it
+    /// comes with the result but outside the envelope, and not with an error.
+    #[test]
+    fn a_reading_note_follows_the_result_outside_its_envelope() {
+        struct Noted;
+        impl Tools for Noted {
+            fn list(&self) -> Vec<ToolSpec> {
+                Echo.list()
+            }
+            fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
+                Echo.call(name, args)
+            }
+            fn reading(&self, _: &str) -> Option<String> {
+                Some("rows are sorted".into())
+            }
+        }
+        let call = |args: Value| {
+            let req = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"echo","arguments":args}});
+            handle(&Noted, "t", "0", &req).unwrap()["result"]["content"].clone()
+        };
+        let ok = call(json!({ "a": 1 }));
+        let data = ok[0]["text"].as_str().unwrap();
+        assert!(data.ends_with(DATA_CLOSE) && !data.contains("rows are sorted"));
+        assert_eq!(ok[1]["text"], "rows are sorted");
+        let failed = call(json!({ "fail": "no" }));
+        assert!(failed.get(1).is_none(), "nothing to read: {failed}");
+    }
+
     #[test]
     fn a_huge_result_is_cut_to_valid_json_that_says_so() {
         let rows: Vec<Value> = (0..10_000)
@@ -572,6 +608,16 @@ mod tests {
         assert_eq!(v["total"], 10_000);
         assert_eq!(v["rows"][0]["n"], 0, "the leading rows are kept");
         assert!(v["hint"].as_str().unwrap().contains("LIMIT"));
+
+        // The array that is cut is the one that takes the room, not the
+        // one with the most items.
+        let areas: Vec<Value> = (0..3)
+            .map(|_| json!({ "text": "x".repeat(MAX_RESULT_BYTES / 2) }))
+            .collect();
+        let text = call_text(json!({ "areas": areas, "notes": ["a", "b", "c", "d"] }));
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((&v["shown"], &v["total"]), (&json!(1), &json!(3)));
+        assert_eq!(v["notes"].as_array().map(Vec::len), Some(4));
 
         // Too large without any array to cut: still valid JSON that says so.
         let text = call_text(json!({ "blob": "x".repeat(MAX_RESULT_BYTES * 2) }));

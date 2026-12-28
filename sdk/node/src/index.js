@@ -125,12 +125,17 @@ export class OpenLens {
   /**
    * @param {{ host: string, key: string, release?: string, environment?: string,
    *   flushAt?: number, flushInterval?: number, onError?: (e: unknown) => void,
-   *   fetch?: typeof fetch, statsWindowSeconds?: number }} opts
+   *   fetch?: typeof fetch, statsWindowSeconds?: number,
+   *   token?: string, project?: string }} opts
    */
   constructor(opts) {
     if (!opts || !opts.host || !opts.key) throw new Error("OpenLens: host and key are required");
     this.host = opts.host.replace(/\/$/, "");
     this.key = opts.key;
+    // An API token with the `write` scope on this project, for
+    // `subscription()` only (#1102): a secret, unlike the key.
+    this.token = opts.token;
+    this.project = opts.project ?? "default";
     // An explicit release wins; else what the host exposes (#495).
     this.release = opts.release || detectRelease(process.env);
     this.environment = opts.environment ?? process.env.NODE_ENV ?? "production";
@@ -169,6 +174,19 @@ export class OpenLens {
     this.capture(distinctId, "$feature", { ...properties, $feature: key });
   }
 
+  /**
+   * What became of one answer of an AI feature: shown, accepted, edited,
+   * rejected, retried or abandoned. Never the prompt nor the answer: only
+   * the labels named here are sent. `id` is your own id of the answer (its
+   * outcomes count once); `sessionId` comes from `req.openlens`.
+   * @param {{ promptVersion?: string, model?: string, id?: string, sessionId?: string }} opts
+   */
+  aiOutcome(distinctId, feature, outcome, { promptVersion, model, id, sessionId } = {}) {
+    if (!distinctId) return;
+    const labels = { $about: feature, $outcome: outcome, $prompt_version: promptVersion, $model: model, $interaction: id };
+    this.push("$ai_outcome", distinctId, labels, /^[A-Za-z0-9_-]{1,100}$/.test(sessionId || "") ? sessionId : undefined);
+  }
+
   /** Set the user's role (and account, plan): what OpenLens slices every KPI by. */
   identify(distinctId, dims = {}) {
     const p = {};
@@ -180,6 +198,8 @@ export class OpenLens {
       const t = dims.created_at instanceof Date ? dims.created_at : new Date(String(dims.created_at));
       if (!isNaN(t.getTime())) p.$created_at = t.toISOString();
     }
+    // The seats the account pays (#1103).
+    if (Number.isInteger(dims.seats) && dims.seats >= 0) p.$seats = dims.seats;
     this.capture(distinctId, "$identify", p);
   }
 
@@ -206,7 +226,7 @@ export class OpenLens {
 
   /**
    * Report a server exception. It is sent as `$error` with `$kind: "server"`,
-   * so it is grouped, alerted on and judged per release like a browser error.
+   * so it is grouped and compared per release like a browser error.
    * `ctx` comes from `req.openlens` (the middleware) or is given by hand.
    * @param {unknown} err
    * @param {{ distinctId?: string, sessionId?: string, traceId?: string, route?: string,
@@ -841,6 +861,34 @@ export class OpenLens {
         { method: "POST", headers: { "x-openlens-key": this.key } },
       );
       if (!r.ok) this.onError(new Error(`OpenLens check-in failed: HTTP ${r.status}`));
+      return r.ok;
+    } catch (e) {
+      this.onError(e);
+      return false;
+    }
+  }
+
+  /**
+   * What a subscription became (#1102): call it from your billing webhooks.
+   * It is sent at once with the `token` option, never with the public key.
+   * `amount` is what one `interval` costs, seats included, in units of the
+   * currency (49.9, not 4990). Never pass a card or a billing address: the
+   * call is refused. False on any error, never throws.
+   */
+  async subscription(change) {
+    try {
+      if (!this.token) throw new Error("OpenLens: subscription() needs the `token` option");
+      const { account, subscription, plan, amount, currency, interval, status, seats, at } = change;
+      const r = await this.fetch(`${this.host}/api/projects/${encodeURIComponent(this.project)}/subscriptions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${this.token}` },
+        body: JSON.stringify({
+          account, subscription, plan, amount, currency, interval, status, seats,
+          at: at instanceof Date ? at.toISOString() : at,
+          environment: this.environment,
+        }),
+      });
+      if (!r.ok) this.onError(new Error(`OpenLens subscription failed: HTTP ${r.status}`));
       return r.ok;
     } catch (e) {
       this.onError(e);

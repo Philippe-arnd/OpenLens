@@ -234,16 +234,20 @@ pub(crate) async fn view(
                     return not_found();
                 };
                 // The status strip's App and Incidents cells (#614).
-                b.alerts = Some(openlens_engine::commands::alerts::status(
+                b.alerts = Some(openlens_engine::commands::alerts::status_kept(
                     &state.meta,
                     &p.id,
+                    b.alerts.as_ref(),
                 ));
                 b.in_flight =
                     openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, &b);
                 // The cached board carries the week's feedback (#718, #791);
                 // a shared board never linked to it.
                 b.feedback_week.clear();
-                openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", &[], None, &[]))
+                // Of a finding, what it concludes and when: not why, nor
+                // who wrote it (#1148).
+                b.share_findings();
+                openlens_ui::render_shared(|| openlens_ui::board(&info, &b, &f, "", None, &[]))
             };
             let h = markup.into_string();
             state.caches.share_pages.insert(key, h.clone());

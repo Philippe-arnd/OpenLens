@@ -87,6 +87,9 @@ function authorLabel(up) {
   }
   return "";
 }
+function unnamed(el2, name) {
+  return !name && !el2.matches("[aria-labelledby]") && !el2.querySelector("[aria-label],[title],[alt]");
+}
 function selector(el2) {
   const h = hidden(el2);
   if (!el2 || h > 1) return "";
@@ -526,6 +529,14 @@ function due(last, now) {
   return now - t >= EVERY_DAYS * DAY_MS;
 }
 
+// src/signals.ts
+function aiProps(feature2, outcome, a = {}) {
+  return { $about: feature2, $outcome: outcome, $prompt_version: a.promptVersion, $model: a.model, $interaction: a.id };
+}
+function searchProps(query, results) {
+  return { $results: results, $text: results === 0 ? query : void 0 };
+}
+
 // src/index.ts
 var VERSION = "0.0.0-openlens-version";
 var SESSION_GAP = 30 * 60 * 1e3;
@@ -630,6 +641,7 @@ function base() {
   if (state.dims.account) p.$account = state.dims.account;
   if (state.dims.plan) p.$plan = state.dims.plan;
   if (state.dims.internal) p.$internal = true;
+  if (navigator.webdriver) p.$agent = "unknown";
   if (activeFlags.length) p.$flags = activeFlags.join(",");
   const vs = Object.entries(activeVariants);
   if (vs.length) p.$variants = vs.map(([k, v]) => `${k}=${v}`).join(",");
@@ -727,6 +739,12 @@ function maybeSurvey(event) {
     else script(host, "/s.js");
   }, 1200);
 }
+function search(query, opts) {
+  track("$search", searchProps(query, opts.results));
+}
+function aiOutcome(feature2, outcome, answer) {
+  track("$ai_outcome", aiProps(feature2, outcome, answer));
+}
 function feature(key, props) {
   track("$feature", { ...props, $feature: key });
 }
@@ -795,11 +813,11 @@ function identify(id, dims = {}) {
   if (!cfg || !id) return;
   refresh();
   const anon = state.uid ? void 0 : state.anon;
-  const { created_at, ...traits } = dims;
+  const { created_at, seats, ...traits } = dims;
   state.uid = String(id);
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(state.uid + JSON.stringify(state.dims) + (created != null ? created : ""));
+  const h = fnv(state.uid + JSON.stringify(state.dims) + (created != null ? created : "") + (seats != null ? seats : ""));
   const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
   const same = !anon && h === state.ih && day === state.iday;
   if (!same && consent !== "denied") {
@@ -810,6 +828,7 @@ function identify(id, dims = {}) {
   if (same) return;
   const props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
+  if (seats) props.$seats = seats;
   track("$identify", props);
   loadFlags();
 }
@@ -936,20 +955,22 @@ function describe(el2, path) {
   const p = { $tag: el2.tagName.toLowerCase() };
   const f = up.find((x) => x.hasAttribute("data-feature"));
   if (f) p.$feature = f.getAttribute("data-feature");
+  if (up.some((x) => x.hasAttribute("data-openlens-help"))) p.$help = true;
   if (el2.id) p.$id = el2.id;
   const isInput = el2 instanceof HTMLInputElement || el2 instanceof HTMLTextAreaElement;
   const masked = up.some((x) => x.hasAttribute("data-openlens-mask"));
+  const text = (el2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!isInput && !masked) {
-    const text = (el2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (text && (f || !personal(text))) p.$text = text;
   }
   const label = authorLabel(up);
   if (label) p.$label = label;
+  if (!isInput && unnamed(el2, text + label)) p.$unnamed = selector(el2);
   const href = masked ? null : el2.getAttribute("href");
   if (href) p.$href = (_a = href.split("?")[0]) == null ? void 0 : _a.slice(0, 200);
   return p;
 }
-var CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature]";
+var CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature],[data-openlens-help]";
 var rage = new Rage();
 function autocapture() {
   pageview();
@@ -1247,8 +1268,9 @@ function shutdown() {
   if (timer) clearInterval(timer);
   flush(true);
 }
-var index_default = { init, identify, track, feature, feedback, isEnabled, variant, reset, flush, setConsent, shutdown };
+var index_default = { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, shutdown };
 export {
+  aiOutcome,
   index_default as default,
   feature,
   feedback,
@@ -1257,6 +1279,7 @@ export {
   init,
   isEnabled,
   reset,
+  search,
   setConsent,
   shutdown,
   track,

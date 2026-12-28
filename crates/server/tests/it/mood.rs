@@ -123,7 +123,7 @@ async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
 }
 
 /// The view behind a new share link of `scope`, opened without login.
-async fn shared(h: &Harness, owner: &str, scope: &str) -> String {
+pub(super) async fn shared(h: &Harness, owner: &str, scope: &str) -> String {
     let form = format!("scope={scope}&days=30");
     let (s, page) = post_form_body(h, "/p/default/settings/share", owner, &form).await;
     assert_eq!(s, StatusCode::OK);
@@ -239,35 +239,27 @@ fn mood_check(v: &serde_json::Value) -> serde_json::Value {
         .unwrap()
 }
 
+/// #1145: the answers on a release are numbers with their samples, and no
+/// verdict, however many turned.
 #[tokio::test]
-async fn a_release_whose_answers_turn_not_great_is_flagged_and_too_few_are_not_judged() {
-    // Three of four answers Not great against none before: flagged at
-    // once, with low confidence (never written to GitHub).
+async fn a_release_whose_answers_turn_not_great_gives_both_shares_and_no_verdict() {
     let v = release_with_answers(&[1, 1, 1, 2]).await;
-    assert_eq!(v["verdict"], "regressed_low_confidence", "{v}");
+    assert!(v["verdict"].is_null() && v["finding"].is_null(), "{v}");
     assert_eq!(v["current"]["mood"], serde_json::json!([3, 1, 0]), "{v}");
     assert_eq!(v["previous"]["mood"], serde_json::json!([0, 0, 4]), "{v}");
     let check = mood_check(&v);
-    assert_eq!(
-        (check["outcome"].as_str(), check["judged"].as_bool()),
-        (Some("worse"), Some(false)),
-        "{check}"
-    );
-    let reasons = v["reasons"].to_string();
-    assert!(reasons.contains("Not great answers"), "{reasons}");
-    assert!(reasons.contains("Low confidence: 4 answers"), "{reasons}");
+    assert_eq!(check["current"], 0.75, "{check}");
+    assert_eq!(check["previous"], 0.0, "{check}");
+    assert_eq!(check["n"], 4, "{check}");
+    assert_eq!(check["n_previous"], 4, "{check}");
+    let interval = check["interval"].as_array().unwrap();
+    let width = interval[1].as_f64().unwrap() - interval[0].as_f64().unwrap();
+    assert!(width > 0.3, "four answers tell little: {check}");
 
-    // Two answers: not judged on them. Four sessions before it are too
-    // few to clear the release, so its reasons say that instead (the
-    // engine's tests check the answers' own reason).
+    // Two answers: under the 3 a share is ever shown for.
     let v = release_with_answers(&[1, 1]).await;
-    assert_eq!(v["verdict"], "inconclusive", "{v}");
-    let check = mood_check(&v);
-    assert_eq!(
-        (check["outcome"].as_str(), check["judged"].as_bool()),
-        (Some("too_few"), Some(false)),
-        "{check}"
-    );
+    let checks = v["checks"].as_array().unwrap();
+    assert!(checks.iter().all(|c| c["kind"] != "mood"), "{v}");
 }
 
 #[tokio::test]
@@ -320,10 +312,10 @@ async fn how_people_feel_per_feature_and_account_and_a_persons_answers_for_admin
         (Some(3), Some(3)),
         "{v}"
     );
-    assert!(acme["mood"]["net"].is_null(), "{v}");
+    assert_eq!(acme["mood"]["net"]["score"].as_f64(), Some(-100.0), "{v}");
     assert!(of("duo").get("mood").is_none(), "{v}");
 
-    // Per feature: a sixth signal, which never counts.
+    // Per feature: a sixth signal, its score with its range (#1147).
     let r = get(
         &h,
         "/api/projects/default/features/editor/health",
@@ -341,8 +333,8 @@ async fn how_people_feel_per_feature_and_account_and_a_persons_answers_for_admin
         .cloned()
         .unwrap();
     assert_eq!(
-        (felt["change"].as_str(), felt["counts"].as_bool()),
-        (Some("Not enough answers"), Some(false)),
+        (felt["value"].as_str(), felt["tone"].as_str()),
+        (Some("−100"), Some("muted")),
         "{felt}"
     );
     assert_eq!(v["measures"]["mood"]["answers"], 5, "{v}");

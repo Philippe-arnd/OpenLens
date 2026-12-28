@@ -14,12 +14,11 @@ fn group_name(g: &str) -> &str {
     match g {
         "down" => "App down",
         "cert" => "Certificate expiring or expired",
-        "traffic" => "Traffic stopped",
-        "failing" => "Failing requests, routes, key actions, dependencies",
-        "regressions" => "Regressions and new errors",
-        "budget" => "Error budget",
-        "jobs" => "Jobs (missed, failed, slower)",
+        "regressions" => "Goal guardrails",
+        "budget" => "Error budget (spent, or a rule on it)",
+        "jobs" => "Jobs (failed, declared schedule missed, or a rule on them)",
         "status" => "Maintenance and announcements",
+        "rules" => "Alert rules of the project",
         other => other,
     }
 }
@@ -27,7 +26,7 @@ fn group_name(g: &str) -> &str {
 fn severity_name(s: Severity) -> &'static str {
     match s {
         Severity::Info => "Every message",
-        Severity::Warning => "Warnings and critical (skips regressions and announcements)",
+        Severity::Warning => "Warnings and critical (skips goal guardrails and announcements)",
         Severity::Critical => "Critical only: down, certificate expired",
     }
 }

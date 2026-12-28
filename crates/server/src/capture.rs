@@ -370,6 +370,7 @@ pub(crate) async fn capture(
     State(state): State<AppState>,
     peer: Peer,
     Query(query): Query<HashMap<String, String>>,
+    uri: axum::http::Uri,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -441,6 +442,12 @@ pub(crate) async fn capture(
         for ev in &mut normalized.events {
             ev.environment = BOT_ENVIRONMENT.to_owned();
         }
+    } else {
+        // Browsing agents (#1094, D-233), after the host rules: only what
+        // would have been production moves.
+        let signed =
+            crate::signed_agent::read(&state, &headers, &uri, client_ip(&peer, &headers)).await;
+        crate::agent_visitors::mark(&mut normalized.events, signed.as_ref());
     }
     crate::cookieless::resolve(&state, &mut normalized.events, &peer, &headers);
     crate::audience::init(&state.data_dir);

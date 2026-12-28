@@ -2,8 +2,11 @@
 //! #612, #1059), split from `tests.rs` to keep each file under 1000
 //! lines (#307).
 
-use super::tests::{between, curves, full, insight, page};
+use super::tests::{between, curves, full, page};
 use super::*;
+use crate::analysed::finding;
+use openlens_engine::analysed::Analysed;
+use openlens_engine::findings::Kind;
 
 /// A feature used by `users`, `completed_users` of whom reached its
 /// declared success event.
@@ -50,7 +53,7 @@ fn a_feature_nobody_used_is_no_done_task_even_with_successes() {
 }
 
 #[test]
-fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
+fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
     let task = |feature: &str, median_secs: f64| openlens_engine::TaskTime {
         feature: feature.into(),
         median_secs,
@@ -67,8 +70,11 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
     let card = tasks(&html);
     // A real task is timed and shows how often it succeeds.
     assert!(card.contains("Task time") && card.contains("25%"), "{card}");
-    assert!(!card.contains("/features/home"), "not a task: {card}");
-    assert!(!card.contains("100%"), "{card}");
+    // Everyone reached home's: the number is given, with no task time (it
+    // lasts no time at all), and what to check (D-253).
+    assert!(card.contains("/features/home?"), "{card}");
+    assert_eq!(card.matches("Task time").count(), 1, "{card}");
+    assert!(card.contains("every user reached"), "{card}");
     // It links to the Map health finding, which carries that anchor.
     let prefix = "href=\"/p/p1/features#";
     let at = card.find(prefix).unwrap() + prefix.len();
@@ -76,10 +82,11 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
     let h = openlens_engine::MapHealth {
         findings: vec![openlens_engine::maphealth::Finding {
             kind: "success_always",
-            level: "warning",
+            level: "info",
             feature: Some("home".into()),
             message: "every user reaches it".into(),
             evidence: "40 of 40".into(),
+            numbers: openlens_engine::maphealth::Numbers::share(40, 40),
             fix: None,
             impact: 40,
         }],
@@ -97,11 +104,12 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
 }
 
 #[test]
-fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
-    let mut blind = insight("role_blind_spot", "admin:reports");
-    blind.figure = Some(0.0);
-    let mut stick = insight("stick_driver", "export");
-    stick.figure = Some(5.2);
+fn the_most_used_features_come_first_with_what_was_concluded_of_them() {
+    let said = vec![
+        finding(Kind::Feature, "reports", "painful"),
+        finding(Kind::Feature, "export", "healthy"),
+        finding(Kind::Release, "v2", "regressed"),
+    ];
     let b = Board {
         features: vec![
             used("home", 140, 20),
@@ -112,7 +120,7 @@ fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
             used("labels", 20, 10),
             used("billing", 0, 0),
         ],
-        insights: vec![blind, stick, insight("release_regression", "v2")],
+        analysed: Analysed::of(said, "production"),
         ..full()
     };
     let html = page(&b);
@@ -122,7 +130,7 @@ fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
     assert!(at("home") < at("reports") && at("reports") < at("export"));
     assert!(at("tags").is_some());
     assert!(at("labels").is_none() && at("billing").is_none(), "{table}");
-    // Each row carries its first signal as a chip.
+    // Each row carries its finding's word as a chip.
     for key in ["reports", "export"] {
         let x = b.features.iter().find(|x| x.key == key).unwrap();
         let first = &b.feature_signals(x)[0];
@@ -134,7 +142,7 @@ fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
         foot.contains("Not used") && foot.contains("/features/billing"),
         "{foot}"
     );
-    // A card about a release tags no feature.
+    // A feature nobody concluded on has no tag, nor has the release's.
     assert!(!row(&html, "home").contains(r#"class="tag "#));
     // Every feature is one link away.
     assert!(
@@ -157,9 +165,9 @@ fn each_feature_compares_its_users_with_the_days_before() {
     };
     let mut c = curves(10);
     for (key, before) in [
-        ("grew", 80),
+        ("grew", 88),
         ("doubled", 30),
-        ("steady", 59),
+        ("steady", 60),
         ("fell", 60),
         ("fresh", 0),
     ] {
@@ -177,10 +185,15 @@ fn each_feature_compares_its_users_with_the_days_before() {
     b.curves = Some(c);
     let html = page(&b);
     let cell = |key: &str| between(row(&html, key), r#"<td class="num">"#, "</td>").to_owned();
-    assert!(cell("grew").contains('↑') && cell("grew").contains("good"));
+    // A small move is given too, and a count wears no colour.
+    assert!(cell("grew").contains("↑ 2%"), "{}", cell("grew"));
+    for key in ["grew", "doubled", "steady", "fell", "fresh"] {
+        let c = cell(key);
+        assert!(!c.contains("good") && !c.contains("bad"), "{key}: {c}");
+    }
     assert!(cell("doubled").contains("× more"), "{}", cell("doubled"));
-    assert!(cell("steady").contains("Steady"), "{}", cell("steady"));
-    assert!(cell("fell").contains('↓') && cell("fell").contains("bad"));
+    assert!(cell("steady").contains("Same"), "{}", cell("steady"));
+    assert!(cell("fell").contains('↓'));
     assert!(cell("fresh").contains("New"), "{}", cell("fresh"));
     // Each row draws its curve.
     assert!(row(&html, "grew").contains(r#"<svg class="spl""#));
@@ -189,4 +202,19 @@ fn each_feature_compares_its_users_with_the_days_before() {
     let html = page(&b);
     let grew = between(row(&html, "grew"), r#"<td class="num">"#, "</td>");
     assert!(grew.contains('—') && !grew.contains('↑'), "{grew}");
+}
+
+/// #1165: a feature only visitors use has uses and no user: it is neither
+/// in the list of what users use, nor called unused.
+#[test]
+fn a_feature_only_visitors_use_is_not_called_unused() {
+    let mut tour = used("tour", 0, 0);
+    tour.uses = 12;
+    let b = Board {
+        features: vec![used("export", 40, 10), tour],
+        ..full()
+    };
+    let html = features::features("p1", &Filters::default(), &b).into_string();
+    assert!(!html.contains("/features/tour"), "{html}");
+    assert!(!html.contains("Not used"), "{html}");
 }

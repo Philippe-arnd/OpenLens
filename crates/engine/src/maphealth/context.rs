@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{FeatureHealth, Finding, Rung, measure};
 use crate::inforce::FeatureRelease;
-use crate::{Filters, OCCURRENCES, Result, int, source, text};
+use crate::{Filters, OCCURRENCES, Result, USER, int, source, text};
 
 /// One feature in depth (#240): its definition, health, numbers by role,
 /// top pages and where it sits on the ladder. Bounded, for agents.
@@ -20,6 +20,9 @@ pub struct FeatureContext {
     pub health: Option<FeatureHealth>,
     /// Findings about it.
     pub findings: Vec<Finding>,
+    /// The splits, merges and step orders to weigh that it is part of
+    /// (#1149).
+    pub candidates: Vec<crate::mapshape::Shape>,
     /// (canonical role, users, success users), last 30 days.
     pub roles: Vec<(String, i64, i64)>,
     /// (path, events), top 10, last 30 days.
@@ -142,7 +145,7 @@ pub async fn feature_context(
     );
     let flags = format!(
         "WITH y AS (SELECT distinct_id, event, unnest(string_to_array(flags, ',')) AS flag \
-           FROM {src} WHERE {w30} AND feature = {k} AND flags IS NOT NULL) \
+           FROM {src} WHERE {w30} AND {USER} AND feature = {k} AND flags IS NOT NULL) \
          SELECT flag, count(DISTINCT distinct_id) AS u, \
          count(DISTINCT CASE WHEN event = {ok} THEN distinct_id END) AS s \
          FROM y WHERE flag <> '' GROUP BY flag ORDER BY u DESC LIMIT 10"
@@ -163,6 +166,12 @@ pub async fn feature_context(
             .findings
             .iter()
             .filter(|x| x.feature.as_deref() == Some(key.as_str()))
+            .cloned()
+            .collect(),
+        candidates: health
+            .candidates
+            .iter()
+            .filter(|x| x.feature == key || x.with.as_deref() == Some(key.as_str()))
             .cloned()
             .collect(),
         roles: r?

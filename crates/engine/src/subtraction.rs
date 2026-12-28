@@ -1,5 +1,6 @@
-//! The subtraction review (#1082, D-176): what each feature costs against
-//! what it gives, so the features to retire or simplify come first.
+//! The subtraction review (#1082, D-176, D-212): what each feature costs
+//! against what it gives. OpenLens sets both sides next to each other; the
+//! owner or their agent say which feature to retire or simplify.
 //!
 //! - **Effort:** the releases of the environment deployed in the last
 //!   [`EFFORT_DAYS`] days whose changed files were matched to features
@@ -8,49 +9,37 @@
 //!   one release counts once. Unknown, and why, without a GitHub link, a
 //!   release or a match, and for a feature without `paths`.
 //! - **Value:** map health's numbers (the last 30 days, and the 30
-//!   before): uses, users and success; the accounts that used it, the
-//!   revenue its success event carried, and whether the board's cards
-//!   call it a stick driver.
-//! - **Verdicts:** `retire` for a feature map health calls dead (unused in
-//!   30 days when its cadence and stage say it should be used, D-172),
-//!   the ones releases still changed first; `simplify` for a feature among
-//!   the third most changed, by [`MIN_RELEASES`] releases or more, used by
-//!   under [`LOW_SHARE`] of the active users, and neither a stick driver
-//!   nor earning revenue; `retiring` for a feature already retiring;
-//!   `not_judged` for a beta feature, a feature added in the last
-//!   [`NEW_DAYS`] days, and every feature of a solo audience; `keep` else.
+//!   before): uses, users and success; the share of the active users, the
+//!   accounts that used it, the revenue its success event carried, and how
+//!   many of those who used it in their first week stayed, against the
+//!   others.
+//! - **What was concluded:** the open finding on the feature (#1144), in
+//!   its author's words. Its stage, its cadence and its age in the map are
+//!   beside it: a beta or a new feature has not had its chance.
 //!
 //! Retiring is a measured change: `stage: retiring` in the map, and the
 //! flag `retire-<key>` (on: hidden) rolled out to a share of users. A
-//! ticket naming the flag gets the flag cohorts' verdict, with the
-//! retiring feature left out of task completion on both sides
-//! ([`crate::insights::flag_cohort`]). No commit author is read or shown.
+//! ticket naming the flag is read on the flag's sessions against the
+//! others ([`crate::commands::tickets::Measure`]), with the retiring
+//! feature left out of task completion on both sides. No commit author is read or shown.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use openlens_featuremap::{Feature, FeatureMap};
 use serde::Serialize;
 
+use crate::analysed::Noted;
+use crate::candidates::Candidate;
 use crate::commands::Host;
 use crate::maphealth::{FeatureHealth, MapHealth};
-use crate::{Filters, Insight, Result, int, text};
+use crate::{Filters, Result, int, text};
 
 /// Days of releases read for the effort: the two 30-day periods map
 /// health reads.
 pub const EFFORT_DAYS: i64 = 60;
 /// Days the value is read over (map health's own).
 pub const VALUE_DAYS: i64 = 30;
-/// Below this share of the active users, a feature changed often is a
-/// candidate to simplify.
-pub const LOW_SHARE: f64 = 0.1;
-/// Releases that must have changed a feature for it to count as costly.
-pub const MIN_RELEASES: i64 = 2;
-/// Active users from which a share of them is judged (map health's
-/// minimum).
-pub const MIN_ACTIVE: i64 = 20;
-/// A feature added to the map more recently is too new to judge.
-pub const NEW_DAYS: i64 = 30;
 /// The prefix of the flag that hides a feature being retired.
 pub const RETIRE_PREFIX: &str = "retire-";
 
@@ -94,13 +83,11 @@ pub struct Releases {
 pub struct RetirePlan {
     /// The flag that hides it, on for a share of users first.
     pub flag: String,
-    /// The map change.
-    pub yaml: String,
     /// The steps, in order.
     pub steps: Vec<String>,
 }
 
-/// One feature's cost and value, and the verdict.
+/// One feature's cost and value, side by side.
 #[derive(Debug, Clone, Serialize)]
 pub struct FeatureCost {
     /// Key.
@@ -110,10 +97,16 @@ pub struct FeatureCost {
     /// Its stage in the map, when not live.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
-    /// `retire`, `simplify`, `retiring`, `keep` or `not_judged`.
-    pub verdict: &'static str,
-    /// Why, in one sentence.
-    pub why: String,
+    /// How often its users are expected to use it, when the map says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cadence: Option<String>,
+    /// Days since it appeared in the map; none when it was in the oldest
+    /// version kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added_days: Option<i64>,
+    /// The open finding on it: what its author concluded (production).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Noted>,
     /// What it cost; none when it is not known.
     pub effort: Option<Effort>,
     /// Why its effort is not known.
@@ -127,25 +120,53 @@ pub struct FeatureCost {
     pub success_users: i64,
     /// Events, the 30 days before.
     pub prev_uses: i64,
-    /// Share of the active users who used it (none under [`MIN_ACTIVE`]
-    /// active users).
+    /// Share of the active users who used it (none without one, and with a
+    /// solo audience).
     pub users_share: Option<f64>,
     /// Accounts that used it in 30 days (none when the app sends no
     /// account).
     pub accounts: Option<i64>,
     /// Revenue its success event carried in 30 days: (currency, total).
     pub revenue: Vec<(String, f64)>,
-    /// Whether the board's cards call it a stick driver (none: the board
-    /// could not be read).
-    pub stick_driver: Option<bool>,
-    /// How to retire it, for a candidate to retire or simplify (none when
-    /// its key is too long for a flag key).
+    /// The people who used it in their first week against the others: how
+    /// many were still active in the churn window. A relation, not a cause;
+    /// none when there is nobody to compare.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub retire: Option<RetirePlan>,
+    pub retention: Option<Candidate>,
 }
 
 impl FeatureCost {
-    /// The numbers behind its verdict, one line each.
+    /// Why a ticket to retire it may be written: the finding on it, else
+    /// its use and what changed it.
+    #[must_use]
+    pub fn why(&self) -> String {
+        if let Some(n) = &self.finding {
+            return n.line();
+        }
+        let who = match self.users {
+            0 => "Nobody".to_owned(),
+            1 => "1 person".to_owned(),
+            n => format!("{n} people"),
+        };
+        let changed = self.effort.map_or_else(String::new, |e| {
+            format!(
+                "; {} {} changed {} of its files in {EFFORT_DAYS} days",
+                e.releases,
+                if e.releases == 1 {
+                    "release"
+                } else {
+                    "releases"
+                },
+                e.files
+            )
+        });
+        format!(
+            "{who} used it in {VALUE_DAYS} days ({} events, {} the {VALUE_DAYS} days before){changed}.",
+            self.uses, self.prev_uses
+        )
+    }
+
+    /// Its numbers, one line each.
     #[must_use]
     pub fn evidence(&self) -> Vec<String> {
         let mut out = vec![format!(
@@ -168,8 +189,14 @@ impl FeatureCost {
                 "{total:.2} {currency} of revenue on its success event in {VALUE_DAYS} days"
             ));
         }
-        if self.stick_driver == Some(true) {
-            out.push("The board calls it a stick driver".to_owned());
+        if let Some(c) = &self.retention {
+            out.push(format!(
+                "Still active in the churn window: {} of the {} who used it in their first week, {} of the {} others",
+                crate::shares::words(c.a.value),
+                c.a.n,
+                crate::shares::words(c.b.value),
+                c.b.n
+            ));
         }
         out
     }
@@ -180,7 +207,7 @@ impl FeatureCost {
 pub struct Subtraction {
     /// The environment read.
     pub environment: String,
-    /// Solo or normal (D-160): a solo audience gets no candidate.
+    /// Solo or normal (D-160): with a solo audience people are not compared.
     pub audience: crate::audience::Audience,
     /// What limits the review, in plain words.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,55 +225,17 @@ pub struct Subtraction {
     pub effort_unknown: Option<String>,
     /// Distinct users in 30 days (D-150).
     pub active_users: i64,
-    /// Features to retire or simplify.
-    pub candidates: usize,
-    /// Every feature: the candidates first, the most worth removing
-    /// first, then the others in map order.
+    /// How to retire a feature as a measured change, `<key>` being its key:
+    /// for when you decided to.
+    pub retire_steps: Vec<String>,
+    /// Every feature: those with an open finding first, by the priority
+    /// its author gave, then the fewest users first, then the most changed
+    /// files.
     pub features: Vec<FeatureCost>,
 }
 
-impl Subtraction {
-    /// The board's card (at most one): the feature nobody used that
-    /// releases still changed the most. It ranks below every other card,
-    /// so it never outranks a regression.
-    #[must_use]
-    pub fn card(&self) -> Option<Insight> {
-        let x = self
-            .features
-            .iter()
-            .find(|x| x.verdict == "retire" && x.effort.is_some_and(|e| e.releases > 0))?;
-        let e = x.effort?;
-        Some(Insight {
-            kind: "subtraction",
-            title: format!(
-                "Nobody used {} in {VALUE_DAYS} days, yet {} {} changed it",
-                x.name,
-                e.releases,
-                if e.releases == 1 {
-                    "release"
-                } else {
-                    "releases"
-                }
-            ),
-            evidence: format!(
-                "{} changed files in {EFFORT_DAYS} days; 0 uses in {VALUE_DAYS} days, {} the {VALUE_DAYS} days before",
-                e.files, x.prev_uses
-            ),
-            next_step: format!(
-                "Retire it as a measured change: `stage: retiring` and the flag `{}` on for a share of users. Your agent drafts the ticket (`ticket_draft`, kind `retire`) and OpenLens judges it.",
-                retire_flag(&x.key)
-            ),
-            score: 0.0,
-            subject: x.key.clone(),
-            figure: None,
-            app_outcomes: Vec::new(),
-            sessions: Vec::new(),
-        })
-    }
-}
-
 /// What the review reads beyond map health.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Value {
     /// Distinct users in 30 days.
     pub active_users: i64,
@@ -254,11 +243,38 @@ pub struct Value {
     pub accounts: HashMap<String, i64>,
     /// (feature, currency, total) of the success events' revenue.
     pub revenue: Vec<(String, String, f64)>,
-    /// The features the board's cards call stick drivers; none when the
-    /// board could not be read.
-    pub stick_drivers: Option<HashSet<String>>,
-    /// Days since each recently added feature appeared in the map.
+    /// The comparisons behind the board (kind `retention` is read); none
+    /// when the board could not be read.
+    pub compared: Option<Vec<Candidate>>,
+    /// The open finding on each feature, or why they could not be read.
+    pub findings: std::result::Result<BTreeMap<String, Noted>, String>,
+    /// Days since each feature appeared in the map, when that is known.
     pub added_days: HashMap<String, i64>,
+}
+
+impl Default for Value {
+    fn default() -> Self {
+        Self {
+            active_users: 0,
+            accounts: HashMap::new(),
+            revenue: Vec::new(),
+            compared: None,
+            findings: Ok(BTreeMap::new()),
+            added_days: HashMap::new(),
+        }
+    }
+}
+
+impl Value {
+    /// Those who used `key` in their first week against the others.
+    fn retention(&self, key: &str) -> Option<Candidate> {
+        let once = format!("used {key} in their first week");
+        self.compared
+            .iter()
+            .flatten()
+            .find(|c| c.kind == "retention" && c.subject == key && c.a.who == once)
+            .cloned()
+    }
 }
 
 /// The keys `f` had in the releases' maps: its own and its former ones.
@@ -316,18 +332,6 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
     let solo = h.audience.is_solo();
     let rows: HashMap<&str, &FeatureHealth> =
         h.features.iter().map(|x| (x.key.as_str(), x)).collect();
-    // The third most changed features: the files of the one at that rank.
-    let mut changed: Vec<i64> = m
-        .features
-        .iter()
-        .filter(|f| unknown.is_none() && !f.paths.is_empty())
-        .map(|f| effort_of(f, r).files)
-        .filter(|n| *n > 0)
-        .collect();
-    changed.sort_unstable_by_key(|&n| std::cmp::Reverse(n));
-    let top_third = changed
-        .get(changed.len().div_ceil(3).saturating_sub(1))
-        .copied();
     let mut out: Vec<FeatureCost> = m
         .features
         .iter()
@@ -343,23 +347,21 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
             };
             let num = |g: fn(&FeatureHealth) -> i64| row.map_or(0, g);
             let users = num(|x| x.users);
-            let mut x = FeatureCost {
+            FeatureCost {
                 key: f.key.clone(),
                 name: f.name.clone(),
                 stage: f.stage.clone(),
-                verdict: "keep",
-                why: String::new(),
+                cadence: f.cadence.clone(),
+                added_days: v.added_days.get(&f.key).copied(),
+                finding: v.findings.as_ref().ok().and_then(|n| n.get(&f.key)).cloned(),
                 effort,
                 effort_unknown,
                 uses: num(|x| x.uses),
                 users,
                 success_users: num(|x| x.success_users),
                 prev_uses: num(|x| x.prev_uses),
-                users_share: if v.active_users >= MIN_ACTIVE {
-                    Some(users as f64 / v.active_users as f64)
-                } else {
-                    None
-                },
+                users_share: (!solo && v.active_users > 0)
+                    .then_some(users as f64 / v.active_users as f64),
                 accounts: if v.accounts.is_empty() {
                     None
                 } else {
@@ -371,166 +373,72 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
                     .filter(|(k, _, total)| *k == f.key && *total > 0.0)
                     .map(|(_, c, total)| (c.clone(), *total))
                     .collect(),
-                stick_driver: v.stick_drivers.as_ref().map(|s| s.contains(&f.key)),
-                retire: None,
-            };
-            (x.verdict, x.why) = verdict(f, &x, row.map(|r| r.status), v, solo, top_third);
-            if matches!(x.verdict, "retire" | "simplify") {
-                x.retire = plan(f);
+                retention: v.retention(&f.key).filter(|_| !solo),
             }
-            x
         })
         .collect();
-    // Candidates first: those releases still changed (the most files
-    // first), then the other unused ones, then the costly ones.
-    let rank = |x: &FeatureCost| -> (u8, i64, i64) {
-        let e = x.effort.unwrap_or_default();
-        match x.verdict {
-            "retire" if e.releases > 0 => (0, -e.files, -e.releases),
-            "retire" => (1, 0, 0),
-            "simplify" => (2, -e.files, -e.releases),
-            _ => (3, 0, 0),
-        }
+    let place = |x: &FeatureCost| {
+        let finding = match &x.finding {
+            Some(n) => n.priority.map_or(3, |p| p as u8),
+            None => 4,
+        };
+        (finding, x.users, -x.effort.unwrap_or_default().files)
     };
-    out.sort_by_key(rank);
-    let candidates = out
-        .iter()
-        .filter(|x| matches!(x.verdict, "retire" | "simplify"))
-        .count();
-    let note = if solo {
-        Some("A solo audience: not enough people to judge what a feature is worth, so no feature is a candidate.".to_owned())
-    } else if v.active_users < MIN_ACTIVE {
-        Some(format!(
-            "Fewer than {MIN_ACTIVE} active users in {VALUE_DAYS} days: only unused features are judged, not the share of users a feature reaches."
-        ))
-    } else {
-        None
-    };
+    out.sort_by_key(place);
+    let mut notes: Vec<String> = Vec::new();
+    if solo {
+        notes.push("A solo audience: the numbers are one or two people's, so no share of the users and no comparison between them.".to_owned());
+    }
+    if v.compared.is_none() {
+        notes.push(
+            "The board could not be read now: who stayed after using a feature is left out."
+                .to_owned(),
+        );
+    }
+    if v.findings.is_err() {
+        notes.push(format!("{}.", crate::analysed::UNREAD));
+    }
     Subtraction {
         environment: env.to_owned(),
         audience: h.audience,
-        note,
+        note: (!notes.is_empty()).then(|| notes.join(" ")),
         effort_days: EFFORT_DAYS,
         value_days: VALUE_DAYS,
         releases: r.deployed,
         releases_matched: r.matched.len() as i64,
         effort_unknown: unknown,
         active_users: v.active_users,
-        candidates,
+        retire_steps: steps("<key>"),
         features: out,
     }
 }
 
-/// The verdict on `f` and why (pure).
-fn verdict(
-    f: &Feature,
-    x: &FeatureCost,
-    status: Option<&str>,
-    v: &Value,
-    solo: bool,
-    top_third: Option<i64>,
-) -> (&'static str, String) {
-    let changed = |e: &Effort| {
-        format!(
-            "{} {} changed {} of its files in {EFFORT_DAYS} days",
-            e.releases,
-            if e.releases == 1 {
-                "release"
-            } else {
-                "releases"
-            },
-            e.files
-        )
-    };
-    match f.stage.as_deref() {
-        Some("retiring") => {
-            return (
-                "retiring",
-                "Already retiring: its ticket's verdict says what hiding it changed.".to_owned(),
-            );
-        }
-        Some("beta") => {
-            return (
-                "not_judged",
-                "In beta: it is being tried, not judged.".to_owned(),
-            );
-        }
-        _ => {}
-    }
-    if solo {
-        return (
-            "not_judged",
-            "A solo audience: not enough people to judge it.".to_owned(),
-        );
-    }
-    if let Some(d) = v.added_days.get(&f.key) {
-        return (
-            "not_judged",
-            format!("Added to the map {d} days ago: too new to judge."),
-        );
-    }
-    match status {
-        Some("dead") => {
-            let mut why = format!(
-                "Nobody used it in {VALUE_DAYS} days ({} events the {VALUE_DAYS} days before)",
-                x.prev_uses
-            );
-            match x.effort {
-                Some(e) if e.releases > 0 => why.push_str(&format!(", yet {}.", changed(&e))),
-                Some(_) => why.push_str(", and no release changed it."),
-                None => why.push('.'),
-            }
-            return ("retire", why);
-        }
-        Some("quiet") => {
-            return (
-                "keep",
-                "Not used in 30 days, which its cadence or stage allows.".to_owned(),
-            );
-        }
-        _ => {}
-    }
-    let costly = x.effort.filter(|e| {
-        e.releases >= MIN_RELEASES && top_third.is_some_and(|t| e.files >= t && e.files > 0)
-    });
-    if let (Some(e), Some(share)) = (costly, x.users_share)
-        && share < LOW_SHARE
-        && x.stick_driver != Some(true)
-        && x.revenue.is_empty()
-    {
-        return (
-            "simplify",
-            format!(
-                "{}, among the most changed, but only {:.0}% of the active users used it in {VALUE_DAYS} days, and it is no stick driver and earns no revenue.",
-                changed(&e),
-                share * 100.0
-            ),
-        );
-    }
-    ("keep", "What it gives is worth what it costs.".to_owned())
-}
-
-/// How to retire `f` as a measured change; none when its key is too long
-/// for a flag key.
-fn plan(f: &Feature) -> Option<RetirePlan> {
-    let flag = retire_flag(&f.key);
+/// How to retire the feature `key` as a measured change, for
+/// `tickets.draft`; none when the key is too long for a flag key.
+pub(crate) fn plan(key: &str) -> Option<RetirePlan> {
+    let flag = retire_flag(key);
     crate::insights::valid_flag(&flag).then(|| RetirePlan {
-        yaml: format!("- key: {}\n  stage: retiring", f.key),
-        steps: vec![
-            format!("Set `stage: retiring` on `{}` in the map, and push it.", f.key),
-            format!("Create the flag `{flag}`, off, and hide the feature in the code when it is on."),
-            format!("Turn `{flag}` on for a share of users (for example 20%), and record a ticket that names the flag (`ticket_draft` with kind `retire`)."),
-            "Read the ticket's verdict: task completion (without this feature) and sessions with errors, on the flag's cohorts. Retention and feedback are not measured: read what users say too.".to_owned(),
-            format!("When nothing got worse, turn `{flag}` on for everyone, then remove the feature, its code and the flag."),
-        ],
+        steps: steps(key),
         flag,
     })
 }
 
+/// The steps to retire the feature `key` as a measured change.
+fn steps(key: &str) -> Vec<String> {
+    let flag = retire_flag(key);
+    vec![
+        format!("Set `stage: retiring` on `{key}` in the map, and push it."),
+        format!("Create the flag `{flag}`, off, and hide the feature in the code when it is on."),
+        format!("Turn `{flag}` on for a share of users (for example 20%), and record a ticket that names the flag (`ticket_draft` with kind `retire`)."),
+        "Measure the ticket when you want (`measure_ticket`): task completion (without this feature) and sessions with errors, on the flag's cohorts. Retention and feedback are not measured: read what users say too.".to_owned(),
+        format!("When the numbers are enough for you to say that nothing got worse, record it as a finding on the ticket, turn `{flag}` on for everyone, then remove the feature, its code and the flag."),
+    ]
+}
+
 /// Read the review of `env` for map `m` (version `version`): map health,
-/// the releases of the window, accounts, revenue and the board's stick
-/// drivers. The board and the revenue are read as their pages read them;
-/// when one cannot be read its part is left unknown.
+/// the releases of the window, accounts, revenue, the board's comparisons
+/// and the findings. The board and the revenue are read as their pages
+/// read them; when one cannot be read its part is left unknown.
 ///
 /// # Errors
 /// When map health or a query fails.
@@ -554,13 +462,8 @@ pub async fn read<H: Host>(
         crate::revenue::revenue(q, project, Some(m), &f)
     );
     let mut v = value?;
-    v.stick_drivers = board.ok().map(|b| {
-        b.insights
-            .iter()
-            .filter(|c| c.kind == "stick_driver")
-            .map(|c| c.subject.clone())
-            .collect()
-    });
+    v.compared = board.ok().map(|b| b.compared.list.clone());
+    v.findings = crate::analysed::on_features(host.meta(), project, now);
     v.revenue = revenue
         .ok()
         .flatten()
@@ -575,10 +478,8 @@ pub async fn read<H: Host>(
 async fn value<H: Host>(host: &H, project: &str, m: &FeatureMap, f: &Filters) -> Result<Value> {
     let q = &host.query().with_params(&f.params()?);
     let w = f.clause(VALUE_DAYS)?;
-    let ident = crate::identified(crate::any_person(q, project).await?);
     let src = crate::source(Some(m));
-    let active =
-        format!("SELECT count(DISTINCT distinct_id) AS n FROM events WHERE {w} AND {ident}");
+    let active = format!("SELECT {} AS n FROM events WHERE {w}", crate::USERS);
     let accounts = format!(
         "SELECT feature, count(DISTINCT account) AS n FROM {src} WHERE {w} \
          AND feature IS NOT NULL AND account IS NOT NULL GROUP BY feature"
@@ -595,9 +496,8 @@ async fn value<H: Host>(host: &H, project: &str, m: &FeatureMap, f: &Filters) ->
     })
 }
 
-/// Days since each feature of `m` appeared in the map, for those added
-/// in the last [`NEW_DAYS`] days: known only when an older stored version
-/// lacks it (under any of its keys).
+/// Days since each feature of `m` appeared in the map: known only when an
+/// older stored version lacks it (under any of its keys).
 #[must_use]
 pub fn added(
     versions: &[crate::inforce::MapAt],
@@ -622,9 +522,7 @@ pub fn added(
             continue;
         }
         let days = (now - sorted[i].saved).num_days();
-        if days < NEW_DAYS {
-            out.insert(f.key.clone(), days.max(0));
-        }
+        out.insert(f.key.clone(), days.max(0));
     }
     out
 }

@@ -1,7 +1,7 @@
 //! What people use most (#618, #1059): the five most used features, each
 //! with its share of the active users, its curve over the window and the
-//! days before it, its change against the days before and the first
-//! signal the engine derives from the insights (`Board::feature_signals`);
+//! days before it, its change against the days before and what the open
+//! finding on it concludes (`Board::feature_signals`, #1148);
 //! beside it, the most done tasks (the features with a success event)
 //! and how often they succeed. Every length is an SVG attribute (the CSP
 //! forbids `style`).
@@ -15,13 +15,8 @@ const TOP: usize = openlens_engine::board_curves::FEATURES;
 /// How many tasks the card shows.
 const TASKS: usize = 4;
 
-/// A share with no decimal: "81%".
-fn share(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
-}
-
-/// The map health finding for a success event that fires on entry.
-fn on_entry_finding(pid: &str, key: &str) -> String {
+/// The map health finding for a success event every user reaches.
+fn always_finding(pid: &str, key: &str) -> String {
     format!(
         "/p/{pid}/features#{}",
         crate::features::finding_anchor("success_always", Some(key))
@@ -29,32 +24,28 @@ fn on_entry_finding(pid: &str, key: &str) -> String {
 }
 
 /// A feature's users in the window against the days before: "↑ 6%",
-/// "Steady" within 5 %, "2× more", "New"; nothing to compare with
-/// without a window.
+/// "Same", "2× more", "New"; nothing to compare with without a window. A
+/// count has no range, so it has an arrow and no colour (D-253).
 fn change(users: Option<(i64, i64)>) -> Markup {
     let Some((now, before)) = users else {
         return html! { span.muted { "—" } };
     };
-    let (tone, text) = if before <= 0 {
-        if now > 0 {
-            ("good", "New".to_owned())
-        } else {
-            ("flat", "—".to_owned())
-        }
+    let text = if before <= 0 {
+        if now > 0 { "New" } else { "—" }.to_owned()
     } else {
         let r = now as f64 / before as f64;
         let d = (r - 1.0) * 100.0;
         if r >= 2.0 {
-            ("good", format!("{r:.0}× more"))
-        } else if d.abs() < 5.0 {
-            ("flat", "Steady".to_owned())
+            format!("{r:.0}× more")
+        } else if d.abs() < 0.5 {
+            "Same".to_owned()
         } else if d > 0.0 {
-            ("good", format!("↑ {d:.0}%"))
+            format!("↑ {d:.0}%")
         } else {
-            ("bad", format!("↓ {:.0}%", -d))
+            format!("↓ {:.0}%", -d)
         }
     };
-    html! { span class={ "delta " (tone) } { (text) } }
+    html! { span.delta.flat { (text) } }
 }
 
 /// "Used by this week" for the default window, else "Used by".
@@ -101,7 +92,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
     let unused: Vec<&FeatureUse> = b
         .features
         .iter()
-        .filter(|x| x.declared && x.users == 0)
+        .filter(|x| x.declared && x.uses == 0)
         .collect();
     let unused_label = unused.first().and_then(|x| {
         b.feature_signals(x)
@@ -135,11 +126,11 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                                 th scope="col" { (used_by(b)) }
                                 th scope="col" { (curve_days(b)) }
                                 th.num scope="col" { "vs before" }
-                                th scope="col" { "Worth knowing" }
+                                th scope="col" { "Finding" }
                             } }
                             tbody {
                                 @for (i, (x, signals)) in top.iter().enumerate() {
-                                    @let adoption = (x.users as f64 / active as f64).min(1.0);
+                                    @let adoption = x.users as f64 / active as f64;
                                     @let c = curve_of(&x.key);
                                     tr {
                                         th scope="row" {
@@ -147,7 +138,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                                             (feature_link(pid, &x.key, x.name.as_deref().unwrap_or(&x.key), x.declared, f))
                                         }
                                         td title={ (compact(x.users)) (if x.users == 1 { " user" } else { " users" }) } {
-                                            (super::charts::bar_with(adoption, &format!("{} · {}", share(adoption), compact(x.users))))
+                                            (super::charts::bar_with(adoption, &format!("{} · {}", pct(adoption), compact(x.users))))
                                         }
                                         td { (curve(b, c)) }
                                         td.num { (change(c.map(|c| (c.now, c.before)))) }
@@ -161,7 +152,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                             }
                         } }
                         p.muted.small.pad {
-                            "Of the " (compact(active)) " people active " (super::period(b, "in the last 30 days")) "."
+                            "Of the " (compact(active)) " users active " (super::period(b, "in the last 30 days")) "."
                         }
                     }
                     @if let Some(label) = &unused_label {
@@ -190,23 +181,23 @@ fn curve_days(b: &Board) -> String {
 }
 
 /// Whether `x` is a task the card can count: declared, with a success
-/// event reached, and not one that fires on entry (#612).
+/// event reached.
 fn is_task(x: &FeatureUse) -> bool {
-    x.declared && x.users > 0 && x.completed_users > 0 && !x.success_on_entry()
+    x.declared && x.users > 0 && x.completed_users > 0
 }
 
 /// Most done tasks: the features with a success event, by success events
 /// reached, with the share of their users who reached it. A success
-/// that fires on entry is no task (#612): it is named apart, with its
-/// Map health finding.
+/// every user reaches may fire on entry (#612): it is said under the
+/// list, with its Map health finding, and the reader knows which.
 fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
     let mut done: Vec<&FeatureUse> = b.features.iter().filter(|x| is_task(x)).collect();
     done.sort_by_key(|x| std::cmp::Reverse(x.completed));
     done.truncate(TASKS);
-    let on_entry: Vec<&FeatureUse> = b
-        .features
+    let always: Vec<&FeatureUse> = done
         .iter()
-        .filter(|x| x.users > 0 && x.success_on_entry())
+        .copied()
+        .filter(|x| x.success_always())
         .collect();
     html! {
         div.card.pad.tasks {
@@ -223,20 +214,23 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
                 @let row = html! {
                     b { (name) }
                     span.small.muted.num { (compact(x.completed)) " done" }
-                    span class={ "delta " (if rate >= 0.8 { "good" } else { "warn" }) }
+                    span class="delta flat"
                         title=[b.task_time(&x.key).map(|t| format!("Task time: median {}, p90 {}", duration(t.median_secs), duration(t.p90_secs)))] {
-                        (share(rate))
+                        (pct(rate))
                     }
                 };
                 @if shared() { div.task { (row) } }
                 @else { a.task href=(detail_url(pid, &format!("/features/{}", url_enc(&x.key)), f)) { (row) } }
             }
-            @for x in &on_entry {
+            @for x in &always {
                 p.small.muted {
                     @if shared() { (x.name.as_deref().unwrap_or(&x.key)) }
-                    @else { a href=(on_entry_finding(pid, &x.key)) { (x.name.as_deref().unwrap_or(&x.key)) } }
-                    " is not counted: its success event fires on entry, so every user reaches it."
+                    @else { a href=(always_finding(pid, &x.key)) { (x.name.as_deref().unwrap_or(&x.key)) } }
+                    ": every user reached its success event. Check that it does not fire on entry."
                 }
+            }
+            @if !done.is_empty() {
+                p.small.muted { "Done counts everyone, visitors included. Succeed is the share of the feature's users." }
             }
             @if !shared() {
                 p.small {

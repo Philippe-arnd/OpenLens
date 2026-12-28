@@ -28,54 +28,42 @@ fn p95_comes_from_the_histogram_and_never_passes_the_largest_duration() {
 }
 
 #[test]
-fn a_route_that_starts_failing_or_slows_down_is_worse_and_too_little_traffic_is_not_judged() {
-    let before = [stat(400, 0, 390, 4)];
-    let broken = [stat(400, 400, 390, 4)];
-    let worse = checks(&broken, &before);
+fn a_route_is_compared_in_numbers_with_its_samples_whatever_its_traffic() {
+    let before = [stat(400, 4, 390, 4)];
+    let broken = checks(&[stat(400, 120, 100, 9)], &before);
+    let of = |list: &[Check], kind: &str| {
+        list.iter()
+            .find(|c| c.key.starts_with(kind))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let five = of(&broken, "5xx:");
+    assert!((five.current - 0.3).abs() < 1e-9, "{five:?}");
+    assert_eq!((five.n, five.n_previous), (Some(400), Some(400)));
+    assert!(five.interval.is_some_and(|(lo, hi)| lo > 0.2 && hi < 0.4));
+    let p95 = of(&broken, "p95:");
+    assert!(p95.previous.is_some_and(|p| p95.current > p) && p95.interval.is_none());
+    // Ten requests: still the numbers, the interval says how little they
+    // show; and a route with nothing before comes alone.
+    let few = of(&checks(&[stat(10, 1, 9, 4)], &before), "5xx:");
     assert!(
-        worse
-            .iter()
-            .any(|c| c.key.starts_with("5xx:") && c.outcome == Outcome::Worse)
+        few.interval.is_some_and(|(lo, hi)| hi - lo > 0.25),
+        "{few:?}"
     );
-    let slow = [stat(400, 0, 100, 9)];
-    assert!(
-        checks(&slow, &before)
-            .iter()
-            .any(|c| c.key.starts_with("p95:") && c.outcome == Outcome::Worse)
-    );
-    assert!(
-        checks(&before, &before)
-            .iter()
-            .all(|c| c.outcome != Outcome::Worse)
-    );
-    assert!(checks(&[stat(10, 10, 0, 9)], &before).is_empty());
+    let new = of(&checks(&[stat(10, 1, 9, 4)], &[]), "5xx:");
+    assert!(new.previous.is_none() && new.difference.is_none());
 }
 
 #[test]
-fn unnamed_routes_are_never_judged_by_the_verdict() {
+fn unnamed_routes_are_never_compared() {
     let named = |route: &str, errors: i64| RouteStat {
         route: route.into(),
         ..stat(400, errors, 390, 4)
     };
-    let judged = checks(&[named("/api/login", 400)], &[named("/api/login", 0)]);
-    assert!(
-        !judged.is_empty(),
-        "a named route with the same traffic is judged"
-    );
+    assert!(!checks(&[named("/api/login", 400)], &[named("/api/login", 0)]).is_empty());
     for r in ["(unmatched)", "(static)", "(regex)"] {
-        assert!(
-            checks(&[named(r, 400)], &[named(r, 0)]).is_empty(),
-            "{r} is shown, never judged"
-        );
+        assert!(checks(&[named(r, 400)], &[named(r, 0)]).is_empty(), "{r}");
     }
-}
-
-#[test]
-fn a_failing_hour_alerts_only_well_above_the_usual_share() {
-    let week = stat(10_000, 100, 9_000, 4);
-    assert!(failing(&stat(100, 80, 90, 4), Some(&week)).is_some());
-    assert!(failing(&stat(100, 2, 90, 4), Some(&week)).is_none());
-    assert!(failing(&stat(5, 5, 0, 4), Some(&week)).is_none());
 }
 
 #[test]
@@ -100,49 +88,36 @@ fn a_days_p95_comes_from_its_merged_histograms_never_an_average_of_p95s() {
 }
 
 #[test]
-fn a_route_that_breaks_moves_more_than_one_that_holds() {
+fn a_change_holds_both_sides_whatever_the_move() {
     let before = [stat(400, 0, 390, 4)];
-    let broken = [stat(400, 120, 390, 4)];
     let name = before[0].name();
-    let moved = changes(&broken, &before);
-    let held = changes(&before, &before);
-    let (Some(m), Some(h)) = (moved.get(&name), held.get(&name)) else {
-        panic!("both are judged");
-    };
-    assert!(m.worse && m.errors_moved && !h.worse && !h.errors_moved);
-    assert!(m.size > h.size && m.size >= 1.0);
-    assert!(m.previous_error_rate < m.error_rate);
+    let moved = changes(&[stat(400, 120, 390, 4)], &before);
+    let m = moved.get(&name).cloned().unwrap_or_default();
+    assert_eq!((m.requests, m.previous_requests), (400, 400));
+    assert!(m.previous_error_rate < m.error_rate && m.interval.is_some());
+    // Slower, the same or on ten requests: the numbers say which (D-253).
+    let one = |now: RouteStat| changes(&[now], &before).remove(&name).unwrap_or_default();
+    let slow = one(stat(400, 0, 100, 9));
+    assert!(slow.p95_ms > slow.previous_p95_ms);
+    let same = one(before[0].clone());
+    assert_eq!(same.p95_ms, same.previous_p95_ms);
+    assert_eq!(one(stat(10, 0, 0, 9)).requests, 10);
 }
 
 #[test]
-fn a_slower_routes_check_carries_its_slowest_request_and_keeps_its_outcome() {
+fn a_routes_p95_carries_its_slowest_request() {
     let before = [stat(400, 0, 390, 4)];
-    let mut slow = stat(400, 0, 100, 9);
-    let plain = checks(std::slice::from_ref(&slow), &before);
-    slow.slowest = Some(Exemplar {
+    let mut now = stat(400, 0, 100, 9);
+    now.slowest = Some(Exemplar {
         ms: 980.0,
         session_id: Some("s1".into()),
         ..Exemplar::default()
     });
-    let with = checks(std::slice::from_ref(&slow), &before);
-    let p95 = |list: &[Check]| {
-        list.iter()
-            .find(|c| c.key.starts_with("p95:"))
-            .map(|c| (c.outcome, c.exemplar.clone()))
-    };
-    let (Some((o1, e1)), Some((o2, e2))) = (p95(&plain), p95(&with)) else {
-        panic!("the p95 is judged");
-    };
-    assert_eq!(o1, o2, "an exemplar never changes the outcome");
-    assert!(e1.is_none() && e2 == slow.slowest);
-    // A route that did not get slower carries none.
-    let mut same = before[0].clone();
-    same.slowest = slow.slowest.clone();
-    assert!(
-        checks(&[same], &before)
-            .iter()
-            .all(|c| c.exemplar.is_none())
-    );
+    let list = checks(std::slice::from_ref(&now), &before);
+    for c in &list {
+        let carries = c.key.starts_with("p95:").then(|| now.slowest.clone());
+        assert_eq!(c.exemplar, carries.flatten(), "{}", c.key);
+    }
 }
 
 #[test]
@@ -234,10 +209,10 @@ fn a_route_several_features_claim_names_all_of_them_the_most_used_first() {
     assert!(wire.get("shared_with").is_none(), "{wire}");
 }
 
-/// #999: the alert of a shared route and the release verdict's checks
-/// on it name every feature that claims it.
+/// #999: the release report's checks on a shared route name every
+/// feature that claims it.
 #[test]
-fn the_alert_and_the_checks_of_a_shared_route_name_every_feature() {
+fn the_checks_of_a_shared_route_name_every_feature() {
     let keys = key_actions(Some(&shared_map()));
     let shared = |requests: i64, errors: i64| {
         let mut s = RouteStat {
@@ -249,20 +224,11 @@ fn the_alert_and_the_checks_of_a_shared_route_name_every_feature() {
         s
     };
     let names = ["complete-task", "move-task", "reopen-task"];
-    let alert = failing(&shared(100, 80), Some(&shared(10_000, 100)));
-    let Some(alert) = alert else {
-        panic!("the route fails");
-    };
-    assert!(alert.key_of.is_some());
-    for n in names {
-        assert!(alert.cause.contains(n), "{n} missing: {}", alert.cause);
-    }
     let worse = checks(&[shared(400, 400)], &[shared(400, 0)]);
     let five = worse.iter().find(|c| c.key.starts_with("5xx:"));
     let Some(five) = five else {
-        panic!("the 5xx is judged");
+        panic!("the 5xx is compared");
     };
-    assert_eq!(five.outcome, Outcome::Worse);
     for n in names {
         assert!(
             five.note.contains(n) && five.label.contains(n),

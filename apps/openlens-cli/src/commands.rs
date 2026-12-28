@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(crate) mod signals;
+
 #[derive(Subcommand)]
 pub(super) enum TokensCmd {
     /// Every scoped API token (never their values), with its owner and
@@ -297,22 +299,9 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// The board's insights, paths to value, readiness and role gaps
-    /// (JSON).
-    Insights {
-        /// Project id.
-        #[arg(long, default_value = "default")]
-        project: String,
-        /// Environment (default production).
-        #[arg(long)]
-        env: Option<String>,
-        /// Only this role.
-        #[arg(long)]
-        role: Option<String>,
-        /// Only this release.
-        #[arg(long)]
-        release: Option<String>,
-    },
+    /// The candidates: every comparison made, with its numbers and no
+    /// verdict; paths to value, readiness and role gaps (JSON).
+    Insights(crate::views::InsightsArgs),
     /// Where people look and click (#961), last 30 days (JSON): the most
     /// viewed pages with scroll depth and hotspots; with --path, that
     /// page's click map and most clicked elements.
@@ -324,9 +313,9 @@ pub(super) enum Command {
     /// and rage clicks, U-turns, corrected fields, idle, errors and failed
     /// requests grouped by page and element, with example sessions.
     Frictions(crate::frictions::FrictionsArgs),
-    /// A feature's health in words (#1062, JSON): Healthy, Used but
-    /// painful, Unused, Broken or Not enough data, with its reasons, its
-    /// five signals, its pages' speed and where people struggle on it.
+    /// A feature's health in numbers (#1062, JSON): who uses it, its
+    /// targets met or missed, its signals with their samples, its pages'
+    /// speed and where people struggle on it. No verdict.
     FeatureHealth(crate::frictions::FeatureHealthArgs),
     /// The product handbook (#1081, JSON; --markdown for its Markdown):
     /// every feature of the map by area, with its purpose, owner, outcomes,
@@ -334,13 +323,42 @@ pub(super) enum Command {
     Handbook(crate::handbook::HandbookArgs),
     /// The subtraction review (#1082, JSON): what each feature costs (the
     /// releases that changed its code) against what it gives (use,
-    /// success, accounts, revenue), the features to retire or simplify
-    /// first.
+    /// success, accounts, revenue, who stayed) and what was concluded of
+    /// it. No verdict.
     Subtraction(crate::subtraction::SubtractionArgs),
+    #[command(flatten)]
+    Signals(signals::SignalsCmd),
     /// The change brief (#1088, JSON), to read before changing a feature or
     /// a set of files: who uses it, its health and frictions, what was
-    /// tried, and what the release verdict will watch.
+    /// tried, and what a release report will compare.
     Brief(crate::brief::BriefArgs),
+    /// What the data allow to say (JSON): a comparison you may read at any
+    /// time (#1095), a control chart (#1096), and what the traffic can teach
+    /// before a change ships (#1100). Numbers, never a verdict.
+    Evidence {
+        #[command(subcommand)]
+        action: crate::evidence::EvidenceCmd,
+    },
+    /// How often people come back to the app and to each feature (#1098,
+    /// JSON): daily, weekly, monthly or not known, with the range, the
+    /// sample and the windows that fit. It changes nothing by itself.
+    Rhythm(crate::usage::RhythmArgs),
+    /// The shape of use (#1105, JSON): how many people were active on 1, 2
+    /// … N days of the last period, and per period how many are new, back,
+    /// stayed or left.
+    UseShape(crate::usage::ShapeArgs),
+    /// The sessions browsing agents made (#1094, JSON), apart from people,
+    /// with their task success, and the clicked controls with no
+    /// accessible name.
+    AgentVisitors(crate::agent_visitors::AgentVisitorsArgs),
+    /// The impact of a change before its merge (#1089, JSON; --markdown
+    /// for the pull request): the features the files changed since --base
+    /// touch, who uses them, and the measures to read first once it ships.
+    Impact(crate::impact::ImpactArgs),
+    /// The journeys people really take to each success event (#1093,
+    /// JSON): the most frequent paths, page by page, with their clicks, as
+    /// a spec to write the app's end-to-end tests from.
+    Journeys(crate::journeys::JourneysArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).
@@ -365,16 +383,23 @@ pub(super) enum Command {
     /// Where this server's setup stands (#779): the Get started steps, each
     /// project's wiring, the next step and what to propose to the user.
     Onboarding,
-    /// What to work on next (#715): findings ranked by impact ×
-    /// confidence, each with its id and state (new, proposed, approved,
-    /// shipped, learned).
+    /// What to work on next (#715): the findings that call for an action,
+    /// by the priority their author gave, each with its id and state (new,
+    /// proposed, needs_evidence, approved, shipped, learned), and when the
+    /// app was last analysed.
     NextActions {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
         /// Only the actions in this state.
-        #[arg(long, value_parser = ["new", "proposed", "approved", "shipped", "learned", "dismissed"])]
+        #[arg(long, value_parser = ["new", "proposed", "needs_evidence", "approved", "shipped", "learned", "dismissed"])]
         state: Option<String>,
+    },
+    /// What the agents and the owner concluded (#1144): list the findings,
+    /// record or revise one, close one.
+    Findings {
+        #[command(subcommand)]
+        action: crate::findings::FindingsCmd,
     },
     /// Status announcements and incident updates (#562): list, post,
     /// update, edit, close, delete, and whether they go to the alert
@@ -448,6 +473,36 @@ pub(super) enum Command {
         #[arg(long, default_value_t = 50)]
         limit: u32,
     },
+    /// Alert rules (#1139): what to be warned about, in values you chose.
+    /// Every change keeps its author, its reason and the value before.
+    AlertRules {
+        #[command(subcommand)]
+        action: crate::alert_rules::AlertRulesCmd,
+    },
+    /// What the project learned (#1092, JSON): the changes tried with
+    /// their conclusion, the ideas dismissed and why, the decisions taken,
+    /// the features retired. Read it before proposing an idea.
+    Learnings {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Only what is about this feature.
+        #[arg(long)]
+        feature: Option<String>,
+        /// Only what is about the features serving this app outcome.
+        #[arg(long)]
+        outcome: Option<String>,
+        /// Only what holds this text.
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// The standing orders (#1090, JSON): what an admin allowed OpenLens
+    /// to switch off by itself when an alert rule fires, and each run.
+    Orders {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// Planned maintenance windows (#563): incidents during one are not
     /// announced and its time is not counted against availability.
     Maintenance {
@@ -470,21 +525,35 @@ pub(super) enum Command {
     },
     /// Account health (#719), when the app sends `account`: per account
     /// its users, active users and their share, weekly return, churned
-    /// users, plan and state (healthy, at_risk, inactive), at risk first.
-    /// Accounts with fewer than 3 users are counted together.
+    /// users, plan, change against the 30 days before and last activity.
+    /// Accounts with fewer than 3 users are counted together. With
+    /// invitations or `seats`, how each team grows (#1103).
     Accounts {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
-        /// Only this state: healthy, at_risk or inactive.
+        /// Column to sort by: users (default), active, change, churned,
+        /// last_active or name.
         #[arg(long)]
-        state: Option<String>,
+        sort: Option<String>,
+        /// Only the accounts without activity for this many days or more.
+        #[arg(long)]
+        idle_days: Option<u32>,
+        /// Only those whose share of active users fell by this many
+        /// points or more (0 to 100).
+        #[arg(long)]
+        min_drop: Option<f64>,
         /// Accounts listed, 1 to 500 (default 50).
         #[arg(long)]
         limit: Option<u32>,
     },
-    /// The lifecycle of the last 30 days: visitor → account → activated →
-    /// paid → retained, the stages with data only (#708).
+    /// Recurring revenue (#1102, JSON), when the app's server records its
+    /// subscriptions: per month what was new, resurrected, expanded,
+    /// contracted and churned, the quick ratio, net and gross retention,
+    /// and what each account pays.
+    RecurringRevenue(crate::recurring::RecurringArgs),
+    /// The lifecycle of the last 30 days: visitor → account → invited →
+    /// activated → paid → retained, the stages with data only (#708).
     Lifecycle {
         /// Project id.
         #[arg(long, default_value = "default")]
@@ -557,7 +626,7 @@ pub(super) enum Command {
     /// Record a release from the deploy step, after the deploy: its
     /// commit range (from `--from`, else the environment's previous
     /// deployed commit, to `--commit`), its source maps with
-    /// `--sourcemaps`, and with `--wait` its verdict (polled for 30
+    /// `--sourcemaps`, and with `--wait` the finding on it (polled for 30
     /// minutes). The release shows on the Releases page like a succeeded
     /// deploy.
     Release {
@@ -579,8 +648,9 @@ pub(super) enum Command {
         /// uploaded for this release.
         #[arg(long)]
         sourcemaps: Option<PathBuf>,
-        /// Wait for the release's verdict; exits non-zero when it is
-        /// regressed or does not come in time.
+        /// Wait for the finding a person or an agent records on the
+        /// release; exits non-zero when it says regressed or none comes in
+        /// time.
         #[arg(long)]
         wait: bool,
     },
@@ -728,16 +798,20 @@ pub(super) enum FeaturesCmd {
         /// App source root to scan for data-feature attributes and routes.
         #[arg(long, default_value = ".")]
         src: PathBuf,
-        /// Also measure the pushed map on real usage (score, findings
-        /// with fixes, areas, adoption ladder): needs the server.
+        /// Also measure the pushed map on real usage (coverage, findings
+        /// with their numbers and fixes, areas, adoption ladder): needs the server.
         #[arg(long)]
         live: bool,
         /// Project id (with --live).
         #[arg(long, default_value = "default")]
         project: String,
-        /// With --live: fail (exit 1) below this score (0-100).
+        /// With --live: fail (exit 1) when features claim less than this
+        /// percentage of pages and clicks (0-100).
         #[arg(long)]
-        min_score: Option<u8>,
+        min_coverage: Option<u8>,
+        /// With --live: fail (exit 1) with more warnings than this.
+        #[arg(long)]
+        max_warnings: Option<u64>,
     },
     /// Validate and upload the map (new version on the server).
     Push {
@@ -760,7 +834,7 @@ pub(super) enum FeaturesCmd {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// Map health without its findings: score, coverage, features, areas,
+    /// Map health without its findings: coverage, warnings, features, areas,
     /// adoption ladder (JSON).
     Overview {
         /// Project id.
@@ -779,12 +853,5 @@ pub(super) enum FeaturesCmd {
     },
     /// Relations inferred between features from 30 days of sessions
     /// (JSON).
-    Relations {
-        /// Project id.
-        #[arg(long, default_value = "default")]
-        project: String,
-        /// Only the relations of this feature key.
-        #[arg(long)]
-        feature: Option<String>,
-    },
+    Relations(crate::views::RelationsArgs),
 }

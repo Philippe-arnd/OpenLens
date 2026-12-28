@@ -6,8 +6,10 @@ use chrono::NaiveDate;
 use openlens_meta::Meta;
 use serde::{Deserialize, Serialize};
 
-use super::{Draft, GitHub, MAX_TICKETS, MAX_URL, Ticket, draft, load, project, save};
+use super::learning::edit;
+use super::{Draft, GitHub, MAX_TICKETS, MAX_URL, Ticket, draft, load, project};
 use crate::commands::actions::{self, Tracked};
+use crate::commands::learnings::predictions::{self, Prediction};
 use crate::commands::{Access, Caller, Command, Error, Host, short_hash};
 
 /// The issue's number, from its address: the last path segment when it is
@@ -82,13 +84,13 @@ fn github_style(url: &str, gh: Option<&GitHub>) -> bool {
 #[derive(Clone, Copy)]
 pub(super) enum Follow<'a> {
     /// On the project's repository: read it to know when it closes, and
-    /// keep the outcome once the comment is posted.
+    /// comment the finding on it.
     GitHub(&'a GitHub),
     /// A GitHub issue that cannot be commented on now (no repository set,
-    /// or another one): wait, the outcome needs its comment.
+    /// or another one): wait until it can be read.
     Wait,
     /// Another tracker: followed from the closing day the agent recorded,
-    /// the outcome kept in OpenLens only.
+    /// the finding kept in OpenLens only.
     Agent,
 }
 
@@ -134,7 +136,7 @@ fn closed_ok(closed: &str, created: &str, today: NaiveDate) -> bool {
     from <= c && c <= today
 }
 
-/// Tickets still followed: a measured one no longer counts toward
+/// Tickets still followed: one with a conclusion no longer counts toward
 /// [`MAX_TICKETS`].
 fn followed(all: &[Ticket]) -> usize {
     all.iter().filter(|t| t.outcome.is_none()).count()
@@ -151,10 +153,26 @@ pub(super) fn record(
     closed: Option<String>,
     today: NaiveDate,
 ) -> Result<Ticket, String> {
-    let mut all = load(meta, project);
-    let open = all
-        .iter_mut()
-        .find(|t| t.fp == d.ticket.fp && t.outcome.is_none());
+    edit(meta, project, |all| put(all, d, issue, closed, today))
+}
+
+/// [`record`] in the tickets `all` (pure).
+fn put(
+    all: &mut Vec<Ticket>,
+    d: Draft,
+    issue: (u64, String),
+    closed: Option<String>,
+    today: NaiveDate,
+) -> Result<Ticket, String> {
+    // Still the same ticket when nothing was concluded, or when it is the
+    // same issue (a closing day recorded after the finding).
+    let open = all.iter_mut().find(|t| {
+        t.fp == d.ticket.fp
+            && match &t.concluded {
+                None => t.outcome.is_none(),
+                Some(c) => !c.kept && t.issue.as_ref() == Some(&issue),
+            }
+    });
     let created = open
         .as_ref()
         .map_or(d.ticket.created.clone(), |t| t.created.clone());
@@ -186,22 +204,31 @@ pub(super) fn record(
             t.clone()
         }
         None => {
-            if followed(&all) >= MAX_TICKETS {
+            if followed(all) >= MAX_TICKETS {
                 return Err(format!(
-                    "This project already follows {MAX_TICKETS} tickets; no more can be recorded until some are measured."
+                    "This project already follows {MAX_TICKETS} tickets; no more can be recorded until a finding concludes on some."
                 ));
             }
             let mut t = d.ticket;
+            // The finding came back: what was said of the ticket before
+            // stays with it, and is not said of this one.
+            for old in all.iter_mut().filter(|o| o.fp == t.fp) {
+                if let Some(c) = old.concluded.as_mut() {
+                    c.kept = true;
+                    t.seen_finding = t.seen_finding.max(c.finding);
+                }
+            }
             t.issue = Some(issue);
             t.closed = closed;
             t.shipped_in = None;
             t.outcome = None;
+            t.concluded = None;
+            t.commented = None;
             t.recorded = true;
             all.push(t.clone());
             t
         }
     };
-    save(meta, project, &all);
     Ok(t)
 }
 
@@ -249,6 +276,10 @@ pub struct RecordInput {
     /// the project's GitHub repository).
     #[serde(default)]
     pub closed: Option<String>,
+    /// What the agent expects of the change (#1092, D-235), before it is
+    /// closed.
+    #[serde(default)]
+    pub prediction: Option<Prediction>,
     /// The app's public address, for the links of the draft kept with it.
     #[serde(default)]
     pub host: String,
@@ -257,7 +288,8 @@ pub struct RecordInput {
 /// `tickets.record`: the agent says which issue it filed for a finding
 /// (D-166). The ticket is drafted from the finding as it is now (metric,
 /// baseline, target) and kept with the issue's address, so the hourly pass
-/// measures it once the issue is closed and a release ships it. Recording
+/// follows it to the release that ships it and `tickets.measure` reads its
+/// effect from there. Recording
 /// the same finding again updates the ticket still followed. A finding
 /// that left the findings is recorded from the ticket already recorded or
 /// its proposal's draft. A finding with neither, a malformed address or
@@ -302,7 +334,7 @@ impl Command for Record {
                 let mut d = fallback(
                     &fp,
                     &load(host.meta(), &p.id),
-                    &actions::load(host.meta(), &p.id),
+                    &actions::read(host.meta(), &p.id)?,
                 )
                 .ok_or(Error::Invalid(e))?;
                 if let Some(f) = flag {
@@ -316,8 +348,20 @@ impl Command for Record {
                 d
             }
         };
+        if input.prediction.is_some() && closed.is_some() {
+            return Err(Error::Invalid(
+                "prediction: this change is already closed. Predict before it ships.".into(),
+            ));
+        }
+        let expected = predictions::ready(
+            host.meta(),
+            &p.id,
+            &d.ticket.fp,
+            predictions::Author::Agent,
+            input.prediction.as_ref(),
+        )?;
         let today = chrono::Utc::now().date_naive();
-        record(
+        let t = record(
             host.meta(),
             &p.id,
             d,
@@ -325,6 +369,8 @@ impl Command for Record {
             closed,
             today,
         )
-        .map_err(Error::Invalid)
+        .map_err(Error::Invalid)?;
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
+        Ok(t)
     }
 }

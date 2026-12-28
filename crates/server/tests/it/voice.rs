@@ -3,7 +3,7 @@
 //! or the users' words (#1126); what agents recorded, second-hand
 //! (#1130); the themes the model groups them into, for admins (#1127),
 //! and how each theme's people behave against the others (#1128).
-//! Account health (#719): an account whose active users drop is at risk,
+//! Account health (#719): an account whose active users drop shows by how much,
 //! small accounts are grouped.
 
 use super::*;
@@ -375,7 +375,7 @@ async fn an_agent_records_what_someone_heard_and_it_never_counts_as_activity() {
 }
 
 #[tokio::test]
-async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
+async fn an_account_whose_users_drop_says_by_how_much_and_small_ones_are_grouped() {
     let h = harness();
     // Nothing new while the app sends no account.
     capture(
@@ -422,9 +422,17 @@ async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
     assert_eq!(list.len(), 1, "{v}");
     let acme = &list[0];
     assert_eq!(acme["account"], "acme", "{v}");
-    assert_eq!(acme["state"], "at_risk", "{v}");
+    assert!(acme.get("state").is_none(), "{v}");
+    assert_eq!(acme["change"], -0.5, "{v}");
+    assert_eq!(v["listed"], 1, "{v}");
     assert!(
         acme["active_share"].as_f64().unwrap() < acme["previous_share"].as_f64().unwrap(),
+        "{v}"
+    );
+    // #1097: the share with its range, wide for four people.
+    let range = &acme["active_share_range"];
+    assert!(
+        range["high"].as_f64().unwrap() - range["low"].as_f64().unwrap() > 0.5,
         "{v}"
     );
     assert_eq!(acme["plan"], "pro", "{v}");
@@ -433,10 +441,36 @@ async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
     let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
     let section = &page[page.find(r#"id="acc-h""#).unwrap()..];
     assert!(
-        section.contains("acme") && section.contains("at risk"),
+        section.contains("acme") && section.contains("−50 pts") && !section.contains("at risk"),
         "{section}"
     );
     assert!(!section.contains("duo"), "{section}");
+
+    // The caller filters and sorts; small accounts stay unnamed whatever
+    // the filters.
+    let list = |query: &'static str| {
+        let h = &h;
+        async move {
+            let r = get(
+                h,
+                &format!("/api/projects/default/accounts?{query}"),
+                None,
+                true,
+            )
+            .await;
+            (r.status(), body_text(r).await)
+        }
+    };
+    let (status, text) = list("sort=change&min_drop=50").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("acme") && !text.contains("duo"), "{text}");
+    let (_, text) = list("sort=last_active&min_drop=0&idle_days=0").await;
+    assert!(!text.contains("duo"), "{text}");
+    let (_, text) = list("min_drop=51").await;
+    assert!(!text.contains("acme"), "{text}");
+    for bad in ["sort=at_risk", "min_drop=101", "idle_days=-1"] {
+        assert_eq!(list(bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }
 
 /// A fake OpenAI-compatible model (#1127): it lists one model, keeps
@@ -598,6 +632,99 @@ async fn the_model_groups_a_features_texts_into_themes_for_admins_only() {
     assert!(!sent.contains("Export number"), "{sent}");
 }
 
+/// A person erased while the model answers: what was sent is not kept, and
+/// the next pass groups the day's texts again, without theirs.
+#[tokio::test]
+async fn a_person_erased_during_a_themes_pass_does_not_stay_in_it() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    capture(
+        &h,
+        (0..12)
+            .map(|i| {
+                serde_json::json!({"event": "$feedback", "distinct_id": format!("person-{i}"),
+                    "properties": {"$text": format!("Export number {i} never finishes"), "$about": "export"}})
+            })
+            .collect(),
+    )
+    .await;
+    // A model that answers once told to.
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let answer = Arc::new(tokio::sync::Notify::new());
+    let (s, a, b) = (seen.clone(), asked.clone(), answer.clone());
+    let app = axum::Router::new()
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(move |body: String| {
+                let (seen, asked, answer) = (s.clone(), a.clone(), b.clone());
+                async move {
+                    if body.contains("Export number") {
+                        seen.lock().unwrap().push(body);
+                        asked.notify_one();
+                        answer.notified().await;
+                    }
+                    axum::Json(serde_json::json!({
+                        "choices": [{"message": {"content":
+                            r#"{"themes":[{"id":"new","name":"Exports that never finish","texts":[0,1,2,3,4,5,6,7,8,9,10]}]}"#}}],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 10}
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/models",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"data": [{"id": "qwen3"}]}))
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let owner = login_cookie(&h).await;
+    let (s, page) = post_form_body(
+        &h,
+        "/settings/ai",
+        &owner,
+        &format!("action=save&preset=ollama&base_url={base}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    assert_eq!(
+        post_form(&h, "/p/default/feedback/themes", &owner, "on=on").await,
+        StatusCode::SEE_OTHER
+    );
+
+    let erase = async {
+        asked.notified().await;
+        let s = post_form(
+            &h,
+            "/p/default/people/person-3/forget",
+            &owner,
+            "confirm=person-3",
+        )
+        .await;
+        answer.notify_one();
+        s
+    };
+    let ((), s) = tokio::join!(openlens_server::feedback_themes_now(&h.state), erase);
+    assert_eq!(s, StatusCode::OK);
+    let sent = body_text(get(&h, "/p/default/feedback/sent", Some(&owner), false).await).await;
+    assert!(!sent.contains("Export number"), "{sent}");
+
+    answer.notify_one();
+    openlens_server::feedback_themes_now(&h.state).await;
+    let bodies = seen.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 2, "the texts are grouped again today");
+    assert!(bodies[0].contains("Export number 3 "), "{}", bodies[0]);
+    assert!(!bodies[1].contains("Export number 3 "), "{}", bodies[1]);
+    assert!(bodies[1].contains("Export number 4 "), "{}", bodies[1]);
+}
+
 /// A fake model that groups by a word (#1128): the texts with "Dark" in
 /// one theme, the others in another. It reads the user's message only:
 /// the system prompt names `<texts>` too.
@@ -651,8 +778,9 @@ async fn sorting_model() -> String {
 }
 
 /// #1128: the people of a theme who fail a feature more often than its
-/// other users are said to, with both rates and both group sizes; a theme
-/// of fewer than 5 people is not compared, and says why.
+/// other users are said to, with both rates, both group sizes and the
+/// difference with its interval; a theme of fewer than 3 people is not
+/// compared, and says why.
 #[tokio::test]
 async fn a_themes_people_are_compared_with_the_features_other_users() {
     let h = harness();
@@ -671,8 +799,8 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
             "properties": {"$text": format!("Export {i} never finishes"), "$about": "export"}}),
         );
     }
-    // 3 people want a dark theme.
-    for i in 0..3 {
+    // 2 people want a dark theme.
+    for i in 0..2 {
         events.push(page(format!("night-{i}")));
         events.push(
             serde_json::json!({"event": "$feedback", "distinct_id": format!("night-{i}"),
@@ -725,7 +853,7 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
             b["users"].as_i64(),
             b["others"].as_i64()
         ),
-        (Some(12), Some(12), Some(23)),
+        (Some(12), Some(12), Some(22)),
         "{b}"
     );
     let done = b["measures"]
@@ -736,9 +864,14 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
         .cloned()
         .unwrap_or_default();
     assert_eq!(done["theme"], serde_json::json!([0, 12]), "{b}");
-    assert_eq!(done["others"], serde_json::json!([20, 23]), "{b}");
-    assert_eq!(done["clear"], true, "{b}");
-    // Three people: no comparison, and why.
+    assert_eq!(done["others"], serde_json::json!([20, 22]), "{b}");
+    assert!(done["interval"][1].as_f64().unwrap() < 0.0, "{b}");
+    assert!(done["p"].as_f64().unwrap() < 0.01, "{b}");
+    assert!(
+        api["behaviour_tests"]["compared"].as_u64() >= Some(3),
+        "{api}"
+    );
+    // Two people: no comparison, and why.
     let night = named("Wants a dark theme");
     assert!(
         night["behaviour"]["measures"]
@@ -751,13 +884,14 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
         night["behaviour"]["why"]
             .as_str()
             .unwrap_or("")
-            .contains("Fewer than 5 people"),
+            .contains("Fewer than 3 people"),
         "{night}"
     );
     // The page says it too, for admins only.
     let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
     assert!(
-        page.contains("Completed the task: 0.0% against 87.0%") && page.contains("clear gap"),
+        page.contains("Completed the task: 0% against 91%")
+            && page.contains("points, 95% interval"),
         "{page}"
     );
 }

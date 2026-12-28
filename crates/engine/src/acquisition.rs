@@ -14,7 +14,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, NOT_SERVER, Result, any_person, before, int, lit, source, text};
+use crate::{Filters, NOT_SERVER, Result, before, int, lit, source, text};
 
 /// One row of the acquisition table.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -106,13 +106,8 @@ pub async fn acquisition(
         )
     };
     let churn = map.map_or(14, |m| i64::from(m.churn_days()));
-    // A project that never identified anyone counts every visitor as a
-    // user (docs/kpis.md).
-    let known = if any_person(q, project).await? {
-        "s.person IS NOT NULL"
-    } else {
-        "true"
-    };
+    // Who is a user: the one rule (docs/kpis.md, D-191).
+    let known = "is_user(u.distinct_id)";
     let sql = format!(
         "WITH t AS (SELECT distinct_id, first_value({key} ORDER BY {order}) AS v FROM {src} \
                WHERE {w} AND event = '$pageview' AND acq_channel IS NOT NULL GROUP BY distinct_id), \

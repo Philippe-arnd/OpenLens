@@ -1,9 +1,10 @@
 //! Is the app down? (#256) The transports and the schedule of alerts:
-//! the probe of the app address every minute, the certificate check, and
-//! sending one message by email and on the alert channels (webhooks,
-//! Slack- and Discord-compatible, and ntfy topics: `alert_send`, #800). The logic (settings, incidents, quiet hours, the checks behind
-//! *traffic stopped*, *failing requests* and regressions) is the engine's
-//! `alerts` commands and pass (#499).
+//! the probe of the app address every minute ([`crate::probes`]), the
+//! certificate check, and sending one message by email and on the alert channels (webhooks,
+//! Slack- and Discord-compatible, and ntfy topics: `alert_send`, #800). The
+//! logic (settings, incidents, quiet hours) is the engine's `alerts`
+//! commands and pass (#499), and what is too much is an alert rule of the
+//! project (`rules::pass`, #1139).
 //!
 //! A non-production environment with a monitor (#410, Settings →
 //! Environments) gets its own probe and certificate check, as incidents
@@ -13,6 +14,8 @@
 //! A probe without an answer while the server itself has no network is not
 //! recorded (#1162, [`crate::network`]): the app may be fine.
 
+use std::collections::BTreeSet;
+
 use openlens_engine::commands::alert_channels::{Message, Pass};
 use openlens_engine::commands::alerts::{self as cmd, Settings, health};
 use openlens_engine::commands::uptime;
@@ -21,24 +24,7 @@ use crate::AppState;
 
 /// The user agent of every request the uptime check sends: the SDKs drop
 /// these requests from route stats (#861).
-const PROBE_AGENT: &str = "OpenLens uptime probe";
-
-/// One probe: `(ok, status, ms, error)`. Up = a 2xx or 3xx answer after at
-/// most 3 redirects; a 4xx is down too, since a proxy answers 404 for a
-/// stopped app (#863, [`health::verdict`]).
-fn probe(url: &str) -> (bool, Option<u16>, Option<i64>, Option<String>) {
-    let agent = crate::icon::public_agent(PROBE_AGENT, 10, false);
-    let t = std::time::Instant::now();
-    match agent.get(url).call() {
-        Ok(r) => {
-            let code = r.status().as_u16();
-            let ms = i64::try_from(t.elapsed().as_millis()).unwrap_or(i64::MAX);
-            let (up, cause) = health::verdict(code);
-            (up, Some(code), Some(ms), cause)
-        }
-        Err(e) => (false, None, None, Some(e.to_string())),
-    }
-}
+pub(crate) const PROBE_AGENT: &str = "OpenLens uptime probe";
 
 /// Find the app's health route among the fixed ones (#863): each asked
 /// once, 5 seconds at most, the first 4 KiB of its body read. Returns what
@@ -66,7 +52,7 @@ fn detect_health(origin: &str) -> (Option<&'static str>, bool) {
 /// Start a detection of the health route when one is due, in the
 /// background: the minute pass never waits on it, and the probe uses its
 /// result from the next minute on.
-fn detect_if_due(state: &AppState, project: &str, s: &Settings, origin: &str) {
+pub(crate) fn detect_if_due(state: &AppState, project: &str, s: &Settings, origin: &str) {
     let now = chrono::Utc::now().timestamp();
     if !health::detection_due(&state.meta, project, s, origin, now) {
         return;
@@ -141,7 +127,7 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
 
 /// Whether a probe without an answer (`code`) says nothing about the app,
 /// because the server itself has no network (#1162).
-async fn unmeasured(state: &AppState, ok: bool, code: Option<u16>) -> bool {
+pub(crate) async fn unmeasured(state: &AppState, ok: bool, code: Option<u16>) -> bool {
     let answered = ok || code.is_some();
     let caches = state.caches.clone();
     tokio::task::spawn_blocking(move || {
@@ -155,75 +141,111 @@ async fn unmeasured(state: &AppState, ok: bool, code: Option<u16>) -> bool {
     .unwrap_or(false)
 }
 
-/// Every minute (background loop): probe each project with an address,
-/// and every five minutes check whether its traffic stopped.
+/// Once per instance (#1143): the alerts that judged an app on limits of
+/// our own stop, and those that were on become drafts. False when the
+/// store refused: it is tried again a minute later.
+pub(crate) async fn stop_judged(state: &AppState) -> bool {
+    let meta = state.meta.clone();
+    let now = chrono::Utc::now().timestamp();
+    let done =
+        tokio::task::spawn_blocking(move || openlens_engine::rules::upgrade::run(&meta, now)).await;
+    match done {
+        Ok(Ok(0)) => true,
+        Ok(Ok(drafts)) => {
+            tracing::info!(
+                drafts,
+                "former alerts are drafts now: review them on each project's Alert rules page"
+            );
+            true
+        }
+        Ok(Err(err)) => {
+            tracing::warn!(%err, "former alerts not turned into drafts; will retry");
+            false
+        }
+        Err(err) => {
+            tracing::warn!(%err, "former alerts not turned into drafts; will retry");
+            false
+        }
+    }
+}
+
+/// The minutes' slower work, one pass at a time: two together would announce
+/// the same error twice.
+#[derive(Default)]
+pub(crate) struct Passes {
+    running: tokio::sync::Mutex<()>,
+    /// The minutes that came while a pass ran: the next pass does what was
+    /// due then, at most an hour of them.
+    owed: std::sync::Mutex<BTreeSet<u64>>,
+}
+
+impl Passes {
+    /// The turn of `minute`, held until dropped, with the minutes whose work
+    /// it does; none while another pass runs.
+    fn begin(&self, minute: u64) -> Option<(tokio::sync::MutexGuard<'_, ()>, BTreeSet<u64>)> {
+        let turn = self.running.try_lock().ok();
+        let mut owed = self
+            .owed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        owed.insert(minute);
+        while owed.len() > 60 {
+            owed.pop_first();
+        }
+        turn.map(|t| (t, std::mem::take(&mut *owed)))
+    }
+}
+
+/// Every minute (background loop): probe every app and environment with an
+/// address, all at once ([`crate::probes`], #1158), then the slower work of
+/// each project; every five minutes, its alert rules. The slower work never
+/// runs twice at once ([`Passes`]); the probes do not wait for it.
 pub(crate) async fn tick(state: &AppState, minute: u64) {
     let Ok(projects) = state.meta.projects() else {
         return;
     };
+    Box::pin(crate::probes::round(state, &projects)).await;
+    let Some((_running, minutes)) = state.caches.alert_passes.begin(minute) else {
+        tracing::warn!("the previous alert pass still runs: its work is done by the next one");
+        return;
+    };
+    let due = |every: u64, at: u64| minutes.iter().any(|m| m % every == at);
     for p in projects {
         // Uptime history (#559): the days of the last week after a start,
         // then yesterday and today every hour.
-        if minute == 1 {
+        if minutes.contains(&1) {
             uptime::rebuild_recent(&state.meta, &p.id, chrono::Utc::now());
-        } else if minute % 60 == 6 {
+        } else if due(60, 6) {
             uptime::close_days(&state.meta, &p.id, chrono::Utc::now());
         }
         let s = Settings::load(&state.meta, &p.id);
-        if s.down
-            && let Some(origin) = state.meta.project_setting(&p.id, "app_url").ok().flatten()
-        {
-            detect_if_due(state, &p.id, &s, &origin);
-            let path = health::probe_path(&state.meta, &p.id, &s);
-            let url = format!("{origin}{path}");
-            let (ok, code, ms, err) = tokio::task::spawn_blocking(move || probe(&url))
-                .await
-                .unwrap_or((false, None, None, Some("probe crashed".into())));
-            let measured = !unmeasured(state, ok, code).await;
-            let failing =
-                measured && cmd::record_probe(&state.meta, &p.id, ok, code, ms, err.as_deref());
-            let cause = err.unwrap_or_else(|| "the probe failed".into());
-            if failing || ok {
-                cmd::track(
-                    state,
-                    &p.id,
-                    &p.name,
-                    "down",
-                    failing,
-                    &format!("{origin}{path}: {cause}"),
-                    i64::from(s.down_wait) * 60,
-                )
-                .await;
-            }
+        if s.cert && due(60, 2) {
+            Box::pin(environment_certs(state, &p)).await;
         }
-        Box::pin(environments(state, &p, &s, minute)).await;
-        // Job check-ins (#609): missed, failed or slower runs.
+        // Job check-ins (#609): failed runs, missed declared schedules.
         Box::pin(openlens_engine::commands::jobs::alert_pass(state, &p)).await;
-        if s.regressions && minute % 60 == 1 {
-            Box::pin(cmd::regressions(state, &p)).await;
+        if due(60, 3) {
+            Box::pin(crate::goals::hourly(state, &p)).await;
         }
-        if minute % 60 == 3 {
-            Box::pin(crate::goals::hourly(state, &p, s.regressions)).await;
-        }
-        if minute % 60 == 4 {
+        if due(60, 4) {
             Box::pin(openlens_engine::commands::tickets::hourly(state, &p)).await;
         }
         // Release notes (#574, D-093): read a few recorded releases'
         // commit ranges from GitHub; a failure is retried next hour.
-        if minute % 60 == 5 {
+        if due(60, 5) {
             for e in Box::pin(openlens_engine::release_git::pass(state, &p.id)).await {
                 tracing::warn!(project = %p.id, "release notes not read: {e}");
             }
         }
-        // Write-back (#575): a production release's final verdict to
+        // Write-back (#575): the finding on a production release to
         // GitHub, right after the read; a refusal is kept and shown.
-        if minute % 60 == 6 {
+        if due(60, 6) {
             for e in Box::pin(openlens_engine::release_write::pass(state, &p.id)).await {
-                tracing::warn!(project = %p.id, "release verdict not written back: {e}");
+                tracing::warn!(project = %p.id, "release finding not written back: {e}");
             }
         }
         if s.cert
-            && minute % 60 == 2
+            && due(60, 2)
             && let Some(origin) = state.meta.project_setting(&p.id, "app_url").ok().flatten()
             && origin.starts_with("https://")
         {
@@ -234,26 +256,8 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
                 }
             }
         }
-        if s.failing
-            && minute.is_multiple_of(5)
-            && let Some((failing, cause)) = Box::pin(cmd::failing_spike(&state.query, &p.id)).await
-        {
-            Box::pin(cmd::track(
-                state, &p.id, &p.name, "failing", failing, &cause, 0,
-            ))
-            .await;
-        }
-        // Failing server routes (#594): every 10 minutes, the longest stats
-        // window (#628).
-        if s.failing && minute % 10 == 6 {
-            Box::pin(cmd::failing_routes(state, &p)).await;
-        }
-        // Failing outgoing dependencies (#608): the latest closed window.
-        if s.failing && minute % 5 == 1 {
-            Box::pin(cmd::failing_dependencies(state, &p)).await;
-        }
         // Error budgets of the environments with a target (#560).
-        if minute % 5 == 2 {
+        if due(5, 2) {
             Box::pin(openlens_engine::slo::alert_pass(
                 state,
                 &p,
@@ -262,83 +266,96 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
             ))
             .await;
         }
-        Box::pin(cmd::flush_queue(state, &p.id, &s)).await;
-        if s.traffic
-            && minute.is_multiple_of(5)
-            && let Some((stopped, cause)) =
-                Box::pin(cmd::traffic_stopped(
-                    &state.query,
-                    &p.id,
-                    state.caches.network.last_offline(),
-                ))
-                .await
-            // No event can arrive without a network (#1162).
-            && !(stopped && unmeasured(state, false, None).await)
-        {
-            Box::pin(cmd::track(
-                state, &p.id, &p.name, "traffic", stopped, &cause, 0,
+        // The rules the owner and the agent wrote (#1139): those over a day
+        // or more once an hour.
+        if due(5, 3) {
+            let now = chrono::Utc::now();
+            Box::pin(openlens_engine::rules::pass::run(
+                state,
+                &p,
+                now,
+                state.caches.network.last_offline(),
+                due(60, 3),
             ))
             .await;
+            // What a person allowed OpenLens to do when one fires (#1090).
+            let ran = Box::pin(openlens_engine::commands::orders::pass::run(state, &p, now)).await;
+            if ran > 0 {
+                crate::cohorts::refresh(state, &p.id).await;
+            }
+        }
+        Box::pin(cmd::flush_queue(state, &p.id, &s)).await;
+    }
+}
+
+/// The certificate check of each monitored non-production environment
+/// (#410), hourly.
+async fn environment_certs(state: &AppState, p: &openlens_meta::Project) {
+    let env = crate::environments::current(state, &p.id);
+    for m in &env.rules.monitors {
+        if !m.url.starts_with("https://") {
+            continue;
+        }
+        let o = m.url.clone();
+        if let Ok(Ok(at)) = tokio::task::spawn_blocking(move || crate::tls::expiry(&o)).await {
+            for (rule, failing, cause) in cmd::cert_checks(Some(&m.env), &m.url, at) {
+                Box::pin(cmd::track(state, &p.id, &p.name, &rule, failing, &cause, 0)).await;
+            }
         }
     }
 }
 
-/// The probe and certificate check of each monitored non-production
-/// environment (#410): down after two failed checks in a row, as for
-/// production, with the project's health path and switches. Their checks
-/// are stored under their environment, for their own days (#559); the
-/// last two stay in memory for the down check.
-async fn environments(state: &AppState, p: &openlens_meta::Project, s: &Settings, minute: u64) {
-    use openlens_engine::environments::incident_rule;
-    let monitors = crate::environments::current(state, &p.id)
-        .rules
-        .monitors
-        .clone();
-    // The app's health route, detected on production (#863): the same
-    // code runs in every environment.
-    let path = health::probe_path(&state.meta, &p.id, s);
-    for m in monitors {
-        if s.down {
-            let url = format!("{}{path}", m.url);
-            let target = url.clone();
-            let (ok, code, ms, err) = tokio::task::spawn_blocking(move || probe(&target))
-                .await
-                .unwrap_or((false, None, None, Some("probe crashed".into())));
-            if unmeasured(state, ok, code).await {
-                continue;
-            }
-            let found = openlens_meta::Probe {
-                ok,
-                status: code,
-                ms,
-                error: err.as_deref(),
-            };
-            uptime::record_env_probe(&state.meta, &p.id, &m.env, &found);
-            let key = format!("{}|{}", p.id, m.env);
-            let mut last = state.caches.env_checks.get(&key).unwrap_or_default();
-            let failing = cmd::push_env_check(&mut last, ok);
-            state.caches.env_checks.insert(key, last);
-            if failing || ok {
-                let cause = err.unwrap_or_else(|| "the probe failed".into());
-                cmd::track(
-                    state,
-                    &p.id,
-                    &p.name,
-                    &incident_rule(&m.env, "down"),
-                    failing,
-                    &format!("{url}: {cause}"),
-                    i64::from(s.down_wait) * 60,
-                )
-                .await;
-            }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_waits_for_the_one_before_and_does_its_work() {
+        let p = Passes::default();
+        let (turn, minutes) = p.begin(2).unwrap();
+        assert_eq!(minutes, BTreeSet::from([2]));
+        assert!(p.begin(3).is_none() && p.begin(4).is_none());
+        drop(turn);
+        let (turn, minutes) = p.begin(5).unwrap();
+        assert_eq!(minutes, BTreeSet::from([3, 4, 5]), "nothing due is lost");
+        drop(turn);
+        assert_eq!(p.begin(6).unwrap().1, BTreeSet::from([6]));
+    }
+
+    /// The uptime checks keep their minute while a pass is slow.
+    #[tokio::test]
+    async fn a_slow_pass_does_not_stop_the_uptime_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("shop", None).unwrap().id;
+        for (key, value) in [
+            ("app_url", "https://shop.example"),
+            ("alerts", r#"{"health_path":"/ping"}"#),
+        ] {
+            meta.set_project_setting(&p, key, value).unwrap();
         }
-        if s.cert && minute % 60 == 2 && m.url.starts_with("https://") {
-            let o = m.url.clone();
-            if let Ok(Ok(at)) = tokio::task::spawn_blocking(move || crate::tls::expiry(&o)).await {
-                for (rule, failing, cause) in cmd::cert_checks(Some(&m.env), &m.url, at) {
-                    Box::pin(cmd::track(state, &p.id, &p.name, &rule, failing, &cause, 0)).await;
-                }
-            }
-        }
+        let (writer, _) =
+            openlens_storage::Writer::open(dir.path(), openlens_storage::FlushPolicy::default())
+                .unwrap();
+        let mut state = AppState {
+            meta: std::sync::Arc::new(meta),
+            writer: std::sync::Arc::new(std::sync::Mutex::new(writer)),
+            query: openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default()),
+            data_dir: dir.path().to_path_buf(),
+            admin_token_hash: "x".into(),
+            session_key: "k".into(),
+            boards: Default::default(),
+            flushing: Default::default(),
+            metrics: Default::default(),
+            disk_space: crate::disk_space,
+            session_gen: Default::default(),
+            caches: Default::default(),
+        };
+        crate::probe_for_tests(&mut state, |_| (true, Some(200), Some(1), None));
+        let slow = state.caches.alert_passes.begin(1).unwrap();
+        // A minute without periodic work.
+        tick(&state, 9).await;
+        assert_eq!(state.meta.checks(&p, 0).unwrap().len(), 1);
+        drop(slow);
     }
 }

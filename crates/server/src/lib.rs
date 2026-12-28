@@ -5,8 +5,11 @@
 
 mod access;
 mod accounts;
+mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
+mod alert_rules;
+mod alert_rules_page;
 mod alert_send;
 mod alerts;
 mod allowlist;
@@ -42,12 +45,14 @@ mod explore;
 mod features;
 mod feedback;
 mod feedback_themes;
+mod findings;
 mod flags;
 mod goals;
 mod handbook;
 mod hooks;
 mod icon;
 pub mod identity;
+mod learnings;
 mod llm;
 mod llm_presets;
 mod log_path;
@@ -60,17 +65,18 @@ mod network;
 mod next_actions;
 mod oidc;
 mod openapi;
+mod orders;
 mod otlp;
 mod password;
 mod portfolio;
 mod privacy;
+mod probes;
 mod proxies;
 mod purge;
 pub use purge::sweep_deleted_projects;
 mod instance_status_page;
 mod releases;
 mod replay;
-mod reword;
 mod rollup_write;
 mod routes_api;
 mod s3;
@@ -82,12 +88,13 @@ mod serve;
 mod settings;
 mod setup;
 mod share;
+mod signed_agent;
 mod slo;
 mod status_page;
 mod storage;
 mod stored_urls;
 mod streamed;
-mod subtraction;
+mod subscriptions;
 mod surveys;
 mod tickets;
 mod timeline;
@@ -213,13 +220,19 @@ pub fn router(state: AppState) -> Router {
         .merge(instance_status_page::routes())
         .merge(check_ins::routes())
         .merge(alert_channels::routes())
+        .merge(alert_rules::routes())
+        .merge(orders::routes())
+        .merge(alert_rules_page::routes())
+        .merge(learnings::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
         .merge(approvals::routes())
         .merge(mcp_http::routes())
         .merge(feedback::routes())
+        .merge(findings::routes())
         .merge(accounts::routes())
+        .merge(subscriptions::routes())
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are
         // merged after this layer, so their responses stay as they were.
@@ -448,14 +461,19 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             }
         }
     });
-    // Alerts: every minute; probes can be slow, so each round is its own task.
+    // Alerts: every minute; a round can be slow, so each is its own task.
     let st = state.clone();
     let mut t = every(Duration::from_secs(60), Duration::from_secs(60));
     tokio::spawn(async move {
         let mut minute: u64 = 0;
+        // Once (#1143): the alerts that judged become drafts.
+        let mut stopped = alerts::stop_judged(&st).await;
         loop {
             t.tick().await;
             minute += 1;
+            if !stopped {
+                stopped = alerts::stop_judged(&st).await;
+            }
             let s = st.clone();
             tokio::spawn(async move { alerts::tick(&s, minute).await });
         }
@@ -828,11 +846,28 @@ pub async fn alert_tick(state: &AppState, minute: u64) {
     alerts::tick(state, minute).await;
 }
 
+/// Run the start-up step of #1143 now (tests): whether it is done.
+#[doc(hidden)]
+pub async fn stop_judged_alerts(state: &AppState) -> bool {
+    alerts::stop_judged(state).await
+}
+
 /// Make `reach` say whether the server has a network (tests).
 #[doc(hidden)]
 pub fn network_for_tests(state: &mut AppState, reach: fn() -> bool) {
     state.caches = Arc::new(cache::Caches {
         network: network::Network::asking(reach),
+        ..cache::Caches::default()
+    });
+}
+
+/// Make `ask` answer the uptime checks (`(ok, status, ms, error)` for an
+/// address), on a server that always has a network (tests).
+#[doc(hidden)]
+pub fn probe_for_tests(state: &mut AppState, ask: fn(&str) -> probes::Found) {
+    state.caches = Arc::new(cache::Caches {
+        probes: probes::Probes::asking(ask),
+        network: network::Network::asking(|| true),
         ..cache::Caches::default()
     });
 }

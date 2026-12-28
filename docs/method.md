@@ -1,86 +1,78 @@
 # The OpenLens method
 
-OpenLens is a **method for product managers to see everything that happens in a web app and know what to change next**. In most small apps, the product manager is a founder or a lead developer. The software is how the method is carried out. Agents do all the setup, so the PM's first contact is a dashboard that already holds data and insights. Where the method goes next is set by the North Star (D-170), at the end of this page.
+See what happens in a web app, decide what to change, and learn whether it worked. It is [DMAIC](https://en.wikipedia.org/wiki/DMAIC), the Six Sigma loop for improving with data, shared between three parties ([D-200](decisions/D-200.md)):
 
-## It is DMAIC
+**OpenLens measures. The agent analyses and judges. The person decides.**
 
-The loop below is [DMAIC](https://en.wikipedia.org/wiki/DMAIC), the Six Sigma method for improving a process with data, applied to a web app. Software teams, and now their coding agents, are good at *Improve*. OpenLens exists for the two phases that are usually missing, **Measure** and **Control**, so that a self-improving app knows where it stands and whether a change held.
+![The DMAIC loop, and who acts at each step. Define: the agent writes the feature map, the person sets the goals. Measure: OpenLens. Analyse: the agent records a finding with its reason. Improve: the person approves, the agent builds. Control: OpenLens measures again, the agent concludes. Then the loop starts again at Define.](img/dmaic.svg)
 
-| DMAIC | Step here | Carried by |
-| --- | --- | --- |
-| **Define** | 1. Map | the app's agents, in `openlens.features.yaml` |
-| **Measure** | 2. Measure | OpenLens: the SDK, the backfill, release and environment on every event |
-| **Analyze** | 3. Focus | OpenLens: ranked insights with their evidence |
-| **Improve** | 4. Act | the app's agents, from a card to a ticket to a release |
-| **Control** | 5. Compare | OpenLens: the release verdict, control charts on each ticket's metric, goals, alerts |
+| Step | OpenLens | The agent | The person |
+| --- | --- | --- | --- |
+| **Define** | keeps the feature map and the goals | writes the map from the code | sets goals and targets |
+| **Measure** | gives numbers, their range and sample, and what it cannot see | wires the app | |
+| **Analyse** | gives every comparison made | compares, records a finding | reads it, or records one |
+| **Improve** | drafts the ticket, shows what a change touches | proposes, predicts, then builds | approves, asks for more, or dismisses |
+| **Control** | measures again, runs the rules, remembers | concludes on the change | agrees the rules |
 
-Control is meant in the Six Sigma sense. A change is judged against the normal variation of its metric (the mean ± 3σ of the 8 full weeks before the release), so noise is not mistaken for an effect, and a gain that does not hold is seen on the next cycle ([D-108](decisions/D-108.md)).
+OpenLens does not decide whether a number is good, bad or enough: no limit fits every app. [A few exceptions](vision.md#three-promises) are left.
 
-## The loop
+## What starts the loop
 
-```
-   ┌──────────► 1. MAP ──────────► 2. MEASURE ──────────┐
-   │      features, success,     one dependency,        │
-   │      roles (agent-kept)     backfill, releases     ▼
-5. COMPARE                                         3. FOCUS
-   release vs release,                         ranked insights:
-   env vs env                                  stick, churn, journeys
-   ▲                                                    │
-   └──────────── 4. ACT ◄───────────────────────────────┘
-          change shipped as a release
-          (optionally behind a flag)
-```
+**Nothing wakes the agent**: OpenLens starts no analysis. Run your agent on a schedule (its own scheduler, cron or CI) and after each release, from the deploy job. The [analysis guide](agents/analyze.md#rhythm) has the command.
 
-1. **Map.** The app declares what matters in `openlens.features.yaml`, which its agents keep current:
-   - its **features**, where each one starts, and its **success event** (the moment the user got value)
-   - its **roles**, and how the raw role values map to them
+The board says when the app was last analysed and by whom, or *Not analysed yet*.
 
-   No map, no insight. Every metric is "per feature" and "per role".
-2. **Measure.** One dependency (a script tag or the npm package) captures usage, sessions, errors, Web Vitals, the **environment** and the **release**. History is **backfilled** from the app's own database, so the first day already has months of signal.
-3. **Focus.** The home screen ranks a handful of insights:
-   - what makes users stick (features and the *value moment*)
-   - where they churn
-   - which journeys lead to value
-   - which roles use what
+## The five steps
 
-   Every card shows the numbers and the cohort size behind it, plus a suggested next step.
-4. **Act.** The PM picks a card. An agent turns it into a change (fix the drop-off step, guide new users to the value moment, surface an unused sticky feature) and ships it as a new release, optionally behind a flag for one role.
-5. **Compare.** The board reads the last 7 days against the 7 before, with each release marked on the day it went out (D-161): with a deploy on every merge, a release can last minutes, so time is the axis and releases are change markers on it. The release verdict compares each release with the 7 days before it (28 when those are quiet) on the same KPIs; releases too short to judge alone are judged together, as a batch, and a regression names the release it most likely came from (D-162). The period picker reads one release alone. An environment is compared with another the same way. The board says whether the change moved the number. Then the loop starts again.
+The example is an invoicing app, with made-up numbers. Its limits are its owner's choice, not a rule.
+
+### 1. Define: what is value here?
+
+The **feature map** (`openlens.features.yaml`) lists the app's features, the **success event** of each (the moment the user got what they came for), the roles, and the outcomes the features serve. The agent drafts it from the code and updates it with the code. The owner sets a feature's `targets`, and the app's goals on the *Goals* page or through the agent (`set_goal`).
+
+> The agent maps `send-invoice`, with the success event `invoice_sent`. The owner sets the target: 70% of the sessions that start an invoice send it.
+
+### 2. Measure: what really happens?
+
+One script or package captures use, errors and speed, each event with its role, release and environment. An import from the app's database adds the history. [Definitions](kpis.md) are fixed. Each headline rate has its 95% range, and `capture_coverage` says which share of the pages served a browser reported (unknown without a server SDK).
+
+> `feature_health`: completion is 58%, range 55% to 61%, over 1,180 sessions. The target is missed. Browsers reported 94% of the pages, so the number can be read.
+
+### 3. Analyse: why?
+
+The agent reads what is known (`findings`, `learnings`, `goals`), compares (`insights`, `frictions`, `release_report`) and looks for another explanation. It then calls `record_finding` with a conclusion, a reason, a priority and a next step. OpenLens adds the numbers, the author and the date, and the board shows it in the agent's words. **Not enough evidence is a conclusion too.**
+
+> In 72 of 300 recorded sessions, *Send* is clicked and nothing happens. In the three the agent reads, the client has no email address. No release touched the feature. Finding: *painful*, priority high, "Ask for the address in the form".
+
+### 4. Improve: what do we change?
+
+The finding enters **Next actions**, the inbox of decisions, shown five at a time. With `propose_action` the agent adds options with their cost, its advice, and a **prediction**. The person approves, asks for more evidence, or dismisses with a reason.
+
+`evidence_budget` says beforehand whether the traffic can show the change. The agent reads `change_brief` before it codes, and `change_impact` before the merge: who the change touches, and what to read first afterwards. It files the ticket with its own tools and records the link (`record_ticket`). OpenLens files nothing.
+
+> Two options: ask for the address in the form (half a day), or explain why *Send* does nothing (an hour). The agent advises the first and predicts 8 points more, 70% sure. The owner approves.
+
+### 5. Control: did it work, and does it hold?
+
+`release_report` compares the release with the days before it. `measure_ticket` measures the change again on request, after three days or three months. **A finding concludes**, and settles the prediction. If the gain fades, the agent revises it.
+
+In between, OpenLens alerts on facts (the app is down, a job failed, a goal's guardrail is breached…) and on the **alert rules** agreed with the owner. An admin may also allow a **standing order**: when a rule fires, OpenLens switches off a flag, a survey or the mood check. `learnings` keeps what was tried, concluded and refused, for the next proposal.
+
+> A month later: 67% of 1,240 sessions, against 58% of 1,180. The difference is 9 points, interval 3 to 15. Finding: *improved*. The owner agrees a rule: warn below 60%. The target is 70%, so the loop starts again.
 
 ## Day zero: no human setup
 
 | Step | Who | What happens |
 | --- | --- | --- |
-| Deploy | Agent (or one command: `docker run`, `helm install`, a panel template) | OpenLens starts with **no required environment variables**. Keys and the admin token generate themselves. |
-| Connect | Agent | `openlens-cli init` in the app repo creates the project and writes the capture key into the app's existing config. It adds the SDK, the `identify()` call with the role, and draft `features` and `roles` read from the code. |
-| Backfill | Agent | `openlens-cli import` loads users (role, signup, last seen) and past successes (rows in domain tables) from the app's database or an export. |
-| Verify | Agent | `openlens-cli verify` sends test events and checks that the round trip, the roles and the feature entry points all work. `openlens-cli features lint` checks the map against the code. |
-| Hand over | Agent → PM | `openlens-cli login-link` creates a one-time link, and the agent sends it to the PM. |
-| First login | PM | The Focus board, already populated. |
+| Deploy | Agent, or one command | No variable is required. Keys and the admin token generate themselves. |
+| Connect | Agent | `openlens-cli init` creates the project. The agent adds the SDK and `identify()` with the role, and drafts the feature map. |
+| Backfill | Agent | `openlens-cli import` loads users and past successes from the app's database or an export. |
+| Verify | Agent | `openlens-cli verify` checks the round trip, the roles and each feature's events. `openlens-cli features lint` checks the map against the code. |
+| Agree the alerts | Both | The agent proposes rules and sets those the person confirms. Optional. |
+| First login | Person | The Focus board already holds data. |
 
-From then on, the app's agents keep the feature map in sync (a rule in the app's own `AGENTS.md`/`CLAUDE.md`). Every deploy tags events with its release.
+`openlens-cli rules` prints the block to add to the app's `AGENTS.md`: keep the map current, record each release, analyse, conclude.
 
-## What the PM sees, and nothing more
+The person sees the Focus board, *Next actions*, and the people, sessions and events behind each number. The rest is for agents: MCP tools, read-only SQL and exports. You ask your agent, and it asks OpenLens.
 
-- **A KPI strip**, by role, per environment, over the last 7 days against the 7 before, with the releases of the period marked (or one release, picked):
-  - *Users:* DAU/MAU, churn, average session duration, tasks per user
-  - *Performance:* error rate, Web Vitals, failed requests
-  - *Features:* most and least used, longest tasks
-- **Insight cards** (3–7), ranked by impact.
-- **Drill-down** from every number to the people, sessions and events behind it.
-
-Everything deeper is for agents: MCP tools, read-only SQL and full exports. The PM asks their agent; the agent asks OpenLens.
-
-Definitions are in [kpis.md](kpis.md). The feature map format is in [schema/features.example.yaml](schema/features.example.yaml).
-
-## Where the method goes next
-
-The North Star, *see everything, know what's next, keep it yours* (D-170), adds to each step. All of this is planned and none of it is available yet; the plan is in [vision.md](vision.md).
-
-| Step | What it gains | Milestone |
-| --- | --- | --- |
-| 1. Map | What the app is for (outcomes), each feature's quality bar, events, rhythm and stage, and the words users call it by. Agents keep it current. | M12 |
-| 2. Measure | How people feel, in one tap; what OpenLens cannot see; the outcomes of AI features, recurring revenue, teams that grow and searches with no result. | M13, M15, M16 |
-| 3. Focus | What unhappy sessions have in common; feedback themes; a range on every rate. | M13, M15 |
-| 4. Act | A brief before the agent codes, the impact before it merges, the evidence budget and a decisions inbox. | M14, M15 |
-| 5. Compare | Verdicts as soon as the evidence is clear, with windows that follow the app's rhythm; control charts for small apps; standing orders; a product memory. | M14, M15 |
+The dashboard's footer calls the same five steps *map → measure → focus → act → compare*. The plan behind the method is in [vision.md](vision.md).

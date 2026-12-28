@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 70 960 330" role="img" aria-label="The DMAIC loop: Define, Measure, Analyze, Improve, Control. OpenLens is the Measure and the Control of the loop; it also ranks the insights that Analyze needs, while your coding agents keep the feature map (Define) and ship the changes (Improve). Every release starts the next cycle.">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="330" viewBox="0 70 960 330" role="img" aria-label="The DMAIC loop, and who acts at each step. Define: the agent writes the feature map, the person sets the goals. Measure: OpenLens. Analyse: the agent records a finding with its reason. Improve: the person approves, the agent builds. Control: OpenLens measures again, the agent concludes. Then the loop starts again at Define.">
 <style>
 :root{--fg:#1b1b2f;--muted:#55557a;--line:#c9c9e4;--card:#ffffff;--soft:#f1f0ff;--a:#6d5efc;--b:#2f8cf0;--g:#0e9f6e}
 @media (prefers-color-scheme:dark){:root{--fg:#ececfa;--muted:#a9a9cc;--line:#3a3b5e;--card:#17182c;--soft:#1d1c38;--a:#8e85ff;--b:#5aa9ff;--g:#35c291}}
@@ -24,15 +24,16 @@ text{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helveti
 <path id="lp" d="M110,150 H830 A85,85 0 0 1 830,320 H110 A85,85 0 0 1 110,150"/>
 </defs>
 <use href="#lp" class="track"/>
-<text x="480" y="325" class="cap" dy="26">every release starts the next cycle: what Control measures becomes the next thing to Define</text>
+<path d="M478,311 L464,320 L478,329" fill="none" stroke="var(--a)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="480" y="325" class="cap" dy="26">what Control shows starts the next cycle</text>
 <g class="">
 <circle class="ring" cx="110" cy="150" r="42" style="animation-delay:0.00s"/>
 <circle class="n" cx="110" cy="150" r="42"/>
 <text class="ltr" x="110" y="162">D</text>
-<text class="pill" x="110" y="94" style="fill:var(--muted)">your agents</text>
+<text class="pill" x="110" y="94" style="fill:var(--muted)">agent + person</text>
 <text class="nm" x="110" y="218">Define</text>
-<text class="ds" x="110" y="238">Feature map: features,</text>
-<text class="ds" x="110" y="254">success moments, roles</text>
+<text class="ds" x="110" y="238">The agent writes the map,</text>
+<text class="ds" x="110" y="254">the person sets the goals</text>
 </g>
 <g class="core">
 <circle class="ring" cx="290" cy="150" r="42" style="animation-delay:1.28s"/>
@@ -40,35 +41,35 @@ text{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helveti
 <text class="ltr" x="290" y="162">M</text>
 <text class="pill" x="290" y="94" style="fill:var(--a)">OpenLens</text>
 <text class="nm" x="290" y="218">Measure</text>
-<text class="ds" x="290" y="238">Usage, sessions, errors,</text>
-<text class="ds" x="290" y="254">Web Vitals, every release</text>
+<text class="ds" x="290" y="238">Use, sessions, errors and</text>
+<text class="ds" x="290" y="254">speed, for each release</text>
 </g>
 <g class="soft">
 <circle class="ring" cx="470" cy="150" r="42" style="animation-delay:2.55s"/>
 <circle class="n" cx="470" cy="150" r="42"/>
 <text class="ltr" x="470" y="162">A</text>
-<text class="pill" x="470" y="94" style="fill:var(--a)">OpenLens</text>
-<text class="nm" x="470" y="218">Analyze</text>
-<text class="ds" x="470" y="238">Ranked insights, with the</text>
-<text class="ds" x="470" y="254">evidence and cohort size</text>
+<text class="pill" x="470" y="94" style="fill:var(--muted)">agent</text>
+<text class="nm" x="470" y="218">Analyse</text>
+<text class="ds" x="470" y="238">Compares, then records</text>
+<text class="ds" x="470" y="254">a finding and its reason</text>
 </g>
 <g class="">
 <circle class="ring" cx="650" cy="150" r="42" style="animation-delay:3.83s"/>
 <circle class="n" cx="650" cy="150" r="42"/>
 <text class="ltr" x="650" y="162">I</text>
-<text class="pill" x="650" y="94" style="fill:var(--muted)">your agents</text>
+<text class="pill" x="650" y="94" style="fill:var(--muted)">person + agent</text>
 <text class="nm" x="650" y="218">Improve</text>
-<text class="ds" x="650" y="238">The coding agent ships</text>
-<text class="ds" x="650" y="254">the change as a release</text>
+<text class="ds" x="650" y="238">The person approves,</text>
+<text class="ds" x="650" y="254">the agent builds</text>
 </g>
 <g class="core">
 <circle class="ring" cx="830" cy="150" r="42" style="animation-delay:5.11s"/>
 <circle class="n" cx="830" cy="150" r="42"/>
 <text class="ltr" x="830" y="162">C</text>
-<text class="pill" x="830" y="94" style="fill:var(--a)">OpenLens</text>
+<text class="pill" x="830" y="94" style="fill:var(--a)">OpenLens + agent</text>
 <text class="nm" x="830" y="218">Control</text>
-<text class="ds" x="830" y="238">Verdict per release, goals,</text>
-<text class="ds" x="830" y="254">control charts, alerts</text>
+<text class="ds" x="830" y="238">Measured again, then</text>
+<text class="ds" x="830" y="254">the agent concludes</text>
 </g>
 <circle r="7" fill="url(#g)"><animateMotion dur="14.0s" repeatCount="indefinite" rotate="auto"><mpath href="#lp"/></animateMotion></circle>
 <circle r="14" fill="#6d5efc" opacity=".18"><animateMotion dur="14.0s" repeatCount="indefinite"><mpath href="#lp"/></animateMotion></circle>

@@ -641,10 +641,26 @@ async fn a_new_error_hitting_two_users_is_announced_once() {
     let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
+    // With no rule, nothing is said of it (#1143).
     openlens_server::alert_tick(&h.state, 1).await;
-    openlens_server::alert_tick(&h.state, 61).await;
+    openlens_server::alert_tick(&h.state, 3).await;
+    assert!(h.state.meta.incidents("default", 0).unwrap().is_empty());
+    let (s, v) = crate::alert_rules::call(
+        &h,
+        "PUT",
+        "/api/projects/default/alert-rules/new-errors",
+        "adm_test",
+        serde_json::json!({"measure": "new_error", "value": 1, "reason": "two people is a lot here"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    openlens_server::alert_tick(&h.state, 3).await;
+    openlens_server::alert_tick(&h.state, 63).await;
     let all = h.state.meta.incidents("default", 0).unwrap();
-    let errors: Vec<_> = all.iter().filter(|i| i.0.starts_with("error:")).collect();
+    let errors: Vec<_> = all
+        .iter()
+        .filter(|i| i.0.starts_with("rule:new-errors:"))
+        .collect();
     assert_eq!(errors.len(), 1, "{all:?}");
     assert!(
         errors[0].3.contains("TypeError") && errors[0].2.is_some(),
@@ -700,7 +716,7 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     assert!(
         page.contains("search")
             && page.contains("email")
-            && page.contains("low sample")
+            && !page.contains("low sample")
             && !page.contains(" style=")
     );
     assert_eq!(
@@ -861,10 +877,7 @@ async fn goals_are_suggested_set_tracked_and_removed() {
     let g = &api["goals"][0];
     assert_eq!(g["goal"]["target"], 0.05);
     assert_eq!(g["goal"]["owner"], "Ana");
-    assert!(
-        g["status"] == "reached" || g["status"] == "not enough data",
-        "{g}"
-    );
+    assert!(g["status"] == "reached" || g["status"] == "open", "{g}");
     let id = g["goal"]["id"].as_str().unwrap().to_owned();
     // Removing it is confirmed in its dialog (#681): a bare POST, or the
     // wrong word, removes nothing.

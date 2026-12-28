@@ -1,7 +1,7 @@
 //! What an approval request may hold (#804, D-130): a fixed allow-list of
 //! commands, as small as possible: only what makes something public,
 //! sends data outside or changes what the app's users see (the mood
-//! check, #1083, D-177). Each request is checked by the target command's
+//! check, #1083, D-177; a standing order, #1090, D-234). Each request is checked by the target command's
 //! own parser and checks when it is filed and again when a person
 //! approves it, described in one plain sentence written here (never the
 //! agent's words), and run as the approving person.
@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::super::{
     Caller, Command, Error, Host, alert_channels, announcements, instance_status_page, mood,
-    status_page,
+    orders, status_page,
 };
 
 /// The commands a request may hold, and nothing else.
@@ -29,6 +29,7 @@ pub const ALLOWED: &[&str] = &[
     "alert_channels.add",
     "announcements.send",
     "mood.set",
+    "orders.set",
 ];
 
 /// Input fields that carry a secret, besides the alert channels' own
@@ -131,8 +132,16 @@ pub(super) fn prepare<H: Host>(
                     } else {
                         shown.join(", ")
                     };
+                    // The address goes public: the person must read it here.
+                    let link = match instance_status_page::app_address(meta, &p.id) {
+                        Some(a) if s.link => format!(" Its name links to {a}."),
+                        None if s.link => {
+                            " Its name will link to the app's address, once one is set.".to_owned()
+                        }
+                        _ => String::new(),
+                    };
                     format!(
-                        "Publish this project's status page at /status/{slug}, showing {shown}. Anyone with the link sees whether the app is up."
+                        "Publish this project's status page at /status/{slug}, showing {shown}. Anyone with the link sees whether the app is up.{link}"
                     )
                 }
                 _ => "Keep this project's public status page off, with the settings given."
@@ -211,11 +220,38 @@ pub(super) fn prepare<H: Host>(
                 target: "mood".into(),
             })
         }
+        "orders.set" => {
+            let i: orders::SetInput = parse(command, &in_project(input, &p.id))?;
+            let o = orders::check(meta, &p.id, &i)?;
+            Ok(Prepared {
+                description: o.words,
+                target: format!(
+                    "{} {} {}",
+                    o.input.rule,
+                    o.input.reaction.as_str(),
+                    o.input.target
+                ),
+                input: value(&o.input)?,
+            })
+        }
         _ => Err(Error::Invalid(format!(
             "`{}` cannot be requested: a request holds one of {}",
             command.chars().take(64).collect::<String>(),
             ALLOWED.join(", ")
         ))),
+    }
+}
+
+/// Whether `caller` may approve a request for `command`: a standing order
+/// is allowed by a person signed in, never by a token (#1090, D-234).
+///
+/// # Errors
+/// [`Error::Invalid`] when a token asks.
+pub(super) fn may_approve(caller: &Caller, command: &str) -> Result<(), Error> {
+    if command == "orders.set" {
+        orders::signed_admin(caller)
+    } else {
+        Ok(())
     }
 }
 
@@ -262,6 +298,10 @@ pub(super) async fn run<H: Host>(
                 "The mood check is off.".into()
             })
         }
+        "orders.set" => {
+            orders::Set::run(host, caller, parse(command, input)?).await?;
+            Ok("The standing order is on. See it in Next actions.".into())
+        }
         _ => Err(Error::Invalid(format!(
             "`{}` cannot be run from a request",
             command.chars().take(64).collect::<String>()
@@ -291,6 +331,6 @@ mod tests {
         ] {
             assert!(!ALLOWED.contains(&gone), "{gone}");
         }
-        assert_eq!(ALLOWED.len(), 5);
+        assert_eq!(ALLOWED.len(), 6);
     }
 }

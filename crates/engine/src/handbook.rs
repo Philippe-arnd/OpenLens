@@ -2,12 +2,13 @@
 //! written from the feature map and what OpenLens knows of each feature.
 //! Per feature, grouped by area: its purpose, owner, the outcomes it
 //! serves, its stage, expected use and the users' words, its targets, its
-//! health in words (`features.health`, the feature page's own verdict),
+//! health in numbers (`features.health`, as the feature page says it),
+//! the open finding on it in its author's words (#1148, D-212),
 //! the latest releases that touched its code and the tickets that name it.
 //!
 //! Every feature's health is read by the host in the background, two at
 //! a time, and kept for an hour ([`read_health`]): the handbook answers at
-//! once with the rest and says when the verdicts were read, or that they
+//! once with the rest and says when the numbers were read, or that they
 //! are being read. Feedback is counts and the mean rating only, never the
 //! texts, whoever reads it (D-116).
 //!
@@ -26,9 +27,10 @@ use openlens_featuremap::{Feature, FeatureMap, Targets};
 use openlens_meta::User;
 use serde::Serialize;
 
+use crate::analysed::Noted;
 use crate::commands::tickets::Ticket;
 use crate::commands::{Caller, Command, Host};
-use crate::feature_health::{FeatureHealth, TargetCheck, Verdict, targets};
+use crate::feature_health::{FeatureHealth, TargetCheck, targets};
 
 /// Features whose health is read at once.
 pub const READ_AT_ONCE: usize = 2;
@@ -42,13 +44,7 @@ const MAX_PURPOSE: usize = 300;
 /// A feature's health as the handbook keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HealthBrief {
-    /// The verdict.
-    pub verdict: Verdict,
-    /// In words.
-    pub label: &'static str,
-    /// Its tone.
-    pub tone: &'static str,
-    /// One sentence: why.
+    /// One sentence: who uses it, and how it does against its targets.
     pub summary: String,
     /// People who used it, last 30 days.
     pub users: i64,
@@ -67,9 +63,6 @@ impl HealthBrief {
     #[must_use]
     pub fn of(h: &FeatureHealth) -> Self {
         Self {
-            verdict: h.verdict,
-            label: h.label,
-            tone: h.tone,
             summary: h.summary.clone(),
             users: h.measures.use_.users,
             active: h.measures.use_.active,
@@ -154,8 +147,14 @@ fn sees(u: &User, project: &str) -> bool {
 
 /// The team member `written` names in `project`: their email, else a
 /// display name exactly one member holds, case aside.
-#[must_use]
-pub fn owner_of(written: &str, users: &[User], project: &str) -> Owner {
+///
+/// # Errors
+/// Why it names no one member who can see the project.
+pub fn member<'a>(
+    written: &str,
+    users: &'a [User],
+    project: &str,
+) -> Result<&'a User, &'static str> {
     let w = written.trim().to_lowercase();
     let by_email: Vec<&User> = users.iter().filter(|u| u.email == w).collect();
     let found = if by_email.is_empty() {
@@ -170,20 +169,31 @@ pub fn owner_of(written: &str, users: &[User], project: &str) -> Owner {
     } else {
         by_email
     };
-    let (member, not_routed) = match found.as_slice() {
-        [] => (None, Some("no team member has this email or display name")),
-        [u] if u.disabled => (None, Some("this team member is disabled")),
-        [u] if !sees(u, project) => (None, Some("this team member cannot see the project")),
-        [u] => (
-            Some(
-                u.name
-                    .clone()
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| "a team member".to_owned()),
-            ),
-            None,
-        ),
-        _ => (None, Some("several team members have this display name")),
+    match found.as_slice() {
+        [] => Err("no team member has this email or display name"),
+        [u] if u.disabled => Err("this team member is disabled"),
+        [u] if !sees(u, project) => Err("this team member cannot see the project"),
+        [u] => Ok(*u),
+        _ => Err("several team members have this display name"),
+    }
+}
+
+/// What a team member is called: their display name, `a team member`
+/// without one or when it is an address. Never their email.
+#[must_use]
+pub fn display(u: &User) -> String {
+    u.name
+        .clone()
+        .filter(|n| !n.trim().is_empty() && !n.contains('@'))
+        .unwrap_or_else(|| "a team member".to_owned())
+}
+
+/// [`member`], as the handbook shows it.
+#[must_use]
+pub fn owner_of(written: &str, users: &[User], project: &str) -> Owner {
+    let (member, not_routed) = match member(written, users, project) {
+        Ok(u) => (Some(display(u)), None),
+        Err(why) => (None, Some(why)),
     };
     Owner {
         written: written.trim().to_owned(),
@@ -199,8 +209,8 @@ pub struct TicketLine {
     pub title: String,
     /// `open`, `closed` or `shipped`.
     pub state: &'static str,
-    /// What was learned: its outcome (`improved`, `worse`,
-    /// `inconclusive`), once judged.
+    /// What was learned: the conclusion of the finding on it (`improved`,
+    /// `worse`, `no change`…), once there is one.
     pub learned: Option<String>,
     /// The issue's address, when filed.
     pub url: Option<String>,
@@ -234,7 +244,7 @@ pub(crate) fn tickets_of(f: &Feature, tickets: &[Ticket]) -> Vec<TicketLine> {
                 (Some(_), Some(_)) => "shipped",
                 (Some(_), None) => "closed",
             },
-            learned: t.outcome.as_ref().map(|(o, _)| o.clone()),
+            learned: t.outcome.as_ref().map(|(o, _)| crate::findings::words(o)),
             url: t.issue.as_ref().map(|(_, u)| u.clone()),
         })
         .collect()
@@ -263,6 +273,11 @@ pub struct Entry {
     pub purpose: Option<String>,
     /// Who owns it, and whether that maps to a team member.
     pub owner: Option<Owner>,
+    /// What a routed owner hears (#1113, D-206): `gets the digest first`
+    /// when they are a recipient of the weekly digest, else `named in
+    /// alerts only`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_news: Option<&'static str>,
     /// The app outcomes it serves (D-171), with their names.
     pub outcomes: Vec<crate::outcomes::Named>,
     /// `beta`, `live` or `retiring` (D-172).
@@ -279,6 +294,9 @@ pub struct Entry {
     /// Its health, once read; none while being read or when it could not
     /// be read ([`Handbook::health_read_at`] tells which).
     pub health: Option<HealthBrief>,
+    /// The open finding on it, on production.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Noted>,
     /// The latest releases that touched its code, with the files changed.
     pub releases: Vec<(String, i64)>,
     /// The latest tickets that name it.
@@ -309,7 +327,7 @@ pub struct Handbook {
     pub owners_routed: usize,
     /// See [`Self::owners_routed`].
     pub owners_not_routed: usize,
-    /// When the verdicts were read (RFC 3339); none while being read.
+    /// When the numbers were read (RFC 3339); none while being read.
     pub health_read_at: Option<String>,
     /// What to know before reading it, in sentences.
     pub notes: Vec<String>,
@@ -333,10 +351,15 @@ pub struct Sources<'a> {
     pub health: Option<&'a Read>,
     /// The project's tickets, oldest first.
     pub tickets: &'a [Ticket],
+    /// The open finding on each feature, or why they could not be read
+    /// ([`crate::analysed::on_features`]).
+    pub findings: &'a Result<BTreeMap<String, Noted>, String>,
     /// The recorded releases and the features they touched.
     pub history: &'a crate::inforce::History,
     /// The team.
     pub users: &'a [User],
+    /// The recipients of the weekly digest; none when it is not sent.
+    pub digest_to: &'a [String],
 }
 
 /// The handbook of `s`.
@@ -350,6 +373,16 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             .as_deref()
             .filter(|o| !o.trim().is_empty())
             .map(|o| owner_of(o, s.users, s.project));
+        let owner_news = owner
+            .as_ref()
+            .and_then(|o| member(&o.written, s.users, s.project).ok())
+            .map(|u| {
+                if crate::owners::receives(u, s.digest_to) {
+                    "gets the digest first"
+                } else {
+                    "named in alerts only"
+                }
+            });
         match &owner {
             Some(o) if o.member.is_some() => routed += 1,
             Some(_) => not_routed += 1,
@@ -366,6 +399,7 @@ pub fn build(s: &Sources<'_>) -> Handbook {
                 .map(|p| one_line(p, MAX_PURPOSE))
                 .filter(|p| !p.is_empty()),
             owner,
+            owner_news,
             outcomes: crate::outcomes::of_feature(s.map, &f.key),
             stage: f.stage.clone().unwrap_or_else(|| "live".to_owned()),
             cadence: f.cadence.clone(),
@@ -373,6 +407,12 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             success: f.success.clone(),
             targets: f.targets,
             health: s.health.and_then(|r| r.features.get(&f.key)).cloned(),
+            finding: s
+                .findings
+                .as_ref()
+                .ok()
+                .and_then(|n| n.get(&f.key))
+                .cloned(),
             releases,
             tickets: tickets_of(f, s.tickets),
         };
@@ -389,13 +429,16 @@ pub fn build(s: &Sources<'_>) -> Handbook {
     let mut notes = Vec::new();
     match s.health {
         None => notes.push(
-            "The verdicts are being read in the background, two features at a time: reload in a minute."
+            "The health numbers are being read in the background, two features at a time: reload in a minute."
                 .to_owned(),
         ),
         Some(r) => notes.push(format!(
-            "Verdicts read {} UTC, as each feature's page judges it; they are read again after an hour.",
+            "Health read {} UTC, as each feature's page says it; it is read again after an hour.",
             r.at.format("%Y-%m-%d %H:%M")
         )),
+    }
+    if s.findings.is_err() {
+        notes.push(format!("{}.", crate::analysed::UNREAD));
     }
     if not_routed > 0 {
         notes.push(format!(
@@ -427,7 +470,7 @@ pub fn build(s: &Sources<'_>) -> Handbook {
 #[must_use]
 pub fn health_words(h: &Handbook, e: &Entry) -> String {
     match (&e.health, &h.health_read_at) {
-        (Some(x), _) => format!("{}. {}", x.label, x.summary),
+        (Some(x), _) => x.summary.clone(),
         (None, None) => "Being read.".to_owned(),
         (None, Some(_)) => "Could not be read right now: see its page.".to_owned(),
     }
@@ -472,7 +515,7 @@ pub fn targets_words(e: &Entry) -> Vec<String> {
                 targets::MISSED => "missed",
                 _ => "not checked",
             });
-            format!("{k} {} ({state})", targets::show(k, v))
+            format!("{k} {} ({state})", targets::show_target(k, v))
         })
         .collect()
 }
@@ -501,16 +544,20 @@ pub fn markdown(h: &Handbook) -> String {
             if let Some(x) = &e.health {
                 let _ = writeln!(s, "- **Numbers:** {}", numbers(x).join(" · "));
             }
+            if let Some(n) = &e.finding {
+                let _ = writeln!(s, "- **Finding:** {}", n.line());
+            }
             if let Some(o) = &e.owner {
                 let _ = writeln!(
                     s,
-                    "- **Owner:** {}{}",
+                    "- **Owner:** {}{}{}",
                     o.written,
                     match (&o.member, o.not_routed) {
                         (Some(m), _) => format!(" ({m})"),
                         (None, Some(why)) => format!(" (not routed: {why})"),
                         (None, None) => String::new(),
-                    }
+                    },
+                    e.owner_news.map_or_else(String::new, |n| format!(", {n}"))
                 );
             }
             if !e.outcomes.is_empty() {

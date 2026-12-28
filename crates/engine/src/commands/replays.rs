@@ -145,9 +145,11 @@ impl Command for Digest {
         drop(json);
         let map = host.feature_map(&p.id).await;
         let src = crate::source(map.as_ref().map(|(m, _)| m));
-        let events = session_digest::tracked(host.query(), &p.id, &src, session, info.started)
-            .await
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
+        let help = crate::searches::help_sql(map.as_ref().map(|(m, _)| m));
+        let events =
+            session_digest::tracked(host.query(), &p.id, &src, session, info.started, &help)
+                .await
+                .map_err(|e| Error::Unavailable(e.to_string()))?;
         let base = host.public_url().unwrap_or_default();
         let replay = format!(
             "{}/p/{}/replays/{session}",

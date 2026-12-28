@@ -1,8 +1,8 @@
 //! Quality targets per feature (#1078, D-173): the bar a feature is held
-//! to, on measures OpenLens computes for it. Feature health judges a
-//! feature against its targets where it has them, and with D-169's fixed
-//! rules otherwise. A target may be looser or stricter than the default:
-//! a checkout and a settings page do not deserve the same bar.
+//! to, on measures OpenLens computes for it. Feature health says
+//! whether each one is met or missed; without a target there is no bar
+//! (D-215): a checkout and a settings page do not deserve the same one,
+//! and only the owner can say which.
 
 use serde::{Deserialize, Serialize};
 

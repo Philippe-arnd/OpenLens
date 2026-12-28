@@ -16,13 +16,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arrow::datatypes::DataType;
+use datafusion::datasource::TableProvider;
 use datafusion::datasource::file_format::parquet::ParquetFormat;
 use datafusion::datasource::listing::{
     ListingOptions, ListingTable, ListingTableConfig, ListingTableUrl,
 };
 use datafusion::execution::memory_pool::FairSpillPool;
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
-use datafusion::prelude::{SQLOptions, SessionConfig, SessionContext};
+use datafusion::logical_expr::ScalarUDF;
+use datafusion::prelude::{Expr, SQLOptions, SessionConfig, SessionContext, col};
 use futures::StreamExt;
 
 mod aggregate;
@@ -94,6 +96,32 @@ fn events_view_sql(merge: bool) -> String {
         TRACE_FILTER,
         FEEDBACK_RECORDED
     )
+}
+
+/// The rollup table `t` with its `person` as `events` gives it now: a day
+/// rolled up before a visitor was identified holds their anonymous id, which
+/// is no user (D-191). A table without people is returned as it is.
+fn merged(
+    ctx: &SessionContext,
+    t: Arc<dyn TableProvider>,
+    person_of: &ScalarUDF,
+) -> Result<Arc<dyn TableProvider>, QueryError> {
+    let schema = t.schema();
+    if schema.column_with_name("person").is_none() {
+        return Ok(t);
+    }
+    let cols: Vec<Expr> = schema
+        .fields()
+        .iter()
+        .map(|f| match f.name().as_str() {
+            "person" => person_of.call(vec![col("person")]).alias("person"),
+            name => col(name),
+        })
+        .collect();
+    let read = ctx.read_table(t).and_then(|d| d.select(cols));
+    Ok(read
+        .map_err(|e| QueryError::Storage(e.to_string()))?
+        .into_view())
 }
 
 /// The DataFusion runtime shared by every query.
@@ -338,14 +366,16 @@ impl QueryEngine {
         ctx.register_table("persons", identity.persons)
             .map_err(|e| QueryError::Storage(e.to_string()))?;
         ctx.register_udf(internal::is_internal_udf(identity.internal));
+        ctx.register_udf(internal::is_user_udf(identity.users));
         // Registered even when empty, so a query naming it (the lifecycle's
         // linked visits, #708) reads no rows instead of failing.
         ctx.register_table("person_aliases", identity.aliases)
             .map_err(|e| QueryError::Storage(e.to_string()))?;
         // Nobody to merge: no lookup per row.
         let merge = !identity.lookup.is_empty();
-        if merge {
-            ctx.register_udf(person_of_udf(identity.lookup));
+        let person_of = merge.then(|| person_of_udf(identity.lookup));
+        if let Some(f) = &person_of {
+            ctx.register_udf(f.clone());
         }
         let view = ctx
             .sql(&events_view_sql(merge))
@@ -368,7 +398,11 @@ impl QueryEngine {
                 .with_schema(schema);
             let t =
                 ListingTable::try_new(config).map_err(|e| QueryError::Storage(e.to_string()))?;
-            ctx.register_table(name, Arc::new(t))
+            let t: Arc<dyn TableProvider> = match &person_of {
+                Some(f) => merged(&ctx, Arc::new(t), f)?,
+                None => Arc::new(t),
+            };
+            ctx.register_table(name, t)
                 .map_err(|e| QueryError::Storage(e.to_string()))?;
         }
         Ok(ctx)

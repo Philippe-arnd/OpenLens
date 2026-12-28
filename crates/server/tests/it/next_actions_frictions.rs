@@ -1,7 +1,9 @@
-//! #1000: `next_actions` carries the `friction` cards `insights` adds to
-//! the board's, with the subject `ticket_draft` takes.
+//! #1148: a friction is a comparison of `insights`, with the subject
+//! `ticket_draft` takes; `next_actions` lists it only once someone
+//! concluded that it calls for an action.
 
 use openlens_engine::Filters;
+use openlens_engine::candidates::Pick;
 use openlens_engine::commands::actions::{self, NextInput};
 use openlens_engine::commands::{Caller, Command, tickets, views};
 
@@ -11,9 +13,8 @@ use super::*;
 const DEAD: usize = 6;
 
 /// Records [`DEAD`] sessions that open /notes and click a help link
-/// nothing answers: a friction card on /notes (also used by the
-/// portfolio's test, #1012).
-pub(super) async fn dead_help_links(h: &Harness) {
+/// nothing answers: a friction on /notes.
+pub(crate) async fn dead_help_links(h: &Harness) {
     let t0 = chrono::Utc::now() - chrono::Duration::seconds(300);
     let ms0 = t0.timestamp_millis();
     let at = |ms: i64| {
@@ -71,72 +72,70 @@ pub(super) async fn dead_help_links(h: &Harness) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn next_actions_lists_the_friction_cards_of_insights() {
+async fn a_friction_is_an_action_only_once_someone_concludes_on_it() {
     let h = harness();
     dead_help_links(&h).await;
 
-    // `insights` shows a friction card on /notes.
-    let input = views::FilteredInput {
+    // `insights` has the dead link of /notes among its candidates.
+    let input = views::InsightsInput {
         project: "default".into(),
         filters: Filters::default(),
+        pick: Pick {
+            kind: Some("friction".into()),
+            limit: Some(100),
+            ..Pick::default()
+        },
     };
     let insights = views::Insights::run(&h.state, &Caller::default(), input)
         .await
         .unwrap();
-    let cards = insights["insights"].as_array().unwrap();
+    let cards = insights["candidates"].as_array().unwrap();
     let card = cards
         .iter()
-        .find(|c| c["kind"] == "friction" && c["subject"].as_str().unwrap().starts_with("/notes:"))
-        .expect("a friction card");
+        .find(|c| {
+            c["subject"].as_str().unwrap().starts_with("/notes:")
+                && c["measure"].as_str().unwrap().starts_with("Dead clicks")
+        })
+        .expect("the dead link as a candidate");
     let subject = format!("friction:{}", card["subject"].as_str().unwrap());
 
-    // `next_actions` lists it once, as an `insight` with that subject, and
-    // lists no insight `insights` does not show.
-    let input = NextInput {
-        project: "default".into(),
-        state: None,
+    // Seen by nobody: no action, and the list says it was not analysed.
+    let next = || async {
+        let input = NextInput {
+            project: "default".into(),
+            state: None,
+        };
+        actions::Next::run(&h.state, &Caller::default(), input)
+            .await
+            .unwrap()
     };
-    let next = actions::Next::run(&h.state, &Caller::default(), input)
+    let before = next().await;
+    assert!(before.actions.is_empty(), "{:?}", before.actions);
+    assert!(before.last_analysis.is_none());
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("write", None, "review", openlens_meta::OWNER)
+        .unwrap();
+    super::agent_views::over_mcp(
+        &h,
+        &token,
+        "record_finding",
+        serde_json::json!({"kind": "app", "conclusion": "problem", "priority": "high",
+            "reason": "The help link of the notes does nothing."}),
+    )
+    .await;
+    let after = next().await;
+    assert_eq!(after.actions.len(), 1, "{:?}", after.actions);
+    let said = after.actions[0].finding.evidence.join(" ");
+    assert!(said.contains("does nothing"), "{said}");
+    assert!(after.last_analysis.is_some());
+
+    // `ticket_draft` takes the comparison's subject.
+    let p = h.state.meta.project("default").unwrap().unwrap();
+    let draft = tickets::draft(&h.state, &p, "insight", &subject, "", None)
         .await
         .unwrap();
-    assert!(
-        !next.unavailable.iter().any(|u| u.starts_with("frictions")),
-        "{:?}",
-        next.unavailable
-    );
-    let friction: Vec<_> = next
-        .actions
-        .iter()
-        .filter(|a| a.finding.kind == "insight" && a.finding.subject.starts_with("friction:"))
-        .collect();
-    assert_eq!(friction.len(), 1, "{:?}", next.actions);
-    assert_eq!(friction[0].finding.subject, subject);
-    let shown: Vec<String> = cards
-        .iter()
-        .map(|c| {
-            format!(
-                "{}:{}",
-                c["kind"].as_str().unwrap(),
-                c["subject"].as_str().unwrap()
-            )
-        })
-        .collect();
-    for a in next.actions.iter().filter(|a| a.finding.kind == "insight") {
-        assert!(shown.contains(&a.finding.subject), "{}", a.finding.subject);
-    }
-
-    // `ticket_draft` takes the action's subject.
-    let p = h.state.meta.project("default").unwrap().unwrap();
-    let draft = tickets::draft(
-        &h.state,
-        &p,
-        "insight",
-        &friction[0].finding.subject,
-        "",
-        None,
-    )
-    .await
-    .unwrap();
     assert!(
         draft.markdown.contains("/replays/na-"),
         "{}",

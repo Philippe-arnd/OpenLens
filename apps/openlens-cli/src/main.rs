@@ -16,16 +16,28 @@ use clap::{Parser, Subcommand};
 use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
+mod agent_visitors;
+mod alert_rules;
 mod brief;
 mod commands;
+mod evidence;
+mod export;
+mod findings;
 mod frictions;
 mod handbook;
+mod impact;
+mod import;
+mod journeys;
+mod learnings;
 mod maintenance;
+mod orders;
 mod pages;
+mod recurring;
 mod release;
 mod session_digest;
 mod status_page;
 mod subtraction;
+mod usage;
 mod verify;
 mod views;
 mod voice;
@@ -45,7 +57,7 @@ struct Cli {
     /// Admin token.
     #[arg(long, env = "OPENLENS_TOKEN", global = true, hide_env_values = true)]
     token: Option<String>,
-    /// Read times and days in this IANA zone (default: each project's).
+    /// Read times and days in this IANA zone (default: UTC).
     #[arg(long, env = "OPENLENS_TZ", global = true)]
     tz: Option<String>,
     #[command(subcommand)]
@@ -152,21 +164,30 @@ impl Client {
         }
     }
 
+    /// The address of a call: a project read gets the zone of `--tz`,
+    /// unless its path names one already (the server refuses two).
+    fn url(&self, method: &str, path: &str) -> String {
+        let mut url = format!("{}{path}", self.server);
+        let query = path.split_once('?').map(|(_, q)| q);
+        if let Some(tz) = &self.tz
+            && method == "GET"
+            && path.starts_with("/api/projects/")
+            && !query.is_some_and(|q| q.split('&').any(|p| p.starts_with("tz=")))
+        {
+            url.push(if query.is_some() { '&' } else { '?' });
+            url.push_str("tz=");
+            url.push_str(&query_value(tz));
+        }
+        url
+    }
+
     pub(crate) fn call(
         &self,
         method: &str,
         path: &str,
         body: Option<Body>,
     ) -> Result<(u16, Value), String> {
-        let mut url = format!("{}{path}", self.server);
-        if let Some(tz) = &self.tz
-            && method == "GET"
-            && path.starts_with("/api/projects/")
-        {
-            url.push(if path.contains('?') { '&' } else { '?' });
-            url.push_str("tz=");
-            url.push_str(&tz.replace('+', "%2B"));
-        }
+        let url = self.url(method, path);
         let auth = format!("Bearer {}", self.token);
         let who = self.client_header();
         let resp = match (method, body) {
@@ -284,7 +305,8 @@ fn run(cli: Cli) -> Result<bool, String> {
                     src,
                     live,
                     project,
-                    min_score,
+                    min_coverage,
+                    max_warnings,
                 },
         } => {
             let text = std::fs::read_to_string(file)
@@ -299,8 +321,14 @@ fn run(cli: Cli) -> Result<bool, String> {
                 )?;
                 if status != 200 {
                     ok = false;
-                } else if let Some(min) = min_score {
-                    ok &= h["score"].as_u64().unwrap_or(0) >= u64::from(*min);
+                } else {
+                    // The bars are the caller's (D-253).
+                    if let Some(min) = min_coverage {
+                        ok &= h["coverage"].as_f64().unwrap_or(0.0) * 100.0 >= f64::from(*min);
+                    }
+                    if let Some(max) = max_warnings {
+                        ok &= h["warnings"].as_u64().unwrap_or(u64::MAX) <= *max;
+                    }
                 }
                 report["live"] = h;
             }
@@ -354,31 +382,23 @@ fn run(cli: Cli) -> Result<bool, String> {
             views::get(&client()?, project, "feature-map/suggestions", &q)
         }
         Command::Features {
-            action: FeaturesCmd::Relations { project, feature },
-        } => {
-            let q = [("feature", feature.as_deref())];
-            views::get(&client()?, project, "feature-map/relations", &q)
-        }
-        Command::Insights {
-            project,
-            env,
-            role,
-            release,
-        } => {
-            let q = [
-                ("env", env.as_deref()),
-                ("role", role.as_deref()),
-                ("release", release.as_deref()),
-            ];
-            views::get(&client()?, project, "insights", &q)
-        }
+            action: FeaturesCmd::Relations(args),
+        } => views::relations(&client()?, args),
+        Command::Insights(args) => views::insights(&client()?, args),
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
+        Command::Signals(cmd) => commands::signals::run(&client()?, cmd),
+        Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
+        Command::Evidence { action } => evidence::run(&client()?, action),
+        Command::Rhythm(args) => usage::rhythm(&client()?, args),
+        Command::UseShape(args) => usage::shape(&client()?, args),
+        Command::Impact(args) => impact::run(&client()?, args),
+        Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {
             project,
             env,
@@ -400,121 +420,19 @@ fn run(cli: Cli) -> Result<bool, String> {
             release,
             dir,
         } => release::sourcemaps(&client()?, project, release, dir),
-        Command::Release {
-            name,
-            project,
-            commit,
-            from,
-            env,
-            sourcemaps,
-            wait,
-        } => release::release(
-            &client()?,
-            &release::Args {
-                project,
-                name,
-                commit: commit.as_deref(),
-                from: from.as_deref(),
-                env,
-                sourcemaps: sourcemaps.as_deref(),
-                wait: *wait,
-            },
-        ),
+        cmd @ Command::Release { .. } => release::run(&client()?, cmd),
         Command::Import {
             project,
             file,
             format,
             map,
-        } => {
-            let raw = std::fs::read_to_string(file)
-                .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-            let (text, conversion_errors) = match format {
-                Some(f) => {
-                    let (lines, errors) = convert::convert(&raw, f, &convert::mapping(map)?)?;
-                    (lines.join("\n"), errors)
-                }
-                None => (raw, Vec::new()),
-            };
-            let c = client()?;
-            let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-            let (mut events, mut persons, mut skipped, mut rejected) =
-                (0i64, 0i64, 0usize, Vec::new());
-            for chunk in lines.chunks(5_000) {
-                let (status, v) = c.call(
-                    "POST",
-                    &format!("/api/projects/{project}/import"),
-                    Some(Body::Raw(chunk.join("\n"))),
-                )?;
-                match status {
-                    200 => {
-                        events += v["accepted_events"].as_i64().unwrap_or(0);
-                        persons += v["persons"].as_i64().unwrap_or(0);
-                        rejected.extend(
-                            v["rejected"]
-                                .as_array()
-                                .cloned()
-                                .unwrap_or_default()
-                                .into_iter()
-                                .take(20),
-                        );
-                    }
-                    409 => skipped += 1,
-                    _ => return Err(format!("import failed ({status}): {v}")),
-                }
-            }
-            out(
-                &json!({ "events": events, "persons": persons, "chunks_already_imported": skipped,
-                "rejected_sample": rejected,
-                "unreadable_rows": conversion_errors.len(),
-                "unreadable_sample": conversion_errors.iter().take(20).collect::<Vec<_>>() }),
-            );
-            Ok(true)
-        }
+        } => import::run(&client, project, file, format.as_deref(), map),
         Command::Export {
             project,
             from,
             to,
             out: path,
-        } => {
-            use std::io::Write;
-            let parse = |d: &str| {
-                let p: Vec<u32> = d.split('-').filter_map(|x| x.parse().ok()).collect();
-                match p.as_slice() {
-                    [y, m, dd] if (1..=12).contains(m) && (1..=31).contains(dd) => {
-                        Ok((*y as i32, *m, *dd))
-                    }
-                    _ => Err(format!("{d} is not YYYY-MM-DD")),
-                }
-            };
-            let (from, to) = (parse(from)?, parse(to)?);
-            let days = days_between(from, to)?;
-            let c = client()?;
-            let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-            let (mut rows, mut truncated) = (0usize, Vec::new());
-            for day in days {
-                let (status, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{project}/export?date={day}"),
-                    None,
-                )?;
-                if status != 200 {
-                    return Err(format!("export of {day} failed: {}", api_error(status, &v)));
-                }
-                let text = match &v {
-                    Value::String(s) => s.clone(),
-                    other => format!("{other}\n"),
-                };
-                if text.lines().count() >= 500_000 {
-                    truncated.push(day.clone());
-                }
-                rows += text.lines().filter(|l| !l.is_empty()).count();
-                file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-            }
-            out(
-                &json!({ "rows": rows, "file": path.display().to_string(), "days_truncated": truncated }),
-            );
-            Ok(true)
-        }
+        } => export::run(&client()?, project, from, to, path),
         Command::Annotate { project, note, day } => {
             let path = format!("/api/projects/{project}/timeline");
             let (status, v) = match note {
@@ -630,14 +548,25 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::NextActions { project, state } => {
-            let mut path = format!("/api/projects/{project}/next-actions");
-            if let Some(s) = state {
-                path.push_str(&format!("?state={s}"));
-            }
-            let (status, v) = client()?.call("GET", &path, None)?;
-            out(&v);
-            Ok(status == 200)
+            findings::next_actions(&client()?, project, state.as_deref())
         }
+        Command::AlertRules { action } => alert_rules::run(&client()?, action),
+        Command::Orders { project } => orders::run(&client()?, project),
+        Command::Learnings {
+            project,
+            feature,
+            outcome,
+            search,
+        } => learnings::run(
+            &client()?,
+            project,
+            [
+                ("feature", feature.as_deref()),
+                ("outcome", outcome.as_deref()),
+                ("search", search.as_deref()),
+            ],
+        ),
+        Command::Findings { action } => findings::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),
@@ -648,9 +577,19 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => voice::feedback(&client()?, project, feature.as_deref(), *days),
         Command::Accounts {
             project,
-            state,
+            sort,
+            idle_days,
+            min_drop,
             limit,
-        } => voice::accounts(&client()?, project, state.as_deref(), *limit),
+        } => voice::accounts(
+            &client()?,
+            project,
+            sort.as_deref(),
+            *idle_days,
+            *min_drop,
+            *limit,
+        ),
+        Command::RecurringRevenue(args) => recurring::run(&client()?, args),
         Command::Status { project } => {
             let (status, v) =
                 client()?.call("GET", &format!("/api/projects/{project}/status"), None)?;

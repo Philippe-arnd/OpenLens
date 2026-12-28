@@ -1,9 +1,9 @@
 //! The change brief (#1088, D-188): what a coding agent reads before it
 //! touches a feature or a set of files. One read puts the users' reality
-//! in its context: who uses the features concerned, how healthy they are,
-//! where people struggle, what was tried, what shipped, the flags active
+//! in its context: who uses the features concerned, their health numbers,
+//! the open finding on them, where people struggle, what was tried, what shipped, the flags active
 //! while they were used, the goals that name them, and what the release
-//! verdict will watch once the change ships.
+//! report will compare once the change ships.
 //!
 //! Files resolve to features through the map's `paths` (D-092). The
 //! output is bounded, to be read in full: at most [`MAX_FEATURES`]
@@ -20,11 +20,12 @@ use openlens_featuremap::{Feature, FeatureMap, features_of_file};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::feature_health::{FeatureHealth, TargetCheck, Verdict};
+use crate::analysed::Noted;
+use crate::feature_health::{FeatureHealth, TargetCheck};
 use crate::handbook::{Owner, TicketLine, one_line};
 use crate::outcomes::Named;
 use crate::session_digest::Kind;
-use crate::{Filters, Result, int, text};
+use crate::{Filters, Result, USER, int, shares, text};
 
 /// Files read per call.
 pub const MAX_FILES: usize = 100;
@@ -129,17 +130,15 @@ pub struct Friction {
     pub example: Option<String>,
 }
 
-/// A feature's health, as `features.health` judges it, in counts.
+/// A feature's health, as `features.health` measures it, in counts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Health {
-    /// The verdict.
-    pub verdict: Verdict,
-    /// In words.
-    pub label: &'static str,
-    /// One sentence: why.
+    /// One sentence: who uses it, and how it does against its targets.
     pub summary: String,
-    /// The rules that hold, with their windows.
-    pub reasons: Vec<String>,
+    /// The targets it misses, each with its value and sample.
+    pub missed: Vec<String>,
+    /// What was measured, in sentences, each with its sample and window.
+    pub facts: Vec<String>,
     /// The signals that could not be checked, and why.
     pub unchecked: Vec<String>,
     /// People who used it, last 30 days.
@@ -168,10 +167,9 @@ impl Health {
     pub fn of(h: &FeatureHealth) -> Self {
         let m = &h.measures;
         Self {
-            verdict: h.verdict,
-            label: h.label,
             summary: h.summary.clone(),
-            reasons: h.reasons.iter().take(MAX_ITEMS).cloned().collect(),
+            missed: h.missed.iter().take(MAX_ITEMS).cloned().collect(),
+            facts: h.facts.iter().take(MAX_ITEMS).cloned().collect(),
             unchecked: h.unchecked.iter().take(MAX_ITEMS).cloned().collect(),
             users: m.use_.users,
             active: m.use_.active,
@@ -248,51 +246,48 @@ pub fn goals_of(f: &Feature, goals: &[crate::goals::Goal]) -> Vec<GoalLine> {
         .collect()
 }
 
-/// `x` as a whole percentage.
-fn pct(x: f64) -> String {
-    format!("{:.0}%", x * 100.0)
-}
-
-/// A target's value in its unit.
-fn unit(measure: &str, v: f64) -> String {
+/// A target, or the value read beside it, in its unit.
+fn unit(measure: &str, v: f64, share: impl Fn(f64) -> String) -> String {
     match measure {
-        "completion" | "error_free_sessions" => pct(v),
+        "completion" | "error_free_sessions" => share(v),
         "rating" => format!("{v:.1}"),
         _ => format!("{v:.0} ms"),
     }
 }
 
-/// What the release verdict and the goals will watch once a change to
+/// What the release report and the goals will watch once a change to
 /// `f` ships, in sentences (pure).
 #[must_use]
 pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String> {
     let mut out = Vec::new();
     match (&f.success, h.and_then(|h| h.completion)) {
         (Some(ok), Some((done, n))) if n > 0 => out.push(format!(
-            "Task completion: {} of {n} sessions reached `{ok}` over 30 days. The release verdict compares it first on the release that ships the change.",
-            pct(done as f64 / n as f64)
+            "Task completion: {} of {n} sessions reached `{ok}` over 30 days. The release report compares it first on the release that ships the change.",
+            shares::words(done as f64 / n as f64)
         )),
         (Some(ok), _) => out.push(format!(
-            "Task completion: no session started its task in 30 days, so the release verdict compares `{ok}` once sessions use it."
+            "Task completion: no session started its task in 30 days, so the release report compares `{ok}` once sessions use it."
         )),
         (None, _) => out.push(
-            "No success event: the release verdict cannot compare this feature's task completion. Add its `success:` to the map."
+            "No success event: the release report cannot compare this feature's task completion. Add its `success:` to the map."
                 .to_owned(),
         ),
     }
     if let Some((bad, n)) = h.map(|h| h.errors).filter(|(_, n)| *n > 0) {
         out.push(format!(
             "Sessions with an error on its pages: {} of {n} over 30 days.",
-            pct(bad as f64 / n as f64)
+            shares::words(bad as f64 / n as f64)
         ));
     }
     for t in h.map(|h| h.targets.as_slice()).unwrap_or_default() {
         out.push(format!(
             "Target {}: {}, now {} ({}).",
             t.label,
-            unit(t.measure, t.target),
-            t.value
-                .map_or_else(|| "unmeasured".to_owned(), |v| unit(t.measure, v)),
+            unit(t.measure, t.target, shares::limit),
+            t.value.map_or_else(
+                || "unmeasured".to_owned(),
+                |v| unit(t.measure, v, |v| shares::beside(v, t.target))
+            ),
             t.state
         ));
     }
@@ -310,7 +305,7 @@ pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String>
             .map(|r| format!("`{}`", one_line(r, MAX_TEXT)))
             .collect();
         out.push(format!(
-            "Its server routes ({}): the release verdict checks their share of 5xx answers.",
+            "Its server routes ({}): the release report compares their share of 5xx answers.",
             routes.join(", ")
         ));
     }
@@ -319,7 +314,7 @@ pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String>
             "Goal: {} to {} by {}.",
             g.label,
             if crate::goals::kpi_info(&g.kpi).2 {
-                pct(g.target)
+                shares::limit(g.target)
             } else {
                 g.target.to_string()
             },
@@ -353,6 +348,9 @@ pub struct FeatureBrief {
     pub success: Option<String>,
     /// Its health; none when it could not be read (`notes` says why).
     pub health: Option<Health>,
+    /// The open finding on it, on production, in its author's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Noted>,
     /// The latest releases that changed its code, with the files changed.
     pub releases: Vec<(String, i64)>,
     /// The latest tickets that name it: what was tried and what it did.
@@ -362,7 +360,7 @@ pub struct FeatureBrief {
     pub flags: Vec<(String, i64)>,
     /// The goals that name it.
     pub goals: Vec<GoalLine>,
-    /// What the release verdict and the goals will watch.
+    /// What the release report and the goals will watch.
     pub watch: Vec<String>,
 }
 
@@ -386,6 +384,8 @@ pub struct Shared<'a> {
     pub map: &'a FeatureMap,
     /// The project's tickets, oldest first.
     pub tickets: &'a [crate::commands::tickets::Ticket],
+    /// The open finding on each feature.
+    pub findings: &'a BTreeMap<String, Noted>,
     /// The recorded releases and the features they touched.
     pub history: &'a crate::inforce::History,
     /// The project's goals.
@@ -423,6 +423,7 @@ pub fn feature(s: &Shared<'_>, p: Parts<'_>) -> FeatureBrief {
         success: f.success.clone(),
         watch: watch(f, health.as_ref(), &goals),
         health,
+        finding: s.findings.get(&f.key).cloned(),
         releases,
         tickets,
         flags: p.flags.into_iter().take(MAX_ITEMS).collect(),
@@ -492,7 +493,7 @@ pub fn notes(r: &Resolved, files: usize, unread: &[(String, String)]) -> Vec<Str
         out.push(format!("The health of `{key}` could not be read: {why}."));
     }
     out.push(
-        "Releases are named, not judged here: `release_report { release }` gives each verdict. Tickets are listed when their metric or subject names the feature, so a list may be partial."
+        "Releases are named here: `release_report { release }` compares each one. Tickets are listed when their metric or subject names the feature, so a list may be partial."
             .to_owned(),
     );
     out
@@ -514,7 +515,7 @@ pub async fn flags(
     let (src, w30, k) = (crate::source(Some(map)), f.clause(30)?, crate::lit(key)?);
     let sql = format!(
         "WITH y AS (SELECT distinct_id, unnest(string_to_array(flags, ',')) AS flag \
-           FROM {src} WHERE {w30} AND feature = {k} AND flags IS NOT NULL) \
+           FROM {src} WHERE {w30} AND {USER} AND feature = {k} AND flags IS NOT NULL) \
          SELECT flag, count(DISTINCT distinct_id) AS u FROM y WHERE flag <> '' \
          GROUP BY flag ORDER BY u DESC, flag LIMIT {MAX_ITEMS}"
     );

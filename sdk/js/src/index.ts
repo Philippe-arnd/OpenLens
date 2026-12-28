@@ -8,7 +8,7 @@
  */
 
 import { buildFingerprint, detectEnvironment, detectRelease, fnv, pageAssets } from "./env";
-import { type At, authorLabel, failFacts, netFacts, personal } from "./attribution";
+import { type At, authorLabel, failFacts, netFacts, personal, selector, unnamed } from "./attribution";
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
 import { Rage } from "./rage";
@@ -17,6 +17,7 @@ import { type Decision, type Draw, decide, drawEvents, sample, validRate } from 
 import { type Sender, type Store, UnloadBudget, clearParked, park, takeParked } from "./unload";
 import { mayAdopt, takeAnon, validSisters, withAnon } from "./link";
 import { type MoodBridge, due } from "./mood-rules";
+import { type AiAnswer, type AiOutcome, aiProps, searchProps } from "./signals";
 
 declare global {
   interface Window {
@@ -63,6 +64,8 @@ export interface Dimensions {
    * user who signed up long before the wiring is not counted as new. Sent
    * on `$identify` only, never stored on the device. */
   created_at?: string | Date;
+  /** The seats the account pays (#1103). Sent on `$identify` only. */
+  seats?: number;
   /** Other properties flag rules can target (`seats`, `beta_tester`…): sent
    * to `/flags` to decide, never stored on events. At most 20. */
   properties?: Record<string, string | number | boolean>;
@@ -237,6 +240,8 @@ function base(): Props {
   if (state.dims.account) p.$account = state.dims.account;
   if (state.dims.plan) p.$plan = state.dims.plan;
   if (state.dims.internal) p.$internal = true;
+  // An automated browser says so (WebDriver); the server decides (D-233).
+  if (navigator.webdriver) p.$agent = "unknown";
   if (activeFlags.length) p.$flags = activeFlags.join(",");
   const vs = Object.entries(activeVariants);
   if (vs.length) p.$variants = vs.map(([k, v]) => `${k}=${v}`).join(",");
@@ -357,6 +362,21 @@ function maybeSurvey(event: string): void {
   }, 1200);
 }
 
+/** A search in the app and how many results it gave. Its text is sent only when it found nothing. */
+export function search(query: string, opts: { results: number }): void {
+  track("$search", searchProps(query, opts.results));
+}
+
+/**
+ * What became of one answer of an AI feature (#1101). Never the prompt nor
+ * the answer. An import of the npm package only, not a method of the default
+ * export: the script-tag bundle has no room for it, and sends the same event
+ * with `openlens.track("$ai_outcome", { feature, outcome, prompt_version, model, interaction })`.
+ */
+export function aiOutcome(feature: string, outcome: AiOutcome, answer?: AiAnswer): void {
+  track("$ai_outcome", aiProps(feature, outcome, answer));
+}
+
 /** Mark a use of a feature (a task start), for features without a data-feature control. */
 export function feature(key: string, props?: Props): void {
   track("$feature", { ...props, $feature: key });
@@ -449,11 +469,11 @@ export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
   refresh();
   const anon = state.uid ? undefined : state.anon;
-  const { created_at, ...traits } = dims;
+  const { created_at, seats, ...traits } = dims;
   state.uid = String(id);
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? ""));
+  const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? "") + (seats ?? ""));
   const day = new Date().toISOString().slice(0, 10);
   const same = !anon && h === state.ih && day === state.iday;
   // Without consent nothing is sent: nothing to remember either.
@@ -465,6 +485,7 @@ export function identify(id: string, dims: Dimensions = {}): void {
   if (same) return;
   const props: Props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
+  if (seats) props.$seats = seats;
   track("$identify", props);
   loadFlags();
 }
@@ -634,12 +655,13 @@ function describe(el: Element, path?: EventTarget[]): Props {
   const p: Props = { $tag: el.tagName.toLowerCase() };
   const f = up.find((x) => x.hasAttribute("data-feature"));
   if (f) p.$feature = f.getAttribute("data-feature");
+  if (up.some((x) => x.hasAttribute("data-openlens-help"))) p.$help = true;
   if (el.id) p.$id = el.id;
   const isInput = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
   // Text under data-openlens-mask is private (e.g. decrypted user content): never sent.
   const masked = up.some((x) => x.hasAttribute("data-openlens-mask"));
+  const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!isInput && !masked) {
-    const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
     // Under data-feature the text is the app's own label; elsewhere it may
     // be data shown to the user, kept only when it names nobody.
     if (text && (f || !personal(text))) p.$text = text;
@@ -648,12 +670,14 @@ function describe(el: Element, path?: EventTarget[]): Props {
   // under a bare data-openlens-mask; mask="all" drops it too (D-158).
   const label = authorLabel(up);
   if (label) p.$label = label;
+  // No accessible name: where it is, never what it holds (D-233).
+  if (!isInput && unnamed(el, text + label)) p.$unnamed = selector(el);
   const href = masked ? null : el.getAttribute("href");
   if (href) p.$href = href.split("?")[0]?.slice(0, 200);
   return p;
 }
 
-const CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature]";
+const CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature],[data-openlens-help]";
 const rage = new Rage<Element>();
 
 function autocapture(): void {
@@ -1000,4 +1024,4 @@ export function shutdown(): void {
   flush(true);
 }
 
-export default { init, identify, track, feature, feedback, isEnabled, variant, reset, flush, setConsent, shutdown };
+export default { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, shutdown };

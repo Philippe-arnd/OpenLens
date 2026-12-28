@@ -8,13 +8,14 @@ require "openlens"
 # A tiny HTTP server on a random port: POST bodies are recorded, GET /flags
 # answers "beta" for admins.
 class FakeServer
-  attr_reader :port, :posts, :check_ins
+  attr_reader :port, :posts, :check_ins, :subscriptions
 
   def initialize
     @server = TCPServer.new("127.0.0.1", 0)
     @port = @server.addr[1]
     @posts = []
     @check_ins = []
+    @subscriptions = []
     @thread = Thread.new { loop { handle(@server.accept) } }
   end
 
@@ -29,6 +30,10 @@ class FakeServer
     if method == "POST" && path.start_with?("/check-in/")
       @check_ins << [path, headers["x-openlens-key"]]
       reply(sock, "{}", @check_ins.size == 1 ? "200 OK" : "429 Too Many Requests")
+    elsif method == "POST" && path.start_with?("/api/")
+      body = JSON.parse(sock.read(headers["content-length"].to_i))
+      @subscriptions << [path, headers["authorization"], headers["x-openlens-key"], body]
+      reply(sock, "{}", @subscriptions.size == 1 ? "200 OK" : "422 Unprocessable Entity")
     elsif method == "POST"
       body = sock.read(headers["content-length"].to_i)
       @posts << [headers["x-openlens-key"], JSON.parse(body)]
@@ -55,7 +60,7 @@ class ClientTest < Minitest::Test
   def test_batches_and_flags
     srv = FakeServer.new
     ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}/", key: "pk_t", release: "v9", flush_interval: 60)
-    ol.identify("u1", role: "admin")
+    ol.identify("u1", role: "admin", seats: 12)
     ol.capture("u1", "invoice_sent")
     ol.feature("u1", "export")
     ol.shutdown
@@ -64,10 +69,26 @@ class ClientTest < Minitest::Test
     assert_equal "pk_t", key
     assert_equal %w[$identify invoice_sent $feature], body["batch"].map { |e| e["event"] }
     assert_equal "admin", body["batch"][0]["properties"]["$role"]
+    assert_equal 12, body["batch"][0]["properties"]["$seats"]
     assert_equal "v9", body["batch"][1]["properties"]["$release"]
     assert_equal "ruby", body["batch"][1]["properties"]["$lib"]
     assert ol.enabled?("beta", "u1", role: "admin")
     refute ol.enabled?("beta", "u2", role: "member")
+  ensure
+    srv&.stop
+  end
+
+  def test_ai_outcome_carries_labels_and_its_session
+    srv = FakeServer.new
+    ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}/", key: "pk_t", flush_interval: 60)
+    ol.ai_outcome("u1", "summary", "edited", prompt_version: "v2", session_id: "s-1")
+    ol.shutdown
+    ev = srv.posts[0][1]["batch"][0]
+    assert_equal "$ai_outcome", ev["event"]
+    assert_equal "s-1", ev["session_id"]
+    assert_equal "edited", ev["properties"]["$outcome"]
+    assert_equal "v2", ev["properties"]["$prompt_version"]
+    refute ev["properties"].key?("$model")
   ensure
     srv&.stop
   end
@@ -109,6 +130,29 @@ class ClientTest < Minitest::Test
     refute ol.check_in("nightly-export"), "a refusal is false"
     assert_operator errors.size, :>=, 1
     ol.shutdown
+  ensure
+    srv&.stop
+  end
+
+  def test_subscription_posts_with_the_token_and_never_raises
+    srv = FakeServer.new
+    errors = []
+    opts = { host: "http://127.0.0.1:#{srv.port}", key: "pk_t", environment: "production", flush_interval: 60,
+             on_error: ->(e) { errors << e } }
+    ol = OpenLens::Client.new(**opts, token: "olt_t", project: "shop")
+    change = { account: "acme", amount: 49.9, currency: "EUR", status: "active", seats: 3 }
+    assert ol.subscription(**change)
+    path, auth, key, body = srv.subscriptions[0]
+    assert_equal ["/api/projects/shop/subscriptions", "Bearer olt_t"], [path, auth]
+    assert_nil key
+    assert_equal({ "account" => "acme", "amount" => 49.9, "currency" => "EUR", "status" => "active", "seats" => 3,
+                   "environment" => "production" }, body)
+    refute ol.subscription(**change), "a refusal is false"
+    ol.shutdown
+    bare = OpenLens::Client.new(**opts)
+    refute bare.subscription(**change), "no token, nothing sent"
+    bare.shutdown
+    assert_equal [2, 2], [srv.subscriptions.size, errors.size]
   ensure
     srv&.stop
   end

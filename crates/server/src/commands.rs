@@ -141,6 +141,10 @@ impl Host for AppState {
         }
     }
 
+    fn digest_to(&self) -> Vec<String> {
+        crate::digest::recipients()
+    }
+
     async fn handbook_health(
         &self,
         project: &str,
@@ -186,6 +190,7 @@ pub(crate) fn caller(state: &AppState, headers: &axum::http::HeaderMap) -> Calle
         None => (crate::scopes::token_owner(state, headers), false),
     };
     Caller {
+        session: viewer.is_some() && !headers.contains_key("authorization"),
         detail: viewer.as_ref().is_some_and(|v| v.admin),
         tz: viewer
             .and_then(|v| v.tz)

@@ -10,9 +10,11 @@ use openlens_meta::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub use super::insights::{Insights, InsightsInput};
+
 use super::explore::{Breakdown, BreakdownInput, breakdown_report};
 use super::{Access, Caller, Command, Error, Host};
-use crate::{Board, EngineError, Filters, Insight, Window};
+use crate::{Board, EngineError, Filters, Window};
 
 /// The suggestions `featuremap.suggestions` lists when no limit is asked.
 pub const DEFAULT_SUGGESTIONS: u64 = 10;
@@ -54,6 +56,9 @@ pub struct RelationsInput {
     /// Only the relations this feature key is part of.
     #[serde(default)]
     pub feature: Option<String>,
+    /// Which relations are listed, and in what order (#1149).
+    #[serde(default)]
+    pub pick: crate::relations::Pick,
 }
 
 /// The input of `board.kpi_report`.
@@ -73,7 +78,7 @@ fn unavailable(e: EngineError) -> Error {
     Error::Unavailable(e.to_string())
 }
 
-fn as_value<T: Serialize>(v: &T) -> Result<Value, Error> {
+pub(super) fn as_value<T: Serialize>(v: &T) -> Result<Value, Error> {
     serde_json::to_value(v).map_err(|e| Error::Unavailable(e.to_string()))
 }
 
@@ -101,7 +106,7 @@ async fn health<H: Host>(host: &H, project: &str, f: &Filters) -> Result<Value, 
 }
 
 /// The project and its board for these filters.
-async fn board_of<H: Host>(
+pub(super) async fn board_of<H: Host>(
     host: &H,
     project_id: &str,
     f: &Filters,
@@ -120,48 +125,16 @@ async fn board<H: Host>(host: &H, project_id: &str, f: &Filters) -> Result<Value
     as_value(&board_of(host, project_id, f).await?.1)
 }
 
-/// The ranked cards of board `b` ([`Board::ranked_insights`]) with the
-/// `extra` cards, highest score first; on a tie the board's come first.
-#[must_use]
-pub fn rank(b: &Board, extra: Vec<Insight>) -> Vec<Insight> {
-    let mut cards: Vec<Insight> = b
-        .ranked_insights()
-        .into_iter()
-        .map(|(_, c)| c.clone())
-        .collect();
-    cards.extend(extra);
-    cards.sort_by(|x, y| y.score.total_cmp(&x.score));
-    cards
-}
-
-/// The cards `insights` lists for project `p` (#1012): the board's ranked
-/// cards and the `friction` cards across recorded sessions (#961, D-155,
-/// of `release` when given), highest score first. The board's alone when
-/// the frictions cannot be computed: they are extra, never a reason to
-/// fail. `portfolio`'s top insight is the first of them.
-pub(crate) async fn ranked_cards<H: Host>(
-    host: &H,
-    p: &Project,
-    b: &Board,
-    release: Option<&str>,
-) -> Vec<Insight> {
-    let mut extra = super::frictions::cards(host, p, release).await;
-    // The board's cards name their app outcomes already (#1077, D-171).
-    if let Some((m, _)) = host.feature_map(&p.id).await {
-        crate::outcomes::tag(&m, &mut extra);
-    }
-    rank(b, extra)
-}
-
-/// The overview of map health `h`: score, coverage, features, areas and
+/// The overview of map health `h`: coverage, warnings, features, areas and
 /// the adoption ladder.
 #[must_use]
 pub fn overview(h: &Value) -> Value {
     json!({
         "audience": h["audience"],
         "audience_note": h["audience_note"],
-        "score": h["score"],
         "coverage": h["coverage"],
+        "coverage_range": h["coverage_range"],
+        "warnings": h["warnings"],
         "features": h["features"],
         "areas": h["areas"],
         "ladder": h["ladder"],
@@ -169,7 +142,9 @@ pub fn overview(h: &Value) -> Value {
 }
 
 /// The findings of map health `h` that come with a fix, at most `limit`
-/// of them (see [`SuggestionsInput::limit`]), each as a change to make.
+/// of them (see [`SuggestionsInput::limit`]), each as a change to make;
+/// and the splits, merges and step orders to weigh, with their numbers
+/// (#1149).
 #[must_use]
 pub fn suggestions(h: &Value, limit: Option<u64>) -> Value {
     let limit = limit.unwrap_or(DEFAULT_SUGGESTIONS);
@@ -180,15 +155,15 @@ pub fn suggestions(h: &Value, limit: Option<u64>) -> Value {
             a.iter()
                 .filter(|f| !f["fix"].is_null())
                 .take(limit)
-                .map(|f| json!({ "change": f["message"], "evidence": f["evidence"], "patch": f["fix"], "feature": f["feature"], "impact": f["impact"] }))
+                .map(|f| json!({ "change": f["message"], "evidence": f["evidence"], "numbers": f["numbers"], "patch": f["fix"], "feature": f["feature"], "impact": f["impact"] }))
                 .collect()
         })
         .unwrap_or_default();
-    json!({ "score": h["score"], "suggestions": picks, "apply": "edit openlens.features.yaml, then push_feature_map" })
+    json!({ "coverage": h["coverage"], "warnings": h["warnings"], "suggestions": picks, "candidates": h["candidates"], "candidates_left_out": h["candidates_left_out"], "apply": "edit openlens.features.yaml, then push_feature_map" })
 }
 
-/// The board `b`'s audience, insights, paths to value, readiness and
-/// role gaps. With a solo audience (#1002, D-160) the readiness is null,
+/// The board `b`'s audience, paths to value, readiness and role gaps: what
+/// [`Insights`] adds its candidates to. With a solo audience (#1002, D-160) the readiness is null,
 /// not enough people to tell, and `audience_note` says why.
 #[must_use]
 pub fn insights(b: &Value) -> Value {
@@ -201,7 +176,6 @@ pub fn insights(b: &Value) -> Value {
     json!({
         "audience": b["audience"],
         "audience_note": note,
-        "insights": b["insights"],
         "paths_to_value": b["journeys"],
         "readiness": readiness,
         "role_gaps": b["role_gaps"],
@@ -237,6 +211,21 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
         report["plans"] = b["plans"].clone();
         report["plan_rule"] = json!("plan at event time");
     }
+    // What OpenLens sees (#1099, D-241): the period, without its days and
+    // with its five most served pages (the board has them all).
+    if !b["capture_coverage"].is_null() {
+        let mut c = b["capture_coverage"].clone();
+        if let Some(o) = c.as_object_mut() {
+            o.remove("days");
+        }
+        let listed = c["pages"].as_array().map_or(0, Vec::len);
+        if let Some(pages) = c["pages"].as_array_mut() {
+            pages.truncate(5);
+        }
+        let more = c["pages_more"].as_u64().unwrap_or(0);
+        c["pages_more"] = json!(more + listed.saturating_sub(5) as u64);
+        report["capture_coverage"] = c;
+    }
     // How people feel (#1118, D-178): only when the mood check asked
     // someone or got an answer.
     if !b["mood"].is_null() {
@@ -245,7 +234,7 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
     report
 }
 
-/// `featuremap.overview`: map health's score, coverage, features, areas
+/// `featuremap.overview`: map health's coverage, warnings, features, areas
 /// and adoption ladder, and the features grouped by app outcome when the
 /// map declares some (#1077).
 pub struct MapOverview;
@@ -301,6 +290,7 @@ impl Command for MapRelations {
         {
             return Err(Error::Invalid(format!("`{k}` is not a feature key")));
         }
+        input.pick.check().map_err(Error::Invalid)?;
         let (p, m, version) = with_map(host, &input.project).await?;
         let mut r =
             crate::feature_relations(host.query(), &p.id, &m, Some(version), &input.filters)
@@ -309,57 +299,25 @@ impl Command for MapRelations {
         if let Some(k) = input.feature.as_deref() {
             r.retain(|x| x.first == k || x.then == k);
         }
-        // A solo audience (#1002, D-160): no lift, no value claimed.
+        // A solo audience (#1002, D-160): no lift, no difference.
         let audience = crate::audience::read(host.query(), &p.id, chrono::Utc::now())
             .await
             .map_err(unavailable)?;
         crate::audience::hide(audience, &mut r);
-        Ok(json!({ "audience": audience, "audience_note": audience.note(), "relations": r }))
-    }
-}
-
-/// `board.insights`: the board's insights, paths to value, readiness and
-/// role gaps.
-pub struct Insights;
-
-impl Command for Insights {
-    const NAME: &'static str = "board.insights";
-    const ACCESS: Access = Access::Read;
-    type Input = FilteredInput;
-    type Output = Value;
-
-    async fn run<H: Host>(host: &H, _: &Caller, input: FilteredInput) -> Result<Value, Error> {
-        let (p, b) = board_of(host, &input.project, &input.filters).await?;
-        let mut v = insights(&as_value(&b)?);
-        // The board's ranked cards and the `friction` cards (#961, D-155,
-        // subject `<page>:<element>`), as `portfolio` ranks them (#1012),
-        // and the `unhappy` cards (#1085, D-181): what the sessions whose
-        // latest answer was *Not great* have in common. Those are extra:
-        // when they cannot be read, `readiness.unhappy.why` says so.
-        let release = input.filters.release.as_deref();
-        let (mut cards, unhappy) = futures::join!(
-            ranked_cards(host, &p, &b, release),
-            crate::unhappy::read::cards(host, &p, &input.filters)
-        );
-        let ready = match unhappy {
-            Ok((extra, ready)) => {
-                cards.extend(extra);
-                // Stable: on a tie, the board's cards come first.
-                cards.sort_by(|x, y| y.score.total_cmp(&x.score));
-                ready
-            }
-            Err(e) => crate::unhappy::Readiness {
-                needed: crate::insights::MIN_GROUP,
-                why: Some(format!("The answers cannot be read now: {e}")),
-                ..crate::unhappy::Readiness::default()
-            },
-        };
-        v["insights"] = as_value(&cards)?;
-        // A solo audience has no readiness (D-160).
-        if v["readiness"].is_object() {
-            v["readiness"]["unhappy"] = as_value(&ready)?;
-        }
-        Ok(v)
+        let compared = r.len();
+        let ps: Vec<f64> = r.iter().filter_map(|x| x.p).collect();
+        let (listed, matched) = input.pick.apply(r);
+        Ok(json!({
+            "audience": audience,
+            "audience_note": audience.note(),
+            "limits": input.pick,
+            "compared": compared,
+            "tested": ps.len(),
+            "false_discovery_cutoff": crate::stats::fdr_cutoff(&ps, crate::stats::FDR),
+            "matched": matched,
+            "left_out": matched - listed.len(),
+            "relations": listed,
+        }))
     }
 }
 
@@ -374,7 +332,12 @@ impl Command for KpiReport {
     type Output = Value;
 
     async fn run<H: Host>(host: &H, caller: &Caller, input: KpiInput) -> Result<Value, Error> {
-        let b = board(host, &input.project, &input.filters).await?;
+        let p = project(host, &input.project).await?;
+        let (b, shape) = futures::join!(
+            board(host, &input.project, &input.filters),
+            super::usage::short(host, &p, &input.filters)
+        );
+        let b = b?;
         let breakdown = match input.by {
             Some(by) => {
                 // The breakdown reads its own fixed windows, whatever the
@@ -397,7 +360,14 @@ impl Command for KpiReport {
             }
             None => Value::Null,
         };
-        Ok(kpi_report(&b, breakdown))
+        let mut report = kpi_report(&b, breakdown);
+        // The shape of use (#1105, D-227), over its own period: beside
+        // the KPIs, so a failure is said and takes nothing down.
+        report["use_shape"] = match shape {
+            Ok(s) => as_value(&s)?,
+            Err(e) => json!({ "unavailable": e.to_string() }),
+        };
+        Ok(report)
     }
 }
 
@@ -413,7 +383,7 @@ mod tests {
         let mut findings = vec![finding(Value::Null)];
         findings.extend((0..60).map(|i| finding(json!(format!("patch {i}")))));
         let total = findings.len();
-        let h = json!({"score": 70, "findings": findings});
+        let h = json!({"coverage": 0.7, "findings": findings});
         let n = |limit| {
             suggestions(&h, limit)["suggestions"]
                 .as_array()
@@ -428,41 +398,11 @@ mod tests {
         );
     }
 
-    /// The friction cards rank among the board's by score (#1012), so the
-    /// top card can be a friction card, and the board's own order holds.
-    #[test]
-    fn friction_cards_rank_among_the_boards_by_score() {
-        let card = |kind: &'static str, title: &str, score: f64| Insight {
-            kind,
-            title: title.into(),
-            evidence: String::new(),
-            next_step: String::new(),
-            score,
-            subject: title.into(),
-            figure: None,
-            app_outcomes: Vec::new(),
-            sessions: Vec::new(),
-        };
-        let b = Board {
-            insights: vec![
-                card("stick_driver", "a", 0.9),
-                card("churn_point", "b", 0.4),
-            ],
-            ..Board::default()
-        };
-        let titles = |extra: Vec<Insight>| -> Vec<String> {
-            rank(&b, extra).into_iter().map(|c| c.title).collect()
-        };
-        assert_eq!(titles(vec![]), ["a", "b"]);
-        assert_eq!(titles(vec![card("friction", "f", 0.6)]), ["a", "f", "b"]);
-        assert_eq!(titles(vec![card("friction", "f", 1.5)])[0], "f");
-    }
-
     /// A solo audience (#1002, D-160) leads the insights, and its
-    /// readiness is null, not "1 user of 16": not enough people to tell.
+    /// readiness is null, not "1 user": not enough people to tell.
     #[test]
     fn a_solo_audience_has_no_readiness() {
-        let b = |a: &str| json!({"audience": a, "readiness": {"judged_users": 1, "needed": 16}});
+        let b = |a: &str| json!({"audience": a, "readiness": {"judged_users": 1}});
         let solo = insights(&b("solo"));
         assert!(solo["readiness"].is_null(), "{solo}");
         assert!(

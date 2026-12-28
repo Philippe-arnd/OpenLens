@@ -126,12 +126,12 @@ pub async fn role_matrix(
     };
     let rows = people.rows(&any_role, 30)?;
     let roles_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {rows} \
+        "SELECT role, count(DISTINCT distinct_id) AS users FROM {rows} WHERE {USER} \
          GROUP BY role ORDER BY users DESC LIMIT 12"
     );
     let cells_sql = format!(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {rows} \
-         WHERE role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature"
+         WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"
     );
     let (roles, cells) =
         futures::try_join!(q.sql(project, &roles_sql), q.sql(project, &cells_sql))?;

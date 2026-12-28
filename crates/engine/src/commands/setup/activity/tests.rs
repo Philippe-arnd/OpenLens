@@ -27,7 +27,8 @@ fn setup(agent_done: bool, human_done: bool) -> ProjectSetup {
         done,
         steps,
         watch_url: "/p/shop/setup".into(),
-        map_score: None,
+        map_coverage: None,
+        map_warnings: None,
     }
 }
 

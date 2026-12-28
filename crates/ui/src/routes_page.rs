@@ -50,16 +50,10 @@ fn trend(series: &[Option<f64>], days: &[String]) -> Markup {
     }
 }
 
-/// A rate or a duration, marked when it got worse since the release
-/// before, with the earlier value when it moved enough to count.
-pub(crate) fn moved(
-    now: String,
-    worse: bool,
-    was: Option<String>,
-    previous: Option<&str>,
-) -> Markup {
+/// A rate or a duration, with the earlier release's value next to it.
+pub(crate) fn with_before(now: String, was: Option<String>, previous: Option<&str>) -> Markup {
     html! {
-        @if worse { span.status.bad { (icon("alert")) (now) } } @else { (now) }
+        (now)
         @if let Some(w) = was {
             " " span.muted.small { "was " (w) @if let Some(p) = previous { " in " (p) } }
         }
@@ -138,8 +132,6 @@ fn row(
 ) -> Markup {
     let s = &x.stat;
     let c = x.change.as_ref();
-    let errors = c.filter(|c| c.errors_moved);
-    let p95 = c.filter(|c| c.p95_moved);
     html! {
         tr {
             th scope="row" {
@@ -154,12 +146,7 @@ fn row(
                 @if with_stores { td.muted { "—" } }
                 td { span.muted { "—" } }
             } @else {
-                td.num { (moved(
-                    pct(x.error_rate),
-                    errors.is_some_and(|c| c.error_rate > c.previous_error_rate),
-                    errors.map(|c| pct(c.previous_error_rate)),
-                    previous,
-                ))
+                td.num { (with_before(pct(x.error_rate), c.map(|c| pct(c.previous_error_rate)), previous))
                     @if let Some(e) = s.first_5xx.as_ref().filter(|_| s.errors > 0) {
                         br; span.muted.small { "first: " } (exemplar(pid, e, tz))
                     }
@@ -174,12 +161,7 @@ fn row(
                     }
                 }
                 td.num { (ms(x.p50_ms)) }
-                td.num { (moved(
-                    ms(x.p95_ms),
-                    p95.is_some_and(|c| c.p95_ms > c.previous_p95_ms),
-                    p95.map(|c| ms(c.previous_p95_ms)),
-                    previous,
-                )) }
+                td.num { (with_before(ms(x.p95_ms), c.map(|c| ms(c.previous_p95_ms)), previous)) }
                 @match &s.slowest {
                     Some(e) => td { (exemplar(pid, e, tz)) },
                     None => td.muted title="No request of this route carried an exemplar in the period" { "—" },
@@ -213,7 +195,7 @@ fn empty(pid: &str) -> Markup {
                     "Routes come from your backend. Install " code { "@openlens-obs/node" }
                     " and mount its Express middleware before your routes: every route template then gets its requests, "
                     "its share answered 5xx and its p95 here, sent as one small summary per route every 10 minutes, never one call per request. "
-                    "Release verdicts start judging the backend, and the key actions declared in the feature map are flagged when they degrade."
+                    "Release comparisons then cover the backend, the key actions declared in the feature map first."
                 }
                 p { "Another Node framework can record each request itself with " code { "recordRequest" } ". The other server SDKs do not send route stats yet." }
                 pre { code { "import { OpenLens } from \"@openlens-obs/node\";\nconst ol = new OpenLens({ host, key });\napp.use(ol.express()); // first, before the routes" } }
@@ -262,10 +244,7 @@ pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> M
                     strong { (compact(r.requests)) } " requests · "
                     strong { (pct(r.errors as f64 / r.requests.max(1) as f64)) } " answered 5xx · "
                     @match previous {
-                        Some(prev) => {
-                            strong { (r.worse) } " " (if r.worse == 1 { "route" } else { "routes" }) " worse than " (prev) " · "
-                            strong { (r.key_actions_worse) } " " (if r.key_actions_worse == 1 { "key action" } else { "key actions" }) " degraded"
-                        }
+                        Some(prev) => { "each next to its value in " (prev) }
                         None => span.muted { "no earlier release with route stats to compare with" },
                     }
                 }
@@ -276,8 +255,7 @@ pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> M
                     body: html! { @for x in &r.routes { (row(p.id, &f.tz, x, previous, &r.trend_days, with_stores)) } },
                     foot: html! {
                         div.pager {
-                            span { (r.routes.len()) " routes · key actions first, then the largest change"
-                                @if let Some(prev) = previous { " since " (prev) } }
+                            span { (r.routes.len()) " routes · key actions first, then most requests" }
                             a.btn.sm href={ "/p/" (p.id) "/features" } { "Declare key actions" }
                         }
                         @if !with_stores {
@@ -316,8 +294,6 @@ mod tests {
             errors: 0,
             release: None,
             previous_release: None,
-            worse: 0,
-            key_actions_worse: 0,
             trend_days: Vec::new(),
             routes: list,
             note: None,

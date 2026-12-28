@@ -10,6 +10,7 @@
 
 mod events;
 mod facts;
+mod help;
 mod outcomes;
 mod paths;
 mod resolver;
@@ -19,6 +20,7 @@ pub use events::{
     valid_prop,
 };
 pub use facts::{CADENCES, MAX_SAY_CHARS, MAX_SAYS, STAGES};
+pub use help::{MAX_HELP, MAX_HELP_LEN, href_marks, valid_help};
 pub use outcomes::{MAX_OUTCOMES, MEASURES, Outcome, check_measure};
 pub use paths::{
     MAX_CHANGED_FILES, MAX_FILE_PATH_LEN, MAX_GLOB_CHECKS, MAX_PATH_LEN, MAX_PATHS, Touched,
@@ -76,6 +78,11 @@ pub struct FeatureMap {
     /// on its own and nothing is summed across currencies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revenue: Option<RevenueSettings>,
+    /// Optional (#1104, D-220): where the app's help lives, as its links
+    /// write it (`/help`, `https://docs.example.com`). A click on such a
+    /// link counts as help asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub help: Vec<String>,
 }
 
 /// How revenue is shown (#231).
@@ -189,8 +196,7 @@ pub struct Feature {
     pub renamed_from: Vec<String>,
     /// The feature's key actions on the server (#594): `METHOD /route`
     /// as the server SDK reports it (`POST /api/auth/sign-in`). A
-    /// regression of one is named in the release verdict, and its alert is
-    /// urgent.
+    /// release's comparison lists it first, and its alert is urgent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server: Vec<String>,
     /// The feature's code paths (#576, D-092): globs relative to the
@@ -352,6 +358,7 @@ pub fn validate(m: &FeatureMap) -> Vec<Issue> {
         v.push(err("features", format!("at most {MAX_FEATURES} features")));
     }
     plans(m, &mut v);
+    help::check(&m.help, &mut v);
     if m.roles.is_empty() {
         v.push(warn("roles", "no roles declared: every KPI is split by role, so list the app's roles and the raw values that map to them"));
     }

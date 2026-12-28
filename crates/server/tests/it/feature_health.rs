@@ -1,4 +1,4 @@
-//! #1062: a feature's health in words (`features.health`, D-169), the same
+//! #1062, #1147: a feature's health in numbers (`features.health`, D-215), the same
 //! through the API and MCP, on the feature page beside its name, and
 //! *Where people struggle* on the Pages page.
 
@@ -10,7 +10,7 @@ const BUYERS: usize = 12;
 const ERRORS: usize = 4;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
+async fn a_feature_with_errors_on_its_page_gives_the_numbers_not_a_verdict() {
     let h = harness();
     h.state
         .meta
@@ -66,8 +66,13 @@ async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
     };
     let (status, health) = api("checkout").await;
     assert_eq!(status, StatusCode::OK, "{health}");
-    assert_eq!(health["verdict"], "used_but_painful", "{health}");
-    assert_eq!(health["label"], "Used but painful");
+    for gone in ["verdict", "label", "tone", "reasons"] {
+        assert!(health.get(gone).is_none(), "{gone}: {health}");
+    }
+    assert!(
+        health["facts"].to_string().contains("33% of the sessions"),
+        "{health}"
+    );
     let errors = &health["measures"]["errors"];
     assert_eq!(errors["with_errors"], ERRORS, "{health}");
     assert_eq!(errors["sessions"], BUYERS, "{health}");
@@ -86,10 +91,18 @@ async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
     assert_eq!(health["pages"][0]["path"], "/checkout", "{health}");
 
     // Nobody used Export; an unknown key is refused.
-    assert_eq!(api("export").await.1["verdict"], "unused");
+    let export = api("export").await.1;
+    assert_eq!(export["measures"]["use"]["users"], 0, "{export}");
+    assert!(
+        export["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nobody used it"),
+        "{export}"
+    );
     assert_eq!(api("nope").await.0, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // MCP answers the same verdict.
+    // MCP answers the same.
     let (_, token) = h
         .state
         .meta
@@ -102,15 +115,15 @@ async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
         serde_json::json!({"key": "checkout"}),
     )
     .await;
-    assert_eq!(mcp["verdict"], health["verdict"], "{mcp}");
-    assert_eq!(mcp["reasons"], health["reasons"], "{mcp}");
+    assert_eq!(mcp["summary"], health["summary"], "{mcp}");
+    assert_eq!(mcp["facts"], health["facts"], "{mcp}");
 
-    // The page shows the verdict beside the name, then the mockup's
+    // The page shows the numbers, no verdict word, then the mockup's
     // sections; the Pages page says where people struggle.
     let cookie = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/features/checkout", Some(&cookie), false).await).await;
     for s in [
-        "Used but painful",
+        "33%",
         "Sessions with errors",
         "Where people struggle",
         "Its pages",
@@ -118,6 +131,7 @@ async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
     ] {
         assert!(page.contains(s), "{s} missing");
     }
+    assert!(!page.contains("painful"), "{page}");
     let pages = body_text(get(&h, "/p/default/pages", Some(&cookie), false).await).await;
     assert!(pages.contains("Where people struggle"), "{pages}");
     assert!(!pages.contains(" style="), "the CSP forbids inline styles");
@@ -141,9 +155,9 @@ async fn a_feature_with_errors_on_its_page_reads_used_but_painful() {
 }
 
 /// #1078 (D-173): a feature held to a completion target it misses reads
-/// used but painful through the API, the target named in its reason.
+/// that target as missed through the API, with its value and sample.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_feature_under_its_completion_target_reads_used_but_painful() {
+async fn a_feature_under_its_completion_target_reads_missed() {
     let h = harness();
     h.state
         .meta
@@ -152,7 +166,8 @@ async fn a_feature_under_its_completion_target_reads_used_but_painful() {
             "features:\n  - key: checkout\n    name: Checkout\n    entry: { routes: ['/checkout'] }\n    success: paid\n    targets: { completion: 0.9 }\n",
         )
         .unwrap();
-    let at = (chrono::Utc::now() - chrono::Duration::minutes(10)).to_rfc3339();
+    // Their sessions are over (D-252).
+    let at = (chrono::Utc::now() - chrono::Duration::minutes(40)).to_rfc3339();
     let ev = |name: &str, who: &str| {
         serde_json::json!({"event": name, "distinct_id": who, "session_id": format!("s-{who}"), "timestamp": at,
             "properties": {"$pathname": "/checkout", "$environment": "production"}})
@@ -186,14 +201,13 @@ async fn a_feature_under_its_completion_target_reads_used_but_painful() {
     )
     .await;
     let health: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
-    assert_eq!(health["verdict"], "used_but_painful", "{health}");
     let completion = &health["measures"]["completion"];
     assert_eq!(completion["sessions"], BUYERS, "{health}");
     assert_eq!(completion["completed"], BUYERS / 2, "{health}");
     assert_eq!(health["targets"][0]["measure"], "completion", "{health}");
     assert_eq!(health["targets"][0]["state"], "missed", "{health}");
     assert!(
-        health["reasons"]
+        health["missed"]
             .as_array()
             .unwrap()
             .iter()

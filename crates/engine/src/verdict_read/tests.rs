@@ -39,11 +39,11 @@ fn events(release: &str, hours: i64, error: Option<&str>, tag: &str) -> Vec<Even
     out
 }
 
-/// The board's verdict kept for a while (#748) is the one judged now on
-/// the same data; while it is kept, new data does not move it, and the
-/// Releases page (judged now) sees that data at once.
+/// The board's comparison kept for a while (#748) is the one computed now
+/// on the same data; while it is kept, new data does not move it, and the
+/// report (read now) sees that data at once.
 #[tokio::test]
-async fn the_kept_verdict_is_the_one_judged_now() {
+async fn the_kept_comparison_is_the_one_computed_now() {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     let mut first = events("v1", 72, None, "a");
@@ -65,10 +65,10 @@ async fn the_kept_verdict_is_the_one_judged_now() {
     let json = |x: &Option<Report>| serde_json::to_value(x).unwrap();
     let now = Utc::now();
 
-    let kept = judge_latest(&q, "p", scope, &r.releases, now)
+    let kept = compare_latest(&q, "p", scope, &r.releases, now)
         .await
         .unwrap();
-    let judged = judge_latest_now(&q, "p", scope, &r.releases, now)
+    let judged = compare_latest_now(&q, "p", scope, &r.releases, now)
         .await
         .unwrap();
     assert!(kept.as_ref().is_some_and(|k| k.release == "v2"), "{kept:?}");
@@ -78,29 +78,29 @@ async fn the_kept_verdict_is_the_one_judged_now() {
     w.append(&events("v2", 29, Some("RangeError: y is too large"), "b"))
         .unwrap();
     w.flush().unwrap();
-    let again = judge_latest(&q, "p", scope, &r.releases, now)
+    let again = compare_latest(&q, "p", scope, &r.releases, now)
         .await
         .unwrap();
-    assert_eq!(json(&again), json(&kept), "the verdict is the one kept");
-    let fresh = judge_latest_now(&q, "p", scope, &r.releases, now)
+    assert_eq!(json(&again), json(&kept), "the comparison is the one kept");
+    let fresh = compare_latest_now(&q, "p", scope, &r.releases, now)
         .await
         .unwrap();
     let new_errors = |x: &Option<Report>| x.as_ref().map_or(0, |r| r.current.new_errors.len());
     assert!(new_errors(&fresh) > new_errors(&kept), "{fresh:?}");
 
-    // Another day is another key: judged now, with the new group.
+    // Another day is another key: read now, with the new group.
     let tomorrow = now + chrono::Duration::days(1);
-    let next = judge_latest(&q, "p", scope, &r.releases, tomorrow)
+    let next = compare_latest(&q, "p", scope, &r.releases, tomorrow)
         .await
         .unwrap();
-    let next_now = judge_latest_now(&q, "p", scope, &r.releases, tomorrow)
+    let next_now = compare_latest_now(&q, "p", scope, &r.releases, tomorrow)
         .await
         .unwrap();
     assert_eq!(json(&next), json(&next_now));
     assert!(new_errors(&next) > new_errors(&kept));
 }
 
-/// The board's verdict of production at `now`, from the releases stored.
+/// The board's comparison of production at `now`, from the releases stored.
 async fn latest_of(q: &QueryEngine, now: DateTime<Utc>) -> Option<Report> {
     let r = crate::releases::releases(q, "p", "UTC", Some("production"), &[], &[])
         .await
@@ -113,14 +113,16 @@ async fn latest_of(q: &QueryEngine, now: DateTime<Utc>) -> Option<Report> {
         goals: &[],
         touched: &touched,
     };
-    judge_latest(q, "p", scope, &r.releases, now).await.unwrap()
+    compare_latest(q, "p", scope, &r.releases, now)
+        .await
+        .unwrap()
 }
 
-/// A new release is another key (#748): the board judges it at once,
-/// within the same day, instead of showing the verdict kept for the
+/// A new release is another key (#748): the board compares it at
+/// once, within the same day, instead of showing what was kept for the
 /// release before.
 #[tokio::test]
-async fn a_new_release_is_judged_at_once() {
+async fn a_new_release_is_compared_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     let mut first = events("v1", 72, None, "a");
@@ -136,14 +138,6 @@ async fn a_new_release_is_judged_at_once() {
     w.flush().unwrap();
     let next = latest_of(&q, now).await;
     assert_eq!(next.as_ref().map(|k| k.release.as_str()), Some("v3"));
-    // A day after v2, v3 starts a batch of its own, compared with the
-    // days before it (#1031, D-162), not with v2 alone.
-    assert_eq!(
-        next.as_ref()
-            .and_then(|k| k.batch.as_ref())
-            .map(|b| b.releases.clone()),
-        Some(vec!["v3".to_owned()])
-    );
     assert!(
         next.as_ref()
             .and_then(|k| k.previous_release.as_deref())
@@ -221,8 +215,15 @@ fn sessions(
     out
 }
 
-/// Every production release of `events` judged at `now`, oldest first.
-async fn judged_at(events: &[Event], now: DateTime<Utc>) -> (tempfile::TempDir, Vec<Report>) {
+/// `release` of `events` compared with `against` at `now`; `touched` are
+/// the features each release changed.
+async fn compared(
+    events: &[Event],
+    now: DateTime<Utc>,
+    release: &str,
+    against: &Against,
+    touched: &HashMap<String, Vec<String>>,
+) -> Option<Report> {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
     w.append(events).unwrap();
@@ -231,267 +232,149 @@ async fn judged_at(events: &[Event], now: DateTime<Utc>) -> (tempfile::TempDir, 
     let r = crate::releases::releases(&q, "p", "UTC", Some("production"), &[], &[])
         .await
         .unwrap();
-    let touched = HashMap::new();
     let scope = Scope {
         environment: "production",
         tz: &r.timezone,
         map: None,
         goals: &[],
-        touched: &touched,
+        touched,
     };
-    let reports = judge(&q, "p", scope, &r.releases, now).await.unwrap();
-    (dir, reports)
+    compare_release(&q, "p", scope, &r.releases, release, against, now)
+        .await
+        .unwrap()
 }
 
-/// A week of steady traffic on v0, then five releases 20 minutes apart
-/// with 6 sessions each by 2 people of their own; v3's first two
-/// sessions meet `message` when given. v0's sessions meet an old error
-/// now and then, as apps do.
-fn deploys_on_every_merge(now: DateTime<Utc>, message: Option<&str>) -> Vec<Event> {
-    let mut all = sessions(
-        "v0",
-        now - chrono::Duration::days(3),
+/// v0 for a day two weeks ago, v1 three days ago, v2 an hour ago with 3
+/// sessions, one of them with an error.
+fn three_releases(now: DateTime<Utc>) -> Vec<Event> {
+    let ago = |hours: i64| now - Duration::hours(hours);
+    let mut all = sessions("v0", ago(14 * 24), 50, ("a", 10), ("RangeError: old", 5));
+    all.extend(sessions(
+        "v1",
+        ago(72),
         60,
         ("a", 12),
         ("RangeError: old", 3),
-    );
-    for k in 1..=5_i64 {
-        let name = format!("v{k}");
-        let at = now - chrono::Duration::hours(2) + chrono::Duration::minutes(20 * (k - 1));
-        let errors = if k == 3 { message.map_or(0, |_| 2) } else { 0 };
-        all.extend(sessions(
-            &name,
-            at,
-            6,
-            (&format!("{name}-u"), 2),
-            (message.unwrap_or(""), errors),
-        ));
-    }
+    ));
+    all.extend(sessions("v2", ago(1), 3, ("a", 3), ("TypeError: new", 1)));
     all
 }
 
-/// A recent moment away from a week's edge: the last Wednesday noon, UTC.
-/// A batch never spans two ISO weeks (#1031), so releases a few hours
-/// before it are cut alike whatever day the tests run.
-fn midweek() -> DateTime<Utc> {
-    use chrono::Datelike;
+fn check<'a>(r: &'a Report, key: &str) -> &'a verdict::Check {
+    r.checks.iter().find(|c| c.key == key).unwrap()
+}
+
+/// #1145: three sessions give the numbers, with the wide interval that
+/// says how little they show; no word, whatever the numbers.
+#[tokio::test]
+async fn three_sessions_are_numbers_with_a_wide_interval_and_no_word() {
     let now = Utc::now();
-    let monday =
-        now.date_naive() - chrono::Duration::days(i64::from(now.weekday().num_days_from_monday()));
-    let noon = (monday + chrono::Duration::days(2))
-        .and_hms_opt(12, 0, 0)
-        .map_or(now, |t| t.and_utc());
-    if noon > now {
-        noon - chrono::Duration::days(7)
-    } else {
-        noon
-    }
-}
-
-fn of<'a>(reports: &'a [Report], release: &str) -> &'a Report {
-    reports.iter().find(|r| r.release == release).unwrap()
-}
-
-/// #1031 (a): five releases of 20 minutes with too few sessions each are
-/// judged as one batch against the 7 days before the first: every one
-/// carries the batch's verdict and says it was judged with the others.
-#[tokio::test]
-async fn short_releases_are_judged_together_against_the_week_before() {
-    let now = midweek();
-    let (_dir, reports) = judged_at(&deploys_on_every_merge(now, None), now).await;
-    let names = ["v1", "v2", "v3", "v4", "v5"];
-    let first = of(&reports, "v1");
-    let batch = first.batch.clone().unwrap();
-    assert_eq!(batch.releases, names, "{batch:?}");
-    assert!(first.verdict.is_some(), "due together: {:?}", first.reasons);
-    let one = of(&reports, "v0").current.sessions;
-    assert!(first.current.sessions > 6, "summed: {:?}", first.current);
-    let baseline = first.baseline.clone().unwrap();
-    assert_eq!(baseline.days, crate::verdict::BASELINE_DAYS);
-    assert_eq!(baseline.sessions, one, "the week before holds v0");
-    for name in names {
-        let r = of(&reports, name);
-        assert_eq!(r.verdict, first.verdict, "{name}");
-        assert_eq!(r.batch, first.batch, "{name}");
-        assert!(
-            r.reasons
-                .iter()
-                .any(|x| x.contains("Judged with 5 releases")),
-            "{name}: {:?}",
-            r.reasons
-        );
-    }
-    // v0 ran three days alone: a batch of one.
-    let v0 = of(&reports, "v0").batch.clone().unwrap();
-    assert_eq!(v0.releases, ["v0"]);
-}
-
-/// #1031 (b): a new error group in the third release of a batch makes the
-/// batch regressed, and the regression names that release.
-#[tokio::test]
-async fn a_new_error_in_a_batch_is_attributed_to_its_release() {
-    let now = midweek();
-    let (_dir, reports) = judged_at(
-        &deploys_on_every_merge(now, Some("TypeError: x is undefined")),
+    let r = compared(
+        &three_releases(now),
         now,
+        "v2",
+        &Against::default(),
+        &HashMap::new(),
     )
-    .await;
-    let r = of(&reports, "v5");
-    assert_eq!(
-        r.verdict,
-        Some(verdict::Verdict::Regressed),
-        "{:?}",
-        r.reasons
-    );
-    let new = r.checks.iter().find(|c| c.kind == "errors").unwrap();
-    assert_eq!(new.candidates, ["v3"], "{new:?}");
-    assert!(
-        r.reasons.iter().any(|x| x.contains("(in v3)")),
-        "{:?}",
-        r.reasons
-    );
-    let batch = r.batch.clone().unwrap();
-    assert!(batch.candidates.contains(&"v3".to_owned()), "{batch:?}");
-    assert_eq!(of(&reports, "v1").verdict, r.verdict, "the whole batch");
+    .await
+    .unwrap();
+    assert!(r.verdict.is_none() && r.finding.is_none());
+    assert_eq!(r.reasons, [verdict::NOT_ANALYSED]);
+    let errors = check(&r, "error_rate");
+    assert_eq!((errors.n, errors.n_previous), (Some(3), Some(60)));
+    let (lo, hi) = errors.interval.unwrap();
+    assert!(hi - lo > 0.5, "{errors:?}");
+    assert!(lo < errors.difference.unwrap() && errors.difference.unwrap() < hi);
+    // Its new error group, listed with its count.
+    assert!(r.checks.iter().any(|c| c.kind == "errors"), "{r:?}");
+    let base = r.baseline.unwrap();
+    assert_eq!((base.days, base.sessions), (BASELINE_DAYS, 60));
 }
 
-/// #1031 (c): a project that ships slowly sees no change: a release due on
-/// its own is a batch of one, with the verdict it had against the release
-/// before it.
+/// #1145: the caller chooses what to compare with, and the report says
+/// what it was and which releases changed what since.
 #[tokio::test]
-async fn a_long_release_is_a_batch_of_one_with_the_same_verdict() {
+async fn the_caller_chooses_the_days_or_the_release_compared_with() {
     let now = Utc::now();
-    let mut all = sessions(
-        "v1",
-        now - chrono::Duration::hours(80),
-        40,
-        ("a", 10),
-        ("", 0),
-    );
-    all.extend(sessions(
-        "v2",
-        now - chrono::Duration::hours(40),
-        40,
-        ("a", 10),
-        ("", 0),
-    ));
-    let (dir, reports) = judged_at(&all, now).await;
-    let v2 = of(&reports, "v2");
+    let all = three_releases(now);
+    let touched = HashMap::from([
+        ("v1".to_owned(), vec!["export".to_owned()]),
+        (
+            "v2".to_owned(),
+            vec!["export".to_owned(), "billing".to_owned()],
+        ),
+    ]);
+    let of = async |against: Against| compared(&all, now, "v2", &against, &touched).await;
+    let month = of(Against::Days(28)).await.unwrap();
+    let base = month.baseline.clone().unwrap();
+    assert_eq!((base.days, base.sessions, &base.release), (28, 110, &None));
     assert_eq!(
-        v2.batch.as_ref().map(|b| b.releases.clone()),
-        Some(vec!["v2".to_owned()])
+        month.previous_release.as_deref(),
+        Some("the 28 days before")
     );
+    assert_eq!(
+        month.touched_by.get("export").cloned().unwrap_or_default(),
+        ["v1", "v2"]
+    );
+    assert_eq!(
+        month.touched_by.get("billing").cloned().unwrap_or_default(),
+        ["v2"]
+    );
+    let v0 = of(Against::Release("v0".into())).await.unwrap();
+    let base = v0.baseline.clone().unwrap();
+    assert_eq!((base.sessions, base.release.as_deref()), (50, Some("v0")));
+    assert_eq!(v0.previous_release.as_deref(), Some("v0"));
+    // A release nobody ran: nothing to compare.
+    assert!(of(Against::Release("v9".into())).await.is_none());
+    // The first release: its numbers alone.
+    let first = compared(&all, now, "v0", &Against::default(), &touched)
+        .await
+        .unwrap();
+    assert!(first.previous.is_none() && check(&first, "error_rate").previous.is_none());
+}
+
+/// A session still open may complete its task yet: it is not counted for
+/// it, on either side of the comparison, and stays among the sessions.
+#[tokio::test]
+async fn a_task_still_open_is_not_counted_as_not_completed() {
+    let map = openlens_featuremap::parse(
+        "features:\n  - key: pay\n    name: Pay\n    success: paid\n    entry: { routes: ['/pay'] }\n",
+    )
+    .map
+    .unwrap();
+    let now = Utc::now();
+    let mut all = sessions("v2", now - Duration::hours(2), 3, ("a", 3), ("", 0));
+    for e in all.iter_mut().filter(|e| e.event == "$click") {
+        e.event = "paid".into();
+    }
+    let open = now - Duration::minutes(5);
+    all.extend(sessions("v2", open, 2, ("b", 2), ("", 0)));
+    for e in &mut all {
+        e.path = Some("/pay".into());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    w.append(&all).unwrap();
+    w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
-    let per = sides(&q, "p", "production", None, now, DAYS).await.unwrap();
-    let audience = crate::audience::read(&q, "p", now).await.unwrap();
-    let before = verdict::compare_for(
-        audience,
-        "production",
-        per.get("v2").unwrap(),
-        per.get("v1"),
-        v2.age_hours,
-        &[],
-    );
-    assert!(before.verdict.is_some(), "{:?}", before.reasons);
-    assert_eq!(
-        v2.verdict, before.verdict,
-        "{:?} / {:?}",
-        v2.reasons, before.reasons
-    );
-}
-
-/// #1031 (d): fewer than 30 sessions in the 7 days before a batch: the 28
-/// days before are read instead.
-#[tokio::test]
-async fn a_quiet_week_before_widens_the_baseline_to_four_weeks() {
-    let now = Utc::now();
-    let mut all = sessions(
-        "v1",
-        now - chrono::Duration::days(15),
-        40,
-        ("a", 10),
-        ("", 0),
-    );
-    all.extend(sessions(
-        "v2",
-        now - chrono::Duration::hours(30),
-        40,
-        ("a", 10),
-        ("", 0),
-    ));
-    let (_dir, reports) = judged_at(&all, now).await;
-    let baseline = of(&reports, "v2").baseline.clone().unwrap();
-    assert_eq!(baseline.days, crate::verdict::WIDE_BASELINE_DAYS);
-    assert!(
-        baseline.sessions >= crate::stats::MIN_SESSIONS,
-        "{baseline:?}"
-    );
-    // Nothing before v1 even over four weeks: it cannot be cleared.
-    let v1 = of(&reports, "v1");
-    assert_eq!(
-        v1.verdict,
-        Some(verdict::Verdict::Inconclusive),
-        "{:?}",
-        v1.reasons
-    );
-}
-
-/// #1031 (e): a solo project (#1002, D-160) is still judged on sessions
-/// alone: one person's five short releases make a batch on their sessions,
-/// judged and said to be one person's.
-#[tokio::test]
-async fn a_solo_batch_is_judged_on_sessions_alone() {
-    let now = midweek();
-    let mut all = sessions(
-        "v0",
-        now - chrono::Duration::days(3),
-        40,
-        ("me", 1),
-        ("", 0),
-    );
-    for k in 1..=5_i64 {
-        let at = now - chrono::Duration::hours(2) + chrono::Duration::minutes(20 * (k - 1));
-        all.extend(sessions(&format!("v{k}"), at, 6, ("me", 1), ("", 0)));
+    let map = Some((&map, 1));
+    let of_release = sides(&q, "p", "production", map, now, 2).await.unwrap();
+    let days = (now - Duration::days(1), now);
+    let of_days = period::read(&q, "p", "production", map, now, days)
+        .await
+        .unwrap();
+    for side in [of_release.get("v2").unwrap(), &of_days] {
+        assert_eq!(side.sessions, 5, "{side:?}");
+        let pay = side.features.iter().find(|f| f.feature == "pay").unwrap();
+        assert_eq!((pay.sessions, pay.succeeded), (3, 3), "{side:?}");
     }
-    let (_dir, reports) = judged_at(&all, now).await;
-    let r = of(&reports, "v5");
-    assert!(r.audience.is_solo());
-    assert_eq!(r.batch.as_ref().map(|b| b.releases.len()), Some(5));
-    assert_eq!(
-        r.verdict,
-        Some(verdict::Verdict::Healthy),
-        "{:?}",
-        r.reasons
-    );
-    assert!(
-        r.reasons
-            .iter()
-            .any(|x| x.contains("one person's sessions")),
-        "{:?}",
-        r.reasons
-    );
-}
-
-/// #1031: the same 2 people on six short releases are 2 people, not 12.
-/// Cut on summed users, the first five closed as a batch that then stayed
-/// under the sample for good; cut on each person once, the six wait
-/// together for more people or a day.
-#[tokio::test]
-async fn the_same_people_on_short_releases_are_counted_once_by_the_cut() {
-    let now = midweek();
-    let mut all = sessions(
-        "v0",
-        now - chrono::Duration::days(3),
-        60,
-        ("a", 12),
-        ("", 0),
-    );
-    for k in 1..=6_i64 {
-        let at = now - chrono::Duration::hours(3) + chrono::Duration::minutes(20 * (k - 1));
-        all.extend(sessions(&format!("v{k}"), at, 6, ("same", 2), ("", 0)));
+    // Without a success event, the share with a completed task leaves the
+    // open sessions out too, and only that share (D-252).
+    let of_release = sides(&q, "p", "production", None, now, 2).await.unwrap();
+    let of_days = period::read(&q, "p", "production", None, now, days)
+        .await
+        .unwrap();
+    for side in [of_release.get("v2").unwrap(), &of_days] {
+        assert_eq!((side.sessions, side.value().started), (5, 3), "{side:?}");
     }
-    let (_dir, reports) = judged_at(&all, now).await;
-    let batch = of(&reports, "v6").batch.clone().unwrap();
-    assert_eq!(batch.releases.len(), 6, "{batch:?}");
-    assert_eq!(of(&reports, "v1").batch, Some(batch));
 }

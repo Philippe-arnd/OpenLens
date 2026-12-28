@@ -1,4 +1,4 @@
-//! Web Vitals explained (#408, #467): worst pages, dominant cause,
+//! Web Vitals explained (#408, #467): worst pages, heaviest part,
 //! guilty elements and actions over seeded `$vital` events.
 
 use super::*;
@@ -56,21 +56,32 @@ async fn vitals_rank_the_worst_page_and_lead_with_its_cause() {
     assert_ne!(lcp.rating, "good");
     assert_eq!(lcp.worst_pages[0].path, "/slow");
     assert!(lcp.worst_pages[0].p75 > lcp.worst_pages.last().unwrap().p75);
-    assert_eq!(lcp.dominant_cause.as_ref().unwrap().cause, "first_byte");
-    // Nothing to attribute: no element, no device, the cause still named.
+    let h = lcp.heaviest_part.as_ref().unwrap();
+    assert_eq!((h.part, h.check, h.pages), ("ttfb", "first_byte", 1));
+    assert!(h.share > 0.5);
+    // Nothing to attribute: no element, no device, the part still named.
     assert!(lcp.elements.is_empty() && lcp.devices.is_empty());
-    assert!(lcp.likely_cause.is_some());
+    assert!(lcp.where_time_goes.is_some());
+    // The pages rank by their slow measurements.
+    assert_eq!(lcp.worst_pages[0].over_good, lcp.worst_pages[0].samples);
+    assert_eq!(lcp.worst_pages.last().unwrap().over_good, 0);
     // FCP is not measured: still explained, without pages.
     let fcp = v.iter().find(|r| r.name == "FCP").unwrap();
     assert!(fcp.p75.is_none() && fcp.worst_pages.is_empty() && !fcp.actions.is_empty());
 
-    // The board explains the same vital, and the card names its first action.
+    // The board explains the same vital, with the same first action.
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     let why = b.vitals_why.iter().find(|r| r.name == "LCP").unwrap();
     assert_eq!(why.first_action(), lcp.first_action());
     assert!(b.vitals_why.iter().all(|r| r.rating != "good"));
-    let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
-    assert!(card.next_step.contains(lcp.first_action().unwrap()));
+    // Its p75 is compared with the public limit of poor.
+    let on = b.comparisons();
+    let c = on
+        .iter()
+        .find(|c| c.kind == "vital" && c.subject == "LCP")
+        .unwrap();
+    let p75 = b.vitals.iter().find(|v| v.name == "LCP").unwrap().p75;
+    assert_eq!((c.a.value, c.b.value), (p75, 4000.0), "{c:?}");
 }
 
 /// A new SDK: `/pricing`'s hero image starts downloading late (the server
@@ -101,9 +112,10 @@ async fn a_late_hero_image_is_named_with_preload_first() {
         first.contains("Preload") && first.contains("fetchpriority"),
         "{first}"
     );
-    let d = lcp.dominant_cause.as_ref().unwrap();
-    assert_eq!(d.phase.as_ref().unwrap().key, "load_delay");
-    let likely = lcp.likely_cause.as_deref().unwrap();
+    let h = lcp.heaviest_part.as_ref().unwrap();
+    assert_eq!((h.part, h.check), ("load_delay", "load"));
+    assert!(h.share > 0.5 && h.samples > 0);
+    let likely = lcp.where_time_goes.as_deref().unwrap();
     assert!(
         likely.contains("img.cover") && likely.contains("/pricing"),
         "{likely}"
@@ -111,9 +123,6 @@ async fn a_late_hero_image_is_named_with_preload_first() {
     // Phones are slower than desktops here.
     assert_eq!(lcp.devices[0].device, "phone");
     assert!(lcp.devices[0].p75 > lcp.devices.last().unwrap().p75);
-    // The card points at the element too.
-    let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
-    assert!(card.next_step.contains("img.cover"), "{}", card.next_step);
 }
 
 /// Half the LCPs carry no device class (#1008): they get an `unknown` row
@@ -132,12 +141,12 @@ async fn measurements_without_a_device_class_get_an_unknown_row() {
     let names: Vec<&str> = lcp.devices.iter().map(|d| d.device.as_str()).collect();
     assert_eq!(names, ["phone", "unknown"]);
     let split: i64 = lcp.devices.iter().map(|d| d.samples).sum();
-    assert_eq!(split + lcp.devices_left_out, lcp.samples);
+    assert_eq!(split, lcp.samples);
 }
 
 /// A tab opened in the background and painted only when shown, 14 minutes
 /// later (#956), sent by an SDK from before the fix: its FCP and LCP do not
-/// move the p75 of either, nor the release verdict's or the worst pages'.
+/// move the p75 of either, nor the release report's or the worst pages'.
 #[tokio::test]
 async fn a_page_painted_only_when_shown_does_not_move_the_p75() {
     let lcp = r#","$el":"h1.title","$el_type":"text","$ttfb":300,"$load_delay":0,"$load_time":0,"$render_delay":900"#;
@@ -173,9 +182,9 @@ async fn a_page_painted_only_when_shown_does_not_move_the_p75() {
     assert!(p75(&after, "TTFB").is_some());
 }
 
-/// Slow first bytes spent setting up cold connections (#958): the cause is
-/// the connection, and the card and the alert say it is not the app. An
-/// older SDK without the parts gets no cause at all, only "unknown".
+/// Slow first bytes spent setting up cold connections (#958): the largest
+/// part is the connection, and the board says it with its numbers. An older
+/// SDK without the parts gets no part at all, only "unknown".
 #[tokio::test]
 async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
     let cold = r#","$wait":5,"$dns":300,"$connect":2100,"$tls":900,"$server":20,"$nav_type":"navigate","$network":"4g","$rtt":50"#;
@@ -184,34 +193,37 @@ async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
         .await
         .unwrap();
     let ttfb = v.iter().find(|r| r.name == "TTFB").unwrap();
-    assert_eq!(ttfb.dominant_cause.as_ref().unwrap().cause, "connection");
+    let h = ttfb.heaviest_part.as_ref().unwrap();
+    assert_eq!((h.part, h.check), ("connection", "connection"));
+    assert_eq!(h.samples, ttfb.samples);
     // LCP, mostly that first byte, agrees with TTFB's breakdown (#1007).
     let lcp = v.iter().find(|r| r.name == "LCP").unwrap();
-    assert_eq!(lcp.dominant_cause.as_ref().unwrap().cause, "connection");
-    assert!(ttfb.ttfb.as_ref().unwrap().not_the_app);
+    assert_eq!(lcp.heaviest_part.as_ref().unwrap().check, "connection");
+    let b = ttfb.ttfb.as_ref().unwrap();
+    assert_eq!(b.networks[0].network, "4g");
+    assert_eq!(b.median_rtt_ms, Some(50.0));
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
-    assert!(card.evidence.contains("not the app"), "{}", card.evidence);
+    let why = b.vitals_why.iter().find(|r| r.name == "TTFB").unwrap();
+    let said = why.ttfb.as_ref().unwrap().sentence();
+    assert!(said.contains("connection setup"), "{said}");
 
     let (_o, old) = seed(&[("/", &[("TTFB", 2500.0, "")])]);
     let v = openlens_engine::vitals(&old, "p", &Filters::default(), None)
         .await
         .unwrap();
     let ttfb = v.iter().find(|r| r.name == "TTFB").unwrap();
-    assert!(ttfb.dominant_cause.is_none());
+    assert!(ttfb.heaviest_part.is_none());
     assert!(
-        ttfb.likely_cause.as_deref().unwrap().contains("unknown"),
+        ttfb.where_time_goes.as_deref().unwrap().contains("unknown"),
         "{ttfb:?}"
     );
 }
 
-/// Requests the visitor or the OS interrupted (#958) do not raise the
-/// failing-requests alert; the same number of real failures does.
+/// Requests the visitor or the OS interrupted (#958) do not fire a rule on
+/// failed requests; the same number of real failures does.
 #[tokio::test]
-async fn interrupted_requests_do_not_raise_the_failing_alert() {
+async fn interrupted_requests_do_not_fire_a_rule_on_failed_requests() {
     let spike = |props: &'static str| async move {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
         let evs: Vec<_> = (0..6)
             .map(|i| {
                 let user = format!("u{i}");
@@ -230,13 +242,10 @@ async fn interrupted_requests_do_not_raise_the_failing_alert() {
                 )
             })
             .collect();
-        w.append(&evs).unwrap();
-        w.flush().unwrap();
-        let q = QueryEngine::new(dir.path(), Limits::default());
-        openlens_engine::commands::alerts::failing_spike(&q, "p")
-            .await
-            .unwrap()
-            .0
+        let rule =
+            serde_json::json!({"measure": "failed_requests", "value": 4, "window_minutes": 15});
+        let c = crate::alert_rules::check_of(evs, rule, Utc::now()).await;
+        c.outcome == openlens_engine::rules::pass::Outcome::Firing
     };
     let failed =
         r#"{"$method":"GET","$path":"/api/tasks","$status":0,"$hidden":false,"$aborted":false}"#;
@@ -250,7 +259,7 @@ async fn interrupted_requests_do_not_raise_the_failing_alert() {
 }
 
 /// Per page (#971): a page whose slow first bytes go setting up cold
-/// connections and one whose go in the server get different causes, read
+/// connections and one whose go in the server get different parts, read
 /// from the typed columns; files written before them say the same from
 /// their text.
 #[tokio::test]
@@ -276,7 +285,7 @@ async fn each_page_gets_the_cause_of_its_own_slow_first_bytes() {
         new.pages
             .iter()
             .find(|p| p.path == path)
-            .and_then(|p| p.breakdown.side())
+            .and_then(|p| p.breakdown.leading())
     };
     assert_eq!(side("/docs"), Some("connection"), "{new:#?}");
     assert_eq!(side("/report"), Some("server"), "{new:#?}");

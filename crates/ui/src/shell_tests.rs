@@ -83,6 +83,7 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/ask",
         "/live",
         "/uptime",
+        "/rules",
         "/events",
         "/pages",
         "/errors",
@@ -399,15 +400,16 @@ fn pages_carry_no_inline_style_and_no_script() {
         alerts: Some(openlens_engine::commands::alerts::Status {
             state: "down",
             since: Some(1_700_000_000),
-            open: vec![("traffic".into(), 1_700_000_000, "No traffic".into())],
+            open: vec![("down".into(), 1_700_000_000, "HTTP 503".into())],
             maintenance: Vec::new(),
             failing_channels: Vec::new(),
+            last_event: None,
+            stopped_alerts: 0,
         }),
         setup: Some((1, 3)),
         ..Board::default()
     };
-    let board =
-        crate::board(&demo(), &b, &Filters::default(), "http://x", &[], None, &[]).into_string();
+    let board = crate::board(&demo(), &b, &Filters::default(), "http://x", None, &[]).into_string();
     // The alerts and the setup are one status strip (#614).
     assert_eq!(board.matches(r#"class="card now""#).count(), 1);
     assert!(board.contains("class=\"topbar\"") && board.contains("aria-label=\"Breadcrumb\""));

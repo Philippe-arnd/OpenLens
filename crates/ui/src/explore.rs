@@ -181,7 +181,7 @@ pub const BREAKDOWNS: &[(&str, &str)] = &[
     ("channel", "Channel"),
 ];
 
-/// Users, sessions, tasks and errors broken down by one dimension (#222).
+/// Users, all visitors, sessions, tasks and errors broken down by one dimension (#222).
 pub fn breakdown(
     p: &ProjectInfo<'_>,
     b: &Board,
@@ -202,7 +202,7 @@ pub fn breakdown(
         html! {
             div.heading { div {
                 h1 { "Break down by " (label.to_lowercase()) }
-                p.muted { "Last 30 days, " @if by == "environment" { "every environment" } @else { strong { (f.environment) } } ". Role: the one each event was sent with." }
+                p.muted { "Last 30 days, " @if by == "environment" { "every environment" } @else { strong { (f.environment) } } ". Users are identified people; all visitors adds those not logged in. Role: the one each event was sent with." }
             } }
             nav.section-tabs aria-label="Dimension" {
                 @for (k, l) in BREAKDOWNS {
@@ -216,13 +216,14 @@ pub fn breakdown(
                     label: "Breakdown",
                     head: html! {},
                     cols: &[
-                        Col::Shown(label), Col::Shown("Users"), Col::Num("Sessions"),
-                        Col::Num("Tasks"), Col::Num("Errors"), Col::Num("Events"),
+                        Col::Shown(label), Col::Shown("Users"), Col::Num("All visitors"), Col::Num("Sessions"),
+                        Col::Num("Uses"), Col::Num("Errors"), Col::Num("Events"),
                     ],
                     body: html! { @for r in rows {
                         tr {
                             th scope="row" { @match &r.value { Some(v) => span.mono { (v) }, None => span.muted { "(none)" } } }
                             td.users { (crate::board::bar_with(r.users as f64 / max, &compact(r.users))) }
+                            td.num { (compact(r.all_visitors)) }
                             td.num { (compact(r.sessions)) }
                             td.num { (compact(r.tasks)) }
                             td.num { (compact(r.errors)) }

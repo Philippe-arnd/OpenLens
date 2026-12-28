@@ -126,3 +126,36 @@ async fn an_internal_tool_where_everyone_is_identified_has_no_visitors_block() {
         b.visitors
     );
 }
+
+/// #1164: a landing and a signup in the same session hold two stored ids.
+/// The visit counts, and its signup too, whichever of the two ids comes
+/// first in alphabetical order; a session that starts logged in does not.
+#[tokio::test]
+async fn a_visit_that_ends_in_a_signup_counts_whatever_the_user_id_looks_like() {
+    let block = |user: &'static str| async move {
+        let anon = "0198c-anon";
+        let link = format!(r#"{{"$anon_distinct_id":"{anon}"}}"#);
+        let landing = r#"{"$channel":"search"}"#;
+        let evs = [
+            ev(anon, "$pageview", "s-1", 60, "/pricing", landing),
+            // The last anonymous event and the signup at the same time.
+            ev(anon, "$click", "s-1", 50, "/pricing", "{}"),
+            ev(user, "$identify", "s-1", 50, "/signup", &link),
+            ev(user, "$pageview", "s-1", 49, "/app", "{}"),
+            // The user comes back, already logged in.
+            ev(user, "$pageview", "s-2", 20, "/app", "{}"),
+        ];
+        let (_dir, q) = store(&evs);
+        let b = board(&q, "p", &Filters::default(), None).await.unwrap();
+        b.visitors.expect("a visit started logged out")
+    };
+    let (after, before) = (block("user_42").await, block("0-first").await);
+    let pricing = row(&after.pages, "/pricing");
+    assert_eq!((pricing.visitors, pricing.signed_up), (1, 1), "{after:?}");
+    assert_eq!(
+        (after.sessions, after.pages.len()),
+        (1, 1),
+        "the session that starts logged in is left out: {after:?}"
+    );
+    assert_eq!(before, after, "the user id's order changes nothing");
+}

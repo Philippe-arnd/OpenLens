@@ -1,66 +1,128 @@
-//! Is each feature cut the right size, and are its steps in the right
-//! order (#283)? Three map health findings from what sessions did:
+//! How each feature is cut, and the order of its steps (#283), measured
+//! on what sessions did: candidates with their numbers (#1149, D-218), not
+//! findings. Nothing says a feature
+//! should be split or merged: the owner or their agent decides.
 //!
-//! - `too_big`: the feature's pages and events fall into two or more
-//!   groups that sessions do not mix (pages used together in fewer than
-//!   10% of the smaller one's sessions), each group used by at least 25%
-//!   of the feature's sessions and 20 users. Pages used by more than 80%
-//!   of its sessions (a shared entry page) are left out of the grouping.
-//!   Suggests one feature per group.
-//! - `too_small`: two features used together in 90% or more of the
-//!   sessions that use either, each with 20 users. Suggests a merge.
-//! - `step_order`: two consecutive declared `steps` happen in the other
-//!   order in most of the 20 or more sessions that do both. Suggests the
-//!   observed order.
+//! - `split`: the feature's pages and events fall into two or more groups
+//!   that sessions do not mix (pages used together in fewer than 10% of
+//!   the smaller one's sessions). Pages used by more than 80% of its
+//!   sessions (a shared entry page) are left out of the grouping. Its
+//!   share is the second group's, of the feature's sessions.
+//! - `merge`: two features used in the same sessions. Its share is the
+//!   sessions that use both, of those that use either.
+//! - `step_order`: two consecutive declared `steps`. Its share is the
+//!   sessions that did the second one first, of those that did both.
 //!
-//! These are suggestions: nothing changes the map until someone pushes it.
+//! Each kind lists its [`MAX_PER_KIND`] highest, by the low end of the
+//! share's 95% interval: a small sample does not come first by luck.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use openlens_featuremap::{Feature, FeatureMap};
+use serde::Serialize;
 
-use crate::maphealth::{Finding, key_for};
+use crate::maphealth::key_for;
 use crate::mapsessions::Sessions;
 use crate::relations::Relation;
 
-/// Fewest users (and sessions) before a shape is judged.
-const MIN_USERS: usize = 20;
-/// A group must hold this share of the feature's sessions.
-const MIN_GROUP_SHARE: f64 = 0.25;
 /// Units used by more than this share of the sessions are shared entry points.
 const SHARED_SHARE: f64 = 0.8;
 /// Two units belong together when this share of the smaller one's
 /// sessions use both.
 const LINK_SHARE: f64 = 0.1;
-/// Co-use (both / either) from which two features are one.
-const MERGE_SHARE: f64 = 0.9;
 /// Units of one feature grouped at most (the most used).
 const MAX_UNITS: usize = 20;
+/// Groups of one feature listed at most (the most sessions first).
+const MAX_GROUPS: usize = 5;
+/// Candidates listed per kind.
+pub const MAX_PER_KIND: usize = 10;
 
-/// The split, merge and step order findings of `m` on `sessions`.
+/// One group of a feature's pages and events.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UnitGroup {
+    /// Its pages and events, the most used first.
+    pub units: Vec<String>,
+    /// Sessions that used one of them.
+    pub sessions: i64,
+    /// Their people.
+    pub users: i64,
+    /// Of the feature's sessions.
+    pub share: f64,
+}
+
+/// One change of the map's shape to weigh, with its numbers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Shape {
+    /// `split`, `merge` or `step_order`.
+    pub kind: &'static str,
+    /// The feature.
+    pub feature: String,
+    /// The feature it would be merged with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with: Option<String>,
+    /// What `share` is, in words.
+    pub measure: String,
+    /// The share, 0 to 1.
+    pub share: f64,
+    /// Its 95% interval.
+    pub interval: Option<(f64, f64)>,
+    /// The sessions it is taken of.
+    pub sessions: i64,
+    /// The people of those sessions (a merge: of the less used feature).
+    pub users: i64,
+    /// A split's groups, the most sessions first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<UnitGroup>,
+    /// The YAML that would make the change, to adapt.
+    pub change: String,
+}
+
+/// The low end of the interval of `k` of `n`, for the order.
+fn low(k: i64, n: i64) -> f64 {
+    crate::stats::wilson(k, n).map_or(0.0, |(low, _)| low)
+}
+
+/// The candidates of `m` on `sessions`, and how many were left out.
 #[must_use]
-pub fn findings(m: &FeatureMap, sessions: &Sessions, relations: &[Relation]) -> Vec<Finding> {
+pub fn candidates(
+    m: &FeatureMap,
+    sessions: &Sessions,
+    relations: &[Relation],
+) -> (Vec<Shape>, usize) {
     let mut out = Vec::new();
-    for f in &m.features {
-        if let Some(x) = too_big(f, sessions) {
-            out.push(x);
-        }
-        out.extend(step_order(f, sessions));
-    }
-    out.extend(too_small(m, sessions, relations));
-    out
+    let mut left_out = 0;
+    let mut add = |mut list: Vec<Shape>, more: usize| {
+        let of = |x: &Shape| x.interval.map_or(0.0, |(low, _)| low);
+        list.sort_by(|a, b| {
+            of(b)
+                .total_cmp(&of(a))
+                .then(b.sessions.cmp(&a.sessions))
+                .then_with(|| (&a.feature, &a.with).cmp(&(&b.feature, &b.with)))
+        });
+        left_out += more + list.len().saturating_sub(MAX_PER_KIND);
+        list.truncate(MAX_PER_KIND);
+        out.extend(list);
+    };
+    add(
+        m.features
+            .iter()
+            .filter_map(|f| split(f, sessions))
+            .collect(),
+        0,
+    );
+    let (merges, more) = merge(m, sessions, relations);
+    add(merges, more);
+    add(
+        m.features
+            .iter()
+            .flat_map(|f| step_order(f, sessions))
+            .collect(),
+        0,
+    );
+    (out, left_out)
 }
 
-fn users_of(sessions: &Sessions, key: &str) -> usize {
-    sessions
-        .values()
-        .filter(|s| s.features.contains_key(key))
-        .map(|s| s.user.as_str())
-        .collect::<HashSet<_>>()
-        .len()
-}
-
-fn too_big(f: &Feature, sessions: &Sessions) -> Option<Finding> {
+fn split(f: &Feature, sessions: &Sessions) -> Option<Shape> {
     // Unit → sessions (indexes) that used it with this feature.
     let mut by_unit: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     let mut users: Vec<&str> = Vec::new();
@@ -75,9 +137,6 @@ fn too_big(f: &Feature, sessions: &Sessions) -> Option<Finding> {
         }
     }
     let n = users.len();
-    if n < MIN_USERS || users.iter().collect::<HashSet<_>>().len() < MIN_USERS {
-        return None;
-    }
     let mut units: Vec<(&str, BTreeSet<usize>)> = by_unit
         .into_iter()
         .filter(|(_, s)| (s.len() as f64) <= SHARED_SHARE * n as f64)
@@ -109,24 +168,17 @@ fn too_big(f: &Feature, sessions: &Sessions) -> Option<Finding> {
         g.0.push(u);
         g.1.extend(s.iter().copied());
     }
-    let mut big: Vec<(Vec<&str>, BTreeSet<usize>)> = groups
-        .into_values()
-        .filter(|(_, s)| {
-            s.len() as f64 >= MIN_GROUP_SHARE * n as f64
-                && s.iter().map(|i| users[*i]).collect::<HashSet<_>>().len() >= MIN_USERS
-        })
-        .collect();
+    let mut big: Vec<(Vec<&str>, BTreeSet<usize>)> = groups.into_values().collect();
     if big.len() < 2 {
         return None;
     }
-    big.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
-    let mut fix = format!(
-        "# Users of `{}` follow {} separate paths: split it (keep `{}` on the largest, renamed_from keeps its history)\n",
-        f.key,
-        big.len(),
-        f.key
+    big.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    big.truncate(MAX_GROUPS);
+    let mut change = format!(
+        "# Users of `{}` follow separate paths (keep `{}` on the largest, renamed_from keeps its history)\n",
+        f.key, f.key
     );
-    let mut evidence = Vec::new();
+    let mut listed = Vec::new();
     let mut taken = HashSet::new();
     for (i, (us, s)) in big.iter().enumerate() {
         let routes: Vec<&str> = us.iter().copied().filter(|u| u.starts_with('/')).collect();
@@ -143,55 +195,56 @@ fn too_big(f: &Feature, sessions: &Sessions) -> Option<Finding> {
         while !taken.insert(key.clone()) {
             key.push_str("-2");
         }
-        evidence.push(format!(
-            "{} of {n} sessions use {}",
-            s.len(),
-            us.iter().take(3).copied().collect::<Vec<_>>().join(", ")
-        ));
-        fix.push_str(&format!(
+        listed.push(UnitGroup {
+            units: us.iter().map(|u| (*u).to_owned()).collect(),
+            sessions: s.len() as i64,
+            users: s.iter().map(|i| users[*i]).collect::<HashSet<_>>().len() as i64,
+            share: s.len() as f64 / n as f64,
+        });
+        change.push_str(&format!(
             "- key: {key}\n  name: {}\n",
             key.replace('-', " ")
         ));
         if !routes.is_empty() {
-            fix.push_str(&format!("  entry:\n    routes: {routes:?}\n"));
+            change.push_str(&format!("  entry:\n    routes: {routes:?}\n"));
         }
         if !steps.is_empty() {
-            fix.push_str(&format!("  steps: {steps:?}\n"));
+            change.push_str(&format!("  steps: {steps:?}\n"));
         }
     }
-    Some(Finding {
-        kind: "too_big",
-        level: "warning",
-        feature: Some(f.key.clone()),
-        message: format!(
-            "`{}` looks like {} features: its users split into separate paths that sessions do not mix",
-            f.key,
-            big.len()
-        ),
-        evidence: format!("{} (30 days)", evidence.join("; ")),
-        fix: Some(fix),
-        impact: n as i64,
+    let second = listed.get(1).map_or(0, |g| g.sessions);
+    Some(Shape {
+        kind: "split",
+        feature: f.key.clone(),
+        with: None,
+        measure: "sessions of the feature that use the second group of its pages and events"
+            .to_owned(),
+        share: second as f64 / n as f64,
+        interval: crate::stats::wilson(second, n as i64),
+        sessions: n as i64,
+        users: users.iter().collect::<HashSet<_>>().len() as i64,
+        groups: listed,
+        change,
     })
 }
 
-fn step_order(f: &Feature, sessions: &Sessions) -> Vec<Finding> {
+fn step_order(f: &Feature, sessions: &Sessions) -> Vec<Shape> {
     let mut out = Vec::new();
     for w in f.steps.windows(2) {
         let (a, b) = (&w[0], &w[1]);
-        let (mut in_order, mut reversed) = (0usize, 0usize);
+        let (mut both, mut reversed) = (0i64, 0i64);
+        let mut users: HashSet<&str> = HashSet::new();
         for s in sessions.values() {
             let Some(v) = s.features.get(&f.key) else {
                 continue;
             };
             if let (Some(ta), Some(tb)) = (v.units.get(a), v.units.get(b)) {
-                if tb < ta {
-                    reversed += 1;
-                } else {
-                    in_order += 1;
-                }
+                both += 1;
+                reversed += i64::from(tb < ta);
+                users.insert(s.user.as_str());
             }
         }
-        if in_order + reversed < MIN_USERS || reversed <= in_order {
+        if reversed == 0 {
             continue;
         }
         let mut steps = f.steps.clone();
@@ -201,73 +254,82 @@ fn step_order(f: &Feature, sessions: &Sessions) -> Vec<Finding> {
         ) {
             steps.swap(i, j);
         }
-        out.push(Finding {
+        out.push(Shape {
             kind: "step_order",
-            level: "warning",
-            feature: Some(f.key.clone()),
-            message: format!(
-                "in `{}`, `{b}` usually happens before `{a}`, not after",
+            feature: f.key.clone(),
+            with: None,
+            measure: format!("sessions that did both and did `{b}` before `{a}`"),
+            share: reversed as f64 / both as f64,
+            interval: crate::stats::wilson(reversed, both),
+            sessions: both,
+            users: users.len() as i64,
+            groups: Vec::new(),
+            change: format!(
+                "# The other order (or check the app if `{a}` should come first):\n- key: {}\n  steps: {steps:?}",
                 f.key
             ),
-            evidence: format!(
-                "{reversed} of {} sessions that did both did `{b}` first (30 days)",
-                in_order + reversed
-            ),
-            fix: Some(format!(
-                "# The observed order (or check the app if `{a}` should come first):\n- key: {}\n  steps: {steps:?}",
-                f.key
-            )),
-            impact: reversed as i64,
         });
     }
     out
 }
 
-fn too_small(m: &FeatureMap, sessions: &Sessions, relations: &[Relation]) -> Vec<Finding> {
+/// The pairs of features used together, the highest shares first, and how
+/// many more there are.
+fn merge(m: &FeatureMap, sessions: &Sessions, relations: &[Relation]) -> (Vec<Shape>, usize) {
     let defs: HashMap<&str, &Feature> = m.features.iter().map(|f| (f.key.as_str(), f)).collect();
-    let mut out = Vec::new();
-    for r in relations {
-        let either = r.sessions_first + r.sessions_then - r.together;
-        if either <= 0 || (r.together as f64) < MERGE_SHARE * either as f64 {
-            continue;
-        }
-        let (Some(a), Some(b)) = (defs.get(r.first.as_str()), defs.get(r.then.as_str())) else {
-            continue;
-        };
-        if users_of(sessions, &a.key) < MIN_USERS || users_of(sessions, &b.key) < MIN_USERS {
-            continue;
-        }
-        let routes: Vec<&str> = a
-            .entry
-            .routes
-            .iter()
-            .chain(&b.entry.routes)
-            .map(String::as_str)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let mut renamed: Vec<&str> = a.renamed_from.iter().map(String::as_str).collect();
-        renamed.push(b.key.as_str());
-        out.push(Finding {
-            kind: "too_small",
-            level: "warning",
-            feature: Some(b.key.clone()),
-            message: format!(
-                "`{}` and `{}` are almost always used together: they are probably one feature",
-                a.key, b.key
-            ),
-            evidence: format!(
-                "{} of the {either} sessions that use either use both (30 days)",
-                r.together
-            ),
-            fix: Some(format!(
-                "# Merge `{}` into `{}` and delete the `{}` entry:\n- key: {}\n  entry:\n    routes: {routes:?}\n  renamed_from: {renamed:?}",
-                b.key, a.key, b.key, a.key
-            )),
-            impact: r.together,
-        });
-    }
-    out
+    let either = |r: &Relation| r.sessions_first + r.sessions_then - r.together;
+    let mut pairs: Vec<(&Relation, &Feature, &Feature)> = relations
+        .iter()
+        .filter(|r| r.together > 0 && either(r) > 0)
+        .filter_map(|r| Some((r, *defs.get(r.first.as_str())?, *defs.get(r.then.as_str())?)))
+        .collect();
+    pairs.sort_by(|(x, ..), (y, ..)| {
+        low(y.together, either(y))
+            .total_cmp(&low(x.together, either(x)))
+            .then(y.together.cmp(&x.together))
+    });
+    let more = pairs.len().saturating_sub(MAX_PER_KIND);
+    pairs.truncate(MAX_PER_KIND);
+    let users_of = |key: &str| {
+        sessions
+            .values()
+            .filter(|s| s.features.contains_key(key))
+            .map(|s| s.user.as_str())
+            .collect::<HashSet<_>>()
+            .len() as i64
+    };
+    let out = pairs
+        .into_iter()
+        .map(|(r, a, b)| {
+            let routes: Vec<&str> = a
+                .entry
+                .routes
+                .iter()
+                .chain(&b.entry.routes)
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let mut renamed: Vec<&str> = a.renamed_from.iter().map(String::as_str).collect();
+            renamed.push(b.key.as_str());
+            Shape {
+                kind: "merge",
+                feature: b.key.clone(),
+                with: Some(a.key.clone()),
+                measure: "sessions that use either and use both".to_owned(),
+                share: r.together as f64 / either(r) as f64,
+                interval: crate::stats::wilson(r.together, either(r)),
+                sessions: either(r),
+                users: users_of(&a.key).min(users_of(&b.key)),
+                groups: Vec::new(),
+                change: format!(
+                    "# Merge `{}` into `{}` and delete the `{}` entry:\n- key: {}\n  entry:\n    routes: {routes:?}\n  renamed_from: {renamed:?}",
+                    b.key, a.key, b.key, a.key
+                ),
+            }
+        })
+        .collect();
+    (out, more)
 }
 
 #[cfg(test)]
@@ -332,39 +394,41 @@ mod tests {
     }
 
     #[test]
-    fn planted_shapes_are_found_with_fixes() {
+    fn planted_shapes_are_given_with_their_numbers_and_the_change() {
         let m = map();
         let s = sessions();
         let rel = crate::relations::infer(&m, &s);
-        let f = findings(&m, &s, &rel);
-        let kinds: Vec<(&str, Option<&str>)> =
-            f.iter().map(|x| (x.kind, x.feature.as_deref())).collect();
-        assert!(kinds.contains(&("too_big", Some("billing"))), "{kinds:?}");
-        assert!(kinds.contains(&("step_order", Some("cart"))), "{kinds:?}");
+        let (all, _) = candidates(&m, &s, &rel);
+        let one = |kind: &str, feature: &str| {
+            all.iter()
+                .find(|x| x.kind == kind && x.feature == feature)
+                .unwrap()
+        };
+        // The former findings: 20 users, a quarter of the sessions in each
+        // group, 90% of co-use, most sessions in the other order.
+        let big = one("split", "billing");
+        assert!(big.users >= 20 && big.groups.len() == 2, "{big:?}");
+        assert!(big.groups.iter().all(|g| g.share >= 0.25 && g.users >= 20));
         assert!(
-            kinds.contains(&("too_small", Some("checkout"))),
-            "{kinds:?}"
-        );
-        let big = f.iter().find(|x| x.kind == "too_big").unwrap();
-        let fix = big.fix.as_deref().unwrap();
-        assert!(
-            fix.contains("/billing/invoices") && fix.contains("/billing/cards"),
-            "{fix}"
+            big.change.contains("/billing/invoices") && big.change.contains("/billing/cards"),
+            "{big:?}"
         );
         // The shared landing page is not a reason to keep them together.
-        assert!(!fix.contains("\"/billing\""), "{fix}");
-        let order = f.iter().find(|x| x.kind == "step_order").unwrap();
-        assert!(
-            order
-                .fix
-                .as_deref()
-                .unwrap()
-                .contains("[\"item_added\", \"cart_opened\"]")
-        );
+        assert!(!big.change.contains("\"/billing\""), "{big:?}");
+        let both = all
+            .iter()
+            .find(|x| x.kind == "merge" && x.with.as_deref() == Some("cart"))
+            .unwrap();
+        assert_eq!(both.feature, "checkout");
+        assert!(both.share >= 0.9 && both.users >= 20, "{both:?}");
+        let order = one("step_order", "cart");
+        assert!(order.share > 0.5 && order.sessions >= 20, "{order:?}");
+        assert!(order.change.contains("[\"item_added\", \"cart_opened\"]"));
+        assert!(all.iter().all(|x| x.interval.is_some()));
     }
 
     #[test]
-    fn mixed_use_and_small_samples_suggest_nothing() {
+    fn mixed_use_has_nothing_to_split_and_a_small_sample_says_its_size() {
         let m = map();
         let mut s = sessions();
         // Everyone does both billing pages, in the declared step order.
@@ -379,15 +443,15 @@ mod tests {
             );
         }
         let rel = crate::relations::infer(&m, &s);
-        let f = findings(&m, &s, &rel);
-        assert!(
-            !f.iter()
-                .any(|x| x.kind == "too_big" || x.kind == "step_order"),
-            "{f:?}"
-        );
-        // Under 20 users nothing is judged.
+        let (all, _) = candidates(&m, &s, &rel);
+        assert!(all.iter().all(|x| x.kind == "merge"), "{all:?}");
+        // Ten sessions are not hidden: their size and a wide interval say
+        // how little they mean.
         let few: Sessions = sessions().into_iter().take(10).collect();
         let rel = crate::relations::infer(&m, &few);
-        assert!(findings(&m, &few, &rel).is_empty());
+        let (all, _) = candidates(&m, &few, &rel);
+        let order = all.iter().find(|x| x.kind == "step_order").unwrap();
+        assert_eq!((order.sessions, order.users), (10, 10));
+        assert!(order.interval.unwrap().0 < 0.75, "{order:?}");
     }
 }

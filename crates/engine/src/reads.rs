@@ -10,7 +10,8 @@ use super::*;
 /// What the last 7 days say about a feature map (#221).
 #[derive(Debug, Default)]
 pub struct MapLive {
-    /// (feature, uses, users).
+    /// (feature, uses, users): the uses are everyone's, the users leave
+    /// visitors and the team out (#1167).
     pub uses: Vec<(String, i64, i64)>,
     /// (success event, hits).
     pub success_hits: Vec<(String, i64)>,
@@ -30,7 +31,8 @@ pub async fn map_live(q: &QueryEngine, project: &str, map: Option<&FeatureMap>) 
     let since = (Utc::now() - Duration::days(7)).format("%Y-%m-%d");
     let src = source(Some(m));
     let uses = format!(
-        "SELECT feature, count(*) AS n, count(DISTINCT distinct_id) AS u FROM {src} \
+        "SELECT feature, count(*) AS n, \
+         count(DISTINCT CASE WHEN {USER} AND NOT is_internal(distinct_id) THEN distinct_id END) AS u FROM {src} \
          WHERE date >= '{since}' AND feature IS NOT NULL GROUP BY feature"
     );
     let roles = format!(
@@ -216,6 +218,29 @@ pub async fn recent_activity(q: &QueryEngine, project: &str) -> (i64, Option<Str
         .ok()
         .and_then(|r| r.rows.into_iter().next());
     row.map_or((0, None), |r| (int(&r, "n"), text(&r, "last")))
+}
+
+/// When production's last event arrived (Unix seconds), over the last 28
+/// days. The last day is read first: it is enough for an app in use.
+/// None when there is none or it could not be read.
+pub async fn last_event(q: &QueryEngine, project: &str) -> Option<i64> {
+    for days in [1, 28] {
+        let since = (Utc::now() - Duration::days(days)).format("%Y-%m-%d");
+        let sql = format!(
+            "SELECT CAST(max(date_part('epoch', timestamp)) AS BIGINT) AS last FROM events \
+             WHERE date >= '{since}' AND environment = 'production'"
+        );
+        let r = q.sql(project, &sql).await.ok()?;
+        let last = r
+            .rows
+            .first()
+            .and_then(|x| x.get("last"))
+            .and_then(Value::as_i64);
+        if last.is_some() {
+            return last;
+        }
+    }
+    None
 }
 
 /// `scheme://host` most page views of the last 7 days came from, as

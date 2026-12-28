@@ -23,7 +23,7 @@ use super::{Access, Caller, Command, Error, Host};
 pub mod activity;
 mod checklist;
 pub use activity::{Activity, GetActivity, Note, project_activity};
-pub use checklist::{By, ProjectSetup, ProjectStep, RELEASE_SEEN, with_map_score};
+pub use checklist::{By, ProjectSetup, ProjectStep, RELEASE_SEEN, with_map_coverage};
 
 /// The settings where the server keeps the admin token's last client and
 /// use, when a client named itself (#778).
@@ -32,10 +32,10 @@ pub const ADMIN_CLIENT: &str = "admin_token_last_client";
 pub const ADMIN_USED: &str = "admin_token_last_used";
 
 /// The input of `setup.status`: the setup is the instance's; `project`
-/// adds that project's feature map health score to its checklist (#799).
+/// adds what that project's feature map covers to its checklist (#799).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatusInput {
-    /// The project whose map score to measure.
+    /// The project whose map to measure.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -172,7 +172,7 @@ impl Command for Get {
         if let Some(p) = i.project.as_deref()
             && let Some(ps) = s.projects.iter_mut().find(|ps| ps.id == p)
         {
-            with_map_score(host, ps).await;
+            with_map_coverage(host, ps).await;
         }
         Ok(s)
     }
@@ -256,7 +256,7 @@ const PROJECT_STEPS: [(&str, How, &str); 4] = [
             tool: "verify",
             section: "2. SDK",
         },
-        "Pass the app's release (git SHA or version, from the build) to the SDK, deploy and load a page: each event then carries it, and the verdicts come from that.",
+        "Pass the app's release (git SHA or version, from the build) to the SDK, deploy and load a page: each event then carries it, and releases are compared from that.",
     ),
 ];
 
@@ -505,11 +505,23 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
         needs_operator,
     };
     [
+        // First: the best moment to choose is while the agent and its
+        // owner are talking (#1142).
+        (
+            w.f.rules_settled(),
+            s(
+                "rules",
+                "Agree with your user on what deserves an alert, and propose an answer to each question from the drafts (`view: drafts`): when is the app used, and when is silence normal? After how long is silence a problem? Which actions must never fail? Who is told, where, and what may wait? Without an answer, a draft stays a draft; if they want none, record it (`action: decline`).",
+                Some("alert_rules"),
+                None,
+                true,
+            ),
+        ),
         (
             w.f.deploys,
             s(
                 "release_step",
-                "Optional: each deploy recorded with its time and commit range, for release notes and the GitHub write-back (verdicts already come from the SDK's release).",
+                "Optional: each deploy recorded with its time and commit range, for release notes and the GitHub write-back (releases are already compared from the SDK's release).",
                 Some("rotate_deploy_hook"),
                 None,
                 false,
@@ -559,7 +571,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             alerts,
             s(
                 "alerts",
-                "Know when an app is down or traffic stops: one alert channel for the instance serves every project.",
+                "Know when an app is down or an alert rule fires: one alert channel for the instance serves every project.",
                 Some("set_alerts"),
                 Some("ops"),
                 true,

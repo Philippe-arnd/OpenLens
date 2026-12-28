@@ -2,12 +2,13 @@
 //! worked. Three rows: the goals and how far along they are (or the
 //! Goals page's suggested target), the tickets the agent filed from
 //! findings and recorded (D-166) with the release that shipped them and
-//! the effect measured 14 days later,
+//! what the finding on them says,
 //! and the flags running with their cohort result. An empty row says how
 //! the loop works in one sentence and offers one action; when all three
 //! are empty, one row says it for the three. On a share link
 //! the actions and the issue links, which need a login, are left out.
 
+use crate::features::difference_words;
 use crate::*;
 use openlens_engine::commands::in_flight::{GoalProgress, InFlight, Measured, Running, Stage};
 
@@ -79,9 +80,8 @@ fn more(n: usize) -> Markup {
 
 fn status_tag(status: &str) -> Markup {
     let tone = match status {
-        "reached" | "on track" => "good",
-        "at risk" => "warn",
-        "off track" => "bad",
+        "reached" => "good",
+        "missed" => "bad",
         _ => "info",
     };
     html! { span class={ "tag tone-" (tone) } { (status) } }
@@ -94,11 +94,11 @@ fn goal(g: &GoalProgress) -> Markup {
             span { (g.label) ": " }
             @match (g.current, g.progress()) {
                 (Some(now), Some(frac)) => {
-                    strong { (fmt(now)) } " now, target " (fmt(g.target)) " by " (g.deadline)
+                    strong { (fmt(now)) } " now, target " (crate::goals::kpi_limit(g.target, g.share)) " by " (g.deadline)
                     // From the value when the goal was set to the target.
-                    (super::bar_with(frac, &format!("{:.0}% of the way", frac * 100.0)))
+                    (super::bar_with(frac, &format!("{} of the way", pct(frac))))
                 }
-                _ => { "target " (fmt(g.target)) " by " (g.deadline) span.muted { " · measured within the hour" } }
+                _ => { "target " (crate::goals::kpi_limit(g.target, g.share)) " by " (g.deadline) span.muted { " · measured within the hour" } }
             }
             @if let Some(s) = &g.status { " " (status_tag(s)) }
         }
@@ -119,7 +119,7 @@ fn goals(pid: &str, d: &InFlight) -> Markup {
     let body = match &d.suggestion {
         Some(s) => html! {
             p.muted.small {
-                "Suggested: " (s.label) " at " (crate::goals::kpi_fmt(s.target, s.share))
+                "Suggested: " (s.label) " at " (crate::goals::kpi_limit(s.target, s.share))
                 ", from " (crate::goals::kpi_fmt(s.current, s.share)) " now."
             }
         },
@@ -144,15 +144,15 @@ fn ticket(t: &Measured) -> Markup {
             br;
             span.muted.small {
                 @match &t.stage {
-                    Stage::Open => { "Issue open: measured 14 days after the release that ships it." }
+                    Stage::Open => { "Issue open: it can be measured from the release that ships it." }
                     Stage::Closed { day } => { "Closed on " (day) ", waiting for a release to ship it." }
-                    Stage::Shipped { release, measure_on } => {
-                        "Shipped in " code { (release) } "; the effect is measured on " (measure_on) "."
+                    Stage::Shipped { release, since } => {
+                        "Shipped in " code { (release) } " on " (since) ". Not analysed yet."
                     }
-                    Stage::Measured { release, word, evidence } => {
+                    Stage::Measured { release, word, evidence, by } => {
                         @if !release.is_empty() { "Shipped in " code { (release) } ": " }
                         @let tone = match word.as_str() { "improved" => "good", "worse" => "bad", _ => "info" };
-                        span class={ "tag tone-" (tone) } { (word) } " " (evidence)
+                        span class={ "tag tone-" (tone) } { (word) } " " (evidence) @if !by.is_empty() { " (" (by) ")" }
                     }
                 }
             }
@@ -164,10 +164,7 @@ fn tickets(pid: &str, b: &Board) -> Markup {
     let d = &b.in_flight;
     if !d.tickets.is_empty() {
         let n = d.tickets.len() + d.more_tickets;
-        let title = format!(
-            "{n} {} being measured",
-            if n == 1 { "ticket" } else { "tickets" }
-        );
+        let title = format!("{n} {} followed", if n == 1 { "ticket" } else { "tickets" });
         let body = html! {
             ul.plain-list { @for t in &d.tickets { (ticket(t)) } }
             (more(d.more_tickets))
@@ -182,8 +179,8 @@ fn tickets(pid: &str, b: &Board) -> Markup {
     // OpenLens files no ticket (D-166): the agent files it and records it.
     row(
         "task",
-        "No ticket being measured",
-        html! { p.muted.small { "Ask your agent to file a card as an issue; it will appear here, and 14 days after the release that ships it, its effect." } },
+        "No ticket followed",
+        html! { p.muted.small { "Ask your agent to file a card as an issue; it will appear here, with the release that ships it and what your agent concludes." } },
         Some((format!("/p/{pid}/tickets"), "Tickets")),
     )
 }
@@ -196,12 +193,14 @@ fn flag(r: &Running) -> Markup {
             span.small {
                 @match &r.cohort {
                     Some(c) => {
-                        "Sessions with errors " (pct(c.with.error_rate)) " with it, " (pct(c.without.error_rate)) " without; "
+                        "Sessions with errors " (pct(c.with.error_rate)) " with it, " (pct(c.without.error_rate)) " without: "
+                        (difference_words(c.with.error_rate - c.without.error_rate, c.errors_interval(), c.p_errors))
                         @if let (Some(w), Some(o)) = (c.with.value.rate, c.without.value.rate) {
-                            (if c.with.value.completion { "task completion " } else { "sessions with a completed task " })
-                            (pct(w)) " vs " (pct(o)) " · "
+                            "; " (if c.with.value.completion { "task completion " } else { "sessions with a completed task " })
+                            (pct(w)) " vs " (pct(o)) ": "
+                            (difference_words(w - o, c.value_interval(), c.p_value))
                         }
-                        (confidence(r.p()))
+                        "."
                     }
                     None => { span.muted { "No session carried it in the last 30 days yet." } }
                 }
@@ -229,26 +228,11 @@ fn flags(pid: &str, d: &InFlight) -> Markup {
     row("release", &title, body, Some((href, "Flags")))
 }
 
-/// A p-value in words: whether the difference can be trusted yet.
-fn confidence(p: Option<f64>) -> Markup {
-    match p {
-        None => {
-            html! { span.muted title="Fewer than 30 sessions on one side" { "too few sessions" } }
-        }
-        Some(p) if p < openlens_engine::stats::ALPHA => {
-            html! { strong title=(format!("p = {p:.3}")) { "significant" } }
-        }
-        Some(p) => {
-            html! { span.muted title=(format!("p = {p:.3}")) { "not yet (p = " (format!("{p:.2}")) ")" } }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use openlens_engine::commands::in_flight::Suggestion;
-    use openlens_engine::{CohortStats, FlagCohort, Insight};
+    use openlens_engine::{CohortStats, FlagCohort};
 
     /// The card's three rows, in order.
     fn rows(html: &str) -> Vec<String> {
@@ -275,25 +259,7 @@ mod tests {
         }
         assert_eq!(r.matches(r#"class="btn sm""#).count(), 3, "{r}");
         assert!(!r.contains('%') && !r.contains("<ul"), "{r}");
-        // With a card on the board, nothing offers to create a ticket
-        // (D-166): the agent files it.
-        let b = Board {
-            insights: vec![Insight {
-                kind: "churn_point",
-                title: "t".into(),
-                evidence: String::new(),
-                next_step: String::new(),
-                score: 1.0,
-                subject: "billing".into(),
-                figure: None,
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            }],
-            ..Board::default()
-        };
-        let html = card(&b);
-        let rs = rows(&html);
-        let r = &rs[0];
+        // Nothing offers to create a ticket (D-166): the agent files it.
         assert!(!r.contains("/tickets/new"), "{r}");
         // A share link keeps the sentence and drops the actions.
         let shared = render_shared(|| in_flight("p1", &b)).into_string();
@@ -338,22 +304,23 @@ mod tests {
             target: 0.05,
             deadline: "2027-01-31".into(),
             current: Some(current),
-            status: Some("on track".into()),
+            status: Some("open".into()),
         };
         let measured = |stage: Stage| Measured {
             title: "Fix checkout".into(),
             issue: (12, "https://github.com/o/r/issues/12".into()),
             stage,
         };
-        let stats = |error_rate: f64, tasks: f64| CohortStats {
+        let stats = |error_rate: f64, tasks: f64, sessions: i64| CohortStats {
+            sessions,
             error_rate,
             tasks_per_session: tasks,
             ..CohortStats::default()
         };
-        let cohort = |flag: &str, p: f64| FlagCohort {
+        let cohort = |flag: &str, n: i64, p: f64| FlagCohort {
             flag: flag.into(),
-            with: stats(0.021, 2.6),
-            without: stats(0.034, 2.4),
+            with: stats(0.021, 2.6, n),
+            without: stats(0.034, 2.4, n),
             p_errors: Some(p),
             p_tasks: None,
             p_value: None,
@@ -364,12 +331,13 @@ mod tests {
                 tickets: vec![
                     measured(Stage::Shipped {
                         release: "v2.1".into(),
-                        measure_on: "2026-12-05".into(),
+                        since: "2026-12-05".into(),
                     }),
                     measured(Stage::Measured {
                         release: "v2.0".into(),
                         word: "improved".into(),
                         evidence: "4.0% before → 2.9% after".into(),
+                        by: "by agent \"wiring\", 27 Dec 2026".into(),
                     }),
                 ],
                 more_tickets: 2,
@@ -377,12 +345,12 @@ mod tests {
                     Running {
                         key: "new-cart".into(),
                         rollout: 20,
-                        cohort: Some(cohort("new-cart", 0.001)),
+                        cohort: Some(cohort("new-cart", 10_000, 0.004)),
                     },
                     Running {
                         key: "dark-nav".into(),
                         rollout: 50,
-                        cohort: Some(cohort("dark-nav", 0.4)),
+                        cohort: Some(cohort("dark-nav", 40, 0.4)),
                     },
                 ],
                 ..InFlight::default()
@@ -398,7 +366,7 @@ mod tests {
             g.contains("2 goals") && g.contains(&pct(0.09)) && g.contains(&pct(0.06)),
             "{g}"
         );
-        assert!(g.contains(&pct(0.05)) && g.contains("on track"), "{g}");
+        assert!(g.contains("target 5%") && g.contains("open"), "{g}");
         let widths: Vec<f64> = g
             .split(r#"class="fg" width=""#)
             .skip(1)
@@ -406,22 +374,27 @@ mod tests {
             .collect();
         assert_eq!(widths.len(), 2, "{g}");
         assert!(widths[1] > widths[0], "{widths:?}");
-        // Tickets: the release, the day it is measured, then the effect.
+        // Tickets: the release and its day, then what was concluded and
+        // by whom.
         let t = &rs[1];
         assert!(
-            t.contains("4 tickets being measured") && t.contains("And 2 more"),
+            t.contains("4 tickets followed") && t.contains("And 2 more"),
             "{t}"
         );
         assert!(t.contains("v2.1") && t.contains("2026-12-05"), "{t}");
         assert!(
-            t.contains("v2.0") && t.contains("improved") && t.contains("2.9% after"),
+            t.contains("v2.0")
+                && t.contains("improved")
+                && t.contains("2.9% after")
+                && t.contains("27 Dec 2026"),
             "{t}"
         );
         assert!(
             t.contains(r#"href="https://github.com/o/r/issues/12""#),
             "{t}"
         );
-        // Flags: both sides of each cohort and whether it can be trusted.
+        // Flags: both sides of each cohort, the difference, its interval
+        // and its p, with no word on them.
         let f = &rs[2];
         let (first, second) = f.split_at(f.find("dark-nav").unwrap());
         assert!(
@@ -429,10 +402,18 @@ mod tests {
             "{first}"
         );
         assert!(
-            first.contains("significant") && !first.contains("not yet"),
+            first.contains("−1.3 points (−") && first.contains("p = 0.004"),
             "{first}"
         );
-        assert!(second.contains("not yet"), "{second}");
+        // A few sessions: the interval holds zero, and it is still given.
+        assert!(
+            second.contains("−1.3 points (−") && second.contains(" to +"),
+            "{second}"
+        );
+        assert!(!first.contains(" to +"), "{first}");
+        for word in ["significant", "not yet", "too few"] {
+            assert!(!rs[2].contains(word), "{word}: {}", rs[2]);
+        }
         // Populated rows keep their sentences out: no empty-state titles.
         assert!(
             !html.contains("No goal yet") && !html.contains("No flag running"),

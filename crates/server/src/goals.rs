@@ -20,22 +20,20 @@ use crate::web::html_page;
 /// Hourly (#272): breached guardrails become incidents (and close when
 /// they recover), objectives past their period are archived with the
 /// final values, and a snapshot feeds the board banner and the digest.
-pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project, alert: bool) {
+pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project) {
     let Ok(ev) = Box::pin(cmd::evaluate(state, p, "UTC")).await else {
         return;
     };
-    if alert {
-        for c in cmd::guard_checks(&ev) {
-            Box::pin(openlens_engine::commands::alerts::track(
-                state, &p.id, &p.name, &c.rule, c.breached, &c.text, 0,
-            ))
-            .await;
-        }
+    for c in cmd::guard_checks(&ev) {
+        Box::pin(openlens_engine::commands::alerts::track(
+            state, &p.id, &p.name, &c.rule, c.breached, &c.text, 0,
+        ))
+        .await;
     }
     cmd::close_periods(&state.meta, &p.id, &ev);
 }
 
-/// The last hourly snapshot: (objectives at risk, goal lines with status).
+/// The last hourly snapshot: (objectives missed, goal lines with status).
 pub(crate) fn snapshot(state: &AppState, project: &str) -> (Vec<String>, Vec<(String, String)>) {
     cmd::snapshot(&state.meta, project)
 }
@@ -215,6 +213,14 @@ pub(crate) async fn create_objective(
     }
 }
 
+/// The page shown when a goal or an objective is still there.
+fn not_removed(e: &Error) -> Response {
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message("Not removed", &e.to_string()),
+    )
+}
+
 /// `POST /p/{id}/objectives/{oid}/delete` (admins): `goals.delete_objective`,
 /// once `remove` is typed in its dialog (#681).
 pub(crate) async fn delete_objective(
@@ -231,7 +237,9 @@ pub(crate) async fn delete_objective(
         project: id.clone(),
         objective: oid.clone(),
     };
-    let _ = cmd::DeleteObjective::run(&state, &Caller::default(), input).await;
+    if let Err(e) = cmd::DeleteObjective::run(&state, &Caller::default(), input).await {
+        return not_removed(&e);
+    }
     crate::privacy::audit(&state, &headers, Some(&id), "objective.remove", &oid);
     Redirect::to(&format!("/p/{id}/goals")).into_response()
 }
@@ -252,7 +260,9 @@ pub(crate) async fn delete(
         project: id.clone(),
         goal: gid.clone(),
     };
-    let _ = cmd::Delete::run(&state, &Caller::default(), input).await;
+    if let Err(e) = cmd::Delete::run(&state, &Caller::default(), input).await {
+        return not_removed(&e);
+    }
     crate::privacy::audit(&state, &headers, Some(&id), "goal.remove", &gid);
     Redirect::to(&format!("/p/{id}/goals")).into_response()
 }

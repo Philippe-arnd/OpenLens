@@ -98,6 +98,8 @@ pub(crate) struct Identity {
     pub(crate) persons: Arc<MemTable>,
     /// The people of `persons` marked internal, for `is_internal`.
     pub(crate) internal: internal::Internal,
+    /// Who counts as a user, for `is_user` (#1163).
+    pub(crate) users: Arc<internal::Users>,
     /// The same aliases as a lookup, anon id to user, shared by every query.
     pub(crate) lookup: Arc<HashMap<String, String>>,
     /// Read from the [`IdentitySource`], not derived from the files.
@@ -232,11 +234,15 @@ fn build(rows: &IdentityRows, from_source: bool) -> Result<Identity, QueryError>
             .map(|p| p.person.clone())
             .collect(),
     );
+    let users = Arc::new(internal::Users::new(
+        rows.persons.iter().map(|p| (p.person.as_str(), p.internal)),
+    ));
     let lookup: HashMap<String, String> = rows.aliases.iter().cloned().collect();
     Ok(Identity {
         aliases: Arc::new(aliases),
         persons: Arc::new(persons),
         internal,
+        users,
         lookup: Arc::new(lookup),
         from_source,
     })

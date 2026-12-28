@@ -1,6 +1,7 @@
 //! Routing per channel (#800 PR 3, D-128 "Routing"): which messages a
 //! channel takes. Per channel: the rules (grouped as the alert settings
-//! are: down, cert, traffic, failing, regressions, budget, jobs, status),
+//! are: down, cert, regressions (a goal's guardrail), budget, jobs, status,
+//! and `rules` for the alert rules the project wrote, #1139),
 //! the environments, the projects (an instance channel only), a minimum
 //! severity, the resolutions, and whether quiet hours hold its messages.
 //!
@@ -8,8 +9,8 @@
 //! existed: every rule, production and the monitored environments at their
 //! `notify` level (#410, decided before the channel is asked), every
 //! project, every severity, the resolutions, and quiet hours respected.
-//! *Down*, an expired certificate and a failing key action are never held
-//! by quiet hours, whatever the channel says (they never were).
+//! *Down*, an expired certificate and an urgent rule are never held by
+//! quiet hours, whatever the channel says.
 //!
 //! The filter ([`Routing::accepts`]) is a pure function of the routing and
 //! the message; the host sends to [`routed`]'s channels only.
@@ -21,18 +22,18 @@ use super::config::Config;
 use super::{Message, mask};
 use crate::environments::split_incident_rule;
 use crate::maintenance::PRODUCTION;
+use crate::rules::Measure;
 
 /// The rule groups a channel may be limited to, in the order the forms
 /// list them.
-pub const RULE_GROUPS: [&str; 8] = [
+pub const RULE_GROUPS: [&str; 7] = [
     "down",
     "cert",
-    "traffic",
-    "failing",
     "regressions",
     "budget",
     "jobs",
     "status",
+    "rules",
 ];
 
 /// A channel whose last this many messages all failed is flagged on the
@@ -50,8 +51,8 @@ const MAX_PROJECTS: usize = 100;
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
-    /// A test, a regression the board found, a slower job, a status page
-    /// announcement or planned maintenance.
+    /// A test, a goal's guardrail, a status page announcement or planned
+    /// maintenance.
     #[default]
     Info,
     /// Anything else.
@@ -88,8 +89,7 @@ impl Severity {
         match check {
             "down" | "cert_expired" => Self::Critical,
             "test" | "maintenance" | "announcement" => Self::Info,
-            c if c.starts_with("insight:") || c.starts_with("guardrail:") => Self::Info,
-            c if c.starts_with("job:") && c.ends_with(":slower") => Self::Info,
+            c if c.starts_with("guardrail:") => Self::Info,
             _ => Self::Warning,
         }
     }
@@ -103,13 +103,11 @@ pub fn rule_group(check: &str) -> Option<&'static str> {
     Some(match check {
         "down" => "down",
         "cert" | "cert_expired" => "cert",
-        "traffic" => "traffic",
-        "failing" => "failing",
         "maintenance" | "announcement" => "status",
-        _ if starts("key:") || starts("route:") || starts("dep:") => "failing",
-        _ if starts("insight:") || starts("guardrail:") || starts("error:") => "regressions",
+        _ if starts("guardrail:") => "regressions",
         _ if starts("budget_") => "budget",
         _ if starts("job:") => "jobs",
+        _ if starts(crate::rules::PREFIX) || starts(crate::commands::orders::PREFIX) => "rules",
         _ => return None,
     })
 }
@@ -188,6 +186,11 @@ impl Routing {
     /// the project's and quiet hours'.
     #[must_use]
     pub fn accepts(&self, msg: &Message) -> bool {
+        self.takes(msg, None)
+    }
+
+    /// [`Self::accepts`], for a message that is in the group `also` too.
+    fn takes(&self, msg: &Message, also: Option<&str>) -> bool {
         if !self.serves(&msg.project) {
             return false;
         }
@@ -210,7 +213,10 @@ impl Routing {
             return false;
         }
         if !self.rules.is_empty()
-            && !rule_group(check).is_some_and(|g| self.rules.iter().any(|r| r == g))
+            && !rule_group(check)
+                .into_iter()
+                .chain(also)
+                .any(|g| self.rules.iter().any(|r| r == g))
         {
             return false;
         }
@@ -280,13 +286,24 @@ pub fn of(c: &AlertChannel) -> Routing {
     Config::parse(&c.config).routing
 }
 
+/// The other group of an alert rule, from what it measures (D-204): a rule
+/// on the jobs is also in `jobs`, one on the error budget in `budget`.
+fn measured_group(meta: &Meta, msg: &Message) -> Option<&'static str> {
+    match crate::rules::pass::measure(meta, &msg.project, &msg.rule)? {
+        Measure::JobGap | Measure::JobTime => Some("jobs"),
+        Measure::ErrorBudget => Some("budget"),
+        _ => None,
+    }
+}
+
 /// The channels that take this message: those that serve its project
 /// ([`super::effective`]) and whose routing accepts it.
 #[must_use]
 pub fn routed(meta: &Meta, msg: &Message) -> Vec<AlertChannel> {
+    let also = measured_group(meta, msg);
     super::effective(meta, &msg.project)
         .into_iter()
-        .filter(|c| of(c).accepts(msg))
+        .filter(|c| of(c).takes(msg, also))
         .collect()
 }
 

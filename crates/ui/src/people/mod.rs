@@ -10,7 +10,10 @@ use crate::*;
 
 mod accounts;
 mod churn;
+mod recurring;
 mod retention;
+mod teams;
+mod usage;
 pub use churn::*;
 pub use retention::*;
 
@@ -46,7 +49,6 @@ fn plain_tile(label: &str, value: Markup, sub: String) -> Markup {
             sub,
             moved: None,
         },
-        false,
     )
 }
 
@@ -75,8 +77,8 @@ fn card(id: &str, title: &str, aside: Markup, body: Markup) -> Markup {
     }
 }
 
-/// Who the users are (#225): the key numbers and a world map of users
-/// per country, then devices, browsers, systems, languages and screens,
+/// Who comes (#225), logged in or not (#1168, D-193): the key numbers and
+/// a world map of the visitors per country, then devices, browsers, systems, languages and screens,
 /// and the accounts' health when the app sends `account` (#719).
 pub fn audience(
     p: &ProjectInfo<'_>,
@@ -93,7 +95,7 @@ pub fn audience(
             .find(|c| c.0 == iso)
             .map_or_else(|| iso.to_owned(), |c| c.1.to_owned())
     };
-    let users = a.users.max(1) as f64;
+    let everyone = a.all_visitors.max(1) as f64;
     // Five steps of one hue, on a square-root scale (a few big countries
     // would leave everyone else pale on a linear one).
     let step = |n: i64| -> u8 {
@@ -112,21 +114,21 @@ pub fn audience(
         };
         let body = html! {
             @if rows.is_empty() { p.muted.small { "Nothing yet." } }
-            @else { (share_rows(rows.iter().take(8), users)) }
+            @else { (share_rows(rows.iter().take(8), everyone)) }
         };
         card(id, title, aside, body)
     };
     let tiles = html! {
-        (plain_tile("Users with a page view", html! { (compact(a.users)) }, format!("last 30 days, in {}", f.environment)))
+        (plain_tile("All visitors", html! { (compact(a.all_visitors)) }, format!("with a page view, last 30 days; {} of them users", compact(a.users))))
         (plain_tile("Countries", html! { (a.countries.len()) },
-            (if geo { "with at least one user" } else { "the country database is not installed" }).to_owned()))
+            (if geo { "with at least one visitor" } else { "the country database is not installed" }).to_owned()))
         @match a.countries.first() {
-            Some((iso, n)) => (plain_tile("Top country", html! { (name(iso)) small { (pct(*n as f64 / users)) } }, format!("{} users", compact(*n)))),
+            Some((iso, n)) => (plain_tile("Top country", html! { (name(iso)) small { (pct(*n as f64 / everyone)) } }, format!("{} visitors", compact(*n)))),
             None => (plain_tile("Top country", html! { "—" }, "no country known yet".to_owned())),
         }
         @match a.devices.first() {
-            Some((d, n)) => (plain_tile("Top device", html! { (d) small { (pct(*n as f64 / users)) } },
-                a.devices.get(1).map_or_else(|| format!("{} users", compact(*n)), |(d2, n2)| format!("then {d2}, {}", pct(*n2 as f64 / users))))),
+            Some((d, n)) => (plain_tile("Top device", html! { (d) small { (pct(*n as f64 / everyone)) } },
+                a.devices.get(1).map_or_else(|| format!("{} visitors", compact(*n)), |(d2, n2)| format!("then {d2}, {}", pct(*n2 as f64 / everyone))))),
             None => (plain_tile("Top device", html! { "—" }, "no device known yet".to_owned())),
         }
     };
@@ -136,23 +138,23 @@ pub fn audience(
         context_bar(p.id, b, f, "/audience", false),
         html! {
             div.board.people {
-                (head("Audience", html! { (compact(a.users)) " users with a page view in the last 30 days, in " strong { (f.environment) } ". IP addresses are used for the country and never stored." }))
+                (head("Audience", html! { (compact(a.all_visitors)) " visitors with a page view in the last 30 days, logged in or not, in " strong { (f.environment) } ". " (compact(a.users)) " of them are users: the board's " em { "Active users" } " counts users only, over its own period. IP addresses are used for the country and never stored." }))
                 (key_numbers(tiles))
                 section.card.pad.stack aria-labelledby="map-h" {
                     div.section-head { h2 id="map-h" { "Where they are" } }
                     @if !geo { p.small.muted { "The country database is not installed on this server (it ships in the Docker image; see the deploy guide), so countries are unknown." } }
-                    svg.world viewBox={ "0 0 " (w) " " (h) } role="img" aria-label="Users per country (the table below has the numbers)" {
+                    svg.world viewBox={ "0 0 " (w) " " (h) } role="img" aria-label="Visitors per country (the table below has the numbers)" {
                         @for (iso, cname, d) in world::COUNTRIES {
                             @let n = a.countries.iter().find(|c| c.0 == *iso).map_or(0, |c| c.1);
-                            path class={ "c" (step(n)) } d=(d) { title { (cname) ": " (compact(n)) (if n == 1 { " user" } else { " users" }) } }
+                            path class={ "c" (step(n)) } d=(d) { title { (cname) ": " (compact(n)) (if n == 1 { " visitor" } else { " visitors" }) } }
                         }
                     }
-                    div.legend-scale aria-hidden="true" { span { "fewer" } @for i in 1..=5u8 { i class={ "c" (i) } {} } span { "more users" } }
+                    div.legend-scale aria-hidden="true" { span { "fewer" } @for i in 1..=5u8 { i class={ "c" (i) } {} } span { "more visitors" } }
                     @if !a.countries.is_empty() {
                         details.table-view {
                             summary { "As a table" }
-                            div.scroll { table { thead { tr { th scope="col" { "Country" } (th_num("Users")) (th_num("Share")) } }
-                                tbody { @for (iso, n) in &a.countries { tr { th scope="row" { (name(iso)) " " span.muted.small { (iso) } } td.num { (compact(*n)) } td.num { (pct(*n as f64 / users)) } } } } } }
+                            div.scroll { table { thead { tr { th scope="col" { "Country" } (th_num("All visitors")) (th_num("Share")) } }
+                                tbody { @for (iso, n) in &a.countries { tr { th scope="row" { (name(iso)) " " span.muted.small { (iso) } } td.num { (compact(*n)) } td.num { (pct(*n as f64 / everyone)) } } } } } }
                         }
                     }
                     p.muted.small { "IP geolocation by " a href="https://db-ip.com" { "DB-IP" } " (CC BY 4.0). Map outlines: Natural Earth." }
@@ -164,7 +166,7 @@ pub fn audience(
                     (list("aud-lang", "Languages", &a.languages, None))
                     (list("aud-screens", "Screens", &a.screens, None))
                 }
-                @if let Some(x) = accounts { (accounts::section(x)) }
+                @if let Some(x) = accounts { (accounts::section(p.id, f, x)) (teams::section(x)) }
             }
         },
     )
@@ -201,9 +203,8 @@ pub fn acquisition(
     let total: i64 = rows.iter().map(|r| r.users).sum();
     let sum = |g: fn(&openlens_engine::AcquisitionRow) -> i64| rows.iter().map(g).sum::<i64>();
     let share = |part: i64, of: i64| part as f64 / of.max(1) as f64;
-    // The rows come ranked; the best is the first with a fair sample.
-    let fair = rows.iter().find(|r| r.users >= 20);
-    let best = fair.or(rows.first());
+    // The rows come ranked by users: the first brought the most.
+    let first = rows.first();
     // Anonymous visitors never linked are not users (#708): their columns
     // show only when the project has some.
     let visitors = sum(|r| r.visitors);
@@ -216,9 +217,9 @@ pub fn acquisition(
             (plain_tile("Signup rate", html! { (pct(share(signed_up, visitors + signed_up))) },
                 format!("{} signups for {} visitors never linked (a lower bound)", compact(signed_up), compact(visitors))))
         }
-        @if let Some(r) = best {
-            (plain_tile(&format!("Best {}", dim.to_lowercase()), html! { (r.value) small { (pct(r.value_rate())) } },
-                format!("of its {} users reached value{}", compact(r.users), if fair.is_some() { "" } else { " (a small sample)" })))
+        @if let Some(r) = first {
+            (plain_tile(&format!("Top {}", dim.to_lowercase()), html! { (r.value) small { (pct(r.value_rate())) } },
+                format!("of its {} users reached value", compact(r.users))))
         }
     };
     let mut cols = vec![Col::Shown(dim), Col::Num("Users")];
@@ -233,7 +234,7 @@ pub fn acquisition(
     let body = html! {
         @for r in rows {
             tr {
-                th scope="row" { span.mono { (r.value) } @if r.users < 20 { " " span.tag.tone-warn title="Under 20 users: the rates move a lot" { "low sample" } } }
+                th scope="row" { span.mono { (r.value) } }
                 td.num { (compact(r.users)) span.muted.small { " · " (pct(share(r.users, total))) } }
                 @if visitors > 0 {
                     td.num { (compact(r.visitors)) }
@@ -305,12 +306,14 @@ pub fn money(v: f64, cur: &str) -> String {
     if cur == "?" { n } else { format!("{n} {cur}") }
 }
 
-/// Revenue on success events (#231).
+/// Revenue on success events (#231), and recurring revenue when the app's
+/// server records its subscriptions (#1102).
 pub fn revenue(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
     r: Option<&openlens_engine::Revenue>,
+    subscriptions: Option<&openlens_engine::recurring::Recurring>,
 ) -> Markup {
     // A breakdown: each amount as a bar, the share of its currency's total.
     let table =
@@ -342,7 +345,9 @@ pub fn revenue(
         html! {
             div.board.people {
                 (head("Revenue", html! { "Amounts carried by success events (" code { "revenue" } " or " code { "value" } ", with an optional " code { "currency" } "), last 30 days, " strong { (f.environment) } "." }))
+                @if let Some(x) = subscriptions { (recurring::section(x)) }
                 @match r {
+                    None if subscriptions.is_some() => {}
                     // One explained empty state (#544): which event, with the snippet.
                     None => section.card.empty aria-labelledby="no-revenue" {
                         (crate::tables::empty_art())

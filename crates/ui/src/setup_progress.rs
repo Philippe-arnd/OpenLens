@@ -107,24 +107,30 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
             )),
         ),
         "release" => (
-            "The SDK tags every event with the app's release (its version or commit), so each release gets a verdict: healthy or regressed.",
+            "The SDK tags every event with the app's release (its version or commit), so each release is compared with the days before it.",
             prompt(format!(
                 "In {name} (OpenLens project `{id}`), pass the build's release (git SHA or version) to the OpenLens SDK as `release` (step 2 of `guide`), deploy, load a page, then run the MCP tool `verify`."
             )),
         ),
         "deploys" => (
-            "Optional: each deploy recorded with its time and commit range adds release notes and the verdict written back to GitHub. Verdicts work without it.",
+            "Optional: each deploy recorded with its time and commit range adds release notes and the finding written back to GitHub. Releases are compared without it.",
             prompt(format!(
                 "Optional: record each deploy of {name} (OpenLens project `{id}`): the deploy hook (MCP tool `rotate_deploy_hook`), or `openlens-cli release <version> --project {id} --commit <sha>` in the deploy step, with the same release the SDK sends. A push made with GITHUB_TOKEN (an auto-merge bot) starts no `on: push` workflow, so the GitHub Action would never run behind one: use the deploy hook or a `workflow_dispatch` call then."
             )),
         ),
         "alerts" => (
-            "Where OpenLens tells you the app is down or its traffic stopped: an email, a webhook or an ntfy topic. A channel set for the instance serves every project.",
+            "Where OpenLens tells you the app is down, or that one of your alert rules fires: an email, a webhook or an ntfy topic. A channel set for the instance serves every project.",
             link(
                 "Add a channel for this project, or one for every project.",
                 format!("/p/{}/settings/alerts", url_enc(id)),
                 "Alert channels",
             ),
+        ),
+        "rules" => (
+            "What deserves an alert is your choice: when silence is normal, after how long it is a problem, which actions must never fail. Your agent proposes rules from the app's own numbers and asks you.",
+            prompt(format!(
+                "For {name} (OpenLens project `{id}`), agree with me on the alert rules (step 8h of `guide`): read the drafts with the MCP tool `alert_rules` (view `drafts`), ask me the questions of that step with a proposed answer for each, set the rules I confirm with `set_alert_rule`, then tell me in plain words what is watched. If I want none, record it (action `decline`)."
+            )),
         ),
         "source_maps" => (
             "Errors show the original file and line instead of minified code.",
@@ -394,7 +400,8 @@ mod tests {
             total: 3,
             steps,
             watch_url: "/p/shop/setup".into(),
-            map_score: None,
+            map_coverage: None,
+            map_warnings: None,
         }
     }
 

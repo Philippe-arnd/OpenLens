@@ -61,7 +61,7 @@ pub fn handbook_page(p: &ProjectInfo<'_>, h: Option<&Handbook>, error: Option<&s
     )
 }
 
-/// One feature: its name linking to its page with its verdict, what it is
+/// One feature: its name linking to its page with its missed targets, what it is
 /// for, then its facts.
 fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
     let page = format!("/p/{}/features/{}", p.id, url_enc(&e.key));
@@ -69,12 +69,13 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
     html! {
         h3 id={ "f-" (e.key) } {
             a href=(page) { (e.name) }
-            @if let Some(x) = &e.health { " " span class={ "tag tone-" (x.tone) } { (x.label) } }
+            @if let Some(x) = &e.health { (crate::feature_health::target_tag(&x.targets)) }
         }
         @if let Some(purpose) = &e.purpose { p { (purpose) } }
         dl.facts {
             dt { "Health" } dd { (health_words(h, e)) }
             @if let Some(x) = &e.health { dt { "Numbers" } dd { (numbers(x).join(" · ")) } }
+            @if let Some(n) = &e.finding { dt { "Finding" } dd { (n.line()) } }
             @if let Some(o) = &e.owner {
                 dt { "Owner" }
                 dd {
@@ -84,6 +85,7 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
                         (None, Some(why)) => { span.muted { " (not routed: " (why) ")" } }
                         (None, None) => {}
                     }
+                    @if let Some(n) = e.owner_news { span.muted { ", " (n) } }
                 }
             }
             @if !e.outcomes.is_empty() {
@@ -164,8 +166,10 @@ mod tests {
             version: 2,
             health: None,
             tickets: &[],
+            findings: &Ok(std::collections::BTreeMap::new()),
             history: &history,
             users: &[],
+            digest_to: &[],
         });
         let html = handbook_page(&p, Some(&h), None).into_string();
         for part in [

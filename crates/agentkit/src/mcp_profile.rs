@@ -1,7 +1,7 @@
 //! MCP profiles (#716, D-115): which tools `openlens-cli mcp` serves.
 //!
 //! The product profile (the default) holds the method's tools: wiring,
-//! the feature map, the KPIs, releases and their verdict. The operations
+//! the feature map, the KPIs, releases and their findings. The operations
 //! profile holds running the app: uptime, the status page,
 //! announcements, maintenance, job check-ins, availability, capacity and
 //! the API tokens (#807).
@@ -13,7 +13,7 @@
 /// The set of tools one MCP server serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Profile {
-    /// The product tools: wiring, map, KPIs, releases and their verdict.
+    /// The product tools: wiring, map, KPIs, releases and their findings.
     Product,
     /// The operations tools: uptime, status page, announcements,
     /// maintenance, jobs, availability, capacity, API tokens.
@@ -22,18 +22,25 @@ pub enum Profile {
     All,
 }
 
-/// The product profile's tools. The release verdict and its inputs
+/// The product profile's tools. The release comparison and its inputs
 /// (`release_report`, `releases`, `routes`, `runtime`, `delivery`,
 /// `record_release`, `rotate_deploy_hook`) are the method's Control step.
 pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "accounts",
     "acquisition",
+    // The agent that wires an app also sets its rules (D-201).
+    "alert_rules",
+    "set_alert_rule",
+    "standing_orders",
     "list_approvals",
     "request_approval",
+    "agent_visitors",
     "audience",
     "board",
     "run_board_job",
+    "arm_release",
     "change_brief",
+    "change_impact",
     "churn",
     "delete_goal",
     "delete_objective",
@@ -42,13 +49,21 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "digest",
     "manage_environments",
     "errors",
+    "evidence_compare",
+    "evidence_chart",
+    "evidence_budget",
     "feature_context",
     "feature_health",
+    "findings",
+    "record_finding",
+    "close_finding",
     "handbook",
     "lint_feature_map",
     "push_feature_map",
     "feature_relations",
     "feedback",
+    "searches",
+    "ai_outcomes",
     "set_flag",
     "update_flag",
     "flags",
@@ -60,21 +75,26 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "init",
     "insights",
     "kpi_report",
+    "learnings",
     "lifecycle",
     "live",
     "create_login_link",
     "map_health",
+    "measure_ticket",
     "map_overview",
     "next_actions",
     "pages",
     "portfolio",
     "projects",
     "propose_action",
+    "real_journeys",
     "record_feedback",
     "record_release",
     "record_ticket",
+    "recurring_revenue",
     "release_report",
     "releases",
+    "rhythm",
     "routes",
     "runtime",
     "session_digest",
@@ -92,6 +112,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "set_ticket_target",
     "ticket_draft",
     "tickets",
+    "use_shape",
     "user_timeline",
     "verify",
     "vitals",

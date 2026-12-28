@@ -107,7 +107,8 @@ pub(super) async fn import(
     let meta = state.meta.clone();
     let pid = p.id.clone();
     let n_rows = lines.len() as i64;
-    match tokio::task::spawn_blocking(move || meta.record_import(&pid, &sha, n_rows)).await {
+    let chunk = sha.clone();
+    match tokio::task::spawn_blocking(move || meta.record_import(&pid, &chunk, n_rows)).await {
         Ok(Ok(true)) => {}
         Ok(Ok(false)) => return err(StatusCode::CONFLICT, "this chunk was already imported"),
         _ => {
@@ -157,12 +158,24 @@ pub(super) async fn import(
                     .and_then(|t| openlens_event::signup_date(t, now)),
             })
             .collect();
-        crate::identity::record(&st, &pid, &events, &seen)?;
-        let mut w = st
-            .writer
-            .lock()
-            .map_err(|_| "writer lock poisoned".to_owned())?;
-        w.append(&events).map_err(|e| e.to_string())?;
+        let kept = crate::identity::record(&st, &pid, &events, &seen).and_then(|()| {
+            let mut w = st
+                .writer
+                .lock()
+                .map_err(|_| "writer lock poisoned".to_owned())?;
+            w.append(&events).map_err(|e| e.to_string())?;
+            Ok(w)
+        });
+        // Nothing was stored: the same chunk sent again must be taken.
+        let mut w = match kept {
+            Ok(w) => w,
+            Err(e) => {
+                return Err(match st.meta.forget_import(&pid, &sha) {
+                    Ok(()) => e,
+                    Err(f) => format!("{e}; this chunk stays marked as imported: {f}"),
+                });
+            }
+        };
         // Backfilled rows land in old partitions: write them now.
         w.flush().map(|_| ()).map_err(|e| e.to_string())
     })

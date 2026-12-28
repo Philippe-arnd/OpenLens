@@ -23,6 +23,9 @@ plans:
     match: ["pro", "pro_*"]
   - key: team
     match: ["team", "business"]
+# Optional (D-220): where the app's help lives, as its links write it. A click
+# on one of these, or on a page under it, counts as help asked for.
+help: ["/help", "https://docs.example.com"]
 # Optional (#1077, D-171): what the app is for, in its users' terms, each with
 # the KPI that measures it (a goal KPI, success:<feature> or
 # feature_adoption:<feature>). Features name the ones they move in `serves`.

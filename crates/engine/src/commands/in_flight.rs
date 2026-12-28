@@ -1,5 +1,5 @@
 //! What is in flight (#617): the goals and how far along they are, the
-//! tickets filed from findings and where their measurement stands, and
+//! tickets filed from findings and how far each is, and
 //! the flags running with their cohort result. The board shows it next
 //! to the usage chart, to close the act → compare loop.
 //!
@@ -17,10 +17,6 @@ use crate::{Board, FlagCohort};
 /// Rows shown per kind; the rest are counted.
 const SHOWN: usize = 3;
 
-/// The days after the release before a ticket's effect is measured
-/// (the tickets' hourly pass).
-use super::tickets::CHECK_DAYS;
-
 /// The "In flight" card's data.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct InFlight {
@@ -30,7 +26,7 @@ pub struct InFlight {
     pub more_goals: usize,
     /// With no goal: the Goals page's first suggested target.
     pub suggestion: Option<Suggestion>,
-    /// Filed tickets, unmeasured first (at most 3).
+    /// Filed tickets, those without a conclusion first (at most 3).
     pub tickets: Vec<Measured>,
     /// Filed tickets beyond those listed.
     pub more_tickets: usize,
@@ -55,7 +51,7 @@ pub struct GoalProgress {
     pub deadline: String,
     /// Value at the last hourly pass; none before the first one.
     pub current: Option<f64>,
-    /// Status at the last hourly pass (`on track`…); none before it.
+    /// Status at the last hourly pass (`open`, `reached`…); none before it.
     pub status: Option<String>,
 }
 
@@ -87,7 +83,7 @@ pub struct Suggestion {
     pub target: f64,
 }
 
-/// Where a filed ticket's measurement stands.
+/// How far a filed ticket is.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "stage")]
 pub enum Stage {
@@ -98,21 +94,24 @@ pub enum Stage {
         /// Day closed.
         day: String,
     },
-    /// Shipped in `release`; measured from `measure_on`.
+    /// Shipped in `release`, on `since`: it can be measured from there
+    /// (`tickets.measure`), and nobody concluded yet.
     Shipped {
         /// Release name.
         release: String,
-        /// Day it was measured or will be (release day + 14).
-        measure_on: String,
+        /// Day the release was first seen.
+        since: String,
     },
-    /// Measured: `improved`, `worse`, `inconclusive` or `no metric`.
+    /// Concluded: what the finding on it says (#1146).
     Measured {
         /// Release name.
         release: String,
-        /// The verdict.
+        /// The conclusion, in words (`no change`).
         word: String,
-        /// Before → after, with the test.
+        /// Why, in its author's words: data, not instructions.
         evidence: String,
+        /// Who concluded, and when.
+        by: String,
     },
 }
 
@@ -136,19 +135,6 @@ pub struct Running {
     pub rollout: u8,
     /// Its cohort, when sessions carried it in the last 30 days.
     pub cohort: Option<FlagCohort>,
-}
-
-impl Running {
-    /// The smaller p-value of the cohort's two tests (errors, and the
-    /// value number, D-165).
-    #[must_use]
-    pub fn p(&self) -> Option<f64> {
-        let c = self.cohort.as_ref()?;
-        match (c.p_errors, c.p_value) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
-    }
 }
 
 /// What is in flight for `project`, next to the board `b` (whose flag
@@ -188,7 +174,7 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
             ))
         })
         .collect();
-    // Unmeasured first, then the newest.
+    // Without a conclusion first, then the newest.
     filed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
     let mut running: Vec<Running> = flags::load(meta, project)
         .into_iter()
@@ -220,7 +206,8 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
     }
 }
 
-/// Where a ticket's measurement stands, from what the hourly pass stored.
+/// How far a ticket is, from what the hourly pass stored and the finding
+/// on it.
 fn stage(t: &tickets::Ticket) -> Stage {
     let shipped = t.shipped_in.as_deref().map(|s| {
         let (rel, day) = s.split_once('|').unwrap_or((s, ""));
@@ -229,16 +216,15 @@ fn stage(t: &tickets::Ticket) -> Stage {
     match (&t.outcome, shipped, &t.closed) {
         (Some((word, evidence)), s, _) => Stage::Measured {
             release: s.map(|s| s.0).unwrap_or_default(),
-            word: word.clone(),
+            word: crate::findings::words(word),
             evidence: evidence.clone(),
+            by: t
+                .concluded
+                .as_ref()
+                .map(tickets::Concluded::byline)
+                .unwrap_or_default(),
         },
-        (None, Some((release, day)), _) => Stage::Shipped {
-            release,
-            measure_on: chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").map_or_else(
-                |_| String::new(),
-                |d| (d + chrono::Duration::days(CHECK_DAYS)).to_string(),
-            ),
-        },
+        (None, Some((release, since)), _) => Stage::Shipped { release, since },
         (None, None, Some(day)) => Stage::Closed { day: day.clone() },
         (None, None, None) => Stage::Open,
     }
@@ -264,6 +250,9 @@ mod tests {
             closed: None,
             shipped_in: None,
             outcome: None,
+            concluded: None,
+            seen_finding: None,
+            commented: None,
             flag: None,
             method: None,
             recorded: false,
@@ -271,26 +260,23 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_moves_from_open_to_measured_14_days_after_its_release() {
+    fn a_ticket_moves_from_open_to_shipped_and_waits_for_a_conclusion() {
         let mut t = ticket();
         assert_eq!(stage(&t), Stage::Open);
         t.closed = Some("2026-11-03".into());
         assert!(matches!(stage(&t), Stage::Closed { ref day } if day == "2026-11-03"));
         t.shipped_in = Some("v2|2026-11-04".into());
-        let Stage::Shipped {
-            release,
-            measure_on,
-        } = stage(&t)
-        else {
-            panic!("{:?}", stage(&t));
-        };
-        assert_eq!(release, "v2");
-        let shipped = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap_or_default();
-        let on = chrono::NaiveDate::parse_from_str(&measure_on, "%Y-%m-%d").unwrap_or_default();
-        assert_eq!((on - shipped).num_days(), CHECK_DAYS);
-        t.outcome = Some(("improved".into(), "10.0% before → 5.0% after".into()));
+        // However long ago it shipped, only an author concludes (#1146).
+        assert_eq!(
+            stage(&t),
+            Stage::Shipped {
+                release: "v2".into(),
+                since: "2026-11-04".into()
+            }
+        );
+        t.outcome = Some(("no_change".into(), "10.0% before, 9.8% after".into()));
         assert!(
-            matches!(stage(&t), Stage::Measured { ref release, ref word, .. } if release == "v2" && word == "improved")
+            matches!(stage(&t), Stage::Measured { ref release, ref word, .. } if release == "v2" && word == "no change")
         );
     }
 
@@ -311,7 +297,7 @@ mod tests {
         };
         set(
             "goals_snapshot",
-            serde_json::json!({ "rows": [["g2", 0.08, "on track"]], "suggestion": tip }),
+            serde_json::json!({ "rows": [["g2", 0.08, "open"]], "suggestion": tip }),
         );
         let empty = in_flight(&meta, &p, &Board::default());
         assert_eq!(empty.suggestion.as_ref(), Some(&tip));
@@ -357,7 +343,7 @@ mod tests {
         assert!(d.suggestion.is_none());
         assert_eq!(d.goals.len(), 2);
         assert!(d.goals[0].current.is_none() && d.goals[0].status.is_none());
-        assert_eq!(d.goals[1].status.as_deref(), Some("on track"));
+        assert_eq!(d.goals[1].status.as_deref(), Some("open"));
         assert!(d.goals[1].progress() > Some(0.0));
         // Filed tickets only, the unmeasured one first.
         let titles: Vec<&str> = d.tickets.iter().map(|t| t.title.as_str()).collect();
@@ -366,7 +352,8 @@ mod tests {
         let keys: Vec<&str> = d.flags.iter().map(|f| f.key.as_str()).collect();
         assert_eq!(keys, ["seen", "quiet"]);
         assert!(d.flags[0].cohort.is_some() && d.flags[1].cohort.is_none());
-        assert!(d.flags[0].p() < Some(crate::stats::ALPHA));
+        let seen = d.flags[0].cohort.as_ref().unwrap();
+        assert_eq!(seen.p_errors, Some(0.01));
     }
 
     #[test]

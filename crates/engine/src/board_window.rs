@@ -261,6 +261,7 @@ pub(crate) mod tests {
             first_seen: first_seen.into(),
             last_seen: String::new(),
             users: 1,
+            all_visitors: 1,
             events: 1,
             staging_secs: None,
             staged_as: None,
@@ -268,9 +269,8 @@ pub(crate) mod tests {
             deploy: None,
             verdict: None,
             reasons: Vec::new(),
+            finding: None,
             runtime: None,
-            batch: None,
-            baseline: None,
         }
     }
 

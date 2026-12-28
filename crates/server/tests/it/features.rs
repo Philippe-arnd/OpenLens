@@ -149,9 +149,7 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
             &h,
             "/p/default/settings/alerts",
             &owner,
-            &format!(
-                "down=on&down_wait=2&health_path=%2F&regressions=on&quiet_start={a}&quiet_end={b}"
-            )
+            &format!("down=on&down_wait=2&health_path=%2F&quiet_start={a}&quiet_end={b}")
         )
         .await,
         StatusCode::SEE_OTHER
@@ -167,7 +165,17 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
     let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    openlens_server::alert_tick(&h.state, 1).await;
+    // The rule that watches new errors (#1143).
+    let (s, v) = crate::alert_rules::call(
+        &h,
+        "PUT",
+        "/api/projects/default/alert-rules/new-errors",
+        "adm_test",
+        serde_json::json!({"measure": "new_error", "value": 1, "reason": "two people is a lot here"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    openlens_server::alert_tick(&h.state, 3).await;
     let queue = h
         .state
         .meta
@@ -183,7 +191,7 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
         &h,
         "/p/default/settings/alerts",
         &owner,
-        "down=on&down_wait=2&health_path=%2F&regressions=on",
+        "down=on&down_wait=2&health_path=%2F",
     )
     .await;
     openlens_server::alert_tick(&h.state, 3).await;
@@ -296,7 +304,18 @@ async fn map_health_finds_planted_defects_and_versions_keep_author_and_message()
     for k in ["coverage", "overlap", "dead"] {
         assert!(kinds.contains(&k), "{k} missing: {health}");
     }
-    assert!(health["score"].as_u64().unwrap() < 100);
+    // Numbers and no score (D-253): the share covered and the warnings.
+    assert!(health.get("score").is_none() && health["coverage"].as_f64() < Some(1.0));
+    assert!(health["warnings"].as_u64() >= Some(3), "{health}");
+    let gap = health["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "coverage")
+        .unwrap();
+    assert_eq!(gap["level"], "warning");
+    assert_eq!(gap["numbers"]["n"], 5, "{gap}");
+    assert!(gap["numbers"]["share_range"]["high"].is_f64(), "{gap}");
     let reading = &health["features"][0];
     assert_eq!(reading["key"], "reading");
     assert!(
@@ -729,7 +748,7 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
         .unwrap();
     let ts = |days: i64| (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339();
     let mut batch = Vec::new();
-    // "=evil": quiet for 10 of 14 days and slowing down → at risk.
+    // "=evil": quiet for 10 of 14 days and slowing down.
     for d in [27, 26, 25, 20, 18, 10] {
         batch.push(serde_json::json!({"event": "$pageview", "distinct_id": "=evil,\"x\"", "timestamp": ts(d), "properties": {"$pathname": "/notes"}}));
     }
@@ -754,29 +773,65 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
     )
     .unwrap();
     assert_eq!(api["cancelled"], 1, "{api}");
-    assert_eq!(api["at_risk"][0]["distinct_id"], "=evil,\"x\"", "{api}");
+    assert_eq!(api["quiet"][0]["distinct_id"], "=evil,\"x\"", "{api}");
+    assert!(api.get("reasons").is_none(), "{api}");
+    // The caller's limits decide who is listed (#1147).
+    let quiet = |query: &'static str| {
+        let h = &h;
+        async move {
+            let uri = format!("/api/projects/default/churn?{query}");
+            let text = body_text(get(h, &uri, None, true).await).await;
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()["quiet_matched"].clone()
+        }
+    };
+    assert_eq!(quiet("idle_days=8&min_drop=1").await, 1);
+    assert_eq!(quiet("idle_days=12").await, 0);
     let owner = login_cookie(&h).await;
-    let page = body_text(get(&h, "/p/default/churn", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/churn?idle_days=8", Some(&owner), false).await).await;
     assert!(
-        page.contains("Top reasons")
+        page.contains("What differs from those who stayed")
             && page.contains("Exit survey")
             && page.contains("plan_cancelled")
             && page.contains("Make the flag")
             && !page.contains(" style="),
     );
-    let csv = body_text(get(&h, "/p/default/churn/at-risk.csv", Some(&owner), false).await).await;
+    let csv = body_text(get(&h, "/p/default/churn/quiet.csv", Some(&owner), false).await).await;
     assert!(
         csv.starts_with("distinct_id,role,") && csv.contains("\"'=evil,\"\"x\"\"\""),
         "quoted, and no formula: {csv}"
     );
+    // The export and the flag are about the users the page listed: this
+    // one is an owner, in production.
+    for other in ["role=viewer", "env=staging"] {
+        let uri = format!("/p/default/churn/quiet.csv?{other}");
+        let csv = body_text(get(&h, &uri, Some(&owner), false).await).await;
+        assert!(!csv.contains("evil"), "{other}: {csv}");
+        assert_eq!(
+            post_form(
+                &h,
+                "/p/default/churn/audience",
+                &owner,
+                &format!("holdout=30&idle_days=8&{other}")
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+            "{other}"
+        );
+    }
     assert_eq!(
-        get(&h, "/p/default/churn/at-risk.csv", None, false)
+        get(&h, "/p/default/churn/quiet.csv", None, false)
             .await
             .status(),
         StatusCode::UNAUTHORIZED
     );
+    // Without a limit there is nobody to list: OpenLens has no rule.
     assert_eq!(
         post_form(&h, "/p/default/churn/audience", &owner, "holdout=30").await,
+        StatusCode::BAD_REQUEST
+    );
+    let limited = "holdout=30&idle_days=8&min_drop=";
+    assert_eq!(
+        post_form(&h, "/p/default/churn/audience", &owner, limited).await,
         StatusCode::SEE_OTHER
     );
     let flags = openlens_server::flags_for_tests(&h.state, "default").await;
@@ -785,6 +840,6 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
         .find(|f| f.key.starts_with("win-back-"))
         .unwrap();
     assert_eq!((f.enabled, f.holdout, f.users.len()), (false, 30, 1));
-    let page = body_text(get(&h, "/p/default/churn", Some(&owner), false).await).await;
+    let page = body_text(get(&h, "/p/default/churn?idle_days=8", Some(&owner), false).await).await;
     assert!(page.contains("Win-back flags"));
 }

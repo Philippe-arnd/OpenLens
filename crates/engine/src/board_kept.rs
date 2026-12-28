@@ -6,7 +6,7 @@
 //! role × feature, the window and its comparison) from days that are
 //! over: they change only when something is written to one of those days.
 //! The other blocks (DAU, WAU, MAU, known users, Web Vitals, the insight
-//! cards, journeys, retention, the releases table…) keep their windows
+//! comparisons, journeys, retention, the releases table…) keep their windows
 //! before now and are computed on every board.
 
 use super::*;

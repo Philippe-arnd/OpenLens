@@ -17,6 +17,24 @@ pub(crate) fn kpi_fmt(v: f64, share: bool) -> String {
     }
 }
 
+/// A limit somebody chose for the KPI (a target, a guardrail), as written.
+pub(crate) fn kpi_limit(v: f64, share: bool) -> String {
+    if share {
+        openlens_engine::shares::limit(v)
+    } else {
+        kpi_fmt(v, false)
+    }
+}
+
+/// The KPI's value beside its `limit`: a missed one never reads as met.
+fn kpi_beside(v: f64, limit: f64, share: bool) -> String {
+    if share {
+        openlens_engine::shares::beside(v, limit)
+    } else {
+        kpi_fmt(v, false)
+    }
+}
+
 /// The KPI per release with the target as a line (one axis, SVG).
 pub(crate) fn goal_chart(r: &GoalRow) -> Markup {
     let (w, h) = (320.0_f64, 90.0_f64);
@@ -45,9 +63,9 @@ pub(crate) fn goal_chart(r: &GoalRow) -> Markup {
         .collect();
     let ty = y(r.goal.target);
     html! {
-        svg.goal-chart viewBox={ "0 0 " (w) " " (h) } role="img" aria-label={ (r.label) " per release, target " (kpi_fmt(r.goal.target, r.share)) } {
+        svg.goal-chart viewBox={ "0 0 " (w) " " (h) } role="img" aria-label={ (r.label) " per release, target " (kpi_limit(r.goal.target, r.share)) } {
             line.target x1="0" x2=(w) y1=(format!("{ty:.1}")) y2=(format!("{ty:.1}")) {}
-            text.tlabel x=(w - 4.0) y=(format!("{:.1}", ty - 3.0)) text-anchor="end" { "target " (kpi_fmt(r.goal.target, r.share)) }
+            text.tlabel x=(w - 4.0) y=(format!("{:.1}", ty - 3.0)) text-anchor="end" { "target " (kpi_limit(r.goal.target, r.share)) }
             @if r.series.len() > 1 { path.series d=(line) {} }
             @for (i, (d, v)) in r.series.iter().enumerate() {
                 circle.dot cx=(format!("{:.1}", x(i))) cy=(format!("{:.1}", y(*v))) r="3.5" { title { (d) ": " (kpi_fmt(*v, r.share)) } }
@@ -97,7 +115,7 @@ fn goal_tone(good: bool, bad: bool) -> &'static str {
     } else if bad {
         "tag tone-bad"
     } else {
-        "tag tone-warn"
+        "tag"
     }
 }
 
@@ -105,7 +123,7 @@ fn goal_tone(good: bool, bad: bool) -> &'static str {
 /// the trend, guardrails and what moved it.
 fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
     let g = &r.goal;
-    let gap = r.current.map(|c| g.target - c);
+    let gap = r.gap;
     let id = format!("goal-{}", g.id);
     html! {
         article.card.pad.stack.goal aria-labelledby=(id) {
@@ -117,8 +135,8 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
                 p.small.muted { "App outcome: " @for (i, o) in r.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
             }
             div.goal-now {
-                span.kpi-value { (r.current.map_or_else(|| "—".into(), |c| kpi_fmt(c, r.share))) }
-                span.muted { "target " strong { (kpi_fmt(g.target, r.share)) } " by " (g.deadline) @if r.days_left > 0 { " (" (r.days_left) " days)" } }
+                span.kpi-value { (r.current.map_or_else(|| "—".into(), |c| kpi_beside(c, g.target, r.share))) }
+                span.muted { "target " strong { (kpi_limit(g.target, r.share)) } " by " (g.deadline) @if r.days_left > 0 { " (" (r.days_left) " days)" } }
             }
             @if let Some(t) = travelled(g, r.current) {
                 div.goal-progress {
@@ -129,15 +147,15 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
             @if gap.is_some() || r.projected.is_some() {
                 p.small.muted {
                     @if let Some(gp) = gap { "Gap " (kpi_fmt(gp.abs(), r.share)) }
-                    @if let Some(pj) = r.projected { @if gap.is_some() { " · " } "trend at the deadline " (kpi_fmt(pj, r.share)) }
+                    @if let Some(pj) = r.projected { @if gap.is_some() { " · " } "straight line at the deadline " (kpi_fmt(pj, r.share)) }
                 }
             }
             (goal_chart(r))
             @for gr in &r.guards {
                 p.small {
                     @if gr.breached { span.tag.tone-bad { "guardrail breached" } } @else { span.tag.tone-good { "guardrail ok" } }
-                    " " (gr.label) " " strong { (gr.current.map_or_else(|| "—".into(), |c| kpi_fmt(c, gr.share))) }
-                    span.muted { " (limit " (kpi_fmt(gr.limit, gr.share)) ")" }
+                    " " (gr.label) " " strong { (gr.current.map_or_else(|| "—".into(), |c| kpi_beside(c, gr.limit, gr.share))) }
+                    span.muted { " (limit " (kpi_limit(gr.limit, gr.share)) ")" }
                 }
             }
             @if !r.moves.is_empty() || !r.marks.is_empty() {
@@ -146,7 +164,7 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
                     ul.plain-list.small {
                         @for m in &r.moves {
                             li { "Release " code { (m.release) } " (" (m.day) "): "
-                                span class={ "status " (if m.good { "good" } else { "bad" }) } { (if m.delta > 0.0 { "+" } else { "−" }) (kpi_fmt(m.delta.abs(), r.share)) } }
+                                strong { (if m.delta > 0.0 { "+" } else { "−" }) (kpi_fmt(m.delta.abs(), r.share)) } }
                         }
                         @for m in &r.marks { li { span.muted { (m.day) } " " (m.text) } }
                     }
@@ -210,7 +228,7 @@ fn set_goal(pid: &str, choices: &[GoalChoice], deadline: &str) -> Markup {
                     }
                 }
             }
-            p.muted.small { "Status: on track when the straight line through the releases (or the weeks, for KPIs without a per-release value) reaches the target by the deadline, at risk when it misses by less than 10% of the target, not enough data under three points, no trend yet for the visitor → account rate, which has no weekly series." }
+            p.muted.small { "Reached: the value now is at the target. Missed: the deadline is over and it is not. Until then the goal is open: the straight line through the releases (or the weeks, for KPIs without a per-release value) shows where it would be at the deadline, from three points on." }
         }
     }
 }
@@ -246,7 +264,7 @@ pub fn goals(
             div.board.people {
                 div.page-head { div {
                     h1 { "Goals" }
-                    p { "Where we want each number to be, by when, and whether the trend gets there. Targets are suggested from the releases so far; one click sets them." }
+                    p { "Where we want each number to be, by when, and where the trend leads. Targets are suggested from the releases so far; one click sets them." }
                 } }
                 @if !open.is_empty() {
                     section.card.pad.stack aria-labelledby="obj-h" {
@@ -259,12 +277,12 @@ pub fn goals(
                                     span.muted.small { " · until " (o.objective.end) }
                                 }
                                 ul.plain-list.small { @for (label, now, target, share, st) in &o.results {
-                                    li { (label) ": " strong { (now.map_or_else(|| "—".into(), |c| kpi_fmt(c, *share))) } " → " (kpi_fmt(*target, *share)) " · " (st) }
+                                    li { (label) ": " strong { (now.map_or_else(|| "—".into(), |c| kpi_beside(c, *target, *share))) } " → " (kpi_limit(*target, *share)) " · " (st) }
                                 } }
                                 @if admin { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Remove, &o.objective.id)) { "Remove…" } }
                             }
                         }
-                        p.muted.small { "An objective takes the status of its weakest key result, and is archived with the final values when its period ends." }
+                        p.muted.small { "An objective is missed when one of its key results is, reached when all are, and is archived with the final values when its period ends." }
                     }
                 }
                 @if rows.is_empty() {
@@ -294,7 +312,7 @@ pub fn goals(
                             label: "Set an objective",
                             action: &format!("/p/{}/objectives", p.id),
                             submit: "Set the objective",
-                            note: html! { "It takes the status of its weakest key result." },
+                            note: html! { "It is reached when every key result is." },
                             open: false,
                         },
                         html! {
@@ -307,7 +325,7 @@ pub fn goals(
                                     label.field { "Key result " (i + 1)
                                         select name=(name) {
                                             option value="" { (if i == 0 { "key result…" } else { "(optional)" }) }
-                                            @for r in rows { option value=(r.goal.id) { (r.label) " → " (kpi_fmt(r.goal.target, r.share)) } }
+                                            @for r in rows { option value=(r.goal.id) { (r.label) " → " (kpi_limit(r.goal.target, r.share)) } }
                                         }
                                     }
                                 }
@@ -413,9 +431,8 @@ pub fn forms(
                         h2 { (icon("task")) span.mono { (fm.form) } span.muted.small { " · " (fm.path) } }
                         p.form-sum {
                             strong { (compact(fm.starts)) } " started · " strong { (compact(fm.submits)) } " sent · "
-                            span class={ "status " (if fm.abandonment() > 0.5 { "bad" } else if fm.abandonment() > 0.25 { "warn" } else { "good" }) } { (pct(fm.abandonment())) " abandoned" }
+                            strong { (pct(fm.abandonment())) } " abandoned"
                             @if fm.submits > 0 { " · " (duration(fm.median_secs)) " to fill (median)" }
-                            @if fm.starts < 20 { " " span.chip title="Under 20 starts: the rates move a lot" { "low sample" } }
                         }
                     },
                     cols: &[

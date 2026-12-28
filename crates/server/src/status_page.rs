@@ -26,6 +26,7 @@ use openlens_engine::commands::status_page::{
     SetInput, View, valid_slug,
 };
 use openlens_engine::commands::{Caller, Command, Error};
+use openlens_engine::slo::views;
 use serde::Deserialize;
 
 use crate::AppState;
@@ -133,6 +134,7 @@ pub(crate) async fn page(
     peer: Peer,
     headers: HeaderMap,
     Path(raw): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     if limited(&state, &peer, &headers) {
         return too_many();
@@ -155,9 +157,11 @@ pub(crate) async fn page(
         );
         return r;
     }
+    // The period of the response time charts; an unknown one is the default.
+    let range = views::range(q.get("range").map(String::as_str));
     let mut r = (
         StatusCode::OK,
-        axum::response::Html(openlens_ui::status_page(&v, slug).into_string()),
+        axum::response::Html(openlens_ui::status_page(&v, slug, range).into_string()),
     )
         .into_response();
     public_headers(&mut r, "public, max-age=30");
@@ -196,10 +200,14 @@ fn xml(s: &str) -> String {
     out
 }
 
+/// The colour of a measured number, the colour of no state.
+const MEASURED: &str = "#3f4a8a";
+
 fn colour(state: &str) -> &'static str {
     match state {
         "operational" => "#2b7a3d",
-        "degraded" | "maintenance" => "#9a6700",
+        "degraded" => "#9a6700",
+        "maintenance" => "#1d64b0",
         "down" => "#b3263e",
         _ => "#66667a",
     }
@@ -228,13 +236,10 @@ pub(crate) fn badge_parts(v: &Public, window: &str) -> Option<(String, String, &
     }
     let a = v.availability(window);
     let value = a.map_or_else(|| "no data".to_owned(), |a| format!("{:.2}%", a * 100.0));
-    let state = match a {
-        None => "unknown",
-        Some(a) if a >= 0.999 => "operational",
-        Some(a) if a >= 0.99 => "degraded",
-        Some(_) => "down",
-    };
-    Some((format!("uptime {window}"), value, colour(state)))
+    // One colour whatever the number (D-253): the page has no target to hold
+    // it to. Grey without data.
+    let fill = a.map_or_else(|| colour("unknown"), |_| MEASURED);
+    Some((format!("uptime {window}"), value, fill))
 }
 
 /// A flat two-part badge.
@@ -412,10 +417,15 @@ pub(crate) async fn icon(
 
 fn detail(v: &View) -> String {
     format!(
-        "{} {} ({} components)",
+        "{} {} ({} components{})",
         if v.settings.enabled { "on" } else { "off" },
         v.settings.slug.as_deref().unwrap_or("-"),
-        v.settings.components.len()
+        v.settings.components.len(),
+        if v.settings.link {
+            ", linked to the app"
+        } else {
+            ""
+        }
     )
 }
 
@@ -427,7 +437,7 @@ fn saved(state: &AppState, headers: &HeaderMap, project: &str, v: &View) {
 }
 
 /// The settings form as `status_page.set`'s input: `enabled`, `slug`,
-/// and per environment `show:<env>`, `name:<env>`, `rt:<env>`. Only the
+/// `link`, and per environment `show:<env>`, `name:<env>`, `rt:<env>`. Only the
 /// project's own environments are read, so the form's size bounds
 /// nothing but itself.
 fn form_input(project: &str, monitored: &[String], f: &HashMap<String, String>) -> SetInput {
@@ -452,6 +462,7 @@ fn form_input(project: &str, monitored: &[String], f: &HashMap<String, String>) 
         enabled: Some(f.contains_key("enabled")),
         slug: (!slug.is_empty()).then_some(slug),
         components: Some(components),
+        link: Some(f.contains_key("link")),
     }
 }
 
@@ -517,6 +528,8 @@ pub(crate) async fn card(
         slug: v.settings.slug.clone().unwrap_or_default(),
         url: v.path.as_ref().map(|path| format!("{host}{path}")),
         components: rows,
+        link: v.settings.link,
+        address: v.address.clone(),
         admin,
     };
     Some(openlens_ui::status_page_card(&info, &view))

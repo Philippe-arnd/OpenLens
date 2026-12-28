@@ -29,6 +29,7 @@ fn every_path_the_cli_calls_is_in_the_contract() {
     let mut checked = 0;
     for src in [
         include_str!("main.rs"),
+        include_str!("export.rs"),
         include_str!("../../../crates/agentkit/src/mcp.rs"),
         include_str!("../../../crates/agentkit/src/agent_kit.rs"),
     ] {
@@ -54,6 +55,27 @@ fn errors_are_read_from_their_code_not_their_text() {
     assert_eq!(api_error(400, &old), "HTTP 400: boom");
     let busy = serde_json::json!({"code": "busy", "message": "m"});
     assert!(api_error(503, &busy).starts_with("the server is busy"));
+}
+
+/// The server refuses a parameter given twice, and `alert-rules drafts
+/// --tz` puts the zone in its own path.
+#[test]
+fn the_zone_is_sent_once() {
+    let mut c = super::Client::new(Some("http://localhost:1".into()), Some("t".into())).unwrap();
+    c.tz = Some("Europe/Paris".into());
+    for (path, zone) in [
+        ("/api/projects/p/board", "?tz=Europe%2FParis"),
+        ("/api/projects/p/board?env=x", "&tz=Europe%2FParis"),
+        ("/api/projects/p/alert-rules/drafts?all=true&tz=UTC", ""),
+        ("/api/projects", ""),
+    ] {
+        assert_eq!(
+            c.url("GET", path),
+            format!("http://localhost:1{path}{zone}")
+        );
+    }
+    let set = "/api/projects/p/alerts";
+    assert_eq!(c.url("PUT", set), format!("http://localhost:1{set}"));
 }
 
 #[test]
@@ -138,6 +160,10 @@ fn the_rules_name_only_commands_and_tools_that_exist() {
         "set_feature",
         "stale_flags",
         "release_report",
+        "findings",
+        "record_finding",
+        "alert_rules",
+        "set_alert_rule",
     ] {
         assert!(super::RULES_SNIPPET.contains(&format!("`{t}`")), "{t}");
         // `release_report` is the tool of #522, built alongside.

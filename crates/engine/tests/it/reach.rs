@@ -1,7 +1,7 @@
 //! Server reach (#959, D-157): the browser's failed requests checked
 //! against the server SDK's trace filters. A request in no filter never
 //! reached the server: it is counted apart on the Errors page, never
-//! raises the failing-requests alert and never counts as a regression;
+//! fires a rule on failed requests and never counts as a regression;
 //! one in a filter is received, with the server's side when an exemplar
 //! has its trace id; without a filter it stays unknown.
 
@@ -81,7 +81,7 @@ enum Server {
 /// `USERS` users with a page view and a failed `PUT /api/tasks/:id`
 /// (status 0, 23 s after it was sent) at `at`, and the server's route
 /// stats and trace filters around it.
-fn store(at: DateTime<Utc>, server: Server) -> (tempfile::TempDir, QueryEngine) {
+fn events(at: DateTime<Utc>, server: Server) -> Vec<Event> {
     let mut evs = Vec::new();
     for i in 0..USERS {
         let (who, s) = (format!("u{i}"), format!("s{i}"));
@@ -149,9 +149,14 @@ fn store(at: DateTime<Utc>, server: Server) -> (tempfile::TempDir, QueryEngine) 
             n += 1;
         }
     }
+    evs
+}
+
+/// [`events`], stored.
+fn store(at: DateTime<Utc>, server: Server) -> (tempfile::TempDir, QueryEngine) {
     let dir = tempfile::tempdir().unwrap();
     let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
-    w.append(&evs).unwrap();
+    w.append(&events(at, server)).unwrap();
     w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
     (dir, q)
@@ -206,21 +211,59 @@ async fn absent_from_the_filters_never_reached_the_server_present_was_received()
 }
 
 #[tokio::test]
-async fn requests_that_never_reached_the_server_do_not_raise_the_failing_alert() {
-    use openlens_engine::commands::alerts::failing_spike_at;
+async fn requests_that_never_reached_the_server_do_not_fire_a_rule() {
+    use openlens_engine::rules::pass::Outcome;
     let at = Utc::now() - Duration::hours(3);
-    // Late in the alert's 15 minutes: every window around them is stored.
+    // Late in the rule's 15 minutes: every window around them is stored.
     let now = at + Duration::minutes(14);
-    let (_n, not) = store(at, Server::NotReceived);
-    let (_r, got) = store(at, Server::Received);
-    let (spiked, cause) = failing_spike_at(&not, "p", now).await.unwrap();
-    assert!(!spiked, "{cause}");
-    assert!(cause.contains("never reached the server"), "{cause}");
-    let (spiked, cause) = failing_spike_at(&got, "p", now).await.unwrap();
-    assert!(
-        spiked,
-        "the same failures, received by the server, do: {cause}"
+    let rule = serde_json::json!({"measure": "failed_requests", "value": 4, "window_minutes": 15});
+    let not = events(at, Server::NotReceived);
+    let got = events(at, Server::Received);
+    let c = crate::alert_rules::check_of(not, rule.clone(), now).await;
+    assert_eq!(c.outcome, Outcome::Ok, "{}", c.text);
+    let c = crate::alert_rules::check_of(got, rule, now).await;
+    assert_eq!(
+        c.outcome,
+        Outcome::Firing,
+        "the same failures, received by the server, do: {}",
+        c.text
     );
+}
+
+/// The replay leaves them out as the live rule does.
+#[tokio::test]
+async fn the_replay_leaves_out_who_never_reached_the_server() {
+    use openlens_engine::rules::{Measure, Rule, replay::replay};
+    let now = Utc::now();
+    // One minute into a window that is over for three hours.
+    let at = now - Duration::hours(3) + Duration::minutes(1);
+    let rule = Rule {
+        measure: Measure::FailedRequests,
+        value: Some(4.0),
+        window_minutes: 15,
+        ..Rule::default()
+    };
+    for (server, times) in [(Server::Received, 1), (Server::NotReceived, 0)] {
+        let (h, p) = crate::maintenance::TestHost::new();
+        let mut evs = events(at, server);
+        // The app was there before.
+        let old = now - Duration::days(10);
+        evs.push(event(
+            "old",
+            "u0",
+            Some("s-old"),
+            "$pageview",
+            old,
+            serde_json::json!({}),
+        ));
+        for e in &mut evs {
+            e.project.clone_from(&p.id);
+        }
+        crate::alert_rules::store(&h, &evs);
+        let r = replay(&h, &p, &rule, chrono_tz::UTC, now).await;
+        assert!(r.read, "{:?}", r.note);
+        assert_eq!(r.times, times, "{:?}", r.firings);
+    }
 }
 
 #[tokio::test]
@@ -229,9 +272,12 @@ async fn requests_that_never_reached_the_server_are_no_regression() {
     let (_n, not) = store(at, Server::NotReceived);
     let b = board(&not, "p", &Filters::default(), None).await.unwrap();
     assert!(
-        b.insights.iter().all(|i| i.kind != "release_regression"),
+        b.comparisons()
+            .iter()
+            .filter(|c| c.kind == "release_errors")
+            .all(|c| c.difference.is_some_and(|d| d.abs() < f64::EPSILON)),
         "{:?}",
-        b.insights
+        b.compared
     );
     assert!(b.sessions.error_rate.abs() < f64::EPSILON, "not errors");
 }

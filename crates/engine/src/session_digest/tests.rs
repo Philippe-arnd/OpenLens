@@ -654,3 +654,44 @@ fn a_click_in_a_field_of_a_feature_form_is_not_dead_but_its_button_can_be() {
         assert_eq!(of(&b, Kind::DeadClick).len(), 1, "{id} {:?}", b.moments);
     }
 }
+
+/// #1104: a search with no result and a click on the app's help are
+/// frictions of their own; the search's text is in neither.
+#[test]
+fn a_search_with_no_result_and_a_help_click_are_moments() {
+    let search = |ms: i64, no_result: bool| Tracked {
+        no_result,
+        ..tracked("$search", ms, "/notes")
+    };
+    let help = Tracked {
+        help: true,
+        ..clicked(5_000, "Guide", false)
+    };
+    let events = [
+        tracked("$pageview", 0, "/notes"),
+        search(1_000, false),
+        search(2_000, true),
+        help,
+        clicked(8_000, "Save", false),
+    ];
+    // The recording's click on the help link: nothing on the page answers.
+    let rec = recording(vec![
+        meta(0),
+        snapshot(10),
+        click(5_000, 13),
+        mouse_move(9_000),
+    ]);
+    let b = build(&rec, &events, None, None, LINK);
+    let found = of(&b, Kind::SearchNoResult);
+    assert_eq!(found.len(), 1, "the search that found something is none");
+    assert_eq!(found[0].page.as_deref(), Some("/notes"));
+    assert_eq!(of(&b, Kind::Help).len(), 1, "{:?}", b.moments);
+    assert!(of(&b, Kind::DeadClick).is_empty(), "help is never dead");
+    assert_eq!(of(&b, Kind::Click).len(), 1);
+    assert!(b.tally.frictions >= 2, "{:?}", b.tally);
+    // Every moment has its line, and the player its markers.
+    for m in found.iter().chain(&of(&b, Kind::Help)) {
+        assert!(story::line(m).is_some() && story::mark(m).is_some());
+    }
+    assert_eq!(b.markers.len(), 2, "{:?}", b.markers);
+}

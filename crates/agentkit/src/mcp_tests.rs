@@ -138,3 +138,37 @@ fn sql_returns_at_most_the_row_cap_and_says_it_cut() {
         "a small result is unchanged"
     );
 }
+
+/// Records the paths asked for.
+#[derive(Default)]
+struct Paths(std::sync::Mutex<Vec<String>>);
+
+impl Api for Paths {
+    fn call(&self, _: &str, path: &str, _: Option<Body>) -> Result<(u16, Value), String> {
+        self.0.lock().unwrap().push(path.to_owned());
+        Ok((200, json!({})))
+    }
+}
+
+/// An argument in a tool's schema reaches the server: one that is dropped
+/// answers for the whole project, as if the agent had not asked.
+#[test]
+fn listed_filters_reach_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let tools = OpenLensTools::new(Paths::default(), dir.path(), dir.path(), Profile::All).unwrap();
+    let args = json!({ "project": "a/b", "env": "staging", "role": "owner", "release": "1.4",
+        "limit": 7 });
+    for (tool, parts) in [
+        ("errors", &["env=staging", "role=owner", "release=1.4"][..]),
+        ("vitals", &["env=staging", "role=owner", "release=1.4"]),
+        ("recurring_revenue", &["env=staging", "limit=7"]),
+        ("digest", &[]),
+    ] {
+        tools.call(tool, &args).unwrap();
+        let path = tools.client.0.lock().unwrap().last().cloned().unwrap();
+        assert!(path.starts_with("/api/projects/a%2Fb/"), "{tool}: {path}");
+        for part in parts {
+            assert!(path.contains(part), "{tool} dropped {part}: {path}");
+        }
+    }
+}

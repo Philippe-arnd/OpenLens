@@ -15,6 +15,16 @@ use serde_json::{Map, Value};
 /// Account health, when the app sends `account` (#719, D-117).
 pub mod accounts;
 mod acquisition;
+/// A flag's difference less what people already did before (#1100, D-245).
+pub mod adjust;
+/// The sessions browsing agents made, apart from people (#1094, D-233).
+pub mod agent_visitors;
+/// What becomes of the AI features' answers (#1101, D-221).
+pub mod ai_outcomes;
+/// The findings as pages show them (#1148, D-212).
+pub mod analysed;
+/// Comparisons that may be read at any time (#1095, D-243).
+pub mod anytime;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;
@@ -22,14 +32,14 @@ mod board;
 pub mod board_backend;
 pub mod board_cost;
 pub mod board_curves;
-/// Friction cards and accounts at risk on the board (#1060).
+/// Friction cards and account numbers on the board (#1060).
 pub mod board_focus;
 mod board_kept;
 mod board_people;
 mod board_range;
 mod board_sessions;
 mod board_success;
-/// The board's release verdict (#614, #615).
+/// The board's newest release, compared (#614, #615, #1145).
 pub mod board_verdict;
 /// *Since your visit* on the board (#1060, D-168).
 pub mod board_visit;
@@ -37,13 +47,20 @@ mod board_window;
 /// The change brief: what a coding agent reads before it touches a
 /// feature or a set of files (#1088, D-188).
 pub mod brief;
+pub mod candidates;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
+/// The share of the pages served that a browser reported (#1099, D-241).
+pub mod capture_coverage;
 pub mod churn;
+/// How much a share varies between people (#1095, D-243).
+pub mod clusters;
 /// The people a follow-up question asks: a cohort chosen by behaviour
 /// (#1131, D-186).
 pub mod cohorts;
 pub mod commands;
+/// Control charts for small and uneven samples (#1096, D-244).
+pub mod control_chart;
 pub mod delivery;
 /// Outgoing dependencies per external host (#608, D-090).
 pub mod dependencies;
@@ -54,6 +71,9 @@ mod drift;
 pub mod environments;
 mod errors;
 mod events;
+/// What the data allow to say, for an agent that concludes itself (#1095,
+/// D-243).
+pub mod evidence;
 mod explore;
 /// A feature's health in words (#1062, D-169).
 pub mod feature_health;
@@ -67,6 +87,8 @@ pub mod feedback_behaviour;
 /// Feedback themes: what the configured model grouped each feature's
 /// texts into, while a project admin has it on (#1127, D-184).
 pub mod feedback_themes;
+/// Findings: the conclusions the agent and the owner record (#1144, D-209).
+pub mod findings;
 pub mod flows;
 pub mod forms;
 /// The session digest's friction moments grouped across recorded
@@ -74,6 +96,9 @@ pub mod forms;
 pub mod frictions;
 pub mod goals;
 pub mod handbook;
+/// The impact of a change before its merge, and the guardrails its release
+/// lists first (#1089, D-247).
+pub mod impact;
 pub mod inforce;
 mod insights;
 /// The lifecycle: visitor → account → activated → paid → retained (#708, D-111).
@@ -90,12 +115,21 @@ pub mod mood_score;
 /// (#1124, D-187).
 pub mod not_great;
 pub mod outcomes;
+pub mod owners;
 mod pages;
 mod people;
+mod person_days;
 pub mod person_story;
 pub mod plans;
+/// The 95% range of a rate or a change, and careful rankings (#1097, D-240).
+pub mod ranges;
 pub mod reach;
 pub mod reads;
+/// The journeys people really take, as a spec for end-to-end tests
+/// (#1093, D-248).
+pub mod real_journeys;
+/// Recurring revenue from the app's subscriptions (#1102, D-251).
+pub mod recurring;
 pub mod relations;
 /// The features each release touched, from its changed files and the map's
 /// code paths (#576).
@@ -107,24 +141,36 @@ pub mod release_write;
 pub mod releases;
 pub mod replay_rate;
 mod revenue;
+/// The app's rhythm, learnt from the days people use it (#1098, D-226).
+pub mod rhythm;
 pub mod rollups;
 pub mod routes;
+pub mod rules;
 /// Runtime health per release (#610, D-087).
 pub mod runtime;
+/// Searches with no result and help asked for (#1104, D-220).
+pub mod searches;
 /// One recorded session as a short list of moments (#961, D-154).
 pub mod session_digest;
+mod session_over;
+pub mod shares;
+mod sim;
 pub mod slo;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).
 pub mod subtraction;
+mod task_value;
 mod tasks;
+pub mod teams;
 pub mod tracking;
 pub mod ttfb;
 mod unavailable;
 pub mod unhappy;
+/// The shape of use: active days and growth accounting (#1105, D-227).
+pub mod use_shape;
 mod variants;
 pub mod verdict;
-/// The backend of a release verdict, ready to show (#623).
+/// The backend of a release's comparison, ready to show (#623).
 pub mod verdict_backend;
 mod verdict_read;
 /// The board's Visitors block (#709, D-111).
@@ -137,10 +183,10 @@ pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};
 pub use board_kept::PeriodBlocks;
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
-pub use churn::{AtRisk, ChurnLine, ChurnReport, churn};
+pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
-    digests_markdown, mark_map_changes, release_lines, release_week,
+    digests_markdown, mark_map_changes, older_findings, release_lines, release_week,
 };
 pub use errors::{
     ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
@@ -152,7 +198,7 @@ pub use feature_paths::{FeaturePaths, RoleMatrix, feature_paths, role_matrix};
 pub use feature_signals::{FeatureRow, Signal};
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
-pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Insight, Journey, Readiness};
+pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
@@ -165,6 +211,7 @@ pub use reads::MapLive;
 pub use relations::Relation;
 pub use replay_rate::{ReplayRate, replay_rate};
 pub use revenue::{Money, Revenue, revenue};
+pub use task_value::TaskValue;
 pub use tasks::{RetentionRow, RetentionTrend, TaskTime, Trend, retention_trend};
 pub use variants::*;
 pub use vital_parts::{Culprit, DeviceVital};
@@ -399,6 +446,9 @@ pub struct Users {
     pub mau: i64,
     /// DAU / MAU.
     pub stickiness: f64,
+    /// Its 95% range (#1097, D-240), as every `*_range` below; none
+    /// without a user.
+    pub stickiness_range: Option<ranges::Range>,
     /// Users back in the last 30 days after being inactive for longer
     /// than the churn window.
     pub resurrected: i64,
@@ -441,10 +491,14 @@ pub struct Sessions {
     pub avg_secs: f64,
     /// Share of single-event sessions.
     pub bounce_rate: f64,
+    /// Its 95% range; none without a session.
+    pub bounce_rate_range: Option<ranges::Range>,
     /// Share of sessions with at least one `$error`.
     pub error_rate: f64,
+    /// Its 95% range; none without a session.
+    pub error_rate_range: Option<ranges::Range>,
     /// Completed tasks (success events; feature uses without a map) per
-    /// active user-day.
+    /// person and active day, everyone included (#1165).
     pub tasks_per_user_day: f64,
     /// Completed tasks per session, as the releases table counts them:
     /// shown, not judged (D-165).
@@ -452,54 +506,6 @@ pub struct Sessions {
     /// The value number (D-165): task completion, else the share of
     /// sessions with a completed task.
     pub value: TaskValue,
-}
-
-/// The value number of a period or a release (#1034, D-165).
-///
-/// With success events in the map, it is the **task completion rate**: a
-/// task is started by a session that uses a feature with a success event
-/// (one per session and feature), and completed when that session reaches
-/// the feature's success event. Without success events, it is the **share
-/// of sessions with a completed task** (any feature use), the release
-/// verdict's unit. Both are proportions, judged with the two-proportion
-/// test.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
-pub struct TaskValue {
-    /// Tasks started, or sessions without success events.
-    pub started: i64,
-    /// Of those, completed (sessions with a completed task without success
-    /// events).
-    pub completed: i64,
-    /// Whether this is the task completion rate (the map declares success
-    /// events) rather than the share of sessions with a completed task.
-    pub completion: bool,
-    /// `completed / started`; none with nothing started.
-    pub rate: Option<f64>,
-}
-
-impl TaskValue {
-    /// From its counts.
-    #[must_use]
-    pub fn new(started: i64, completed: i64, completion: bool) -> Self {
-        let started = started.max(0);
-        let completed = completed.clamp(0, started);
-        Self {
-            started,
-            completed,
-            completion,
-            rate: (started > 0).then_some(completed as f64 / started as f64),
-        }
-    }
-
-    /// What it is, as a tile or a check names it.
-    #[must_use]
-    pub fn label(&self) -> &'static str {
-        if self.completion {
-            "Task completion"
-        } else {
-            "Sessions with a completed task"
-        }
-    }
 }
 
 /// One Web Vital at p75.
@@ -522,11 +528,13 @@ pub struct FeatureUse {
     pub key: String,
     /// Display name from the feature map.
     pub name: Option<String>,
-    /// Uses (events carrying the feature).
+    /// Uses (events carrying the feature), by everyone, visitors included.
     pub uses: i64,
-    /// Distinct users.
+    /// Distinct users (identified people, D-191), never more than the
+    /// active users.
     pub users: i64,
-    /// Completed tasks: success events of this feature.
+    /// Completed tasks: success events of this feature, by everyone,
+    /// visitors included.
     pub completed: i64,
     /// Distinct users who reached the feature's success event.
     pub completed_users: i64,
@@ -538,20 +546,20 @@ pub struct FeatureUse {
 }
 
 impl FeatureUse {
-    /// Its success event probably fires on entry (the map health
+    /// Every one of its users reached its success event (the map health
     /// finding `success_always`, #612).
     #[must_use]
-    pub fn success_on_entry(&self) -> bool {
-        self.declared && maphealth::success_on_entry(self.users, self.completed_users)
+    pub fn success_always(&self) -> bool {
+        self.declared && maphealth::success_always(self.users, self.completed_users)
     }
 }
 
 /// Users per role.
 #[derive(Debug, Clone, Serialize)]
 pub struct RoleUsers {
-    /// Raw role value (`None` for unidentified).
+    /// Raw role value (`None` without one).
     pub role: Option<String>,
-    /// Distinct users, last 30 days.
+    /// Distinct users, last 30 days; 0 for a role only visitors carry.
     pub users: i64,
 }
 
@@ -562,23 +570,30 @@ pub struct ReleaseRow {
     pub release: String,
     /// First time seen.
     pub first_seen: String,
-    /// Distinct users.
+    /// Distinct users (identified people, else every visitor, D-191), as
+    /// the release's verdict counts them.
     pub users: i64,
+    /// Everyone, users and anonymous visitors (#1169, D-194).
+    pub all_visitors: i64,
     /// Sessions.
     pub sessions: i64,
     /// Share of sessions with an error.
     pub error_rate: f64,
+    /// Its 95% range (#1097, D-240); none without a session.
+    pub error_rate_range: Option<ranges::Range>,
     /// Mean duration of non-bounce sessions, seconds.
     pub avg_secs: f64,
     /// Share of single-event sessions.
     pub bounce_rate: f64,
+    /// Its 95% range; none without a session.
+    pub bounce_rate_range: Option<ranges::Range>,
     /// Completed tasks per session: shown, not judged (D-165).
     pub tasks_per_session: f64,
     /// The value number of the release (D-165).
     pub value: TaskValue,
 }
 
-/// Everything the Focus board shows (M1 subset; insight cards come in M3).
+/// Everything the Focus board shows.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Board {
     /// Solo (2 identified users at most over 30 days) or normal (#1002, D-160).
@@ -638,9 +653,10 @@ pub struct Board {
     /// started* (done, total) while it is not done, for the compact line.
     #[serde(skip)]
     pub get_started: Option<(usize, usize)>,
-    /// Set by the server with the board (#614): the verdict of the newest
-    /// release of the filtered environment; none when it was not asked
-    /// for (the engine's own [`board`] does not judge releases).
+    /// Set by the server with the board (#614, #1145): the newest release
+    /// of the filtered environment compared with the days before it, and
+    /// the finding on it; none when it was not asked for (the engine's own
+    /// [`board`] compares no release).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_release: Option<board_verdict::LatestRelease>,
     /// The server side of the window (#623): key actions and the share of
@@ -648,24 +664,28 @@ pub struct Board {
     /// did not read them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<board_backend::ServerLine>,
+    /// What OpenLens sees (#1099, D-241): of the pages the server served in
+    /// the window, the share a browser reported, against the one before;
+    /// none when the board did not read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_coverage: Option<capture_coverage::CaptureCoverage>,
     /// Set by the server (#617): goals, tickets and flags in flight, for
     /// the card next to the usage chart.
     #[serde(skip)]
     pub in_flight: commands::in_flight::InFlight,
-    /// Set by the server (#718): feedbacks of the last 7 days per feature
-    /// key, for "N feedback this week" on the insight cards. Counts only.
+    /// Set at each serving (#1148): the open findings and last analysis.
+    pub analysed: analysed::Analysed,
+    /// Set by the server (#718): feedbacks of the last 7 days per feature.
     #[serde(skip)]
     pub feedback_week: Vec<(String, i64)>,
     /// Set by the server with the board (#1060): the friction groups
-    /// across recorded sessions of the last 14 days that rank among the
-    /// insights (D-155, [`frictions::card_groups`]); none when they were
-    /// not read (not the same as none found).
+    /// ([`commands::frictions::board_groups`]); none when they were not read.
     #[serde(skip)]
     pub frictions: Option<Vec<frictions::Group>>,
-    /// Set by the server with the board (#1060): the accounts at risk,
+    /// Set by the server with the board (#1060): the active accounts,
     /// for their tile; none when no account is judged.
     #[serde(skip)]
-    pub accounts: Option<board_focus::AccountsAtRisk>,
+    pub accounts: Option<board_focus::AccountsTile>,
     /// Set by the server for the viewer of the board page (#1060,
     /// D-168): what changed since their last visit.
     #[serde(skip)]
@@ -673,6 +693,10 @@ pub struct Board {
     /// Environments seen; the server keeps the ones to offer
     /// ([`environments::offered`], #802).
     pub environments: Vec<String>,
+    /// Every comparison made with the board, for `insights` and
+    /// `tickets.draft` (#1149, D-218).
+    #[serde(skip)]
+    pub compared: candidates::Compared,
     /// Set by the server (#802): hosts stored as `unknown` that no rule
     /// classifies yet, shown on the `unknown` entry of the selector.
     #[serde(skip)]
@@ -696,9 +720,7 @@ pub struct Board {
     /// tag of the Features table reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quiet: Vec<(String, &'static str)>,
-    /// Ranked insight cards (at most 7).
-    pub insights: Vec<Insight>,
-    /// How close the project is to retention insights.
+    /// How many people retention can be judged on.
     pub readiness: Readiness,
     /// Frequent paths into each feature's success event.
     pub journeys: Vec<Journey>,
@@ -724,6 +746,10 @@ pub struct Board {
     /// channels with their signup rate; none without anonymous sessions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visitors: Option<visitors::Visitors>,
+    /// The sessions by agents of the window (#1094, D-233), in no other
+    /// number of the board; none without any, or outside production.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_visitors: Option<agent_visitors::AgentVisitors>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):
     /// their events are gone (cold tier, retention) and their rollups were
     /// not made with the map in force, so they count nobody. Oldest first.
@@ -731,19 +757,11 @@ pub struct Board {
 }
 
 impl Board {
-    /// A feature's task time, when it measures one (#612): none when its
-    /// success event fires on entry (every user reaches it, or the median
-    /// task lasts no time at all), since the time from entry to success
-    /// is then not a task.
+    /// A feature's task time, when it measures one (#612): none when the
+    /// median task lasts no time at all, since its success event then
+    /// fires with its entry.
     #[must_use]
     pub fn task_time(&self, feature: &str) -> Option<&TaskTime> {
-        if self
-            .features
-            .iter()
-            .any(|x| x.key == feature && x.success_on_entry())
-        {
-            return None;
-        }
         self.task_times
             .iter()
             .find(|t| t.feature == feature && t.median_secs > 0.0)
@@ -864,32 +882,38 @@ pub(crate) fn lookups(m: &FeatureMap) -> (String, String) {
     )
 }
 
-/// Only identified users (`persons`), unless the project never identified
-/// anyone, in which case every visitor counts. User KPIs (DAU/WAU/MAU,
-/// retention, cohorts) use it, so a visitor who never logged in is not a
-/// user (docs/kpis.md); anonymous visitors are counted on their own. The
-/// `$server` pseudo user of server events (#593 D) is never a user: it is
-/// not in `persons`, and the other case leaves it out by name.
+/// Whether `distinct_id` is a user (#1163, D-150, D-191): the one rule of
+/// every number called "users". A user is an identified person (`persons`);
+/// a project that never identified anyone outside its team counts every
+/// visitor. The `$server` pseudo user of server events (#593 D) is never a
+/// user. The team is left out by the filters' clause, unless it is asked
+/// for ([`Filters::internal`]).
 ///
-/// Decided here, from the `persons` count, rather than in SQL: DataFusion
-/// cannot plan `IN (…) OR NOT EXISTS (…)` as a semi-join (20× slower), and
-/// a scalar-subquery form returned rows out of `ORDER BY` order (#159).
-pub(crate) fn identified(any_person: bool) -> &'static str {
-    if any_person {
-        "distinct_id IN (SELECT person FROM persons)"
-    } else {
-        NOT_SERVER
-    }
-}
+/// `is_user` is a function of the query layer, which holds the rule, so it
+/// also works inside an aggregate (see [`USERS`]). It is a lookup, not
+/// `IN (SELECT person FROM persons)`: with a fallback that form was 20×
+/// slower, or returned rows out of order (#159).
+pub(crate) const USER: &str = "is_user(distinct_id)";
+
+/// How many users the rows hold, beside events, sessions or visitors that
+/// are counted on all traffic (#1163, D-191).
+pub(crate) const USERS: &str =
+    "count(DISTINCT CASE WHEN is_user(distinct_id) THEN distinct_id END)";
 
 /// Not the `$server` pseudo user (`openlens_event::names::SERVER_ID`,
 /// #593 D): server events tied to no user are no visitor either.
 pub(crate) const NOT_SERVER: &str = "distinct_id <> '$server'";
 
-/// Whether the project identified anyone (the `persons` table is cached).
+/// Whether the project identified anyone outside its team (the `persons`
+/// table is cached): `openlens-cli verify` identifies a test person marked
+/// internal, which must not end the fallback of [`USER`] (#1163). Only for
+/// what depends on the answer itself; to count users, use [`USER`].
 pub(crate) async fn any_person(q: &QueryEngine, project: &str) -> Result<bool> {
     let rows = q
-        .sql(project, "SELECT count(*) AS n FROM persons")
+        .sql(
+            project,
+            "SELECT count(*) AS n FROM persons WHERE NOT internal",
+        )
         .await?
         .rows;
     Ok(rows.first().map_or(0, |r| int(r, "n")) > 0)

@@ -106,6 +106,11 @@ type Config struct {
 	Timeout       time.Duration // default 5 s
 	OnError       func(error)
 	HTTPClient    *http.Client
+	// Token is an API token with the write scope on Project, for
+	// Subscription only (#1102): a secret, unlike Key.
+	Token string
+	// Project is the project's id, for Subscription. Default "default".
+	Project string
 }
 
 // Traits are what OpenLens slices every KPI by.
@@ -116,6 +121,8 @@ type Traits struct {
 	// CreatedAt is when the account was created: its signup (Identify
 	// only, #707). The zero time sends nothing.
 	CreatedAt time.Time
+	// Seats the account pays (Identify only, #1103). 0 sends nothing.
+	Seats int
 	// Properties feed flag rules (IsEnabled only, never stored).
 	Properties map[string]string
 }
@@ -225,6 +232,30 @@ func (c *Client) Feature(distinctID, key string, properties map[string]any) {
 	c.Capture(distinctID, "$feature", p)
 }
 
+// AIAnswer names one answer of an AI feature, never its content.
+type AIAnswer struct {
+	PromptVersion string
+	Model         string
+	ID            string // your own id of the answer: its outcomes count once
+	SessionID     string // see RequestContext
+}
+
+// AIOutcome records what became of one answer of an AI feature: shown,
+// accepted, edited, rejected, retried or abandoned.
+func (c *Client) AIOutcome(distinctID, feature, outcome string, a AIAnswer) {
+	p := map[string]any{"$about": feature, "$outcome": outcome}
+	for k, v := range map[string]string{"$prompt_version": a.PromptVersion, "$model": a.Model, "$interaction": a.ID} {
+		if v != "" {
+			p[k] = v
+		}
+	}
+	session := ""
+	if sessionID.MatchString(a.SessionID) {
+		session = a.SessionID
+	}
+	c.push(distinctID, "$ai_outcome", p, session)
+}
+
 // Identify sets the user's role (and account, plan).
 func (c *Client) Identify(distinctID string, t Traits) {
 	p := map[string]any{}
@@ -239,6 +270,9 @@ func (c *Client) Identify(distinctID string, t Traits) {
 	}
 	if !t.CreatedAt.IsZero() {
 		p["$created_at"] = t.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	if t.Seats > 0 {
+		p["$seats"] = t.Seats
 	}
 	c.Capture(distinctID, "$identify", p)
 }
@@ -341,6 +375,64 @@ func (c *Client) CheckIn(ctx context.Context, slug string, o CheckInOptions) boo
 	return true
 }
 
+// SubscriptionChange is what a subscription became (#1102). It has no field
+// for a card or a billing address: never put one in a text.
+type SubscriptionChange struct {
+	Account      string `json:"account"`                // as Identify names it
+	Subscription string `json:"subscription,omitempty"` // default: the account
+	Plan         string `json:"plan,omitempty"`
+	// Amount is what one Interval costs, seats included, in units of the
+	// currency (49.9, not 4990).
+	Amount   float64    `json:"amount"`
+	Currency string     `json:"currency"`           // ISO 4217 code
+	Interval string     `json:"interval,omitempty"` // "month" (default), "quarter" or "year"
+	Status   string     `json:"status"`             // "trialing", "active", "past_due", "paused" or "canceled"
+	Seats    int        `json:"seats,omitempty"`
+	At       *time.Time `json:"at,omitempty"` // default: now
+}
+
+// Subscription records what a subscription became: call it from your billing
+// webhooks. It is sent at once with Config.Token, never with the public key,
+// and returns false on any error; it never panics.
+func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
+	if c.cfg.Token == "" {
+		c.cfg.OnError(errors.New("openlens: Subscription needs Config.Token"))
+		return false
+	}
+	project := c.cfg.Project
+	if project == "" {
+		project = "default"
+	}
+	body, err := json.Marshal(struct {
+		SubscriptionChange
+		Environment string `json:"environment"`
+	}{s, c.cfg.Environment})
+	if err != nil {
+		c.cfg.OnError(err)
+		return false
+	}
+	u := c.host + "/api/projects/" + url.PathEscape(project) + "/subscriptions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		c.cfg.OnError(err)
+		return false
+	}
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("authorization", "Bearer "+c.cfg.Token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.cfg.OnError(err)
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		c.cfg.OnError(fmt.Errorf("openlens: subscription returned %d", resp.StatusCode))
+		return false
+	}
+	return true
+}
+
 // ErrorContext describes where a server error happened; every field is optional.
 type ErrorContext struct {
 	DistinctID string // default ServerID
@@ -366,7 +458,7 @@ func RequestContext(h http.Header) ErrorContext {
 }
 
 // CaptureException reports a server error. It is sent as $error with
-// $kind "server", so it is grouped, alerted on and judged per release like
+// $kind "server", so it is grouped and compared per release like
 // a browser error. The stack is the caller's. It never panics.
 func (c *Client) CaptureException(err error, ctx ErrorContext) {
 	if err == nil {

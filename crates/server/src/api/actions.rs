@@ -12,9 +12,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
+use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
-    Caller, Command, Error, alerts, explore, features, frictions, goals, mood, pages, replays,
-    tickets,
+    Caller, Command, Error, agent_visitors, alerts, explore, features, frictions, goals, journeys,
+    mood, pages, replays, tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -46,6 +47,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/lifecycle", get(lifecycle))
         .route("/api/projects/{project}/forms", get(forms))
         .route("/api/projects/{project}/audience", get(audience))
+        .route("/api/projects/{project}/agent-visitors", get(agents))
         .route("/api/projects/{project}/live", get(live))
         .route("/api/projects/{project}/pages", get(pages_list))
         .route("/api/projects/{project}/pages/map", get(pages_map))
@@ -61,6 +63,9 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/handbook", get(handbook))
         .route("/api/projects/{project}/subtraction", get(subtraction))
         .route("/api/projects/{project}/brief", get(brief))
+        .route("/api/projects/{project}/rhythm", get(rhythm))
+        .route("/api/projects/{project}/use-shape", get(use_shape))
+        .route("/api/projects/{project}/journeys", get(journeys_export))
         .route(
             "/api/projects/{project}/mood",
             get(mood_state).put(mood_set),
@@ -242,6 +247,9 @@ fn merged(stored: &alerts::Settings, change: &Value) -> Result<alerts::Settings,
                 "`{k}` is an alert channel now: POST /api/projects/{{id}}/alert-channels (#800)"
             ));
         }
+        if let Some(why) = alerts::replaced(k) {
+            return Err(why);
+        }
         if !o.contains_key(k) {
             return Err(format!("unknown setting `{k}`"));
         }
@@ -347,7 +355,7 @@ async fn ticket_repo(
 }
 
 /// `GET /api/projects/{id}/churn/flags`: `explore.flag_audiences`, the
-/// flags made from the users at risk and how many of each group were
+/// flags made from the quiet users and how many of each group were
 /// active in the last 7 days.
 async fn churn_flags(
     State(state): State<AppState>,
@@ -369,10 +377,12 @@ async fn churn_flags(
 struct HoldoutBody {
     #[serde(default)]
     holdout: Option<u8>,
+    #[serde(flatten)]
+    quiet: openlens_engine::churn::Quiet,
 }
 
 /// `POST /api/projects/{id}/churn/flags`: `explore.make_audience`, a flag,
-/// off, listing the users at risk now with a control group.
+/// off, listing the quiet users the limits keep, with a control group.
 async fn churn_flag_make(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -386,6 +396,8 @@ async fn churn_flag_make(
     let input = explore::MakeAudienceInput {
         project: p.id.clone(),
         holdout: b.holdout,
+        quiet: b.quiet,
+        filters: None,
     };
     match explore::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => {
@@ -493,6 +505,43 @@ async fn audience(
         Ok(a) => Json(json!({ "audience": a, "geo": crate::audience::has_geo() })).into_response(),
         Err(e) => failed(e),
     }
+}
+
+#[derive(Deserialize)]
+struct AgentsQuery {
+    /// Days read (a string: a query takes no numbers).
+    days: Option<String>,
+}
+
+/// `GET /api/projects/{id}/agent-visitors[?days=]`: `visitors.agents`
+/// (#1094, D-233).
+async fn agents(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<AgentsQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let days = match q.days.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        None => None,
+        Some(v) => match v.parse::<i64>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                return err(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "days must be a whole number",
+                );
+            }
+        },
+    };
+    let input = agent_visitors::Input {
+        project: p.id,
+        days,
+    };
+    answer(agent_visitors::Agents::run(&state, &Caller::default(), input).await)
 }
 
 /// `GET /api/projects/{id}/live`: `explore.live`.
@@ -636,12 +685,13 @@ struct FrictionsQuery {
 }
 
 /// `GET /api/projects/{id}/frictions[?days=][&feature=][&path=][&release=][&segment=errors][&env=]`:
-/// `frictions.list` (#961).
+/// `frictions.list` (#961), within the caller's limits (#1149).
 async fn frictions_list(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<FrictionsQuery>,
+    Query(limits): Query<super::limits::LimitsQuery>,
 ) -> Response {
     let p = match open(&state, &headers, &id).await {
         Ok(p) => p,
@@ -667,6 +717,11 @@ async fn frictions_list(
         release: q.release,
         segment: q.segment,
         environment: q.env,
+        ..frictions::ListInput::default()
+    };
+    let input = match limits.frictions(input) {
+        Ok(i) => i,
+        Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, &e),
     };
     answer(frictions::List::run(&state, &Caller::default(), input).await)
 }
@@ -769,6 +824,76 @@ async fn brief(
     answer(features::Brief::run(&state, &caller, input).await)
 }
 
+/// `GET /api/projects/{id}/rhythm`: `use.rhythm` (#1098, D-226), how
+/// often people come back to the app and to each feature.
+async fn rhythm(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<FilterQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = FilteredInput {
+        project: p.id,
+        filters: q.filters("UTC"),
+    };
+    answer(usage::Rhythm::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct ShapeQuery {
+    feature: Option<String>,
+    account: Option<String>,
+    /// `week`, `month` or `quarter`.
+    period: Option<String>,
+}
+
+/// `GET /api/projects/{id}/use-shape[?feature=][&account=][&period=]`:
+/// `use.shape` (#1105, D-227), how many days people are active, and who
+/// came and left.
+async fn use_shape(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<FilterQuery>,
+    Query(s): Query<ShapeQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = usage::ShapeInput {
+        project: p.id,
+        filters: q.filters("UTC"),
+        feature: s.feature,
+        account: s.account,
+        period: s.period,
+    };
+    answer(usage::Shape::run(&state, &Caller::default(), input).await)
+}
+
+/// `GET /api/projects/{id}/journeys[?env=]`: `journeys.export` (#1093,
+/// D-248), the paths people really take, as a spec for tests.
+async fn journeys_export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HealthQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = journeys::ExportInput {
+        project: p.id,
+        environment: q.env,
+    };
+    answer(journeys::Export::run(&state, &Caller::default(), input).await)
+}
+
 /// `GET /api/projects/{id}/mood`: `mood.get` (#1083, D-177), whether
 /// the mood check is on and how it asks.
 async fn mood_state(
@@ -825,12 +950,19 @@ mod tests {
     fn an_alert_change_keeps_what_it_does_not_name_and_refuses_unknown_fields() {
         let stored = alerts::Settings::default();
         let mut back = shown(&stored);
-        back["traffic"] = json!(!stored.traffic);
+        back["cert"] = json!(!stored.cert);
         let s = merged(&stored, &back).unwrap();
-        assert_ne!(s.traffic, stored.traffic);
+        assert_ne!(s.cert, stored.cert);
         assert_eq!(s.down_wait, stored.down_wait);
         assert!(merged(&stored, &json!({ "nope": true })).is_err());
         assert!(merged(&stored, &json!({ "down_wait": "soon" })).is_err());
+        // The alerts rules replaced (#1143): said, whatever the value.
+        for old in alerts::REPLACED {
+            for on in [true, false] {
+                let gone = merged(&stored, &json!({ old: on, "down_wait": 5 }));
+                assert!(gone.is_err_and(|m| m.contains("alert rules")), "{old}");
+            }
+        }
         // A webhook is an alert channel now (#800): said, not dropped.
         let moved = merged(&stored, &json!({ "webhook": "https://hooks.example/x" }));
         assert!(moved.is_err_and(|m| m.contains("alert-channels")));

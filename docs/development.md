@@ -73,7 +73,7 @@ A crash leaves its input in `fuzz/artifacts/<target>/`. Fix it, and add that inp
 ```sh
 docker compose up --build    # http://localhost:8686/healthz
 ```
-The healthcheck lives in `docker-compose.yml`, not in the Dockerfile, so Coolify picks it up.
+The healthcheck lives in `docker-compose.yml`, not in the Dockerfile: some platforms read it only from the compose file.
 
 ## Releasing
 
@@ -88,7 +88,7 @@ OpenLens follows [SemVer](https://semver.org) and keeps a [CHANGELOG](../CHANGEL
 
 It then tags `main` as it is (branch protection only takes PRs on `main`; tags are free) and starts the publish, image, chart, npm and screenshots workflows. Everything that names the version is made from the tag at publication:
 - the builds set their version from the tag (`scripts/release/set-version.sh`: the Cargo workspace and the npm SDKs) and check that `openlens-cli --version` and `GET /version` say it;
-- the chart is packaged with the tag's version, and the plain Kubernetes manifests, the Coolify template and the Swarm stack of the release are attached to it (`scripts/release/deploy-files.sh`);
+- the chart is packaged with the tag's version, and the plain Kubernetes manifests, the Swarm stack and the Coolify template of the release are attached to it (`scripts/release/deploy-files.sh`);
 - the notes are the `[Unreleased]` entries added since the previous release (`scripts/release/unreleased.sh`), or `docs/releases/vX.Y.Z.md` when a PR added it, and the GitHub release names the version. `CHANGELOG.md` on `main` keeps a single `[Unreleased]` section for everything after v0.11.0: the GitHub releases are the per-version record.
 
 Run it by hand from the Actions tab: `dry_run` (on by default) only reports what it would do. After a stable release, **`screenshots.yml`** retakes the README and site images on demo data (`scripts/e2e/readme-shots.mjs`, 1440×900 ×2 and a phone, optimised with oxipng) and attaches them to the release, then rebuilds Pages, which serves the latest release's images (the README shows them from the site): no commit and no PR on `main` (#808). Run by hand with a tag, it refreshes that release's images; without one, it only keeps them as the `readme-shots` artifact. Each view waits for its content, the fonts and the icons, and the run fails on a page that is missing, still loading or shows an alert; a new view is one line in `VIEWS`. The site references them as `name.png?v=<hash>` (`scripts/site/stamp.py`, at build time), so browsers and the Pages CDN fetch a new picture under a new URL. `docs/img` on `main` is only the fallback for a release without attached images. The release summary's *Images* row compares what the site serves with the release's images. The run summary lists the images that changed against the site (more than 0.5% of pixels beyond a 2% colour fuzz, so moving dates and counts on demo data are ignored). The same run also keeps the **`audit-shots`** artifact for UX reviews (`scripts/e2e/audit-shots.mjs`, 30 days): every dashboard page full-length, desktop plus four on a phone, first on the demo as it comes, then again (`-done`) once a feature map is pushed and the app address is set, with `report.json` (words, long help text, empty cells per page). It is never published and a failure only warns.

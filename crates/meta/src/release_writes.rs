@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS release_write_comments (
 /// Where the write-back of one release stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReleaseWrite {
-    /// The verdict being written (`healthy` or `regressed`).
+    /// What is being written: the finding's conclusion with its id and
+    /// version (`regressed@12.2`); the word alone before #1145.
     pub target: String,
     /// Passes that failed since the target was set.
     pub attempts: i64,

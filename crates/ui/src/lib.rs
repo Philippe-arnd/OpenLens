@@ -9,8 +9,10 @@
 
 use maud::{Markup, PreEscaped, html};
 
+mod ai_outcomes;
 mod alert_channels;
 mod alert_routing;
+mod analysed;
 mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
@@ -61,6 +63,9 @@ mod replay_story;
 pub use replay_story::ReplayView;
 mod my_tokens;
 mod next_actions;
+mod orders;
+mod product_memory;
+pub use orders::{OrderRule, OrdersView, orders_section};
 mod palette_script;
 mod password_toggle;
 mod player_assets;
@@ -81,11 +86,14 @@ mod people;
 mod portfolio;
 mod profile;
 mod project_settings;
+mod release_impact;
 mod release_notes;
 mod release_runtime;
 mod release_verdict;
 mod releases;
 mod routes_page;
+mod rules_page;
+mod searches;
 mod settings;
 mod setup_activity;
 mod setup_progress;
@@ -102,6 +110,7 @@ pub use instance_status::{
 };
 mod team;
 mod totp;
+mod uptime_views;
 mod vitals;
 mod waiting;
 pub use waiting::waiting_shell;
@@ -145,6 +154,7 @@ pub use profile::*;
 pub use project_settings::*;
 pub use releases::*;
 pub use routes_page::routes_page;
+pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
 pub use settings::*;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with};
 pub use shell::{
@@ -276,12 +286,23 @@ pub fn url_enc(s: &str) -> String {
         .collect()
 }
 
-/// Format a ratio as a percentage.
+/// A share in words, by the one rounding rule (docs/kpis.md, *Rounding*).
 pub fn pct(r: f64) -> String {
-    if r > 0.0 && r < 0.001 {
-        "<0.1%".into()
-    } else {
-        format!("{:.1}%", r * 100.0)
+    openlens_engine::shares::words(r)
+}
+
+/// A 95% range in words (#1097): "61% to 78%".
+pub(crate) fn range_words(r: openlens_engine::ranges::Range) -> String {
+    format!("{} to {}", pct(r.low), pct(r.high))
+}
+
+/// A share with its 95% range on hover (#1097, D-240).
+pub(crate) fn ranged(share: f64, range: Option<openlens_engine::ranges::Range>) -> Markup {
+    html! {
+        @match range {
+            Some(r) => span title={ "95% range: " (range_words(r)) } { (pct(share)) },
+            None => (pct(share)),
+        }
     }
 }
 
@@ -413,9 +434,8 @@ mod tests {
         let src = include_str!("board/mod.rs");
         let body = [
             &src[src.find("pub fn board(").unwrap()..],
-            include_str!("board/focus.rs"),
+            include_str!("board/findings.rs"),
             include_str!("board/friction.rs"),
-            include_str!("board/lead.rs"),
             include_str!("board/now.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
@@ -459,59 +479,6 @@ mod tests {
         );
         let shared = render_shared(|| to("/x", "Releases")).into_string();
         assert_eq!(shared, "Releases", "no link on a share link");
-    }
-
-    #[test]
-    fn plain_wording_replaces_the_card_text_and_keeps_the_original() {
-        let mut b = Board {
-            total_events: 10,
-            ..Board::default()
-        };
-        b.insights.push(openlens_engine::Insight {
-            kind: "churn_point",
-            title: "72% of churned users were last seen in billing".into(),
-            evidence: "113 of 156 churned users".into(),
-            next_step: "Look at what happens in billing.".into(),
-            score: 1.0,
-            subject: "billing".into(),
-            figure: None,
-            app_outcomes: Vec::new(),
-            sessions: Vec::new(),
-        });
-        let p = ProjectInfo {
-            id: "p",
-            name: "P",
-            key: "pk",
-        };
-        let plain = [(
-            "Most people who left (72%) were in billing last".to_owned(),
-            "Check the billing page first.".to_owned(),
-        )];
-        let html = render(board(
-            &p,
-            &b,
-            &Filters::default(),
-            "http://x",
-            &plain,
-            None,
-            &[],
-        ));
-        assert!(html.contains("Most people who left (72%)"));
-        assert!(html.contains("Original: 72% of churned users were last seen in billing"));
-        assert!(html.contains("Check the billing page first."));
-        let html = render(board(
-            &p,
-            &b,
-            &Filters::default(),
-            "http://x",
-            &[],
-            None,
-            &[],
-        ));
-        assert!(
-            html.contains("72% of churned users were last seen in billing")
-                && !html.contains("Original:")
-        );
     }
 }
 

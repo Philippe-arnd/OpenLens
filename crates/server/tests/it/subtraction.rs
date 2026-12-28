@@ -1,7 +1,8 @@
 //! #1082: the subtraction review (`features.subtraction`, D-176). Without
 //! a GitHub link the effort is unknown and the review says why; with
-//! releases matched to features, the feature releases changed and nobody
-//! used ranks first, gets the board's card and a `retire` ticket.
+//! releases matched to features, cost and use stand side by side, without a
+//! verdict (#1148, D-212): the finding on a feature says it, and a `retire`
+//! ticket is drafted for whichever one the owner decided on.
 
 use openlens_meta::deploys::Deploy;
 use openlens_meta::release_features::ReleaseFeatures;
@@ -72,7 +73,7 @@ fn release(h: &Harness, name: &str, days: i64, version: i64, features: &[(&str, 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_changed_feature_nobody_uses_comes_first_and_gets_a_card() {
+async fn a_changed_feature_nobody_uses_comes_first_and_only_a_finding_judges_it() {
     let h = harness();
     // No map yet: refused.
     assert_eq!(review(&h).await.0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -109,9 +110,14 @@ async fn a_changed_feature_nobody_uses_comes_first_and_gets_a_card() {
         "{first}"
     );
     assert_eq!(first["features"][0]["key"], "export", "{first}");
-    assert_eq!(first["features"][0]["verdict"], "retire", "{first}");
+    assert_eq!(first["features"][0]["users"], 0, "{first}");
     assert!(first["features"][0]["effort"].is_null(), "{first}");
-    assert_eq!(first["features"][1]["verdict"], "keep", "{first}");
+    // Numbers, and no word of OpenLens on them.
+    for judged in ["verdict", "why", "retire", "stick_driver", "finding"] {
+        assert!(first["features"][0][judged].is_null(), "{judged}: {first}");
+    }
+    let steps = first["retire_steps"].to_string();
+    assert!(steps.contains("retire-<key>"), "{first}");
 
     // Linked, with two releases that changed the export.
     h.state
@@ -129,14 +135,6 @@ async fn a_changed_feature_nobody_uses_comes_first_and_gets_a_card() {
     assert_eq!(export["key"], "export", "{linked}");
     assert_eq!(export["effort"]["releases"], 2, "{linked}");
     assert_eq!(export["effort"]["files"], 9, "{linked}");
-    assert!(
-        export["why"]
-            .as_str()
-            .unwrap()
-            .contains("yet 2 releases changed 9 of its files"),
-        "{export}"
-    );
-    assert_eq!(export["retire"]["flag"], "retire-export", "{export}");
     // Counts only: no commit, no author.
     assert!(!linked.to_string().contains("author"), "{linked}");
 
@@ -144,7 +142,7 @@ async fn a_changed_feature_nobody_uses_comes_first_and_gets_a_card() {
     let (_, token) = h
         .state
         .meta
-        .create_api_token("read", None, "agent", openlens_meta::OWNER)
+        .create_api_token("write", None, "agent", openlens_meta::OWNER)
         .unwrap();
     let mcp = over_mcp(&h, &token, "subtraction_review", serde_json::json!({})).await;
     assert_eq!(
@@ -152,23 +150,21 @@ async fn a_changed_feature_nobody_uses_comes_first_and_gets_a_card() {
         "{mcp}"
     );
 
-    // The board's card, read in the background on its first view.
-    let cookie = login_cookie(&h).await;
-    let mut page = String::new();
-    for _ in 0..100 {
-        page = body_text(get(&h, "/p/default", Some(&cookie), false).await).await;
-        if page.contains("Nobody used Export in 30 days") {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
-    assert!(
-        page.contains("Nobody used Export in 30 days, yet 2 releases changed it"),
-        "no card"
-    );
-    assert!(page.contains("Subtraction"));
+    // Concluded on, it carries the author's words.
+    over_mcp(
+        &h,
+        &token,
+        "record_finding",
+        serde_json::json!({"kind": "feature", "subject": "export", "conclusion": "unused",
+            "reason": "Nobody opened it in 30 days."}),
+    )
+    .await;
+    let (_, said) = review(&h).await;
+    let on = &said["features"][0]["finding"];
+    assert_eq!(on["conclusion"], "unused", "{said}");
+    assert_eq!(on["reason"], "Nobody opened it in 30 days.", "{said}");
 
-    // Its ticket hides it behind its flag and is judged on task completion.
+    // Its ticket hides it behind its flag and is read on task completion.
     let draft = get(
         &h,
         "/api/projects/default/tickets/draft?kind=retire&subject=export",
@@ -186,13 +182,21 @@ async fn a_changed_feature_nobody_uses_comes_first_and_gets_a_card() {
         md.contains("`stage: retiring` is set on the feature"),
         "{md}"
     );
-    // A feature people use is no candidate.
-    let kept = get(
+    // Whether to retire a feature people use is theirs to decide too.
+    let used = get(
         &h,
         "/api/projects/default/tickets/draft?kind=retire&subject=editor",
         None,
         true,
     )
     .await;
-    assert_eq!(kept.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(used.status(), StatusCode::OK);
+    let gone = get(
+        &h,
+        "/api/projects/default/tickets/draft?kind=retire&subject=nothing",
+        None,
+        true,
+    )
+    .await;
+    assert_eq!(gone.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

@@ -64,7 +64,7 @@ async fn the_digest_counts_people_as_users_and_robots_as_nobody() {
 }
 
 /// A person's timeline carries their story (#1063): someone just active
-/// is neither at risk nor gone, and has a stage in words.
+/// is active, and has a stage in words.
 #[tokio::test]
 async fn a_persons_timeline_tells_whether_they_are_leaving() {
     let h = harness();
@@ -76,6 +76,6 @@ async fn a_persons_timeline_tells_whether_they_are_leaving() {
         .await
         .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["story"]["risk"], "steady", "{}", v["story"]);
+    assert_eq!(v["story"]["standing"], "active", "{}", v["story"]);
     assert!(v["story"]["stage_label"].is_string());
 }

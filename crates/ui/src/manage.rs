@@ -135,7 +135,7 @@ pub fn flag_edit(
                     label.wide { "Only users whose properties match (one rule per line, all must match) "
                         textarea name="rules" rows="3" spellcheck="false" placeholder="plan in pro, team\ncountry not in FR" { (f.rules.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")) } }
                     label { "Holdout % " input type="number" name="holdout" min="0" max="50" value=(f.holdout); }
-                    @if !f.users.is_empty() { p.small.wide { "Only " strong { (f.users.len()) } " listed users (made from the churn page's users at risk); " (f.holdout) "% of them are kept off as a control group." } }
+                    @if !f.users.is_empty() { p.small.wide { "Only " strong { (f.users.len()) } " listed users (made from the churn page's quiet users); " (f.holdout) "% of them are kept off as a control group." } }
                     label.check { input type="checkbox" name="enabled" checked[f.enabled]; " On" }
                     button type="submit" { (if new { "Create" } else { "Save" }) }
                 }
@@ -145,19 +145,19 @@ pub fn flag_edit(
                 section.card.wide {
                     h2.violet { (icon("funnel")) "Variants, last 30 days" }
                     div.table-scroll { table.plain {
-                        thead { tr { th { "Variant" } (th_num("Users")) (th_num("Reached value")) (th_def("vs baseline")) (th_num("Sessions with errors")) (th_def("vs baseline")) } }
+                        thead { tr { th { "Variant" } (th_num("All visitors")) (th_num("Reached value")) (th_def("vs baseline")) (th_num("Sessions with errors")) (th_def("vs baseline")) } }
                         tbody { @for r in readout {
                             tr {
-                                th scope="row" { code { (r.variant) } @if r.baseline { " " span.chip { "baseline" } } @if r.users < 30 { " " span.chip { "low sample" } } }
-                                td.num { (compact(r.users)) }
+                                th scope="row" { code { (r.variant) } @if r.baseline { " " span.chip { "baseline" } } }
+                                td.num { (compact(r.all_visitors)) }
                                 td.num { strong { (pct(r.value_rate)) } }
-                                td.small { (versus(r.baseline, r.value_p, r.value_significant())) }
+                                td.small { (versus(r.value.as_ref())) }
                                 td.num { (pct(r.error_rate)) }
-                                td.small { (versus(r.baseline, r.error_p, r.error_significant())) }
+                                td.small { (versus(r.error.as_ref())) }
                             }
                         } }
                     } }
-                    p.muted.small { "Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test; a difference counts when p is under " (readout.first().map_or(0.05, |r| r.alpha)) ", 0.05 shared by the arms compared (Bonferroni). Under 30 users or sessions: too few to tell." }
+                    p.muted.small { "An arm counts everyone who got it, logged in or not. Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test: the difference in points, its 95% interval and its p. Each p is for one arm alone: with several arms, one low p comes more easily by chance." }
                 }
             }
             @if !new {
@@ -187,7 +187,7 @@ pub(crate) const SURVEY_KINDS: [(&str, &str); 4] = [
 /// offers them.
 pub(crate) const SURVEY_COHORTS: [(&str, &str); 4] = [
     ("abandoned", "Left a task of a feature unfinished"),
-    ("at_risk", "Users of an account at risk"),
+    ("at_risk", "Users of an account at risk, as you define it"),
     ("churned", "Sent the churn event"),
     ("not_great", "Answered Not great to the mood check"),
 ];
@@ -226,6 +226,11 @@ pub fn survey_edit(
     let (t_feature, t_step) = (
         t.and_then(|t| t.feature.as_deref()).unwrap_or(""),
         t.and_then(|t| t.step.as_deref()).unwrap_or(""),
+    );
+    let limit = |v: Option<u8>| v.map_or_else(String::new, |n| n.to_string());
+    let (t_idle, t_drop) = (
+        limit(t.and_then(|t| t.idle_days)),
+        limit(t.and_then(|t| t.min_drop)),
     );
     layout(
         "Surveys",
@@ -266,6 +271,8 @@ pub fn survey_edit(
                     }
                     label.field { "Feature" input type="text" name="target_feature" value=(t_feature) maxlength="64" placeholder="export"; small { "Left unfinished only: the feature's key in the map." } }
                     label.field { "Step event" input type="text" name="target_step" value=(t_step) maxlength="100" placeholder="export_started"; small { "Optional: the step they stopped after." } }
+                    label.field { "Days without activity" input type="number" name="target_idle_days" min="1" max="30" value=(t_idle) placeholder="14"; small { "Account at risk only: nobody in it was active for this many days or more." } }
+                    label.field { "Points of active users lost" input type="number" name="target_min_drop" min="1" max="100" value=(t_drop) placeholder="30"; small { "Account at risk only: against the 30 days before. Give one of the two, or both." } }
                 }
                 label.switch {
                     input type="checkbox" role="switch" name="enabled" checked[s.enabled];
@@ -304,13 +311,15 @@ pub(crate) fn heatmap_href(pid: &str, path: &str) -> String {
 /// and a link to the page's heatmap, under the Web Vitals of the whole
 /// site (the board's card until #620) and where people struggle
 /// (`struggle`: `frictions.list` over its longest window, #1062; none
-/// when the recordings could not be read).
+/// when the recordings could not be read), then the searches with no
+/// result and the help asked for (`searches`, #1104), when there are any.
 pub fn pages(
     p: &ProjectInfo<'_>,
     b: &Board,
     list: &[openlens_engine::PageStats],
     vitals: &[openlens_engine::VitalReport],
     struggle: Option<&openlens_engine::commands::frictions::Frictions>,
+    searches: Option<&openlens_engine::searches::Searches>,
     f: &Filters,
 ) -> Markup {
     let max = list.iter().map(|x| x.views).max().unwrap_or(1).max(1) as f64;
@@ -336,7 +345,11 @@ pub fn pages(
     let measured = list
         .iter()
         .any(|pg| !page_vitals(&pg.path).is_empty() || page_ttfb(&pg.path).is_some());
-    let mut cols = vec![Col::Shown("Page"), Col::Shown("Views"), Col::Num("Users")];
+    let mut cols = vec![
+        Col::Shown("Page"),
+        Col::Shown("Views"),
+        Col::Num("All visitors"),
+    ];
     if scroll {
         cols.extend([Col::Num("Reach half"), Col::Num("Reach the end")]);
     }
@@ -356,7 +369,7 @@ pub fn pages(
         Some(p),
         context_bar(p.id, b, f, "/pages", false),
         html! {
-            div.heading { div { h1 { "Pages" } p.muted { "How far people scroll, what they click, where they get frustrated. Last 30 days; Web Vitals: p75 over 7 days, on the slowest pages." } } }
+            div.heading { div { h1 { "Pages" } p.muted { "How far people scroll, what they click, where they get frustrated. Last 30 days; Web Vitals: p75 over 7 days, on the pages with the most slow measurements." } } }
             (crate::vitals::web_vitals(p.id, f, vitals))
             (crate::struggle::section(
                 p.id,
@@ -365,6 +378,7 @@ pub fn pages(
                 STRUGGLE_ROWS,
                 &format!("No recorded session in the last {} days: with session replay on, this shows where people struggle.", openlens_engine::frictions::MAX_DAYS),
             ))
+            @if let Some(x) = searches { (crate::searches::section(x, true, &f.tz)) }
             @if list.is_empty() {
                 @let install = format!("/p/{}/settings/install", p.id);
                 (empty_state("route", "No page views yet: they arrive as soon as the SDK runs on a page.", Some(("Check the install", install.as_str()))))
@@ -378,7 +392,7 @@ pub fn pages(
                         tr {
                             (crate::tables::path_cell(Some(&pg.path)))
                             td.views { (crate::board::bar_with(pg.views as f64 / max, &compact(pg.views))) }
-                            td.num { (compact(pg.users)) }
+                            td.num { (compact(pg.all_visitors)) }
                             @if scroll && pg.median_scroll >= 0.0 {
                                 td.num { (pct(pg.reach_half)) }
                                 td.num { (pct(pg.reach_end)) }
@@ -403,9 +417,9 @@ pub fn pages(
                                     }
                                     " "
                                 }
-                                @if let Some((t, side)) = slow_ttfb.and_then(|t| Some((t, t.breakdown.side()?))) {
+                                @if let Some((t, part)) = slow_ttfb.and_then(|t| Some((t, t.breakdown.leading()?))) {
                                     span.small.muted title=(t.sentence()) {
-                                        "Slow first byte: " (openlens_engine::ttfb::short(side))
+                                        "Slow first byte: " (openlens_engine::ttfb::short(part))
                                     }
                                 }
                             }
@@ -651,9 +665,6 @@ fn server_routes(pid: &str, r: &openlens_engine::commands::routes::Routes) -> Ma
         section.card { p {
             (icon("route")) " Server: " strong { (pct(r.errors as f64 / r.requests.max(1) as f64)) }
             " of " (compact(r.requests)) " requests answered 5xx over the last " (r.days) " days"
-            @if r.worse > 0 {
-                ", " strong { (r.worse) } " " (if r.worse == 1 { "route" } else { "routes" }) " worse than the release before"
-            }
             ". " a href={ "/p/" (pid) "/routes" } { "Routes →" }
         } }
     }
@@ -782,14 +793,9 @@ fn rate_reason(r: &openlens_engine::ReplayRate) -> String {
     let budget = r.budget;
     let triggers = "plus every session with an error or a rage click";
     if r.rate < 1.0 {
-        let pct = r.rate * 100.0;
-        let share = if pct >= 10.0 {
-            format!("{pct:.0}")
-        } else {
-            format!("{pct:.1}")
-        };
+        let share = pct(r.rate);
         format!(
-            "{budget} recordings a day budget: {share} % of yesterday's {} active users, {triggers}.",
+            "{budget} recordings a day budget: {share} of yesterday's {} active users, {triggers}.",
             crate::compact(r.active_users)
         )
     } else if r.day.is_empty() {

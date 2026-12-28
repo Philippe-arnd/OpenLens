@@ -131,6 +131,11 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     assert!(html.contains("http-equiv=\"refresh\""));
     assert_eq!(html.matches("class=\"uptime-day ").count(), 90);
     assert!(html.contains("Detected incidents"), "the seeded incident");
+    // The last 24 hours, in slots, with their outage in words (#1153).
+    assert!(html.contains("Last 24 hours") && html.contains("class=\"slot down\""));
+    assert!(html.contains("Down 19 min between"), "{html}");
+    assert!(html.contains("Last 12 months"), "the calendar (#1155)");
+    assert!(!html.contains(" style="), "no inline style");
     assert!(html.contains("Slower exports"));
     assert!(!html.contains("<script"), "no script, posted or ours");
     assert!(!html.contains("/p/"), "no link into the dashboard");
@@ -160,11 +165,33 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
         .find(|f| f["window"] == "24h")
         .and_then(|f| f["availability"].as_f64())
         .unwrap();
+    // Each of the four figures is the JSON's (#1157).
+    for (window, words) in [
+        ("24h", "24 hours"),
+        ("7d", "7 days"),
+        ("30d", "30 days"),
+        ("90d", "90 days"),
+    ] {
+        let figures = v["components"][0]["availability"].as_array().unwrap();
+        let f = figures.iter().find(|f| f["window"] == window).unwrap();
+        let shown = f["availability"]
+            .as_f64()
+            .map_or_else(|| "—".to_owned(), |a| format!("{:.2}%", a * 100.0));
+        let row = format!("<dt>{words}</dt><dd>{shown}</dd>");
+        assert!(html.contains(&row), "{row}: {html}");
+    }
+    assert!(html.contains("min down</li>"), "the day in words: {html}");
+    assert!(html.contains("Last checked "), "{html}");
     let shown = format!("{:.2}%", a * 100.0);
     assert!(html.contains(&shown), "{shown} on the page");
     let r = anonymous(&h, "/status/acme/badge.svg?window=24h", None).await;
     assert_eq!(r.status(), StatusCode::OK);
-    assert!(body_text(r).await.contains(&shown));
+    let badge = body_text(r).await;
+    assert!(badge.contains(&shown));
+    // A number wears the colour of no state.
+    for state in ["#2b7a3d", "#9a6700", "#1d64b0", "#b3263e"] {
+        assert!(!badge.contains(state), "{badge}");
+    }
     let r = anonymous(&h, "/status/acme/badge.svg", None).await;
     assert!(body_text(r).await.contains(v["state"].as_str().unwrap()));
     let r = anonymous(&h, "/status/acme/badge.svg?window=1y", None).await;
@@ -180,6 +207,190 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     put(&h, serde_json::json!({"enabled": false})).await;
     let r = anonymous(&h, "/status/acme", None).await;
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+/// #1157: a component without a recent check says so, and the state is a
+/// dot with its word.
+#[tokio::test]
+async fn a_component_without_a_recent_check_says_so() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    put(&h, turn_on()).await;
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(html.contains("No recent check."), "{html}");
+    let old = chrono::Utc::now().timestamp() - 7200;
+    m.record_check("default", old, true, Some(200), Some(80), None)
+        .unwrap();
+    // Saving clears the cached page.
+    put(&h, turn_on()).await;
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(html.contains("No recent check: the last one was"), "{html}");
+    assert!(!html.contains("Last checked"), "{html}");
+    let mark = "<span class=\"status-state unknown\"><span class=\"state-dot\"";
+    assert!(html.contains(mark), "{html}");
+}
+
+/// #1157: maintenance and an incident never share a colour.
+#[tokio::test]
+async fn the_badge_of_maintenance_has_its_own_colour() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    let now = chrono::Utc::now().timestamp();
+    m.record_check("default", now, true, Some(200), Some(80), None)
+        .unwrap();
+    let mut colours = std::collections::BTreeSet::new();
+    let fill = async |state: &str| {
+        put(&h, turn_on()).await;
+        let svg = body_text(anonymous(&h, "/status/acme/badge.svg", None).await).await;
+        assert!(svg.contains(&format!("status: {state}")), "{svg}");
+        svg.split("fill=\"")
+            .nth(2)
+            .map(|s| s[..7].to_owned())
+            .unwrap()
+    };
+    colours.insert(fill("operational").await);
+    m.start_incident("default", "failing", now - 60, "x")
+        .unwrap();
+    colours.insert(fill("degraded").await);
+    m.start_incident("default", "down", now - 60, "x").unwrap();
+    colours.insert(fill("down").await);
+    m.add_maintenance(
+        "default",
+        &openlens_meta::maintenance::NewWindow {
+            starts_at: now - 120,
+            ends_at: now + 3600,
+            components: &["production".to_owned()],
+            text: "Upgrade",
+            created_by: "test",
+            now,
+        },
+    )
+    .unwrap();
+    colours.insert(fill("maintenance").await);
+    assert_eq!(colours.len(), 4, "{colours:?}");
+}
+
+/// #1154: the response time chart shows only when the admin chose it, its
+/// periods are plain links, and an unknown period is the default.
+#[tokio::test]
+async fn the_response_time_chart_needs_the_admins_choice_and_takes_a_period() {
+    let h = harness();
+    seed(&h);
+    put(&h, turn_on()).await;
+    let page = async |query: &str| {
+        body_text(anonymous(&h, &format!("/status/acme{query}"), None).await).await
+    };
+    let current = |html: &str| {
+        html.split("aria-current=\"page\">")
+            .nth(1)
+            .and_then(|rest| rest.split('<').next())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let html = page("").await;
+    assert!(html.contains("Measured from the OpenLens server"), "{html}");
+    let first = current(&html);
+    let week = page("?range=7d").await;
+    assert_ne!(current(&week), first);
+    assert!(week.contains("href=\"/status/acme?range=30d\""), "{week}");
+    for odd in [
+        "?range=1y",
+        "?range=%3Cscript%3E",
+        "?range=7d&range=",
+        "?range",
+    ] {
+        let html = page(odd).await;
+        assert_eq!(current(&html), first, "{odd}");
+        assert!(!html.contains("<script"), "{odd}");
+    }
+    let hide = serde_json::json!({"components":
+        [{"environment": "production", "name": "Web app", "response_time": false}]});
+    put(&h, hide).await;
+    assert!(!page("").await.contains("Response time"));
+    let json = page(".json").await;
+    assert!(!json.contains("response_times"), "{json}");
+    assert!(!json.contains("p50_ms"), "{json}");
+}
+
+/// #1152, D-197: off, neither the page nor its JSON holds the address; on,
+/// one link holds the icon and the name, at once, and the change is
+/// audited.
+#[tokio::test]
+async fn the_icon_and_the_name_open_the_app_only_when_chosen() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    m.set_project_setting("default", "app_url", "https://shop.example.com/login")
+        .unwrap();
+    put(&h, turn_on()).await;
+    for uri in ["/status/acme", "/status/acme.json"] {
+        let page = body_text(anonymous(&h, uri, None).await).await;
+        assert!(!page.contains("shop.example.com"), "{uri}: {page}");
+    }
+    let (s, v) = put(&h, serde_json::json!({"link": true})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["link"], true);
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    let link = html
+        .split("href=\"https://shop.example.com\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</a>").next())
+        .unwrap_or_default();
+    assert!(
+        link.contains("/status/acme/icon")
+            && link.contains(&m.project("default").unwrap().unwrap().name),
+        "the icon and the name in one link: {html}"
+    );
+    let json = body_text(anonymous(&h, "/status/acme.json", None).await).await;
+    assert!(json.contains("https://shop.example.com"), "{json}");
+    let log = m.audit_log(5).unwrap();
+    assert!(
+        log.iter()
+            .any(|e| e.3 == "status_page.set" && e.4.contains("linked to the app")),
+        "{log:?}"
+    );
+    // No address: no link, and the settings say so.
+    m.set_project_setting("default", "app_url", "").unwrap();
+    put(&h, serde_json::json!({"enabled": true})).await;
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(!html.contains("<a class=\"status-app\""), "{html}");
+    let admin = login_cookie(&h).await;
+    let settings =
+        body_text(get(&h, "/p/default/settings/sharing", Some(&admin), false).await).await;
+    assert!(settings.contains("no link shows"), "{settings}");
+    assert!(settings.contains("/p/default/settings#project"));
+}
+
+/// Missing traffic says nothing about the app (#1151, D-196): the page, its
+/// JSON, its badge and the project's status all say the app works, even
+/// with an incident of the former traffic alert still open.
+#[tokio::test]
+async fn an_open_traffic_incident_does_not_take_the_app_down() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    let now = chrono::Utc::now().timestamp();
+    for k in 0..10 {
+        m.record_check("default", now - 60 * k, true, Some(200), Some(80), None)
+            .unwrap();
+    }
+    m.start_incident("default", "traffic", now - 7200, "no event for 60 min")
+        .unwrap();
+    let (s, _) = put(&h, turn_on()).await;
+    assert_eq!(s, StatusCode::OK);
+    let json = body_text(anonymous(&h, "/status/acme.json", None).await).await;
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["state"], "operational", "{json}");
+    assert_eq!(v["incidents"].as_array().map(Vec::len), Some(0), "{json}");
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(html.contains("Everything is working"), "{html}");
+    let badge = body_text(anonymous(&h, "/status/acme/badge.svg", None).await).await;
+    assert!(badge.contains("operational"), "{badge}");
+    let inside = body_text(get(&h, "/api/projects/default/status", None, true).await).await;
+    assert!(inside.contains(r#""state":"up""#), "{inside}");
+    // The upgrade that stopped this alert closes what it left open (#1143).
+    let done = openlens_meta::alert_rules::JUDGED_STOPPED;
+    m.set_setting(done, "").unwrap();
+    assert!(openlens_server::stop_judged_alerts(&h.state).await);
+    assert!(m.open_incident("default", "traffic").unwrap().is_none());
 }
 
 async fn call_api(

@@ -240,3 +240,33 @@ async fn person_day_matches_the_events_and_forgets_the_erased() {
     assert!(rollup::has(root, "a", day(DAYS[1])).unwrap());
     assert_eq!(rows(&q, all).await, after);
 }
+
+/// A day rolled up before a visitor was identified gives that person, as
+/// the events do.
+#[tokio::test]
+async fn a_visit_linked_after_its_day_was_rolled_up_counts_as_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    seed(root);
+    let q = QueryEngine::new(root, openlens_query::Limits::default());
+    roll_up(&q, root, &DAYS).await;
+    let (mut w, _) = openlens_storage::Writer::open(root, Default::default()).unwrap();
+    let mut late = crate::ev("a", "member", 0);
+    late.uuid = "late".into();
+    late.event = "$identify".into();
+    late.distinct_id = "caroline".into();
+    late.timestamp = "2026-03-09T05:00:00Z".parse().unwrap();
+    late.received_at = late.timestamp;
+    late.properties = r#"{"$anon_distinct_id":"carol"}"#.into();
+    w.append(&[late]).unwrap();
+    w.flush().unwrap();
+    let q = QueryEngine::new(root, openlens_query::Limits::default());
+    for table in ["person_day", "session_day", "success_day", "person_q"] {
+        let sql = format!(
+            "SELECT DISTINCT person FROM {table} WHERE date <= '{}' AND person LIKE 'carol%'",
+            DAYS[2]
+        );
+        let people = rows(&q, &sql).await;
+        assert_eq!(people, [r#"{"person":"caroline"}"#], "{table}");
+    }
+}

@@ -1,18 +1,18 @@
 # Configuration reference
 
-OpenLens needs **no setting** to run (D-014): every variable below is optional, and each has a fixed default. This page lists the whole optional surface in one place. How to use them in a deployment, with examples, is in [deploy/README.md](deploy/README.md).
+OpenLens needs **no setting** to run (D-014). Every variable below is optional. How to use them, with examples and permissions, is in [deploy/README.md](deploy/README.md#optional-settings-d-016).
 
-`cargo xtask env-docs` (part of `cargo xtask ci`) fails when the server reads an `OPENLENS_*` variable that is not named on this page, so the list stays complete (#697). The command line tools read their own variables, documented with the CLI.
+The list is complete: `cargo xtask ci` fails when the server reads an `OPENLENS_*` variable that is not here. The command line tools document their own.
 
 ## Server and sign-in
 
 | Variable | Default | What it changes | Decision |
 | --- | --- | --- | --- |
-| `OPENLENS_ADDR` | `0.0.0.0:8686` | Address and port the server listens on. | D-014 |
+| `OPENLENS_ADDR` | `0.0.0.0:8686` | Address and port of the server. | D-014 |
 | `OPENLENS_DATA_DIR` | `./data` (`/data` in the image) | Where events, replays, `meta.db` and the key files live. | D-014 |
-| `OPENLENS_PUBLIC_URL` | `SERVICE_URL_OPENLENS` (set by Coolify), else `http://localhost:8686` | The URL in login links, emails and links back to OpenLens. | D-014 |
+| `OPENLENS_PUBLIC_URL` | `SERVICE_URL_OPENLENS` when the platform sets it, else `http://localhost:8686` | The URL in login links, emails and links back to OpenLens. | D-014 |
 | `OPENLENS_TRUSTED_PROXIES` | loopback and the networks the host is attached to | Reverse proxies whose `X-Forwarded-For`, `X-Real-IP`, `X-Forwarded-Host` and `X-Forwarded-Proto` are read: addresses or CIDR ranges, comma-separated. Loopback always counts. Set it when the proxy is on another network (a Kubernetes Ingress: the pod CIDR). | D-125 |
-| `OPENLENS_ADMIN_TOKEN` | generated at first start, with a one-hour owner link in `<data>/owner-link.txt` (`openlens owner-link` prints it, D-144) | The admin token you choose yourself, at least 32 characters (a shorter one stops the start). It always works on the login page; wrong tokens count against the address's failure budget. | D-014, D-141 |
+| `OPENLENS_ADMIN_TOKEN` | generated at first start, with a one-hour owner link in `<data>/owner-link.txt` (`openlens owner-link` prints it, D-144) | Your own admin token, at least 32 characters (a shorter one stops the start). It always works on the login page. | D-014, D-141 |
 | `OPENLENS_PASSWORD_LOGIN` | on | `off` turns email + password sign-in off (SSO-only installs). | D-014 |
 | `OPENLENS_PROJECT_KEY` | none | Creates a project `default` with this capture key at start when there is no project yet (CI, demos). | D-014 |
 | `OPENLENS_OIDC_ISSUER` | none (SSO off) | OpenID Connect issuer. All three OIDC variables are needed. | D-016 |
@@ -25,13 +25,13 @@ OpenLens needs **no setting** to run (D-014): every variable below is optional, 
 
 | Variable | Default | What it changes | Decision |
 | --- | --- | --- | --- |
-| `OPENLENS_GITHUB_TOKEN` | none (or the token saved in Settings) | Following the issues agents record (closed state, outcome comment), release notes from pull requests and the release verdict written back to GitHub. OpenLens opens no issue (D-166). | D-016 |
+| `OPENLENS_GITHUB_TOKEN` | none (or the token saved in Settings) | Reads whether recorded issues are closed and comments the finding on them, reads release notes from pull requests, and writes the finding on a release back. OpenLens opens no issue (D-166). | D-016 |
 | `OPENLENS_LLM_PROVIDER` | `anthropic` when an API key is set, else off | `anthropic` or `openai-compatible`: turns **Ask** on. | D-016 |
 | `OPENLENS_LLM_BASE_URL` | the provider's own URL | Base URL of an OpenAI-compatible endpoint (LiteLLM, Ollama). | D-016 |
 | `OPENLENS_LLM_API_KEY` | none | The provider's API key. | D-016 |
 | `OPENLENS_LLM_MODEL` | `claude-opus-5-5` for Anthropic | The model Ask uses. | D-016 |
 | `OPENLENS_LLM_FAST_MODEL` | the model above | A cheaper model for short tasks. | D-016 |
-| `OPENLENS_LLM_DAILY_TOKENS` | `400000` per project | Tokens Ask may use per project and day. | D-016 |
+| `OPENLENS_LLM_DAILY_TOKENS` | `400000` per project | Tokens Ask and feedback themes may use per project and day. | D-016 |
 | `OPENLENS_GEOIP_DB` | the country file shipped in the image, else `dbip-country-lite.mmdb.gz` in the data directory | Path of the DB-IP country file used for the Audience page. | D-016 |
 
 ## Email and alerts

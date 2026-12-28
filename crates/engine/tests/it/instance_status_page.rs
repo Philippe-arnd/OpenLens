@@ -1,13 +1,13 @@
 //! The instance status page (#803, D-129): off is not found, only
 //! projects whose own page is on can be listed, sections follow the
-//! admin's order, the overall state is the worst section's, and a project
-//! that is not selected, or whose own page is off, never appears.
+//! admin's order, the banner counts the apps in each state (#1160), and a
+//! project that is not selected, or whose own page is off, never appears.
 
 use openlens_engine::commands::instance_status_page::{
     self as isp, Entry, Get, GetInput, GetPublic, MAX_PROJECTS, PublicInput, Section, Set,
-    SetInput, overall,
+    SetInput, summary,
 };
-use openlens_engine::commands::status_page::{self, Component, STATES, rank};
+use openlens_engine::commands::status_page::{self, Component, STATES, rank, state_words};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 
 use super::maintenance::TestHost;
@@ -22,6 +22,7 @@ async fn own_page(h: &TestHost, project: &str, slug: &str, on: bool) {
             name: "App".into(),
             response_time: false,
         }]),
+        link: None,
     };
     status_page::Set::run(h, &Caller::default(), input)
         .await
@@ -109,7 +110,7 @@ async fn only_projects_whose_own_page_is_on_can_be_listed_and_at_most_the_cap() 
 }
 
 #[tokio::test]
-async fn sections_follow_the_order_the_worst_state_wins_and_nothing_else_appears() {
+async fn sections_follow_the_order_and_nothing_else_appears() {
     let (h, shop) = TestHost::new();
     let (billing, other) = three(&h, &shop.id).await;
     let i = SetInput {
@@ -123,7 +124,10 @@ async fn sections_follow_the_order_the_worst_state_wins_and_nothing_else_appears
     let names: Vec<&str> = v.sections.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Shop", "Billing"]);
     assert!(rank(v.sections[1].state) > rank(v.sections[0].state));
-    assert_eq!(v.state, v.sections[1].state);
+    // One app down among two is not a general outage (#1160).
+    assert_eq!((v.sections[1].state, v.state), ("down", "degraded"));
+    assert_eq!(v.summary.text, "1 of 2 apps is down: Billing");
+    assert_eq!(v.since, None, "no single date for two apps");
     let json = serde_json::to_string(&v).unwrap();
     for inside in [
         shop.id.as_str(),
@@ -154,35 +158,64 @@ async fn sections_follow_the_order_the_worst_state_wins_and_nothing_else_appears
     assert_eq!(public(&h).await.unwrap().sections.len(), 2);
 }
 
-fn section(state: &'static str, since: Option<i64>) -> Section {
+fn section(name: &str, state: &'static str) -> Section {
     Section {
-        name: state.into(),
-        project: String::new(),
+        name: name.into(),
+        project: "zq-id".into(),
         url: None,
         state,
-        since,
+        since: Some(5),
         components: Vec::new(),
         notice: None,
     }
 }
 
+/// #1160, D-198: one app down out of several is not "Down" for all.
 #[test]
-fn the_overall_state_is_the_worst_section_and_since_its_earliest_start() {
-    for (k, worse) in STATES.iter().enumerate() {
-        for calmer in &STATES[..k] {
-            let s = [section(calmer, Some(5)), section(worse, Some(20))];
-            assert_eq!(overall(&s).0, *worse);
-        }
-    }
-    let s = [section("down", Some(30)), section("down", Some(10))];
-    assert_eq!(overall(&s), ("down", Some(10)));
-    let s = [
-        section("operational", Some(30)),
-        section("operational", Some(10)),
+fn the_banner_counts_the_apps_and_names_those_concerned() {
+    const OK: &str = "operational";
+    let cases: [(&[&'static str], &str, &str); 9] = [
+        (&[OK, OK], OK, "All apps are working"),
+        (&["down", OK, OK], "degraded", "1 of 3 apps is down: A"),
+        (&["down", "down"], "down", "All apps are down"),
+        (&[OK, "degraded"], "degraded", "1 of 2 apps is degraded: B"),
+        (
+            &["maintenance", OK],
+            "maintenance",
+            "Planned maintenance on 1 app",
+        ),
+        (&["unknown", "unknown"], "unknown", "Not checked yet"),
+        (
+            &[OK, OK, "unknown"],
+            OK,
+            "2 of 3 apps are working · 1 not checked",
+        ),
+        (
+            &["down", "degraded", "maintenance", "unknown", OK],
+            "degraded",
+            "1 of 5 apps is down: A · 1 degraded · 1 under maintenance · 1 not checked",
+        ),
+        (
+            &["down", "down", "down", "down", "down", OK],
+            "degraded",
+            "5 of 6 apps are down: A, B, C and 2 more",
+        ),
     ];
-    assert_eq!(
-        overall(&s),
-        ("operational", Some(30)),
-        "the last incident's end"
-    );
+    for (states, state, text) in cases {
+        let list: Vec<Section> = states
+            .iter()
+            .zip(["A", "B", "C", "D", "E", "F"])
+            .map(|(s, name)| section(name, s))
+            .collect();
+        let s = summary(&list);
+        assert_eq!((s.state, s.text.as_str()), (state, text), "{states:?}");
+        let counted = s.working + s.degraded + s.down + s.maintenance + s.not_checked;
+        assert_eq!(counted, s.apps);
+        assert!(!s.text.contains("zq-id"));
+    }
+    // Alone on the page, an app keeps its own words.
+    for state in STATES {
+        let s = summary(&[section("A", state)]);
+        assert_eq!((s.state, s.text.as_str()), (state, state_words(state)));
+    }
 }

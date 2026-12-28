@@ -1,13 +1,14 @@
 //! The route-stats window follows the host (#628, D-091): the same day
 //! stored as 10-minute windows and as 1-minute windows reads the same in
-//! the routes, the failing-route and failing-host alerts, the runtime
+//! the routes, the alert rules on a route and on a host, the runtime
 //! hours and restarts, and the verdict's checks. No reader assumes a
 //! window length.
 
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Duration, Utc};
-use openlens_engine::{dependencies, routes, runtime};
+use openlens_engine::rules::pass::Outcome;
+use openlens_engine::{routes, runtime};
 use openlens_event::Event;
 use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
@@ -146,24 +147,12 @@ fn store(evs: &[Event]) -> (tempfile::TempDir, QueryEngine) {
 }
 
 /// Everything the readers answer for one store, as text to compare.
-async fn answers(q: &QueryEngine) -> (String, usize, usize) {
+async fn answers(q: &QueryEngine) -> String {
     let list = routes::list(q, "p", "production", 2, None).await.unwrap();
     assert!(!list.is_empty());
     let routes: BTreeMap<String, (i64, i64, Vec<i64>)> = list
         .iter()
         .map(|r| (r.name(), (r.requests, r.errors, r.buckets.clone())))
-        .collect();
-    let failing: Vec<String> = routes::failing_routes(q, "p", None)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|f| f.route)
-        .collect();
-    let hosts: Vec<String> = dependencies::failing_hosts(q, "p")
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|f| f.host)
         .collect();
     let since = (Utc::now() - Duration::days(3))
         .format("%Y-%m-%d")
@@ -179,7 +168,7 @@ async fn answers(q: &QueryEngine) -> (String, usize, usize) {
     };
     let (v1, v2) = (side("v1"), side("v2"));
     assert!(v1.hours > 0.0 && v2.restarts > v1.restarts);
-    let rt_check = runtime::check(&v2, &v1);
+    let rt_check = runtime::check(&v2, Some(&v1));
     let pair = routes::latest_releases(q, "p", "production", None)
         .await
         .unwrap()
@@ -187,23 +176,39 @@ async fn answers(q: &QueryEngine) -> (String, usize, usize) {
     let before = pair.previous.map(|(_, r)| r).unwrap_or_default();
     let checks: Vec<String> = routes::checks(&pair.current_routes, &before)
         .iter()
-        .map(|c| format!("{} {:?}", c.key, c.outcome))
+        .map(|c| format!("{} {}", c.key, c.note))
         .collect();
-    let text = format!(
-        "routes {routes:?}\nfailing {failing:?}\nhosts {hosts:?}\n\
-         v1 {} restarts in {:.3} h, v2 {} restarts in {:.3} h\nruntime {:?}\nchecks {checks:?}",
-        v1.restarts, v1.hours, v2.restarts, v2.hours, rt_check.outcome
-    );
-    (text, failing.len(), hosts.len())
+    format!(
+        "routes {routes:?}\n\
+         v1 {} restarts in {:.3} h, v2 {} restarts in {:.3} h\nruntime {}\nchecks {checks:?}",
+        v1.restarts, v1.hours, v2.restarts, v2.hours, rt_check.note
+    )
+}
+
+/// What a rule on the worst route and one on the worst host say.
+///
+/// The data end 5 minutes ago and a rule leaves the last 10 minutes to
+/// arrive: checked 4.5 minutes from now, the hour it reads is the failing
+/// one, whole, whatever the windows' length.
+async fn rules(evs: Vec<Event>) -> (Outcome, i64, Outcome) {
+    let now = Utc::now() + Duration::seconds(270);
+    let route = serde_json::json!({"measure": "route_5xx", "value": 10, "min_sample": 20});
+    let host =
+        serde_json::json!({"measure": "dependency_failures", "value": 5, "window_minutes": 20});
+    let r = crate::alert_rules::check_of(evs.clone(), route, now).await;
+    let h = crate::alert_rules::check_of(evs, host, now).await;
+    let share = r.value.unwrap_or_default().round() as i64;
+    (r.outcome, share, h.outcome)
 }
 
 #[tokio::test]
 async fn a_day_in_1_minute_windows_reads_as_the_same_day_in_10_minute_windows() {
     let (_d10, q10) = store(&day(1));
     let (_d1, q1) = store(&day(10));
-    let (ten, failing, hosts) = answers(&q10).await;
-    let (one, _, _) = answers(&q1).await;
-    // The alerts have something to agree on.
-    assert!(failing > 0 && hosts > 0, "{ten}");
+    let ten = answers(&q10).await;
+    let one = answers(&q1).await;
     assert_eq!(ten, one);
+    let ten = rules(day(1)).await;
+    assert_eq!(ten, (Outcome::Firing, 50, Outcome::Firing));
+    assert_eq!(rules(day(10)).await, ten);
 }

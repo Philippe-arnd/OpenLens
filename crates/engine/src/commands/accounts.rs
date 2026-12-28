@@ -1,10 +1,11 @@
-//! `accounts.list` (#719, D-117): account health, at risk first, when the
-//! app sends `account`. The rules are in [`crate::accounts`].
+//! `accounts.list` (#719, D-117): account health, when the app sends
+//! `account`: the numbers of each account, sorted and filtered as the
+//! caller asks (D-216). The definitions are in [`crate::accounts`].
 
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::accounts::{self, AccountState, Accounts};
+use crate::accounts::{self, Accounts, Keep, Sort};
 
 /// Accounts listed by default.
 pub const LIMIT: usize = 50;
@@ -16,10 +17,14 @@ pub const MAX_LIMIT: usize = 500;
 pub struct ListInput {
     /// Project id.
     pub project: String,
-    /// Only the accounts in this state: `healthy`, `at_risk` (or
-    /// `at risk`), `inactive`.
+    /// The column to sort by, one of [`Sort::NAMES`] (`users` when
+    /// absent).
     #[serde(default)]
-    pub state: Option<String>,
+    pub sort: Option<String>,
+    /// Only the accounts that pass these limits (every account when
+    /// absent).
+    #[serde(default)]
+    pub keep: Keep,
     /// Accounts listed, 1 to 500 (50 when absent).
     #[serde(default)]
     pub limit: Option<usize>,
@@ -38,12 +43,13 @@ impl Command for List {
     type Output = Accounts;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Accounts, Error> {
-        let only = match input.state.as_deref().map(str::trim) {
-            None | Some("") => None,
-            Some(s) => Some(AccountState::parse(s).ok_or_else(|| {
-                Error::Invalid("state must be healthy, at_risk or inactive".into())
-            })?),
+        let sort = match input.sort.as_deref().map(str::trim) {
+            None | Some("") => Sort::default(),
+            Some(s) => Sort::parse(s).ok_or_else(|| {
+                Error::Invalid(format!("sort must be one of {}", Sort::NAMES.join(", ")))
+            })?,
         };
+        input.keep.check().map_err(Error::Invalid)?;
         let limit = input.limit.unwrap_or(LIMIT);
         if !(1..=MAX_LIMIT).contains(&limit) {
             return Err(Error::Invalid(format!(
@@ -51,28 +57,13 @@ impl Command for List {
             )));
         }
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let f = crate::Filters {
-            environment: input
-                .environment
-                .as_deref()
-                .map(str::trim)
-                .filter(|e| !e.is_empty())
-                .unwrap_or(crate::releases::PRODUCTION)
-                .to_owned(),
-            ..crate::Filters::default()
-        };
-        let known = host
-            .meta()
-            .account_plans(&p.id)
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        let (activity, truncated) =
-            accounts::activity(host.query(), &p.id, &f, chrono::Utc::now(), None)
-                .await
-                .map_err(|e| match e {
-                    crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                    _ => Error::Unavailable(e.to_string()),
-                })?;
-        let (mut list, small) = accounts::assemble(&known, &activity);
+        let f = filters(input.environment.as_deref());
+        let Health {
+            mut list,
+            small,
+            truncated,
+            none,
+        } = health(host, &p.id, &f).await?;
         // How the people of each account feel (#1120): only from 3
         // different people who answered, so no figure is one person's.
         let felt = crate::mood_score::per_account(host.query(), &p.id, &f, accounts::DAYS)
@@ -83,57 +74,135 @@ impl Command for List {
                 .get(&a.account)
                 .and_then(|(answers, people)| crate::mood_score::GroupMood::of(answers, *people));
         }
-        let count = |s: AccountState| list.iter().filter(|a| a.state == s).count();
-        let (at_risk, inactive, healthy) = (
-            count(AccountState::AtRisk),
-            count(AccountState::Inactive),
-            count(AccountState::Healthy),
-        );
-        if let Some(s) = only {
-            list.retain(|a| a.state == s);
-        }
+        let listed = list.len();
+        let active = list.iter().filter(|a| a.active > 0).count();
+        list.retain(|a| input.keep.keeps(a));
+        let matched = list.len();
+        accounts::sort(&mut list, sort);
         list.truncate(limit);
         let note = (list.is_empty() && small.accounts == 0).then(|| {
-            if known.is_empty() && activity.is_empty() {
+            if none {
                 "No account yet: the app sends none (identify(id, { account }))."
             } else {
-                "No account in this state."
+                "No account passes these filters."
             }
             .to_owned()
         });
-        Ok(Accounts {
-            environment: f.environment,
+        let mut out = Accounts {
+            environment: f.environment.clone(),
             days: accounts::DAYS,
+            sort,
             accounts: list,
-            at_risk,
-            inactive,
-            healthy,
+            listed,
+            active,
+            matched,
             small,
+            invitations: None,
             truncated,
             note,
-        })
+        };
+        let map = host.feature_map(&p.id).await.map(|(m, _)| m);
+        // What each pays (#1102), when the app's server records it.
+        let now = chrono::Utc::now();
+        let subs = host
+            .meta()
+            .subscriptions(&p.id, &f.environment)
+            .map_err(|e| Error::Unavailable(e.to_string()))?;
+        let settings = map.as_ref().and_then(|m| m.revenue.as_ref());
+        let mut pays = crate::recurring::per_account(&subs, settings, now);
+        for a in &mut out.accounts {
+            a.recurring = pays.remove(&a.account).unwrap_or_default();
+        }
+        // How the accounts grow as teams (#1103), when the app says it.
+        let paid = crate::recurring::seats(&subs, now);
+        let mut growth = crate::teams::read(host.query(), &p.id, map.as_ref(), &f, paid, now)
+            .await
+            .map_err(|e| Error::Unavailable(e.to_string()))?;
+        if !growth.is_empty() {
+            growth.grew = host
+                .meta()
+                .account_growth(&p.id, accounts::MIN_USERS)
+                .map_err(|e| Error::Unavailable(e.to_string()))?
+                .into_iter()
+                .collect();
+            growth.onto(&mut out);
+        }
+        Ok(out)
     }
 }
 
-/// The *Accounts at risk* tile of the board (#1060) in `environment`:
-/// `accounts.list`'s counts and its first accounts at risk, read with the
-/// board in its background job. `Ok(None)` when no account is judged
-/// (the tile is left out); an error when the accounts cannot be read,
-/// which is not the same.
+/// The filters of `environment`, production when absent.
+fn filters(environment: Option<&str>) -> crate::Filters {
+    crate::Filters {
+        environment: environment
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .unwrap_or(crate::releases::PRODUCTION)
+            .to_owned(),
+        ..crate::Filters::default()
+    }
+}
+
+/// The accounts of a project with their activity, before the filters.
+struct Health {
+    /// Those with enough users, the most users first.
+    list: Vec<accounts::AccountHealth>,
+    /// The others, together.
+    small: accounts::SmallAccounts,
+    /// More accounts than one read returns.
+    truncated: bool,
+    /// The app sends no account at all.
+    none: bool,
+}
+
+/// Read [`Health`]: the people table and one query over the events.
+async fn health<H: Host>(host: &H, project: &str, f: &crate::Filters) -> Result<Health, Error> {
+    let known = host
+        .meta()
+        .account_plans(project)
+        .map_err(|e| Error::Unavailable(e.to_string()))?;
+    let now = chrono::Utc::now();
+    let (activity, truncated) = accounts::activity(host.query(), project, f, now, None)
+        .await
+        .map_err(|e| match e {
+            crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+            _ => Error::Unavailable(e.to_string()),
+        })?;
+    let (list, small) = accounts::assemble(&known, &activity, now.date_naive());
+    Ok(Health {
+        list,
+        small,
+        truncated,
+        none: known.is_empty() && activity.is_empty(),
+    })
+}
+
+/// The *Active accounts* tile of the board (#1060, D-216) in
+/// `environment`: `accounts.list`'s counts and its largest falls, read
+/// with the board in its background job, without what the tile does not
+/// show (the mood, the invitations and the seats). `Ok(None)` when no
+/// account has enough users to be listed (the tile is left out); an error
+/// when the accounts cannot be read, which is not the same.
 ///
 /// # Errors
 /// When the project or its accounts cannot be read.
-pub async fn at_risk<H: Host>(
+pub async fn tile<H: Host>(
     host: &H,
     project: &str,
     environment: &str,
-) -> Result<Option<crate::board_focus::AccountsAtRisk>, Error> {
-    let input = ListInput {
-        project: project.to_owned(),
-        state: Some("at_risk".to_owned()),
-        limit: Some(crate::board_focus::AccountsAtRisk::NAMED),
-        environment: Some(environment.to_owned()),
+) -> Result<Option<crate::board_focus::AccountsTile>, Error> {
+    let p = host.project(project).await.ok_or(Error::NotFound)?;
+    let f = filters(Some(environment));
+    let mut h = health(host, &p.id, &f).await?;
+    let (listed, active) = (h.list.len(), h.list.iter().filter(|a| a.active > 0).count());
+    accounts::sort(&mut h.list, Sort::Change);
+    h.list.truncate(crate::board_focus::AccountsTile::NAMED);
+    let a = Accounts {
+        accounts: h.list,
+        listed,
+        active,
+        truncated: h.truncated,
+        ..Accounts::default()
     };
-    let a = List::run(host, &Caller::default(), input).await?;
-    Ok(crate::board_focus::AccountsAtRisk::of(&a))
+    Ok(crate::board_focus::AccountsTile::of(&a))
 }

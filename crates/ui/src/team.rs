@@ -299,44 +299,34 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
     )
 }
 
-/// A week's change as the board's delta (#551): an icon, the signed
-/// change, the verdict in words for screen readers. `higher_good`: up is
-/// better (users, sessions), down is better (errors).
-fn digest_delta(x: &openlens_engine::Delta, higher_good: bool) -> Markup {
+/// A week's change as the board's delta (#551): an icon and the signed
+/// change. Counts have no range, so an arrow and no colour (D-253).
+fn digest_delta(x: &openlens_engine::Delta) -> Markup {
     match x.change() {
         None => html! { span.delta.flat title="nothing last week to compare with" { "—" } },
         Some(c) => {
-            let flat = c.abs() < 0.005;
-            let (tone, glyph, word) = if flat {
-                ("flat", "right", "about the same")
-            } else if (c > 0.0) == higher_good {
-                ("good", if c > 0.0 { "up" } else { "down" }, "better")
+            let (glyph, text) = if c.abs() < 0.005 {
+                ("right", "same".to_owned())
             } else {
-                ("bad", if c > 0.0 { "up" } else { "down" }, "worse")
+                (
+                    if c > 0.0 { "up" } else { "down" },
+                    format!("{:+.0}%", c * 100.0).replacen('-', "−", 1),
+                )
             };
-            let text = if flat {
-                "same".to_owned()
-            } else {
-                format!("{:+.0}%", c * 100.0).replacen('-', "−", 1)
-            };
-            html! {
-                span class={ "delta " (tone) } title=(word) {
-                    (icon(glyph)) (text) span.sr-only { " (" (word) ")" }
-                }
-            }
+            html! { span.delta.flat { (icon(glyph)) (text) } }
         }
     }
 }
 
 /// One read-only KPI tile of the digest: this week, and the change
 /// against last week.
-fn digest_tile(label: &str, x: &openlens_engine::Delta, higher_good: bool) -> Markup {
+fn digest_tile(label: &str, x: &openlens_engine::Delta) -> Markup {
     html! {
         div.kpi-slot {
             div.card.kpi {
                 div.kpi-head { span { (label) } }
                 div.kpi-mid { div.kpi-value { (compact(x.now)) } }
-                div.kpi-foot { (digest_delta(x, higher_good)) span { "vs " (compact(x.before)) " last week" } }
+                div.kpi-foot { (digest_delta(x)) span { "vs " (compact(x.before)) " last week" } }
             }
         }
     }
@@ -368,7 +358,7 @@ fn task_row(
                 @if added {
                     span.delta.flat title="not in the map last week" { "—" }
                 } @else {
-                    (digest_delta(x, true))
+                    (digest_delta(x))
                 }
             }
         }
@@ -377,9 +367,9 @@ fn task_row(
 
 /// The weekly digest page (#551): the board's parts, read-only. The week
 /// in a few sentences (#1064), the key numbers as tiles, completed tasks
-/// as a table, the insights as the lead card and the ranked list, the
-/// releases, where people struggled, the Web Vitals that got worse, the
-/// accounts at risk, the feedback and the goals.
+/// as a table, the findings of the week and when the app was last analysed
+/// (#1148), the releases, the targets missed, the frictions, the Web
+/// Vitals, the accounts, the feedback and the goals.
 pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) -> Markup {
     layout(
         "Weekly digest",
@@ -396,12 +386,13 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                             " → v" (c.to) "): trends of the changed features are not comparable." }
                     }
                 } }
+                (crate::digest_story::decisions(p.id, d))
                 (crate::digest_story::story(d))
                 section.kpis aria-label="Key numbers" {
-                    (digest_tile("Active users", &d.users, true))
-                    (digest_tile("All visitors", &d.visitors, true))
-                    (digest_tile("Sessions", &d.sessions, true))
-                    (digest_tile("Errors", &d.errors, false))
+                    (digest_tile("Active users", &d.users))
+                    (digest_tile("All visitors", &d.visitors))
+                    (digest_tile("Sessions", &d.sessions))
+                    (digest_tile("Errors", &d.errors))
                 }
                 @if !d.tasks.is_empty() {
                     (crate::features::table_card(
@@ -412,44 +403,12 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                         html! {},
                     ))
                 }
-                @if !d.insights.is_empty() {
-                    section.focus aria-labelledby="digest-focus-h" {
-                        h2.eyebrow #digest-focus-h { "What to focus on" " " span.count { (d.insights.len()) } }
-                        div.focus-grid {
-                            @if let Some(i) = d.insights.first() {
-                                article.card.lead {
-                                    div.lead-top { span.rank aria-hidden="true" { "01" } }
-                                    div.lead-text {
-                                        h2 { span.sr-only { "Insight 1: " } (i.title) }
-                                        p.evidence { (i.evidence) }
-                                    }
-                                    div.next { (icon("idea")) div { strong { "Next step" } p { (i.next_step) } } }
-                                }
-                            }
-                            @if d.insights.len() > 1 {
-                                div.card.ranked {
-                                    ol start="2" {
-                                        @for (n, i) in d.insights.iter().enumerate().skip(1) {
-                                            li.row {
-                                                span.rank aria-hidden="true" { (format!("{:02}", n + 1)) }
-                                                div {
-                                                    h3 { span.sr-only { "Insight " (n + 1) ": " } (i.title) }
-                                                    div.meta { span { (i.evidence) } }
-                                                    p.step { span.label { "Next step: " } (i.next_step) }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                (crate::digest_story::findings(d))
                 @if !d.releases.is_empty() {
                     (crate::features::table_card(
                         "Releases this week",
                         html! { h2 { (icon("release")) "Releases this week" } },
-                        html! { th scope="col" { "Release" } th scope="col" { "Verdict" } },
+                        html! { th scope="col" { "Release" } th scope="col" { "Finding" } },
                         html! { @for (name, line) in &d.releases { tr { th scope="row" { code { (name) } } td { (line) } } } },
                         html! {},
                     ))
@@ -459,7 +418,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                     section.card.pad {
                         h2 { (icon("star")) "Goals" }
                         ul.plain-list {
-                            @for o in &d.objectives_at_risk { li { span.tag.tone-bad { (icon("alert")) "objective at risk" } " " (o) } }
+                            @for o in &d.objectives_missed { li { span.tag.tone-bad { (icon("alert")) "objective missed" } " " (o) } }
                             @for (line, st) in &d.goals { li { (line) " — " strong { (st) } } }
                         }
                     }
@@ -747,7 +706,12 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
         @match (t.cohort.as_str(), t.step.as_deref()) {
             ("abandoned", Some(step)) => { "people who stopped after " code { (step) } " in " code { (feature) } " without finishing" }
             ("abandoned", None) => { "people who left " code { (feature) } " unfinished" }
-            ("at_risk", _) => { "the users of accounts at risk" }
+            ("at_risk", _) => {
+                "the users of accounts"
+                @if let Some(d) = t.idle_days { " without activity for " (d) " days or more" }
+                @if t.idle_days.is_some() && t.min_drop.is_some() { " and" }
+                @if let Some(p) = t.min_drop { " whose share of active users fell by " (p) " points or more" }
+            }
             ("churned", _) => { "people who sent the churn event" }
             ("not_great", _) => { "people whose last mood answer was Not great" }
             (other, _) => { (other) }

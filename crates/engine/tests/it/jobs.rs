@@ -1,6 +1,7 @@
 //! Job check-ins (#609, D-086): the schedule learned from hourly, daily
-//! and irregular jobs; a missed run alerts once and closes on the next
-//! check-in; failed and slower runs; `expectEvery` instead of learning; a
+//! and irregular jobs; a run missed on the schedule a job declared alerts
+//! once and closes on the next check-in, one missed on a learned schedule
+//! or a slower one only with a rule (#1143); failed runs; `expectEvery`; a
 //! removed job's incident closes quietly; the availability switch
 //! (a failed run's time counts as down, D-145).
 
@@ -11,6 +12,7 @@ use openlens_engine::commands::jobs::{
 use openlens_engine::commands::{Caller, Command, Host};
 use openlens_meta::jobs::JobRun;
 
+use crate::alert_rules::{set, tick, view};
 use crate::maintenance::TestHost;
 
 /// Runs from `start`, each gap after the one before.
@@ -63,11 +65,15 @@ fn the_schedule_is_learned_from_hourly_daily_and_irregular_jobs() {
 }
 
 #[tokio::test]
-async fn a_missed_run_alerts_once_and_closes_on_the_next_check_in() {
+async fn a_missed_declared_run_alerts_once_and_closes_on_the_next_check_in() {
     let (h, p) = TestHost::new();
     let t0 = chrono::Utc::now().timestamp() - 20 * 3600;
+    let hourly = CheckInInput {
+        expect_every: Some(3600),
+        ..input("hourly")
+    };
     for k in 0..5 {
-        record(h.meta(), &p.id, &input("hourly"), t0 + k * 3600).unwrap();
+        record(h.meta(), &p.id, &hourly, t0 + k * 3600).unwrap();
     }
     let last = t0 + 4 * 3600;
     let rule = "job:hourly:missed";
@@ -110,7 +116,60 @@ async fn a_failed_run_alerts_and_a_good_one_closes_it() {
 }
 
 #[tokio::test]
-async fn a_run_twice_its_usual_time_alerts_as_slower() {
+async fn a_run_late_on_a_learned_schedule_alerts_only_with_a_rule() {
+    let (h, p) = TestHost::new();
+    let t0 = chrono::Utc::now() - chrono::Duration::hours(20);
+    for k in 0..5 {
+        let at = (t0 + chrono::Duration::hours(k)).timestamp();
+        record(h.meta(), &p.id, &input("hourly"), at).unwrap();
+    }
+    let late = t0 + chrono::Duration::hours(6);
+    alert_pass_at(&h, &p, late.timestamp()).await;
+    let listed = jobs::list(h.meta(), &p.id, late.timestamp()).unwrap();
+    // The page gives the last check-in and the usual gap, with no word.
+    let job = &listed.jobs[0];
+    assert_eq!((job.state, job.missed, job.due_by), ("ok", false, None));
+    assert_eq!(job.every, Some(3600));
+    let last = (t0 + chrono::Duration::hours(4)).timestamp();
+    assert_eq!(job.last_at, Some(last));
+    assert!(h.meta().incidents(&p.id, 0).unwrap().is_empty());
+    let rule = serde_json::json!({"measure": "job_gap", "value": 150});
+    set(&h, &p, "late", rule).await.unwrap();
+    tick(&h, &p, late).await;
+    let sent = h.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].1.contains("200% on hourly"), "{sent:?}");
+    // It would have fired once over the check-ins kept.
+    let r = replay(&h, &p, "late", late).await;
+    assert_eq!((r.times, r.checked), (1, 2), "{r:?}");
+    assert_eq!(
+        r.firings[0].start,
+        (t0 + chrono::Duration::minutes(330)).timestamp()
+    );
+    // A job that declared its schedule alerts by itself: the rule on any
+    // job leaves it out.
+    let declared = CheckInInput {
+        expect_every: Some(3600),
+        ..input("hourly")
+    };
+    record(h.meta(), &p.id, &declared, late.timestamp()).unwrap();
+    tick(&h, &p, late + chrono::Duration::hours(3)).await;
+    assert!(!open(&h, &p.id, "rule:late"));
+}
+
+/// The stored rule `key` over the past.
+async fn replay(
+    h: &TestHost,
+    p: &openlens_meta::Project,
+    key: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> openlens_engine::rules::replay::Replay {
+    let rule = view(h, p, key).await.rule;
+    openlens_engine::rules::replay::replay(h, p, &rule, chrono_tz::Tz::UTC, now).await
+}
+
+#[tokio::test]
+async fn a_run_twice_its_usual_time_alerts_only_with_a_rule() {
     let (h, p) = TestHost::new();
     let t0 = chrono::Utc::now().timestamp() - 10 * 3600;
     let timed = |ms| CheckInInput {
@@ -120,21 +179,36 @@ async fn a_run_twice_its_usual_time_alerts_as_slower() {
     for k in 0..4 {
         record(h.meta(), &p.id, &timed(1000 + k * 10), t0 + k * 3600).unwrap();
     }
-    // Under twice the usual time: not slower.
     record(h.meta(), &p.id, &timed(1800), t0 + 4 * 3600).unwrap();
     let now = t0 + 4 * 3600 + 10;
     let listed = jobs::list(h.meta(), &p.id, now).unwrap();
     assert_eq!(listed.jobs[0].state, "ok");
     record(h.meta(), &p.id, &timed(2600), t0 + 5 * 3600).unwrap();
     let now = t0 + 5 * 3600 + 10;
+    // Both durations, and no word on the last one.
+    let listed = jobs::list(h.meta(), &p.id, now).unwrap();
+    let job = &listed.jobs[0];
+    assert_eq!((job.state, job.last_ms), ("ok", Some(2600)));
+    assert!(
+        job.usual_ms.is_some_and(|u| (1000..=1100).contains(&u)),
+        "{job:?}"
+    );
     alert_pass_at(&h, &p, now).await;
-    alert_pass_at(&h, &p, now + 60).await;
+    assert!(h.meta().incidents(&p.id, 0).unwrap().is_empty());
+    let rule = serde_json::json!({"measure": "job_time", "subject": "export", "value": 200});
+    set(&h, &p, "slow", rule).await.unwrap();
+    let at = |t| chrono::DateTime::from_timestamp(t, 0).unwrap();
+    tick(&h, &p, at(now)).await;
+    tick(&h, &p, at(now + 60)).await;
     let sent = h.sent();
     assert_eq!(sent.len(), 1);
-    assert!(sent[0].0.contains("slower"));
+    assert!(
+        sent[0].0.contains("Last run of export above 200%"),
+        "{sent:?}"
+    );
     record(h.meta(), &p.id, &timed(1000), t0 + 6 * 3600).unwrap();
-    alert_pass_at(&h, &p, t0 + 6 * 3600 + 10).await;
-    assert!(!open(&h, &p.id, "job:export:slower"));
+    tick(&h, &p, at(t0 + 6 * 3600 + 10)).await;
+    assert!(!open(&h, &p.id, "rule:slow"));
 }
 
 #[tokio::test]

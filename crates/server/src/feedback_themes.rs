@@ -10,6 +10,7 @@
 //! is erased. A person signed in turns the themes on, never a token:
 //! sending texts to a model is a person's decision.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Form;
@@ -68,6 +69,8 @@ async fn project(state: &AppState, cfg: &llm::Config, id: &str) {
     if store.day == today {
         return;
     }
+    // Before the texts are read: an erasure from here on may concern them.
+    let erasures = state.caches.themes_erasures.load(Ordering::SeqCst);
     let map = crate::load_map(state, id).await.map(|(m, _)| m);
     let f = openlens_engine::Filters {
         environment: openlens_engine::releases::PRODUCTION.to_owned(),
@@ -89,7 +92,7 @@ async fn project(state: &AppState, cfg: &llm::Config, id: &str) {
             "More than {} feedbacks in 90 days: nothing was grouped.",
             openlens_engine::feedback::MAX_ROWS
         ));
-        finish(state, id, &store);
+        finish(state, id, &store, erasures);
         return;
     }
     let oldest = (now - chrono::Duration::days(openlens_engine::feedback::MAX_DAYS))
@@ -113,6 +116,10 @@ async fn project(state: &AppState, cfg: &llm::Config, id: &str) {
         ));
     }
     for (k, sent) in todo.into_iter().take(MAX_FEATURES) {
+        if state.caches.themes_erasures.load(Ordering::SeqCst) != erasures {
+            // These texts may be a person's who was erased since.
+            break;
+        }
         if usage::usage(state, id).1 >= usage::budget() / 2 {
             notes.push(
                 "Half of the day's AI budget is spent: the rest waits for the next pass.".into(),
@@ -159,17 +166,23 @@ async fn project(state: &AppState, cfg: &llm::Config, id: &str) {
         }
     }
     store.note = (!notes.is_empty()).then(|| notes.join(" "));
-    finish(state, id, &store);
+    finish(state, id, &store, erasures);
 }
 
 /// Store a pass's themes, unless the switch was turned off meanwhile:
-/// off removed them, and they must not come back.
-fn finish(state: &AppState, id: &str, store: &Store) {
+/// off removed them, and they must not come back. When a person was erased
+/// since the pass counted `erasures`, it counts as not run: the next one
+/// reads the texts again.
+fn finish(state: &AppState, id: &str, store: &Store, erasures: u64) {
     if !themes::is_on(&state.meta, id) {
         return;
     }
     if let Err(err) = themes::save(&state.meta, id, store) {
         tracing::warn!(project = id, %err, "feedback themes not stored");
+    }
+    // Once stored: an erasure after this check resets what it finds.
+    if state.caches.themes_erasures.load(Ordering::SeqCst) != erasures {
+        reset(state, id);
     }
 }
 
@@ -177,6 +190,13 @@ fn finish(state: &AppState, id: &str, store: &Store) {
 /// within 10 minutes, so a theme that lost one of their texts goes and
 /// its name with it.
 pub(crate) fn forgotten(state: &AppState, project: &str) {
+    // A pass waiting for the model now stops, and resets itself.
+    state.caches.themes_erasures.fetch_add(1, Ordering::SeqCst);
+    reset(state, project);
+}
+
+/// Drop what was last sent, and let the next pass run today.
+fn reset(state: &AppState, project: &str) {
     state.caches.themes_last_sent.remove(&project.to_owned());
     let mut s = themes::load(&state.meta, project);
     if !s.day.is_empty() && themes::is_on(&state.meta, project) {

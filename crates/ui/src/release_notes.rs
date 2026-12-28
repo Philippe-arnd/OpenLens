@@ -61,7 +61,7 @@ fn one(n: &ReleaseNotes) -> Markup {
             }
             @if let Some(w) = &n.write_back {
                 p.small.muted {
-                    "Verdict on GitHub: " (w.reason)
+                    "Finding on GitHub: " (w.reason)
                     @if let Some(u) = &w.issue_url {
                         " " a href=(u) rel="noopener noreferrer" { "Open the issue" }
                     }
@@ -100,7 +100,7 @@ pub(crate) fn notes_card(n: &ListedNotes) -> Markup {
     html! {
         section.card.wide aria-labelledby="rel-notes-h" {
             h2 #rel-notes-h { "Release notes" }
-            @let how = "Written from the merged pull requests of each release's commit range, read from GitHub once an hour. No author is kept. A production release's healthy or regressed verdict is written back to GitHub: a commit status, a note in its GitHub release, a comment on each pull request, and an issue when regressed.";
+            @let how = "Written from the merged pull requests of each release's commit range, read from GitHub once an hour. No author is kept. The finding on a production release is written back to GitHub: a commit status, a note in its GitHub release, a comment on each pull request, and an issue when it says regressed. A release without a finding gets nothing.";
             // Not set up: the reason leads, the how is one click away.
             @if let Some(why) = &n.unavailable {
                 p.small { "Not available: " (why) }

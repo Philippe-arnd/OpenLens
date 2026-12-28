@@ -52,7 +52,7 @@ pub struct BoardInput {
 }
 
 /// `ask.board`: the Focus board of the last 30 days (KPIs, releases,
-/// features, insight cards), optionally for one role.
+/// features, comparisons), optionally for one role.
 pub struct Board;
 
 impl Command for Board {
@@ -170,8 +170,8 @@ impl Command for Vitals {
 /// wrote it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GoalsStatus {
-    /// Objectives at risk.
-    pub at_risk: Vec<String>,
+    /// Objectives with a key result missed at its deadline.
+    pub missed: Vec<String>,
     /// Each goal as a line, with its status.
     pub goals: Vec<(String, String)>,
 }
@@ -186,8 +186,8 @@ impl Command for Goals {
     type Output = GoalsStatus;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ProjectInput) -> Result<GoalsStatus, Error> {
-        let (at_risk, goals) = super::goals::snapshot(host.meta(), &input.project);
-        Ok(GoalsStatus { at_risk, goals })
+        let (missed, goals) = super::goals::snapshot(host.meta(), &input.project);
+        Ok(GoalsStatus { missed, goals })
     }
 }
 

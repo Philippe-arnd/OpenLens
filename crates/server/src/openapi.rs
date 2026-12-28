@@ -5,10 +5,15 @@
 //!
 //! `/api/v1/...` is the versioned prefix; `/api/...` stays as an alias.
 
-use axum::Json;
-use serde_json::{Map, Value, json};
+mod document;
 
-/// `(method, path, scope, summary)` of every API route.
+pub(crate) use document::{document, serve};
+
+mod agents;
+mod rules;
+
+/// `(method, path, scope, summary)` of every API route, with those of
+/// [`agents::ROUTES`] and [`rules::ROUTES`].
 pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "GET",
@@ -50,7 +55,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/vitals",
         "read",
-        "Web Vitals at p75 with thresholds, worst pages, likely cause and ranked actions.",
+        "Web Vitals at p75 with the published thresholds, the pages with the most slow measurements, the part that takes the most time (`heaviest_part`, with its share and sample) and the actions known to help.",
     ),
     (
         "DELETE",
@@ -68,7 +73,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/board",
         "read",
-        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`.",
+        "The Focus board as JSON: its period blocks over the last 7 days, against the 7 days before, with `window.releases_in_window` the releases that went out in them, each rate's 95% range in `<rate>_range`, and `capture_coverage` the share of the pages served that a browser reported (unknown, with `why`, without a server SDK), and `analysed` the open findings of the environment and when it was last analysed (`window=fixed`: the fixed 7-, 14- and 30-day windows). A date range or past release (`from`/`to`, `since`) reading more than 30 days of events answers 409 with its `estimate` until asked with `confirm=1`.",
     ),
     (
         "GET",
@@ -104,19 +109,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/breakdown",
         "read",
-        "Users, sessions and events by one dimension.",
+        "Users (identified people), all visitors (`all_visitors`: anonymous ones included), sessions, events and errors by one dimension; `tasks` counts the uses of the map's features, not the completed tasks of the KPIs.",
     ),
     (
         "GET",
         "/api/projects/{project}/insights",
         "read",
-        "The project's audience (`solo`: 2 identified users at most over 30 days, or `normal`), the board's insights, paths to value, readiness (null when solo) and role gaps, with the board's parameters.",
+        "The project's audience (`solo`: 2 identified users at most over 30 days, or `normal`), paths to value, readiness (null when solo), role gaps and the `candidates` (#1149): every comparison made, each with both groups and their sizes, the difference, its 95% interval and p; no verdict. `kind`, `min_size`, `min_difference`, `sort` (p, difference, size) and `limit` (30, at most 100) filter them; `left_out` counts the rest. Also the board's parameters.",
     ),
     (
         "GET",
         "/api/projects/{project}/kpi-report",
         "read",
-        "The board's KPIs trimmed for an agent (users, sessions, vitals, the top features, roles and releases, plans when the map declares them), with the board's parameters; `by` adds the breakdown by one dimension.",
+        "The board's KPIs trimmed for an agent (users, sessions, vitals, the top features, roles and releases, plans when the map declares them), each rate with its 95% range (`<rate>_range`: `low`, `high`), and `capture_coverage` (the share of the pages served that a browser reported), with the board's parameters; `by` adds the breakdown by one dimension.",
     ),
     (
         "GET",
@@ -146,19 +151,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",
-        "Map health: score and defects, each with a YAML fix, and the events the map declares with what arrived in 30 days (`declared_events`).",
+        "Map health: `coverage` (the share of pages and clicks a feature claims), `warnings` (their count), `findings`, each with its `numbers` and a YAML fix (`findings_left_out`: how many more), the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`).",
     ),
     (
         "GET",
         "/api/projects/{project}/feature-map/relations",
         "read",
-        "Relations inferred between features from 30 days of sessions: lift, which comes first, leads to value (lift and leads to value null with a `solo` audience). `feature` keeps the relations of one feature.",
+        "Relations inferred between features from 30 days of sessions: lift, which comes first, and the success of the second with and without the first (difference, 95% interval, p; null with a `solo` audience). `feature`, `min_together`, `min_difference`, `sort` (together, lift, difference, p) and `limit` (50, at most 200) filter them.",
     ),
     (
         "GET",
         "/api/projects/{project}/feature-map/overview",
         "read",
-        "Map health's score, coverage, features, areas and adoption ladder, without the findings.",
+        "Map health's coverage, warnings, features, areas and adoption ladder, each rate with its 95% range (`<rate>_range`), without the findings.",
     ),
     (
         "GET",
@@ -182,7 +187,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/tickets",
         "read",
-        "The issues recorded for findings, with their measured outcome, and the learning log.",
+        "The issues recorded for findings, the release that shipped each, what the finding on each concludes (`outcome`: conclusion and reason; `concluded`: `by`, `at`, `finding`, `days`), and the learning log's counts. Outcomes OpenLens judged itself before 0.19 have `by` `OpenLens`.",
     ),
     (
         "GET",
@@ -194,19 +199,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens measures its effect. OpenLens opens no issue.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`, `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
     ),
     (
         "GET",
         "/api/projects/{project}/next-actions",
         "read",
-        "Next actions: findings ranked by impact × confidence, each with its state (new, proposed, approved, shipped, learned); `state` keeps one state.",
+        "Next actions: the open findings that call for an action and the missed goals, by the priority the author gave, each with its state (new, proposed, needs_evidence, approved, shipped, learned); `state` keeps one state. `last_analysis` says when the app was last analysed and by whom (null: never).",
     ),
     (
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
-        "Propose to work on a next action (`note`): its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
+        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
     ),
     (
         "GET",
@@ -218,7 +223,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -248,13 +253,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn",
         "read",
-        "Churn report and people at risk.",
+        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them.",
     ),
     (
         "GET",
         "/api/projects/{project}/goals",
         "read",
-        "Goals and their progress.",
+        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, and a status that is a fact (reached, missed, open or not measured).",
     ),
     (
         "POST",
@@ -266,13 +271,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases",
         "read",
-        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily users, first and last seen, users, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up.",
+        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the release report counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up.",
     ),
     (
         "GET",
         "/api/projects/{project}/releases/{release}/report",
         "read",
-        "One release (`env`: its environment, production by default) compared with the release before it: the verdict (healthy, regressed, inconclusive, regressed_low_confidence or no_regression_seen_low_confidence; none until 30 sessions and 8 identified users or 24 h, unless a low-confidence regression shows first; with a `solo` audience, 30 sessions per side and no user minimum) and its reasons, both releases' numbers, and every check (sessions with errors, bounce, tasks, new error groups, Web Vitals, features with a success event, goals and guardrails).",
+        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts); then the new error groups, the releases that touched each feature, and the `finding` recorded on it. `verdict` and `reasons` are deprecated: they repeat the finding.",
     ),
     (
         "POST",
@@ -281,40 +286,76 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "Record a release from the deploy step (`{release, commit?, from?, environment?, first_commit_at?, dry_run?}`; `openlens-cli release`): a succeeded deploy with its commit range, from `from` or the environment's previous deployed commit to `commit`. Idempotent: the same commit recorded again in the same environment adds nothing and answers `duplicate: true` with the stored release.",
     ),
     (
+        "POST",
+        "/api/projects/{project}/impact",
+        "read",
+        "The impact of a change before its merge (`{paths, environment?}`; `openlens-cli impact`, #1089): the features its files touch, found through the map's `paths`; the people, accounts and revenue behind them over 30 days, each counted once; and `guardrails`, the measures to read first once it ships, each with its value now, its sample, the 95% interval of a share and the map's target. `state`: touched, no_feature, no_paths or no_map. `markdown` says the same, for the app's CI to post on the pull request. Numbers, never a verdict; no person or account is named. Up to 3,000 files; those past it are in `skipped`.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/impact/{commit}",
+        "write",
+        "Record the impact of a change (`{paths, environment?}`) against the commit that ships it (7 to 64 hex digits); `openlens-cli release` does it from the deploy step. The release recorded with that commit then lists the guardrails first, in `armed`. The server reads the numbers itself. Recorded once per commit and environment: a second call answers `duplicate: true` with the first one, whose values are from before the release. The last 200 are kept, for 90 days.",
+    ),
+    (
         "GET",
         "/api/projects/{project}/delivery",
         "read",
-        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and regressed verdicts) and time to restore, as medians in seconds.",
+        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and releases a finding says regressed) and time to restore, as medians in seconds.",
     ),
     (
         "GET",
         "/api/projects/{project}/routes",
         "read",
-        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one, and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). Key actions come first, then the routes that got worse, then the largest change; the totals and the counts of worse routes and key actions come with the list.",
+        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one (both numbers, with the interval of the 5xx difference), and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). Key actions come first, then the most requested; the totals come with the list.",
     ),
     (
         "GET",
         "/api/projects/{project}/runtime",
         "read",
-        "Runtime health per release of one environment (`env`, production by default), from the Node SDK's runtime stats, newest first: process starts and restarts, restarts per day, the largest RSS and heap used (bytes), event-loop delay p50 and p99 (ms), and next to the release before the RSS growth and the restarts check (the only one judged in the verdict).",
+        "Runtime health per release of one environment (`env`, production by default), from the Node SDK's runtime stats, newest first: process starts and restarts, restarts per day, the largest RSS and heap used (bytes), event-loop delay p50 and p99 (ms), and next to the release before the RSS growth and the restarts check.",
     ),
     (
         "GET",
         "/api/projects/{project}/dependencies",
         "read",
-        "Outgoing dependencies of one environment (`env`, production by default) over `days` (1 to 90, default 7), from `http.client.request.duration` (the Node SDK's `captureOutgoing()` or OTLP): per external host (`server.address`, never a path), calls, failed calls (5xx or no response) and their share, calls without a response, p95 in ms (upper bound of the duration histogram), the largest duration, and how the host moved from the release before to the latest one (fails more, slower). Shown, never judged: a dependency never changes a release verdict. The hosts that fail more come first, then those that got slower, each by the largest change, then the most called.",
+        "Outgoing dependencies of one environment (`env`, production by default) over `days` (1 to 90, default 7), from `http.client.request.duration` (the Node SDK's `captureOutgoing()` or OTLP): per external host (`server.address`, never a path), calls, failed calls (5xx or no response) and their share, calls without a response, p95 in ms (upper bound of the duration histogram), the largest duration, and how the host moved from the release before to the latest one (both numbers, with the interval of the failed share's difference). The most called come first.",
     ),
     (
         "GET",
         "/api/projects/{project}/accounts",
         "read",
-        "Account health when the app sends `account`, over the last 30 days in one environment (`env`, production by default): per account its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, its plan (the one most of its users have) and its state (`healthy`, `at_risk`: the active share fell by a third or more or 25% of its users churned, `inactive`: no active user for 14 days). At risk first, then inactive, then healthy; `state` keeps one state, `limit` (1 to 500, default 50) caps the list. Accounts with fewer than 3 known users are only counted, together, under `small`.",
+        "Account health when the app sends `account`, over the last 30 days in one environment (`env`, production by default): per account its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, each share with its 95% range (`<share>_range`), its plan (the one most of its users have), the `change` of the active share (−1 to 1), its last activity and the days since (`idle_days`). No state is given: `sort` picks the column (`users`, the default, `active`, `change`, `churned`, `last_active` or `name`), `idle_days` keeps the accounts without activity for that many days or more, `min_drop` those whose active share fell by that many points or more; `limit` (1 to 500, default 50) caps the list. `listed`, `active` and `matched` count the accounts before the filters, those with an active user and those the filters keep. Accounts with fewer than 3 known users are only counted, together, under `small`. When the app sends invitations or `seats`: `team` per account (invitations sent and accepted, seats used and paid, members who reached a success event, days to 3 members) and the app's `invitations` (#1103). When the app's server records subscriptions: `recurring` per account, what it pays a month now and paid 30 days ago (#1102).",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/subscriptions",
+        "write",
+        "Record what a subscription became (`subscriptions.record`, #1102), from the app's server on its billing webhooks, with an API token: the public capture key is refused. `account` (as `identify` names it), `amount` (what one period costs, seats included, in units of the currency: 49.9, not 4990), `currency` (ISO code), `status` (`trialing`, `active`, `past_due`, `paused` or `canceled`), and optionally `subscription` (its id; the account when absent), `plan`, `interval` (`month`, the default, `quarter` or `year`), `seats`, `at` (RFC 3339; now when absent) and `environment` (production when absent). Any other field refuses the call, as does a value with an email address or a card number. Sending the same state twice adds nothing (`recorded: false`).",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/recurring-revenue",
+        "read",
+        "Recurring revenue (#1102) of one environment (`env`, production by default), from the recorded subscriptions: per currency (one when the map's `revenue:` rates convert them), the last 12 calendar months (UTC) with `start`, `new`, `resurrected`, `expansion`, `contraction`, `churned` and `end`, `quick_ratio`, `net_retention` and `gross_retention`; `by_account` for accounts of 3 known users or more (`limit` 1 to 500, default 50) with what each pays now, 30 days ago and at each month's end, the others together in `small`; and `behaviour`: the features used by the accounts that pay more than 90 days ago against those that pay less, in counts. Empty, with a note, without a subscription.",
     ),
     (
         "GET",
         "/api/projects/{project}/feedback",
         "read",
-        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127), each with its people's `behaviour` against the feature's other users (#1128). Texts are removed after 90 days; the ratings stay.",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127), each with its people's `behaviour` against the feature's other users (#1128: both counts, the `difference`, its 95% `interval` and its `p`; `behaviour_tests` counts the comparisons). Texts are removed after 90 days; the ratings stay.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/searches",
+        "read",
+        "Searches with no result and help asked for (#1104) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all. `searches` counts the `$search` events (`openlens.search(query, { results })`), `no_result` those that found nothing and `people` who made them; `help` counts the clicks on an element marked `data-openlens-help` or on a link the map lists under `help`. `places` gives them by page and feature, the most first (20 at most); `top` the texts searched most with no result (`limit` 1 to 200, default 20; `texts` says whether they are included), personal data removed after 90 days.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/ai-outcomes",
+        "read",
+        "What becomes of the answers of each AI feature (#1101), from the `$ai_outcome` events the app sends, over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all. Per feature: `rates` (accepted, edited, rejected, retried and abandoned over the answers with an outcome, and `success`, its success event following in the same session), each with `count`, `of`, `share` and its 95 % range (`low`, `high`); the same per prompt version and per model, the newest first; and `comparisons`, the newest against the one before, with each `difference` and its range. Numbers only, no verdict. The events never hold a prompt or an answer.",
     ),
     (
         "POST",
@@ -390,6 +431,24 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/alert-rule-history",
+        "read",
+        "The last 50 changes of the rule `?key=` (of every rule without it), newest first: id, key, `at`, `by`, `action`, `reason`, the rule `before` and `after` in words, and the fields that `moved` with both values.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rule-drafts",
+        "read",
+        "Rules to choose from (#1141): the drafts stored, then those the app's last 28 days suggest: `key`, `words`, the fields (`rule`), the numbers behind it (`evidence`) and its `replay` (`times` it would have fired, over `days`, the latest `firings` with their dates; `read` false and a `note` when it says nothing). Under 14 days of history the values are left empty. `?tz=` for the hours and dates, `?dismissed=true` for the refused ones too. `complete` is false when the time ran out. Nothing is stored or sent.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rule-replay",
+        "read",
+        "How often a rule would have fired over the last 28 days: `?fields=` (a JSON object, as the PUT takes it, 4096 bytes at most) over the rule or draft `?key=`, or over a new rule. Answers the rule in `words`, its fields, a sentence (`text`) and the `replay`. `?tz=` for the dates.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/maintenance",
         "read",
         "Planned maintenance windows: planned, running and ended within 30 days (`windows`).",
@@ -447,7 +506,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/jobs",
         "read",
-        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed, slower), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when it counts as missed, and its usual duration; and whether jobs count in availability.",
+        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when a declared run counts as missed, and its usual duration, with no word on a run that is late or slow; and whether jobs count in availability. Alerts by itself: a failed run, and one missed on a declared schedule.",
     ),
     (
         "POST",
@@ -513,19 +572,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/status-page",
         "read",
-        "The public status page's settings (#561): `enabled`, `slug`, `components` (production first, then monitored environments, each with its public `name` and `response_time`), `path` (`/status/<slug>`) and the `monitored` environments that can be shown. The page itself is `/status/<slug>` (also `.json`, `/badge.svg?window=state|24h|7d|30d|90d` and `/feed.atom`), public, without a token.",
+        "The public status page's settings (#561): `enabled`, `slug`, `components` (production first, then monitored environments, each with its public `name` and `response_time`), `link` (the page's icon and name open the app, D-197) and the app `address` it would publish, `path` (`/status/<slug>`) and the `monitored` environments that can be shown. The page itself is `/status/<slug>` (also `.json`, `/badge.svg?window=state|24h|7d|30d|90d` and `/feed.atom`), public, without a token.",
     ),
     (
         "PUT",
         "/api/projects/{project}/status-page",
         "write",
-        "Change the public status page: only the fields given change. `enabled` (needs a slug), `slug` (3 to 40 of a-z, 0-9 and -, unique across projects), `components` (`[{environment, name, response_time}]`; production is always first).",
+        "Change the public status page: only the fields given change. `enabled` (needs a slug), `slug` (3 to 40 of a-z, 0-9 and -, unique across projects), `components` (`[{environment, name, response_time}]`; production is always first), `link` (`true` publishes the project's app address as the link of the page's icon and name; off by default).",
     ),
     (
         "GET",
         "/api/status-page",
         "admin",
-        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name, link}]` in the page's order; an empty `name` is the project's name; `link`: the section's name links to the app, D-147), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name`, `slug` and their app `address`) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg`, `/status/feed.atom` and `/status/app.icon?n=<place>`), public, without a token.",
+        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name, link}]` in the page's order; an empty `name` is the project's name; `link`: the section's icon and name link to the app, D-147), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name`, `slug` and their app `address`) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg`, `/status/feed.atom` and `/status/app.icon?n=<place>`), public, without a token.",
     ),
     (
         "PUT",
@@ -537,7 +596,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/alerts",
         "read",
-        "Alert settings: what raises an alert, quiet hours, the probe's path, email. Webhooks and ntfy topics are alert channels (`/alert-channels`).",
+        "Alert settings: the alerts that need no rule, quiet hours, the probe's path, email. Webhooks and ntfy topics are alert channels (`/alert-channels`).",
     ),
     (
         "PUT",
@@ -561,7 +620,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/alert-channels",
         "admin",
-        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key), `routing` (which alerts it takes, every field optional: `rules` among `down`, `cert`, `traffic`, `failing`, `regressions`, `budget`, `jobs`, `status`, empty for every rule; `environments`, empty for production and every monitored one; `projects`, ids, instance channels only, empty for every project; `min_severity` `info` (default), `warning` or `critical`; `resolutions` (default true); `quiet_hours`, false to get non-urgent alerts during quiet hours at once (default true)). At most 10. Answers the channel, masked: header values and the key are never shown again.",
+        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key), `routing` (which alerts it takes, every field optional: `rules` among `down`, `cert`, `regressions` (goal guardrails), `budget`, `jobs`, `status`, `rules` (alert rules), empty for every rule; `environments`, empty for production and every monitored one; `projects`, ids, instance channels only, empty for every project; `min_severity` `info` (default), `warning` or `critical`; `resolutions` (default true); `quiet_hours`, false to get non-urgent alerts during quiet hours at once (default true)). At most 10. Answers the channel, masked: header values and the key are never shown again.",
     ),
     (
         "PATCH",
@@ -627,13 +686,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn/flags",
         "read",
-        "Flags made from the users at risk, with how many treated and held-out users were active in the last 7 days.",
+        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days.",
     ),
     (
         "POST",
         "/api/projects/{project}/churn/flags",
         "write",
-        "Make a flag, off, listing the users at risk now with a control group (`holdout`, percent, default 20, at most 50).",
+        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50).",
     ),
     (
         "GET",
@@ -645,7 +704,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/lifecycle",
         "read",
-        "Visitor, account created, activated, paid and retained: the stages with data, the visitor → account rate (a lower bound), the existing users (signed up before the window, active in it), optionally per `by` (channel, role, plan, release).",
+        "Visitor, account created, invited, activated, paid and retained: the stages with data, the visitor → account rate (a lower bound), the existing users (signed up before the window, active in it), optionally per `by` (channel, role, plan, release).",
     ),
     (
         "GET",
@@ -657,7 +716,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/pages",
         "read",
-        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, users, median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
+        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, all visitors (`all_visitors`, logged in or not), median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
     ),
     (
         "GET",
@@ -669,13 +728,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/audience",
         "read",
-        "Devices, browsers, countries and languages.",
+        "Devices, browsers, countries and languages of all visitors with a page view in the last 30 days, logged in or not (`all_visitors`), and how many of them are users (`users`).",
     ),
     (
         "GET",
         "/api/projects/{project}/live",
         "read",
-        "Who is on the app now.",
+        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`.",
     ),
     (
         "GET",
@@ -699,7 +758,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/digest",
         "read",
-        "The weekly digest.",
+        "The weekly digest: the numbers against the week before, `findings` (the open ones written or revised in the week), `older_findings` (how many older ones are open) and `last_analysis` (when and by whom, null: never); `below_target` lists the features that missed a target of the map this week.",
     ),
     (
         "GET",
@@ -711,7 +770,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/setup",
         "read",
-        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_score`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
+        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_coverage`, a percentage, and `map_warnings`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
     ),
     (
         "GET",
@@ -729,7 +788,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/portfolio",
         "read",
-        "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, goals off track, open incidents, then activity), with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null with fewer than 5 sessions, `not_enough_data` says why), the latest production release and verdict, goals at risk or off track, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
+        "`portfolio.get` (#717): one row per project the token may see, by the highest priority the author of an open finding gave, then by activity, with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null without a session, `not_enough_data` says why), the latest production release and the finding on it, missed goals, open incidents, `finding` (the first open one), `open_findings` and `last_analysis`. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
     ),
     (
         "GET",
@@ -753,31 +812,49 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/frictions",
         "read",
-        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the trend against the window before and 3 example sessions with player links. `feature`, `path`, `release`, `env` narrow it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
+        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the same share in the window before with the difference, its 95% interval and p, and 3 example sessions with player links. `feature`, `path`, `release`, `env`, `kind`, `min_sessions`, `min_share`, `min_difference` narrow it, `sort` (sessions, share, difference, p) and `limit` (20, at most 100) order and cut it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
     ),
     (
         "GET",
         "/api/projects/{project}/features/{key}/health",
         "read",
-        "A feature's health in words (#1062): Healthy, Used but painful, Unused, Broken or Not enough data, from its adoption, the sessions with an error on its pages and its success event (last 30 days against the 30 before), where people struggle on it (frictions of its recorded sessions, last 14 days), the speed of its pages with the cause of a slow one, and its feedback. `reasons` gives each rule that holds with its window, `unchecked` the signals that could not be read, `signals` the five tiles, `pages`, `roles` and `frictions` the evidence. `env` picks the environment (production by default).",
+        "A feature's health in numbers (#1062, #1147), no verdict: `summary` (who uses it, and how many of its targets it meets), `missed` (each target of the map it misses, with its value and sample), `facts` (its success event, the sessions with an error on its pages, its first friction, its slowest page with the cause, its ratings, each with its sample), `unchecked` (what could not be read), `signals` (the tiles), `targets` (met, missed or unchecked, with the 95% interval of a share), and `pages`, `roles` and `frictions`. Use, errors, speed and feedback over the last 30 days against the 30 before, frictions over the last 14 days. `env` picks the environment (production by default).",
     ),
     (
         "GET",
         "/api/projects/{project}/handbook",
         "read",
-        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page judges it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
+        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not; `owner_news` is what they hear), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page gives it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
     ),
     (
         "GET",
         "/api/projects/{project}/subtraction",
         "read",
-        "The subtraction review (#1082): what each feature costs against what it gives. Effort: per feature, the releases of the environment deployed in the last 60 days that changed its code and the files they changed (matched through its `paths`, following `renamed_from`), or `effort_unknown` with why (no GitHub link, no release, none matched, no `paths`). Value: map health's uses, users and success over 30 days (and the 30 before), the share of the active users, accounts, the revenue of its success event and whether the board calls it a stick driver. `verdict`: `retire` (unused when its cadence and stage say it should be used), `simplify` (among the third most changed by 2 releases or more, used by under 10% of the active users, no stick driver, no revenue), `retiring`, `keep` or `not_judged` (beta, added in the last 30 days, a solo audience), with `why`; candidates first, with `retire` (the flag `retire-<key>`, the map change and the steps). Counts only, no commit author. `env` picks the environment (production by default).",
+        "The subtraction review (#1082): what each feature costs against what it gives. Effort: per feature, the releases of the environment deployed in the last 60 days that changed its code and the files they changed (matched through its `paths`, following `renamed_from`), or `effort_unknown` with why (no GitHub link, no release, none matched, no `paths`). Value: map health's uses, users and success over 30 days (and the 30 before), the share of the active users, accounts, the revenue of its success event and `retention` (how many of those who used it in their first week stayed, against the others). No verdict: beside the numbers, the feature's `stage`, `cadence`, `added_days` and the open `finding` on it, with an open finding first, then the least used. `retire_steps` say how to retire one as a measured change. Counts only, no commit author. `env` picks the environment (production by default).",
     ),
     (
         "GET",
         "/api/projects/{project}/brief",
         "read",
-        "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` judges it in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release verdict and the goals will check once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
+        "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` measures it, in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release report and the goals will compare once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/rhythm",
+        "read",
+        "The app's rhythm (#1098): how often people come back, over the last 90 days (UTC days), for the app (`app`) and per feature of use (`features`, the most used first, 100 at most). `median_days` is the median, over the people active on 3 days or more (`sample`, of `used_by`), of the mean days between two active days, with its 95% range (`low`, `high`); `rhythm` is `daily`, `weekly` or `monthly` when the whole range gives the same one, else null and `why`. A feature has its `declared` cadence and whether the learnt one `differs`. `windows` are the periods that fit (`period_days`, `churn_after_days`, `cohort_days`; `learnt` false: today's windows). A measure: no number changes by itself, and `churn_in_force` is the churn window in use. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/use-shape",
+        "read",
+        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period, oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). Counts only. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/journeys",
+        "read",
+        "The journeys people really take, as a spec for end-to-end tests (#1093; `openlens-cli journeys`). Per success event of the map, over the 5,000 most recent sessions of 30 days: the most frequent paths into it (10 at most), each with its pages, the names of the clicks on them, how often it is taken and how often it succeeds; `covered` is the share of the successful sessions the paths account for. Anything fewer than 3 people did is left out; no typed value, id, element id or query string. `env`: production unless given.",
     ),
     (
         "GET",
@@ -862,59 +939,3 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "Upload a source map for a release.",
     ),
 ];
-
-fn params(path: &str) -> Vec<Value> {
-    path.split('/')
-        .filter_map(|s| s.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
-        .map(|name| json!({"name": name, "in": "path", "required": true, "schema": {"type": "string"}}))
-        .collect()
-}
-
-/// The OpenAPI 3.1 document of [`ROUTES`], relative to `/api/v1`.
-pub(crate) fn document() -> Value {
-    let mut paths: Map<String, Value> = Map::new();
-    for (method, path, scope, summary) in ROUTES {
-        let rel = path.strip_prefix("/api").unwrap_or(path);
-        let mut op = json!({
-            "summary": summary,
-            "x-scope": scope,
-            "parameters": params(path),
-            "responses": {
-                "200": {"description": "OK", "content": {"application/json": {}}},
-                "default": {"description": "An error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
-            },
-        });
-        if matches!(*method, "POST" | "PUT" | "PATCH") {
-            op["requestBody"] =
-                json!({"content": {"application/json": {"schema": {"type": "object"}}}});
-        }
-        if *scope != "none" {
-            op["security"] = json!([{"bearer": []}]);
-        }
-        let entry = paths.entry(rel.to_owned()).or_insert_with(|| json!({}));
-        entry[method.to_ascii_lowercase()] = op;
-    }
-    json!({
-        "openapi": "3.1.0",
-        "info": {"title": "OpenLens API", "version": env!("CARGO_PKG_VERSION")},
-        "servers": [{"url": "/api/v1"}, {"url": "/api", "description": "Unversioned alias"}],
-        "paths": paths,
-        "components": {
-            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
-            "schemas": {"Error": {
-                "type": "object",
-                "required": ["code", "message"],
-                "properties": {
-                    "code": {"type": "string", "enum": crate::apierr::CODES},
-                    "message": {"type": "string"},
-                    "error": {"type": "string", "deprecated": true},
-                },
-            }},
-        },
-    })
-}
-
-/// `GET /api/openapi.json`.
-pub(crate) async fn serve() -> Json<Value> {
-    Json(document())
-}

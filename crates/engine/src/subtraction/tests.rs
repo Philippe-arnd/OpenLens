@@ -78,20 +78,46 @@ fn releases() -> Releases {
 fn value() -> Value {
     Value {
         active_users: 100,
-        stick_drivers: Some(["editor".to_owned()].into()),
+        compared: Some(
+            Candidate::shares(
+                "retention",
+                "editor",
+                "still active in the churn window",
+                ("used editor in their first week", 30, 40),
+                ("the others", 10, 40),
+            )
+            .into_iter()
+            .collect(),
+        ),
         ..Value::default()
     }
 }
 
-fn verdicts(s: &Subtraction) -> Vec<(&str, &str)> {
-    s.features
-        .iter()
-        .map(|x| (x.key.as_str(), x.verdict))
-        .collect()
+fn keys(s: &Subtraction) -> Vec<&str> {
+    s.features.iter().map(|x| x.key.as_str()).collect()
 }
 
+fn one<'a>(s: &'a Subtraction, key: &str) -> &'a FeatureCost {
+    s.features
+        .iter()
+        .find(|x| x.key == key)
+        .unwrap_or_else(|| panic!("{key}"))
+}
+
+fn noted(conclusion: &str, priority: Option<crate::findings::Priority>) -> Noted {
+    Noted {
+        id: 1,
+        conclusion: conclusion.into(),
+        reason: "Nobody asked for it.".into(),
+        priority,
+        next_step: None,
+        by: "by agent, 27 Dec 2026".into(),
+    }
+}
+
+/// #1148: both sides are set next to each other and no word judges them.
 #[test]
-fn a_changed_feature_nobody_uses_ranks_first() {
+fn the_review_sets_cost_against_value_and_concludes_nothing() {
     let s = review(
         &map(),
         &health(Audience::Normal),
@@ -99,21 +125,21 @@ fn a_changed_feature_nobody_uses_ranks_first() {
         &value(),
         "production",
     );
+    // The fewest users first, then the most changed files.
     assert_eq!(
-        verdicts(&s),
+        keys(&s),
         [
-            ("export", "retire"),
-            ("share", "retire"),
-            ("reports", "simplify"),
-            ("editor", "keep"),
-            ("assistant", "not_judged"),
-            ("legacy", "retiring"),
+            "export",
+            "share",
+            "assistant",
+            "legacy",
+            "reports",
+            "editor"
         ],
         "{s:#?}"
     );
-    assert_eq!(s.candidates, 3);
     assert_eq!((s.releases, s.releases_matched), (5, 4));
-    let export = &s.features[0];
+    let export = one(&s, "export");
     // Its former key counts: one release changed `pdf`, one `export`.
     assert_eq!(
         export.effort,
@@ -122,22 +148,13 @@ fn a_changed_feature_nobody_uses_ranks_first() {
             files: 9
         })
     );
+    let evidence = export.evidence();
     assert!(
-        export.why.contains("yet 2 releases changed 9 of its files"),
-        "{}",
-        export.why
+        evidence.iter().any(|l| l.contains("2 releases changed 9")),
+        "{evidence:?}"
     );
-    let plan = export.retire.as_ref().unwrap();
-    assert_eq!(plan.flag, "retire-export");
-    assert_eq!(plan.yaml, "- key: export\n  stage: retiring");
-    assert!(
-        export
-            .evidence()
-            .iter()
-            .any(|l| l.contains("2 releases changed 9"))
-    );
-    // Without `paths`, its effort is unknown, and it still is a candidate.
-    let share = &s.features[1];
+    // Without `paths`, its effort is unknown.
+    let share = one(&s, "share");
     assert_eq!(share.effort, None);
     assert!(
         share
@@ -146,38 +163,25 @@ fn a_changed_feature_nobody_uses_ranks_first() {
             .unwrap()
             .contains("no `paths`")
     );
-    // Changed the most, used by 4% of the active users.
-    let reports = &s.features[2];
-    assert_eq!(reports.users_share, Some(0.04));
-    assert!(
-        reports
-            .why
-            .starts_with("2 releases changed 16 of its files"),
-        "{}",
-        reports.why
-    );
-    // A stick driver is kept, whatever it costs.
-    assert_eq!(s.features[3].stick_driver, Some(true));
-    // One card, the one releases still changed, ranked below every other.
-    let card = s.card().unwrap();
-    assert_eq!(
-        (card.kind, card.subject.as_str()),
-        ("subtraction", "export")
-    );
-    assert!(
-        card.title.contains("2 releases changed it"),
-        "{}",
-        card.title
-    );
-    assert!(card.next_step.contains("retire-export"));
-    assert!(card.score <= 0.0);
+    assert_eq!(one(&s, "reports").users_share, Some(0.04));
+    let kept = one(&s, "editor").retention.as_ref().unwrap();
+    assert!(kept.difference.is_some_and(|d| d > 0.0) && kept.interval.is_some());
+    let json = serde_json::to_value(&s).unwrap();
+    for word in ["verdict", "why", "retire", "candidates"] {
+        assert!(json["features"][0].get(word).is_none(), "{word}: {json}");
+    }
+    assert!(s.retire_steps[1].contains("retire-<key>"));
 }
 
+/// What was concluded about a feature leads, in its author's words.
 #[test]
-fn value_saves_a_costly_feature() {
+fn a_finding_on_a_feature_comes_first_with_its_words() {
+    use crate::findings::Priority;
     let mut v = value();
-    // Revenue on its success event.
-    v.revenue = vec![("reports".into(), "EUR".into(), 120.0)];
+    v.findings = Ok(BTreeMap::from([
+        ("editor".to_owned(), noted("healthy", None)),
+        ("reports".to_owned(), noted("unused", Some(Priority::High))),
+    ]));
     let s = review(
         &map(),
         &health(Audience::Normal),
@@ -185,21 +189,21 @@ fn value_saves_a_costly_feature() {
         &v,
         "production",
     );
-    let reports = s.features.iter().find(|x| x.key == "reports").unwrap();
-    assert_eq!(reports.verdict, "keep");
-    assert_eq!(reports.revenue, [("EUR".to_owned(), 120.0)]);
-    // Too few active users to judge a share: only unused features are.
-    let mut few = value();
-    few.active_users = 12;
+    assert_eq!(keys(&s)[..3], ["reports", "editor", "export"]);
+    let reports = &s.features[0];
+    assert!(reports.why().contains("Nobody asked for it."));
+    // Without one, its use says it.
+    assert!(one(&s, "export").why().contains("used it in"));
+    // Findings that could not be read are said, never taken for none.
+    v.findings = Err("disk".into());
     let s = review(
         &map(),
         &health(Audience::Normal),
         &releases(),
-        &few,
+        &v,
         "production",
     );
-    assert_eq!(s.candidates, 2, "{s:#?}");
-    assert!(s.note.as_deref().unwrap().contains("Fewer than 20"));
+    assert!(s.note.as_deref().unwrap().contains("could not be read"));
 }
 
 #[test]
@@ -216,9 +220,6 @@ fn effort_is_unknown_without_a_link_a_release_or_a_match() {
             .starts_with("no GitHub repository is linked")
     );
     assert!(s.features.iter().all(|x| x.effort.is_none()));
-    // Unused features stay candidates; none is changed, so no card.
-    assert_eq!(s.candidates, 2);
-    assert!(s.card().is_none());
 
     let none = Releases {
         linked: true,
@@ -250,33 +251,28 @@ fn effort_is_unknown_without_a_link_a_release_or_a_match() {
 }
 
 #[test]
-fn a_solo_audience_or_a_new_feature_is_not_judged() {
-    let s = review(
-        &map(),
-        &health(Audience::Solo),
-        &releases(),
-        &value(),
-        "production",
-    );
-    assert_eq!(s.candidates, 0);
-    assert!(s.note.as_deref().unwrap().starts_with("A solo audience"));
-    assert!(s.card().is_none());
+fn a_solo_audience_is_not_compared_and_a_feature_gives_its_age() {
     let mut v = value();
     v.added_days = [("export".to_owned(), 5)].into();
     let s = review(
         &map(),
-        &health(Audience::Normal),
+        &health(Audience::Solo),
         &releases(),
         &v,
         "production",
     );
-    let export = s.features.iter().find(|x| x.key == "export").unwrap();
-    assert_eq!(export.verdict, "not_judged");
-    assert_eq!(export.why, "Added to the map 5 days ago: too new to judge.");
+    assert!(s.note.as_deref().unwrap().starts_with("A solo audience"));
+    assert!(
+        s.features
+            .iter()
+            .all(|x| x.users_share.is_none() && x.retention.is_none())
+    );
+    assert_eq!(one(&s, "export").added_days, Some(5));
+    assert_eq!(one(&s, "assistant").stage.as_deref(), Some("beta"));
 }
 
 #[test]
-fn a_feature_is_new_only_after_a_version_without_it() {
+fn a_feature_s_age_is_known_only_after_a_version_without_it() {
     let now = Utc::now();
     let at = |version: i64, days: i64, yaml: &str| crate::inforce::MapAt {
         version,
@@ -298,14 +294,12 @@ fn a_feature_is_new_only_after_a_version_without_it() {
     // Under a former key, it is as old as that key.
     let mut renamed = m.clone();
     renamed.features[1].renamed_from = vec!["pdf".into()];
-    assert!(
-        added(
-            &[at(1, 40, one), at(2, 35, old), at(3, 10, two)],
-            &renamed,
-            now
-        )
-        .is_empty()
+    let renamed_now = added(
+        &[at(1, 40, one), at(2, 35, old), at(3, 10, two)],
+        &renamed,
+        now,
     );
+    assert_eq!(renamed_now, HashMap::from([("export".to_owned(), 35)]));
 }
 
 #[test]
@@ -316,8 +310,8 @@ fn a_retirement_flag_names_its_feature() {
     assert_eq!(retired_by("beta-export"), None);
     // A key too long for a flag gets no plan.
     let long = "a".repeat(60);
-    let m = openlens_featuremap::parse(&format!("features:\n  - key: {long}\n    name: Long\n"))
-        .map
-        .unwrap();
-    assert!(plan(&m.features[0]).is_none());
+    assert!(plan(&long).is_none());
+    let p = plan("export").unwrap();
+    assert_eq!(p.flag, "retire-export");
+    assert!(p.steps[0].contains("`stage: retiring` on `export`"));
 }

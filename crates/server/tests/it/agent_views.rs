@@ -1,7 +1,7 @@
 //! The agent tools' views are engine commands (#690, rule 10): each MCP
 //! tool answers what its command returns, over the same fixture.
 
-use openlens_engine::commands::{Caller, Command, views};
+use openlens_engine::commands::{Caller, Command, usage, views};
 use openlens_engine::{Filters, Window};
 
 use super::*;
@@ -31,6 +31,14 @@ pub(super) async fn over_mcp(
     assert_eq!(v["result"]["isError"], false, "{tool}: {v}");
     let text = v["result"]["content"][0]["text"].as_str().unwrap();
     serde_json::from_str(openlens_mcp::unwrap_envelope(text).unwrap()).unwrap()
+}
+
+/// `v[key]` is a rate inside its 95% range `v[key_range]` (#1097).
+fn holds(v: &serde_json::Value, key: &str) {
+    let rate = v[key].as_f64().unwrap();
+    let r = &v[format!("{key}_range")];
+    let (low, high) = (r["low"].as_f64().unwrap(), r["high"].as_f64().unwrap());
+    assert!((low..=high).contains(&rate) && low < high, "{key}: {v}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -89,6 +97,10 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
     let mcp = over_mcp(&h, &token, "map_overview", serde_json::json!({})).await;
     assert_eq!(mcp, engine, "map_overview");
     assert!(engine["features"].is_array(), "{engine}");
+    // #1097: each rate with its range.
+    holds(&engine, "coverage");
+    holds(&engine["features"][0], "success_rate");
+    holds(&engine["ladder"][0], "reached_rate");
 
     let input = views::SuggestionsInput {
         project: "default".into(),
@@ -112,6 +124,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
             project: "default".into(),
             filters: map_filters.clone(),
             feature: feature.map(str::to_owned),
+            pick: openlens_engine::relations::Pick::default(),
         };
         let engine = views::MapRelations::run(&h.state, &caller, input)
             .await
@@ -124,11 +137,38 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         assert_eq!(mcp, engine, "feature_relations {feature:?}");
     }
 
-    let engine = views::Insights::run(&h.state, &caller, filtered(&board_filters))
-        .await
-        .unwrap();
-    let mcp = over_mcp(&h, &token, "insights", serde_json::json!({})).await;
-    assert_eq!(mcp, engine, "insights");
+    // The caller's limits reach the command (#1149): no pair was used
+    // together in 1,000 sessions.
+    let args = serde_json::json!({"min_together": 1000, "sort": "lift"});
+    let none = over_mcp(&h, &token, "feature_relations", args).await;
+    assert_eq!(none["matched"], 0, "{none}");
+    assert_eq!(none["limits"]["min_together"], 1000, "{none}");
+    assert!(none["relations"].as_array().unwrap().is_empty(), "{none}");
+    for bad in ["min_together=x", "min_difference=2", "limit=0", "sort=best"] {
+        let path = format!("/api/projects/default/feature-map/relations?{bad}");
+        let r = get(&h, &path, None, true).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    for limit in [None, Some(1)] {
+        let input = views::InsightsInput {
+            project: "default".into(),
+            filters: board_filters.clone(),
+            pick: openlens_engine::candidates::Pick {
+                limit,
+                ..openlens_engine::candidates::Pick::default()
+            },
+        };
+        let engine = views::Insights::run(&h.state, &caller, input)
+            .await
+            .unwrap();
+        let args = limit.map_or_else(
+            || serde_json::json!({}),
+            |n| serde_json::json!({"limit": n}),
+        );
+        let mcp = over_mcp(&h, &token, "insights", args).await;
+        assert_eq!(mcp, engine, "insights, limit {limit:?}");
+    }
 
     for by in [None, Some("role")] {
         let input = views::KpiInput {
@@ -142,7 +182,40 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         let args = by.map_or_else(|| serde_json::json!({}), |b| serde_json::json!({"by": b}));
         let mcp = over_mcp(&h, &token, "kpi_report", args).await;
         assert_eq!(mcp, engine, "kpi_report by {by:?}");
+        holds(&engine["users"], "stickiness");
+        holds(&engine["sessions"], "error_rate");
+        holds(&engine["sessions"], "bounce_rate");
         assert_eq!(engine["breakdown"].is_null(), by.is_none(), "{engine}");
+    }
+
+    // The app's rhythm (#1098): one day of use is not a rhythm.
+    let engine = usage::Rhythm::run(&h.state, &caller, filtered(&map_filters))
+        .await
+        .unwrap();
+    assert!(engine.app.rhythm.is_none() && engine.app.why.is_some());
+    let engine = serde_json::to_value(engine).unwrap();
+    let mcp = over_mcp(&h, &token, "rhythm", serde_json::json!({})).await;
+    assert_eq!(mcp, engine, "rhythm");
+
+    // The shape of use (#1105): its period and its feature reach it, and
+    // an account too small to show is refused.
+    let input = usage::ShapeInput {
+        project: "default".into(),
+        filters: map_filters.clone(),
+        feature: Some("edit".into()),
+        account: None,
+        period: Some("month".into()),
+    };
+    let engine = usage::Shape::run(&h.state, &caller, input).await.unwrap();
+    assert_eq!(engine.period_from, "asked");
+    let engine = serde_json::to_value(engine).unwrap();
+    let args = serde_json::json!({"feature": "edit", "period": "month"});
+    let mcp = over_mcp(&h, &token, "use_shape", args).await;
+    assert_eq!(mcp, engine, "use_shape");
+    for q in ["account=nobody", "period=decade"] {
+        let path = format!("/api/projects/default/use-shape?{q}");
+        let r = get(&h, &path, None, true).await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{q}");
     }
 }
 

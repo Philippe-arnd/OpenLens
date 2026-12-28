@@ -154,7 +154,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "map_health",
                 effect: Effect::ReadOnly,
-                description: "How good the pushed feature map is, measured on 30 days of usage: a score out of 100, findings ranked by impact (pages no feature claims, overlapping routes, dead features, success events that never fire or fire on every use, data-feature values not declared, requires contradicted by usage, a feature whose users split into separate paths (split it), two features almost always used together (merge them), steps done in another order than declared, routes new in the latest release that no feature claims, events a feature declares (`events:`) that stopped arriving in the current release or never arrived (`event_missing`, which replaces `success_never` on a success event) or that come without a required property (`prop_missing`), and, as information that does not lower the score, clicks a week on buttons with no data-feature that fall back to their page's feature, with their author labels, and, when the map declares events, the most frequent custom events no feature declares (`event_undeclared`)), each with evidence and a YAML fix, plus the relations inferred between features (lift, which comes first, leads to value) and `declared_events` (each declared event with its feature, properties, events in 30 days and when the last arrived). `audience` comes first: with a `solo` audience (2 identified users at most over 30 days) lift and leads_to_value are null (not enough people to tell) and a feature nobody used is `low_sample` with a `note`, not `dead`. Nothing is applied: edit the file, then push_feature_map.",
+                description: "The pushed feature map against 30 days of usage, with no score: `coverage` (the share of pages and clicks a feature claims), `warnings` (how many findings say that the map and the usage say two different things) and `findings`, the warnings first, then by impact, each with its `numbers` (count, sample, share and its 95% range) for you to weigh: pages no feature claims, overlapping routes, dead features, success events that never fire or that every user reaches, data-feature values not declared, requires some users did not follow, routes new in the latest release that no feature claims, events a feature declares (`events:`) that stopped arriving in the current release or never arrived (`event_missing`, which replaces `success_never` on a success event) or that come without a required property (`prop_missing`), clicks a week on buttons with no data-feature that fall back to their page's feature, with their author labels, and, when the map declares events, the most frequent custom events no feature declares (`event_undeclared`). Each has evidence and a YAML fix. Plus `candidates` (features whose users split into separate paths, features almost always used together, steps done in another order than declared: numbers, for you to judge), the relations inferred between features and `declared_events` (each declared event with its feature, properties, events in 30 days and when the last arrived). `audience` comes first: with a `solo` audience (2 identified users at most over 30 days) the relations' lift and success are null, `candidates` is empty (not enough people to tell) and a feature nobody used is `low_sample` with a `note`, not `dead`. Nothing is applied: edit the file, then push_feature_map.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -166,31 +166,31 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "feature_context",
                 effect: Effect::ReadOnly,
-                description: "One feature in depth: its definition (area, requires, renamed_from), health and findings, users and success by role, top pages, the ladder rungs it is on, features that require it and its area peers, the features used with it (lift, which comes first, whether it leads to value) and its use per release, each counted with the map version in force when the release came out; `touched_by`: the releases whose changed files are in its code paths, with how many files.",
+                description: "One feature in depth: its definition (area, requires, renamed_from), health and findings, users and success by role, top pages, the ladder rungs it is on, features that require it and its area peers, the features used with it (lift, which comes first, the success of the second with and without the first), its shape `candidates` and its use per release, each counted with the map version in force when the release came out; `touched_by`: the releases whose changed files are in its code paths, with how many files.",
                 input_schema: json!({"type":"object","properties":with(json!({"key":{"description":"The feature's key in the feature map","type":"string"}})),"required":["key"]}),
             },
             ToolSpec {
                 name: "feature_relations",
                 effect: Effect::ReadOnly,
-                description: "Which features are used together, from every session of the last 30 days: per pair, the sessions using both, the lift (how many times more often than chance), which one usually comes first, and whether using the first raises the success of the second (leads to value, significant at p < 0.05); with a `solo` audience (2 identified users at most over 30 days) lift and leads_to_value are null: not enough people to tell. Pass `feature` to keep the pairs it is part of.",
-                input_schema: json!({"type":"object","properties":with(json!({"feature":{"type":"string","description":"A feature key (optional)"}}))}),
+                description: "Which features are used together, from every session of the last 30 days: per pair, the sessions using both, the lift (how many times more often than chance), which one usually comes first, and how often the second succeeds with and without the first. Pass `feature` to keep the pairs it is part of; filter and order them as you judge.",
+                input_schema: json!({"type":"object","properties":with(json!({"feature":{"type":"string","description":"A feature key (optional)"},"min_together":{"type":"integer","minimum":0,"description":"Only pairs used together in this many sessions"},"min_difference":{"type":"number","minimum":0,"maximum":1,"description":"Only pairs whose success differs by this much, up or down"},"sort":{"type":"string","enum":["together","lift","difference","p"],"description":"The order (default: together)"},"limit":{"type":"integer","minimum":1,"maximum":200,"description":"Pairs listed (default 50)"}}))}),
             },
             ToolSpec {
                 name: "suggest_map_changes",
                 effect: Effect::ReadOnly,
-                description: "Changes to make to openlens.features.yaml, ranked by impact, each with its evidence and a YAML patch. Nothing is applied: edit the file, then push_feature_map.",
+                description: "Changes to make to openlens.features.yaml, ranked by impact, each with its evidence and a YAML patch, and `candidates`: features to split, to merge or whose steps come in another order, as numbers for you to judge. Nothing is applied: edit the file, then push_feature_map.",
                 input_schema: json!({"type":"object","properties":with(json!({"limit":{"description":"How many changes at most, 1 to 50 (default: 10)","type":"integer","minimum":1,"maximum":50}}))}),
             },
             ToolSpec {
                 name: "goals",
                 effect: Effect::ReadOnly,
-                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, on track, at risk, off track), guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
+                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "set_goal",
                 effect: Effect::Additive,
-                description: "Set a goal: a KPI key from `goals` suggestions (or success:<feature>), a target in KPI units (a share as 0-1). Business KPIs, offered only when their data exists: revenue (last 30 days, one currency), paid_conversion (needs plans: with a free and a paid plan), signup_rate (needs anonymous traffic, not cookieless), weekly_retention (week-1 retention of weekly cohorts), feature_adoption:<feature key of the map>; a refused one says why. Also not_great (the share of Not great answers to the mood check, lower is better) and not_great:<feature> (the answers on its pages), offered once they have a value. Also a deadline (YYYY-MM-DD) or a number of releases. Optional guardrails: KPIs that must not get worse, with a limit (default 5% worse than now).",
+                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, recurring_revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "kpi":{"description":"The KPI key, from the suggestions of `goals`, or success:<feature>","type":"string"},
                     "target":{"description":"The value to reach, in the KPI's units (a share as 0 to 1)","type":"number"},
@@ -203,19 +203,19 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "releases",
                 effect: Effect::ReadOnly,
-                description: "The app's releases per environment over 90 days: state (rolling out, live at 95 % or more of the latest day's users, superseded by a newer release, rolled back when an older release took the majority back; with deploy records, the release of the latest succeeded deploy is live and every release before it superseded, traffic or not: an old release still seen is open tabs, its share), share of the latest day, first and last seen, users, events, and for production the time in staging (from the same name or build fingerprint first seen in staging). With the deploy hook: each release's deploy time and last deploy status, the deploys recorded, and releases with no traffic whose deploy failed ('failed'), was rolled back, or is under way ('deploying'). Each release of production (or of env when given) also has its verdict against the days before it: healthy, regressed or inconclusive (null until 30 sessions and 8 identified users or 24 h), with its reasons. A release too short to judge alone (not 30 sessions and 8 identified users before the next release, nor 24 h) is judged with the next ones until the group is (#1031): each release of that batch carries the batch's verdict, a reason saying it was judged with N releases, and `batch` (`first`, `last`, `releases`, and on a regression `candidates`: the releases it can come from: a new error group's first release, the releases whose notes touched the feature or route, else every one; each worse check has them as `candidates` and in its note); a release due on its own is a batch of one. A batch is compared with the 7 days before its first event, 28 when those hold under 30 sessions, in `baseline` (`from`, `to`, `days`, `sessions`); a baseline still short cannot make a batch healthy (inconclusive, with the reason). Below that traffic it is judged with low confidence: regressed_low_confidence (a new error group, even with one user, a Web Vital rated worse or fewer sessions with a completed task than before, on 3 sessions or samples each) at once, else no_regression_seen_low_confidence once 24 h old; low-confidence verdicts are never written to GitHub. `audience` comes first: `solo` (2 identified users at most over 30 days) or `normal`; with a solo audience a release is judged healthy or regressed on sessions alone (30 per side, no user minimum), its last reason says it is judged on one person's sessions, and it is written to GitHub with that solo confidence. Then `release_report` gives the whole comparison. `notes`: release notes of the newest releases recorded with a commit range (merged pull requests read from GitHub hourly, grouped Added/Fixed/Changed, with counts, and `touched`: the features their changed files touched), or `unavailable` saying why there are none. Optional env for one environment.",
+                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day's visitors, first and last seen, users, all visitors, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment's releases (default: every environment)","type":"string"}}))}),
             },
             ToolSpec {
                 name: "release_report",
                 effect: Effect::ReadOnly,
-                description: "One release compared with the days before it in its environment (production unless env): the verdict (healthy, regressed or inconclusive; null until 30 sessions and 8 identified users or 24 h) and its reasons. A release too short to judge alone (not 30 sessions and 8 identified users before the next release, nor 24 h) is judged with the next ones until the group is (#1031): each release of that batch carries the batch's verdict, a reason saying it was judged with N releases, and `batch` (`first`, `last`, `releases`, and on a regression `candidates`: the releases it can come from: a new error group's first release, the releases whose notes touched the feature or route, else every one; each worse check has them as `candidates` and in its note); a release due on its own is a batch of one. A batch is compared with the 7 days before its first event, 28 when those hold under 30 sessions, in `baseline` (`from`, `to`, `days`, `sessions`); a baseline still short cannot make a batch healthy (inconclusive, with the reason). `previous_release` names those days. Below that traffic it is judged with low confidence: regressed_low_confidence (a new error group, even with one user, a Web Vital rated worse or fewer sessions with a completed task than before, on 3 sessions or samples each) at once, else no_regression_seen_low_confidence once 24 h old; low-confidence verdicts are never written to GitHub. `audience` comes first: `solo` (2 identified users at most over 30 days) or `normal`; with a solo audience a release is judged healthy or regressed on sessions alone (30 per side, no user minimum), its last reason says it is judged on one person's sessions, and it is written to GitHub with that solo confidence. Also both sides' numbers, and every check with its outcome (worse, better, same, too_few, info): sessions with errors, bounce rate, sessions with a completed task, sessions per user, error groups first seen in the release (2 users or more), LCP/INP/CLS p75 ratings, success rate of each feature with a success event (the features the release's code change touched come first, before every other check, and one that cannot be compared says so; `current.touched` lists them), goal guardrails (breached by this release and not the one before), goals (shown, not judged) and, when the mood check got answers, the share of not great answers (`kind: mood`, #1119): under 3 answers a side it is not judged (too_few, said in the reasons), up to 30 a rise of 10 points gives at most regressed_low_confidence, at once, and from 30 a side a rise of 10 points that is significant makes the release regressed; `current.mood` and `previous.mood` are the answers per level (not great, okay, great). `notes`: the release's notes from GitHub (state `ready`: its merged pull requests grouped Added/Fixed/Changed with number, title and URL, the range's commit, PR and file counts with `_more` for those not kept, the tag; any other state, with `reason`: no GitHub link, no commit range, not read yet, or the reads failed). `notes.touched`: the features whose map `paths` the release's changed files are in (state `ready`, with files per feature and `note` saying how many changed files match no feature), or `reason` why not (`no_paths`: the map in force for the release declares no code paths, see `openlens-cli rules`; `no_map`; `pending`); `notes.write_back`: what was written back to GitHub for a production release once its verdict is healthy or regressed (commit status `openlens/release`, a note in the GitHub release, one comment per pull request, an issue when regressed), with `state` (off, waiting, writing, written, denied when the token lacks a permission, failed) and `reason`. Read it after each deploy and act on a regressed verdict.",
-                input_schema: json!({"type":"object","properties":with(json!({"release":{"description":"The release to judge, by the name the SDK sends","type":"string"},"env":{"type":"string"}})),"required":["release"]}),
+                description: "One release compared with the days before it in its environment (production unless env), or with another release: every measure before and after, the difference, its 95 % interval and both samples (errors, completed tasks, Web Vitals, routes, features, goals, mood), the new error groups, the features its code touched, its release notes and the finding on it. Numbers, no verdict: read it after each deploy, then say what it means with `record_finding`.",
+                input_schema: json!({"type":"object","properties":with(json!({"release":{"description":"The release to compare, by the name the SDK sends","type":"string"},"env":{"type":"string"},"before_days":{"description":"Compare with this many days before its first event (default: 7)","type":"integer","minimum":1,"maximum":28},"with":{"description":"Compare with this release instead of the days before","type":"string"}})),"required":["release"]}),
             },
             ToolSpec {
                 name: "delivery",
                 effect: Effect::ReadOnly,
-                description: "The app's delivery metrics per environment over the last `days` (1 to 90, default 90): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (median; 'unknown' with why until a commit range is recorded), change failure rate (failed deploys, rollbacks seen by the hook or in traffic, regressed verdicts) and time to restore (median from a failure to the rollback or the next good change, with failures not restored yet). Optional env for one environment.",
+                description: "The app's delivery metrics per environment over the last `days` (1 to 90, default 90): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (median; 'unknown' with why until a commit range is recorded), change failure rate (failed deploys, rollbacks seen by the hook or in traffic, releases a finding says regressed) and time to restore (median from a failure to the rollback or the next good change, with failures not restored yet). Optional env for one environment.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment (default: every environment)","type":"string"},"days":{"description":"How many days back to measure, 1 to 90 (default: 90)","type":"integer","minimum":1,"maximum":90}}))}),
             },
             ToolSpec {
@@ -233,55 +233,55 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "ticket_draft",
                 effect: Effect::ReadOnly,
-                description: "The ticket for a finding, for you to file in the app's tracker with your own tools (OpenLens files nothing): kind insight (subject '<card kind>:<card subject>'), release (subject '<environment>:<release>'), error (subject = the error group fingerprint), goal (subject = goal id), map (subject '<finding kind>:<feature>'), route (subject '<environment>:<METHOD> <route>') or retire (subject = a feature `subtraction_review` lists to retire or simplify: the ticket hides it behind the flag `retire-<feature>` and is judged on task completion without it). Returns the title and the prefilled Markdown (problem, evidence, links, hypothesis, success metric with its check date, acceptance criteria), the metric with its baseline and target, `repo` (the project's GitHub repository, if set) and `existing` (an issue already recorded for this finding and still followed). Once filed, call `record_ticket` with the issue's address so OpenLens measures the effect. With flag (a flag key; a flag card fills it), the change is judged on the sessions with that flag against the others.",
-                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire"]},"subject":{"description":"Which one: '<card kind>:<card subject>', '<environment>:<release>', the error fingerprint, the goal id, '<finding kind>:<feature>', '<environment>:<METHOD> <route>' or the feature key","type":"string"},"flag":{"type":"string","description":"The flag the change ships behind"}})),"required":["kind","subject"]}),
+                description: "The ticket for a finding, for you to file in the app's tracker with your own tools (OpenLens files nothing): kind insight (a comparison: subject '<kind>:<subject>' as `insights` lists it in production; the ticket gives its numbers and concludes nothing), release (subject '<environment>:<release>', once an open finding says it regressed), error (subject = the error group fingerprint), goal (subject = goal id), map (subject '<finding kind>:<feature>'), route (subject '<environment>:<METHOD> <route>'), retire (subject = the key of a feature you or the owner decided to retire, see `subtraction_review`: the ticket hides it behind the flag `retire-<feature>` and is read on task completion without it) or finding (subject = the id of an open finding). Returns the title and the prefilled Markdown (problem, evidence, links, hypothesis, success metric, how it can be measured, acceptance criteria), the metric with its baseline and target, `repo` (the project's GitHub repository, if set) and `existing` (an issue already recorded for this finding and still followed). Once filed, call `record_ticket` with the issue's address so OpenLens follows it to its release and `measure_ticket` can read its effect. With flag (a flag key), the sessions with that flag are compared with the others.",
+                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire","finding"]},"subject":{"description":"Which one: '<kind>:<subject>' of a comparison, '<environment>:<release>', the error fingerprint, the goal id, '<finding kind>:<feature>', '<environment>:<METHOD> <route>', the feature key or the finding's id","type":"string"},"flag":{"type":"string","description":"The flag the change ships behind"}})),"required":["kind","subject"]}),
             },
             ToolSpec {
                 name: "record_ticket",
                 effect: Effect::Additive,
-                description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens measures its effect. OpenLens keeps the finding's metric and its value now, then 14 days after the release that ships the fix it judges the metric: improved, worse or inconclusive, in the learning log (`tickets`) and on the Focus board. An issue on the project's GitHub repository is read to know when it is closed and gets the outcome as a comment; for another tracker, record it again with closed (the day it was closed). Recording the same finding again updates the ticket still followed. With flag, the change is judged on the sessions with that flag against the others; otherwise on the metric's normal weekly range (mean ± 3σ of the 8 weeks before), else a before/after test for shares.",
-                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire"]},"subject":{"description":"Which one, as `ticket_draft` takes it","type":"string"},"url":{"description":"The issue's https:// address","type":"string"},"number":{"description":"The issue's number (default: the address's last segment when it is a number)","type":"integer","minimum":0},"flag":{"type":"string","description":"The flag the change ships behind"},"closed":{"description":"The day the issue was closed (YYYY-MM-DD), for a tracker OpenLens does not read","type":"string"}})),"required":["kind","subject","url"]}),
+                description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens follows it to the release that ships the fix, from which `measure_ticket` reads its effect. An issue on the project's GitHub repository is read to know when it is closed and gets your finding on the ticket as a comment; for another tracker, record it again with closed. Recording the same finding again updates the ticket still followed.",
+                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire","finding"]},"subject":{"description":"Which one, as `ticket_draft` takes it","type":"string"},"url":{"description":"The issue's https:// address","type":"string"},"number":{"description":"The issue's number (default: the address's last segment when it is a number)","type":"integer","minimum":0},"flag":{"type":"string","description":"The flag the change ships behind"},"closed":{"description":"The day the issue was closed (YYYY-MM-DD), for a tracker OpenLens does not read","type":"string"},"prediction":crate::mcp_learnings::prediction()})),"required":["kind","subject","url"]}),
             },
             ToolSpec {
                 name: "tickets",
                 effect: Effect::ReadOnly,
-                description: "Tickets recorded for findings (the issues agents filed), the release that shipped each, and the measured effect (improved / worse / inconclusive) with how it was judged (method: flag, control_chart, before_after or none): the learning log and its counts.",
+                description: "Tickets recorded for findings (the issues agents filed), the release that shipped each, and what the finding on each concludes: `outcome` (its conclusion and its reason, an author's text) and `concluded` (`by`, `at`, `finding`, `days`: the days measured). The learning log and its counts. Without a conclusion, read `measure_ticket`. What OpenLens judged itself before 0.19 is kept, with `by` OpenLens.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "manage_environments",
                 effect: Effect::Destructive,
-                description: "The app's environments: hosts per environment over 30 days (events, last seen, the rule that applies), the host rules, hosts no rule classifies yet (stored as 'unknown', counted in no production number), aliases, hidden environments and per-environment checks. Optional changes, applied first: host+env sets the rule for a host (exact or *.suffix; env is a name or 'ignore' to drop its events), remove removes it; alias+to stores an environment the app sends under another name ('ignore' drops it), unalias removes it; hide / show takes an environment out of the selector or back (its events stay readable by name); monitor+url (+level 'log' or 'notify', default log) checks a non-production environment at its own address every minute, unmonitor stops it. Rules and aliases apply to the next events, with no change to the app; a new rule (host+env) also moves that host's events of the last 30 days to it (the result's 'relabel'), unless no_relabel is true; relabel (a host or *.suffix, +days 1-90, default 30) moves a host's past events to the environment the rules give now, as a dry run that only counts the moves unless dry_run is false. allow (a list of hosts or *.suffix, at most 50; [] turns it off) previews a host allow-list: the hosts outside it and their events over the last 24 h; with confirm true it is saved, and events of other hosts are then dropped at ingestion, but only while a listed host has sent events in the last 7 days (otherwise it is 'pending' and drops nothing); events without a page address always pass. The result's 'allow' shows the list, its status and the events it dropped per host.",
+                description: "The app's environments: hosts and the rule of each, hosts no rule classifies yet, aliases, hidden environments, per-environment checks and the host allow-list. Without a change it only reads. Optional changes, applied first: host+env sets a host's rule, and also moves its events of the last 30 days unless no_relabel is true; remove removes it; alias+to renames an environment the app sends, unalias removes it; env or to 'ignore' drops the events; hide / show; monitor+url (+level) checks a non-production environment every minute, unmonitor stops it; relabel moves a host's past events, a dry run unless dry_run is false; allow previews a host allow-list, and with confirm true saves it: events of other hosts are then dropped at ingestion. Rules and aliases apply to the next events, with no change to the app.",
                 input_schema: json!({"type":"object","properties":with(json!({"allow":{"description":"Hosts or *.suffix to allow (at most 50; [] turns the allow-list off): previewed unless confirm is true","type":"array","items":{"type":"string"},"maxItems":50},"confirm":{"description":"Save the allow-list instead of previewing it (default: false)","type":"boolean","default":false},"relabel":{"description":"A host or *.suffix whose past events move to the environment the rules give now","type":"string"},"days":{"description":"How many days of past events relabel moves, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},"dry_run":{"description":"Only count the events relabel would move (default: true)","type":"boolean","default":true},"host":{"description":"A host (exact or *.suffix) to classify, with env","type":"string"},"no_relabel":{"description":"With host+env: only save the rule, without moving the host's past events (default: false)","type":"boolean","default":false},"env":{"description":"With host: the environment its events go to, or ignore to drop them","type":"string"},"remove":{"description":"A host rule to remove","type":"string"},"alias":{"description":"An environment name the app sends, stored under `to`","type":"string"},"to":{"description":"With alias: the environment to store it as, or ignore to drop its events","type":"string"},"unalias":{"description":"An alias to remove","type":"string"},"hide":{"description":"An environment to take out of the selector","type":"string"},"show":{"description":"A hidden environment to put back in the selector","type":"string"},"monitor":{"description":"A non-production environment to check every minute, with url","type":"string"},"url":{"description":"With monitor: the address to check","type":"string"},"level":{"description":"With monitor: log only records failures, notify also alerts (default: log)","type":"string","enum":["log","notify"]},"unmonitor":{"description":"An environment to stop checking","type":"string"}}))}),
             },
             ToolSpec {
                 name: "verify",
                 effect: Effect::ReadOnly,
-                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, verdicts present), each with how to turn it on; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
+                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, releases analysed), each with how to turn it on, and `capture_coverage`, the share of the pages the server served that a browser reported, and `busiest_route_without_session`, the route of the last day with the most requests and no session (its `requests`, `of` all, `share`): a monitoring probe, or not, for you to say; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "insights",
                 effect: Effect::ReadOnly,
-                description: "What to focus on: the project's `audience` first (`solo`: 2 identified users at most over 30 days, with `audience_note`; else `normal`), the ranked insight cards (evidence, cohort size, next step), paths to value, readiness (null with a solo audience: not enough people to tell) and role gaps. `unhappy` cards name what the sessions whose latest mood-check answer was Not great met before answering more often than the others' (last 30 days, one session per person; subject `<family>:<what>`: `error`, `request`, `vital`, `feature` or a recorded `friction`), with both shares, both group sizes and the lift, held to a 5% false discovery rate; their `sessions` are up to 3 recorded Not great session ids to read with `session_digest`. `readiness.unhappy` gives both groups' sizes, the 8 people each side needs and `why` no card shows. `ticket_draft` takes them (`kind: insight`, `subject: unhappy:<family>:<what>`).",
-                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
+                description: "What to look at: every comparison OpenLens made on the project, as `candidates` with both groups, their sizes, the difference, its 95% interval and p. Nothing is called a problem: filter, order and judge. Kinds: retention, last places before leaving, use by role, errors by release, finishing a feature, funnel steps, flag cohorts, vitals, conversion, frictions, what the Not great sessions met, and server routes and outgoing hosts that moved. Also `audience`, paths to value, readiness and role gaps.",
+                input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"kind":{"type":"string","enum":["retention","last_place","role_use","release_errors","finish","funnel_step","flag_errors","flag_value","vital","conversion","friction","unhappy","route","dependency"],"description":"Only this kind of comparison"},"min_size":{"type":"integer","minimum":0,"description":"Only when the smaller group has this many"},"min_difference":{"type":"number","minimum":0,"description":"Only when the difference is this large, up or down, in the candidate's `unit` (a share: 0.1 is ten points)"},"sort":{"type":"string","enum":["p","difference","size"],"description":"The order (default: p). Units differ between kinds: give `kind` with `difference`"},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Candidates listed (default 30)"}}))}),
             },
             ToolSpec {
                 name: "digest",
                 effect: Effect::ReadOnly,
-                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus the top 3 insight cards and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`), as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order: what needs attention first) and one Markdown with a section per project.",
+                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus `findings` (the open findings on production written or revised in the week, in their authors' words), `older_findings` (how many older ones are open) and `last_analysis` (when the app was last analysed and by whom, null when it never was), `vitals` (each Web Vital this week and the week before, with its samples) and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left), as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order) and one Markdown with a section per project.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "kpi_report",
                 effect: Effect::ReadOnly,
-                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users, sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'. When the mood check asked someone, also `mood`: how people feel over the period (answers per level, `answer_rate`; `net`: the share of great minus the share of not great, −100 to +100, with its 95% range `low`..`high`, null below `needed` answers: not enough to tell; `before`: the period before's; `moved`: better, worse or same, called beyond chance only).",
+                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users (identified people), `all_visitors` (logged in or not), sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'. When the mood check asked someone, also `mood`: how people feel over the period (answers per level, `answer_rate`; `net`: the share of great minus the share of not great, −100 to +100, with its 95% range `low`..`high`, null without an answer; `before`: the period before's; `change`: the difference in points with its own range). `use_shape`: who came and who left over the period that fits the app's rhythm, in sentences and counts (`use_shape` the tool gives more).",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"by":{"description":"Also break the KPIs down per value of this dimension (30 days)","type":"string","enum":["role","account","plan","page","feature"]}}))}),
             },
             ToolSpec {
                 name: "user_timeline",
                 effect: Effect::ReadOnly,
-                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `risk` (steady, at_risk, churned, by the churn rules) with `why` in sentences, `stage_label` (lifecycle stage), `first_touch`, `account` (its health, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first). Use it to see what a churned or frustrated user did.",
+                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `standing` (active or churned, by the map's churn window or event) with `why` when churned, `recent_days` and `before_days` (active days in the last churn window and the one before), `stage_label` (lifecycle stage), `first_touch`, `account` (its active users and their change, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first). Use it to see what a churned or frustrated user did.",
                 input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"description":"The user's id, as the app sends it with identify()","type":"string"}})),"required":["distinct_id"]}),
             },
             ToolSpec {
@@ -293,19 +293,19 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "run_board_job",
                 effect: Effect::Destructive,
-                description: "A long board period (a date range or past release that reads more than 30 days of events) computed in the background instead of in one call. `action: start` with the `board` tool's parameters returns the job's `id` (refused while you already have one queued or running; the error names it); `action: status` with `job` returns `state` (queued, running, done, failed, cancelled), `progress` (0 to 1, time against the estimate) and, once done, the `board`; `action: cancel` with `job` stops it. Jobs are kept an hour, for whoever started them.",
+                description: "A `board` period that reads more than 30 days of events, computed in the background instead of in one call. start takes the `board` tool's parameters and returns the job's `id` (refused while you already have one queued or running; the error names it); status returns its state and, once done, the `board`; cancel stops it. Jobs are kept an hour, for whoever started them.",
                 input_schema: json!({"type":"object","properties":with(json!({"action":{"description":"start a job, read its status, or cancel it","type":"string","enum":["start","status","cancel"]},"job":{"description":"The job id that start returned (for status and cancel)","type":"string"},"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"since":{"type":"string"},"from":{"description":"First day of the period, YYYY-MM-DD in UTC (with to)","type":"string"},"to":{"description":"Last day of the period, YYYY-MM-DD in UTC (with from)","type":"string"}})),"required":["action"]}),
             },
             ToolSpec {
                 name: "vitals",
                 effect: Effect::ReadOnly,
-                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating (good, needs-improvement, poor, `not measured`, or `too_few` under 8 measurements: then no dominant cause, likely_cause or action is claimed), good/poor thresholds, the worst pages at p75, the p75 per device class (`devices`, with an `unknown` row for measurements without a device class, and `devices_left_out` counting the measurements of classes with too few, left out of the split) and the elements most often behind slow measurements (LCP, INP, CLS), the dominant cause with the part of the vital that weighs most (likely_cause; for LCP whose first byte weighs most, the cause TTFB's breakdown names, else `first_byte` with no cause named), and what to do, most likely cause first. For TTFB, `ttfb` says where its slow measurements went: the visitor's network, connection setup (DNS, TCP, TLS), redirects, or the server side, split into proxy or app with the server SDK's route stats; `unknown` when the browser SDK did not send the parts (never guessed), and `not_the_app` when no release caused it; `ttfb.pages` gives the same per page (most slow first bytes first), each compared with the GET route template that serves it, or with every GET route pooled when none matches (`pooled`).",
+                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating and thresholds, the pages with the most slow measurements, the p75 per device class, the elements most often behind them, the part that takes the most time with its share and sample, and what is known to help. For TTFB, the slow measurements by their largest part (connection, redirects, server), the visitors' networks and the p95 of the app's own routes, to compare.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
             },
             ToolSpec {
                 name: "errors",
                 effect: Effect::ReadOnly,
-                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. Last 30 days. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; never a regression, never a failing-requests alert), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
+                description: "Top error groups (normalised message + source), with users, sessions, roles, releases and places hit. Last 30 days. `failed_requests` counts the browser's failed requests, and apart those the visitor interrupted (page hidden or request aborted), which are not errors; a server group's linked session is marked `interrupted` when only such requests link it. `failed_requests.reach` splits the real failures by whether the server ever saw them (#959), from the server SDK's trace filters: `not_received` (in no filter around it: it never reached the server, the network or the device; not a failure of the app's server), `received` (probably: a Bloom filter has false positives, about 0.2 % per filter) and `unknown` (no trace id, no filter for that time, a saturated filter, a route the server SDK does not count, a restart or too recent; never guessed). `failed_requests.recent` lists the latest traced ones with `reach`, `why` when unknown, and `server` (route, status, ms) when an exemplar has its trace id.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
             },
             ToolSpec {
@@ -353,7 +353,7 @@ impl<A: Api> OpenLensTools<A> {
                     "sample":{"description":"Share of users asked, 0 to 100 % (default: 10)","type":"integer","minimum":0,"maximum":100},
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
                     "enabled":{"description":"Whether the survey shows (default: true; a survey with a target is always saved off)","type":"boolean"},
-                    "target":{"description":"A follow-up question's cohort: abandoned (left a task of `feature` unfinished, optionally after its `step` event), at_risk (users of accounts at risk), churned (sent the map's churn_event) or not_great (last mood answer Not great)","type":["object","null"],"properties":{"cohort":{"description":"Which cohort","type":"string","enum":["abandoned","at_risk","churned","not_great"]},"feature":{"description":"With abandoned: the feature's key","type":"string"},"step":{"description":"With abandoned, optional: the step event they stopped after","type":"string"}},"required":["cohort"]}
+                    "target":{"description":"A follow-up question's cohort: abandoned (left a task of `feature` unfinished, optionally after its `step` event), at_risk (users of the accounts that pass `idle_days` and `min_drop`: at least one is needed), churned (sent the map's churn_event) or not_great (last mood answer Not great)","type":["object","null"],"properties":{"cohort":{"description":"Which cohort","type":"string","enum":["abandoned","at_risk","churned","not_great"]},"feature":{"description":"With abandoned: the feature's key","type":"string"},"step":{"description":"With abandoned, optional: the step event they stopped after","type":"string"},"idle_days":{"description":"With at_risk: accounts without activity for this many days or more","type":"integer","minimum":1,"maximum":30},"min_drop":{"description":"With at_risk: accounts whose share of active users fell by this many points or more against the 30 days before","type":"integer","minimum":1,"maximum":100}},"required":["cohort"]}
                 })),"required":["key"]}),
             },
             ToolSpec {
@@ -365,8 +365,12 @@ impl<A: Api> OpenLensTools<A> {
         ];
         // Tools over the commands only a page ran before (#525).
         tools.extend(crate::mcp_commands::specs());
+        // What the data allow to say (#1095).
+        tools.extend(crate::mcp_evidence::specs());
         // Planned maintenance (#563).
         tools.extend(crate::mcp_maintenance::specs());
+        tools.extend(crate::mcp_findings::specs());
+        tools.extend(crate::mcp_change::specs());
         // Status announcements and incident updates (#562).
         tools.extend(crate::mcp_announcements::specs());
         // The public status page (#561).
@@ -375,6 +379,12 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_tokens::specs());
         // Approval requests (#804).
         tools.extend(crate::mcp_approvals::specs());
+        // Alert rules (#1139).
+        tools.extend(crate::mcp_alert_rules::specs());
+        // Standing orders (#1090).
+        tools.extend(crate::mcp_orders::specs());
+        // Product memory (#1092).
+        tools.extend(crate::mcp_learnings::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -390,6 +400,10 @@ impl<A: Api> Tools for OpenLensTools<A> {
 
     fn unavailable(&self, name: &str) -> Option<String> {
         self.profile.refusal(name)
+    }
+
+    fn reading(&self, name: &str) -> Option<String> {
+        crate::mcp_reading::note(name)
     }
 
     fn initialized(&self, client: &openlens_mcp::ClientInfo) {
@@ -473,14 +487,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     return Err(format!("`{k}` is not a feature key"));
                 }
                 // `featuremap.relations` keeps one feature's (#690).
-                let q = feature
-                    .map(|k| format!("?feature={}", enc(&k)))
-                    .unwrap_or_default();
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/feature-map/relations{q}", project(args)),
-                    None,
-                )?;
+                let mut path = format!("/api/projects/{}/feature-map/relations", project(args));
+                for (k, v) in [("feature", feature), ("sort", s(args, "sort"))] {
+                    if let Some(v) = v {
+                        path.push(if path.contains('?') { '&' } else { '?' });
+                        path.push_str(&format!("{k}={}", enc(&v)));
+                    }
+                }
+                let limits = ["min_together", "min_difference", "limit"];
+                crate::mcp_commands::add_numbers(&mut path, args, &limits);
+                let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "goals" => {
@@ -508,8 +524,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     project(args),
                     enc(&release)
                 );
-                if let Some(e) = s(args, "env") {
-                    path.push_str(&format!("?env={}", enc(&e)));
+                let mut q: Vec<String> = ["env", "with"]
+                    .into_iter()
+                    .filter_map(|k| s(args, k).map(|v| format!("{k}={}", enc(&v))))
+                    .collect();
+                if let Some(d) = args.get("before_days").and_then(Value::as_i64) {
+                    q.push(format!("before_days={d}"));
+                }
+                if !q.is_empty() {
+                    path.push('?');
+                    path.push_str(&q.join("&"));
                 }
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
@@ -664,6 +688,8 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 let mut q = Vec::new();
                 let keys: &[&str] = if name == "board" {
                     &["env", "role", "release", "since", "from", "to", "confirm"]
+                } else if name == "insights" {
+                    &["env", "role", "release", "kind", "sort"]
                 } else {
                     &["env", "role", "release"]
                 };
@@ -680,11 +706,15 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     q.push(format!("by={}", enc(&by)));
                 }
                 let (p, q) = (project(args), q.join("&"));
-                let path = match name {
+                let mut path = match name {
                     "insights" => format!("/api/projects/{p}/insights?{q}"),
                     "kpi_report" => format!("/api/projects/{p}/kpi-report?{q}"),
                     _ => format!("/api/projects/{p}/board?{q}"),
                 };
+                if name == "insights" {
+                    let limits = ["min_size", "min_difference", "limit"];
+                    crate::mcp_commands::add_numbers(&mut path, args, &limits);
+                }
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
@@ -718,21 +748,27 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     _ => ok_or(st, v),
                 }
             }
-            "vitals" => {
+            "vitals" | "errors" => {
                 let mut q = Vec::new();
                 for k in ["env", "role", "release"] {
                     if let Some(v) = s(args, k) {
                         q.push(format!("{k}={}", enc(&v)));
                     }
                 }
-                let path = format!("/api/projects/{}/vitals?{}", project(args), q.join("&"));
+                // Each path in full: the CLI's contract test reads them here.
+                let (p, q) = (project(args), q.join("&"));
+                let path = if name == "vitals" {
+                    format!("/api/projects/{p}/vitals?{q}")
+                } else {
+                    format!("/api/projects/{p}/errors?{q}")
+                };
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "digest" => {
                 // No project: the digest across the token's projects (#717).
                 let path = match s(args, "project") {
-                    Some(p) => format!("/api/projects/{p}/digest"),
+                    Some(p) => format!("/api/projects/{}/digest", enc(&p)),
                     None => "/api/digest".to_owned(),
                 };
                 let (st, v) = c.call("GET", &path, None)?;
@@ -744,14 +780,6 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 let (st, v) = c.call(
                     "GET",
                     &format!("/api/projects/{}/people/{who}", project(args)),
-                    None,
-                )?;
-                ok_or(st, v)
-            }
-            "errors" => {
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/errors", project(args)),
                     None,
                 )?;
                 ok_or(st, v)
@@ -882,11 +910,17 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             // Tools over the commands only a page ran before (#525).
             _ => crate::mcp_commands::call(c, name, args)
+                .or_else(|| crate::mcp_evidence::call(c, name, args))
                 .or_else(|| crate::mcp_maintenance::call(c, name, args))
+                .or_else(|| crate::mcp_findings::call(c, name, args))
+                .or_else(|| crate::mcp_change::call(c, name, args))
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
+                .or_else(|| crate::mcp_alert_rules::call(c, name, args))
+                .or_else(|| crate::mcp_orders::call(c, name, args))
+                .or_else(|| crate::mcp_learnings::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

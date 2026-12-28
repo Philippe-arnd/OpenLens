@@ -19,6 +19,8 @@ impl Meta {
                 tx.execute("DELETE FROM persons WHERE project = ?1 AND distinct_id = ?2", params![project, id])?;
                 tx.execute("DELETE FROM role_history WHERE project = ?1 AND distinct_id = ?2", params![project, id])?;
                 tx.execute("DELETE FROM plan_history WHERE project = ?1 AND distinct_id = ?2", params![project, id])?;
+                // An app whose account is one person (#1102).
+                tx.execute("DELETE FROM subscriptions WHERE project = ?1 AND account = ?2", params![project, id])?;
                 identity::forget_in(&tx, project, id)?;
             }
             tx.commit()?;

@@ -9,10 +9,17 @@
 //! every other day. A session is then re-assembled across days (and
 //! across both sources) before it is counted, so a session crossing
 //! midnight is still one session.
+//!
+//! A session still open counts for no task (D-252, [`still`]): it stays in
+//! the sessions, bounces and errors, and joins the completion 30 minutes
+//! after its last event. A rolled day is closed, so its rows are never
+//! those of an open session's last events: these come from the events.
 
 use chrono::{DateTime, NaiveDate, Utc};
 
 use super::*;
+use crate::session_over::still;
+use crate::verdict_read::SESSION_USER;
 
 /// The board's per-session-day rows: which days come from the rollup, and
 /// how to read the rest from the events.
@@ -47,17 +54,20 @@ pub(crate) struct Completion {
 
 impl SessionRows<'_> {
     /// Per session, release and feature with a success event over `span`:
-    /// `session_id`, `release`, `feature` and `ok` (its success events that
-    /// day). None without success events.
+    /// `session_id`, `release`, `feature`, `ok` (its success events that
+    /// day) and `still` (1 when it may still go on). None without success
+    /// events.
     fn completion_rows(&self, f: &Filters, span: Span) -> Result<Option<String>> {
         let Some(c) = &self.completion else {
             return Ok(None);
         };
         let (skip, rolled) = board_people::split_span(&c.rolled, self.now, span, f, &self.role);
         let mut rows = format!(
-            "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok \
+            "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, \
+             {still} AS still \
              FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL AND feature IN ({keys}) \
              GROUP BY session_id, release, feature, date",
+            still = still("timestamp", self.now),
             task = self.task,
             src = self.src,
             w = f.clause_span(span, self.now)?,
@@ -65,7 +75,7 @@ impl SessionRows<'_> {
         );
         if let Some(w) = rolled {
             rows.push_str(&format!(
-                " UNION ALL SELECT session_id, release, feature, successes AS ok \
+                " UNION ALL SELECT session_id, release, feature, successes AS ok, 0 AS still \
                  FROM session_feature_day WHERE {w} AND feature IN ({keys})",
                 keys = c.features,
             ));
@@ -114,13 +124,15 @@ impl SessionRows<'_> {
              avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, \
              avg(CASE WHEN n <= 1 THEN 1.0 ELSE 0.0 END) AS bounce_rate, \
              avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS error_rate, \
-             sum(tasks) AS tasks, sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task, \
+             sum(tasks) AS tasks, sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
+             sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task, \
              count(DISTINCT concat(uid, '|', day)) AS user_days \
              FROM (SELECT session_id, min(distinct_id) AS uid, {day} AS day, sum(n) AS n, \
                    date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
-                   sum(errors) AS errors, sum(tasks) AS tasks \
+                   sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
                    FROM {rows} GROUP BY session_id) s",
-            rows = self.rows(f, span)?
+            rows = self.rows(f, span)?,
+            still = still("last_ts", self.now),
         );
         // Task completion (D-165): one more aggregate row beside it, a
         // session crossing midnight being one task per feature.
@@ -130,42 +142,46 @@ impl SessionRows<'_> {
                 "SELECT a.*, c.started, coalesce(c.completed, 0) AS completed FROM ({sessions}) a CROSS JOIN \
                  (SELECT count(*) AS started, sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
                   FROM (SELECT session_id, feature, sum(ok) AS ok FROM {fr} \
-                        GROUP BY session_id, feature) t) c"
+                        GROUP BY session_id, feature HAVING max(still) = 0) t) c"
             ),
         })
     }
 
     /// The sessions block per day over `span` (#1059): per day of the
     /// reader's zone (a session's first event), its sessions, those with
-    /// an error, those with a completed task, and the tasks started and
-    /// completed when the map declares success events (D-165), for the
-    /// board's daily curves.
+    /// an error, those that are over and those of them with a completed
+    /// task, and the tasks started and completed when the map declares
+    /// success events (D-165), for the board's daily curves.
     pub(crate) fn daily_sql(&self, f: &Filters, span: Span) -> Result<String> {
         let day = format!(
             "CAST(CAST({} AS DATE) AS VARCHAR)",
             f.local("min(first_ts)")?
         );
         let s = format!(
-            "SELECT session_id, {day} AS day, sum(errors) AS errors, sum(tasks) AS tasks \
-             FROM {rows} GROUP BY session_id",
-            rows = self.rows(f, span)?
+            "SELECT session_id, {day} AS day, sum(errors) AS errors, sum(tasks) AS tasks, \
+             {still} AS still FROM {rows} GROUP BY session_id",
+            rows = self.rows(f, span)?,
+            still = still("last_ts", self.now),
         );
         let counts = "count(*) AS sessions, sum(CASE WHEN s.errors > 0 THEN 1 ELSE 0 END) AS errored, \
-             sum(CASE WHEN s.tasks > 0 THEN 1 ELSE 0 END) AS with_task";
+             sum(CASE WHEN s.still = 0 THEN 1 ELSE 0 END) AS ended, \
+             sum(CASE WHEN s.tasks > 0 AND s.still = 0 THEN 1 ELSE 0 END) AS with_task";
         Ok(match self.completion_rows(f, span)? {
             None => format!("SELECT s.day AS date, {counts} FROM ({s}) s GROUP BY s.day"),
             Some(fr) => format!(
                 "SELECT s.day AS date, {counts}, coalesce(sum(c.started), 0) AS started, \
                  coalesce(sum(c.completed), 0) AS completed FROM ({s}) s LEFT JOIN \
                  (SELECT session_id, count(*) AS started, sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
-                  FROM (SELECT session_id, feature, sum(ok) AS ok FROM {fr} GROUP BY session_id, feature) t \
+                  FROM (SELECT session_id, feature, sum(ok) AS ok FROM {fr} GROUP BY session_id, feature \
+                        HAVING max(still) = 0) t \
                   GROUP BY session_id) c ON s.session_id = c.session_id GROUP BY s.day"
             ),
         })
     }
 
     /// The releases table over 90 days, whatever the release filter: per
-    /// release and session, as the table always counted them.
+    /// release and session: users as the release verdict counts them, and
+    /// every visitor beside them (#1169, D-194).
     pub(crate) fn releases_sql(&self, f: &Filters) -> Result<String> {
         let any_release = Filters {
             release: None,
@@ -173,19 +189,22 @@ impl SessionRows<'_> {
         };
         let releases = format!(
             "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
-             count(DISTINCT uid) AS users, \
+             count(DISTINCT uid) AS users, count(DISTINCT vid) AS visitors, \
              count(*) AS sessions, avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, \
              avg(CASE WHEN n <= 1 THEN 1.0 ELSE 0.0 END) AS bounce_rate, \
              avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS error_rate, \
              avg(CAST(tasks AS DOUBLE)) AS tasks_per_session, \
-             sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task \
-             FROM (SELECT release, session_id, min(distinct_id) AS uid, min(first_ts) AS first, \
+             sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
+             sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task \
+             FROM (SELECT release, session_id, {SESSION_USER} AS uid, \
+                   min(CASE WHEN {NOT_SERVER} THEN distinct_id END) AS vid, min(first_ts) AS first, \
                    sum(n) AS n, \
                    date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
-                   sum(errors) AS errors, sum(tasks) AS tasks \
+                   sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
                    FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
              GROUP BY release ORDER BY min(first) DESC LIMIT 5",
-            rows = self.rows(&any_release, Span::days(90))?
+            rows = self.rows(&any_release, Span::days(90))?,
+            still = still("last_ts", self.now),
         );
         // Task completion per release (D-165), over the same 90 days.
         Ok(match self.completion_rows(&any_release, Span::days(90))? {
@@ -196,7 +215,8 @@ impl SessionRows<'_> {
                  (SELECT release, count(*) AS started, \
                          sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
                   FROM (SELECT release, session_id, feature, sum(ok) AS ok FROM {fr} \
-                        WHERE release IS NOT NULL GROUP BY release, session_id, feature) t \
+                        WHERE release IS NOT NULL GROUP BY release, session_id, feature \
+                        HAVING max(still) = 0) t \
                   GROUP BY release) c ON a.release = c.release \
                  ORDER BY a.first_at DESC"
             ),

@@ -7,7 +7,8 @@
 //! defaults to the first recipient. On Mondays from 07:00 UTC, at most
 //! once a week: one email when one project had users in the last two
 //! weeks, and one email with a section per project, in the portfolio's
-//! order, when several did (#717, D-118).
+//! order, when several did (#717, D-118). A recipient who owns features
+//! gets their own copy, which opens with them (#1113, D-206).
 //!
 //! `GET /api/digest` is the digest of every project the caller may see:
 //! one project's digest when they see one, a section per project when
@@ -51,29 +52,51 @@ pub(crate) async fn compute(
         &history,
         Utc::now(),
     );
-    let (at_risk, goals) = crate::goals::snapshot(state, &project.id);
+    let (missed, goals) = crate::goals::snapshot(state, &project.id);
     d.goals = goals;
-    d.objectives_at_risk = at_risk;
-    // The week's production releases with their verdicts (#522, D-067);
+    d.objectives_missed = missed;
+    // The week's production releases with the findings on them (#522, #1145);
     // the digest still goes out when they cannot be read.
     let input = ListInput {
         project: project.id.clone(),
         environment: Some("production".into()),
     };
-    if let Ok(r) = List::run(state, &Caller::default(), input).await {
+    let releases = List::run(state, &Caller::default(), input).await.ok();
+    if let Some(r) = &releases {
         let now = Utc::now();
-        d.releases = openlens_engine::release_lines(&r, now);
-        d.release_week = openlens_engine::release_week(&r, now);
+        d.releases = openlens_engine::release_lines(r, now);
+        d.release_week = openlens_engine::release_week(r, now);
     }
-    // Where people struggled, accounts at risk and feedback (#1064).
+    // What the owner and their agent concluded (#1148, D-212), with what
+    // changed since when the releases could be read.
+    let (meta, id) = (state.meta.clone(), project.id.clone());
+    let production = openlens_engine::releases::PRODUCTION;
+    let mut said = tokio::task::spawn_blocking(move || {
+        openlens_engine::analysed::read(&meta, &id, production)
+    })
+    .await
+    .unwrap_or_else(|e| openlens_engine::analysed::Analysed {
+        unavailable: Some(e.to_string()),
+        ..Default::default()
+    });
+    if let Some(r) = &releases {
+        let seen: Vec<(String, String)> = r
+            .releases
+            .iter()
+            .filter(|x| x.environment == production && x.events > 0)
+            .map(|x| (x.release.clone(), x.first_seen.clone()))
+            .collect();
+        openlens_engine::findings::set_changed(&mut said.findings, production, &seen, &r.timezone);
+    }
+    d.set_findings(said, Utc::now());
+    // The frictions, accounts and feedback (#1064).
     openlens_engine::digest_week::add_week(state, &project.id, &mut d).await;
     let md =
         openlens_engine::digest_markdown(&project.name, &format!("{base}/p/{}", project.id), &d);
     Ok((d, md))
 }
 
-/// The caller's projects in the portfolio's order (#717): what needs
-/// attention first, then activity.
+/// The caller's projects in the portfolio's order (#717).
 pub(crate) async fn ordered(
     state: &AppState,
     caller: &Caller,
@@ -210,6 +233,11 @@ fn mail_settings() -> Option<Mail> {
     (!to.is_empty()).then_some(Mail { url, to, from })
 }
 
+/// Who receives the weekly digest; nobody when it is not sent.
+pub(crate) fn recipients() -> Vec<String> {
+    mail_settings().map(|m| m.to).unwrap_or_default()
+}
+
 /// Called by the background loop: send this week's digests when it is time.
 pub(crate) async fn maybe_send(state: &AppState) {
     let Some(mail) = mail_settings() else { return };
@@ -249,17 +277,12 @@ pub(crate) async fn maybe_send(state: &AppState) {
         }
         active.push((p, d, md));
     }
-    let mut sent = 0;
-    match active.as_slice() {
-        [] => {}
-        [(p, d, md)] => {
-            let subject = format!("{}: your week ({} active users)", p.name, d.users.now);
-            if let Err(err) = send(&mail, &subject, md).await {
-                tracing::warn!(project = %p.id, %err, "digest email failed");
-            } else {
-                sent += 1;
-            }
-        }
+    let message = match active.as_slice() {
+        [] => None,
+        [(p, d, md)] => Some((
+            format!("{}: your week ({} active users)", p.name, d.users.now),
+            md.clone(),
+        )),
         many => {
             // One email, a section per project, in the portfolio's order
             // (#717, D-118).
@@ -282,7 +305,19 @@ pub(crate) async fn maybe_send(state: &AppState) {
                 "Your week across {} projects ({users} active users)",
                 many.len()
             );
-            if let Err(err) = send(&mail, &subject, &md).await {
+            Some((subject, md))
+        }
+    };
+    let mut sent = 0;
+    if let Some((subject, md)) = message {
+        // The features each recipient owns come first in their copy.
+        let mut news = Vec::new();
+        for (p, d, _) in &active {
+            let yours = openlens_engine::owners::news(state, &p.id, &mail.to, d, base);
+            news.push((p.name.clone(), Box::pin(yours).await));
+        }
+        for (to, body) in openlens_engine::owners::copies(&mail.to, &md, &news) {
+            if let Err(err) = send_mail(&mail.url, &mail.from, &to, &subject, &body).await {
                 tracing::warn!(%err, "digest email failed");
             } else {
                 sent += 1;
@@ -292,10 +327,6 @@ pub(crate) async fn maybe_send(state: &AppState) {
     let meta = state.meta.clone();
     let _ = tokio::task::spawn_blocking(move || meta.set_setting("digest_sent_week", &week)).await;
     tracing::info!(sent, "weekly digests sent");
-}
-
-async fn send(mail: &Mail, subject: &str, body: &str) -> Result<(), String> {
-    send_mail(&mail.url, &mail.from, &mail.to, subject, body).await
 }
 
 /// SMTP URL and sender for sign-in emails, when email is configured: the

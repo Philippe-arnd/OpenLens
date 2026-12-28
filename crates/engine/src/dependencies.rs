@@ -8,18 +8,14 @@
 //!   histogram with the routes' bounds ([`crate::routes::BOUNDS_MS`]): p95
 //!   is the upper bound of the bucket that holds it. A call **fails** when
 //!   it got a 5xx or no response at all (status 0, with an `error.type`).
-//! - **Shown, not judged** ([`changes`]): a host with at least
-//!   [`MIN_CALLS`] calls on both releases that fails more (significantly,
-//!   by at least [`crate::routes::MIN_5XX_MOVE`]) or got slower (p95
-//!   [`crate::routes::P95_RATIO`] times and [`crate::routes::P95_MIN_MS`]
-//!   above the one before). It is listed in the verdict's
-//!   `dependencies`, never in its checks: a dependency's trouble is
-//!   usually not the release's fault, so it never changes the outcome.
-//! - **Alert** ([`failing_hosts`]): a host whose share of failed calls in
-//!   the latest closed windows (those that started in the last
-//!   [`LATEST_MINUTES`]) is at least [`FAILING_SHARE`] and well above
-//!   its previous seven days, on [`MIN_WINDOW_CALLS`] calls; announced
-//!   once it has lasted [`FAILING_WAIT_SECS`].
+//! - **Against what ran before** ([`compared`]): each host called on both
+//!   sides, its share of failed calls with the interval of the difference,
+//!   and its p95: numbers, never a verdict (#1145, D-210). A dependency's
+//!   trouble is often not the release's.
+//! - **Over weeks** ([`crate::routes::drift`]): the same comparison between
+//!   two periods.
+//! - **Alerts:** the share of failed calls in an alert rule of the project
+//!   ([`crate::rules`]); no limit of our own (#1143).
 //!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
@@ -29,27 +25,13 @@ use std::collections::HashMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::routes::{BUCKETS, MIN_5XX_MOVE, P95_MIN_MS, P95_RATIO, RouteStat};
-use crate::{EngineError, Result, int, stats, text};
+use crate::routes::{BUCKETS, RouteStat};
+use crate::{EngineError, Result, int, text};
 
-/// Calls a host needs on both releases to be compared.
-pub const MIN_CALLS: i64 = 50;
 /// Hosts read at most (the SDK sends at most 50 per window and process).
 pub const MAX_HOSTS: usize = 200;
 /// Days `dependencies.list` reads at most.
 pub const MAX_DAYS: i64 = 90;
-/// Calls a host needs in the latest window to raise an alert.
-pub const MIN_WINDOW_CALLS: i64 = 10;
-/// Smallest share of failed calls in the latest window that alerts…
-pub const FAILING_SHARE: f64 = 0.25;
-/// Seconds a host must keep failing before its incident is announced.
-pub const FAILING_WAIT_SECS: i64 = 15 * 60;
-/// The alert reads the windows that started in the last this many
-/// minutes: a window is stamped with its start and sent when it ends, so
-/// that is the latest closed 10-minute window, or the closed 5-minute or
-/// 1-minute ones of the same span (#628).
-pub const LATEST_MINUTES: i64 = 20;
-
 /// One external host's numbers.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct DependencyStat {
@@ -71,7 +53,7 @@ pub struct DependencyStat {
 
 impl DependencyStat {
     /// The histogram as a route's, whose quantile rule applies.
-    fn histogram(&self) -> RouteStat {
+    pub(crate) fn histogram(&self) -> RouteStat {
         RouteStat {
             requests: self.calls,
             errors: self.errors,
@@ -292,153 +274,51 @@ pub async fn latest_releases(
     Ok(Some(out))
 }
 
-/// How one host moved from the release before to this one. Shown, never
-/// judged: it never changes a verdict.
+/// One host on two sides: numbers, and no word on what they mean (#1145).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
-pub struct DependencyChange {
+pub struct Compared {
     /// The host.
     pub host: String,
-    /// Calls on this release.
+    /// Calls now.
     pub calls: i64,
-    /// Calls on the release before.
+    /// Calls before.
     pub previous_calls: i64,
-    /// Share of failed calls on this release.
+    /// Share of failed calls now.
     pub error_rate: f64,
-    /// The same, on the release before.
+    /// The same, before.
     pub previous_error_rate: f64,
-    /// p95 on this release, ms.
+    /// The interval of the difference between the two shares, valid at
+    /// every look (D-243).
+    pub interval: Option<(f64, f64)>,
+    /// p95 now, ms.
     pub p95_ms: f64,
-    /// p95 on the release before, ms.
+    /// p95 before, ms.
     pub previous_p95_ms: f64,
-    /// Fails significantly more than before.
-    pub fails_more: bool,
-    /// Got slower (p95).
-    pub slower: bool,
 }
 
-impl DependencyChange {
-    /// Fails more or got slower.
-    #[must_use]
-    pub fn worse(&self) -> bool {
-        self.fails_more || self.slower
-    }
-}
-
-/// Each host with at least [`MIN_CALLS`] calls on both sides, compared,
-/// most calls first.
+/// Each host called on both sides, most calls first.
 #[must_use]
-pub fn changes(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<DependencyChange> {
-    let mut out = Vec::new();
-    for c in current {
-        let Some(p) = previous.iter().find(|p| p.host == c.host) else {
-            continue;
-        };
-        if c.calls < MIN_CALLS || p.calls < MIN_CALLS {
-            continue;
-        }
-        let (rc, rp) = (c.error_rate(), p.error_rate());
-        let fails_more = rc - rp >= MIN_5XX_MOVE
-            && stats::two_proportions(rc, c.calls, rp, p.calls).is_some_and(|pv| pv < stats::ALPHA);
-        let (pc, pp) = (c.p95(), p.p95());
-        out.push(DependencyChange {
-            host: c.host.clone(),
-            calls: c.calls,
-            previous_calls: p.calls,
-            error_rate: rc,
-            previous_error_rate: rp,
-            p95_ms: pc,
-            previous_p95_ms: pp,
-            fails_more,
-            slower: pc >= pp * P95_RATIO && pc - pp >= P95_MIN_MS,
-        });
-    }
-    out.sort_by_key(|a| std::cmp::Reverse(a.calls));
-    out
-}
-
-/// What the verdict shows: the hosts that fail more or got slower than on
-/// the release before. Never a check, so never part of the outcome.
-#[must_use]
-pub fn shown(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<DependencyChange> {
-    changes(current, previous)
-        .into_iter()
-        .filter(DependencyChange::worse)
-        .collect()
-}
-
-/// One host failing in the latest closed window.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Failing {
-    /// The host.
-    pub host: String,
-    /// In plain words.
-    pub cause: String,
-}
-
-/// Is a host failing now? Its share of failed calls in the latest window
-/// is at least [`FAILING_SHARE`] and three times its previous seven days
-/// plus 5 points, on [`MIN_WINDOW_CALLS`] calls or more.
-#[must_use]
-pub fn failing(window: &DependencyStat, week: Option<&DependencyStat>) -> Option<Failing> {
-    if window.calls < MIN_WINDOW_CALLS {
-        return None;
-    }
-    let now = window.error_rate();
-    let before = week.map_or(0.0, DependencyStat::error_rate);
-    (now >= FAILING_SHARE && now >= 3.0 * before + 0.05).then(|| Failing {
-        host: window.host.clone(),
-        cause: format!(
-            "{} failed {:.0}% of {} calls in the last {LATEST_MINUTES} minutes ({} without a response; usually {:.1}%)",
-            window.host,
-            now * 100.0,
-            window.calls,
-            window.no_response,
-            before * 100.0
-        ),
-    })
-}
-
-/// The incident rule of a failing host: `dep:<host>`.
-#[must_use]
-pub fn rule(host: &str) -> String {
-    format!("dep:{host}")
-}
-
-/// The hosts of production failing in the latest closed windows (those
-/// that started in the last [`LATEST_MINUTES`], whatever their length),
-/// against the seven days before.
-///
-/// # Errors
-/// A failed query.
-pub async fn failing_hosts(q: &QueryEngine, project: &str) -> Result<Vec<Failing>> {
-    let now = chrono::Utc::now();
-    let since = (now - chrono::Duration::days(8)).format("%Y-%m-%d");
-    let w = format!("date >= '{since}' AND environment = 'production'");
-    // A window is stamped with its start and sent when it ends: the
-    // windows that started in the last 20 minutes are the latest closed
-    // ones (the open one is not sent yet).
-    let part = format!(
-        "CASE WHEN timestamp >= now() - INTERVAL '{LATEST_MINUTES} minutes' THEN 'window' ELSE 'week' END"
-    );
-    let r = q
-        .sql(project, &stats_sql(&w, Some(part.as_str()), MAX_HOSTS * 2))
-        .await?;
-    let mut window = Vec::new();
-    let mut week = Vec::new();
-    for x in &r.rows {
-        let Some(s) = row_stat(x) else {
-            continue;
-        };
-        if text(x, "part").as_deref() == Some("window") {
-            window.push(s);
-        } else {
-            week.push(s);
-        }
-    }
-    Ok(window
+pub fn compared(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<Compared> {
+    let mut out: Vec<Compared> = current
         .iter()
-        .filter_map(|h| failing(h, week.iter().find(|w| w.host == h.host)))
-        .collect())
+        .filter(|c| c.calls > 0)
+        .filter_map(|c| {
+            let p = previous.iter().find(|p| p.calls > 0 && p.host == c.host)?;
+            Some(Compared {
+                host: c.host.clone(),
+                calls: c.calls,
+                previous_calls: p.calls,
+                error_rate: c.error_rate(),
+                previous_error_rate: p.error_rate(),
+                interval: crate::verdict::difference((c.errors, c.calls), (p.errors, p.calls))
+                    .map(|d| d.0),
+                p95_ms: c.p95(),
+                previous_p95_ms: p.p95(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|c| std::cmp::Reverse(c.calls));
+    out
 }
 
 #[cfg(test)]
@@ -460,22 +340,37 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_fails_more_or_slows_down_is_shown_and_a_quiet_one_is_not() {
+    fn a_host_that_fails_more_or_slows_down_shows_in_its_numbers() {
         let before = [stat("api.stripe.com", 400, 0, 5)];
-        let failing = [stat("api.stripe.com", 400, 80, 5)];
-        let slow = [stat("api.stripe.com", 400, 0, 10)];
-        assert!(shown(&failing, &before).iter().any(|c| c.fails_more));
-        assert!(shown(&slow, &before).iter().any(|c| c.slower));
-        assert!(shown(&before, &before).is_empty());
-        // Too few calls on one side: not compared.
-        assert!(changes(&[stat("api.stripe.com", 10, 10, 10)], &before).is_empty());
+        let one = |now: DependencyStat| compared(&[now], &before).remove(0);
+        let failing = one(stat("api.stripe.com", 400, 80, 5));
+        assert!(failing.interval.is_some_and(|(low, _)| low > 0.0));
+        let slow = one(stat("api.stripe.com", 400, 0, 10));
+        assert!(slow.p95_ms > slow.previous_p95_ms);
+        let same = one(before[0].clone());
+        assert_eq!(same.p95_ms, same.previous_p95_ms);
+        assert!(
+            same.interval
+                .is_none_or(|(low, high)| low <= 0.0 && high >= 0.0)
+        );
     }
 
     #[test]
-    fn a_failing_window_alerts_only_well_above_the_usual_share() {
-        let week = stat("api.openai.com", 10_000, 100, 5);
-        assert!(failing(&stat("api.openai.com", 40, 30, 5), Some(&week)).is_some());
-        assert!(failing(&stat("api.openai.com", 40, 1, 5), Some(&week)).is_none());
-        assert!(failing(&stat("api.openai.com", 3, 3, 5), Some(&week)).is_none());
+    fn hosts_are_compared_in_numbers_whatever_their_calls() {
+        let before = [
+            stat("api.stripe.com", 400, 0, 5),
+            stat("gone.example", 9, 0, 5),
+        ];
+        let now = [
+            stat("api.stripe.com", 10, 1, 10),
+            stat("new.example", 900, 0, 5),
+        ];
+        let all = compared(&now, &before);
+        assert_eq!(all.len(), 1, "only the hosts of both sides: {all:?}");
+        let c = &all[0];
+        assert_eq!((c.calls, c.previous_calls), (10, 400));
+        assert!((c.error_rate - 0.1).abs() < 1e-9 && c.previous_error_rate == 0.0);
+        // Ten calls: a wide interval says how little they show.
+        assert!(c.interval.is_some_and(|(lo, hi)| hi - lo > 0.2), "{c:?}");
     }
 }

@@ -14,6 +14,9 @@ use crate::{AppState, auth};
 
 mod actions;
 mod board;
+mod evidence;
+pub(crate) mod limits;
+pub(crate) mod signals;
 mod tokens;
 mod transfer;
 mod uptime;
@@ -85,6 +88,10 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/projects/{project}/tickets/draft",
             get(crate::tickets::api_draft),
         )
+        .route(
+            "/api/projects/{project}/tickets/{ticket}/measure",
+            get(crate::tickets::api_measure),
+        )
         // Next actions (#715, D-114).
         .route(
             "/api/projects/{project}/next-actions",
@@ -144,7 +151,9 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .merge(actions::routes())
         .merge(board::routes())
+        .merge(signals::routes())
         .merge(uptime::routes())
+        .merge(evidence::routes())
 }
 
 /// Largest import chunk, in bytes (the CLI sends ~5,000 lines per chunk).

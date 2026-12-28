@@ -11,11 +11,12 @@ use openlens_query::QueryEngine;
 use serde_json::{Map, Value};
 
 use super::{
-    Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, Use, rate, slow_cause,
+    Completion, DAYS, Errors, MAX_PAGES, MAX_ROLES, PageHealth, RoleUse, SlowCause, Use, rate,
+    slow_cause,
 };
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
-use crate::{Filters, Result, float, int, text};
+use crate::{Filters, Result, USER, float, int, text};
 
 /// The instant that splits the window from the one before.
 fn cut() -> String {
@@ -67,7 +68,8 @@ pub(crate) async fn pages(
         .collect())
 }
 
-/// Who used it and the app, and who reached `success`, now and before.
+/// Its users and those of the app, and who reached `success`, now and
+/// before ([`USER`], #1167); its uses, visitors' included.
 pub(crate) async fn usage(
     q: &QueryEngine,
     project: &str,
@@ -83,12 +85,13 @@ pub(crate) async fn usage(
         None => "NULL".to_owned(),
     };
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN timestamp >= {cut} THEN distinct_id END) AS active, \
-         count(DISTINCT CASE WHEN timestamp < {cut} THEN distinct_id END) AS prev_active, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success \
+        "SELECT count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} THEN distinct_id END) AS active, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} THEN distinct_id END) AS prev_active, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success, \
+         sum(CASE WHEN timestamp >= {cut} AND feature = {k} THEN 1 ELSE 0 END) AS uses \
          FROM {src} WHERE {w}"
     );
     let r = q.sql(project, &sql).await?;
@@ -98,6 +101,7 @@ pub(crate) async fn usage(
         prev_users: int(&row, "prev_users"),
         active: int(&row, "active"),
         prev_active: int(&row, "prev_active"),
+        uses: int(&row, "uses"),
         success: success.map(|_| (int(&row, "success"), int(&row, "prev_success"))),
     })
 }
@@ -105,7 +109,8 @@ pub(crate) async fn usage(
 /// Its tasks (#1078, D-165): the sessions that used it and those that
 /// reached its success event `success` (a success event counts for the
 /// feature it resolves to), now and before. A session crossing the cut
-/// counts in both windows, as with the errors.
+/// counts in both windows, as with the errors. One still open counts in
+/// none: its task may be completed yet (D-252).
 pub(crate) async fn completion(
     q: &QueryEngine,
     project: &str,
@@ -122,11 +127,15 @@ pub(crate) async fn completion(
         cut(),
     );
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN timestamp >= {cut} THEN session_id END) AS sessions, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND event = {ok} THEN session_id END) AS completed, \
-         count(DISTINCT CASE WHEN timestamp < {cut} THEN session_id END) AS prev_sessions, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND event = {ok} THEN session_id END) AS prev_completed \
-         FROM {src} WHERE {w} AND feature = {k} AND session_id IS NOT NULL"
+        "SELECT sum(cur) AS sessions, sum(cur_ok) AS completed, \
+         sum(prev) AS prev_sessions, sum(prev_ok) AS prev_completed FROM \
+         (SELECT max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
+          max(CASE WHEN timestamp >= {cut} AND event = {ok} THEN 1 ELSE 0 END) AS cur_ok, \
+          max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev, \
+          max(CASE WHEN timestamp < {cut} AND event = {ok} THEN 1 ELSE 0 END) AS prev_ok \
+          FROM {src} WHERE {w} AND feature = {k} AND session_id IS NOT NULL \
+          GROUP BY session_id HAVING {still} = 0) s",
+        still = crate::session_over::still("timestamp", Utc::now())
     );
     let r = q.sql(project, &sql).await?;
     let row = r.rows.first().cloned().unwrap_or_default();
@@ -178,7 +187,7 @@ pub(crate) async fn errors(
     })
 }
 
-/// Per role: who used it and who used the app, most users first.
+/// Per role: its users and those of the app, most users first.
 pub(crate) async fn roles(
     q: &QueryEngine,
     project: &str,
@@ -191,7 +200,7 @@ pub(crate) async fn roles(
     let sql = format!(
         "SELECT role, count(DISTINCT distinct_id) AS active, \
          count(DISTINCT CASE WHEN feature = {k} THEN distinct_id END) AS users \
-         FROM {src} WHERE {w} AND role IS NOT NULL GROUP BY role \
+         FROM {src} WHERE {w} AND {USER} AND role IS NOT NULL GROUP BY role \
          ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}"
     );
     Ok(q.sql(project, &sql)
@@ -214,7 +223,10 @@ pub(crate) async fn roles(
 struct Lcp {
     p75: f64,
     n: i64,
-    phase: Option<&'static str>,
+    /// The heaviest part and its share.
+    phase: Option<(&'static str, f64)>,
+    /// Slow measurements that carried the parts.
+    timed: i64,
     first_byte: Option<f64>,
 }
 
@@ -288,30 +300,30 @@ pub(crate) async fn speed(
         .filter(|(_, n)| *n > 0);
 
     // The part of LCP that weighs most in each page's slow measurements.
-    let min = crate::insights::MIN_GROUP;
     let mut measured: BTreeMap<String, Lcp> = BTreeMap::new();
     for r in &rows {
         let (Some(path), Some(p75)) = (text(r, "path"), part(r, "p75")) else {
             continue;
         };
         let timed = int(r, "timed");
-        let phase = if timed >= min {
-            PHASES
-                .iter()
-                .filter(|p| p.vital == "LCP")
-                .map(|p| (p.key, float(r, p.key)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .filter(|(_, v)| *v > 0.0)
-                .map(|(k, _)| k)
-        } else {
-            None
-        };
+        let sums: Vec<(&'static str, f64)> = PHASES
+            .iter()
+            .filter(|p| p.vital == "LCP")
+            .map(|p| (p.key, float(r, p.key).max(0.0)))
+            .collect();
+        let all: f64 = sums.iter().map(|(_, v)| v).sum();
+        let phase = sums
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, v)| timed > 0 && *v > 0.0)
+            .map(|(k, v)| (k, v / all));
         measured.insert(
             path,
             Lcp {
                 p75,
                 n: int(r, "n"),
                 phase,
+                timed,
                 first_byte: (timed > 0).then(|| float(r, "ttfb") / timed as f64),
             },
         );
@@ -321,8 +333,8 @@ pub(crate) async fn speed(
     let by_ttfb: Vec<String> = measured
         .iter()
         .filter(|(_, m)| {
-            matches!(rate(Some(m.p75), m.n), "poor" | "needs-improvement")
-                && m.phase == Some("ttfb")
+            matches!(rate(Some(m.p75)), "poor" | "needs-improvement")
+                && m.phase.is_some_and(|(k, _)| k == "ttfb")
         })
         .map(|(p, _)| p.clone())
         .collect();
@@ -333,14 +345,18 @@ pub(crate) async fn speed(
         .map(|(path, events)| {
             let m = measured.get(path);
             let (p75, samples) = m.map_or((None, 0), |m| (Some(m.p75), m.n));
-            let rating = rate(p75, samples);
+            let rating = rate(p75);
             let cause = m
                 .filter(|_| matches!(rating, "poor" | "needs-improvement"))
                 .map(|m| {
                     let t = ttfb
                         .get(path)
                         .and_then(|b| Some((b.leading()?, b.median_ms.as_ref().map(|x| x.server))));
-                    slow_cause(m.phase, t, m.first_byte)
+                    SlowCause {
+                        share: m.phase.map(|(_, share)| share),
+                        samples: m.timed,
+                        ..slow_cause(m.phase.map(|(k, _)| k), t, m.first_byte)
+                    }
                 });
             let (inp_p75, inp_samples) = inp.get(path).map_or((None, 0), |(v, n)| (Some(*v), *n));
             PageHealth {

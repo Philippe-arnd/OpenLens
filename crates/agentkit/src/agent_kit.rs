@@ -11,11 +11,6 @@ use serde_json::{Value, json};
 
 use crate::{Api, Body, api_error, query_value};
 
-/// Share of the production page views that must carry a flag on for
-/// everyone: a first visit is sent before the SDK knows its flags.
-const EVERYONE_SHARE: f64 = 0.95;
-/// Fewest production page views to judge a flag on for everyone.
-const MIN_VIEWS: i64 = 100;
 /// Days a flag must have been settled (off, or on for everyone).
 const SETTLED_DAYS: i64 = 14;
 /// Days read to tell a flag that was used from one never used.
@@ -69,7 +64,7 @@ pub fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
         },
         {
             "step": "rules",
-            "do": "Add the block printed by `openlens-cli rules` to the app's AGENTS.md (or CLAUDE.md): its agents then keep the feature map current, read `release_report` after each deploy and remove the flags `stale_flags` reports.",
+            "do": "Add the block printed by `openlens-cli rules` to the app's AGENTS.md (or CLAUDE.md): its agents then keep the feature map current, read `release_report` after each deploy, record what they conclude with `record_finding` (`not_enough_evidence` is an answer), keep the alert rules true and remove the flags `stale_flags` shows nobody needs. Nothing wakes an agent: propose to your user to run one on a schedule and after each release (/agents.md, Analyse and record).",
         },
         {
             "step": "check",
@@ -80,9 +75,9 @@ pub fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
 
 /// Which release layers are active, as a checklist: a build fingerprint
 /// seen (7 days), the deploy hook made, deploys recorded and releases
-/// judged (90 days). Reported by `verify`, never required for its `ok`.
-/// The deploy hook and recorded deploys are `optional` (#864): verdicts
-/// come from the SDK's release tag, so their `fix` says what they add.
+/// with a finding (90 days). Reported by `verify`, never required for its `ok`.
+/// The deploy hook and recorded deploys are `optional` (#864): releases
+/// are compared from the SDK's release tag, so their `fix` says what they add.
 pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
     let builds = first_int(
         &c.sql(
@@ -97,19 +92,17 @@ pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Va
     let releases = r["releases"].as_array().cloned().unwrap_or_default();
     let deploys = r["deploys"].as_array().map_or(0, Vec::len);
     let hook = r["deploy_hook"].as_str();
-    let judged = releases
+    let analysed = releases
         .iter()
-        .filter(|x| x.get("verdict").is_some_and(|v| !v.is_null()))
+        .filter(|x| x.get("finding").is_some_and(|v| !v.is_null()))
         .count();
     let or_error = |ok: Value| unreadable.as_ref().map_or(ok, |e| json!(e));
-    let verdicts = or_error(if judged > 0 {
-        json!(judged)
+    let findings = or_error(if analysed > 0 {
+        json!(analysed)
     } else if releases.is_empty() {
         json!("no release in the last 90 days")
-    } else if releases.iter().all(|x| x.get("verdict").is_none()) {
-        json!("this server does not judge releases yet")
     } else {
-        json!("no release judged yet")
+        json!("no release analysed yet")
     });
     Ok(json!([
         {
@@ -130,13 +123,13 @@ pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Va
             "active": deploys > 0,
             "optional": true,
             "detail": or_error(json!(deploys)),
-            "fix": "optional: adds the deploy time and the commit range, for release notes and the verdict written back to GitHub; verdicts work without it. Run `openlens-cli release` in the deploy step, or let the deploy hook report each deploy (the `openlens-release` GitHub Action never runs behind a merge pushed with GITHUB_TOKEN)",
+            "fix": "optional: adds the deploy time and the commit range, for release notes and the finding written back to GitHub; releases are compared without it. Run `openlens-cli release` in the deploy step, or let the deploy hook report each deploy (the `openlens-release` GitHub Action never runs behind a merge pushed with GITHUB_TOKEN)",
         },
         {
-            "layer": "verdicts present",
-            "active": judged > 0,
-            "detail": verdicts,
-            "fix": "pass the app's release to the SDK: each release is judged once enough users have used it; read it with `release_report` through MCP",
+            "layer": "releases analysed",
+            "active": analysed > 0,
+            "detail": findings,
+            "fix": "pass the app's release to the SDK, read each one with `release_report` through MCP, and record what it says with `record_finding`",
         },
     ]))
 }
@@ -166,7 +159,7 @@ pub(crate) fn specs(proj: &Value) -> Vec<ToolSpec> {
         ToolSpec {
             name: "stale_flags",
             effect: Effect::ReadOnly,
-            description: "Flags ready to remove from the code and from OpenLens: off, and seen on production page views in the last 90 days but none in the last 14 (remove the flag and its code); or on for everyone with no targeting, carried by 95% or more of at least 100 production page views of the last 14 days (remove the flag and keep its code path). Flags never seen in 90 days and flags not yet settled are listed apart.",
+            description: "The settled flags, off or on for everyone with no targeting, with how many production page views carried each: in the last 14 days, their share of all the page views, and in the 76 days before. Read it to find the flags to remove from the code and from OpenLens: you judge, nothing is called stale. `in_rollout` lists the flags not settled.",
             input_schema: json!({"type":"object","properties":proj}),
         },
     ]
@@ -315,7 +308,7 @@ fn set_feature<A: Api + ?Sized>(c: &A, project: &str, args: &Value) -> Result<Va
     }))
 }
 
-/// A flag that may be ready to remove: off, or on for everyone with no
+/// A settled flag: off, or on for everyone with no
 /// targeting. Rollouts, targeted flags and experiments are not settled.
 fn settled(f: &Value) -> Option<&'static str> {
     if f["enabled"] == false {
@@ -384,47 +377,42 @@ fn stale_flags<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
             ));
         }
     }
-    Ok(judge(&candidates, &seen, views, &unsettled))
+    Ok(measured(&candidates, &seen, views, &unsettled))
 }
 
-/// Which settled flags are ready to remove (pure): `seen` holds, per
-/// candidate, the production page views carrying it in the last
-/// [`SETTLED_DAYS`] and in the days before; `views` all of those of the
-/// last [`SETTLED_DAYS`].
-pub(crate) fn judge(
+/// The settled flags with what was measured of each (pure, #1149): `seen`
+/// holds, per candidate, the production page views carrying it in the
+/// last [`SETTLED_DAYS`] and in the days before; `views` all of those of
+/// the last [`SETTLED_DAYS`]. Whether one can go is the reader's to say.
+pub(crate) fn measured(
     candidates: &[(&str, &str)],
     seen: &[(i64, i64)],
     views: i64,
     unsettled: &[&str],
 ) -> Value {
-    let (mut ready, mut never, mut not_yet) = (Vec::new(), Vec::new(), Vec::new());
-    for (&(key, state), &(recent, before)) in candidates.iter().zip(seen) {
-        if state == "off" {
-            if recent == 0 && before == 0 {
-                never.push(json!({ "key": key, "state": state,
-                    "why": format!("off and never seen on a production page view in {SEEN_DAYS} days: remove it unless a change is about to use it") }));
-            } else if recent == 0 {
-                ready.push(json!({ "key": key, "state": state,
-                    "evidence": format!("off; {before} production page views carried it before, none in the last {SETTLED_DAYS} days"),
-                    "do": "delete the flag and the code behind isEnabled (nobody gets it)" }));
-            } else {
-                not_yet.push(json!({ "key": key, "state": state,
-                    "why": format!("off, but {recent} production page views carried it in the last {SETTLED_DAYS} days") }));
-            }
-        } else if views >= MIN_VIEWS && recent as f64 >= EVERYONE_SHARE * views as f64 {
-            ready.push(json!({ "key": key, "state": state,
-                "evidence": format!("on for everyone; {recent} of {views} production page views carried it in the last {SETTLED_DAYS} days"),
-                "do": "delete the flag and its isEnabled check, keeping the code path users get now" }));
-        } else {
-            not_yet.push(json!({ "key": key, "state": state,
-                "why": format!("on for everyone, but {recent} of {views} production page views carried it in the last {SETTLED_DAYS} days (needs {:.0}% of at least {MIN_VIEWS})", EVERYONE_SHARE * 100.0) }));
-        }
-    }
+    let flags: Vec<Value> = candidates
+        .iter()
+        .zip(seen)
+        .map(|(&(key, state), &(recent, before))| {
+            json!({
+                "key": key,
+                "state": state,
+                "recent_views": recent,
+                "recent_share": (views > 0).then_some(recent as f64 / views.max(1) as f64),
+                "earlier_views": before,
+                "to_remove": if state == "off" {
+                    "delete the flag and the code behind isEnabled"
+                } else {
+                    "delete the flag and its isEnabled check, keeping the code path users get now"
+                },
+            })
+        })
+        .collect();
     json!({
-        "ready_to_remove": ready,
-        "never_seen": never,
-        "not_yet": not_yet,
+        "flags": flags,
+        "page_views": views,
+        "recent_days": SETTLED_DAYS,
+        "earlier_days": SEEN_DAYS - SETTLED_DAYS,
         "in_rollout": unsettled,
-        "window_days": SETTLED_DAYS,
     })
 }

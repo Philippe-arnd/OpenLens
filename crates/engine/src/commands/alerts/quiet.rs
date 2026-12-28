@@ -9,14 +9,17 @@ use super::Settings;
 use crate::commands::Host;
 use crate::commands::alert_channels::{Message, Pass};
 use crate::environments::split_incident_rule;
+use crate::rules::upgrade::{Held, still_sent};
 
 /// The longest queue of held messages per project.
 const MAX_QUEUE: usize = 100;
 
-/// Urgent rules are never held by quiet hours.
+/// Urgent rules are never held by quiet hours, nor is what a standing
+/// order changed (#1090).
 fn urgent(rule: &str) -> bool {
     let rule = split_incident_rule(rule).map_or(rule, |(_, c)| c);
-    rule == "down" || rule == "cert_expired" || rule == "test" || rule.starts_with("key:")
+    matches!(rule, "down" | "cert_expired" | "test")
+        || rule.starts_with(crate::commands::orders::PREFIX)
 }
 
 /// Is it within the project's quiet hours now? Hours are UTC: a project
@@ -58,7 +61,8 @@ pub async fn notify<H: Host>(
     let meta = host.meta();
     let s = Settings::load(meta, project);
     let mut msg = message(project, title, body, rule, resolved);
-    if !urgent(rule) && quiet_now(&s) {
+    let urgent = urgent(rule) || crate::rules::pass::urgent(meta, project, rule);
+    if !urgent && quiet_now(&s) {
         let mut q: Vec<(String, String, String, bool)> = meta
             .project_setting(project, "alert_queue")
             .ok()
@@ -77,7 +81,8 @@ pub async fn notify<H: Host>(
 }
 
 /// Send what quiet hours held, once they are over, to email and the
-/// channels that respect quiet hours.
+/// channels that respect quiet hours. What an alert stopped by an upgrade
+/// left there is dropped (#1143), even when the upgrade step failed.
 pub async fn flush_queue<H: Host>(host: &H, project: &str, s: &Settings) {
     let meta = host.meta();
     if quiet_now(s) {
@@ -86,8 +91,12 @@ pub async fn flush_queue<H: Host>(host: &H, project: &str, s: &Settings) {
     let Some(j) = meta.project_setting(project, "alert_queue").ok().flatten() else {
         return;
     };
+    let q: Vec<Held> = serde_json::from_str(&j).unwrap_or_default();
+    // Not known now: it stays, and is tried again a minute later.
+    let Ok(q) = still_sent(meta, project, q) else {
+        return;
+    };
     let _ = meta.set_project_setting(project, "alert_queue", "");
-    let q: Vec<(String, String, String, bool)> = serde_json::from_str(&j).unwrap_or_default();
     for (t, b, r, res) in q {
         let title = format!("{t} (held by quiet hours)");
         let msg = Message {

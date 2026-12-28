@@ -2,15 +2,17 @@
 //! and its sections.
 //!
 //! `since`: what changed since the viewer's last visit (#1060, D-168);
-//! `now`: the status strip, "Production right now" (#614); `focus`: what
-//! to focus on (the lead insight, the ranked list, the friction cards);
-//! `features`: what people use most and the most done tasks (#618,
-//! #1059); `tiles`: is
+//! `now`: the status strip, "Production right now" (#614); `tiles`: is
 //! the product getting better, the outcomes with their curves (#616);
+//! `findings`: what the owner and their agent concluded, and when (#1148,
+//! D-212); `features`: what people use most and the most done tasks (#618,
+//! #1059); `friction`: the frictions of the recorded sessions (#1060);
+//! `seen`: the share of the pages served that a browser reported (#1099);
 //! `charts`: the daily curves, the Trends card and the retention line;
 //! `in_flight`: what is in progress (#617); `lifecycle`: the stages from
 //! visitor to retained (#708); `visitors`: the anonymous traffic per
-//! entry page and channel (#709). The other cards left for the pages that
+//! entry page and channel (#709); `agent_visitors`: the sessions by
+//! agents (#1094). The other cards left for the pages that
 //! own them (#620): Web Vitals for Pages, the release table for Releases,
 //! paths to value for Feature flow, funnels and journeys for each
 //! feature's page, flag cohorts for Flags, role gaps and the roles ×
@@ -18,20 +20,20 @@
 
 use crate::*;
 
+mod agent_visitors;
 mod charts;
 mod features;
-mod focus;
+mod findings;
 mod friction;
 mod in_flight;
-mod lead;
 mod lifecycle;
 mod now;
+mod seen;
 mod since;
 mod tiles;
 mod visitors;
 
 pub(crate) use charts::{bar_with, barcell, tenth};
-pub(crate) use focus::{Side, compare};
 // The board's deltas, also on the Releases page (#549).
 pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile};
 
@@ -45,18 +47,15 @@ pub fn board_shell(p: &ProjectInfo<'_>, wait: Option<u64>) -> Markup {
 }
 
 /// The Focus board (#543, #588, #1059): the page head, the status strip
-/// (#614), what to focus on, what people use most (#618), the outcomes
-/// with their curves (#616), the Trends card and in flight side by side,
-/// the lifecycle, the visitors and the retention line (#619); nothing
-/// else (#620). `plain`: optional plain-language `(title, next step)` per
-/// insight (same order), shown instead of the original, which stays as
-/// the tooltip.
+/// (#614), the outcomes with their curves (#616), the findings (#1148),
+/// what people use most (#618), the frictions, the Trends card and in
+/// flight side by side, the lifecycle, the visitors and the retention line
+/// (#619); nothing else (#620).
 pub fn board(
     p: &ProjectInfo<'_>,
     b: &Board,
     f: &Filters,
     host: &str,
-    plain: &[(String, String)],
     revenue: Option<&openlens_engine::Revenue>,
     marks: &[Mark],
 ) -> Markup {
@@ -105,20 +104,23 @@ pub fn board(
                 }
                 @if let Some(s) = &b.since_visit { (since::strip(p.id, f, s)) }
                 (now::strip(p.id, f, b))
-                (focus::focus(p.id, f, b, plain))
-                (features::features(p.id, f, b))
+                @if !shared() { (crate::rules_page::stopped_notice(p.id, b.alerts.as_ref().map_or(0, |a| a.stopped_alerts))) }
                 (tiles::outcomes(p.id, f, b, revenue))
+                (findings::findings(p.id, f, b))
+                (features::features(p.id, f, b))
+                (friction::frictions(p.id, f, b))
                 div.split {
                     (charts::trends(p.id, b, marks))
                     (in_flight::in_flight(p.id, b))
                 }
                 (lifecycle::lifecycle(b))
                 (visitors::visitors(b))
+                (agent_visitors::agent_visitors(b))
                 (charts::retention_line(p.id, f, b))
                 p.muted.small.center {
                     @match b.map_version {
                         Some(v) => { "Feature map v" (v) "." }
-                        None => { "No feature map yet: roles are raw and features come only from data-feature. Ask your agent to push openlens.features.yaml for sharper insights." }
+                        None => { "No feature map yet: roles are raw and features come only from data-feature. Ask your agent to push openlens.features.yaml to name them and to follow tasks." }
                     }
                 }
             }
@@ -191,7 +193,7 @@ mod curves_tests;
 #[cfg(test)]
 mod features_tests;
 #[cfg(test)]
-mod focus_tests;
+mod findings_tests;
 #[cfg(test)]
 mod moved_tests;
 #[cfg(test)]

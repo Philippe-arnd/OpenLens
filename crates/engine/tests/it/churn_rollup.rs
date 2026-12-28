@@ -18,7 +18,9 @@ type Line = (i64, i64, Option<i64>);
 /// The line's numbers and the Churn page's, side by side.
 async fn line_and_page(q: &QueryEngine) -> (Line, Line) {
     let f = Filters::default();
-    let page = openlens_engine::churn(q, "p", None, &f).await.unwrap();
+    let page = openlens_engine::churn(q, "p", None, &f, openlens_engine::churn::Quiet::default())
+        .await
+        .unwrap();
     let l = board(q, "p", &f, None).await.unwrap().churn.unwrap();
     (
         (l.active_at_start, l.churned_recent, l.median_days),
@@ -28,7 +30,7 @@ async fn line_and_page(q: &QueryEngine) -> (Line, Line) {
 
 /// A copy of the data under `from` with every closed day rolled up (no
 /// map), as the server's background pass leaves it, and those days.
-async fn rolled_copy(from: &Path) -> (tempfile::TempDir, Vec<chrono::NaiveDate>) {
+pub(super) async fn rolled_copy(from: &Path) -> (tempfile::TempDir, Vec<chrono::NaiveDate>) {
     let to = tempfile::tempdir().unwrap();
     copy(from, to.path());
     let q = QueryEngine::new(to.path(), Limits::default());
@@ -47,7 +49,7 @@ async fn rolled_copy(from: &Path) -> (tempfile::TempDir, Vec<chrono::NaiveDate>)
 
 /// Remove the events of `days`: what the board then counts of them can
 /// only come from their rollups.
-fn drop_events(root: &Path, days: &[chrono::NaiveDate]) {
+pub(super) fn drop_events(root: &Path, days: &[chrono::NaiveDate]) {
     let dir = openlens_storage::project_dir(root, "p").unwrap();
     for d in days {
         std::fs::remove_dir_all(dir.join(format!("date={}", d.format("%Y-%m-%d")))).unwrap();

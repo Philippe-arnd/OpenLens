@@ -1,19 +1,19 @@
-//! How good is the feature map, measured on real usage (#240)? A score
-//! out of 100 and findings, each with its evidence and a YAML fix an agent
+//! The feature map against real usage (#240): the share of pages and clicks
+//! it covers, and findings, each with its numbers and a YAML fix an agent
 //! can apply: coverage (pages and clicks no feature claims), overlapping
 //! routes, dead features, success events that never fire or fire on every
 //! use, `data-feature` values the map does not declare, and `requires`
 //! that usage contradicts; a feature's `stage` and `cadence` say when a
 //! quiet spell is expected (#1080, D-172). Plus the per-feature numbers
 //! (30 days against the 30 before), roll-ups by area and the adoption
-//! ladder. Since #283, also features cut too big or too small and steps
-//! out of order (`mapshape`), routes new in the latest release that no
-//! feature claims (`drift`) and the relations inferred between features
-//! (`relations`).
+//! ladder. Since #283, also how the features are cut (`mapshape`), routes
+//! new in the latest release that no feature claims (`drift`) and the
+//! relations inferred between features (`relations`).
 //!
-//! Scoring (documented in docs/agents/analyze.md): 100, minus up to 40
-//! for coverage (40 × the share of pages and clicks without a feature),
-//! minus 10 per error and 4 per warning, never below 0.
+//! No score and no limit on what is worth showing (D-200, D-253). The two
+//! levels are facts: a `warning` when the map and the usage say two
+//! different things, `info` for the rest. Each finding gives its counts
+//! ([`Numbers`]), and the reader decides which ones matter.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -21,35 +21,79 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::ranges::Range;
 use crate::{Filters, Result, int, source, text};
 
-/// Below this many users, rates are not judged.
-const MIN_USERS: i64 = 20;
-/// Findings kept (the highest impact first).
+/// Findings listed, the warnings first, then the highest impact. A size:
+/// [`MapHealth::findings_left_out`] counts the others.
 const MAX_FINDINGS: usize = 50;
-/// A feature's clicks a week that fall back to it from their page, from
-/// which they are a `fallback` finding (#988).
-const MIN_FALLBACK: i64 = 10;
+/// Routes no feature claims listed at most, the most used first.
+const MAX_ROUTES: usize = 10;
 /// Author labels listed in a `fallback` finding.
 const FALLBACK_LABELS: usize = 5;
 
-/// One problem with the map, and how to fix it.
+/// The counts behind a finding (D-253).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Numbers {
+    /// What was counted.
+    pub n: i64,
+    /// Out of how many, when it is a share.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub of: Option<i64>,
+    /// `n` over `of`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
+    /// The share's 95% range (D-240).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_range: Option<Range>,
+    /// How many the rate before would have given, for an event that
+    /// stopped in a release.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<f64>,
+}
+
+impl Numbers {
+    /// `n` alone.
+    #[must_use]
+    pub fn count(n: i64) -> Self {
+        Self {
+            n,
+            ..Self::default()
+        }
+    }
+
+    /// `n` out of `of`.
+    #[must_use]
+    pub fn share(n: i64, of: i64) -> Self {
+        Self {
+            n,
+            of: Some(of),
+            share: (of > 0).then_some(n as f64 / of as f64),
+            share_range: Range::of(n, of),
+            expected: None,
+        }
+    }
+}
+
+/// One thing the usage says of the map, and what to change.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Finding {
     /// `coverage`, `overlap`, `dead`, `success_never`, `success_always`,
-    /// `undeclared`, `requires`, `too_big`, `too_small`, `step_order`, `drift`,
+    /// `undeclared`, `requires`, `drift`,
     /// `plan_gap` (#712), `fallback` (#988), `shared_route` (#999),
     /// `event_missing`, `prop_missing`, `event_undeclared` (#1079).
     pub kind: &'static str,
-    /// `error` or `warning`, which lower the score, or `info`, which
-    /// does not.
+    /// `warning`: the map and the usage say two different things. `info`:
+    /// anything else.
     pub level: &'static str,
     /// The feature concerned, if any.
     pub feature: Option<String>,
     /// What is wrong.
     pub message: String,
-    /// The numbers behind it.
+    /// The numbers behind it, in words.
     pub evidence: String,
+    /// The numbers behind it.
+    pub numbers: Numbers,
     /// A YAML change that fixes it (to adapt, then `features push`).
     pub fix: Option<String>,
     /// Events or users affected: findings are ranked by it.
@@ -71,14 +115,21 @@ pub struct FeatureHealth {
     pub users: i64,
     /// Users who reached its success event, last 30 days.
     pub success_users: i64,
+    /// `success_users` over `users`; none without a success event or a
+    /// user.
+    pub success_rate: Option<f64>,
+    /// Its 95% range (#1097, D-240).
+    pub success_rate_range: Option<Range>,
     /// Events, the 30 days before.
     pub prev_uses: i64,
     /// Users, the 30 days before.
     pub prev_users: i64,
     /// Users who reached success, the 30 days before.
     pub prev_success_users: i64,
-    /// `ok`, `dead`, `quiet` (unused, as its stage or cadence allows,
-    /// #1080), `no_success`, `low_sample` or `issues`.
+    /// `ok` (no warning names it), `dead`, `quiet` (unused, as its stage
+    /// or cadence allows, #1080), `no_success`, `low_sample` (no user to
+    /// measure it on: visitors only, or a solo audience) or `issues` (a
+    /// warning names it).
     pub status: &'static str,
     /// Why it is `low_sample` and not `dead` with a solo audience (#1002).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,6 +169,10 @@ pub struct Rung {
     pub from_users: i64,
     /// Of them, users of `to`.
     pub reached: i64,
+    /// `reached` over `from_users`; none without a user of `from`.
+    pub reached_rate: Option<f64>,
+    /// Its 95% range (#1097, D-240).
+    pub reached_rate_range: Option<Range>,
     /// Users of `to` who never used `from` (the declared order is wrong
     /// for them).
     pub skipped: i64,
@@ -130,22 +185,32 @@ pub struct MapHealth {
     pub audience: crate::audience::Audience,
     /// What a solo audience changes, in plain words.
     pub audience_note: Option<String>,
-    /// 0–100.
-    pub score: u8,
     /// Share of pages and clicks (30 days) that resolve to a feature.
     pub coverage: f64,
+    /// Its 95% range (#1097, D-240); none without a page or a click.
+    pub coverage_range: Option<Range>,
     /// Pages and clicks counted for coverage.
     pub interactions: i64,
-    /// Findings, highest impact first (at most 50).
+    /// Findings: the warnings first, then the highest impact (at most 50).
     pub findings: Vec<Finding>,
+    /// Findings that are warnings, listed or not.
+    pub warnings: usize,
+    /// Findings not listed.
+    pub findings_left_out: usize,
     /// Every feature, in map order.
     pub features: Vec<FeatureHealth>,
     /// Roll-ups by area (only when some feature has one).
     pub areas: Vec<AreaHealth>,
     /// The adoption ladder, from `requires`.
     pub ladder: Vec<Rung>,
-    /// Relations inferred from sessions (#283), most shared sessions first.
+    /// Relations inferred from sessions (#283), most shared sessions
+    /// first, at most [`crate::relations::MAX_RELATIONS`].
     pub relations: Vec<crate::relations::Relation>,
+    /// Splits, merges and step orders to weigh, with their numbers
+    /// (#1149, D-218).
+    pub candidates: Vec<crate::mapshape::Shape>,
+    /// Candidates not listed ([`crate::mapshape::MAX_PER_KIND`] per kind).
+    pub candidates_left_out: usize,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
     pub unavailable_days: Vec<String>,
     /// The events the map declares, with what arrived in 30 days (#1079,
@@ -225,12 +290,13 @@ pub struct Usage {
     pub tracking: crate::tracking::Observed,
 }
 
+/// A finding, from its kind and its level.
 fn finding(
-    kind: &'static str,
-    level: &'static str,
+    (kind, level): (&'static str, &'static str),
     feature: Option<&str>,
     message: String,
     evidence: String,
+    numbers: Numbers,
     fix: Option<String>,
     impact: i64,
 ) -> Finding {
@@ -240,6 +306,7 @@ fn finding(
         feature: feature.map(str::to_owned),
         message,
         evidence,
+        numbers,
         fix,
         impact,
     }
@@ -260,14 +327,13 @@ fn unused_level(f: &openlens_featuremap::Feature, prev_uses: i64) -> Option<&'st
     }
 }
 
-/// Whether a feature's success event probably fires on entry rather than
-/// when the user gets value: every one of enough users reached it. Map
-/// health reports it as a `success_always` finding; the board shows no
-/// task time for it, since the time from entry to success is then
-/// meaningless (#612).
+/// Every user of a feature reached its success event: map health reports
+/// it as a `success_always` finding (#612). It can fire on entry, before
+/// the user gets value, or the feature simply always works: the reader
+/// knows which.
 #[must_use]
-pub fn success_on_entry(users: i64, success_users: i64) -> bool {
-    users >= MIN_USERS && success_users >= users
+pub fn success_always(users: i64, success_users: i64) -> bool {
+    users > 0 && success_users >= users
 }
 
 /// Fold measured usage into the health report (pure, so it is tested
@@ -314,6 +380,12 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             r.success_users += users;
         } else {
             r.prev_success_users += users;
+        }
+    }
+    for (f, r) in m.features.iter().zip(rows.iter_mut()) {
+        if f.success.is_some() {
+            r.success_rate = r.success_rate().map(|x| x.min(1.0));
+            r.success_rate_range = Range::of(r.success_users, r.users);
         }
     }
     let any_data = u.by_feature.iter().any(|(_, cur, n, _)| *cur && *n > 0);
@@ -370,11 +442,11 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 )
             };
             findings.push(finding(
-                "dead",
-                level,
+                ("dead", level),
                 Some(&f.key),
                 message,
                 format!("0 events in 30 days, {had}"),
+                Numbers::count(0),
                 Some(fix),
                 r.prev_uses.max(1),
             ));
@@ -384,36 +456,34 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             r.status = "no_success";
             continue;
         };
-        if r.users < MIN_USERS {
+        // Only visitors used it (#1167): no user to measure its success on.
+        if r.users == 0 {
             r.status = "low_sample";
+            continue;
         }
         if r.success_users == 0 {
             r.status = "issues";
             findings.push(finding(
-                "success_never",
-                "warning",
+                ("success_never", "warning"),
                 Some(&f.key),
-                format!("the success event `{ev}` of `{}` never fired in 30 days", f.key),
+                format!("no user of `{}` reached its success event `{ev}` in 30 days", f.key),
                 format!("{} users used the feature, 0 reached `{ev}`", r.users),
+                Numbers::share(0, r.users),
                 Some(format!(
                     "# Track it where the user gets value: openlens.track(\"{ev}\")\n# or point success at an event the app sends:\n- key: {}\n  success: <event name>",
                     f.key
                 )),
                 r.users,
             ));
-        } else if success_on_entry(r.users, r.success_users) {
-            r.status = "issues";
+        } else if success_always(r.users, r.success_users) {
             findings.push(finding(
-                "success_always",
-                "warning",
+                ("success_always", "info"),
                 Some(&f.key),
-                format!(
-                    "every user of `{}` reaches `{ev}`: it probably fires on entry, not on value",
-                    f.key
-                ),
-                format!("{} of {} users reached it", r.success_users, r.users),
+                format!("every user of `{}` reached its success event `{ev}`", f.key),
+                format!("{} of {} users reached it in 30 days", r.success_users, r.users),
+                Numbers::share(r.success_users, r.users),
                 Some(format!(
-                    "# Pick the event that means the job is done, later than opening the feature:\n- key: {}\n  success: <later event>",
+                    "# If it fires when the feature opens, pick the event that means the job is done:\n- key: {}\n  success: <later event>",
                     f.key
                 )),
                 r.users,
@@ -458,6 +528,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     } else {
         1.0
     };
+    out.coverage_range = Range::of(mapped, total);
     let mut unmapped: BTreeMap<String, i64> = BTreeMap::new();
     for (path, n, f) in &u.paths {
         if !f {
@@ -465,7 +536,8 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         }
     }
     let drift = crate::drift::findings(&u.drift);
-    // A new route is reported as drift, the more specific finding.
+    // A new route is reported as drift, the more specific finding; those
+    // past its list count here.
     unmapped.retain(|r, _| !drift.iter().any(|(d, _)| d == r));
     findings.extend(drift.into_iter().map(|(_, f)| f));
     out.relations = match &u.relations {
@@ -474,23 +546,26 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     };
     (out.audience, out.audience_note) = (u.audience, u.audience.note());
     crate::audience::hide(u.audience, &mut out.relations);
-    findings.extend(crate::mapshape::findings(m, &u.sessions, &out.relations));
+    // One or two people are not a way to cut a feature (#1002, D-160).
+    if !u.audience.is_solo() {
+        (out.candidates, out.candidates_left_out) =
+            crate::mapshape::candidates(m, &u.sessions, &out.relations);
+    }
+    out.relations.truncate(crate::relations::MAX_RELATIONS);
     let mut unmapped: Vec<(String, i64)> = unmapped.into_iter().collect();
     unmapped.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    for (route, n) in unmapped.iter().take(10) {
-        if total == 0 || (*n as f64 / total as f64) < 0.01 {
-            continue;
-        }
+    let mut not_listed = unmapped.len().saturating_sub(MAX_ROUTES);
+    for (route, n) in unmapped.iter().take(MAX_ROUTES) {
         let key = key_for(route);
         findings.push(finding(
-            "coverage",
-            if (*n as f64 / total as f64) >= 0.1 { "error" } else { "warning" },
+            ("coverage", "warning"),
             None,
             format!("`{route}` is used but belongs to no feature"),
             format!(
-                "{n} pages and clicks in 30 days ({:.0}% of all)",
-                100.0 * *n as f64 / total as f64
+                "{n} pages and clicks in 30 days ({} of all)",
+                crate::shares::words(*n as f64 / total.max(1) as f64)
             ),
+            Numbers::share(*n, total),
             Some(format!(
                 "# Add the route to the feature it belongs to, or declare it:\n- key: {key}\n  name: {}\n  entry:\n    routes: [\"{route}\"]",
                 key.replace('-', " ")
@@ -513,11 +588,11 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     }
     for ((a, b), (n, path)) in overlaps {
         findings.push(finding(
-            "overlap",
-            "warning",
+            ("overlap", "warning"),
             Some(&b),
             format!("routes of `{a}` and `{b}` both match `{path}`: it counts for `{a}` only"),
             format!("{n} pages and clicks in 30 days on paths both claim"),
+            Numbers::count(n),
             Some(format!(
                 "# Make the routes disjoint (`*` matches everything below), or put `{b}` first:\n- key: {a}\n  entry:\n    routes: [<narrower routes>]"
             )),
@@ -532,11 +607,11 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         for (raw, n) in &u.plans {
             if m.resolve_plan(raw).is_none() {
                 findings.push(finding(
-                    "plan_gap",
-                    "warning",
+                    ("plan_gap", "warning"),
                     None,
                     format!("the app sends the plan `{raw}` but no plan of the map matches it"),
                     format!("{n} users in 30 days"),
+                    Numbers::count(*n),
                     Some(format!(
                         "# Add it to the `match` list of the plan it belongs to:\nplans:\n  - key: <plan>\n    match: [\"{raw}\"]"
                     )),
@@ -549,11 +624,11 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     for (k, n) in &u.tagged {
         if m.current_key(k).is_none() && openlens_featuremap::valid_key(k) {
             findings.push(finding(
-                "undeclared",
-                "warning",
+                ("undeclared", "warning"),
                 Some(k),
                 format!("the app tags `{k}` (data-feature) but the map has no such feature"),
                 format!("{n} events in 30 days"),
+                Numbers::count(*n),
                 Some(format!(
                     "- key: {k}\n  name: {}\n  success: <event that means value>\n# or, if it was renamed: renamed_from: [{k}] on the new feature",
                     k.replace(['-', '_'], " ")
@@ -583,9 +658,6 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         },
     ) in fallback
     {
-        if n < MIN_FALLBACK {
-            continue;
-        }
         labels.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
         let mut listed: Vec<String> = labels
             .iter()
@@ -599,11 +671,11 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             listed.push(format!("{bare} clicks without a label"));
         }
         findings.push(finding(
-            "fallback",
-            "info",
+            ("fallback", "info"),
             Some(feat),
             format!("{n} clicks a week on buttons with no data-feature fall back to `{feat}`"),
             format!("last 7 days, by author label (aria-label or title): {}", listed.join(", ")),
+            Numbers::count(n),
             Some(format!(
                 "# Tag the controls that are a feature of their own in the app's code,\n# e.g. <button data-feature=\"<key>\" ...>, then declare it:\n- key: <key>\n  name: <name>\n  success: <event that means value>\n# Controls that belong to `{feat}` can stay as they are."
             )),
@@ -630,20 +702,26 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 to: f.key.clone(),
                 from_users: from.len() as i64,
                 reached,
+                reached_rate: (!from.is_empty()).then_some(reached as f64 / from.len() as f64),
+                reached_rate_range: Range::of(reached, from.len() as i64),
                 skipped,
             };
-            if to.len() as i64 >= MIN_USERS && skipped * 2 > to.len() as i64 {
+            if skipped > 0 {
                 findings.push(finding(
-                    "requires",
-                    "warning",
+                    ("requires", "info"),
                     Some(&f.key),
                     format!(
-                        "most users of `{}` never used `{r}`, which it requires",
+                        "some users of `{}` did not use `{r}`, which it requires",
                         f.key
                     ),
-                    format!("{skipped} of {} users of `{}` skipped `{r}` (30 days)", to.len(), f.key),
+                    format!(
+                        "{skipped} of {} users of `{}` did not use `{r}` in the same 30 days",
+                        to.len(),
+                        f.key
+                    ),
+                    Numbers::share(skipped, to.len() as i64),
                     Some(format!(
-                        "# Usage says `{r}` is not a step before `{}`:\n- key: {}\n  requires: []   # drop `{r}`",
+                        "# If `{r}` is not a step before `{}`:\n- key: {}\n  requires: []   # drop `{r}`",
                         f.key, f.key
                     )),
                     skipped,
@@ -697,21 +775,13 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             rows[*i].status = "issues";
         }
     }
-    let rank = |level: &str| match level {
-        "error" => 2,
-        "warning" => 1,
-        _ => 0,
-    };
-    findings.sort_by(|a, b| {
-        rank(b.level)
-            .cmp(&rank(a.level))
-            .then(b.impact.cmp(&a.impact))
-    });
+    let warning = |f: &Finding| f.level == "warning";
+    findings.sort_by(|a, b| warning(b).cmp(&warning(a)).then(b.impact.cmp(&a.impact)));
+    // The unclaimed routes past their list are warnings too.
+    out.warnings = findings.iter().filter(|f| warning(f)).count() + not_listed;
+    not_listed += findings.len().saturating_sub(MAX_FINDINGS);
     findings.truncate(MAX_FINDINGS);
-    let errors = findings.iter().filter(|f| f.level == "error").count() as f64;
-    let warnings = findings.iter().filter(|f| f.level == "warning").count() as f64;
-    let score = 100.0 - 40.0 * (1.0 - out.coverage) - 10.0 * errors - 4.0 * warnings;
-    out.score = score.clamp(0.0, 100.0).round() as u8;
+    out.findings_left_out = not_listed;
     out.findings = findings;
     out.features = rows;
     out

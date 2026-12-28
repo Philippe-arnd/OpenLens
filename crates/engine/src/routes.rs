@@ -8,30 +8,28 @@
 //! - **Requests, 5xx and duration** per route, the duration as a merged
 //!   histogram: p50 and p95 are the upper bound of the bucket that holds
 //!   them (the last bucket reads the largest duration seen).
-//! - **In the verdict** ([`checks`]): a route with at least
-//!   [`MIN_REQUESTS`] requests on both releases is worse when its 5xx share
-//!   goes up significantly by at least [`MIN_5XX_MOVE`], or when its p95 is
-//!   at least [`P95_RATIO`] times the one before and [`P95_MIN_MS`] above
-//!   it. A release with no stats keeps the verdict it had.
-//! - **Hourly** ([`failing_routes`]): a route whose 5xx share over the
-//!   last hour is far above its previous seven days.
-//! - **Key actions:** a feature map's `server:` routes. Their regression is
-//!   named as such, and their alert is urgent (quiet hours never hold it).
+//! - **Against what ran before** ([`checks`]): each route's 5xx share, with
+//!   the interval of the difference, and its p95: numbers, never a verdict
+//!   (#1145, D-210).
+//! - **Alerts:** a route's 5xx share, p95 or requests in an alert rule of
+//!   the project ([`crate::rules`]); no limit of our own (#1143).
+//! - **Key actions:** a feature map's `server:` routes. They are
+//!   named as such.
 //! - **Exemplars** (#607, D-089): a point may carry real requests
 //!   (`exemplars`, OpenTelemetry's shape). Per route, the slowest of the
 //!   period and its first 5xx are returned ([`Exemplar`]), with their
 //!   session when known, so a page can open the replay at that time; a
-//!   slower route's p95 check carries its slowest.
+//!   route's p95 check carries its slowest.
 //!
 //! - **Health checks** ([`health`], #726, D-110): the route stats of
 //!   health probes are dropped at ingestion, so none of these reads sees
 //!   them.
 //!
-//! - **Slowing down over weeks** ([`drift`], #771, D-121): a route whose
-//!   last 7 days are slower than days 22 to 28 ago, across releases.
+//! - **Over weeks** ([`drift`], #771, D-121): a route's last 7 days
+//!   against days 22 to 28 ago, across releases.
 //! - **Data stores** ([`StoreStat`], #772, D-122): per route and kind, the
 //!   calls, their time and the wait for a connection, when the app sends
-//!   them; read by the routes list and the slowing-down finding only.
+//!   them; read by the routes list and a route's ticket only.
 //!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
@@ -42,8 +40,8 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::verdict::{Check, Outcome};
-use crate::{EngineError, Result, int, stats, text};
+use crate::verdict::{Check, Value, difference};
+use crate::{EngineError, Result, int, text};
 
 pub mod drift;
 pub mod health;
@@ -65,14 +63,6 @@ pub const BOUNDS_MS: [f64; 14] = [
 ];
 /// Buckets per histogram.
 pub const BUCKETS: usize = BOUNDS_MS.len() + 1;
-/// Requests a route needs on both releases to be judged.
-pub const MIN_REQUESTS: i64 = 50;
-/// Smallest rise of a route's 5xx share that counts as worse.
-pub const MIN_5XX_MOVE: f64 = 0.02;
-/// Ratio of p95 from which a route counts as slower…
-pub const P95_RATIO: f64 = 1.5;
-/// …when it is also this many milliseconds slower.
-pub const P95_MIN_MS: f64 = 200.0;
 /// Routes read at most.
 pub const MAX_ROUTES: usize = 500;
 /// Days `routes.list` reads at most.
@@ -111,7 +101,7 @@ pub struct RouteStat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_5xx: Option<Exemplar>,
     /// Data-store use per kind (#772), read by the routes list and the
-    /// slowing-down finding only; empty when the app does not measure it.
+    /// ticket only; empty when the app does not measure it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stores: Vec<StoreStat>,
 }
@@ -732,58 +722,61 @@ pub async fn latest_releases(
     Ok(Some(out))
 }
 
-/// How one route moved from the previous release to the latest one, by
-/// the verdict's rules ([`checks`]).
+/// One route in two releases: numbers, and no word on what they mean
+/// (#1145).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Change {
+    /// Requests in the latest release.
+    pub requests: i64,
+    /// Requests in the release before.
+    pub previous_requests: i64,
     /// 5xx share in the latest release.
     pub error_rate: f64,
     /// 5xx share in the release before.
     pub previous_error_rate: f64,
+    /// The interval of the difference between the two shares, valid at
+    /// every look (D-243).
+    pub interval: Option<(f64, f64)>,
     /// p95 in the latest release, ms.
     pub p95_ms: f64,
     /// p95 in the release before, ms.
     pub previous_p95_ms: f64,
-    /// The 5xx share moved enough to count (worse or better).
-    pub errors_moved: bool,
-    /// The p95 moved enough to count.
-    pub p95_moved: bool,
-    /// Worse on either.
-    pub worse: bool,
-    /// Size of the larger move, in units of its threshold: 1 is a move
-    /// just large enough to count.
-    pub size: f64,
 }
 
-/// Each judged route's [`Change`] between `previous` and `current`, by
-/// route name. Routes with too few requests on either side are left out.
+/// The routes named and used on both sides, `(now, before)`.
+fn pairs<'a>(
+    current: &'a [RouteStat],
+    previous: &'a [RouteStat],
+) -> impl Iterator<Item = (&'a RouteStat, &'a RouteStat)> {
+    current
+        .iter()
+        .filter(|c| c.requests > 0 && !unnamed(&c.route))
+        .filter_map(move |c| {
+            previous
+                .iter()
+                .find(|p| p.requests > 0 && p.method == c.method && p.route == c.route)
+                .map(|p| (c, p))
+        })
+}
+
+/// Each route of both `previous` and `current` ([`Change`]), by route
+/// name.
 #[must_use]
 pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String, Change> {
-    let mut out: HashMap<String, Change> = HashMap::new();
-    for c in checks(current, previous) {
-        let Some((kind, name)) = c.key.split_once(':') else {
-            continue;
-        };
-        let moved = matches!(c.outcome, Outcome::Worse | Outcome::Better);
-        let e = out.entry(name.to_owned()).or_default();
-        e.worse |= c.outcome == Outcome::Worse;
-        let before = c.previous.unwrap_or(0.0);
-        if kind == "5xx" {
-            e.error_rate = c.current;
-            e.previous_error_rate = before;
-            e.errors_moved = moved;
-        } else {
-            e.p95_ms = c.current;
-            e.previous_p95_ms = before;
-            e.p95_moved = moved;
-        }
-    }
-    for e in out.values_mut() {
-        let errors = (e.error_rate - e.previous_error_rate).abs() / MIN_5XX_MOVE;
-        let p95 = (e.p95_ms.max(1.0) / e.previous_p95_ms.max(1.0)).ln().abs() / P95_RATIO.ln();
-        e.size = errors.max(p95);
-    }
-    out
+    pairs(current, previous)
+        .map(|(c, p)| {
+            let change = Change {
+                requests: c.requests,
+                previous_requests: p.requests,
+                error_rate: c.error_rate(),
+                previous_error_rate: p.error_rate(),
+                interval: difference((c.errors, c.requests), (p.errors, p.requests)).map(|d| d.0),
+                p95_ms: c.p95(),
+                previous_p95_ms: p.p95(),
+            };
+            (c.name(), change)
+        })
+        .collect()
 }
 
 fn label(s: &RouteStat) -> String {
@@ -794,181 +787,52 @@ fn label(s: &RouteStat) -> String {
 }
 
 /// A route name the SDKs give when no template is known, `(unmatched)`,
-/// `(static)` or `(regex)` (#861): shown, never judged. Monitor probes and
+/// `(static)` or `(regex)` (#861): listed, never
+/// compared. Monitor probes and
 /// static files land there.
 #[must_use]
 pub fn unnamed(route: &str) -> bool {
     route.starts_with('(')
 }
 
-/// The verdict's backend checks: each named route with enough requests on
-/// both releases, its 5xx share and its p95. The 5xx tests of all the
-/// routes compared are one family, held to its Benjamini–Hochberg cutoff
-/// at a 5% false discovery rate (D-109).
+/// The routes in a comparison: each named route the release answered, its
+/// 5xx share and its p95 next to `previous`'s, when it had the route. Key
+/// actions first, then most requests.
 #[must_use]
 pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
-    let pairs: Vec<(&RouteStat, &RouteStat)> = current
+    let mut named: Vec<&RouteStat> = current
         .iter()
-        .filter(|c| !unnamed(&c.route))
-        .filter_map(|c| {
-            let p = previous
-                .iter()
-                .find(|p| p.method == c.method && p.route == c.route)?;
-            (c.requests >= MIN_REQUESTS && p.requests >= MIN_REQUESTS).then_some((c, p))
-        })
+        .filter(|c| c.requests > 0 && !unnamed(&c.route))
         .collect();
-    let ps: Vec<f64> = pairs
-        .iter()
-        .filter_map(|(c, p)| {
-            stats::two_proportions(c.error_rate(), c.requests, p.error_rate(), p.requests)
-        })
-        .collect();
-    let cut = stats::fdr_cutoff(&ps, stats::FDR);
-    let mut out = Vec::new();
-    for (c, p) in pairs {
-        let (rc, rp) = (c.error_rate(), p.error_rate());
-        let outcome = match stats::two_proportions(rc, c.requests, rp, p.requests) {
-            Some(pv) if stats::discovered(cut, pv) && (rc - rp).abs() >= MIN_5XX_MOVE => {
-                if rc > rp {
-                    Outcome::Worse
-                } else {
-                    Outcome::Better
-                }
-            }
-            Some(_) => Outcome::Same,
-            None => Outcome::TooFew,
-        };
-        out.push(Check {
-            kind: "route",
-            key: format!("5xx:{}", c.name()),
-            label: format!("5xx of {}", label(c)),
-            previous: Some(rp),
-            current: rc,
-            outcome,
-            judged: true,
-            exemplar: None,
-            candidates: Vec::new(),
-            note: format!(
-                "5xx of {}: {:.1}% → {:.1}% ({} requests)",
-                label(c),
-                rp * 100.0,
-                rc * 100.0,
-                c.requests
-            ),
-        });
-        let (pc, pp) = (c.p95(), p.p95());
-        let outcome = if pc >= pp * P95_RATIO && pc - pp >= P95_MIN_MS {
-            Outcome::Worse
-        } else if pp >= pc * P95_RATIO && pp - pc >= P95_MIN_MS {
-            Outcome::Better
-        } else {
-            Outcome::Same
-        };
-        out.push(Check {
-            kind: "route",
-            key: format!("p95:{}", c.name()),
-            label: format!("p95 of {}", label(c)),
-            previous: Some(pp),
-            current: pc,
-            outcome,
-            judged: true,
-            note: format!("p95 of {}: {pp:.0} ms → {pc:.0} ms", label(c)),
-            candidates: Vec::new(),
-            // The request to open for a slower route (#607): shown, the
-            // outcome is the histogram's alone.
-            exemplar: if outcome == Outcome::Worse {
-                c.slowest.clone()
-            } else {
-                None
-            },
-        });
+    named.sort_by_key(|c| (c.key_of.is_none(), std::cmp::Reverse(c.requests)));
+    let mut out = Vec::with_capacity(named.len() * 2);
+    for c in named {
+        let p = previous
+            .iter()
+            .find(|p| p.requests > 0 && p.method == c.method && p.route == c.route);
+        if let Some(now) = Value::share(c.errors, c.requests) {
+            out.push(Check::of(
+                "route",
+                format!("5xx:{}", c.name()),
+                format!("5xx of {}", label(c)),
+                now,
+                p.and_then(|p| Value::share(p.errors, p.requests)),
+                &crate::shares::words,
+            ));
+        }
+        let mut p95 = Check::of(
+            "route",
+            format!("p95:{}", c.name()),
+            format!("p95 of {}", label(c)),
+            Value::number(c.p95(), Some(c.requests)),
+            p.map(|p| Value::number(p.p95(), Some(p.requests))),
+            &|v| format!("{v:.0} ms"),
+        );
+        // The request to open (#607).
+        p95.exemplar.clone_from(&c.slowest);
+        out.push(p95);
     }
     out
-}
-
-/// One route failing in the last hour.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Failing {
-    /// `POST /api/login`.
-    pub route: String,
-    /// The feature whose key action it is.
-    pub key_of: Option<String>,
-    /// In plain words.
-    pub cause: String,
-}
-
-/// Requests a route needs in the last hour to raise an alert.
-pub const MIN_HOUR_REQUESTS: i64 = 20;
-
-/// Is a route failing now? Its 5xx share over the last hour is at least
-/// 10 % and three times its previous seven days plus 5 points, on
-/// [`MIN_HOUR_REQUESTS`] requests or more.
-#[must_use]
-pub fn failing(hour: &RouteStat, week: Option<&RouteStat>) -> Option<Failing> {
-    if hour.requests < MIN_HOUR_REQUESTS {
-        return None;
-    }
-    let now = hour.error_rate();
-    let before = week.map_or(0.0, RouteStat::error_rate);
-    (now >= 0.10 && now >= 3.0 * before + 0.05).then(|| Failing {
-        route: hour.name(),
-        key_of: hour.key_of.clone(),
-        cause: format!(
-            "{} answered 5xx to {:.0}% of {} requests in the last hour (usually {:.1}%)",
-            label(hour),
-            now * 100.0,
-            hour.requests,
-            before * 100.0
-        ),
-    })
-}
-
-/// The routes of production failing in the last hour (the closed windows
-/// that started in the last 70 minutes, whatever their length), against
-/// the seven days before.
-///
-/// # Errors
-/// A failed query.
-pub async fn failing_routes(
-    q: &QueryEngine,
-    project: &str,
-    map: Option<&FeatureMap>,
-) -> Result<Vec<Failing>> {
-    let now = chrono::Utc::now();
-    let since = (now - chrono::Duration::days(8)).format("%Y-%m-%d");
-    let w = format!("date >= '{since}' AND environment = 'production'");
-    // The last hour of closed windows (a window is stamped with its start
-    // and sent when it ends, so 70 minutes back for 10-minute windows; with
-    // finer ones a few more minutes, a share is a share), and the week
-    // before.
-    let part = "CASE WHEN timestamp >= now() - INTERVAL '70 minutes' THEN 'hour' ELSE 'week' END";
-    let sql = stats_sql(&w, Some(part), MAX_ROUTES);
-    // Map order (#999): the cause names every feature sharing the route
-    // and the rule none, so no uses query runs every 10 minutes.
-    let keys = key_actions(map);
-    let r = q.sql(project, &sql).await?;
-    let mut hour = Vec::new();
-    let mut week = Vec::new();
-    for x in &r.rows {
-        let Some(s) = row_stat(x, &keys) else {
-            continue;
-        };
-        if text(x, "part").as_deref() == Some("hour") {
-            hour.push(s);
-        } else {
-            week.push(s);
-        }
-    }
-    Ok(hour
-        .iter()
-        .filter_map(|h| {
-            failing(
-                h,
-                week.iter()
-                    .find(|w| w.method == h.method && w.route == h.route),
-            )
-        })
-        .collect())
 }
 
 #[cfg(test)]

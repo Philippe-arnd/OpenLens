@@ -10,14 +10,14 @@
 //! churn window since (`churn_after_days`), measured only when the period
 //! is longer than that window.
 //!
-//! A theme is compared from [`MIN_PEOPLE`] people who used the feature;
-//! with fewer, it says so. A gap is *clear* under the floors and the false
-//! discovery control of what unhappy sessions have in common (D-181):
-//! - [`MIN_GROUP`] people on each side;
-//! - [`MIN_MET`] people it happened to, on the side where it is more common;
-//! - a gap of [`MIN_GAP`] at least;
-//! - every measure of the report held as one family at a 5% false
-//!   discovery rate.
+//! Each measure gives both counts, the difference of the two shares, its
+//! 95% interval and its p-value. Nothing says that a gap matters: the
+//! reader decides (D-200, D-253). [`Family`] counts the comparisons of the
+//! report, with the false discovery cutoff (D-109), as information.
+//!
+//! The one floor protects people: under [`MIN_PEOPLE`] people on a side,
+//! a share would tell what a person did, so there is no comparison and
+//! `why` says so.
 //!
 //! Only the callers who read the themes get it (D-184). Nothing is stored.
 
@@ -27,18 +27,18 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::candidates::Family;
 use crate::feedback::{FeedbackGroup, FeedbackItem};
 use crate::feedback_themes::Store;
-use crate::insights::MIN_GROUP;
-use crate::stats::{FDR, discovered, fdr_cutoff, two_proportions_from};
-use crate::unhappy::{MIN_GAP, MIN_MET};
+use crate::stats::{self, FDR};
 use crate::{Filters, Result, int, text};
 
-/// People who used the feature a theme needs before it is compared
-/// (#1086, question 4).
-pub const MIN_PEOPLE: i64 = 5;
-/// Most users of a feature read: a feature with more is not compared.
-pub const MAX_USERS: usize = 50_000;
+/// The fewest people on a side for a comparison: what fewer did is not
+/// told (D-178, D-253).
+pub const MIN_PEOPLE: i64 = crate::accounts::MIN_USERS;
+/// Most users of a feature read, the rows the query engine returns: a
+/// feature with more is not compared, never read in part.
+pub const MAX_USERS: usize = 10_000;
 
 /// What is compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -63,8 +63,30 @@ pub struct Compared {
     pub theme: (i64, i64),
     /// The other users it happened to, and those compared.
     pub others: (i64, i64),
-    /// The gap passes the floors and the false discovery control (D-181).
-    pub clear: bool,
+    /// The theme's share less the others', from -1 to 1.
+    pub difference: f64,
+    /// The 95% interval of the difference.
+    pub interval: Option<(f64, f64)>,
+    /// How likely a difference this large is by chance alone (two-sided);
+    /// none when it happened to everyone, or to no one.
+    pub p: Option<f64>,
+}
+
+impl Compared {
+    /// `theme` against `others`, each the people it happened to and those
+    /// compared.
+    #[must_use]
+    pub fn of(measure: Measure, theme: (i64, i64), others: (i64, i64)) -> Self {
+        let (a, b) = (share(theme), share(others));
+        Self {
+            measure,
+            theme,
+            others,
+            difference: a - b,
+            interval: stats::difference(theme.0, theme.1, others.0, others.1),
+            p: stats::two_proportions(a, theme.1, b, others.1),
+        }
+    }
 }
 
 /// How a theme's people behaved (#1128).
@@ -79,9 +101,9 @@ pub struct Behaviour {
     /// The churn window `left` is measured over, in days, when it is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub left_after_days: Option<i64>,
-    /// Each measure; none under [`MIN_PEOPLE`] users.
+    /// Each measure; none under [`MIN_PEOPLE`] people on a side.
     pub measures: Vec<Compared>,
-    /// Why there is no comparison, or no clear gap.
+    /// Why there is no comparison.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
 }
@@ -151,8 +173,9 @@ async fn did(
         server = crate::NOT_SERVER,
         limit = MAX_USERS + 1,
     );
-    let rows = q.with_params(&params).sql(project, &sql).await?.rows;
-    if rows.len() > MAX_USERS {
+    let read = q.with_params(&params).sql(project, &sql).await?;
+    let rows = read.rows;
+    if read.truncated || rows.len() > MAX_USERS {
         return Ok(None);
     }
     Ok(Some(
@@ -173,13 +196,12 @@ async fn did(
 }
 
 /// A theme's people (`people`, their ids) against the other users of
-/// `users` on each of `measures`; and the tests to run, as the index of a
-/// measure and its p-value. `users` none: the feature has too many.
+/// `users` on each of `measures`. `users` none: the feature has too many.
 pub(crate) fn behaviour(
     people: &BTreeSet<&str>,
     users: Option<&BTreeMap<String, Did>>,
     measures: &[Measure],
-) -> (Behaviour, Vec<(usize, f64)>) {
+) -> Behaviour {
     let mut b = Behaviour {
         people: people.len() as i64,
         ..Behaviour::default()
@@ -188,13 +210,13 @@ pub(crate) fn behaviour(
         b.why = Some(format!(
             "Fewer than {MIN_PEOPLE} people wrote in this theme over the period: no comparison."
         ));
-        return (b, Vec::new());
+        return b;
     }
     let Some(users) = users else {
         b.why = Some(format!(
             "The feature has more than {MAX_USERS} users over the period: no comparison."
         ));
-        return (b, Vec::new());
+        return b;
     };
     let mine: Vec<Did> = people
         .iter()
@@ -212,51 +234,46 @@ pub(crate) fn behaviour(
             "Only {} of its {} people used the feature over the period: no comparison.",
             b.users, b.people
         ));
-        return (b, Vec::new());
+        return b;
     }
-    let mut tests = Vec::new();
-    for m in measures {
-        let hit = |v: &[Did]| v.iter().filter(|d| d.has(*m)).count() as i64;
-        let (theme, others) = ((hit(&mine), b.users), (hit(&rest), b.others));
-        if theme.0 + others.0 >= MIN_MET
-            && let Some(p) =
-                two_proportions_from(MIN_GROUP, share(theme), theme.1, share(others), others.1)
-        {
-            tests.push((b.measures.len(), p));
-        }
-        b.measures.push(Compared {
-            measure: *m,
-            theme,
-            others,
-            clear: false,
-        });
+    if b.others < MIN_PEOPLE {
+        b.why = Some(format!(
+            "Fewer than {MIN_PEOPLE} other people used the feature over the period: no comparison."
+        ));
+        return b;
     }
-    (b, tests)
+    b.measures = measures
+        .iter()
+        .map(|m| {
+            let hit = |v: &[Did]| v.iter().filter(|d| d.has(*m)).count() as i64;
+            Compared::of(*m, (hit(&mine), b.users), (hit(&rest), b.others))
+        })
+        .collect();
+    b
 }
 
-/// Whether a tested measure's gap is clear at the family's cutoff `cut`.
-fn clear(c: &Compared, cut: Option<f64>, p: f64) -> bool {
-    let (a, o) = (share(c.theme), share(c.others));
-    let more = if a >= o { c.theme.0 } else { c.others.0 };
-    discovered(cut, p) && (a - o).abs() >= MIN_GAP - 1e-9 && more >= MIN_MET
-}
-
-/// Why no measure of `b` is clear, when it has some.
-fn unclear(b: &Behaviour) -> Option<String> {
-    if b.why.is_some() || b.measures.is_empty() || b.measures.iter().any(|c| c.clear) {
-        return b.why.clone();
-    }
-    Some(if b.users < MIN_GROUP || b.others < MIN_GROUP {
-        format!("Each side needs {MIN_GROUP} people before a gap is called clear.")
-    } else {
-        "No gap is clear yet.".to_owned()
+/// The comparisons of the report's themes, as one family of tests; none
+/// when there is no comparison.
+#[must_use]
+pub fn family(groups: &[FeedbackGroup]) -> Option<Family> {
+    let all: Vec<&Compared> = groups
+        .iter()
+        .flat_map(|g| &g.themes)
+        .filter_map(|t| t.behaviour.as_ref())
+        .flat_map(|b| &b.measures)
+        .collect();
+    let ps: Vec<f64> = all.iter().filter_map(|c| c.p).collect();
+    (!all.is_empty()).then(|| Family {
+        kind: "theme",
+        compared: all.len(),
+        tested: ps.len(),
+        false_discovery_cutoff: stats::fdr_cutoff(&ps, FDR),
     })
 }
 
 /// Give each theme of `groups` its people's behaviour over the period
 /// (`days`): `held`, each group's texts of the period; `store`, the
-/// themes. Every measure of the report is one family. A feature that
-/// cannot be read says so on its themes.
+/// themes. A feature that cannot be read says so on its themes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fill(
     q: &QueryEngine,
@@ -278,9 +295,7 @@ pub(crate) async fn fill(
             .format("%Y-%m-%dT%H:%M:%S%.6fZ")
             .to_string()
     });
-    // (group, theme, measure, p-value): one family.
-    let mut tests: Vec<(usize, usize, usize, f64)> = Vec::new();
-    for (gi, g) in groups.iter_mut().enumerate() {
+    for g in groups.iter_mut() {
         let Some(k) = g.feature.clone() else {
             continue;
         };
@@ -345,30 +360,12 @@ pub(crate) async fn fill(
         } else {
             Some(BTreeMap::new())
         };
-        for (ti, (t, p)) in g.themes.iter_mut().zip(&people).enumerate() {
-            let (mut b, found) = behaviour(p, users.as_ref(), &measures);
+        for (t, p) in g.themes.iter_mut().zip(&people) {
+            let mut b = behaviour(p, users.as_ref(), &measures);
             if !b.measures.is_empty() {
                 b.left_after_days = left_before.is_some().then_some(churn);
             }
-            tests.extend(found.into_iter().map(|(mi, pv)| (gi, ti, mi, pv)));
             t.behaviour = Some(b);
-        }
-    }
-    let ps: Vec<f64> = tests.iter().map(|t| t.3).collect();
-    let cut = fdr_cutoff(&ps, FDR);
-    for (gi, ti, mi, p) in tests {
-        if let Some(c) = groups
-            .get_mut(gi)
-            .and_then(|g| g.themes.get_mut(ti))
-            .and_then(|t| t.behaviour.as_mut())
-            .and_then(|b| b.measures.get_mut(mi))
-        {
-            c.clear = clear(c, cut, p);
-        }
-    }
-    for t in groups.iter_mut().flat_map(|g| g.themes.iter_mut()) {
-        if let Some(b) = t.behaviour.as_mut() {
-            b.why = unclear(b);
         }
     }
 }
@@ -383,8 +380,13 @@ mod tests {
 
     const ALL: [Measure; 3] = [Measure::Succeeded, Measure::Errors, Measure::RageClicks];
 
+    /// People named `<prefix>0` to `<prefix>n`.
+    fn ids(n: usize, prefix: &str) -> Vec<String> {
+        (0..n).map(|i| format!("{prefix}{i}")).collect()
+    }
+
     #[test]
-    fn a_themes_people_who_fail_more_often_show_a_clear_gap_with_both_rates_and_sizes() {
+    fn a_themes_people_who_fail_more_often_are_compared_in_numbers() {
         // 12 people of the theme never complete the task; 20 others all do.
         let mut all = users(12, "t", Did::default());
         all.extend(users(
@@ -395,49 +397,51 @@ mod tests {
                 ..Did::default()
             },
         ));
-        let ids: Vec<String> = (0..12).map(|i| format!("t{i}")).collect();
+        let ids = ids(12, "t");
         let people: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
-        let (mut b, tests) = behaviour(&people, Some(&all), &ALL);
+        let b = behaviour(&people, Some(&all), &ALL);
         assert_eq!((b.people, b.users, b.others), (12, 12, 20));
-        assert_eq!(b.measures[0].theme, (0, 12));
-        assert_eq!(b.measures[0].others, (20, 20));
-        // Errors and rage clicks: nobody met them, nothing to test.
-        assert_eq!(tests.len(), 1);
-        let ps: Vec<f64> = tests.iter().map(|t| t.1).collect();
-        let cut = fdr_cutoff(&ps, FDR);
-        b.measures[0].clear = clear(&b.measures[0], cut, tests[0].1);
-        assert!(b.measures[0].clear);
-        assert_eq!(unclear(&b), None);
+        let done = &b.measures[0];
+        assert_eq!((done.theme, done.others), ((0, 12), (20, 20)));
+        assert!((done.difference + 1.0).abs() < 1e-9);
+        assert!(done.interval.is_some_and(|(_, high)| high < 0.0));
+        assert!(done.p.is_some_and(|p| p < 0.01));
+        // Errors and rage clicks: nobody met them, no difference and
+        // nothing to test, and the comparison is still there.
+        let errors = &b.measures[1];
+        assert!(errors.difference == 0.0 && errors.p.is_none());
+        assert_eq!(b.why, None);
     }
 
+    /// The floor protects people, and nothing else hides a comparison: a
+    /// handful of people get theirs, with the wide interval they deserve.
     #[test]
-    fn a_small_theme_says_why_it_is_not_compared_or_not_called() {
+    fn a_few_people_are_compared_and_fewer_than_three_are_not() {
         let all = users(30, "u", Did::default());
-        let four: BTreeSet<&str> = ["u0", "u1", "u2", "u3"].into_iter().collect();
-        let (b, tests) = behaviour(&four, Some(&all), &ALL);
-        assert!(b.measures.is_empty() && tests.is_empty());
-        assert!(
-            b.why
-                .as_deref()
-                .unwrap_or("")
-                .contains("Fewer than 5 people")
-        );
-        // Five people wrote, but only two used the feature.
-        let away: BTreeSet<&str> = ["u0", "u1", "x2", "x3", "x4"].into_iter().collect();
-        let (b, _) = behaviour(&away, Some(&all), &ALL);
-        assert!(
-            b.why
-                .as_deref()
-                .unwrap_or("")
-                .contains("Only 2 of its 5 people")
-        );
-        // Six people: rates shown, no gap called under 8 per side.
-        let six: BTreeSet<&str> = ["u0", "u1", "u2", "u3", "u4", "u5"].into_iter().collect();
-        let (b, tests) = behaviour(&six, Some(&all), &ALL);
-        assert_eq!((b.measures.len(), tests.len()), (3, 0));
-        assert!(unclear(&b).unwrap_or_default().contains("needs 8 people"));
+        let why = |b: &Behaviour| b.why.clone().unwrap_or_default();
+        let two: BTreeSet<&str> = ["u0", "u1"].into_iter().collect();
+        let b = behaviour(&two, Some(&all), &ALL);
+        assert!(b.measures.is_empty() && why(&b).contains("Fewer than 3 people"));
+        // Four people wrote, but only two used the feature.
+        let away: BTreeSet<&str> = ["u0", "u1", "x2", "x3"].into_iter().collect();
+        let b = behaviour(&away, Some(&all), &ALL);
+        assert!(b.measures.is_empty() && why(&b).contains("Only 2 of its 4 people"));
+        // Two other users only: their share would say what each one did.
+        let few = users(5, "u", Did::default());
+        let three: BTreeSet<&str> = ["u0", "u1", "u2"].into_iter().collect();
+        let b = behaviour(&three, Some(&few), &ALL);
+        assert!(b.measures.is_empty() && why(&b).contains("other people"));
+        let mut mixed = all.clone();
+        for (id, d) in &mut mixed {
+            d.errors = matches!(id.as_str(), "u0" | "u1" | "u5");
+        }
+        let b = behaviour(&three, Some(&mixed), &ALL);
+        assert_eq!((b.measures.len(), b.why.clone()), (3, None));
+        let errors = &b.measures[1];
+        assert_eq!((errors.theme, errors.others), ((2, 3), (1, 27)));
+        assert!(errors.interval.is_some_and(|(low, high)| high - low > 0.4));
         // Too many users to read.
-        let (b, _) = behaviour(&six, None, &ALL);
-        assert!(b.why.as_deref().unwrap_or("").contains("more than"));
+        let b = behaviour(&three, None, &ALL);
+        assert!(why(&b).contains("more than"));
     }
 }

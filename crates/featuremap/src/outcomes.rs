@@ -26,6 +26,7 @@ pub const MEASURES: &[&str] = &[
     "inp_p75",
     "cls_p75",
     "revenue",
+    "recurring_revenue",
     "paid_conversion",
     "signup_rate",
     "weekly_retention",

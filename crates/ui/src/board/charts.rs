@@ -6,6 +6,7 @@
 //! numbers one click away.
 
 use crate::*;
+use openlens_engine::ranges::Range;
 use openlens_engine::{CurveDay, Curves, ReleaseMarker};
 
 /// A number with one decimal, for an SVG attribute.
@@ -119,6 +120,9 @@ struct Metric {
     name: &'static str,
     /// Its value on a day, on the display scale (a share in percent).
     of: fn(&CurveDay) -> Option<f64>,
+    /// The 95% range of a day's share (#1097); none for a metric that is
+    /// not one.
+    range: fn(&CurveDay) -> Option<Range>,
     /// Its unit after the number.
     unit: &'static str,
     /// Decimals shown (0: a count).
@@ -129,6 +133,8 @@ impl Metric {
     fn show(&self, v: f64) -> String {
         if self.decimals == 0 {
             compact(v.round() as i64)
+        } else if self.unit == "%" {
+            pct(v / 100.0)
         } else {
             format!("{v:.*}{}", self.decimals, self.unit)
         }
@@ -141,24 +147,28 @@ fn metrics(b: &Board) -> [Metric; 4] {
         Metric {
             name: "Active users",
             of: |d| Some(d.users as f64),
+            range: |_| None,
             unit: "",
             decimals: 0,
         },
         Metric {
             name: "Sessions with errors",
             of: |d| d.error_rate().map(|r| r * 100.0),
+            range: CurveDay::error_range,
             unit: "%",
             decimals: 1,
         },
         Metric {
             name: b.sessions.value.label(),
             of: |d| d.value.rate.map(|r| r * 100.0),
+            range: |d| d.value.rate_range,
             unit: "%",
             decimals: 1,
         },
         Metric {
             name: "Page load",
             of: |d| d.lcp_p75.map(|v| v / 1000.0),
+            range: |_| None,
             unit: " s",
             decimals: 1,
         },
@@ -205,9 +215,18 @@ fn names(c: &Curves) -> (String, String) {
     (format!("Last {days}"), format!("The {days} before"))
 }
 
+/// A day's 95% range beside its share in the table (#1097).
+fn table_range(m: &Metric, d: Option<&CurveDay>) -> Markup {
+    html! {
+        @if let Some(r) = d.and_then(m.range) {
+            " " span.muted.small { "(" (range_words(r)) ")" }
+        }
+    }
+}
+
 /// One metric's chart: the window solid, the days before dashed, the
-/// releases as marker lines, and per day a hover card; then the same
-/// numbers as a table.
+/// releases as marker lines, a band for the 95% range of a share, and per
+/// day a hover card; then the same numbers as a table.
 fn chart(
     m: &Metric,
     c: &Curves,
@@ -262,6 +281,28 @@ fn chart(
             })
             .collect()
     };
+    // The window's 95% ranges as a band (#1097), cut at the chart's top: a
+    // quiet day's range would flatten the line. The table has it whole.
+    let (low, high): (Vec<Option<f64>>, Vec<Option<f64>>) = c
+        .current()
+        .iter()
+        .map(|d| {
+            let r = (m.range)(d);
+            (r.map(|r| r.low * 100.0), r.map(|r| r.high * 100.0))
+        })
+        .unzip();
+    let at = |i: usize, v: f64| format!("{},{}", n1(x(i)), n1(y(v.min(ymax))));
+    let bands: Vec<String> = runs(&high)
+        .iter()
+        .zip(&runs(&low))
+        .map(|(up, down)| {
+            up.iter()
+                .chain(down.iter().rev())
+                .map(|(i, v)| at(*i, *v))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
     let last = |pts: &[Option<f64>]| runs(pts).last().and_then(|r| r.last()).copied();
     // The end labels, kept apart.
     let (lc, lp) = (last(&cur), last(&prev));
@@ -319,6 +360,7 @@ fn chart(
                     }
                 }
             }
+            @for pts in &bands { polygon.band points=(pts) {} }
             @for pts in paths(&prev) { polyline.prev points=(pts) {} }
             @for pts in paths(&cur) { polyline.cur points=(pts) {} }
             @if let Some((_, v)) = lc { text.end x="568" y=(n1(cy + 4.0)) { (m.show(v)) } }
@@ -347,8 +389,8 @@ fn chart(
                     @for (i, d) in days.iter().enumerate() {
                         tr {
                             th scope="row" { (day_label(d, true, "%a %-d %b")) }
-                            td.num { (shown(cur.get(i).copied().flatten())) }
-                            td.num { (shown(prev.get(i).copied().flatten())) }
+                            td.num { (shown(cur.get(i).copied().flatten())) (table_range(m, c.current().get(i))) }
+                            td.num { (shown(prev.get(i).copied().flatten())) (table_range(m, c.previous().get(i))) }
                         }
                     }
                 }
@@ -407,7 +449,7 @@ pub(super) fn trends(pid: &str, b: &Board, marks: &[Mark]) -> Markup {
                             div { (chart(m, c, &rel, (&now, &before))) }
                         }
                     }
-                    p.muted.small { "Whole days from midnight in the board's time zone, today so far." }
+                    p.muted.small { "Whole days from midnight in the board's time zone, today so far. The band is the 95% range of a share: the fewer sessions that day, the wider." }
                 }
             }
             @if !on.is_empty() {

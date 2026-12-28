@@ -23,7 +23,7 @@ pub enum By {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectStep {
     /// Stable key: `app_url`, `map`, `events`, `roles`, `release`
-    /// (required, in this order, #857), `alerts`, `deploys` (#864),
+    /// (required, in this order, #857), `alerts`, `rules` (#1142), `deploys` (#864),
     /// `source_maps`, `s3`, `smtp`, `ai` (optional).
     pub key: &'static str,
     /// What it is, for a person.
@@ -34,7 +34,7 @@ pub struct ProjectStep {
     pub required: bool,
     /// It is done.
     pub done: bool,
-    /// Where it stands, in a few words ("Version 3 · health 82/100").
+    /// Where it stands, in a few words ("Version 3 · 82% of pages and clicks covered, 4 warnings").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// Where it is explained, while an agent step is not done.
@@ -58,10 +58,14 @@ pub struct ProjectSetup {
     /// The *Setup progress* page, where the person follows the agent
     /// (`/p/{id}/setup`; `GET /api/setup` makes it absolute).
     pub watch_url: String,
-    /// The feature map's health score (0–100), when it was asked for
+    /// The percentage of pages and clicks the feature map covers (0–100,
+    /// rounded down), when it was asked for
     /// (`setup.status` with `project`) and a map is pushed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub map_score: Option<u8>,
+    pub map_coverage: Option<u8>,
+    /// The warnings of its map health, asked for with `map_coverage`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_warnings: Option<usize>,
 }
 
 impl ProjectSetup {
@@ -111,10 +115,22 @@ pub(super) struct Facts {
     /// Alert channels serving the project that failed their last 5
     /// messages (#800): their label or masked target.
     pub(super) alerts_failing: Vec<String>,
+    /// Alert rules someone set (#1142): active, or paused.
+    pub(super) rules: usize,
+    /// The owner said that they want no rule (#1142, D-203), and who
+    /// recorded it.
+    pub(super) rules_declined: Option<String>,
     pub(super) source_maps: bool,
     /// The mood check is on (#1083, D-177): a person approved it.
     pub(super) mood: bool,
     pub(super) instance: InstanceFacts,
+}
+
+impl Facts {
+    /// What deserves an alert was decided: a rule, or none at all (#1142).
+    pub(super) fn rules_settled(&self) -> bool {
+        self.rules > 0 || self.rules_declined.is_some()
+    }
 }
 
 /// Read a project's facts.
@@ -152,6 +168,8 @@ pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
         alerts: (a.email && instance.smtp) || served,
         alerts_inherited: served && !own,
         alerts_failing: crate::commands::alert_channels::routing::failing(meta, project),
+        rules: crate::commands::rules::agreed(meta, project),
+        rules_declined: crate::commands::rules::declined(meta, project).map(|d| d.by),
         source_maps: dir("sourcemaps"),
         mood: crate::commands::mood::is_on(meta, project),
         instance,
@@ -167,6 +185,12 @@ fn how(key: &str, done: bool) -> Option<How> {
         return Some(How {
             tool: "record_release",
             section: "5d. Record each release from the deploy step",
+        });
+    }
+    if key == "rules" {
+        return Some(How {
+            tool: "alert_rules",
+            section: "8h. Alert rules, with your user",
         });
     }
     PROJECT_STEPS
@@ -190,6 +214,17 @@ fn alerts_detail(f: &Facts) -> Option<String> {
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Where the alert rules stand (#1142): how many are set, or who said that
+/// none is wanted.
+fn rules_detail(f: &Facts) -> Option<String> {
+    match (f.rules, &f.rules_declined) {
+        (0, Some(by)) => Some(format!("None wanted, recorded by {by}")),
+        (0, None) => None,
+        (1, _) => Some("1 rule".to_owned()),
+        (n, _) => Some(format!("{n} rules")),
+    }
 }
 
 /// The checklist of project `id` from its facts.
@@ -263,6 +298,14 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             alerts_detail(f),
         ),
         step(
+            "rules",
+            "Alert rules agreed with your agent",
+            By::Agent,
+            false,
+            f.rules_settled(),
+            rules_detail(f),
+        ),
+        step(
             "deploys",
             "Deploys recorded",
             By::Agent,
@@ -321,14 +364,25 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
         done,
         total,
         watch_url: format!("/p/{id}/setup"),
-        map_score: None,
+        map_coverage: None,
+        map_warnings: None,
     }
 }
 
-/// Add the feature map's health score to `s`, when a map is pushed: the
-/// map step's detail then reads "Version 3 · health 82/100". Measured on
+/// What the map covers, in words: "82% of pages and clicks covered, 4
+/// warnings".
+pub(super) fn covered(s: &ProjectSetup) -> Option<String> {
+    let (coverage, warnings) = (s.map_coverage?, s.map_warnings.unwrap_or(0));
+    Some(format!(
+        "{coverage}% of pages and clicks covered, {warnings} {}",
+        if warnings == 1 { "warning" } else { "warnings" }
+    ))
+}
+
+/// Add what the feature map covers to `s`, when a map is pushed: the map
+/// step's detail then ends with [`covered`]. Measured on
 /// the project's events, so asked for one project at a time.
-pub async fn with_map_score<H: Host>(host: &H, s: &mut ProjectSetup) {
+pub async fn with_map_coverage<H: Host>(host: &H, s: &mut ProjectSetup) {
     if !s.steps.iter().any(|st| st.key == "map" && st.done) {
         return;
     }
@@ -338,12 +392,15 @@ pub async fn with_map_score<H: Host>(host: &H, s: &mut ProjectSetup) {
     let Ok(h) = crate::map_health(host.query(), &s.id, &m, &crate::Filters::default()).await else {
         return;
     };
-    s.map_score = Some(h.score);
+    // Rounded down: 99.6% is not all of them.
+    s.map_coverage = Some((h.coverage.clamp(0.0, 1.0) * 100.0).floor() as u8);
+    s.map_warnings = Some(h.warnings);
+    let words = covered(s);
     if let Some(st) = s.steps.iter_mut().find(|st| st.key == "map") {
-        st.detail = Some(match st.detail.take() {
-            Some(d) => format!("{d} · health {}/100", h.score),
-            None => format!("Health {}/100", h.score),
-        });
+        st.detail = match (st.detail.take(), words) {
+            (Some(d), Some(w)) => Some(format!("{d} · {w}")),
+            (d, w) => d.or(w),
+        };
     }
 }
 
@@ -407,6 +464,35 @@ mod tests {
         };
         let s = checklist("a", "Shop", &wired);
         assert!(s.complete() && s.steps.iter().any(|st| st.key == "alerts" && !st.done));
+    }
+
+    /// #1142: the alert rules are an optional step of the agent: a wired
+    /// project stays set up without it, and an owner who wants no rule
+    /// finishes it.
+    #[test]
+    fn the_rules_step_is_optional_and_a_refusal_finishes_it() {
+        let mut f = Facts {
+            events: true,
+            app_url: Some("https://shop.example.com".into()),
+            roles: true,
+            map_version: Some(1),
+            release: true,
+            ..Facts::default()
+        };
+        let rules = |f: &Facts| {
+            let s = checklist("a", "Shop", f);
+            assert!(s.complete() && !s.waiting_on_agent());
+            s.steps.into_iter().find(|st| st.key == "rules")
+        };
+        assert!(rules(&f).is_some_and(|st| {
+            !st.required && !st.done && st.how.is_some_and(|h| h.section.starts_with("8h."))
+        }));
+        f.rules_declined = Some("Ada".into());
+        assert!(rules(&f).is_some_and(|st| {
+            st.done && st.how.is_none() && st.detail.is_some_and(|d| d.contains("Ada"))
+        }));
+        f.rules = 2;
+        assert!(rules(&f).is_some_and(|st| st.detail.as_deref() == Some("2 rules")));
     }
 
     /// #864: the SDK's release tag is the required step; a recorded

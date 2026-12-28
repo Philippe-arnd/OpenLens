@@ -1,7 +1,9 @@
-//! The weekly digest as a short story (#1064): where people struggled
-//! (`frictions.list`, D-155), the Web Vitals that got worse, the accounts
-//! at risk and the feedback, each read from the view that already
-//! computes it, and a few sentences that open the digest.
+//! The weekly digest as a short story (#1064): the frictions of the
+//! recorded sessions (`frictions.list`, D-155), the Web Vitals, the
+//! accounts and the feedback, each read from the view that already
+//! computes it, and a few sentences that open the digest. They say the
+//! numbers and their change, never whether that is good (#1148, D-212):
+//! the findings beside them do.
 //!
 //! Privacy (docs/privacy.md, D-015): accounts with fewer than
 //! [`crate::accounts::MIN_USERS`] users are never named, no feedback text
@@ -10,14 +12,14 @@
 
 use serde::Serialize;
 
-use crate::accounts::{AccountState, Accounts, MIN_USERS};
+use crate::accounts::{Accounts, MIN_USERS};
+use crate::analysed::Analysed;
 use crate::commands::{Caller, Command, Host};
 use crate::digest::Digest;
 use crate::feedback::FeedbackReport;
 use crate::frictions::Group;
-use crate::mood_score::{MoodScore, Move, show};
+use crate::mood_score::{MoodScore, show};
 use crate::session_digest::Kind;
-use crate::verdict::Verdict;
 use crate::{Vital, vitals};
 
 /// The longest text sent by the app (a page, an element, an account) the
@@ -25,13 +27,10 @@ use crate::{Vital, vitals};
 const TEXT: usize = 60;
 /// Friction groups the digest names.
 const FRICTIONS: usize = 3;
-/// Accounts at risk the digest names.
+/// Accounts whose active users fell the digest names.
 const ACCOUNTS: usize = 3;
-/// A Web Vital that is not good and whose p75 grew by this factor or
-/// more is worse, even within its rating.
-const WORSE: f64 = 1.2;
 
-/// One place people struggled this week.
+/// One friction group of this week's recorded sessions.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FrictionLine {
     /// The friction in words (*Dead clicks*, *Rage clicks*…).
@@ -48,27 +47,78 @@ pub struct FrictionLine {
     pub before: usize,
 }
 
-/// One Web Vital worse than the week before.
+/// One Web Vital this week, against the week before.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VitalChange {
     /// LCP, INP or CLS.
     pub name: String,
-    /// p75 the week before.
-    pub before: f64,
+    /// p75 the week before; none without a measure then.
+    pub before: Option<f64>,
     /// p75 this week.
     pub now: f64,
-    /// This week's rating: `good`, `needs-improvement` or `poor`.
+    /// This week's rating by the Web Vitals thresholds: `good`,
+    /// `needs-improvement` or `poor`.
     pub rating: String,
+    /// Measures this week.
+    pub samples: i64,
+    /// Measures the week before.
+    pub samples_before: i64,
 }
 
-/// The accounts at risk.
+impl VitalChange {
+    /// `2.0 s → 2.4 s`, or this week's value alone.
+    #[must_use]
+    pub fn change(&self) -> String {
+        let now = vitals::show(&self.name, self.now);
+        match self.before {
+            Some(b) => format!("{} → {now}", vitals::show(&self.name, b)),
+            None => now,
+        }
+    }
+}
+
+/// The decisions waiting on the Next actions page (#1091, D-236).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DecisionsWeek {
+    /// How many wait.
+    pub waiting: usize,
+    /// The first ones, cleaned and shortened: they can hold data from the
+    /// app.
+    pub titles: Vec<String>,
+}
+
+impl DecisionsWeek {
+    /// `Decisions waiting (3):`.
+    #[must_use]
+    pub fn headline(&self) -> String {
+        format!("Decisions waiting ({}):", self.waiting)
+    }
+}
+
+/// The decisions of the inbox; none when nothing waits.
+#[must_use]
+pub fn decisions_week(i: &crate::commands::actions::Inbox) -> Option<DecisionsWeek> {
+    (!i.waiting.is_empty()).then(|| DecisionsWeek {
+        waiting: i.waiting.len() + i.more,
+        titles: i
+            .waiting
+            .iter()
+            .map(|d| clean(&d.action.finding.title))
+            .collect(),
+    })
+}
+
+/// The accounts: how many are active, and the largest falls (D-216).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct AccountsWeek {
-    /// Accounts at risk over the last 30 days.
-    pub at_risk: usize,
-    /// The first of them by name, each with at least [`MIN_USERS`]
-    /// users. Data from the app, cleaned and shortened.
-    pub named: Vec<String>,
+    /// Accounts with at least [`MIN_USERS`] known users.
+    pub listed: usize,
+    /// Of them, with an active user in the last 30 days.
+    pub active: usize,
+    /// The largest falls of the share of active users against the 30 days
+    /// before, in points (negative). Names are data from the app, cleaned
+    /// and shortened.
+    pub falls: Vec<(String, i64)>,
 }
 
 /// The week's feedback, in numbers (never the texts).
@@ -84,22 +134,17 @@ pub struct FeedbackWeek {
     pub top: Option<(String, i64)>,
 }
 
-/// The week's production releases by verdict, all of them (the digest
-/// lists only the newest few).
+/// The week's production releases, all of them (the digest lists only the
+/// newest few), with what the findings on them conclude (#1144).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ReleasesWeek {
     /// Releases shipped.
     pub shipped: usize,
-    /// Those that regressed, newest first. Data from the app, cleaned and
-    /// shortened.
+    /// Those a finding says regressed, newest first. Data from the app,
+    /// cleaned and shortened.
     pub regressed: Vec<String>,
-    /// Those that regressed with low confidence (too little traffic for
-    /// the tests, D-151), newest first, cleaned and shortened.
-    pub regressed_low_confidence: Vec<String>,
-    /// Those judged inconclusive.
-    pub inconclusive: usize,
-    /// Those with no verdict yet.
-    pub waiting: usize,
+    /// Those with a finding.
+    pub analysed: usize,
 }
 
 /// `s` on one line, without control characters, at most [`TEXT`]
@@ -120,38 +165,31 @@ pub fn clean(s: &str) -> String {
     }
 }
 
-/// The week's releases, `(name, verdict)` newest first, counted by
-/// verdict; none when none shipped.
+/// The week's releases, `(name, the conclusion of its finding)` newest
+/// first; none when none shipped.
 #[must_use]
 pub fn releases_week<'a>(
-    releases: impl IntoIterator<Item = (&'a str, Option<Verdict>)>,
+    releases: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
 ) -> Option<ReleasesWeek> {
     let mut w = ReleasesWeek::default();
-    for (name, verdict) in releases {
+    for (name, conclusion) in releases {
         w.shipped += 1;
-        match verdict {
-            Some(Verdict::Regressed) => w.regressed.push(clean(name)),
-            Some(Verdict::RegressedLowConfidence) => {
-                w.regressed_low_confidence.push(clean(name));
-            }
-            Some(Verdict::Inconclusive) => w.inconclusive += 1,
-            Some(Verdict::Healthy | Verdict::NoRegressionSeenLowConfidence) => {}
-            None => w.waiting += 1,
+        w.analysed += usize::from(conclusion.is_some());
+        if conclusion == Some("regressed") {
+            w.regressed.push(clean(name));
         }
     }
     (w.shipped > 0).then_some(w)
 }
 
-/// The friction groups the digest names: the first [`FRICTIONS`] of the
-/// ranking that touched at least [`crate::frictions::CARD_SESSIONS`]
-/// sessions. Errors and failed requests are left out: the digest counts
+/// The friction groups the digest names: the first [`FRICTIONS`] of
+/// `frictions.list`, the most sessions first. Errors and failed requests are left out: the digest counts
 /// them already.
 #[must_use]
 pub fn friction_lines(groups: &[Group]) -> Vec<FrictionLine> {
     groups
         .iter()
         .filter(|g| !matches!(g.kind, Kind::Error | Kind::FailedRequest))
-        .filter(|g| g.sessions >= crate::frictions::CARD_SESSIONS)
         .take(FRICTIONS)
         .map(|g| FrictionLine {
             what: crate::frictions::word(g.kind).to_owned(),
@@ -164,56 +202,50 @@ pub fn friction_lines(groups: &[Group]) -> Vec<FrictionLine> {
         .collect()
 }
 
-/// A vital's rating as a rank: 0 good, 1 needs improvement, 2 poor.
-fn rank(name: &str, v: f64) -> u8 {
-    match vitals::rating(name, v) {
-        "good" => 0,
-        "needs-improvement" => 1,
-        _ => 2,
-    }
-}
-
-/// The Web Vitals (LCP, INP, CLS) worse this week than the week before,
-/// each measured [`crate::insights::MIN_GROUP`] times or more in both:
-/// rated worse, or not good and [`WORSE`] times the p75 or more.
+/// The Web Vitals (LCP, INP, CLS) measured this week, with the week
+/// before's when it was measured too: every one, whatever it did.
 #[must_use]
 pub fn vital_changes(now: &[Vital], before: &[Vital]) -> Vec<VitalChange> {
-    let min = crate::insights::MIN_GROUP;
+    let measured = |all: &[Vital], name: &str| {
+        all.iter()
+            .find(|v| v.name == name && v.samples > 0)
+            .map(|v| (v.p75, v.samples))
+    };
     crate::verdict::VITALS
         .iter()
         .filter_map(|name| {
-            let n = now.iter().find(|v| v.name == *name && v.samples >= min)?;
-            let b = before
-                .iter()
-                .find(|v| v.name == *name && v.samples >= min)?;
-            let (rn, rb) = (rank(name, n.p75), rank(name, b.p75));
-            let worse = rn > rb || (rn > 0 && b.p75 > 0.0 && n.p75 >= b.p75 * WORSE);
-            worse.then(|| VitalChange {
+            let (p75, samples) = measured(now, name)?;
+            let was = measured(before, name);
+            Some(VitalChange {
                 name: (*name).to_owned(),
-                before: b.p75,
-                now: n.p75,
-                rating: vitals::rating(name, n.p75).to_owned(),
+                before: was.map(|(v, _)| v),
+                now: p75,
+                rating: vitals::rating(name, p75).to_owned(),
+                samples,
+                samples_before: was.map_or(0, |(_, n)| n),
             })
         })
         .collect()
 }
 
-/// The accounts at risk from `accounts.list`; none when the app sends
-/// no account. An account with fewer than [`MIN_USERS`] users is never
+/// The accounts from `accounts.list` sorted by change; none when the app
+/// sends no account. An account with fewer than [`MIN_USERS`] users is never
 /// named, whatever the list says.
 #[must_use]
 pub fn accounts_week(a: &Accounts) -> Option<AccountsWeek> {
-    if a.accounts.is_empty() && a.at_risk + a.inactive + a.healthy == 0 && a.small.accounts == 0 {
+    if a.listed == 0 {
         return None;
     }
     Some(AccountsWeek {
-        at_risk: a.at_risk,
-        named: a
+        listed: a.listed,
+        active: a.active,
+        falls: a
             .accounts
             .iter()
-            .filter(|x| x.state == AccountState::AtRisk && x.users >= MIN_USERS)
+            .filter(|x| x.users >= MIN_USERS)
+            .map(|x| (clean(&x.account), (x.change * 100.0).round() as i64))
+            .filter(|(_, points)| *points < 0)
             .take(ACCOUNTS)
-            .map(|x| clean(&x.account))
             .collect(),
     })
 }
@@ -235,8 +267,9 @@ pub fn feedback_week(r: &FeedbackReport) -> Option<FeedbackWeek> {
 }
 
 /// Fill the story's parts of `d` from the commands that compute them:
-/// `frictions.list`, `accounts.list` and `feedback.list` over the
-/// production environment. A part that cannot be read is left out; the
+/// `frictions.list`, `accounts.list`, `feedback.list` and `use.shape` over
+/// the production environment, the decisions waiting, and the targets of
+/// the map missed (#1112). A part that cannot be read is left out; the
 /// digest still goes out.
 pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     use crate::commands::{accounts, feedback, frictions};
@@ -249,9 +282,9 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     };
     let a = accounts::ListInput {
         project: project.to_owned(),
-        state: Some("at_risk".into()),
+        sort: Some("change".into()),
         limit: Some(ACCOUNTS),
-        environment: None,
+        ..accounts::ListInput::default()
     };
     let fb = feedback::ListInput {
         project: project.to_owned(),
@@ -259,11 +292,32 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
         limit: Some(1),
         ..feedback::ListInput::default()
     };
-    let (f, a, fb) = futures::join!(
+    let shape = async {
+        let p = host.project(project).await?;
+        crate::commands::usage::short(host, &p, &crate::Filters::default())
+            .await
+            .ok()
+            .flatten()
+    };
+    let below = async {
+        match host.feature_map(project).await {
+            Some((map, _)) => {
+                crate::rules::features::below(host.query(), project, &map, chrono::Utc::now()).await
+            }
+            None => Vec::new(),
+        }
+    };
+    let (f, a, fb, shape, below, inbox) = futures::join!(
         frictions::List::run(host, &caller, f),
         accounts::List::run(host, &caller, a),
-        feedback::List::run(host, &caller, fb)
+        feedback::List::run(host, &caller, fb),
+        shape,
+        below,
+        Box::pin(crate::commands::actions::inbox(host, project))
     );
+    d.decisions = inbox.ok().as_ref().and_then(decisions_week);
+    d.use_shape = shape;
+    d.below_target = below;
     if let Ok(f) = f {
         d.frictions = friction_lines(&f.groups);
     }
@@ -292,68 +346,45 @@ fn users_sentence(d: &Digest) -> String {
     }
 }
 
-/// "1 regressed" or "v2 regressed": a single release is named.
-fn named(names: &[String], what: &str) -> Option<String> {
-    match names {
-        [] => None,
-        [one] => Some(format!("{one} {what}")),
-        many => Some(format!("{} {what}", many.len())),
-    }
-}
-
-/// The releases sentence: "none regressed" only when every release has a
-/// verdict; a low-confidence regression is said so, and the releases
-/// still waiting are counted.
+/// The releases sentence: how many shipped and what the findings on them
+/// say; a release nobody analysed is said so, never counted as fine.
 fn releases_sentence(r: &ReleasesWeek) -> String {
     let shipped = count(r.shipped as i64, "release", "releases");
-    let mut parts: Vec<String> = [
-        named(&r.regressed, "regressed"),
-        named(&r.regressed_low_confidence, "regressed (low confidence)"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if parts.is_empty() && r.inconclusive + r.waiting == 0 {
-        return format!("{shipped} shipped, none regressed.");
+    let mut parts: Vec<String> = Vec::new();
+    match r.regressed.as_slice() {
+        [] => {}
+        [one] => parts.push(format!("{one} regressed")),
+        many => parts.push(format!("{} regressed", many.len())),
     }
-    // No regression here: the others were judged without one.
-    let judged = r.shipped.saturating_sub(r.inconclusive + r.waiting);
-    if parts.is_empty() && judged > 0 {
-        parts.push(format!("no regression in the {judged} judged"));
-    }
-    if r.inconclusive > 0 {
-        parts.push(format!("{} inconclusive", r.inconclusive));
-    }
-    if r.waiting > 0 {
-        parts.push(format!("{} still waiting for a verdict", r.waiting));
+    let left = r.shipped.saturating_sub(r.analysed);
+    if left > 0 {
+        parts.push(format!("{left} not analysed yet"));
+    } else if parts.is_empty() {
+        parts.push("no finding says one regressed".to_owned());
     }
     format!("{shipped} shipped; {}.", parts.join(", "))
 }
 
 /// How people feel this week (#1118, D-178): the net score with its
-/// range and how it moved when both weeks had enough answers, else how
-/// many answered; nothing when nobody was asked this week.
+/// range and how it moved when both weeks had an answer, else that
+/// nobody answered; nothing when nobody was asked this week.
 fn mood_sentence(m: &MoodScore) -> Option<String> {
     let Some(n) = m.net else {
-        return match (m.answers, m.shown) {
-            (0, 0) => None,
-            (0, shown) => Some(format!(
+        return (m.shown > 0).then(|| {
+            format!(
                 "The mood check was shown {}, with no answer yet.",
-                count(shown, "time", "times")
-            )),
-            (a, _) => Some(format!(
-                "{} to the mood check, not enough for a score ({} needed).",
-                count(a, "answer", "answers"),
-                m.needed
-            )),
-        };
+                count(m.shown, "time", "times")
+            )
+        });
     };
-    let moved = match (m.moved, m.before) {
-        (Some(Move::Better), Some(b)) => format!(", up from {} the week before", show(b.score)),
-        (Some(Move::Worse), Some(b)) => format!(", down from {} the week before", show(b.score)),
-        (Some(Move::Same), _) => ", about the same as the week before".to_owned(),
-        _ => String::new(),
-    };
+    let moved = m.change.map_or_else(String::new, |d| {
+        format!(
+            "; {} points against the week before (range {} to {})",
+            show(d.score),
+            show(d.low),
+            show(d.high)
+        )
+    });
     Some(format!(
         "How people feel: {} on the mood check (range {} to {}, {}){moved}.",
         show(n.score),
@@ -363,12 +394,15 @@ fn mood_sentence(m: &MoodScore) -> Option<String> {
     ))
 }
 
-/// The digest in a few sentences, most telling first: users, releases,
-/// how people feel, where they struggled, Web Vitals, accounts,
-/// feedback. A part with nothing to say says nothing.
+/// The digest in a few sentences: users, who came and who left, releases,
+/// how people feel, frictions, Web Vitals, accounts, feedback. A part with nothing to say says nothing.
 #[must_use]
 pub fn story(d: &Digest) -> Vec<String> {
     let mut s = vec![users_sentence(d)];
+    // Who came and who left (#1105): the first sentence of the shape.
+    if let Some(line) = d.use_shape.as_ref().and_then(|u| u.sentences.first()) {
+        s.push(line.clone());
+    }
     if let Some(r) = d.release_week.as_ref() {
         s.push(releases_sentence(r));
     }
@@ -381,38 +415,39 @@ pub fn story(d: &Digest) -> Vec<String> {
             .as_deref()
             .map_or_else(String::new, |p| format!(" on {p}"));
         s.push(format!(
-            "People struggled most with {}{page}: {:.0}% of its recorded sessions.",
+            "The friction seen in the most recorded sessions: {}{page}, {} ({} of the page's).",
             f.what.to_lowercase(),
-            f.share * 100.0
+            count(f.sessions as i64, "session", "sessions"),
+            crate::shares::words(f.share)
         ));
     }
-    match d.vitals.as_slice() {
-        [] => {}
-        [v] => s.push(format!(
-            "{} got worse: {} → {}.",
-            v.name,
-            vitals::show(&v.name, v.before),
-            vitals::show(&v.name, v.now)
-        )),
-        many => s.push(format!(
-            "{} Web Vitals got worse: {}.",
-            many.len(),
-            many.iter()
-                .map(|v| v.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+    if !d.vitals.is_empty() {
+        let each: Vec<String> = d
+            .vitals
+            .iter()
+            .map(|v| format!("{} {}", v.name, v.change()))
+            .collect();
+        s.push(format!("Web Vitals (p75): {}.", each.join(", ")));
     }
     if let Some(a) = &d.accounts {
-        s.push(match (a.at_risk, a.named.as_slice()) {
-            (0, _) => "No account at risk.".to_owned(),
-            (n, []) => format!("{} at risk.", count(n as i64, "account", "accounts")),
-            (n, names) => format!(
-                "{} at risk, among them {}.",
-                count(n as i64, "account", "accounts"),
-                names.join(", ")
-            ),
-        });
+        let falls: Vec<String> = a
+            .falls
+            .iter()
+            .map(|(name, points)| format!("{name} ({points} points)"))
+            .collect();
+        let falls = if falls.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " The share of active users fell the most in {}.",
+                falls.join(", ")
+            )
+        };
+        s.push(format!(
+            "{} of {} had an active user in the last 30 days.{falls}",
+            a.active,
+            count(a.listed as i64, "account", "accounts"),
+        ));
     }
     if let Some(f) = &d.feedback {
         let mean = f
@@ -424,17 +459,34 @@ pub fn story(d: &Digest) -> Vec<String> {
 }
 
 impl Digest {
-    /// What a share link shows (#229): no account names, no clicked
-    /// element, no feedback (as the shared board). How people feel stays:
-    /// counts only, no answer's text (#1118).
+    /// What a share link shows (#229): no decision, no account names, no clicked
+    /// element, no feedback (as the shared board), and of a finding only
+    /// what it concludes and when. How people feel stays: counts only, no
+    /// answer's text (#1118).
     pub fn for_share(&mut self) {
+        self.decisions = None;
+        let mut said = Analysed {
+            last_analysis: self.last_analysis.take(),
+            findings: std::mem::take(&mut self.findings),
+            unavailable: self.findings_unavailable.take(),
+        };
+        said.for_share();
+        self.last_analysis = said.last_analysis;
+        self.findings = said.findings;
+        self.findings_unavailable = said.unavailable;
         if let Some(a) = &mut self.accounts {
-            a.named.clear();
+            a.falls.clear();
         }
         for f in &mut self.frictions {
             f.element = None;
         }
         self.feedback = None;
+        // The conclusion on a release, never who wrote what.
+        for (_, line) in &mut self.releases {
+            if let Some((conclusion, _)) = line.split_once(": ") {
+                *line = conclusion.to_owned();
+            }
+        }
     }
 }
 
@@ -463,58 +515,92 @@ mod tests {
         assert!(long.chars().count() < 500, "{long}");
     }
 
+    /// #1148: every vital measured this week, whatever it did.
     #[test]
-    fn a_vital_is_worse_when_its_rating_drops_or_it_slows_while_not_good() {
-        let min = crate::insights::MIN_GROUP;
-        let before = [vital("LCP", 2000.0, min), vital("INP", 300.0, min)];
-        // Same ratings, small moves: nothing.
-        let same = [vital("LCP", 2100.0, min), vital("INP", 310.0, min)];
-        assert!(vital_changes(&same, &before).is_empty());
-        // LCP rated worse; INP much slower within its rating.
-        let worse = [vital("LCP", 3000.0, min), vital("INP", 450.0, min)];
-        let names: Vec<String> = vital_changes(&worse, &before)
-            .into_iter()
-            .map(|v| v.name)
+    fn the_vitals_give_both_weeks_and_no_verdict() {
+        let before = [vital("LCP", 2000.0, 40), vital("INP", 300.0, 0)];
+        let now = [vital("LCP", 2100.0, 9), vital("INP", 310.0, 3)];
+        let v = vital_changes(&now, &before);
+        let seen: Vec<_> = v
+            .iter()
+            .map(|v| (v.name.as_str(), v.before, v.samples, v.samples_before))
             .collect();
-        assert_eq!(names, ["LCP", "INP"]);
-        // Too few measurements on one side: not judged.
-        let few = [vital("LCP", 3000.0, min - 1)];
-        assert!(vital_changes(&few, &before).is_empty());
+        assert_eq!(
+            seen,
+            [("LCP", Some(2000.0), 9, 40), ("INP", None, 3, 0)],
+            "no measure the week before: no value before"
+        );
+        let said = story(&Digest {
+            vitals: v,
+            ..Digest::default()
+        })
+        .join(" ");
+        assert!(said.contains("Web Vitals"), "{said}");
+        assert!(!said.contains("worse"), "{said}");
+        assert!(vital_changes(&[], &before).is_empty());
     }
 
-    fn account(name: &str, users: i64, state: AccountState) -> AccountHealth {
+    fn account(name: &str, users: i64) -> AccountHealth {
         AccountHealth {
             account: name.into(),
             users,
             active: 1,
             active_share: 0.1,
+            active_share_range: None,
             previous_share: 0.5,
+            previous_share_range: None,
+            change: -0.4,
             retention: None,
+            retention_range: None,
             churned: 1,
             churned_share: 0.1,
+            churned_share_range: None,
             plan: None,
             last_active: None,
-            state,
+            idle_days: None,
             mood: None,
+            team: None,
+            recurring: Vec::new(),
         }
     }
 
     #[test]
     fn a_small_account_is_never_named() {
         let a = Accounts {
-            accounts: vec![
-                account("Tiny", MIN_USERS - 1, AccountState::AtRisk),
-                account("Acme", MIN_USERS, AccountState::AtRisk),
-            ],
-            at_risk: 2,
+            accounts: vec![account("Tiny", MIN_USERS - 1), account("Acme", MIN_USERS)],
+            listed: 1,
+            active: 1,
             small: SmallAccounts::default(),
             ..Accounts::default()
         };
         let w = accounts_week(&a).unwrap_or_default();
-        assert!(w.named.iter().any(|n| n == "Acme"), "{w:?}");
-        assert!(!w.named.iter().any(|n| n == "Tiny"), "{w:?}");
+        assert_eq!(w.falls, [("Acme".to_owned(), -40)], "{w:?}");
         // No account at all: nothing to say.
         assert!(accounts_week(&Accounts::default()).is_none());
+    }
+
+    #[test]
+    fn the_digest_opens_with_the_decisions_and_a_share_drops_them() {
+        let mut d = Digest {
+            decisions: Some(DecisionsWeek {
+                waiting: 7,
+                titles: vec!["Secret title".into()],
+            }),
+            releases: vec![(
+                "v1".into(),
+                "regressed: Secret title: slower (by Ana, 27 Dec 2026)".into(),
+            )],
+            ..Digest::default()
+        };
+        let md = crate::digest_markdown("App", "https://x/p/p", &d);
+        let second = md.lines().find(|l| !l.is_empty() && !l.starts_with('#'));
+        assert!(second.is_some_and(|l| l.contains("waiting (7)")), "{md}");
+        assert!(md.contains("https://x/p/p/actions"), "{md}");
+        d.for_share();
+        let md = crate::digest_markdown("App", "https://x/p/p", &d);
+        assert!(!md.contains("Secret title"), "{md}");
+        assert!(!md.contains("Ana"), "{md}");
+        assert_eq!(d.releases, [("v1".to_owned(), "regressed".to_owned())]);
     }
 
     #[test]
@@ -522,8 +608,9 @@ mod tests {
         let mut d = Digest::default();
         let quiet = story(&d);
         d.accounts = Some(AccountsWeek {
-            at_risk: 1,
-            named: vec!["Acme".into()],
+            listed: 3,
+            active: 2,
+            falls: vec![("Acme".into(), -40)],
         });
         d.feedback = Some(FeedbackWeek {
             total: 4,
@@ -554,9 +641,9 @@ mod tests {
             ..Digest::default()
         };
         let few = story(&d).join(" ");
-        assert!(few.contains("6 answers to the mood check"), "{few}");
+        assert!(few.contains("How people feel: +33"), "{few}");
         assert!(
-            few.contains("not enough") && few.contains("10 needed"),
+            few.contains("range −") && few.contains("6 answers"),
             "{few}"
         );
         d.mood = MoodScore::of(
@@ -575,7 +662,10 @@ mod tests {
             told.contains("range") && told.contains("30 answers"),
             "{told}"
         );
-        assert!(told.contains("up from −53 the week before"), "{told}");
+        assert!(
+            told.contains("; +127 points against the week before (range +"),
+            "{told}"
+        );
         d.for_share();
         assert_eq!(story(&d).join(" "), told);
         // Nobody asked this week: nothing to say.
@@ -589,7 +679,7 @@ mod tests {
         assert!(!story(&d).join(" ").contains("mood"), "{d:?}");
     }
 
-    fn releases_said(rs: &[(&str, Option<Verdict>)]) -> String {
+    fn releases_said(rs: &[(&str, Option<&str>)]) -> String {
         let d = Digest {
             release_week: releases_week(rs.iter().copied()),
             ..Digest::default()
@@ -598,61 +688,35 @@ mod tests {
     }
 
     #[test]
-    fn every_release_of_the_week_is_counted_and_judged_not_only_the_listed() {
+    fn every_release_of_the_week_is_counted_not_only_the_listed() {
         // More releases than the digest lists; the regressed one is old.
         let names: Vec<String> = (0..crate::digest::RELEASE_LINES + 3)
             .map(|i| format!("v{i}"))
             .collect();
-        let mut rs: Vec<(&str, Option<Verdict>)> = names
+        let mut rs: Vec<(&str, Option<&str>)> = names
             .iter()
-            .map(|n| (n.as_str(), Some(Verdict::Healthy)))
+            .map(|n| (n.as_str(), Some("healthy")))
             .collect();
         if let Some(last) = rs.last_mut() {
-            last.1 = Some(Verdict::Regressed);
+            last.1 = Some("regressed");
         }
         let w = releases_week(rs.iter().copied()).unwrap_or_default();
         assert!(w.shipped > crate::digest::RELEASE_LINES, "{w:?}");
         let said = releases_said(&rs);
         assert!(said.contains(&format!("{} releases", rs.len())), "{said}");
-        assert!(
-            said.contains(names.last().map_or("", String::as_str)),
-            "{said}"
-        );
-        assert!(!said.contains("none regressed"), "{said}");
+        let last = names.last().map_or("", String::as_str);
+        assert!(said.contains(&format!("{last} regressed")), "{said}");
+        assert!(!said.contains("not analysed"), "{said}");
     }
 
+    /// #1145: a release without a finding is not called fine.
     #[test]
-    fn none_regressed_only_when_every_release_has_a_verdict() {
-        let judged = releases_said(&[
-            ("v1", Some(Verdict::Healthy)),
-            ("v2", Some(Verdict::NoRegressionSeenLowConfidence)),
-        ]);
-        assert!(judged.contains("none regressed"), "{judged}");
-        let pending = releases_said(&[
-            ("v1", Some(Verdict::Healthy)),
-            ("v2", None),
-            ("v3", Some(Verdict::Inconclusive)),
-        ]);
-        assert!(!pending.contains("none regressed"), "{pending}");
-        assert!(pending.contains("waiting"), "{pending}");
-        assert!(pending.contains("inconclusive"), "{pending}");
-    }
-
-    #[test]
-    fn a_low_confidence_regression_is_said_so_and_kept_apart() {
-        let w = releases_week([
-            ("v1", Some(Verdict::RegressedLowConfidence)),
-            ("v2", Some(Verdict::Healthy)),
-        ])
-        .unwrap_or_default();
-        assert!(w.regressed.is_empty(), "{w:?}");
-        assert!(!w.regressed_low_confidence.is_empty(), "{w:?}");
-        let said = releases_said(&[
-            ("v1", Some(Verdict::RegressedLowConfidence)),
-            ("v2", Some(Verdict::Healthy)),
-        ]);
-        assert!(said.contains("v1 regressed (low confidence)"), "{said}");
-        assert!(!said.contains("none regressed"), "{said}");
+    fn a_release_nobody_analysed_is_said_so() {
+        let said = releases_said(&[("v1", Some("healthy")), ("v2", None)]);
+        assert!(said.contains("1 not analysed yet"), "{said}");
+        assert!(!said.contains("regressed"), "{said}");
+        let said = releases_said(&[("v1", Some("healthy")), ("v2", Some("mixed"))]);
+        assert!(said.contains("no finding says one regressed"), "{said}");
         // No release this week: nothing to say about releases.
         assert!(releases_week(std::iter::empty()).is_none());
     }

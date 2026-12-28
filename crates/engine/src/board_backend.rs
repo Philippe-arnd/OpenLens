@@ -3,8 +3,7 @@
 //!
 //! - **Key actions** (the status strip): each feature with `server:`
 //!   routes in the map, its success rate (the share of its requests not
-//!   answered 5xx) now and before, and whether it degraded by the
-//!   verdict's own 5xx rule ([`crate::routes::checks`]).
+//!   answered 5xx) now and before, with the requests of both.
 //! - **5xx share** (the Quality tile): requests answered 5xx over every
 //!   request of the window.
 //!
@@ -19,7 +18,6 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::routes::{self, RouteStat};
-use crate::verdict::Outcome;
 use crate::{Filters, Result, Span, before, text};
 
 /// One key action over the window.
@@ -37,9 +35,6 @@ pub struct KeyAction {
     pub previous_requests: i64,
     /// Of those, answered 5xx.
     pub previous_errors: i64,
-    /// Its 5xx share rose by the verdict's rule (enough requests on both
-    /// sides, a significant rise of at least 2 points).
-    pub degraded: bool,
     /// The other features that claim its routes too (#999): a shared
     /// route counts once, toward the most used feature that claims it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -74,8 +69,8 @@ pub struct ServerLine {
     pub previous_errors: i64,
     /// Features with key actions in the map.
     pub declared: usize,
-    /// Those with a request in the window or before: the degraded first,
-    /// then the lowest success rate.
+    /// Those with a request in the window or before: the lowest success
+    /// rate first, by the high end of its 95% range.
     pub key_actions: Vec<KeyAction>,
 }
 
@@ -87,10 +82,10 @@ impl ServerLine {
         (self.requests > 0).then_some(self.errors as f64 / self.requests as f64)
     }
 
-    /// The key action to show: the worst, when one had a request in the
-    /// window.
+    /// The key action to show: the lowest success rate, when one had a
+    /// request in the window.
     #[must_use]
-    pub fn worst(&self) -> Option<&KeyAction> {
+    pub fn lowest(&self) -> Option<&KeyAction> {
         self.key_actions.iter().find(|k| k.requests > 0)
     }
 }
@@ -154,20 +149,14 @@ pub fn line(current: &[RouteStat], previous: &[RouteStat], map: Option<&FeatureM
             errors: c.errors,
             previous_requests: p.requests,
             previous_errors: p.errors,
-            degraded: routes::checks(std::slice::from_ref(&c), std::slice::from_ref(&p))
-                .iter()
-                .any(|x| x.key.starts_with("5xx:") && x.outcome == Outcome::Worse),
             shared_with,
         })
         .collect();
     key_actions.sort_by(|a, b| {
-        b.degraded
-            .cmp(&a.degraded)
-            .then(
-                a.success_rate()
-                    .unwrap_or(1.0)
-                    .total_cmp(&b.success_rate().unwrap_or(1.0)),
-            )
+        // The careful end of each rate (#1097, D-240): one failed
+        // request out of one does not come before 60 out of 100.
+        crate::ranges::at_most(a.requests - a.errors, a.requests)
+            .total_cmp(&crate::ranges::at_most(b.requests - b.errors, b.requests))
             .then(a.feature.cmp(&b.feature))
     });
     let mut declared: Vec<&String> = keys.values().flatten().collect();
@@ -277,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_action_failing_more_than_before_is_degraded_and_comes_first() {
+    fn the_lowest_success_rate_comes_first_with_the_one_before() {
         let m = map();
         let now = [
             stat("/api/auth/sign-in", 400, 120),
@@ -291,36 +280,44 @@ mod tests {
         ];
         let l = line(&now, &before, Some(&m));
         assert_eq!(l.declared, 2);
-        let worst = l.worst().unwrap();
-        assert_eq!(worst.name, "Sign-in");
-        assert!(worst.degraded);
-        assert!(worst.success_rate() < worst.previous_success_rate());
-        // Export did not move: listed, not degraded.
-        assert!(
-            l.key_actions
-                .iter()
-                .any(|k| k.feature == "export" && !k.degraded)
-        );
+        let lowest = l.lowest().unwrap();
+        assert_eq!(lowest.name, "Sign-in");
+        assert!(lowest.success_rate() < lowest.previous_success_rate());
+        assert!(l.key_actions.iter().any(|k| k.feature == "export"));
         // The 5xx share counts every route.
         let rate = l.error_rate().unwrap();
         assert!(rate > 10.0 / 1_000.0 && rate < 120.0 / 400.0, "{rate}");
     }
 
+    /// #1097: one failed request out of one is not the worst key action
+    /// next to one that fails more than half of a hundred.
     #[test]
-    fn the_same_share_is_fine_and_no_stats_say_nothing() {
+    fn a_key_action_with_one_request_does_not_come_first() {
+        let now = [
+            stat("/api/auth/sign-in", 1, 1),
+            stat("/api/export", 100, 60),
+        ];
+        let l = line(&now, &now, Some(&map()));
+        assert_eq!(l.lowest().map(|k| k.feature.as_str()), Some("export"));
+        let first = &l.key_actions[0];
+        assert!(first.success_rate() > l.key_actions[1].success_rate());
+    }
+
+    #[test]
+    fn no_stats_say_nothing() {
         let m = map();
         let same = [stat("/api/auth/sign-in", 400, 2)];
         let l = line(&same, &same, Some(&m));
-        assert!(l.key_actions.iter().all(|k| !k.degraded));
+        assert_eq!(l.key_actions.len(), 1);
         // No route stats: no rate, no key action to show, never zeros.
         let none = line(&[], &[], Some(&m));
-        assert!(none.error_rate().is_none() && none.worst().is_none());
+        assert!(none.error_rate().is_none() && none.lowest().is_none());
         assert_eq!(none.declared, 2, "still declared");
         // No map: nothing declared.
         assert_eq!(line(&same, &same, None).declared, 0);
     }
 
-    /// #999: a route several features claim degrades once, toward the
+    /// #999: a route several features claim counts once, toward the
     /// feature its stat names (the most used), the others named beside it.
     #[test]
     fn a_shared_route_counts_once_and_names_the_features_sharing_it() {
@@ -332,9 +329,9 @@ mod tests {
         let (now, before) = ([stat("/api/tasks", 400, 120)], [stat("/api/tasks", 400, 1)]);
         let l = line(&now, &before, Some(&m));
         assert_eq!(l.declared, 2);
-        assert_eq!(l.key_actions.len(), 1, "one route, one degradation");
+        assert_eq!(l.key_actions.len(), 1, "one route, one key action");
         let k = &l.key_actions[0];
-        assert!(k.degraded);
+        assert!(k.success_rate() < k.previous_success_rate());
         assert_eq!(k.feature, "complete", "map order without a ranked stat");
         assert_eq!(k.shared_with, ["reopen"]);
         // The stat names the most used: it takes the route.

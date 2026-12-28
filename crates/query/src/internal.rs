@@ -18,8 +18,10 @@ use arrow::datatypes::DataType;
 use datafusion::error::DataFusionError;
 use datafusion::logical_expr::{ColumnarValue, ScalarUDF, Volatility, create_udf};
 
-/// The SQL name of the test.
+/// The SQL name of the team test.
 pub(crate) const IS_INTERNAL: &str = "is_internal";
+/// The SQL name of the user test (#1163, D-191).
+pub(crate) const IS_USER: &str = "is_user";
 
 /// Ids marked internal.
 pub(crate) type Internal = Arc<HashSet<String>>;
@@ -27,8 +29,52 @@ pub(crate) type Internal = Arc<HashSet<String>>;
 /// `is_internal(id)`: true for an internal person, false otherwise (NULL
 /// for a NULL id, as `NOT IN` would leave it).
 pub(crate) fn is_internal_udf(internal: Internal) -> ScalarUDF {
+    id_test(IS_INTERNAL, move |id| {
+        !internal.is_empty() && internal.contains(id)
+    })
+}
+
+/// Who counts as a user (#1163, D-150, D-191): the one place with the rule.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Users {
+    /// Every identified person, the team included.
+    identified: HashSet<String>,
+    /// The app identified somebody who is not on the team.
+    anyone: bool,
+}
+
+impl Users {
+    /// From `(id, internal)` of every identified person.
+    pub(crate) fn new<'a>(persons: impl Iterator<Item = (&'a str, bool)>) -> Self {
+        let mut users = Self::default();
+        for (id, internal) in persons {
+            users.identified.insert(id.to_owned());
+            users.anyone |= !internal;
+        }
+        users
+    }
+
+    /// Whether `id` is a user: a person passed to `identify`. When nobody
+    /// but the team was ever identified, every visitor counts. The
+    /// `$server` pseudo user is never one. A team member is one here: the
+    /// board's filter leaves the team out, unless it is asked for.
+    fn contains(&self, id: &str) -> bool {
+        id != openlens_event::names::SERVER_ID && (!self.anyone || self.identified.contains(id))
+    }
+}
+
+/// `is_user(id)`: true for a user, false otherwise (NULL for a NULL id).
+/// A function, not `IN (SELECT person FROM persons)`: that form is a join
+/// and cannot sit in an aggregate, so a query that counted people beside
+/// events had to leave the rule out.
+pub(crate) fn is_user_udf(users: Arc<Users>) -> ScalarUDF {
+    id_test(IS_USER, move |id| users.contains(id))
+}
+
+/// A function `name(id)` answering `test` for each id.
+fn id_test(name: &str, test: impl Fn(&str) -> bool + Send + Sync + 'static) -> ScalarUDF {
     create_udf(
-        IS_INTERNAL,
+        name,
         vec![DataType::Utf8],
         DataType::Boolean,
         Volatility::Immutable,
@@ -47,7 +93,7 @@ pub(crate) fn is_internal_udf(internal: Internal) -> ScalarUDF {
                 .ok_or_else(|| DataFusionError::Plan("text expected".into()))?;
             let mut out = BooleanBuilder::with_capacity(ids.len());
             for v in ids.iter() {
-                out.append_option(v.map(|v| !internal.is_empty() && internal.contains(v)));
+                out.append_option(v.map(&test));
             }
             Ok(ColumnarValue::Array(Arc::new(out.finish()) as ArrayRef))
         }),

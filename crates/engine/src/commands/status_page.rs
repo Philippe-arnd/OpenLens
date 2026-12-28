@@ -13,8 +13,12 @@
 //!   [`Error::NotFound`], whatever the reason, so a scan cannot tell them
 //!   apart.
 //!
-//! What [`public`] returns never holds a project id, an address, a health
-//! path, a probe's error text, an incident's cause, an event, a person or
+//! The page's icon and name link to the app only when the admin ticks
+//! "Link to the app" (off by default) and the project has an app address
+//! (#1152, D-197).
+//!
+//! What [`public`] returns never holds a project id, an address besides
+//! that one, a health path, a probe's error text, an incident's cause, an event, a person or
 //! who scheduled a maintenance window: components carry their public name
 //! only, and a detected incident is a component, a start and an end.
 
@@ -25,9 +29,11 @@ use openlens_meta::status_page::StatusPageRow;
 use openlens_meta::{Check, Meta, MetaError, UptimeDay};
 use serde::{Deserialize, Serialize};
 
+use super::instance_status_page::app_address;
 use super::{Access, Caller, Command, Error, Host, announcements, uptime};
 use crate::environments::{MAX_MONITORS, Rules, split_incident_rule};
 use crate::maintenance::{PRODUCTION, Window, covers, running_at, state_at};
+use crate::slo::views::{self, Month, ResponseTimes, Slot};
 
 /// Shortest slug.
 pub const SLUG_MIN: usize = 3;
@@ -49,7 +55,7 @@ pub const MAX_ANNOUNCEMENTS: usize = 50;
 /// Days ahead the page lists planned maintenance.
 pub const UPCOMING_DAYS: i64 = 30;
 /// A component without a check in this many seconds is `unknown`.
-const STALE_SECS: i64 = 600;
+pub const STALE_SECS: i64 = 600;
 
 /// The overall and component states, from the calmest.
 pub const STATES: [&str; 5] = ["operational", "unknown", "maintenance", "degraded", "down"];
@@ -58,6 +64,18 @@ pub const STATES: [&str; 5] = ["operational", "unknown", "maintenance", "degrade
 #[must_use]
 pub fn rank(state: &str) -> usize {
     STATES.iter().position(|s| *s == state).unwrap_or(0)
+}
+
+/// A state as the head of a page says it.
+#[must_use]
+pub fn state_words(state: &str) -> &'static str {
+    match state {
+        "operational" => "Everything is working",
+        "degraded" => "Partly degraded",
+        "down" => "Down",
+        "maintenance" => "Under planned maintenance",
+        _ => "Not checked yet",
+    }
 }
 
 fn storage(e: MetaError) -> Error {
@@ -89,6 +107,9 @@ pub struct Settings {
     pub slug: Option<String>,
     /// Production first, then the chosen environments.
     pub components: Vec<Component>,
+    /// The page's icon and name link to the app's address (#1152). Off by
+    /// default: the address becomes public only by the admin's choice.
+    pub link: bool,
 }
 
 fn production() -> Component {
@@ -105,6 +126,7 @@ impl Default for Settings {
             enabled: false,
             slug: None,
             components: vec![production()],
+            link: false,
         }
     }
 }
@@ -238,6 +260,7 @@ pub(crate) fn settings_of(row: &StatusPageRow, monitored: &[String]) -> Settings
         enabled: row.enabled,
         slug: Some(row.slug.clone()),
         components,
+        link: row.link,
     }
 }
 
@@ -269,6 +292,9 @@ pub struct View {
     pub path: Option<String>,
     /// The environments that can be shown besides production.
     pub monitored: Vec<String>,
+    /// The app address (Settings → Project), when one is set: what
+    /// "Link to the app" publishes.
+    pub address: Option<String>,
 }
 
 /// The input of the commands that only name a project.
@@ -294,6 +320,7 @@ impl Command for Get {
         Ok(View {
             path: settings.slug.as_ref().map(|s| format!("/status/{s}")),
             monitored: monitored(host.meta(), &p.id),
+            address: app_address(host.meta(), &p.id),
             settings,
         })
     }
@@ -315,6 +342,10 @@ pub struct SetInput {
     /// public names and whether their response time shows.
     #[serde(default)]
     pub components: Option<Vec<Component>>,
+    /// Link the page's icon and name to the app's address, which makes
+    /// that address public.
+    #[serde(default)]
+    pub link: Option<bool>,
 }
 
 /// The settings once `i` is applied to `current`, checked.
@@ -332,7 +363,10 @@ pub fn changed(current: &Settings, i: &SetInput, monitored: &[String]) -> Result
     if let Some(c) = &i.components {
         s.components = check_components(c, monitored)?;
     }
-    if s.slug.is_none() && (s.enabled || i.components.is_some()) {
+    if let Some(on) = i.link {
+        s.link = on;
+    }
+    if s.slug.is_none() && (s.enabled || s.link || i.components.is_some()) {
         return Err(Error::Invalid(
             "choose the page's address (slug) first".into(),
         ));
@@ -341,8 +375,9 @@ pub fn changed(current: &Settings, i: &SetInput, monitored: &[String]) -> Result
 }
 
 /// `status_page.set`: turn the page on or off, choose its slug (unique
-/// across projects), its components and their public names, and whether
-/// each shows its response time. The front end audits it.
+/// across projects), its components and their public names, whether each
+/// shows its response time, and whether the page links to the app. The
+/// front end audits it.
 pub struct Set;
 
 impl Command for Set {
@@ -361,13 +396,14 @@ impl Command for Set {
             let json =
                 serde_json::to_string(&s.components).map_err(|e| Error::Storage(e.to_string()))?;
             let now = Utc::now().timestamp();
-            meta.save_status_page(&p.id, slug, s.enabled, &json, now)
+            meta.save_status_page(&p.id, slug, s.enabled, &json, s.link, now)
                 .map_err(storage)?;
         }
         let settings = load(meta, &p.id)?;
         Ok(View {
             path: settings.slug.as_ref().map(|s| format!("/status/{s}")),
             monitored: envs,
+            address: app_address(meta, &p.id),
             settings,
         })
     }
@@ -383,6 +419,24 @@ pub struct PublicDay {
     /// Time up over time measured, `None` until half the day is
     /// measured (D-145).
     pub availability: Option<f64>,
+    /// Seconds down.
+    pub down_seconds: i64,
+}
+
+impl PublicDay {
+    /// What the page shows of a day.
+    #[must_use]
+    pub fn of(d: &uptime::Day) -> Self {
+        Self {
+            day: d.day.clone(),
+            state: d.state,
+            availability: d.availability,
+            down_seconds: d
+                .stats
+                .as_ref()
+                .map_or(0, |s| s.measured_seconds - s.up_seconds()),
+        }
+    }
 }
 
 /// Availability over one of [`WINDOWS`].
@@ -417,12 +471,24 @@ pub struct PublicComponent {
     pub state: &'static str,
     /// Since when (Unix seconds), when known.
     pub since: Option<i64>,
+    /// The last check of the last 24 hours (Unix seconds, #1157). Older
+    /// than [`STALE_SECS`], it says nothing about now.
+    pub last_check: Option<i64>,
     /// Availability over each of [`WINDOWS`].
     pub availability: Vec<Figure>,
     /// The last [`DAYS`] days, oldest first.
     pub days: Vec<PublicDay>,
+    /// The last 24 hours in slots of 15 minutes, oldest first (#1153).
+    pub last_24h: Vec<Slot>,
     /// p95 response time over 24 hours, ms, when the admin shows it.
     pub response_p95_ms: Option<i64>,
+    /// Response times over each of [`views::RANGES`] (#1154): only on the
+    /// app's own page, and only when the admin shows them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub response_times: Vec<ResponseTimes>,
+    /// The last 12 months, day by day (#1155): only on the app's own page.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calendar: Vec<Month>,
     /// The SLO, when a target is set.
     pub slo: Option<PublicSlo>,
 }
@@ -498,6 +564,9 @@ pub struct PublicIncident {
 pub struct Public {
     /// The project's name.
     pub name: String,
+    /// The app's address, only when the admin chose to link it (D-197).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// `operational`, `degraded`, `down`, `maintenance` or `unknown`.
     pub state: &'static str,
     /// Since when (Unix seconds), when known.
@@ -532,13 +601,15 @@ impl Public {
 }
 
 /// The component an incident rule is about, and whether the rule takes it
-/// down (`down`, `traffic`) or only degrades it (`failing`).
+/// down (`down`, the probe) or only degrades it (`failing`, no longer
+/// raised: #1143). Missing traffic says nothing about a component (#1151,
+/// D-196).
 fn incident_component(rule: &str) -> Option<(&str, &'static str)> {
     match split_incident_rule(rule) {
         Some((env, "down")) => Some((env, "down")),
         Some(_) => None,
         None => match rule {
-            "down" | "traffic" => Some((PRODUCTION, "down")),
+            "down" => Some((PRODUCTION, "down")),
             "failing" => Some((PRODUCTION, "degraded")),
             _ => None,
         },
@@ -582,6 +653,7 @@ fn component(
     c: &Component,
     open: &[(&str, &'static str, i64)],
     windows: &[Window],
+    detail: bool,
     now: DateTime<Utc>,
 ) -> Result<PublicComponent, Error> {
     let t = now.timestamp();
@@ -628,6 +700,14 @@ fn component(
     } else {
         None
     };
+    let response_times = if c.response_time && detail {
+        views::RANGES
+            .iter()
+            .map(|r| views::response_times(meta, project, env, r, now))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
     // State: maintenance, then what the open incidents say, then whether
     // it was checked lately.
     let (state, since) = if let Some(w) = running_at(windows, env, t) {
@@ -647,17 +727,17 @@ fn component(
         name: c.name.clone(),
         state,
         since,
+        last_check: raw.iter().map(|c| c.0).max(),
         availability,
-        days: days
-            .days
-            .into_iter()
-            .map(|d| PublicDay {
-                day: d.day,
-                state: d.state,
-                availability: d.availability,
-            })
-            .collect(),
+        days: days.days.iter().map(PublicDay::of).collect(),
+        last_24h: views::last_day(meta, project, env, now)?,
         response_p95_ms,
+        response_times,
+        calendar: if detail {
+            views::calendar(meta, project, env, now)?
+        } else {
+            Vec::new()
+        },
         slo: report.and_then(|r| r.slo).map(|s| PublicSlo {
             target: s.target,
             availability: s.availability,
@@ -668,7 +748,10 @@ fn component(
 }
 
 /// What the page of `project` (named `name`) shows for `components`, as
-/// of `now`: only public fields.
+/// of `now`: only public fields. Its `url` is left empty: linking the app
+/// is each page's own choice. `detail` adds what only the app's own page
+/// shows (its response times and its calendar): the instance page, with up
+/// to 20 apps, stays light without it.
 ///
 /// # Errors
 /// When the store cannot be read.
@@ -677,6 +760,7 @@ pub fn public(
     project: &str,
     name: &str,
     components: &[Component],
+    detail: bool,
     now: DateTime<Utc>,
 ) -> Result<Public, Error> {
     let t = now.timestamp();
@@ -699,7 +783,7 @@ pub fn public(
         .map_err(storage)?;
     let lines = components
         .iter()
-        .map(|c| component(meta, project, c, &open, &windows, now))
+        .map(|c| component(meta, project, c, &open, &windows, detail, now))
         .collect::<Result<Vec<_>, _>>()?;
 
     // Announcements about a shown component, with public names only.
@@ -791,6 +875,7 @@ pub fn public(
     let (state, since) = overall(&lines, &list, &incidents);
     Ok(Public {
         name: name.to_owned(),
+        url: None,
         state,
         since,
         generated_at: t,
@@ -874,6 +959,10 @@ impl Command for GetPublic {
             .ok_or(Error::NotFound)?;
         let p = project(host, &row.project).await?;
         let s = settings_of(&row, &monitored(meta, &p.id));
-        public(meta, &p.id, &p.name, &s.components, Utc::now())
+        let mut v = public(meta, &p.id, &p.name, &s.components, true, Utc::now())?;
+        if s.link {
+            v.url = app_address(meta, &p.id);
+        }
+        Ok(v)
     }
 }

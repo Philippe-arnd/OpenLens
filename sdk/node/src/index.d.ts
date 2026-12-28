@@ -4,6 +4,8 @@ export interface Dimensions {
   plan?: string;
   /** When the account was created (RFC 3339 or a Date): its signup. `identify` only. */
   created_at?: string | Date;
+  /** The seats the account pays. `identify` only. */
+  seats?: number;
 }
 export interface Options {
   host: string;
@@ -18,6 +20,28 @@ export interface Options {
   /** Stats window in seconds: 60, 300 or 600 (anything else is ignored). Default: the window the
    * server advertises in `x-openlens-stats-window`, else 600. Set it only to pin one (D-091). */
   statsWindowSeconds?: number;
+  /** An API token with the `write` scope on the project, for `subscription()` only. Keep it secret. */
+  token?: string;
+  /** The project's id, for `subscription()`. Default: "default". */
+  project?: string;
+}
+/** What a subscription became, for `subscription()`. No card, no billing address. */
+export interface Subscription {
+  /** The account that pays, as `identify` names it. */
+  account: string;
+  /** The subscription's id. Default: the account. */
+  subscription?: string;
+  plan?: string;
+  /** What one interval costs, seats included, in units of the currency (49.9, not 4990). */
+  amount: number;
+  /** ISO 4217 code. */
+  currency: string;
+  /** Default: "month". */
+  interval?: "month" | "quarter" | "year";
+  status: "trialing" | "active" | "past_due" | "paused" | "canceled";
+  seats?: number;
+  /** When it changed (RFC 3339 or a Date). Default: now. */
+  at?: string | Date;
 }
 /** Request context the middleware puts on `req.openlens`. */
 export interface RequestContext { traceId?: string; sessionId?: string }
@@ -48,10 +72,23 @@ export declare const SESSION_HEADER: "x-openlens-session";
 export declare const MAX_CLIENT_HOSTS: number;
 /** Data-store kinds measured per route by `instrumentPg` and `captureOutgoing` (#772). */
 export declare const STORE_KINDS: readonly string[];
+/** What a person did with an answer of an AI feature. */
+export type AiOutcome = "shown" | "accepted" | "edited" | "rejected" | "retried" | "abandoned";
+/** Labels of the answer: letters, digits and `-_.:/@+`, 64 at most. */
+export interface AiOutcomeOptions {
+  promptVersion?: string;
+  model?: string;
+  /** Your own id of the answer: its outcomes count once. */
+  id?: string;
+  /** From `req.openlens`: whether the success event followed is read per session. */
+  sessionId?: string;
+}
 export declare class OpenLens {
   constructor(opts: Options);
   capture(distinctId: string, event: string, properties?: Record<string, unknown>): void;
   feature(distinctId: string, key: string, properties?: Record<string, unknown>): void;
+  /** What became of one answer of an AI feature (`$ai_outcome`). Never the prompt nor the answer. */
+  aiOutcome(distinctId: string, feature: string, outcome: AiOutcome, opts?: AiOutcomeOptions): void;
   identify(distinctId: string, dims?: Dimensions): void;
   isEnabled(flag: string, distinctId: string, dims?: Dimensions): Promise<boolean>;
   /** Send a server exception as `$error` (`$kind: "server"`). */
@@ -78,6 +115,8 @@ export declare class OpenLens {
   expressErrors(): (err: unknown, req: any, res: any, next: (err?: unknown) => void) => void;
   /** Job check-in at the end of a cron or background job; false on any error, never throws. */
   checkIn(slug: string, opts?: { status?: "ok" | "error"; ms?: number; expectEvery?: number }): Promise<boolean>;
+  /** What a subscription became, from your billing webhooks; needs `token`. False on any error, never throws. */
+  subscription(change: Subscription): Promise<boolean>;
   /** Send queued events now; `all` also sends the stats of the open window. */
   flush(all?: boolean): Promise<void>;
   shutdown(): Promise<void>;

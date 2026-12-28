@@ -323,11 +323,21 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
-    let (ctx, paths, said, health) = tokio::join!(
+    // Its searches with no result and the help asked for (#1104).
+    let searches = async {
+        if tab == "overview" {
+            let env = &f.environment;
+            crate::api::signals::searches_for(&state, &headers, &p.id, Some(&current), env).await
+        } else {
+            None
+        }
+    };
+    let (ctx, paths, said, health, searches) = tokio::join!(
         openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &current),
         paths,
         said,
-        health
+        health,
+        searches
     );
     let mut ctx = match ctx {
         Ok(Some(c)) => {
@@ -403,6 +413,7 @@ pub(crate) async fn feature_or_download(
             paths: paths.as_ref(),
             feedback: said.as_ref(),
             health: health.as_ref(),
+            searches: searches.as_ref(),
         }),
     )
 }
@@ -491,7 +502,7 @@ async fn api_guard(
     }
 }
 
-/// `GET /api/projects/{id}/feature-map/health`: score, findings with fixes,
+/// `GET /api/projects/{id}/feature-map/health`: coverage, findings with fixes,
 /// per-feature numbers, areas and the adoption ladder (#240).
 pub(crate) async fn api_health(
     State(state): State<AppState>,
@@ -518,23 +529,30 @@ pub(crate) struct RelationsQuery {
 
 /// `GET /api/projects/{id}/feature-map/relations[?feature=]`: the
 /// relations inferred between features from 30 days of sessions (#483),
-/// on their own, or those of one feature (`featuremap.relations`).
+/// on their own, or those of one feature (`featuremap.relations`), within
+/// the caller's limits (#1149).
 pub(crate) async fn api_relations(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<crate::api::FilterQuery>,
     Query(only): Query<RelationsQuery>,
+    Query(limits): Query<crate::api::limits::LimitsQuery>,
 ) -> Response {
     use openlens_engine::commands::{Caller, Command, views};
     let (p, _, _) = match api_guard(&state, &headers, &id).await {
         Ok(x) => x,
         Err(r) => return *r,
     };
+    let pick = match limits.relations() {
+        Ok(pick) => pick,
+        Err(e) => return crate::apierr::json(StatusCode::BAD_REQUEST, e),
+    };
     let input = views::RelationsInput {
         filters: q.filters("UTC"),
         project: p.id,
         feature: only.feature,
+        pick,
     };
     view_answer(views::MapRelations::run(&state, &Caller::default(), input).await)
 }
@@ -552,7 +570,7 @@ fn view_answer(r: Result<serde_json::Value, openlens_engine::commands::Error>) -
 }
 
 /// `GET /api/projects/{id}/feature-map/overview`: `featuremap.overview`,
-/// map health's score, coverage, features, areas and ladder (#690).
+/// map health's coverage, warnings, features, areas and ladder (#690).
 pub(crate) async fn api_overview(
     State(state): State<AppState>,
     headers: HeaderMap,

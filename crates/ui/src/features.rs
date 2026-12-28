@@ -141,17 +141,6 @@ pub(crate) fn table_card(
     }
 }
 
-/// The tone and word of a map health score.
-fn health_tone(score: u8) -> (&'static str, &'static str) {
-    if score >= 80 {
-        ("good", "Healthy")
-    } else if score >= 50 {
-        ("warn", "Needs work")
-    } else {
-        ("bad", "Unhealthy")
-    }
-}
-
 /// A finding's message, its `backticked` words as code (the engine
 /// writes them for agents, in Markdown).
 fn ticks(text: &str) -> Markup {
@@ -197,42 +186,45 @@ pub(crate) fn finding_anchor(kind: &str, feature: Option<&str>) -> String {
     format!("finding-{kind}-{key}")
 }
 
-/// The measured health of the map (#240, #551): the score as a lead card,
-/// the findings as a ranked list in the order given (highest impact
-/// first), each with its suggested change folded (the agent files the
-/// ticket and records its link, D-166); then the
-/// areas and the adoption ladder as tables.
+/// The map against real usage (#240, #551): the share of pages and clicks
+/// it covers and the count of warnings as a lead card, with no score and
+/// no word on them (D-253); the findings as a ranked list in the order
+/// given (the warnings first, then the highest impact), each with its
+/// suggested change folded (the agent files the ticket and records its
+/// link, D-166); then the areas and the adoption ladder as tables.
 pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
-    let (tone, word) = health_tone(h.score);
+    let listed = h.findings.len();
     html! {
         section.map-health aria-labelledby="health-h" {
             div.focus-grid {
                 article.card.lead {
                     div.lead-top {
-                        span class={ "tag tone-" (tone) } { (icon(if tone == "good" { "task" } else { "alert" })) (word) }
-                        span.muted.small { (h.findings.len()) " findings" }
+                        span.tag.tone-info { (h.warnings) (if h.warnings == 1 { " warning" } else { " warnings" }) }
+                        span.muted.small { (listed) " findings listed"
+                            @if h.findings_left_out > 0 { ", " (h.findings_left_out) " more" }
+                        }
                     }
                     div.lead-text {
                         h2 #health-h { "Map health, last 30 days" }
-                        p.score { strong { (h.score) } small { " / 100" } }
-                        svg.progress role="img" aria-label={ "Score " (h.score) " out of 100" } viewBox="0 0 100 6" preserveAspectRatio="none" {
+                        p.score { strong { (ranged(h.coverage, h.coverage_range)) } }
+                        svg.progress role="img" aria-label={ (pct(h.coverage)) " of pages and clicks covered" } viewBox="0 0 100 6" preserveAspectRatio="none" {
                             rect.track width="100" height="6" {}
-                            rect.bar width=(h.score.min(100)) height="6" {}
+                            rect.bar width=(format!("{:.1}", (h.coverage * 100.0).clamp(0.0, 100.0))) height="6" {}
                         }
-                        p.evidence { (pct(h.coverage)) " of pages and clicks belong to a feature." }
+                        p.evidence { "of " (compact(h.interactions)) " pages and clicks belong to a feature." }
                     }
                     (crate::cost::unavailable_note(&h.unavailable_days))
                     div.next {
                         (icon("idea"))
                         div {
-                            strong { "How it is scored" }
-                            p { "100, minus up to 40 for pages and clicks no feature claims, 10 per error and 4 per warning. Agents read the same report with " code { "openlens-cli features lint --live" } "." }
+                            strong { "How to read it" }
+                            p { "A warning means that the map and the usage say two different things. Each finding gives its numbers; you decide which ones matter. Agents read the same report with " code { "openlens-cli features lint --live" } "." }
                         }
                     }
                 }
                 @if h.findings.is_empty() {
                     div.card.pad.focus-empty {
-                        p { strong { "Nothing to fix." } " Every feature is used, its success fires and no route overlaps." }
+                        p { strong { "Nothing to report." } " Every feature was used, its success event came and no route overlaps." }
                     }
                 } @else {
                     div.card.ranked.findings {
@@ -243,7 +235,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                                     div {
                                         h3 { span.sr-only { "Finding " (i + 1) ": " } (ticks(&f.message)) }
                                         div.meta {
-                                            span class={ "tag tone-" (match f.level { "error" => "bad", "warning" => "warn", _ => "info" }) } title=(f.level) {
+                                            span class={ "tag tone-" (if f.level == "warning" { "warn" } else { "info" }) } title=(f.level) {
                                                 (icon("alert")) span.sr-only { (f.level) ": " } (f.kind.replace('_', " "))
                                             }
                                             span { (f.evidence) }
@@ -280,14 +272,56 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                         th scope="row" { code { (r.from) } }
                         td { code { (r.to) } }
                         td.num { (compact(r.from_users)) }
-                        td.num { strong { (pct(r.reached as f64 / r.from_users.max(1) as f64)) } }
+                        td.num { strong { (ranged(r.reached as f64 / r.from_users.max(1) as f64, r.reached_rate_range)) } }
                         td.num { (compact(r.skipped)) }
                     }
                 } },
-                html! { div.pager { span { "From the map's " code { "requires" } ": of the users of a feature, the share who went on to the one that requires it. Where most skip it, the requirement is probably wrong." } } },
+                html! { div.pager { span { "From the map's " code { "requires" } ": of the users of a feature, the share who went on to the one that requires it. The last column counts those who used the second without the first in the same 30 days." } } },
             ))
         }
         @if !h.relations.is_empty() { (relations(pid, &h.relations)) }
+        @if !h.candidates.is_empty() { (shapes(pid, &h.candidates, h.candidates_left_out)) }
+    }
+}
+
+/// The splits, merges and step orders to weigh (#1149, D-218): their
+/// numbers, and the change folded. Nothing says one should be made.
+pub(crate) fn shapes(
+    pid: &str,
+    list: &[openlens_engine::mapshape::Shape],
+    left_out: usize,
+) -> Markup {
+    let link =
+        |k: &str| html! { a href={ "/p/" (pid) "/features/" (url_enc(k)) } { code { (k) } } };
+    html! {
+        section.card.wide {
+            h2.violet { (icon("layers")) "How features are cut" }
+            div.table-scroll { table.plain {
+                thead { tr { th { "Feature" } th { "What is measured" } (th_num("Share")) (th_num("Sessions")) (th_num("Users")) th { "The change" } } }
+                tbody { @for c in list {
+                    tr {
+                        td { (link(&c.feature)) @if let Some(w) = &c.with { " with " (link(w)) } }
+                        td.small {
+                            (ticks(&c.measure))
+                            @for g in &c.groups {
+                                br; span.muted { (pct(g.share)) " (" (compact(g.users)) @if g.users == 1 { " user" } @else { " users" } "): " (g.units.iter().take(3).cloned().collect::<Vec<_>>().join(", ")) }
+                            }
+                        }
+                        td.num {
+                            (pct(c.share))
+                            @if let Some((low, high)) = c.interval { br; span.muted.small title="Its 95% interval" { (pct(low)) " to " (pct(high)) } }
+                        }
+                        td.num { (compact(c.sessions)) }
+                        td.num { (compact(c.users)) }
+                        td { details.fix { summary { (c.kind.replace('_', " ")) } pre.diff { (c.change) } } }
+                    }
+                } }
+            } }
+            p.muted.small {
+                "Splits, merges and step orders to weigh, from the sessions of the last 30 days. Whether a feature should change is yours to say."
+                @if left_out > 0 { " " (left_out) " more are not listed." }
+            }
+        }
     }
 }
 
@@ -297,7 +331,7 @@ pub(crate) fn relations(pid: &str, rels: &[openlens_engine::Relation]) -> Markup
         section.card.wide {
             h2.violet { (icon("route")) "Used with" }
             div.table-scroll { table.plain {
-                thead { tr { th { "Before" } th { "After" } (th_num("Sessions together")) (th_num("Lift")) (th_num("Comes first")) th { "Leads to value" } } }
+                thead { tr { th { "Before" } th { "After" } (th_num("Sessions together")) (th_num("Lift")) (th_num("Comes first")) th { "Success of the second" } } }
                 tbody { @for r in rels {
                     tr {
                         td { a href={ "/p/" (pid) "/features/" (url_enc(&r.first)) } { code { (r.first) } } }
@@ -305,14 +339,19 @@ pub(crate) fn relations(pid: &str, rels: &[openlens_engine::Relation]) -> Markup
                         td.num { (compact(r.together)) }
                         td.num { @if let Some(l) = r.lift { (format!("×{l:.1}")) } @else { span.muted title=(NOT_ENOUGH_PEOPLE) { "—" } } }
                         td.num { (pct(r.first_share)) }
-                        td.small { @if r.leads_to_value.is_none() { span.muted { (NOT_ENOUGH_PEOPLE) } } @else { @match (r.success_after, r.success_without) {
-                            (Some(a), Some(w)) => { @if r.leads_to_value == Some(true) { span.status.good { "yes" } " " } (pct(a)) " after vs " (pct(w)) " without" },
+                        td.small { @match (r.success_after, r.success_without) {
+                            (Some(a), Some(w)) => {
+                                (pct(a)) " of " (compact(r.sessions_after)) " after, " (pct(w)) " of " (compact(r.sessions_without)) " without"
+                                @if let Some((low, high)) = r.interval {
+                                    br; span.muted title="The 95% interval of the difference: when it holds 0, chance alone could make it" { (format!("{:+.0} to {:+.0} points", low * 100.0, high * 100.0)) }
+                                } @else if r.lift.is_none() { br; span.muted { (NOT_ENOUGH_PEOPLE) } }
+                            },
                             _ => span.muted { "—" },
-                        } } }
+                        } }
                     }
                 } }
             } }
-            p.muted.small { "From every session of the last 30 days (with the filters above). Lift: how many times more often the two are used in the same session than chance. Leads to value: the second one succeeds more often after the first, and the difference is significant." }
+            p.muted.small { "From every session of the last 30 days (with the filters above). Lift: how many times more often the two are used in the same session than chance. Success of the second: the share of the sessions in which it succeeded, after the first and without it, then the 95% interval of the difference." }
         }
     }
 }
@@ -375,15 +414,30 @@ pub(crate) fn role_matrix(
     }
 }
 
+/// A difference of two shares with its 95% interval and its p-value:
+/// "+3.1 points (−0.4 to +6.6), p = 0.041". Numbers, and no word on them
+/// (D-253).
+pub(crate) fn difference_words(d: f64, interval: Option<(f64, f64)>, p: Option<f64>) -> String {
+    let n = |v: f64| format!("{:+.1}", v * 100.0).replacen('-', "−", 1);
+    let mut out = format!("{} points", n(d));
+    if let Some((low, high)) = interval {
+        out.push_str(&format!(" ({} to {})", n(low), n(high)));
+    }
+    match p {
+        Some(p) if p < 0.001 => out.push_str(", p < 0.001"),
+        Some(p) => out.push_str(&format!(", p = {p:.3}")),
+        None => {}
+    }
+    out
+}
+
 /// One "vs baseline" cell of the variant readout.
-pub(crate) fn versus(baseline: bool, p: Option<f64>, significant: bool) -> Markup {
+pub(crate) fn versus(against: Option<&openlens_engine::ArmDifference>) -> Markup {
     html! {
-        @if baseline { span.muted { "—" } }
-        @else { @match p {
-            None => span.muted { "too few" },
-            Some(p) if significant => { span.status.good { "differs" } " p=" (format!("{p:.3}")) },
-            Some(p) => { span.muted { "no clear difference" } " p=" (format!("{p:.3}")) },
-        } }
+        @match against {
+            None => span.muted { "—" },
+            Some(a) => (difference_words(a.difference, Some(a.interval), a.p)),
+        }
     }
 }
 

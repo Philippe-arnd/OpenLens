@@ -1,7 +1,7 @@
-//! A feature's health on its page (#1062): the five signals behind the
-//! verdict, its quality targets (#1078), where people struggle on it, its
+//! A feature's health on its page (#1062): its signals, each with
+//! its sample, its quality targets (#1078), where people struggle on it, its
 //! pages with their speed and the cause of a slow one, who uses it and
-//! what changed it. The verdict and every word of it come from the
+//! what changed it. No verdict (#1147): every word comes from the
 //! engine's `features.health`; this file lays them out.
 
 use maud::{Markup, html};
@@ -10,6 +10,8 @@ use openlens_engine::feature_health::{
     DAYS, FRICTION_DAYS, FeatureHealth, MAX_GROUPS, NOT_READ, PageHealth, TargetCheck, Unread,
     targets,
 };
+
+use crate::pct;
 
 /// The class of a tone, none for muted (the figure keeps the ink).
 fn tone(t: &str) -> &'static str {
@@ -21,14 +23,29 @@ fn tone(t: &str) -> &'static str {
     }
 }
 
-/// The verdict as a tag, beside the feature's name.
+/// How it does against its targets, as a tag beside its name: how many it
+/// misses, or that it meets them all. Nothing without a target, nor when
+/// one could not be checked: the tiles and the list say it.
+pub(crate) fn target_tag(checks: &[TargetCheck]) -> Markup {
+    let of = |state: &str| checks.iter().filter(|c| c.state == state).count();
+    let (missed, met) = (of(targets::MISSED), of(targets::MET));
+    html! {
+        @if missed > 0 {
+            " " span.tag.tone-bad { (missed) @if missed == 1 { " target missed" } @else { " targets missed" } }
+        } @else if met > 0 && met == checks.len() {
+            " " span.tag.tone-good { @if met == 1 { "Target met" } @else { "Targets met" } }
+        }
+    }
+}
+
+/// [`target_tag`] of a feature's health.
 pub(crate) fn tag(h: &FeatureHealth) -> Markup {
-    html! { span class={ "tag tone-" (h.tone) } { (h.label) } }
+    target_tag(&h.targets)
 }
 
 /// The five signals, with how people feel on its pages when they asked
-/// (#1120, never weighed), then why: the reasons, what could not be
-/// checked and the windows.
+/// (#1120), then the same in sentences: the missed targets, what was
+/// measured, what could not be checked and the windows.
 pub(crate) fn signals(h: &FeatureHealth) -> Markup {
     html! {
         section.signals aria-label="Feature health signals" {
@@ -41,11 +58,11 @@ pub(crate) fn signals(h: &FeatureHealth) -> Markup {
                 }
             }
         }
-        @if !h.reasons.is_empty() || !h.unchecked.is_empty() {
+        @if !h.missed.is_empty() || !h.facts.is_empty() || !h.unchecked.is_empty() {
             details.why {
-                summary { "Why this verdict" }
+                summary { "What was measured" }
                 ul {
-                    @for r in &h.reasons { li { (r) } }
+                    @for r in h.missed.iter().chain(&h.facts) { li { (r) } }
                     @for u in &h.unchecked { li.muted { "Not checked. " (u) } }
                 }
                 p.muted.small { (h.note) }
@@ -55,12 +72,13 @@ pub(crate) fn signals(h: &FeatureHealth) -> Markup {
 }
 
 /// One target's row: its value in its state's tone, the state with the
-/// target, and what it was judged on.
+/// target, and the sample behind it.
 fn target_row(c: &TargetCheck) -> (String, &'static str, String, String) {
-    let value = c
-        .value
-        .map_or_else(|| "—".to_owned(), |v| targets::show(c.measure, v));
-    let target = targets::show(c.measure, c.target);
+    let value = c.value.map_or_else(
+        || "—".to_owned(),
+        |v| targets::show_beside(c.measure, v, c.target),
+    );
+    let target = targets::show_target(c.measure, c.target);
     let (tone, state) = match c.state {
         targets::MET => ("tone-good", format!("met, its target is {target}")),
         targets::MISSED => ("tone-bad", format!("missed, its target is {target}")),
@@ -81,7 +99,7 @@ fn target_row(c: &TargetCheck) -> (String, &'static str, String, String) {
 }
 
 /// Its quality targets (#1078, D-173), each met, missed or not checked;
-/// then the targets its last days support, stricter than its bar today,
+/// then the targets its last days support, stricter than its own today,
 /// for the agent to write into the map once a person accepts them. The
 /// map is edited in `openlens.features.yaml` or by the agent, not here.
 pub(crate) fn targets(h: &FeatureHealth) -> Markup {
@@ -93,7 +111,7 @@ pub(crate) fn targets(h: &FeatureHealth) -> Markup {
         section aria-labelledby="its-targets-h" {
             div.sec-head { h2 #its-targets-h { "Its targets" } span.lbl { "From the feature map, last " (DAYS) " days" } }
             @if h.targets.is_empty() {
-                p.empty-line { "No target in the feature map: it is judged with the fixed rules." }
+                p.empty-line { "No target in the feature map: nothing says how it should do." }
             } @else {
                 ul.card.struggle.its-pages role="list" {
                     @for c in &h.targets {
@@ -109,7 +127,7 @@ pub(crate) fn targets(h: &FeatureHealth) -> Markup {
             }
             @if !drafts.is_empty() {
                 p.small {
-                    "Its last " (DAYS) " days support stricter targets: "
+                    "Its last " (DAYS) " days support these targets: "
                     @for (i, (k, v)) in drafts.iter().enumerate() {
                         @if i > 0 { " · " }
                         code { (k) ": " (v) }
@@ -155,11 +173,29 @@ fn speed(p: &PageHealth) -> (String, &'static str, String) {
             },
             p.cause
                 .as_ref()
-                .map_or_else(|| "Slow".to_owned(), |c| c.sentence.clone()),
+                .map_or_else(|| "Slow".to_owned(), slow_in_numbers),
         ),
         "not measured" => ("—".to_owned(), "", "Not measured".to_owned()),
         NOT_READ => ("—".to_owned(), "", "Could not be read right now".to_owned()),
-        _ => (v, "", format!("Too few measurements ({})", p.samples)),
+        _ => (v, "", String::new()),
+    }
+}
+
+/// Why a page is slow, with the share of that part and its sample.
+fn slow_in_numbers(c: &openlens_engine::feature_health::SlowCause) -> String {
+    match c.share {
+        Some(share) if c.samples > 0 => format!(
+            "{} ({} of the load in {} slow {})",
+            c.sentence,
+            pct(share),
+            c.samples,
+            if c.samples == 1 {
+                "measurement"
+            } else {
+                "measurements"
+            }
+        ),
+        _ => c.sentence.clone(),
     }
 }
 
@@ -219,7 +255,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                             @let share = r.users as f64 / r.active.max(1) as f64;
                             tr {
                                 th scope="row" { (r.role) }
-                                td.bar { (crate::board::bar_with(share, &format!("{:.0}%", share * 100.0))) }
+                                td.bar { (crate::board::bar_with(share, &pct(share))) }
                             }
                         }
                     } }
@@ -242,7 +278,7 @@ pub(crate) fn people_and_changes(pid: &str, h: &FeatureHealth, ctx: &FeatureCont
                             @if i > 0 || !ctx.touched_by.is_empty() { " · " }
                             "flag "
                             a href={ "/p/" (pid) "/flags-edit?key=" (crate::url_enc(&x.flag)) } { code { (x.flag) } }
-                            @if users > 0 { " on for " (format!("{:.0}%", x.users as f64 / users as f64 * 100.0)) " of its users" }
+                            @if users > 0 { " on for " (pct(x.users as f64 / users as f64)) " of its users" }
                         }
                     }
                 }

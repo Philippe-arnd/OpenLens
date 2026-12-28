@@ -21,6 +21,8 @@
     --bad:     light-dark(oklch(52% 0.19 18),     oklch(72% 0.16 18));
     --warn:    light-dark(oklch(53% 0.12 70),     oklch(80% 0.13 80));
     --info:    light-dark(oklch(52% 0.14 245),    oklch(75% 0.11 245));
+    /* Fills of bars and dots (#1157): >= 3:1 on a card; text keeps the tones above. */
+    --fill-up: light-dark(#16a34a, #22c55e); --fill-partial: light-dark(#d97706, #facc15); --fill-down: light-dark(#dc2626, #ef4444);
     --tint: 11%;
     --r-l: 16px; --r: 12px; --r-s: 8px; --r-pill: 999px;
     --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -484,14 +486,27 @@
   html[data-nav="collapsed"] .side form.goto { display: none; }
   ul.goto-results { margin: 8px 0 16px; padding-left: 20px; line-height: 1.8; }
 
-  /* Uptime: 90 daily bars (#559), CSS only; a tooltip from the title. */
-  .uptime-days { display: flex; gap: 2px; align-items: stretch; height: 34px; margin: 4px 0 8px; }
-  .uptime-day { flex: 1 1 0; min-width: 2px; border-radius: 2px; background: color-mix(in oklab, var(--muted) 28%, transparent); }
-  .uptime-day.up { background: var(--good); }
-  .uptime-day.partial { background: var(--warn); }
-  .uptime-day.down { background: var(--bad); }
-  .uptime-day:hover { opacity: .75; }
-  @media (max-width: 480px) { .uptime-days { gap: 1px; } }
+  /* Uptime drawings (D-199): a state has its own shape too. */
+  svg.bars { display: block; width: 100%; height: 34px; fill: var(--field-line); }
+  .bars .up { fill: var(--fill-up); }
+  .bars .partial { fill: var(--fill-partial); }
+  .bars .down { fill: var(--fill-down); }
+  .bars .maintenance { fill: var(--info); }
+  .bars path:hover { opacity: .75; }
+  .legend svg.bars { width: 7px; height: 18px; }
+  .down-days { list-style: none; margin: 0 0 14px; padding: 0; columns: 260px; color: var(--ink-2); }
+  .uptime-view { margin: 6px 0 14px; }
+  .status-component h3 { margin: 0; font-size: 13px; }
+  .uptime-view p { margin: 4px 0 0; }
+  .cal-month { display: grid; grid-template-columns: 64px minmax(0, 1fr) 60px; align-items: center; gap: 2px 10px; margin: 8px 0; font-size: 13px; }
+  .cal-month svg.bars { height: 18px; }
+  .cal-month strong { text-align: right; font-variant-numeric: tabular-nums; }
+  .cal-month p { grid-column: 2 / -1; margin: 0; }
+  svg.times { display: block; width: 100%; height: 120px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .times path { stroke: var(--accent); vector-effect: non-scaling-stroke; }
+  .times .p95 { stroke: var(--ink-2); stroke-dasharray: 5 5; }
+  svg.times.key { display: inline-block; width: 24px; height: 4px; vertical-align: middle; }
+  .bar-ends { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
 }
 
 /* Availability and the error budget (#560), v2 parts. */
@@ -542,12 +557,18 @@
   .status-head p { margin: 0; }
   .status-icon { border-radius: var(--r-s); flex: none; }
   .status-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-  .status-now .tag { height: 32px; padding: 0 14px; font-size: var(--step-1); }
+  .status-state { display: inline-flex; align-items: center; gap: 8px; font-weight: 550; overflow-wrap: anywhere; }
+  .status-state .state-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--dot, var(--field-line)); }
+  .status-state.operational { --dot: var(--fill-up); } .status-state.degraded { --dot: var(--fill-partial); }
+  .status-state.down { --dot: var(--fill-down); } .status-state.maintenance { --dot: var(--info); }
+  .status-now > .status-state { font-size: var(--step-2); }
+  .status-days { margin: 6px 0 0; }
   .status-now p { margin: 0; }
   .status-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; }
   .status-line h2 { margin: 0; }
   .status-app { display: flex; align-items: center; gap: 8px; }
-  .status-component .uptime-days { margin: 14px 0 12px; }
+  .status-row { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .status-row > * { width: 100%; margin: 0; } .status-row > a { width: auto; }
   .status-figures { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
   .status-figures div { display: flex; flex-direction: column; gap: 2px; }
   .status-figures dt { font-size: 12.5px; color: var(--muted); }
@@ -556,7 +577,6 @@
   .status-list ul > li + li { border-top: 1px solid var(--line-2); padding-top: 14px; }
   .status-list p { margin: 6px 0 0; }
   .status-updates { margin: 8px 0 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
-  .status-legend { margin: 0; }
   .status-foot { border-top: 0; padding: 12px 0 0; }
   @media (max-width: 480px) { main.status .card.empty { grid-template-columns: minmax(0, 1fr); } }
 }
@@ -990,18 +1010,8 @@
   .card.lead { padding: 24px; display: flex; flex-direction: column; gap: 18px; overflow: visible; }
   .lead-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .lead-text { display: flex; flex-direction: column; gap: 8px; }
-  .lead h2 { display: block; font-size: var(--step-3); font-weight: 600; line-height: 1.18; letter-spacing: -.025em; text-wrap: balance; }
+  .lead :is(h2, h3) { display: block; font-size: var(--step-3); font-weight: 600; line-height: 1.18; letter-spacing: -.025em; text-wrap: balance; }
   .lead .evidence { margin: 0; color: var(--muted); }
-  .compare { display: grid; grid-template-columns: minmax(52px, auto) minmax(0, 1fr) minmax(64px, auto); align-items: center;
-    gap: 10px 12px; margin: 0; font-size: 13px; }
-  .compare dt { color: var(--muted); font: 12.5px/1.3 var(--mono); }
-  .compare dd { margin: 0; }
-  .compare svg { display: block; width: 100%; height: 10px; }
-  .compare .bg { fill: var(--line-2); }
-  .compare .fg { fill: color-mix(in oklab, var(--ink) 30%, var(--line)); }
-  .compare .fg.bad { fill: var(--bad); } .compare .fg.good { fill: var(--good); }
-  .compare .v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .compare .v small { display: block; color: var(--muted); font-weight: 400; font-size: 12.5px; }
   .next { display: flex; gap: 12px; padding: 14px 16px; border-radius: var(--r); background: var(--raised); border: 1px solid var(--line-2); }
   .next strong { display: block; margin-bottom: 2px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
   .next p { margin: 0; color: var(--ink-2); }
@@ -1011,7 +1021,7 @@
   .row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 4px 12px; padding: 14px; border-radius: var(--r); }
   .row + .row { border-top: 1px solid var(--line-2); }
   .row:hover { background: var(--raised); }
-  .row .rank { padding-top: 3px; }
+  .row.finding { grid-template-columns: minmax(0, 1fr); }
   .row h3 { font-size: var(--step-1); font-weight: 550; line-height: 1.35; letter-spacing: -.01em; }
   .row .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 12.5px; color: var(--muted); }
   .row .step { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
@@ -1045,8 +1055,6 @@
   .delta { display: inline-flex; align-items: center; gap: 3px; font-weight: 550; font-variant-numeric: tabular-nums; }
   .delta.bad { color: var(--bad); } .delta.good { color: var(--good); } .delta.flat { color: var(--muted); }
   .delta .icon { width: 13px; height: 13px; }
-  .kpi.is-alert { border-color: color-mix(in oklab, var(--bad) 45%, var(--line)); }
-  .kpi.is-alert .kpi-value { color: var(--bad); }
   .kpi-value .at-risk { color: var(--warn); }
   .kpi-slot > .info { position: absolute; top: 14px; right: 12px; z-index: 1; display: inline-grid; place-items: center;
     width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: help; }
@@ -1108,7 +1116,7 @@
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .tchart { display: block; width: 100%; height: auto; overflow: visible; }
   .tchart text { font-size: 11px; fill: var(--muted); }
-  .tchart .grid { stroke: var(--line-2); }
+  .tchart .grid { stroke: var(--line-2); } .tchart .band { fill: var(--accent); opacity: .12; }
   .tr .prev { fill: none; stroke: var(--muted); stroke-width: 2; stroke-dasharray: 5 4; }
   .tchart .end, .tchart .b { font-weight: 600; fill: var(--ink); }
   .tchart .end { font-size: 12px; }
@@ -1215,7 +1223,7 @@
     .spark .bar:nth-child(n+14) { animation-delay: 260ms; }
     @keyframes grow-y { from { scale: 1 0; } }
 
-    .barcell .fg, .compare .fg, .fill rect, svg.progress .bar, svg.budget-meter .fill {
+    .barcell .fg, .fill rect, svg.progress .bar, svg.budget-meter .fill {
       transform-box: fill-box; transform-origin: left; animation: grow-x 700ms 200ms var(--ease-out) both;
     }
     @keyframes grow-x { from { scale: 0 1; } }
@@ -1226,12 +1234,7 @@
     .heat tbody tr:nth-child(n+6) .hc { animation-delay: 300ms; }
     @keyframes fade { from { opacity: 0; } }
 
-    /* Emphasis: the alerting number rings twice, its arrow nudges once */
-    .kpi.is-alert { animation: alert-ring 1.6s 600ms var(--ease-out) 2; }
-    @keyframes alert-ring {
-      0% { box-shadow: var(--shadow), 0 0 0 0 color-mix(in oklab, var(--bad) 35%, transparent); }
-      100% { box-shadow: var(--shadow), 0 0 0 10px color-mix(in oklab, var(--bad) 0%, transparent); }
-    }
+    /* Emphasis: a number's arrow nudges once */
     .kpi .delta .icon { animation: nudge 500ms 650ms var(--ease-spring) both; }
     @keyframes nudge { from { opacity: 0; translate: 0 3px; } }
 
@@ -1478,7 +1481,7 @@
   /* Uptime: one big status line, the word next to a coloured dot. */
   .state-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 4px;
     font-size: var(--step-3); font-weight: 600; letter-spacing: -.02em; color: var(--tone, var(--muted)); }
-  .state-line.good { --tone: var(--good); } .state-line.bad { --tone: var(--bad); } .state-line.warn { --tone: var(--warn); }
+  .state-line.good { --tone: var(--good); } .state-line.bad { --tone: var(--bad); } .state-line.info { --tone: var(--info); }
   .state-line .state-dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--tone, var(--muted));
     box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone, var(--muted)) 18%, transparent); }
   .state-line .since { font-size: var(--step-0); font-weight: 400; letter-spacing: 0; color: var(--muted); }
@@ -1512,7 +1515,7 @@
 
 /* Product and instance screens (#551) */
 @layer components {
-  /* Feature map: the health score as a lead card, its findings ranked. */
+  /* Feature map: the share covered as a lead card, its findings ranked. */
   .map-health { container-type: inline-size; margin: 0 0 16px; }
   .map-health .score { display: flex; align-items: baseline; gap: 6px; margin: 0; }
   .map-health .score strong { font-size: var(--step-4); font-weight: 600; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }

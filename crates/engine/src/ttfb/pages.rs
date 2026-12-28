@@ -1,9 +1,10 @@
 //! Where a slow first byte went, per page (#971): the pages with the most
-//! slow first bytes, each with its own share per cause and median parts.
-//! A server-led page is compared with the app's route that serves it: the
+//! slow first bytes, each with its own largest parts and medians.
+//! A page whose server side leads is put next to the app's route that
+//! serves it: the
 //! GET route template that matches its path (`/products/:id`,
 //! `/products/{id}`, `/docs/*`), the most specific first. When no route
-//! matches, it is compared with every GET route pooled, and
+//! matches, it is put next to every GET route pooled, and
 //! [`PageTtfb::pooled`] says so.
 
 use std::collections::HashMap;
@@ -21,8 +22,8 @@ pub const MAX_PAGES: usize = 10;
 pub struct PageTtfb {
     /// The page's path.
     pub path: String,
-    /// Its server side was compared with every GET route of the app
-    /// pooled: no route template matches the page.
+    /// Its server time is next to every GET route of the app pooled: no
+    /// route template matches the page.
     pub pooled: bool,
     /// The page's breakdown: its [`TtfbBreakdown::route`] is the route
     /// template matched, when one is.
@@ -40,8 +41,7 @@ impl PageTtfb {
     }
 }
 
-/// The breakdown of each page with at least
-/// [`crate::insights::MIN_GROUP`] slow measurements, most first, at most
+/// The breakdown of each page, most slow measurements first, at most
 /// [`MAX_PAGES`].
 pub(super) fn by_page(samples: &[Sample]) -> Vec<(String, TtfbBreakdown)> {
     let mut groups: HashMap<&str, Vec<Sample>> = HashMap::new();
@@ -52,7 +52,6 @@ pub(super) fn by_page(samples: &[Sample]) -> Vec<(String, TtfbBreakdown)> {
     }
     let mut out: Vec<(String, TtfbBreakdown)> = groups
         .into_iter()
-        .filter(|(_, v)| v.len() as i64 >= crate::insights::MIN_GROUP)
         .filter_map(|(p, v)| Some((p.to_owned(), TtfbBreakdown::of(&v)?)))
         .collect();
     out.sort_by(|a, b| {
@@ -64,26 +63,23 @@ pub(super) fn by_page(samples: &[Sample]) -> Vec<(String, TtfbBreakdown)> {
     out
 }
 
-/// A page's breakdown with its server side compared with its own route,
-/// else with `pooled` (the p95 of every GET route).
+/// A page's breakdown with, when its server side leads, the p95 of its own
+/// route, else `pooled` (the p95 of every GET route).
 pub(super) fn compare(
     path: String,
     page: TtfbBreakdown,
     gets: &[RouteStat],
     pooled: Option<f64>,
 ) -> PageTtfb {
-    let server_led = page.leading() == Some("server");
-    let matched = if server_led {
-        route_for(gets, &path)
-    } else {
-        None
-    };
-    let (breakdown, pooled) = match matched {
-        Some(r) => (
+    let (breakdown, pooled) = if page.leading() != Some("server") {
+        (page, false)
+    } else if let Some(r) = route_for(gets, &path) {
+        (
             page.compared_with(Some(r.p95()), Some(r.route.clone())),
             false,
-        ),
-        None => (page.with_routes(pooled), server_led && pooled.is_some()),
+        )
+    } else {
+        (page.compared_with(pooled, None), pooled.is_some())
     };
     PageTtfb {
         path,
@@ -196,8 +192,8 @@ mod tests {
             })
             .collect();
         let page = TtfbBreakdown::of(&slow_server).unwrap();
-        // The page's own route is slow: the app. Every route pooled is
-        // fast: it would have said the proxy.
+        // The page's own route is slow; every route pooled is fast, and
+        // would have said the time goes in front of the app.
         let mut product = get("/products/:id", 50);
         product.buckets = vec![0; crate::routes::BUCKETS];
         product.buckets[11] = 50;
@@ -205,11 +201,11 @@ mod tests {
         let gets = [product];
         let own = compare("/products/7".into(), page.clone(), &gets, Some(25.0));
         assert_eq!(own.breakdown.route.as_deref(), Some("/products/:id"));
-        assert_eq!(own.breakdown.side(), Some("app"));
+        assert!(own.breakdown.app_get_p95_ms > Some(25.0));
         assert!(!own.pooled);
         let other = compare("/pricing".into(), page, &gets, Some(25.0));
         assert!(other.pooled && other.breakdown.route.is_none());
-        assert_eq!(other.breakdown.side(), Some("proxy"));
+        assert_eq!(other.breakdown.app_get_p95_ms, Some(25.0));
         assert!(
             other.sentence().contains("No route"),
             "{}",

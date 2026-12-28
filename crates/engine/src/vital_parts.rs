@@ -2,7 +2,8 @@
 //! says about the slow measurements of the worst pages. The guilty
 //! elements (selectors), the part of the vital that weighs most (LCP's four
 //! parts, INP's three) and the p75 per device class, with an `unknown` row
-//! for measurements without one and the count left out of the split (#1008).
+//! for measurements without one (#1008). However few they are: each has its
+//! count (D-253).
 //!
 //! Events of an older SDK carry none of it: every list is then empty and
 //! [`crate::vitals`] explains the vital as before.
@@ -10,7 +11,7 @@
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::vitals::{VITALS_GUIDE, WORST_PAGES, rating};
+use crate::vitals::{VITALS_GUIDE, WORST_PAGES, over_good_sql, rating};
 use crate::{Filters, Result, float, int, text};
 
 /// A part of a vital, as the SDK sends it, and the cause it points to.
@@ -133,7 +134,7 @@ pub struct Attribution {
     /// Per vital: slow measurements with parts and the sum of each part.
     pub parts: Vec<(String, i64, PartSums)>,
     /// p75 per device class (`unknown` included), every group however
-    /// small: [`Attribution::device_split`] keeps those measured enough.
+    /// small.
     pub devices: Vec<DeviceVital>,
     /// Where the slow first bytes went (#958), when one was slow.
     pub ttfb: Option<crate::ttfb::TtfbBreakdown>,
@@ -157,12 +158,9 @@ impl Attribution {
         v
     }
 
-    /// The part that weighs most, with enough measurements to say.
-    pub fn dominant_phase(&self, vital: &str) -> Option<(&'static Phase, PhaseShare)> {
+    /// The part that weighs most, with its share and its measurements.
+    pub fn heaviest_phase(&self, vital: &str) -> Option<(&'static Phase, PhaseShare)> {
         let (_, n, sums) = self.parts.iter().find(|(v, n, _)| v == vital && *n > 0)?;
-        if *n < crate::insights::MIN_GROUP {
-            return None;
-        }
         let total: f64 = sums.iter().map(|(_, s)| s.max(0.0)).sum();
         let (key, top) = sums.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
         if total <= 0.0 {
@@ -180,36 +178,25 @@ impl Attribution {
         ))
     }
 
-    /// p75 per device class of a vital with enough measurements, slowest
-    /// first and `unknown` last, and the measurements left out of it (the
-    /// groups under [`crate::insights::MIN_GROUP`]), so the reader knows
-    /// when the split is partial. No device class measured enough (an older
-    /// SDK sends none) means no split at all: nothing, and nothing left out.
-    pub fn device_split(&self, vital: &str) -> (Vec<DeviceVital>, i64) {
-        let min = crate::insights::MIN_GROUP;
-        let all: Vec<&DeviceVital> = self.devices.iter().filter(|d| d.name == vital).collect();
-        if !all
+    /// p75 per device class of a vital, slowest first and `unknown` last.
+    /// No measurement with a device class (an older SDK sends none) means
+    /// no split, rather than a lone `unknown` row.
+    pub fn device_split(&self, vital: &str) -> Vec<DeviceVital> {
+        let mut v: Vec<DeviceVital> = self
+            .devices
             .iter()
-            .any(|d| d.device != UNKNOWN_DEVICE && d.samples >= min)
-        {
-            return (Vec::new(), 0);
-        }
-        let left_out: i64 = all
-            .iter()
-            .filter(|d| d.samples < min)
-            .map(|d| d.samples.max(0))
-            .sum();
-        let mut v: Vec<DeviceVital> = all
-            .into_iter()
-            .filter(|d| d.samples >= min)
+            .filter(|d| d.name == vital)
             .cloned()
             .collect();
+        if v.iter().all(|d| d.device == UNKNOWN_DEVICE) {
+            return Vec::new();
+        }
         v.sort_by(|a, b| {
             (a.device == UNKNOWN_DEVICE)
                 .cmp(&(b.device == UNKNOWN_DEVICE))
                 .then_with(|| b.p75.total_cmp(&a.p75))
         });
-        (v, left_out)
+        v
     }
 }
 
@@ -235,14 +222,13 @@ fn facts(src: &str, w7: &str) -> String {
 /// their worst pages (the same pages as `vitals::pages`), then per vital
 /// its most frequent elements (bounded) and the sum of each part.
 fn attribution_sql(src: &str, w7: &str) -> String {
-    let min = crate::insights::MIN_GROUP;
     let slow: Vec<String> = ["LCP", "INP", "CLS"]
         .iter()
         .filter_map(|n| VITALS_GUIDE.iter().find(|g| g.name == *n))
         .map(|g| {
             format!(
                 "SELECT * FROM a WHERE name = '{n}' AND v > {good} AND path IN \
-                 (SELECT path FROM g WHERE name = '{n}' ORDER BY p75 DESC, path LIMIT {WORST_PAGES})",
+                 (SELECT path FROM g WHERE name = '{n}' ORDER BY over_good DESC, p75 DESC, path LIMIT {WORST_PAGES})",
                 n = g.name,
                 good = g.good
             )
@@ -259,9 +245,9 @@ fn attribution_sql(src: &str, w7: &str) -> String {
     let limit = TOP_ELEMENTS * WORST_PAGES * 3;
     format!(
         "WITH a AS ({facts}), \
-         g AS (SELECT name, path, approx_percentile_cont(v, 0.75) AS p75 FROM a \
+         g AS (SELECT name, path, approx_percentile_cont(v, 0.75) AS p75, {over} AS over_good FROM a \
                WHERE name IN ('LCP', 'INP', 'CLS') AND v IS NOT NULL AND path IS NOT NULL \
-               GROUP BY name, path HAVING count(*) >= {min}), \
+               GROUP BY name, path), \
          s AS ({slow}) \
          SELECT * FROM (SELECT name, path, el, kind, res, count(*) AS n, CAST(0 AS BIGINT) AS timed{nulls} \
            FROM s WHERE el IS NOT NULL GROUP BY name, path, el, kind, res ORDER BY n DESC, el LIMIT {limit}) e \
@@ -269,13 +255,13 @@ fn attribution_sql(src: &str, w7: &str) -> String {
            CAST(NULL AS VARCHAR) AS kind, CAST(NULL AS VARCHAR) AS res, count(*) AS n, \
            count(ttfb) + count(input_delay) AS timed{sums} FROM s GROUP BY name",
         facts = facts(src, w7),
+        over = over_good_sql(),
         slow = slow.join(" UNION ALL "),
     )
 }
 
 /// p75 of LCP, INP and CLS per device class, measurements without one
-/// under [`UNKNOWN_DEVICE`]. Every group, however small, so the split can
-/// say what it leaves out: four rows per vital at most, since the typed
+/// under [`UNKNOWN_DEVICE`]. Every group, however small: four rows per vital at most, since the typed
 /// column only holds phone, tablet or desktop.
 fn devices_sql(src: &str, w7: &str) -> String {
     format!(
@@ -377,50 +363,42 @@ mod tests {
         }
     }
 
-    /// The split shows measurements without a device class as `unknown`
-    /// (last, however slow) and counts the small groups it leaves out.
+    /// The split shows every class, however few its measurements, and those
+    /// without one as `unknown` (last, however slow): it adds up.
     #[test]
-    fn the_device_split_says_what_it_leaves_out() {
-        let min = crate::insights::MIN_GROUP;
+    fn the_device_split_adds_up_to_every_sample() {
         let a = Attribution {
             devices: vec![
-                dev("desktop", 1500.0, min + 10),
-                dev(UNKNOWN_DEVICE, 9000.0, min),
-                dev("phone", 4000.0, min + 20),
-                dev("tablet", 6000.0, min - 1),
+                dev("desktop", 1500.0, 18),
+                dev(UNKNOWN_DEVICE, 9000.0, 8),
+                dev("phone", 4000.0, 28),
+                dev("tablet", 6000.0, 1),
             ],
             ..Attribution::default()
         };
-        let (rows, left_out) = a.device_split("LCP");
+        let rows = a.device_split("LCP");
         let names: Vec<&str> = rows.iter().map(|d| d.device.as_str()).collect();
-        assert_eq!(names, ["phone", "desktop", UNKNOWN_DEVICE]);
-        assert_eq!(left_out, min - 1, "the small tablet group is counted");
+        assert_eq!(names, ["tablet", "phone", "desktop", UNKNOWN_DEVICE]);
+        assert_eq!(rows[0].samples, 1, "its count says how little it weighs");
         let shown: i64 = rows.iter().map(|d| d.samples).sum();
         let all: i64 = a.devices.iter().map(|d| d.samples).sum();
-        assert_eq!(shown + left_out, all, "the split adds up to every sample");
-        let (inp, inp_left_out) = a.device_split("INP");
-        assert!(inp.is_empty() && inp_left_out == 0);
+        assert_eq!(shown, all);
+        assert!(a.device_split("INP").is_empty());
     }
 
     /// An older SDK sends no device class: no split, rather than a lone
     /// `unknown` row.
     #[test]
     fn no_device_class_means_no_split() {
-        let min = crate::insights::MIN_GROUP;
         let a = Attribution {
-            devices: vec![
-                dev(UNKNOWN_DEVICE, 3000.0, min + 50),
-                dev("phone", 2000.0, min - 1),
-            ],
+            devices: vec![dev(UNKNOWN_DEVICE, 3000.0, 58)],
             ..Attribution::default()
         };
-        let (rows, left_out) = a.device_split("LCP");
-        assert!(rows.is_empty());
-        assert_eq!(left_out, 0);
+        assert!(a.device_split("LCP").is_empty());
     }
 
     #[test]
-    fn the_heaviest_part_wins_once_measured_enough() {
+    fn the_heaviest_part_comes_with_its_share_and_its_sample() {
         let sums = |d: f64| {
             vec![
                 ("ttfb", 300.0),
@@ -433,14 +411,15 @@ mod tests {
             parts: vec![("LCP".into(), 20, sums(3000.0))],
             ..Attribution::default()
         };
-        let (p, share) = a
-            .dominant_phase("LCP")
-            .map(|(p, s)| (p.cause, s.share))
+        let (cause, share, n) = a
+            .heaviest_phase("LCP")
+            .map(|(p, s)| (p.cause, s.share, s.samples))
             .unwrap_or_default();
-        assert_eq!(p, "load");
+        assert_eq!((cause, n), ("load", 20));
         assert!(share > 0.5);
+        // Two measurements say it too, with their count (D-253).
         a.parts = vec![("LCP".into(), 2, sums(3000.0))];
-        assert!(a.dominant_phase("LCP").is_none(), "too few measurements");
-        assert!(a.dominant_phase("INP").is_none());
+        assert_eq!(a.heaviest_phase("LCP").map(|(_, s)| s.samples), Some(2));
+        assert!(a.heaviest_phase("INP").is_none());
     }
 }

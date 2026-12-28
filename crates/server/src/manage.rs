@@ -54,7 +54,10 @@ pub(crate) async fn flag_page(
     let Some(p) = project(&state, &id).await else {
         return not_found();
     };
-    let flags = crate::flags::load(&state, &p.id).await;
+    let flags = match crate::flags::read(&state, &p.id).await {
+        Ok(f) => f,
+        Err(e) => return crate::flags::unread(&e),
+    };
     let current = q
         .key
         .as_deref()
@@ -188,7 +191,11 @@ pub(crate) async fn flag_save(
         }
         Err(e) => variant_err.or(Some(e)),
     };
-    let existing = crate::flags::load(&state, &p.id).await;
+    // Unread, the flag would be saved without its user list.
+    let existing = match crate::flags::read(&state, &p.id).await {
+        Ok(f) => f,
+        Err(e) => return crate::flags::unread(&e),
+    };
     // The user list comes from the churn page (#269): keep it on edit.
     if let Some(old) = existing.iter().find(|x| x.key == f.original) {
         flag.users.clone_from(&old.users);
@@ -306,6 +313,11 @@ pub(crate) struct SurveyForm {
     target_feature: String,
     #[serde(default)]
     target_step: String,
+    /// What makes an account at risk, as typed; empty is no limit.
+    #[serde(default)]
+    target_idle_days: String,
+    #[serde(default)]
+    target_min_drop: String,
 }
 
 /// `POST /p/{id}/surveys-edit`. A follow-up question (one with a target)
@@ -339,6 +351,13 @@ pub(crate) async fn survey_save(
             cohort: f.cohort.trim().to_owned(),
             feature: Some(f.target_feature.trim().to_owned()).filter(|x| !x.is_empty()),
             step: Some(f.target_step.trim().to_owned()).filter(|x| !x.is_empty()),
+            // An unreadable number is 0, which the check refuses.
+            idle_days: Some(f.target_idle_days.trim())
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse().unwrap_or(0)),
+            min_drop: Some(f.target_min_drop.trim())
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse().unwrap_or(0)),
         }),
     };
     let existing = crate::surveys::load(&state, &p.id).await;

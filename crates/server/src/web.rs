@@ -162,6 +162,10 @@ pub(crate) fn routes() -> Router<AppState> {
             post(crate::next_actions::approve),
         )
         .route(
+            "/p/{project}/actions/{action}/ask",
+            post(crate::next_actions::ask_more),
+        )
+        .route(
             "/p/{project}/actions/{action}/dismiss",
             post(crate::next_actions::dismiss),
         )
@@ -228,7 +232,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route(
             "/p/{project}/churn/{file}",
-            get(crate::explore::at_risk_export),
+            get(crate::explore::quiet_export),
         )
         .route("/p/{project}/revenue", get(crate::explore::revenue))
         .route(
@@ -733,11 +737,12 @@ async fn pages_page(
     };
     // The list runs `pages.list`, as the MCP `pages` tool does (#961).
     let struggle = crate::features::struggle(&state, &p.id, &f.environment);
-    let (b, list, vitals, struggle) = tokio::join!(
+    let (b, list, vitals, struggle, searches) = tokio::join!(
         openlens_engine::filter_options(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
         pages_for(&state, &p, f.clone()),
         openlens_engine::vitals(&state.query, &p.id, &f, map.as_ref().map(|(m, _)| m)),
-        struggle
+        struggle,
+        crate::api::signals::searches_for(&state, &headers, &p.id, None, &f.environment)
     );
     // The vitals are a column: without them the page still shows the rest.
     let vitals = vitals.unwrap_or_default();
@@ -750,7 +755,15 @@ async fn pages_page(
             crate::environments::offer(&state, &p.id, &mut b, &f.environment).await;
             html(
                 StatusCode::OK,
-                openlens_ui::pages(&info, &b, &l, &vitals, struggle.ok().as_ref(), &f),
+                openlens_ui::pages(
+                    &info,
+                    &b,
+                    &l,
+                    &vitals,
+                    struggle.ok().as_ref(),
+                    searches.as_ref(),
+                    &f,
+                ),
             )
         }
         (Err(e), _) | (_, Err(e)) => html(

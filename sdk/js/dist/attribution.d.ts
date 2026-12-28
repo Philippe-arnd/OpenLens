@@ -37,6 +37,14 @@ export type Labelled = Pick<El, "getAttribute" | "hasAttribute">;
  * not type them.
  */
 export declare function authorLabel(up: Labelled[]): string;
+/** What [`unnamed`] reads of a control. */
+export type Control = Pick<ParentNode, "querySelector"> & {
+    matches(selector: string): boolean;
+};
+/** Whether a clicked control has no name an agent or a screen reader could
+ * read (#1094, D-233): no `name` (its text, or its author label), no
+ * labelling element, no labelled part. */
+export declare function unnamed(el: Control, name: string): boolean;
 /**
  * A short CSS selector for `el`: up to 3 steps, stopping at an id, cut to
  * [`MAX_SELECTOR`] characters. No text, no attribute value. Under

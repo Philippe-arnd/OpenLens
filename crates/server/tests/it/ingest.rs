@@ -411,3 +411,31 @@ async fn scripts_and_assets_are_compressed_but_ingestion_answers_are_not() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["accepted"], 2);
 }
+
+/// A chunk the server could not store is not "already imported": the CLI
+/// skips those, and its events would be lost.
+#[tokio::test]
+async fn an_import_that_was_not_stored_is_taken_again() {
+    let h = harness();
+    let send = || {
+        let st = h.state.clone();
+        async move {
+            let line = r#"{"event":"entry_saved","distinct_id":"old1","timestamp":"2026-10-02T09:00:00Z"}"#;
+            let req = Request::post("/api/projects/default/import")
+                .header("authorization", "Bearer adm_test")
+                .body(Body::from(line))
+                .unwrap();
+            router(st).oneshot(req).await.unwrap().status()
+        }
+    };
+    let writer = h.state.writer.clone();
+    let broken = std::thread::spawn(move || {
+        let _held = writer.lock().unwrap();
+        panic!("a writer that fails");
+    });
+    assert!(broken.join().is_err());
+    assert_eq!(send().await, StatusCode::SERVICE_UNAVAILABLE);
+    h.state.writer.clear_poison();
+    assert_eq!(send().await, StatusCode::OK, "it was never stored");
+    assert_eq!(send().await, StatusCode::CONFLICT);
+}

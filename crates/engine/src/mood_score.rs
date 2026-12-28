@@ -5,12 +5,13 @@
 //! share links never hold one.
 //!
 //! The net score is the share of *Great* minus the share of *Not great*,
-//! from −100 to +100. It needs [`MIN_ANSWERS`] answers; below, the board
-//! says *Not enough answers* with the count. Its range is the 95% normal
-//! interval of a difference of two shares of the same answers, computed
-//! with one answer more at each level: honest with a few dozen answers,
-//! and never empty, even when every answer is the same. Two windows are
-//! called better or worse only when their difference is beyond chance.
+//! from −100 to +100, given from the first answer with the count (D-215):
+//! its range says how little a few answers mean. The range is the 95%
+//! normal interval of a difference of two shares of the same answers,
+//! computed with one answer more at each level: honest with a few dozen
+//! answers, and never empty, even when every answer is the same. Two
+//! windows are compared by their difference and its own range; whether
+//! that is better or worse is the reader's to say.
 //!
 //! The same answers are read per feature (an answer's feature is its
 //! page's, D-177), per account and per person (#1120). An account's figure
@@ -29,10 +30,6 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{Filters, Result, Span, int, text};
-
-/// The fewest answers a score is computed from (#1084): below, *Not
-/// enough answers*. Also the fewest a day needs for a point of the curve.
-pub const MIN_ANSWERS: i64 = 10;
 
 /// The normal quantile of a 95% range.
 const Z: f64 = 1.96;
@@ -54,7 +51,8 @@ pub struct Answers {
     pub shown: i64,
 }
 
-/// A net score, −100 to +100, with its 95% range.
+/// A net score, −100 to +100, with its 95% range; or the difference of
+/// two scores, in points (−200 to +200), with the range of the difference.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Net {
     /// The share of *Great* minus the share of *Not great*, × 100.
@@ -63,18 +61,6 @@ pub struct Net {
     pub low: f64,
     /// The highest the score likely is.
     pub high: f64,
-}
-
-/// How the score moved against the window before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Move {
-    /// Higher, beyond chance.
-    Better,
-    /// Lower, beyond chance.
-    Worse,
-    /// A difference chance alone could make.
-    Same,
 }
 
 impl Answers {
@@ -93,11 +79,11 @@ impl Answers {
     }
 
     /// The net score, −1 to 1, with one answer more at each level, and
-    /// the variance of its estimate (D-178): never zero. None below
-    /// [`MIN_ANSWERS`].
+    /// the variance of its estimate (D-178): never zero. None without an
+    /// answer.
     fn adjusted(&self) -> Option<(f64, f64)> {
         let n = self.answers();
-        if n < MIN_ANSWERS {
+        if n < 1 {
             return None;
         }
         let [not_great, _, great] = self.levels;
@@ -107,8 +93,8 @@ impl Answers {
         Some((d, (g + b - d * d) / m))
     }
 
-    /// The net score and its range; none below [`MIN_ANSWERS`]. The
-    /// range always holds the score.
+    /// The net score and its range; none without an answer. The range
+    /// always holds the score.
     #[must_use]
     pub fn net(&self) -> Option<Net> {
         let (d, var) = self.adjusted()?;
@@ -123,19 +109,18 @@ impl Answers {
     }
 }
 
-/// How `now` moved against `before`: better or worse when the difference
-/// of their scores is beyond chance (two-sided, [`crate::stats::ALPHA`]),
-/// else the same. None unless both have [`MIN_ANSWERS`].
+/// The score of `now` less the one of `before`, in points, with the 95%
+/// range of the difference: a range that holds 0 is a difference chance
+/// alone could make. None unless both have an answer.
 #[must_use]
-pub fn moved(now: &Answers, before: &Answers) -> Option<Move> {
+pub fn change(now: &Answers, before: &Answers) -> Option<Net> {
     let ((d1, v1), (d0, v0)) = (now.adjusted()?, before.adjusted()?);
-    let z = (d1 - d0) / (v1 + v0).sqrt();
-    Some(if crate::stats::p_from_z(z) >= crate::stats::ALPHA {
-        Move::Same
-    } else if z > 0.0 {
-        Move::Better
-    } else {
-        Move::Worse
+    let score = now.net()?.score - before.net()?.score;
+    let (d, margin) = (d1 - d0, Z * (v1 + v0).sqrt());
+    Some(Net {
+        score,
+        low: ((d - margin).max(-2.0) * 100.0).min(score),
+        high: ((d + margin).min(2.0) * 100.0).max(score),
     })
 }
 
@@ -155,16 +140,14 @@ pub struct MoodScore {
     /// The share of the prompts shown that got an answer, 0 to 1; none
     /// when no prompt was shown.
     pub answer_rate: Option<f64>,
-    /// The answers a score needs ([`MIN_ANSWERS`]).
-    pub needed: i64,
-    /// The net score with its range, −100 to +100; none with fewer
-    /// answers than `needed`: *Not enough answers*.
+    /// The net score with its range, −100 to +100; none without an
+    /// answer.
     pub net: Option<Net>,
-    /// The window before's net score, when it had enough answers.
+    /// The window before's net score; none without an answer in it.
     pub before: Option<Net>,
-    /// How the score moved against the window before; none unless both
-    /// had enough answers.
-    pub moved: Option<Move>,
+    /// The difference between the two scores, in points, with the range
+    /// of the difference; none unless both have an answer.
+    pub change: Option<Net>,
 }
 
 impl MoodScore {
@@ -184,10 +167,9 @@ impl MoodScore {
             answers: now.answers(),
             shown: now.shown,
             answer_rate: now.answer_rate(),
-            needed: MIN_ANSWERS,
             net: now.net(),
             before: before.net(),
-            moved: moved(&now, &before),
+            change: change(&now, &before),
         })
     }
 }
@@ -271,18 +253,14 @@ pub(crate) fn answers_of(r: &Map<String, Value>) -> Answers {
 }
 
 /// How the people of one account feel (#1120): only from [`MIN_PEOPLE`]
-/// different people who answered, the score with its range from
-/// [`MIN_ANSWERS`] answers.
+/// different people who answered, the score with its range.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct GroupMood {
     /// Different people who answered.
     pub people: i64,
     /// Their answers.
     pub answers: i64,
-    /// The answers a score needs ([`MIN_ANSWERS`]).
-    pub needed: i64,
-    /// The net score with its range, −100 to +100; none with fewer
-    /// answers than `needed`.
+    /// The net score with its range, −100 to +100.
     pub net: Option<Net>,
 }
 
@@ -294,7 +272,6 @@ impl GroupMood {
         (people >= MIN_PEOPLE).then(|| Self {
             people,
             answers: a.answers(),
-            needed: MIN_ANSWERS,
             net: a.net(),
         })
     }
@@ -447,9 +424,12 @@ mod tests {
     }
 
     #[test]
-    fn below_ten_answers_there_is_no_score() {
-        assert_eq!(answers(3, 3, 3).net(), None);
-        assert!(answers(3, 3, 4).net().is_some());
+    fn a_few_answers_give_a_score_whose_range_says_how_little_they_mean() {
+        assert_eq!(answers(0, 0, 0).net(), None);
+        let (one, many) = (answers(0, 0, 1), answers(0, 0, 100));
+        let (one, many) = (one.net().unwrap(), many.net().unwrap());
+        assert_eq!((one.score, many.score), (100.0, 100.0));
+        assert!(one.low < 0.0 && many.low > 0.0, "{one:?} {many:?}");
     }
 
     #[test]
@@ -477,19 +457,19 @@ mod tests {
     }
 
     #[test]
-    fn a_change_is_called_only_beyond_chance() {
+    fn a_change_comes_with_its_own_range() {
         let (good, bad) = (answers(2, 4, 24), answers(20, 6, 4));
-        assert_eq!(moved(&good, &bad), Some(Move::Better));
-        assert_eq!(moved(&bad, &good), Some(Move::Worse));
-        assert_eq!(
-            moved(&answers(4, 3, 5), &answers(3, 3, 6)),
-            Some(Move::Same)
-        );
-        assert_eq!(moved(&good, &answers(1, 1, 1)), None);
+        let (up, down) = (change(&good, &bad).unwrap(), change(&bad, &good).unwrap());
+        assert!(up.low > 0.0 && down.high < 0.0, "{up:?} {down:?}");
+        assert_eq!(up.score, -down.score);
+        // A difference chance could make: its range holds zero.
+        let same = change(&answers(4, 3, 5), &answers(3, 3, 6)).unwrap();
+        assert!(same.low < 0.0 && same.high > 0.0, "{same:?}");
+        assert_eq!(change(&good, &answers(0, 0, 0)), None);
     }
 
     #[test]
-    fn an_app_that_never_asked_has_no_score_and_a_few_answers_say_so() {
+    fn an_app_that_never_asked_has_no_score() {
         assert_eq!(MoodScore::of(Answers::default(), Answers::default()), None);
         let few = MoodScore::of(
             Answers {
@@ -499,9 +479,10 @@ mod tests {
             Answers::default(),
         )
         .unwrap();
-        assert_eq!((few.answers, few.needed, few.net), (6, 10, None));
+        assert_eq!(few.answers, 6);
+        assert!(few.net.is_some());
         assert_eq!(few.answer_rate, Some(0.5));
-        assert_eq!(few.moved, None);
+        assert_eq!(few.change, None);
         assert_eq!(show(-0.4), "0");
         assert_eq!(show(41.6), "+42");
         assert_eq!(show(-12.0), "−12");
@@ -512,10 +493,9 @@ mod tests {
         let a = answers(2, 3, 7);
         assert_eq!(GroupMood::of(&a, 2), None);
         let three = GroupMood::of(&a, 3).unwrap();
-        assert_eq!((three.people, three.answers, three.needed), (3, 12, 10));
+        assert_eq!((three.people, three.answers), (3, 12));
         assert_eq!(three.net, a.net());
         assert!(three.net.is_some());
-        assert_eq!(GroupMood::of(&answers(1, 1, 1), 3).unwrap().net, None);
         assert_eq!(
             (level_word(1), level_word(2), level_word(3)),
             ("Not great", "Okay", "Great")

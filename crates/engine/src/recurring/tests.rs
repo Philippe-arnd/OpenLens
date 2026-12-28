@@ -1,0 +1,193 @@
+//! Recurring revenue on planted subscriptions (#1102).
+
+use super::*;
+use chrono::TimeZone;
+
+fn day(y: i32, m: u32, d: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(y, m, d, 12, 0, 0).unwrap()
+}
+
+/// `account` pays `amount` a month from `at` (0: it canceled).
+fn sub(account: &str, at: DateTime<Utc>, amount: f64) -> SubscriptionChange {
+    let status = if amount > 0.0 { "active" } else { "canceled" };
+    SubscriptionChange {
+        subscription: account.to_owned(),
+        at: at.timestamp_millis(),
+        account: account.to_owned(),
+        plan: Some("pro".to_owned()),
+        amount,
+        currency: "EUR".to_owned(),
+        months: 1,
+        status: status.to_owned(),
+        seats: None,
+    }
+}
+
+fn sorted(mut v: Vec<SubscriptionChange>) -> Vec<SubscriptionChange> {
+    v.sort_by(|a, b| (&a.subscription, a.at).cmp(&(&b.subscription, b.at)));
+    v
+}
+
+fn planted() -> Vec<SubscriptionChange> {
+    sorted(vec![
+        // Up in April.
+        sub("grows", day(2026, 1, 10), 100.0),
+        sub("grows", day(2026, 4, 5), 150.0),
+        // Down in April.
+        sub("shrinks", day(2026, 1, 20), 80.0),
+        sub("shrinks", day(2026, 4, 9), 30.0),
+        // Gone in March, back in May.
+        sub("returns", day(2026, 2, 1), 50.0),
+        sub("returns", day(2026, 3, 3), 0.0),
+        sub("returns", day(2026, 5, 2), 60.0),
+        // Gone in April.
+        sub("leaves", day(2026, 2, 7), 40.0),
+        sub("leaves", day(2026, 4, 30), 0.0),
+        // A year paid at once: 10 a month, from April.
+        SubscriptionChange {
+            months: 12,
+            ..sub("yearly", day(2026, 4, 2), 120.0)
+        },
+        // A trial brings nothing.
+        SubscriptionChange {
+            status: "trialing".to_owned(),
+            ..sub("tries", day(2026, 4, 2), 500.0)
+        },
+    ])
+}
+
+/// The acceptance criterion: whatever moved, the movements add up to the
+/// change, month after month.
+#[test]
+fn movements_add_up_to_the_change_in_recurring_revenue() {
+    let users = HashMap::from([("grows".to_owned(), 5), ("leaves".to_owned(), 3)]);
+    let out = compute(&planted(), None, &users, day(2026, 5, 20), 50);
+    assert_eq!(out.len(), 1);
+    let eur = &out[0];
+    let months: Vec<&str> = eur.months.iter().map(|m| m.month.as_str()).collect();
+    assert_eq!(
+        months,
+        ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05"]
+    );
+    let mut last = 0.0;
+    for m in &eur.months {
+        assert!((m.start - last).abs() < 1e-9, "{m:?}");
+        let sum = m.start + m.new + m.resurrected + m.expansion - m.contraction - m.churned;
+        assert!((sum - m.end).abs() < 1e-9, "{m:?}");
+        last = m.end;
+    }
+    let april = &eur.months[3];
+    assert_eq!(
+        (
+            april.start,
+            april.new,
+            april.expansion,
+            april.contraction,
+            april.churned
+        ),
+        (220.0, 10.0, 50.0, 50.0, 40.0)
+    );
+    assert_eq!(april.quick_ratio, Some(60.0 / 90.0));
+    assert_eq!(april.net_retention, Some(180.0 / 220.0));
+    assert_eq!(april.gross_retention, Some(130.0 / 220.0));
+    let may = &eur.months[4];
+    assert_eq!((may.resurrected, may.new, may.partial), (60.0, 0.0, true));
+    // Nothing lost: no ratio, rather than an infinite one.
+    assert_eq!(may.quick_ratio, None);
+    assert_eq!((eur.now, eur.accounts), (250.0, 4));
+    // January started from nothing: no retention.
+    assert_eq!(eur.months[0].net_retention, None);
+}
+
+#[test]
+fn an_account_under_three_users_is_counted_and_never_named() {
+    let users = HashMap::from([("grows".to_owned(), 5), ("shrinks".to_owned(), 2)]);
+    let out = compute(&planted(), None, &users, day(2026, 5, 20), 50);
+    let eur = &out[0];
+    assert_eq!(eur.by_account.len(), 1);
+    let a = &eur.by_account[0];
+    assert_eq!(
+        (a.account.as_str(), a.now, a.before),
+        ("grows", 150.0, 150.0)
+    );
+    assert_eq!(a.trend, [100.0, 100.0, 100.0, 150.0, 150.0]);
+    // shrinks 30, returns 60, yearly 10.
+    assert_eq!((eur.small.accounts, eur.small.now), (3, 100.0));
+    let json = serde_json::to_string(&out).unwrap();
+    for hidden in ["shrinks", "returns", "leaves", "yearly", "tries"] {
+        assert!(!json.contains(hidden), "{json}");
+    }
+}
+
+#[test]
+fn currencies_convert_with_the_maps_rates_or_stay_apart() {
+    let rows = sorted(vec![
+        sub("a", day(2026, 4, 2), 100.0),
+        SubscriptionChange {
+            currency: "USD".to_owned(),
+            ..sub("b", day(2026, 4, 2), 100.0)
+        },
+    ]);
+    let now = day(2026, 5, 20);
+    assert_eq!(compute(&rows, None, &HashMap::new(), now, 50).len(), 2);
+    assert!(weeks(&rows, None, now).refused.is_some());
+    let rates = RevenueSettings {
+        currency: "EUR".to_owned(),
+        rates: BTreeMap::from([("USD".to_owned(), 0.9)]),
+    };
+    let out = compute(&rows, Some(&rates), &HashMap::new(), now, 50);
+    assert_eq!(out.len(), 1);
+    assert!((out[0].now - 190.0).abs() < 1e-9);
+    let w = weeks(&rows, Some(&rates), now);
+    assert_eq!(w.currency.as_deref(), Some("EUR"));
+    assert!((w.now.unwrap() - 190.0).abs() < 1e-9);
+}
+
+#[test]
+fn weeks_start_with_the_first_subscription_and_none_gives_no_value() {
+    assert_eq!(weeks(&[], None, day(2026, 5, 20)).now, None);
+    let rows = [sub("a", day(2026, 5, 6), 10.0)];
+    let w = weeks(&rows, None, day(2026, 5, 20));
+    assert_eq!(
+        w.series,
+        [
+            ("2026-05-04".to_owned(), 10.0),
+            ("2026-05-11".to_owned(), 10.0),
+            ("2026-05-18".to_owned(), 10.0)
+        ]
+    );
+    // Everything canceled is a value: nothing comes in.
+    let gone = [rows[0].clone(), sub("a", day(2026, 5, 19), 0.0)];
+    assert_eq!(weeks(&gone, None, day(2026, 5, 20)).now, Some(0.0));
+}
+
+#[test]
+fn accounts_that_pay_more_and_less_are_told_apart() {
+    // Against 90 days before, when `yearly` did not pay yet.
+    let (more, less) = sides(&planted(), None, day(2026, 5, 20));
+    assert_eq!(more, ["grows", "returns"]);
+    assert_eq!(less, ["shrinks", "leaves"]);
+    // The same price in another currency is neither more nor less.
+    let moved = [
+        SubscriptionChange {
+            currency: "USD".into(),
+            ..sub("a", day(2026, 1, 5), 100.0)
+        },
+        sub("a", day(2026, 4, 5), 100.0),
+    ];
+    let (more, less) = sides(&moved, None, day(2026, 5, 20));
+    assert!(more.is_empty() && less.is_empty(), "{more:?} {less:?}");
+    // The seats held now: a canceled subscription holds none.
+    let rows = [
+        SubscriptionChange {
+            seats: Some(4),
+            ..sub("a", day(2026, 5, 1), 10.0)
+        },
+        SubscriptionChange {
+            seats: Some(9),
+            ..sub("b", day(2026, 5, 1), 0.0)
+        },
+    ];
+    let held = seats(&rows, day(2026, 5, 20));
+    assert_eq!(held, BTreeMap::from([("a".to_owned(), 4)]));
+}

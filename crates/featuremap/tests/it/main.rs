@@ -765,3 +765,21 @@ fn declared_events_are_checked_and_read_back() {
         assert!(!valid_prop(bad), "{bad}");
     }
 }
+
+/// The help addresses (#1104): the example's are kept, one that is no
+/// address is refused at its place.
+#[test]
+fn help_addresses_are_checked() {
+    assert!(!parse(EXAMPLE).map.unwrap().help.is_empty());
+    let p = parse("help: ['/help', 'our wiki']\nfeatures: []\n");
+    assert!(
+        p.issues.iter().any(|i| i.path == "help[1]"),
+        "{:?}",
+        p.issues
+    );
+    assert!(
+        !p.issues.iter().any(|i| i.path == "help[0]"),
+        "{:?}",
+        p.issues
+    );
+}

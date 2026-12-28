@@ -13,7 +13,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::tickets::{
-    self as cmd, FindingInput, ProjectInput, RecordInput, TargetInput,
+    self as cmd, FindingInput, MeasureInput, ProjectInput, RecordInput, TargetInput,
 };
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use serde::Deserialize;
@@ -128,11 +128,19 @@ pub(crate) async fn list(
     let Ok(out) = cmd::List::run(&state, &Caller::default(), input).await else {
         return not_found();
     };
+    // What was predicted and concluded (#1092); the page shows without it
+    // when it cannot be read.
+    let (memory, calibration) =
+        openlens_engine::commands::learnings::on_tickets(&state.meta, &p.id).unwrap_or_default();
     let rows: Vec<openlens_ui::TicketRow> = out
         .tickets
         .into_iter()
         .rev()
         .map(|t| openlens_ui::TicketRow {
+            memory: memory
+                .iter()
+                .find(|m| m.id == t.fp && m.created == t.created)
+                .cloned(),
             title: t.title,
             kind: t.kind,
             created: t.created,
@@ -142,11 +150,21 @@ pub(crate) async fn list(
                 .shipped_in
                 .map(|s| s.split('|').next().unwrap_or("").to_owned()),
             outcome: t.outcome,
+            by: t.concluded.map(|c| match &c.days {
+                Some(d) => format!("{}, over {d}", c.byline()),
+                None => c.byline(),
+            }),
         })
         .collect();
     html_page(
         StatusCode::OK,
-        openlens_ui::tickets(&info(&p), &rows, &out.repo, out.github, v.admin),
+        openlens_ui::tickets(
+            &info(&p),
+            &rows,
+            &calibration,
+            (&out.repo, out.github),
+            v.admin,
+        ),
     )
 }
 
@@ -213,7 +231,7 @@ pub(crate) async fn api_list(
 pub(crate) struct DraftQuery {
     kind: String,
     subject: String,
-    /// The flag the change ships behind (#704): judged on its cohorts.
+    /// The flag the change ships behind (#704): read on its cohorts.
     #[serde(default)]
     flag: Option<String>,
 }
@@ -268,11 +286,13 @@ pub(crate) struct ApiRecord {
     flag: Option<String>,
     #[serde(default)]
     closed: Option<String>,
+    #[serde(default)]
+    prediction: Option<openlens_engine::commands::learnings::predictions::Prediction>,
 }
 
 /// `POST /api/projects/{id}/tickets` (bearer, write): `tickets.record`, the
-/// issue the agent filed for a finding, so OpenLens measures its effect
-/// (D-166). OpenLens opens no issue.
+/// issue the agent filed for a finding, so OpenLens follows it
+/// to its release and can measure it (D-166). OpenLens opens no issue.
 pub(crate) async fn api_record(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -290,6 +310,7 @@ pub(crate) async fn api_record(
         number: b.number,
         flag: b.flag,
         closed: b.closed,
+        prediction: b.prediction,
         host: host(&headers),
     };
     match cmd::Record::run(&state, &Caller::default(), input).await {
@@ -299,5 +320,49 @@ pub(crate) async fn api_record(
         }
         Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
         Err(e) => crate::apierr::json(StatusCode::UNPROCESSABLE_ENTITY, e),
+    }
+}
+
+/// The query of `GET …/tickets/{ticket}/measure`.
+#[derive(Deserialize)]
+pub(crate) struct MeasureQuery {
+    from: Option<String>,
+    to: Option<String>,
+    base_from: Option<String>,
+    base_to: Option<String>,
+    period_days: Option<i64>,
+    effect: Option<f64>,
+    false_alarm: Option<f64>,
+}
+
+/// `GET /api/projects/{id}/tickets/{ticket}/measure` (bearer, read):
+/// `tickets.measure` (#1146), the ticket's metric before and after over
+/// the days asked for. Numbers, never a verdict.
+pub(crate) async fn api_measure(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, ticket)): Path<(String, String)>,
+    Query(q): Query<MeasureQuery>,
+) -> Response {
+    if !auth::has_bearer(&state, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let input = MeasureInput {
+        project: id,
+        ticket,
+        from: q.from,
+        to: q.to,
+        base_from: q.base_from,
+        base_to: q.base_to,
+        period_days: q.period_days,
+        effect: q.effect,
+        false_alarm: q.false_alarm,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    match cmd::Measure::run(&state, &caller, input).await {
+        Ok(m) => axum::Json(m).into_response(),
+        Err(Error::NotFound) => StatusCode::NOT_FOUND.into_response(),
+        Err(e @ Error::Invalid(_)) => crate::apierr::json(StatusCode::UNPROCESSABLE_ENTITY, e),
+        Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e),
     }
 }

@@ -33,14 +33,33 @@ struct Stored {
     on: bool,
 }
 
-/// Project `project` has the mood check on.
+/// Whether project `project` has the mood check on.
+///
+/// # Errors
+/// [`Error::Storage`] when it cannot be read: that is not off.
+pub fn read(meta: &Meta, project: &str) -> Result<bool, Error> {
+    let json = meta
+        .project_setting(project, SETTING)
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    json.filter(|j| !j.is_empty()).map_or(Ok(false), |j| {
+        serde_json::from_str::<Stored>(&j)
+            .map(|s| s.on)
+            .map_err(|e| Error::Storage(format!("the mood check's setting cannot be read: {e}")))
+    })
+}
+
+/// [`read`], for what has no way to say that it could not be read: off
+/// then, so nobody is asked.
 #[must_use]
 pub fn is_on(meta: &Meta, project: &str) -> bool {
-    meta.project_setting(project, SETTING)
-        .ok()
-        .flatten()
-        .and_then(|s| serde_json::from_str::<Stored>(&s).ok())
-        .is_some_and(|s| s.on)
+    read(meta, project).unwrap_or(false)
+}
+
+/// Turn the mood check of `project` on or off.
+pub(crate) fn store(meta: &Meta, project: &str, on: bool) -> Result<(), Error> {
+    let j = serde_json::to_string(&Stored { on }).map_err(|e| Error::Storage(e.to_string()))?;
+    meta.set_project_setting(project, SETTING, &j)
+        .map_err(|e| Error::Storage(e.to_string()))
 }
 
 /// The success events of `m`, each once, in the map's order: the prompt
@@ -101,7 +120,7 @@ impl Command for Get {
             .map(|(m, _)| success_events(&m))
             .unwrap_or_default();
         Ok(State {
-            on: is_on(host.meta(), &p.id),
+            on: read(host.meta(), &p.id)?,
             every_days: EVERY_DAYS,
             languages: LANGUAGES,
             after,
@@ -132,11 +151,7 @@ impl Command for Set {
 
     async fn run<H: Host>(host: &H, _: &Caller, i: SetInput) -> Result<bool, Error> {
         let p = project(host, &i.project).await?;
-        let j = serde_json::to_string(&Stored { on: i.on })
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        host.meta()
-            .set_project_setting(&p.id, SETTING, &j)
-            .map_err(|e| Error::Storage(e.to_string()))?;
+        store(host.meta(), &p.id, i.on)?;
         Ok(i.on)
     }
 }
@@ -144,6 +159,18 @@ impl Command for Set {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_that_cannot_be_read_is_not_off() {
+        let meta = Meta::in_memory().unwrap();
+        let p = meta.create_project("shop", None).unwrap().id;
+        assert_eq!(read(&meta, &p), Ok(false));
+        store(&meta, &p, true).unwrap();
+        assert_eq!(read(&meta, &p), Ok(true));
+        meta.set_project_setting(&p, SETTING, "{").unwrap();
+        assert!(matches!(read(&meta, &p), Err(Error::Storage(_))));
+        assert!(!is_on(&meta, &p), "nobody is asked");
+    }
 
     #[test]
     fn success_events_are_listed_once_in_map_order() {

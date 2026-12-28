@@ -77,7 +77,7 @@ async fn a_month_with_50_minutes_down_spends_a_999_budget_and_alerts_once() {
     assert!(o.spent_seconds > o.budget_seconds);
     assert_eq!(o.left_seconds, 0);
     assert!(o.availability.unwrap() < o.target);
-    assert!(!o.burning_fast(), "nothing went down in the last day");
+    assert!(o.days_left().is_none(), "nothing went down in the last day");
     let d30 = window(&r, "30d");
     assert_eq!(
         d30.availability, o.availability,
@@ -108,6 +108,46 @@ async fn a_month_with_50_minutes_down_spends_a_999_budget_and_alerts_once() {
     SetTarget::run(&h, &Caller::default(), clear).await.unwrap();
     let r = slo::report(m, &p.id, "production", "UTC", at(now)).unwrap();
     assert!(r.slo.is_none());
+}
+
+/// A rule on the error budget says days while there are some, and that the
+/// budget is spent once it is.
+#[tokio::test]
+async fn a_spent_budget_has_no_days_left_to_announce() {
+    use openlens_engine::rules::pass::Outcome;
+    for (minutes, spent) in [(20, false), (50, true)] {
+        let (h, p) = TestHost::new();
+        let m = h.meta();
+        let now = now();
+        // Down two hours ago: 99.9% allows 43 minutes over 30 days.
+        let (s, e) = (now - 2 * 3600, now - 2 * 3600 + minutes * 60);
+        down(m, &p.id, s, e);
+        probe(m, &p.id, now - 3 * 3600, now, s..e);
+        let input = TargetInput {
+            project: p.id.clone(),
+            environment: None,
+            target: Some(0.999),
+        };
+        SetTarget::run(&h, &Caller::default(), input).await.unwrap();
+        let o = slo::report(m, &p.id, "production", "UTC", at(now))
+            .unwrap()
+            .slo
+            .unwrap();
+        assert_eq!((o.spent(), o.days_left().is_none()), (spent, spent));
+
+        let rule = serde_json::json!({"measure": "error_budget", "condition": "below", "value": 2});
+        crate::alert_rules::set(&h, &p, "budget", rule)
+            .await
+            .unwrap();
+        crate::alert_rules::tick(&h, &p, at(now)).await;
+        let c = crate::alert_rules::view(&h, &p, "budget")
+            .await
+            .check
+            .unwrap();
+        assert_eq!(c.outcome, Outcome::Firing, "{c:?}");
+        assert_eq!(c.value.is_none(), spent, "{c:?}");
+        assert_eq!(c.text.contains("already spent"), spent, "{c:?}");
+    }
 }
 
 #[tokio::test]

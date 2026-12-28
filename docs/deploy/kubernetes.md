@@ -1,6 +1,6 @@
 # Deploying OpenLens on Kubernetes (agent guide)
 
-You are the agent that runs infrastructure for a team. The goal is the same as on Coolify: a running OpenLens, an app wired to it, and a login link for the PM, **with no value to invent and no question to ask**. Every step below has a check; do not move on until it passes.
+You are the agent that runs infrastructure for a team. The goal: a running OpenLens, an app wired to it, and a login link for the PM, **with no value to invent and no question to ask**. Every step below has a check; do not move on until it passes.
 
 **What you deploy.** One pod running one binary: API, ingestion, dashboard and storage. It needs:
 - a persistent volume, holding the write-ahead log, the Parquet files and SQLite;
@@ -89,7 +89,7 @@ On the first login, the PM is asked for their email, and their admin account is 
 
 Each feature is off until its variables are set ([docs/deploy/coolify.md](coolify.md) lists them):
 - the SMTP weekly email;
-- LLM rewording of cards;
+- Ask, the AI chat;
 - OpenID Connect single sign-on;
 - an S3 copy.
 

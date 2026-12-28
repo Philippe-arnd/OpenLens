@@ -5,10 +5,10 @@
 //! to watch. The texts come from the app's pages: escaped, never trusted.
 
 use maud::{Markup, html};
-use openlens_engine::frictions::{BEFORE_FIRST_PAGE, Group, Trend};
+use openlens_engine::frictions::{BEFORE_FIRST_PAGE, Group};
 use openlens_engine::session_digest::{IDLE_MS, Kind, UTURN_MS};
 
-use crate::{compact, icon};
+use crate::{compact, icon, pct};
 
 /// What happened, in words, with the element in bold.
 fn what(g: &Group) -> Markup {
@@ -30,46 +30,27 @@ fn what(g: &Group) -> Markup {
             (Kind::Error, Some(e)) => { "Hit an error: " b { (e) } },
             (Kind::FailedRequest, Some(e)) => { "A request failed: " b { (e) } },
             (Kind::Error | Kind::FailedRequest, None) => "Hit an error",
+            (Kind::SearchNoResult, _) => "Searched and found nothing",
+            (Kind::Help, Some(e)) => { "Asked for help: " b { (e) } },
+            (Kind::Help, None) => "Asked for help",
             _ => "Struggled",
         }
     }
 }
 
-/// A group as the title of a board card (#1060): the element in quotes,
-/// what it did, and on which page.
-pub(crate) fn headline(g: &Group) -> Markup {
-    let el = g.element.as_deref().filter(|e| !e.trim().is_empty());
-    let page = g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE);
-    html! {
-        @match (g.kind, el) {
-            (Kind::DeadClick, Some(e)) => { "“" (e) "” does nothing on " (page) },
-            (Kind::Rage, Some(e)) => { "“" (e) "” clicked again and again on " (page) },
-            (Kind::Correction, Some(e)) => { "“" (e) "” corrected again and again on " (page) },
-            (Kind::Error, Some(e)) => { "Error “" (e) "” on " (page) },
-            (Kind::FailedRequest, Some(e)) => { "Request “" (e) "” fails on " (page) },
-            _ => { (what(g)) " on " (page) },
-        }
-    }
-}
-
-/// The trend against the window before, in a few words, and its tone.
-fn trend(g: &Group) -> (String, &'static str) {
-    match g.trend {
-        Trend::Up if g.before.sessions == 0 => ("▲ new".into(), "bad"),
-        Trend::Up if g.sessions >= 2 * g.before.sessions => (
-            format!("▲ ×{}", g.sessions / g.before.sessions.max(1)),
-            "warn",
-        ),
-        Trend::Up => ("▲ up".into(), "warn"),
-        Trend::Down => ("▼ down".into(), "good"),
-        Trend::Flat => ("= same".into(), "muted"),
-        Trend::Unknown => ("—".into(), "muted"),
+/// The share of the page's sessions in the window before and now; `new`
+/// when the window before had none, a dash when nothing was recorded then.
+fn trend(g: &Group) -> String {
+    match g.before.share {
+        None => "—".into(),
+        Some(_) if g.before.sessions == 0 => "▲ new".into(),
+        Some(b) => format!("{} → {}", pct(b), pct(g.share)),
     }
 }
 
 /// The player at the group's moment in its latest example, as a link of
 /// this dashboard (the engine's link may carry the public address).
-pub(crate) fn watch(pid: &str, g: &Group) -> Option<String> {
+fn watch(pid: &str, g: &Group) -> Option<String> {
     let e = g.examples.first()?;
     let at = e.link.rsplit_once("?t=").map(|(_, t)| t);
     Some(match at {
@@ -85,15 +66,14 @@ pub(crate) fn rows(pid: &str, groups: &[Group], max: usize) -> Markup {
     html! {
         ul.card.struggle role="list" {
             @for g in groups.iter().take(max) {
-                @let (t, tone) = trend(g);
                 li {
                     span.what {
                         span.title { (what(g)) }
                         span.lbl { (g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE)) }
                     }
                     span.n { strong.num { (compact(g.sessions as i64)) } " " span.lbl { @if g.sessions == 1 { "session" } @else { "sessions" } } }
-                    span class={ "trend tone-" (tone) } title="Against the window before, of the same length" { (t) }
-                    @if let Some(href) = watch(pid, g) {
+                    span class="trend tone-muted" title="The share of its page's recorded sessions: in the window before, of the same length, then now" { (trend(g)) }
+                    @if let Some(href) = watch(pid, g).filter(|_| !crate::shared()) {
                         a.btn.ghost.sm href=(href) title="Play the latest example at that moment" { (icon("play")) "Watch" }
                     }
                 }
@@ -151,14 +131,16 @@ mod tests {
             before: Before {
                 sessions: before,
                 share: Some(0.0),
+                page_sessions: 90,
             },
-            trend: Trend::Up,
+            difference: Some(0.2),
+            interval: Some((0.1, 0.3)),
+            p: Some(0.001),
             examples: vec![Example {
                 session: "s-1".into(),
                 at: "0:42".into(),
                 link: "https://elsewhere.example/p/p1/replays/s-1?t=42000".into(),
             }],
-            score: 0.0,
         }
     }
 
@@ -192,8 +174,8 @@ mod tests {
             clean.contains("No friction in the 12 recorded sessions"),
             "{clean}"
         );
-        // A doubled group says by how much.
+        // A group seen before gives its share then and now.
         let up = rows("p1", &[group(Kind::Rage, "Pay", 10)], 5).into_string();
-        assert!(up.contains("×3"), "{up}");
+        assert!(up.contains("0% → 38%"), "{up}");
     }
 }

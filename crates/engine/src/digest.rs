@@ -10,9 +10,7 @@ use serde::Serialize;
 
 use crate::inforce::MapAt;
 
-use crate::{
-    ERROR_COUNT, Filters, NOT_SERVER, Result, any_person, identified, int, lit, source, text,
-};
+use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, lit, source, text};
 
 /// One number, this week and last week.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -21,6 +19,22 @@ pub struct Delta {
     pub now: i64,
     /// The 7 days before.
     pub before: i64,
+}
+
+impl Digest {
+    /// Keep of the findings `a` those of the 7 days before `now`, the
+    /// number of the older ones, and when the app was last analysed.
+    pub fn set_findings(&mut self, a: crate::analysed::Analysed, now: DateTime<Utc>) {
+        let since = now - chrono::Duration::days(7);
+        let (week, old): (Vec<_>, Vec<_>) = a
+            .findings
+            .into_iter()
+            .partition(|f| DateTime::parse_from_rfc3339(&f.latest.at).is_ok_and(|at| at >= since));
+        self.findings = week;
+        self.older_findings = old.len();
+        self.last_analysis = a.last_analysis;
+        self.findings_unavailable = a.unavailable;
+    }
 }
 
 impl Delta {
@@ -33,6 +47,10 @@ impl Delta {
 /// The digest of one project.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Digest {
+    /// The decisions waiting for a person now (#1091; set by the host).
+    /// None when there is none, or when they could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<crate::digest_week::DecisionsWeek>,
     /// Active users: the people identified, as on the board (#950,
     /// D-150), unless the project never identified anyone.
     pub users: Delta,
@@ -49,18 +67,27 @@ pub struct Digest {
     pub failed_requests: i64,
     /// Completed tasks (success events of the feature map), per feature key.
     pub tasks: Vec<(String, Delta)>,
-    /// The top insight cards of the board right now.
-    pub insights: Vec<crate::Insight>,
+    /// The open findings on production written or revised in the last 7
+    /// days, by the priority their author gave (#1148, D-212; set by the
+    /// host, [`Digest::set_findings`]).
+    pub findings: Vec<crate::findings::Finding>,
+    /// The open findings that are older: how many.
+    pub older_findings: usize,
+    /// When the app was last analysed, and by whom; none when nobody did.
+    pub last_analysis: Option<crate::analysed::LastAnalysis>,
+    /// Why the findings could not be read, when they could not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub findings_unavailable: Option<String>,
     /// Goals, one line each with its status (#272; set by the server from
     /// the hourly goals pass).
     pub goals: Vec<(String, String)>,
-    /// Objectives at risk or off track (#272).
-    pub objectives_at_risk: Vec<String>,
+    /// Objectives with a key result missed at its deadline (#272).
+    pub objectives_missed: Vec<String>,
     /// The production releases first seen in the last 7 days, newest
-    /// first: (release, its verdict and first reason) (#522, D-067; set by
+    /// first: (release, the finding on it) (#522, D-067, D-210; set by
     /// the server from `releases.list`).
     pub releases: Vec<(String, String)>,
-    /// The week's releases counted by verdict, all of them (#1064; set by
+    /// The week's releases counted by finding, all of them (#1064; set by
     /// the server from `releases.list`): `releases` lists at most
     /// [`RELEASE_LINES`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,12 +102,17 @@ pub struct Digest {
     /// touched it (#1001). Features the pushes left alone are not listed.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub map_status: BTreeMap<String, MapStatus>,
-    /// Where people struggled this week (#1064): the top friction groups
-    /// of the recorded sessions (`frictions.list`; set by the host).
+    /// The friction groups of the week's recorded sessions that touched the
+    /// most of them (#1064, `frictions.list`; set by the host).
     pub frictions: Vec<crate::digest_week::FrictionLine>,
-    /// The Web Vitals worse than the week before (#1064).
+    /// The features that missed one of their targets in the map this week
+    /// (#1112, D-205; set by the host). Absent when none did, or when no
+    /// feature has targets.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub below_target: Vec<crate::rules::features::BelowTarget>,
+    /// The Web Vitals this week and the week before (#1064, #1148).
     pub vitals: Vec<crate::digest_week::VitalChange>,
-    /// The accounts at risk (#1064; set by the host). None when the app
+    /// The accounts (#1064; set by the host). None when the app
     /// sends no account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accounts: Option<crate::digest_week::AccountsWeek>,
@@ -93,6 +125,11 @@ pub struct Digest {
     /// nobody was asked and nobody answered in the two weeks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<crate::mood_score::MoodScore>,
+    /// The shape of use (#1105, D-227): who came and who left, over the
+    /// period that fits the app's rhythm (set by the host). None when
+    /// nobody was active, or when it could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_shape: Option<crate::use_shape::Short>,
 }
 
 /// A feature map push inside the digest's 14 days (#1001).
@@ -226,7 +263,7 @@ fn week_releases(
     let mut rows: Vec<(chrono::DateTime<chrono::Utc>, &crate::releases::Release)> = r
         .releases
         .iter()
-        .filter(|x| x.environment == crate::releases::PRODUCTION && x.users > 0)
+        .filter(|x| x.environment == crate::releases::PRODUCTION && x.events > 0)
         .filter_map(|x| {
             let at = crate::board_window::parse_local(&x.first_seen, &r.timezone)?;
             (at >= since).then_some((at, x))
@@ -241,8 +278,8 @@ pub const RELEASE_LINES: usize = 5;
 
 /// The digest's release lines from `releases.list` (#522): the
 /// production releases with traffic first seen in the 7 days before
-/// `now`, newest first, at most [`RELEASE_LINES`], each with its verdict
-/// (or *waiting*) and its first reason.
+/// `now`, newest first, at most [`RELEASE_LINES`], each with the finding on
+/// it (#1144), or *Not analysed yet*.
 #[must_use]
 pub fn release_lines(
     r: &crate::releases::Releases,
@@ -252,17 +289,24 @@ pub fn release_lines(
         .into_iter()
         .take(RELEASE_LINES)
         .map(|x| {
-            let v = x.verdict.map_or("waiting", |v| v.shown());
-            let line = match x.reasons.first() {
-                Some(why) => format!("{v}: {why}"),
-                None => v.to_owned(),
-            };
+            // The finding's conclusion, or that nobody analysed it.
+            let line = x.finding.as_ref().map_or_else(
+                || crate::verdict::NOT_ANALYSED.to_owned(),
+                |f| {
+                    let why = crate::digest_week::clean(&f.latest.said.reason);
+                    format!(
+                        "{}: {why} ({})",
+                        crate::findings::words(&f.latest.said.conclusion),
+                        f.public_byline()
+                    )
+                },
+            );
             (x.release.clone(), line)
         })
         .collect()
 }
 
-/// The week's releases counted by verdict (#1064), all of them and not
+/// The week's releases counted by finding (#1064, #1145), all of them and not
 /// only the listed ones: none when none shipped.
 #[must_use]
 pub fn release_week(
@@ -272,7 +316,7 @@ pub fn release_week(
     crate::digest_week::releases_week(
         week_releases(r, now)
             .into_iter()
-            .map(|x| (x.release.as_str(), x.verdict)),
+            .map(|x| (x.release.as_str(), x.verdict.as_deref())),
     )
 }
 
@@ -288,12 +332,11 @@ pub async fn digest(
     let w = f.clause(14)?;
     let now = "timestamp >= now() - INTERVAL '7 days'";
     // Users are people (#950, D-150): the board's rule, in a query of
-    // their own (a `persons` lookup cannot sit in a CASE).
-    let ident = identified(any_person(q, project).await?);
+    // their own.
     let users_sql = format!(
         "SELECT count(DISTINCT CASE WHEN {now} THEN distinct_id END) AS u1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN distinct_id END) AS u0 \
-         FROM {src} WHERE {w} AND {ident}"
+         FROM {src} WHERE {w} AND {USER}"
     );
     let sql = format!(
         "SELECT count(DISTINCT CASE WHEN {now} AND {NOT_SERVER} THEN distinct_id END) AS v1, \
@@ -404,11 +447,14 @@ pub async fn digest(
         }
         d.tasks.sort_by_key(|t| std::cmp::Reverse(t.1.now));
     }
-    let board = crate::board(q, project, &f, map).await?;
-    // How people feel (#1118): the board's own read, over its last 7 days
+    // How people feel (#1118): the board's own read, over the last 7 days
     // and the 7 before, as every number of the digest.
-    d.mood = board.mood;
-    d.insights = board.insights.into_iter().take(3).collect();
+    let week = |n: i64| crate::Span {
+        start: (n + 1) * 7 * 86_400,
+        end: n * 7 * 86_400,
+    };
+    let spans = (week(0), week(1));
+    d.mood = crate::mood_score::read(q, project, &src, &f, spans, Utc::now()).await?;
     Ok(d)
 }
 
@@ -429,7 +475,7 @@ fn trend(d: &Delta) -> String {
 /// A completed task's trend, unless a map push inside the span makes it
 /// meaningless (#1001): an added feature has no trend, a changed one keeps
 /// it with the date of the change.
-fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
+pub(crate) fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
     match d.map_status.get(key) {
         Some(MapStatus::Added { .. }) => "new in the map".into(),
         Some(MapStatus::Changed { on }) => format!("{}, map changed on {on}", trend(t)),
@@ -455,10 +501,71 @@ fn failed_requests(d: &Digest) -> String {
     }
 }
 
+/// The findings of the week (#1148, D-212): always there, to say when the
+/// app was last analysed or that nobody did. The email leaves OpenLens:
+/// it names no person.
+fn findings_markdown(d: &Digest, now: DateTime<Utc>) -> String {
+    let mut s = String::from("\n## Findings\n\n");
+    if d.findings_unavailable.is_some() {
+        s.push_str(&format!("{}.\n", crate::analysed::UNREAD));
+        return s;
+    }
+    let last = d
+        .last_analysis
+        .as_ref()
+        .map(|l| crate::analysed::LastAnalysis {
+            at: l.at.clone(),
+            by: String::new(),
+        });
+    let line = crate::analysed::last_line(last.as_ref(), now);
+    s.push_str(&format!("{line}.{}\n", older_findings(d.older_findings)));
+    if !d.findings.is_empty() {
+        s.push('\n');
+    }
+    for f in &d.findings {
+        let said = &f.latest.said;
+        let reason = if said.reason.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", said.reason)
+        };
+        let next = said
+            .next_step
+            .as_ref()
+            .map_or_else(String::new, |n| format!(" Next step: {n}"));
+        // A shared digest keeps no author.
+        let by = if f.latest.author.is_empty() {
+            crate::findings::day(&f.latest.at)
+        } else {
+            crate::analysed::public_byline(f, now)
+        };
+        s.push_str(&format!("- **{}**{reason}{next} ({by})\n", f.headline()));
+    }
+    s
+}
+
+/// Said of the open findings older than the digest's week.
+#[must_use]
+pub fn older_findings(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => " 1 older finding is still open.".to_owned(),
+        n => format!(" {n} older findings are still open."),
+    }
+}
+
 /// The digest as Markdown (email body, agents).
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
     let mut s = format!("# {project_name}: your week\n\n");
-    // The week as a short story first (#1064).
+    // What waits for the reader first (#1091), then the week as a short
+    // story (#1064).
+    if let Some(w) = &d.decisions {
+        s.push_str(&format!(
+            "**{}** {}. Decide: {board_url}/actions\n\n",
+            w.headline(),
+            w.titles.join("; ")
+        ));
+    }
     s.push_str(&crate::digest_week::story(d).join(" "));
     s.push_str("\n\n");
     if let Some(c) = &d.map_change {
@@ -497,15 +604,7 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             s.push_str(&format!("- **{k}:** {} {}\n", t.now, task_trend(d, k, t)));
         }
     }
-    if !d.insights.is_empty() {
-        s.push_str("\n## What to focus on\n\n");
-        for i in &d.insights {
-            s.push_str(&format!(
-                "- **{}** ({}). Next step: {}\n",
-                i.title, i.evidence, i.next_step
-            ));
-        }
-    }
+    s.push_str(&findings_markdown(d, Utc::now()));
     if !d.releases.is_empty() {
         s.push_str("\n## Releases\n\n");
         for (name, line) in &d.releases {
@@ -520,8 +619,18 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             s.push_str(&format!("- and {more} more\n"));
         }
     }
+    if !d.below_target.is_empty() {
+        s.push_str("\n## Below target\n\n");
+        for b in &d.below_target {
+            s.push_str(&format!(
+                "- **{}:** {}\n",
+                crate::digest_week::clean(&b.name),
+                b.words()
+            ));
+        }
+    }
     if !d.frictions.is_empty() {
-        s.push_str("\n## Where people struggled\n\n");
+        s.push_str("\n## Frictions in the recorded sessions\n\n");
         for f in &d.frictions {
             let page = f
                 .page
@@ -532,34 +641,36 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
                 .as_deref()
                 .map_or_else(String::new, |e| format!(", on “{e}”"));
             s.push_str(&format!(
-                "- **{}{page}**{on}: {} recorded sessions ({:.0}% of the page's), {} the week before\n",
+                "- **{}{page}**{on}: {} recorded sessions ({} of the page's), {} the week before\n",
                 f.what,
                 f.sessions,
-                f.share * 100.0,
+                crate::shares::words(f.share),
                 f.before
             ));
         }
     }
     if !d.vitals.is_empty() {
-        s.push_str("\n## Web Vitals that got worse\n\n");
+        s.push_str("\n## Web Vitals (p75)\n\n");
         for v in &d.vitals {
             s.push_str(&format!(
-                "- **{}:** {} → {} ({})\n",
+                "- **{}:** {} ({}, {} measures)\n",
                 v.name,
-                crate::vitals::show(&v.name, v.before),
-                crate::vitals::show(&v.name, v.now),
-                v.rating.replace('-', " ")
+                v.change(),
+                v.rating.replace('-', " "),
+                v.samples
             ));
         }
     }
-    if let Some(a) = d.accounts.as_ref().filter(|a| a.at_risk > 0) {
-        s.push_str("\n## Accounts at risk\n\n");
+    if let Some(a) = d.accounts.as_ref() {
+        s.push_str("\n## Accounts\n\n");
         s.push_str(&format!(
-            "- **{} at risk** over the last 30 days\n",
-            a.at_risk
+            "- **{} of {}** had an active user in the last 30 days\n",
+            a.active, a.listed
         ));
-        for name in &a.named {
-            s.push_str(&format!("- {name}\n"));
+        for (name, points) in &a.falls {
+            s.push_str(&format!(
+                "- {name}: {points} points of active users against the 30 days before\n"
+            ));
         }
     }
     if let Some(f) = &d.feedback {
@@ -577,8 +688,8 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     }
     if !d.goals.is_empty() {
         s.push_str("\n## Goals\n\n");
-        for o in &d.objectives_at_risk {
-            s.push_str(&format!("- **Objective at risk:** {o}\n"));
+        for o in &d.objectives_missed {
+            s.push_str(&format!("- **Objective missed:** {o}\n"));
         }
         for (line, st) in &d.goals {
             s.push_str(&format!("- {line} — **{st}**\n"));
@@ -600,8 +711,7 @@ pub struct DigestSection<'a> {
 }
 
 /// The digest across projects as Markdown (#717, D-118): one section per
-/// project, in the order given (the portfolio's: what needs attention
-/// first), each the project's own digest one heading level down.
+/// project, in the order given (the portfolio's), each the project's own digest one heading level down.
 pub fn digests_markdown(portfolio_url: &str, sections: &[DigestSection<'_>]) -> String {
     let mut s = format!("# Your week across {} projects\n", sections.len());
     for sec in sections {
@@ -637,6 +747,44 @@ mod tests {
             .find(|l| l.starts_with("- **Errors:**"))
             .map(str::to_owned)
             .unwrap_or_default()
+    }
+
+    /// #1148: the findings of the week with their author's words, the older
+    /// ones counted, and never a person's name in what leaves OpenLens.
+    #[test]
+    fn the_digest_gives_the_findings_of_its_week_in_their_author_s_words() {
+        use crate::analysed::Analysed;
+        use crate::analysed::tests::on_feature;
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap_or_default();
+        let mut d = Digest::default();
+        d.set_findings(Analysed::default(), now);
+        let md = digest_markdown("App", "https://x", &d);
+        assert!(md.contains("Not analysed yet."), "{md}");
+        let mut new = on_feature("export", "painful", None);
+        new.latest.at = now.to_rfc3339();
+        new.latest.author = "Ana Lima".into();
+        new.latest.said.reason = "One in three gives up.".into();
+        let mut old = on_feature("home", "healthy", None);
+        old.latest.at = (now - chrono::Duration::days(30)).to_rfc3339();
+        d.set_findings(Analysed::of(vec![new.clone(), old], "production"), now);
+        let md = digest_markdown("App", "https://x", &d);
+        assert!(
+            md.contains(&new.headline()) && md.contains("One in three gives up."),
+            "{md}"
+        );
+        assert!(md.contains("1 older finding is still open."), "{md}");
+        assert!(md.contains("Last analysis: "), "{md}");
+        assert!(!md.contains("Ana Lima"), "{md}");
+        // A shared digest keeps the conclusion only.
+        d.for_share();
+        let md = digest_markdown("App", "https://x", &d);
+        assert!(md.contains(&new.headline()), "{md}");
+        assert!(
+            !md.contains("One in three") && !md.contains("team member"),
+            "{md}"
+        );
+        let json = serde_json::to_string(&d).unwrap_or_default();
+        assert!(!json.contains("Ana Lima"), "{json}");
     }
 
     #[test]

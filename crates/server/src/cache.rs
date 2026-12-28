@@ -131,6 +131,9 @@ pub struct Caches {
     /// Feedback themes (#1127): the last request body sent to the model,
     /// per project (a day; dropped when a person is erased).
     pub(crate) themes_last_sent: Bounded<String, serde_json::Value>,
+    /// The people erased since the start: a themes pass that sees it move
+    /// holds texts that may be gone.
+    pub(crate) themes_erasures: std::sync::atomic::AtomicU64,
     /// Follow-up questions (#1131): each project's targeted surveys that
     /// are on and their members, from the background pass (30 minutes,
     /// so a stalled pass asks nobody; a person erased is removed at once).
@@ -159,18 +162,28 @@ pub struct Caches {
         (),
         std::sync::Arc<openlens_engine::commands::instance_status_page::InstancePublic>,
     >,
+    /// The uptime checks running now (#1158).
+    pub(crate) probes: crate::probes::Probes,
+    /// The minutes' alert passes, one at a time.
+    pub(crate) alert_passes: crate::alerts::Passes,
     /// Whether the server itself has a network (#1162).
     pub(crate) network: crate::network::Network,
     /// When "disk almost full" was last logged.
     pub(crate) disk_logged: Mutex<Option<Instant>>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
     pub(crate) cookieless: Bounded<String, (String, i64)>,
+    /// The keys of agents that sign their requests (#1094), per host of
+    /// their key directory (6 hours).
+    pub(crate) agent_keys: Bounded<String, std::sync::Arc<Vec<crate::signed_agent::Key>>>,
+    /// The hosts whose key directory could not be read just now (5 minutes).
+    pub(crate) agent_misses: Bounded<String, ()>,
+    /// Key directories read, per client address and for the whole server
+    /// (#1094).
+    pub(crate) agent_fetches: Mutex<crate::capture::Buckets>,
     /// Icons being fetched now.
     pub(crate) icons_in_flight: Bounded<String, ()>,
     /// OIDC: the provider's endpoints per issuer (an hour).
     pub(crate) oidc: Bounded<String, crate::oidc::Discovery>,
-    /// Reworded insight cards (`None`: being asked) per card set.
-    pub(crate) reword: Bounded<String, Option<Vec<crate::reword::Plain>>>,
     /// Rendered share-link pages (5 minutes).
     pub(crate) share_pages: Bounded<String, String>,
     /// Login emails: sends in the last hour, and per address the last one.
@@ -223,11 +236,6 @@ pub struct Caches {
     pub(crate) handbook: Bounded<String, std::sync::Arc<openlens_engine::handbook::Read>>,
     /// The handbook reads running now, so each starts once.
     pub(crate) handbook_reading: Bounded<String, ()>,
-    /// The subtraction review's board card (#1082, D-176) per project,
-    /// environment and map version, read in the background (an hour).
-    pub(crate) subtraction: Bounded<String, std::sync::Arc<Option<openlens_engine::Insight>>>,
-    /// The subtraction reviews running now, so each starts once.
-    pub(crate) subtraction_reading: Bounded<String, ()>,
 }
 
 impl Default for Caches {
@@ -239,6 +247,7 @@ impl Default for Caches {
             ask_briefs: Bounded::new(1_000, 24 * 60 * MIN),
             ask_last_sent: Bounded::new(1_000, 7 * 24 * 60 * MIN),
             themes_last_sent: Bounded::new(1_000, 24 * 60 * MIN),
+            themes_erasures: std::sync::atomic::AtomicU64::new(0),
             cohorts: Bounded::new(1_000, 30 * MIN),
             ip_buckets: Mutex::default(),
             key_buckets: Mutex::default(),
@@ -247,12 +256,16 @@ impl Default for Caches {
             check_in_buckets: Mutex::default(),
             status_pages: Bounded::new(crate::status_page::CACHED, crate::status_page::TTL),
             instance_status: Bounded::new(1, crate::status_page::TTL),
+            probes: crate::probes::Probes::default(),
+            alert_passes: crate::alerts::Passes::default(),
             network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
+            agent_keys: Bounded::new(256, 6 * 60 * MIN),
+            agent_misses: Bounded::new(256, 5 * MIN),
+            agent_fetches: Mutex::default(),
             icons_in_flight: Bounded::new(10_000, 5 * MIN),
             oidc: Bounded::new(16, 60 * MIN),
-            reword: Bounded::new(1_000, crate::reword::TTL),
             share_pages: Bounded::new(1_000, 5 * MIN),
             login_emails: Bounded::new(10_000, 60 * MIN),
             env_rules: Bounded::new(10_000, MIN),
@@ -274,8 +287,6 @@ impl Default for Caches {
             ),
             handbook: Bounded::new(1_000, 60 * MIN),
             handbook_reading: Bounded::new(1_000, 30 * MIN),
-            subtraction: Bounded::new(1_000, 60 * MIN),
-            subtraction_reading: Bounded::new(1_000, 30 * MIN),
         }
     }
 }
@@ -300,9 +311,10 @@ impl Caches {
             ("status_pages", n(self.status_pages.len())),
             ("instance_status", n(self.instance_status.len())),
             ("cookieless", n(self.cookieless.len())),
+            ("agent_keys", n(self.agent_keys.len())),
+            ("agent_misses", n(self.agent_misses.len())),
             ("icons_in_flight", n(self.icons_in_flight.len())),
             ("oidc", n(self.oidc.len())),
-            ("reword", n(self.reword.len())),
             ("share_pages", n(self.share_pages.len())),
             ("login_emails", n(self.login_emails.len())),
             ("env_rules", n(self.env_rules.len())),
@@ -316,8 +328,6 @@ impl Caches {
             ("otlp_series", n(self.otlp_series.len())),
             ("handbook", n(self.handbook.len())),
             ("handbook_reading", n(self.handbook_reading.len())),
-            ("subtraction", n(self.subtraction.len())),
-            ("subtraction_reading", n(self.subtraction_reading.len())),
         ]
     }
 }

@@ -46,6 +46,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("tickets.draft", "ticket_draft"),
     // OpenLens files no issue (D-166): the agent records the one it filed.
     ("tickets.record", "record_ticket"),
+    // Before and after, on request (#1146).
+    ("tickets.measure", "measure_ticket"),
     // What someone heard, recorded by the agent (#1130).
     ("feedback.record", "record_feedback"),
     ("deploys.rotate_hook", "rotate_deploy_hook"),
@@ -58,6 +60,22 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alerts.uptime", "alerts"),
     ("alerts.settings", "alerts"),
     ("alerts.set", "set_alerts"),
+    // Alert rules (#1139).
+    ("rules.list", "alert_rules"),
+    ("rules.history", "alert_rules"),
+    ("rules.set", "set_alert_rule"),
+    ("rules.pause", "set_alert_rule"),
+    ("rules.remove", "set_alert_rule"),
+    ("rules.restore", "set_alert_rule"),
+    // Standing orders (#1090): read here, proposed with `request_approval`.
+    ("orders.list", "standing_orders"),
+    ("rules.drafts", "alert_rules"),
+    ("rules.replay", "alert_rules"),
+    ("rules.dismiss", "set_alert_rule"),
+    // The owner wants no rule (#1142).
+    ("rules.decline", "set_alert_rule"),
+    // Product memory (#1092).
+    ("learnings.list", "learnings"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),
@@ -67,6 +85,11 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alert_channels.test", "set_alerts"),
     ("alert_channels.inherit", "set_alerts"),
     ("tickets.target", "set_ticket_target"),
+    // Findings (#1144, D-209): `record_finding` with an id revises.
+    ("findings.list", "findings"),
+    ("findings.record", "record_finding"),
+    ("findings.revise", "record_finding"),
+    ("findings.close", "close_finding"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
     ("actions.propose", "propose_action"),
@@ -88,6 +111,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("explore.make_audience", "create_winback_flag"),
     ("explore.vitals", "vitals"),
     ("explore.audience", "audience"),
+    // The sessions browsing agents made (#1094).
+    ("visitors.agents", "agent_visitors"),
     ("explore.flows", "flows"),
     ("explore.live", "live"),
     // `GET /api/projects/{id}/board` runs it for a date range or a past
@@ -132,8 +157,14 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("jobs.set_availability", "set_jobs"),
     // What users say (#718).
     ("feedback.list", "feedback"),
+    // Searches with no result and help asked for (#1104).
+    ("searches.list", "searches"),
+    // What becomes of the AI features' answers (#1101).
+    ("ai.outcomes", "ai_outcomes"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    // Recurring revenue (#1102).
+    ("subscriptions.report", "recurring_revenue"),
     // API tokens and their owners (#807, D-127).
     ("tokens.list", "tokens"),
     ("tokens.create", "create_token"),
@@ -157,6 +188,19 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // What the data allow to say (#1095).
+    ("evidence.compare", "evidence_compare"),
+    ("evidence.chart", "evidence_chart"),
+    ("evidence.budget", "evidence_budget"),
+    // The app's rhythm (#1098).
+    ("use.rhythm", "rhythm"),
+    // The shape of use (#1105).
+    ("use.shape", "use_shape"),
+    // The impact of a change (#1089).
+    ("releases.impact", "change_impact"),
+    ("releases.arm", "arm_release"),
+    // The journeys people really take (#1093).
+    ("journeys.export", "real_journeys"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.
@@ -164,6 +208,10 @@ const PENDING: &[&str] = &[
     // Run by the deploy hook (`/hooks/deploy/<secret>`), which a platform
     // calls, not an agent.
     "deploys.record",
+    // Revenue is written by the app's own server, from its billing
+    // webhooks with its own token (#1102, D-251): an agent wires that call
+    // (docs/agents/wire.md), it does not write amounts itself.
+    "subscriptions.record",
     // Ask's own lookups, in Ask's fixed filters (D-057). Agents get the same
     // data from `board`/`insights`, `feature_context`, `errors`, `vitals`,
     // `goals` and `sql`, whose routes run other code.
@@ -184,6 +232,9 @@ const PENDING: &[&str] = &[
     // proposes (`propose_action`), an admin approves or dismisses it on
     // the Next actions page.
     "actions.approve",
+    // Asked on the same page (#1091): the agent reads it in `next_actions`
+    // and answers with `propose_action`.
+    "actions.ask_more",
     "actions.dismiss",
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
@@ -191,6 +242,11 @@ const PENDING: &[&str] = &[
     // The mood check changes what the app's users see (#1083, D-177): an
     // agent files it with `request_approval`, a person approves it.
     "mood.set",
+    // What OpenLens may do alone (#1090, D-234): only an admin signed in
+    // to the dashboard switches an order on, stops it or undoes a run.
+    "orders.set",
+    "orders.revoke",
+    "orders.undo",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind
@@ -341,6 +397,19 @@ fn a_tool_of_another_profile_is_refused_with_the_profile_that_has_it() {
     );
 }
 
+/// D-208: a tool renamed or removed must not leave its reading note
+/// behind, which would then be sent with nothing.
+#[test]
+fn every_reading_note_belongs_to_a_tool() {
+    let tools = served(Profile::All);
+    for (name, _) in crate::mcp_reading::NOTES {
+        assert!(tools.contains(name), "`{name}` has a note but is no tool");
+        // Only the first note of a tool is sent.
+        let notes = crate::mcp_reading::NOTES.iter().filter(|(n, _)| n == name);
+        assert_eq!(notes.count(), 1, "`{name}` has two notes");
+    }
+}
+
 /// `tools/list` as an agent reads it.
 fn listed_tools() -> Vec<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();
@@ -412,9 +481,9 @@ fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
 
 /// The verbs a tool that changes something starts with (#689).
 const VERBS: &[&str] = &[
-    "announce", "check", "close", "create", "delete", "edit", "init", "list", "lint", "manage",
-    "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set", "suggest",
-    "update", "verify",
+    "announce", "arm", "check", "close", "create", "delete", "edit", "init", "list", "lint",
+    "manage", "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set",
+    "suggest", "update", "verify",
 ];
 
 /// #689: one naming style in `tools/list`. A tool that changes something

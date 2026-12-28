@@ -394,7 +394,8 @@ pub mod survey {
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct Target {
         /// `abandoned` (left a task of `feature` unfinished), `at_risk`
-        /// (a user of an account at risk), `churned` (sent the map's
+        /// (a user of an account that passes `idle_days` and `min_drop`),
+        /// `churned` (sent the map's
         /// churn event) or `not_great` (answered *Not great* to the mood
         /// check last).
         pub cohort: String,
@@ -405,6 +406,16 @@ pub mod survey {
         /// after, instead of any use of the feature.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub step: Option<String>,
+        /// With `at_risk`: the account has had no activity for this many
+        /// days or more. One of this and `min_drop` is needed, since what
+        /// makes an account at risk is for its owner to say (#1147,
+        /// D-217); an account passes every limit given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub idle_days: Option<u8>,
+        /// With `at_risk`: the account's share of active users fell by
+        /// this many points or more against the 30 days before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub min_drop: Option<u8>,
     }
 
     impl Target {
@@ -418,6 +429,23 @@ pub mod survey {
                 (_, true) => return Err("target.feature: the key of a feature of the map".into()),
                 (Some(_), false) => return Err("target.feature: only with abandoned".into()),
                 (None, false) => {}
+            }
+            match (self.idle_days, self.min_drop) {
+                (None, None) if self.cohort == "at_risk" => {
+                    return Err("target.idle_days or target.min_drop: say what makes an account at risk, days without activity or points of active users lost".into());
+                }
+                (None, None) => {}
+                _ if self.cohort != "at_risk" => {
+                    return Err("target.idle_days and target.min_drop: only with at_risk".into());
+                }
+                (d, p) => {
+                    if d.is_some_and(|d| !(1..=30).contains(&d)) {
+                        return Err("target.idle_days: 1 to 30".into());
+                    }
+                    if p.is_some_and(|p| !(1..=100).contains(&p)) {
+                        return Err("target.min_drop: 1 to 100 points".into());
+                    }
+                }
             }
             match &self.step {
                 Some(_) if !abandoned => Err("target.step: only with abandoned".into()),
@@ -557,6 +585,18 @@ pub mod survey {
                 cohort: cohort.into(),
                 feature: feature.map(Into::into),
                 step: step.map(Into::into),
+                idle_days: None,
+                min_drop: None,
+            })
+        }
+
+        fn at_risk(idle_days: Option<u8>, min_drop: Option<u8>) -> Option<Target> {
+            Some(Target {
+                cohort: "at_risk".into(),
+                feature: None,
+                step: None,
+                idle_days,
+                min_drop,
             })
         }
 
@@ -565,7 +605,17 @@ pub mod survey {
             let with = |t| Survey { target: t, ..s() }.validate();
             assert!(with(target("abandoned", Some("export"), None)).is_ok());
             assert!(with(target("abandoned", Some("export"), Some("export_started"))).is_ok());
-            assert!(with(target("at_risk", None, None)).is_ok());
+            // At risk is what its author says it is (#1147).
+            assert!(with(at_risk(Some(7), None)).is_ok());
+            assert!(with(at_risk(None, Some(30))).is_ok());
+            assert!(with(at_risk(None, None)).is_err());
+            assert!(with(at_risk(Some(31), None)).is_err());
+            assert!(with(at_risk(None, Some(0))).is_err());
+            let mut churned = target("churned", None, None);
+            if let Some(t) = churned.as_mut() {
+                t.min_drop = Some(30);
+            }
+            assert!(with(churned).is_err());
             assert!(with(target("abandoned", None, None)).is_err());
             assert!(with(target("abandoned", Some("Export!"), None)).is_err());
             assert!(with(target("churned", Some("export"), None)).is_err());
@@ -575,6 +625,10 @@ pub mod survey {
             let old = r#"{"key":"k","question":"Q?","kind":"rating","trigger":"e","enabled":true,"sample":5}"#;
             let parsed: Survey = serde_json::from_str(old).unwrap();
             assert_eq!(parsed.target, None);
+            // Stored before #1147: no limit, read as it is.
+            let old = r#"{"cohort":"at_risk"}"#;
+            let t: Target = serde_json::from_str(old).unwrap();
+            assert_eq!((t.idle_days, t.min_drop), (None, None));
             assert!(!serde_json::to_string(&parsed).unwrap().contains("target"));
         }
 
@@ -603,7 +657,7 @@ pub mod survey {
             };
             assert!(!reworded.held_off(Some(&t)).enabled);
             let others = Survey {
-                target: target("at_risk", None, None),
+                target: at_risk(Some(7), None),
                 ..t.clone()
             };
             assert!(!others.held_off(Some(&t)).enabled);

@@ -71,11 +71,8 @@ fn ticket(title: &str, subject: &str, metric: Option<&str>, closed: bool) -> Tic
     .unwrap()
 }
 
-fn brief(label: &'static str) -> HealthBrief {
+fn brief() -> HealthBrief {
     HealthBrief {
-        verdict: Verdict::Healthy,
-        label,
-        tone: "good",
         summary: "Most people use it.".to_owned(),
         users: 40,
         active: 50,
@@ -122,8 +119,18 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         version: 3,
         features: BTreeMap::new(),
     };
-    read.features
-        .insert("checkout".to_owned(), brief("Healthy"));
+    read.features.insert("checkout".to_owned(), brief());
+    let findings = Ok(BTreeMap::from([(
+        "checkout".to_owned(),
+        Noted {
+            id: 1,
+            conclusion: "painful".to_owned(),
+            reason: "One in three gives up.".to_owned(),
+            priority: None,
+            next_step: None,
+            by: "by agent, 27 Dec 2026".to_owned(),
+        },
+    )]));
     let sources = |health| Sources {
         project: "default",
         environment: "production",
@@ -131,11 +138,13 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         version: 3,
         health,
         tickets: &tickets,
+        findings: &findings,
         history: &history,
         users: &team,
+        digest_to: &[],
     };
 
-    // While the verdicts are being read: every feature, said so.
+    // While the health is being read: every feature, said so.
     let h = build(&sources(None));
     assert_eq!(h.features, 3);
     let names: Vec<Option<&str>> = h.areas.iter().map(|a| a.name.as_deref()).collect();
@@ -160,10 +169,25 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
             .any(|n| n.starts_with("1 owner is not routed"))
     );
 
-    // Once read: the verdict, the numbers and the targets.
+    // What the owner hears: named in alerts, or first in the digest too.
+    assert!(
+        h.markdown.contains(" (Ana Lima), named in alerts only"),
+        "{}",
+        h.markdown
+    );
+    let to = [team[0].email.clone()];
+    let first = build(&Sources {
+        digest_to: &to,
+        ..sources(None)
+    });
+    let news = |k: usize| first.areas[0].features[k].owner_news;
+    assert_eq!((news(0), news(1)), (Some("gets the digest first"), None));
+    assert_eq!(first.areas[1].features[0].owner_news, None, "not routed");
+
+    // Once read: the summary, the numbers and the targets.
     let h = build(&sources(Some(&read)));
     let checkout = &h.areas[0].features[0];
-    assert_eq!(checkout.health.as_ref().map(|x| x.label), Some("Healthy"));
+    assert_eq!(checkout.health.as_ref().map(|x| x.users), Some(40));
     assert_eq!(checkout.tickets.len(), 1, "only the ticket naming it");
     assert_eq!(checkout.tickets[0].state, "closed");
     assert_eq!(checkout.tickets[0].learned.as_deref(), Some("improved"));
@@ -176,12 +200,13 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         "## Buying",
         "### Checkout (`checkout`)",
         "Pay for the cart",
-        "- **Health:** Healthy. Most people use it.",
+        "- **Health:** Most people use it.",
         "- **Numbers:** used by 40 of 50 active users · task completion 60% (60 of 100 sessions) · 12 feedbacks, 4.2 / 5",
         "- **Owner:** ana@example.com (Ana Lima)",
         "- **Targets:** completion 80% (not read yet)",
         "- **Tickets:** “Make paying faster” (closed, improved)",
         "## No area",
+        "- **Finding:** painful: One in three gives up. (by agent, 27 Dec 2026)",
         "- **Owner:** product (not routed: no team member has this email or display name)",
         "- **Health:** Could not be read right now: see its page.",
     ] {

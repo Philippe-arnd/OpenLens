@@ -3,11 +3,10 @@
 //! days (a personal or internal tool, or someone trying OpenLens on their
 //! own app), else **normal**. Decided on read, with no setting.
 //!
-//! It is the first thing the verdicts, insights, map health, relations
-//! and map statuses say, and it changes what they claim:
-//! - a release verdict needs no user minimum: it is judged on sessions
-//!   ([`crate::stats::MIN_SESSIONS`] per side) and says so;
-//! - per-person numbers (a relation's lift and *leads to value*, the
+//! It is the first thing the release comparisons, insights, map health,
+//! relations and map statuses say. It changes no measure (#1145), only
+//! what may be claimed about people:
+//! - per-person numbers (a relation's lift and difference of success, the
 //!   insights' readiness) are null, "not enough people to tell", never
 //!   `false` or 0;
 //! - a feature the one person never used is `low_sample` with a note,
@@ -22,7 +21,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::relations::Relation;
-use crate::{Result, any_person, before, identified};
+use crate::{Result, USER, before};
 
 /// Most identified users over [`DAYS`] for the audience to be solo.
 pub const SOLO_MAX_USERS: i64 = 2;
@@ -68,31 +67,20 @@ impl Audience {
         self.is_solo().then(|| {
             format!(
                 "Solo audience: {SOLO_MAX_USERS} identified users at most over the last {DAYS} \
-                 days. Release verdicts are judged on one person's sessions; per-person numbers \
-                 (lift, leads to value, readiness) are null: {NOT_ENOUGH_PEOPLE}."
+                 days. The numbers are one or two people's; per-person numbers \
+                 (lift, difference of success, readiness) are null: {NOT_ENOUGH_PEOPLE}."
             )
         })
-    }
-
-    /// A verdict word (`healthy`, `regressed`) as written to GitHub: with
-    /// an explicit solo confidence when the audience is solo.
-    #[must_use]
-    pub fn judged(self, word: &str) -> String {
-        if self.is_solo() {
-            format!("{word} (solo confidence: judged on one person's sessions)")
-        } else {
-            word.to_owned()
-        }
     }
 }
 
 /// Null the per-person numbers of `relations` when `a` is solo: their
-/// lift and whether they lead to value are not known.
+/// lift and the difference of success are not known.
 pub fn hide(a: Audience, relations: &mut [Relation]) {
     if a.is_solo() {
         for r in relations {
             r.lift = None;
-            r.leads_to_value = None;
+            (r.difference, r.interval, r.p) = (None, None, None);
         }
     }
 }
@@ -101,12 +89,11 @@ pub fn hide(a: Audience, relations: &mut [Relation]) {
 /// users of the last [`DAYS`] days, stopped at one more than
 /// [`SOLO_MAX_USERS`].
 pub async fn read(q: &QueryEngine, project: &str, now: DateTime<Utc>) -> Result<Audience> {
-    let ident = identified(any_person(q, project).await?);
     let secs = DAYS * 86_400;
     let since = (now - chrono::Duration::seconds(secs)).format("%Y-%m-%d");
     let sql = format!(
         "SELECT DISTINCT distinct_id FROM events WHERE date >= '{since}' AND timestamp >= {} \
-         AND NOT is_internal(distinct_id) AND {ident} LIMIT {}",
+         AND NOT is_internal(distinct_id) AND {USER} LIMIT {}",
         before(now, secs),
         SOLO_MAX_USERS + 1
     );

@@ -19,7 +19,7 @@ An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for th
 
 Long texts are cut to each service's published limits.
 
-**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a regression the board found, a slower job, planned maintenance and an announcement, `warning` otherwise (Opsgenie: P1, P5, P3); a channel's routing reads the same scale. A channel's **test** opens a test incident (`openlens.<project>.test`, severity `info`): close it by hand.
+**Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a breached goal guardrail, planned maintenance and an announcement, `warning` otherwise, alert rules included (Opsgenie: P1, P5, P3); a channel's routing reads the same scale. A channel's **test** opens a test incident (`openlens.<project>.test`, severity `info`): close it by hand.
 
 ## Headers
 
@@ -54,7 +54,7 @@ The address, the key and the header values are stored and never shown again: pag
 | `version` | `1`. A change that removes or renames a field raises it; new fields may appear without a new version, so ignore the ones you do not know. |
 | `state` | `open` when the alert starts, `resolved` when it ends. |
 | `project` | The project's id; empty for a test of an instance channel. |
-| `rule` | What raised it: `down`, `cert`, `cert_expired`, `traffic`, `failing`, `budget_spent`, `budget_burn`, `test`, or a prefixed one (`insight:…`, `route:…`, `dep:…`, `key:…`, `job:…`); a monitored environment's rules read `env:<env>:<rule>`. |
+| `rule` | What raised it: `down`, `cert`, `cert_expired`, `budget_spent`, `test`, or a prefixed one (`rule:<key>` for an alert rule, `job:<slug>:failed` or `:missed`, `guardrail:…`); a monitored environment's rules read `env:<env>:<rule>`. |
 | `incident` | The same for an alert and its resolution. |
 | `severity` | `critical`, `warning` or `info`. |
 | `title`, `body` | The message, as people read it. |

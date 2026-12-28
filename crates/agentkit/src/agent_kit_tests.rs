@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 
-use crate::agent_kit::{judge, keep_it_running, proposal, release_layers, tool};
+use crate::agent_kit::{keep_it_running, measured, proposal, release_layers, tool};
 use crate::{Api, Body, verify_report};
 
 /// Canned answers by method and path prefix (the first that matches), SQL
@@ -92,8 +92,8 @@ fn wired() -> Fake {
                 200,
                 json!({
                     "releases": [
-                        { "release": "v2", "environment": "production", "verdict": "healthy" },
-                        { "release": "v1", "environment": "production", "verdict": null },
+                        { "release": "v2", "environment": "production", "finding": { "conclusion": "healthy" } },
+                        { "release": "v1", "environment": "production" },
                     ],
                     "deploys": [{ "status": "succeeded" }, { "status": "started" }],
                     "deploy_hook": "2026-11-20 10:00",
@@ -129,33 +129,30 @@ fn layers_only(v: &Value) -> Value {
 fn verify_lists_every_release_layer_as_active_on_a_wired_app() {
     let report = verify_report(&wired(), "app").unwrap();
     assert_eq!(report["ok"], true);
+    // Not read here: unknown and why, never a figure (#1099).
+    assert!(report["capture_coverage"]["share"].is_null(), "{report}");
+    assert!(report["capture_coverage"]["why"].is_string(), "{report}");
     assert_eq!(
         layers_only(&report["release_layers"]),
         json!([
             { "layer": "build fingerprint seen", "active": true, "detail": 12 },
             { "layer": "deploy hook configured", "active": true, "detail": "2026-11-20 10:00" },
             { "layer": "releases recorded", "active": true, "detail": 2 },
-            { "layer": "verdicts present", "active": true, "detail": 1 },
+            { "layer": "releases analysed", "active": true, "detail": 1 },
         ])
     );
 }
 
 #[test]
-fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic() {
-    fn probe_check(sql: fn(&str) -> Vec<Value>) -> Value {
+fn verify_gives_the_busiest_route_without_a_session_and_not_real_traffic() {
+    fn probe(sql: fn(&str) -> Vec<Value>) -> Value {
         let mut fake = wired();
         fake.sql = sql;
         let report = verify_report(&fake, "app").unwrap();
         assert_eq!(report["ok"], true, "a probe is not a wiring failure");
-        report["checks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["check"] == "route stats are app traffic")
-            .cloned()
-            .unwrap()
+        report["busiest_route_without_session"].clone()
     }
-    let probed = probe_check(|q| {
+    let probed = probe(|q| {
         if q.contains("$request_stats") {
             vec![
                 json!({ "route": "GET (unmatched)", "n": 960, "sessions": 0 }),
@@ -167,11 +164,15 @@ fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic()
             n(5)
         }
     });
-    assert_eq!(probed["ok"], false);
-    assert_eq!(probed["detail"]["route"], "GET (unmatched)");
-    assert!(probed["fix"].as_str().unwrap().contains("/api/health"));
+    assert_eq!(probed["route"], "GET (unmatched)");
+    assert_eq!(
+        (&probed["requests"], &probed["of"]),
+        (&json!(960), &json!(974))
+    );
+    assert!(probed["share"].as_f64().unwrap() > 0.9);
+    assert!(probed["note"].as_str().unwrap().contains("/api/health"));
     // The same volume, but people behind it (sessions): app traffic.
-    let real = probe_check(|q| {
+    let real = probe(|q| {
         if q.contains("$request_stats") {
             vec![
                 json!({ "route": "GET /", "n": 960, "sessions": 40 }),
@@ -183,12 +184,11 @@ fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic()
             n(5)
         }
     });
-    assert_eq!(real["ok"], true);
+    assert!(real.is_null(), "{real}");
 }
 
 #[test]
 fn verify_says_what_is_missing_without_failing_the_wiring() {
-    // A server that predates verdicts: no `verdict` on its releases.
     let older = Fake::new(
         vec![
             (
@@ -227,7 +227,7 @@ fn verify_says_what_is_missing_without_failing_the_wiring() {
             { "layer": "build fingerprint seen", "active": false, "detail": 0 },
             { "layer": "deploy hook configured", "active": false, "detail": null },
             { "layer": "releases recorded", "active": false, "detail": 0 },
-            { "layer": "verdicts present", "active": false, "detail": "this server does not judge releases yet" },
+            { "layer": "releases analysed", "active": false, "detail": "no release analysed yet" },
         ])
     );
     for l in layers.as_array().unwrap() {
@@ -341,6 +341,34 @@ fn init_makes_the_deploy_hook_and_lists_the_steps_that_keep_it_running() {
     );
     assert!(steps[3]["do"].as_str().unwrap().contains("--project app"));
 
+    // #1150: the guide served at /agents.md, the analysis guide, the
+    // findings' note and this step say the same thing.
+    let rules = steps[2]["do"].as_str().unwrap().to_owned();
+    for (place, text) in [
+        ("keep_it_running", rules),
+        (
+            "wire.md",
+            include_str!("../../../docs/agents/wire.md").to_owned(),
+        ),
+        (
+            "analyze.md",
+            include_str!("../../../docs/agents/analyze.md").to_owned(),
+        ),
+        ("the note", crate::mcp_reading::note("findings").unwrap()),
+    ] {
+        for said in [
+            "not_enough_evidence",
+            "on a schedule and after each release",
+        ] {
+            assert!(text.contains(said), "{place} does not say `{said}`");
+        }
+        let wakes = text.to_lowercase();
+        assert!(
+            wakes.contains("nothing wakes"),
+            "{place}: who starts the agent?"
+        );
+    }
+
     // A hook that cannot be made says how to make it, and shows no URL.
     let refused = Fake::new(Vec::new(), |_| Vec::new());
     let steps = keep_it_running(&refused, &json!({ "id": "app" }));
@@ -386,8 +414,8 @@ fn mcp_init_returns_the_deploy_hook_like_the_cli() {
 #[test]
 fn suggested_features_turns_unclaimed_production_usage_into_entries() {
     // Findings as map health writes them (crates/engine/src/maphealth.rs, drift.rs).
-    let health = json!({ "score": 70, "findings": [
-        { "kind": "coverage", "level": "error", "feature": null,
+    let health = json!({ "coverage": 0.7, "findings": [
+        { "kind": "coverage", "level": "warning", "feature": null,
           "message": "`/billing/:id/invoices` is used but belongs to no feature",
           "evidence": "400 pages and clicks in 30 days (20% of all)",
           "fix": "# Add the route to the feature it belongs to, or declare it:\n- key: billing-invoices\n  name: billing invoices\n  entry:\n    routes: [\"/billing/:id/invoices\"]",
@@ -491,38 +519,34 @@ fn set_feature_updates_one_entry_and_pushes_a_map_that_reads_back() {
 }
 
 #[test]
-fn a_flag_is_ready_to_remove_only_once_settled() {
-    let v = judge(
+fn each_settled_flag_comes_with_its_page_views_and_no_verdict() {
+    let v = measured(
         &[
             ("gone", "off"),
             ("draft", "off"),
-            ("lingering", "off"),
-            ("shipped", "on_for_everyone"),
             ("half", "on_for_everyone"),
         ],
-        &[(0, 40), (0, 0), (3, 40), (196, 4), (150, 0)],
+        &[(0, 40), (0, 0), (150, 0)],
         200,
         &["beta"],
     );
-    let keys = |k: &str| -> Vec<String> {
-        v[k].as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|f| f["key"].as_str().map(str::to_owned))
-            .collect()
-    };
-    assert_eq!(keys("ready_to_remove"), ["gone", "shipped"]);
-    assert_eq!(keys("never_seen"), ["draft"]);
-    assert_eq!(keys("not_yet"), ["lingering", "half"]);
+    let flags = v["flags"].as_array().unwrap();
+    assert_eq!(flags.len(), 3, "every settled flag, whatever its use: {v}");
+    assert_eq!(
+        (&flags[0]["recent_views"], &flags[0]["earlier_views"]),
+        (&json!(0), &json!(40))
+    );
+    assert_eq!(flags[1]["earlier_views"], 0);
+    assert_eq!(flags[2]["recent_share"], 0.75);
+    assert_eq!(v["page_views"], 200);
     assert_eq!(v["in_rollout"], json!(["beta"]));
-
-    // Too few page views to judge a flag on for everyone.
-    let small = judge(&[("shipped", "on_for_everyone")], &[(20, 0)], 20, &[]);
-    assert_eq!(small["ready_to_remove"], json!([]));
+    // No page view: no share, not a share of zero.
+    let quiet = measured(&[("gone", "off")], &[(0, 0)], 0, &[]);
+    assert!(quiet["flags"][0]["recent_share"].is_null(), "{quiet}");
 }
 
 #[test]
-fn stale_flags_judges_only_settled_flags_from_production_page_views() {
+fn stale_flags_measures_only_settled_flags_from_production_page_views() {
     let fake = Fake::new(
         vec![(
             "GET",
@@ -542,13 +566,13 @@ fn stale_flags_judges_only_settled_flags_from_production_page_views() {
         },
     );
     let v = tool(&fake, "stale_flags", &json!({ "project": "app" })).unwrap();
-    let ready: Vec<&str> = v["ready_to_remove"]
+    let settled: Vec<&str> = v["flags"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|f| f["key"].as_str())
         .collect();
-    assert_eq!(ready, ["old-editor", "new-nav"]);
+    assert_eq!(settled, ["old-editor", "new-nav"]);
     assert_eq!(v["in_rollout"], json!(["beta", "ramp"]));
 }
 
@@ -570,7 +594,15 @@ fn verify_reports_the_checklist_and_the_human_steps_left() {
             ] },
         ] }),
     ));
+    fake.routes.push((
+        "GET",
+        "/api/projects/app/kpi-report",
+        200,
+        json!({ "capture_coverage": { "share": 0.7, "why": null } }),
+    ));
     let report = verify_report(&fake, "app").unwrap();
+    // #1099: what OpenLens sees, required for nothing.
+    assert_eq!(report["capture_coverage"]["share"], json!(0.7));
     assert_eq!(report["setup"]["id"], "app");
     assert_eq!(report["human_todo"], json!(["App address"]));
     assert!(fake.sent("GET", "/api/setup?project=app").is_some());

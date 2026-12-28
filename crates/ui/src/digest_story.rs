@@ -1,10 +1,25 @@
 //! The weekly digest as a short story (#1064): the week in a few
-//! sentences, then where people struggled, the Web Vitals that got
-//! worse, the accounts at risk and the feedback. The words come from the
-//! engine (`digest_week`); app-sent text is escaped by maud.
+//! sentences, what was concluded (#1148), then the targets missed, the
+//! frictions, the Web Vitals, the accounts and the feedback. The words come
+//! from the engine (`digest_week`) and the findings' authors; app-sent text
+//! is escaped by maud.
 
 use crate::*;
 use openlens_engine::Digest;
+
+/// The decisions waiting (#1091), before anything else; nothing when none
+/// waits, or on a share link.
+pub(crate) fn decisions(pid: &str, d: &Digest) -> Markup {
+    html! {
+        @if let Some(w) = d.decisions.as_ref().filter(|_| !shared()) {
+            section.card.pad aria-labelledby="digest-decide-h" {
+                h2 #digest-decide-h { (icon("task")) "Decisions waiting (" (w.waiting) ")" }
+                ul { @for t in &w.titles { li { (t) } } }
+                p { a.btn.primary href={ "/p/" (pid) "/actions" } { "Decide" } }
+            }
+        }
+    }
+}
 
 /// The week in a few sentences, as one short paragraph.
 pub(crate) fn story(d: &Digest) -> Markup {
@@ -17,17 +32,56 @@ pub(crate) fn story(d: &Digest) -> Markup {
     }
 }
 
-/// Where people struggled, the Web Vitals that got worse, the accounts
-/// at risk and the feedback; each only when it has something to say.
+/// The findings of the week and when the app was last analysed (#1148,
+/// D-212): always there, since no finding says nothing about the app.
+pub(crate) fn findings(d: &Digest) -> Markup {
+    use crate::analysed::{Beside, cards, last, none};
+    let unread = d.findings_unavailable.is_some();
+    let open = d.findings.len() + d.older_findings;
+    html! {
+        section.focus aria-labelledby="digest-find-h" {
+            h2.eyebrow #digest-find-h { "Findings of the week" @if !d.findings.is_empty() { " " span.count { (d.findings.len()) } } }
+            p.muted.small {
+                (last(d.last_analysis.as_ref(), unread)) "."
+                (openlens_engine::older_findings(d.older_findings))
+                @if open == 0 && !unread { " " (none(d.last_analysis.is_some())) }
+            }
+            (cards(&d.findings, |_| Beside::default()))
+        }
+    }
+}
+
+/// The targets missed, the frictions, the Web Vitals, the accounts and the
+/// feedback; each only when it has something to say.
 /// A share link gets no link to the project's pages.
 pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
     let links = !shared();
     html! {
+        @if !d.below_target.is_empty() {
+            (crate::features::table_card(
+                "Below target",
+                html! {
+                    h2 { (icon("alert")) "Below target" }
+                    @if links { a href={ "/p/" (pid) "/rules?drafts=1#drafts" } { "Be warned the day it happens" } }
+                },
+                html! { th scope="col" { "Feature" } th scope="col" { "Measure" } (th_num("This week")) (th_num("Target")) (th_num("Sample")) },
+                html! { @for b in &d.below_target {
+                    tr {
+                        th scope="row" { @if links { a href={ "/p/" (pid) "/features/" (url_enc(&b.feature)) } { (b.name) } } @else { (b.name) } }
+                        td { (b.label) @if let Some(p) = &b.page { " " code { (p) } } }
+                        td.num { strong { (openlens_engine::feature_health::targets::show_beside(b.measure, b.value, b.target)) } }
+                        td.num.muted { (openlens_engine::feature_health::targets::show_target(b.measure, b.target)) }
+                        td.num.muted { (b.sample) " " (b.unit) }
+                    }
+                } },
+                html! {},
+            ))
+        }
         @if !d.frictions.is_empty() {
             (crate::features::table_card(
-                "Where people struggled",
+                "Frictions in the recorded sessions",
                 html! {
-                    h2 { (icon("alert")) "Where people struggled" }
+                    h2 { (icon("alert")) "Frictions in the recorded sessions" }
                     @if links { a href={ "/p/" (pid) "/replays" } { "Watch the recordings" } }
                 },
                 html! { th scope="col" { "Friction" } th scope="col" { "Page" } (th_num("Sessions")) (th_num("Week before")) },
@@ -47,30 +101,30 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
         }
         @if !d.vitals.is_empty() {
             (crate::features::table_card(
-                "Web Vitals that got worse",
-                html! { h2 { (icon("bolt")) "Web Vitals that got worse" } },
-                html! { th scope="col" { "Vital" } (th_num("Last week")) (th_num("This week")) th scope="col" { "Now" } },
+                "Web Vitals",
+                html! { h2 { (icon("bolt")) "Web Vitals (p75)" } },
+                html! { th scope="col" { "Vital" } (th_num("Last week")) (th_num("This week")) (th_num("Sample")) th scope="col" { "Rating" } },
                 html! { @for v in &d.vitals {
-                    @let tone = if v.rating == "poor" { "bad" } else { "warn" };
                     tr {
                         th scope="row" { (v.name) }
-                        td.num.muted { (openlens_engine::vitals::show(&v.name, v.before)) }
+                        td.num.muted { @match v.before { Some(b) => (openlens_engine::vitals::show(&v.name, b)), None => "—" } }
                         td.num { strong { (openlens_engine::vitals::show(&v.name, v.now)) } }
-                        td { span class={ "tag tone-" (tone) } { (v.rating.replace('-', " ")) } }
+                        td.num.muted { (v.samples) }
+                        td { (status(&v.rating)) }
                     }
                 } },
                 html! {},
             ))
         }
-        @if let Some(a) = d.accounts.as_ref().filter(|a| a.at_risk > 0) {
+        @if let Some(a) = &d.accounts {
             section.card.pad aria-labelledby="digest-acc-h" {
-                h2 #digest-acc-h { (icon("users")) "Accounts at risk" }
+                h2 #digest-acc-h { (icon("users")) "Accounts" }
                 p {
-                    strong { (a.at_risk) } " at risk over the last 30 days"
-                    @if !a.named.is_empty() { ", among them:" } @else { "." }
+                    strong { (a.active) } " of " (a.listed) " had an active user in the last 30 days."
+                    @if !a.falls.is_empty() { " The share of active users fell the most in:" }
                 }
-                @if !a.named.is_empty() {
-                    ul.plain-list { @for n in &a.named { li { span.tag.tone-bad { "at risk" } " " (n) } } }
+                @if !a.falls.is_empty() {
+                    ul.plain-list { @for (n, points) in &a.falls { li { (n) " " span.muted { (points) " points" } } } }
                 }
                 @if links { p.small { a href={ "/p/" (pid) "/audience" } { "See every account" } } }
             }
@@ -93,6 +147,7 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
 mod tests {
     use super::*;
     use openlens_engine::digest_week::{AccountsWeek, FrictionLine};
+    use openlens_engine::rules::features::BelowTarget;
 
     fn week() -> Digest {
         Digest {
@@ -104,9 +159,21 @@ mod tests {
                 share: 0.2,
                 before: 2,
             }],
+            below_target: vec![BelowTarget {
+                feature: "checkout".into(),
+                name: "Checkout <1>".into(),
+                measure: "completion",
+                label: "Task completion",
+                target: 0.8,
+                value: 0.6,
+                sample: 25,
+                unit: "sessions",
+                page: None,
+            }],
             accounts: Some(AccountsWeek {
-                at_risk: 1,
-                named: vec!["Acme".into()],
+                listed: 3,
+                active: 2,
+                falls: vec![("Acme".into(), -40)],
             }),
             ..Digest::default()
         }
@@ -118,7 +185,37 @@ mod tests {
         let page = render(parts("p1", &d));
         assert!(!page.contains("<b>Pay"), "{page}");
         assert!(page.contains("/p/p1/audience"), "{page}");
+        assert!(
+            page.contains("Checkout &lt;1&gt;") && page.contains("60%") && page.contains("80%")
+        );
+        assert!(!render(parts("p1", &Digest::default())).contains("Below target"));
         let shared = render(render_shared(|| parts("p1", &d)));
         assert!(!shared.contains("/p/p1/"), "{shared}");
+    }
+
+    #[test]
+    fn the_week_says_when_it_was_analysed_and_counts_the_older_findings() {
+        let quiet = render(findings(&Digest::default()));
+        assert!(quiet.contains("Not analysed yet"), "{quiet}");
+        let d = Digest {
+            findings: vec![crate::analysed::finding(
+                openlens_engine::findings::Kind::Feature,
+                "export",
+                "painful",
+            )],
+            older_findings: 2,
+            ..Digest::default()
+        };
+        let html = render(findings(&d));
+        assert!(html.contains("Feature export: painful"), "{html}");
+        assert!(html.contains("2 older findings are still open"), "{html}");
+        let unread = render(findings(&Digest {
+            findings_unavailable: Some("disk".into()),
+            ..Digest::default()
+        }));
+        assert!(
+            unread.contains("could not be read") && !unread.contains("Not analysed"),
+            "{unread}"
+        );
     }
 }

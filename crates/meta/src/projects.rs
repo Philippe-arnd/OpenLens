@@ -125,6 +125,37 @@ impl Meta {
         self.set_setting(&key, value)
     }
 
+    /// Read a per-project setting, change it and store it, with no other
+    /// write in between. `edit` gets the value now and gives the one to
+    /// store, with what the caller wants back; its error stores nothing.
+    /// `edit` runs under the writer lock: it must not call the store.
+    pub fn edit_project_setting<T, E>(
+        &self,
+        id: &str,
+        name: &str,
+        edit: impl FnOnce(Option<String>) -> std::result::Result<(String, T), E>,
+    ) -> Result<std::result::Result<T, E>> {
+        let key = format!("project:{id}:{name}");
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let now: Option<String> = tx
+                .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let (value, out) = match edit(now) {
+                Ok(x) => x,
+                Err(e) => return Ok(Err(e)),
+            };
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+            tx.commit()?;
+            Ok(Ok(out))
+        })
+    }
+
     /// The project with this id.
     pub fn project(&self, id: &str) -> Result<Option<Project>> {
         Ok(self.projects()?.into_iter().find(|p| p.id == id))
@@ -167,6 +198,13 @@ impl Meta {
                 "release_maps",
                 "release_attribution",
                 "release_attribution_features",
+                "release_impacts",
+                "release_writes",
+                "release_write_comments",
+                "release_reads",
+                "release_read_commits",
+                "release_read_prs",
+                "release_read_files",
                 "deploy_hooks",
                 "deploys",
                 "maintenance_windows",
@@ -177,8 +215,17 @@ impl Meta {
                 "job_runs",
                 "alert_channels",
                 "alert_deliveries",
+                "alert_rules",
+                "alert_rule_changes",
+                "standing_orders",
+                "standing_order_runs",
+                "findings",
+                "finding_versions",
+                "decisions",
+                "predictions",
                 "setup_notes",
                 "board_visits",
+                "subscriptions",
             ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE project = ?1"), [id])?;
             }
