@@ -33,6 +33,7 @@ pub mod deploys;
 pub mod explore;
 pub mod features;
 pub mod feedback;
+pub mod findings;
 pub mod flags;
 pub mod frictions;
 pub mod goals;
@@ -148,6 +149,11 @@ pub const REGISTRY: &[Spec] = &[
     spec::<tickets::DraftTicket>(),
     spec::<tickets::Record>(),
     spec::<tickets::SetTarget>(),
+    // Findings: what the agent and the owner conclude (#1144, D-209).
+    spec::<findings::List>(),
+    spec::<findings::Record>(),
+    spec::<findings::Revise>(),
+    spec::<findings::Close>(),
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
     spec::<actions::Propose>(),

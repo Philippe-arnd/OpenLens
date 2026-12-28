@@ -179,6 +179,8 @@ impl Meta {
                 "alert_deliveries",
                 "alert_rules",
                 "alert_rule_changes",
+                "findings",
+                "finding_versions",
                 "setup_notes",
                 "board_visits",
             ] {

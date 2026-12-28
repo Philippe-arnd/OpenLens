@@ -51,6 +51,12 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "findings",
+        &[
+            "Each finding: `id`, `kind` and `subject` (what it is about), `name`, `environment`, `conclusion` (its author's word, not OpenLens's), `reason`, `priority`, `next_step`, `author`, `at`, and `numbers`: what OpenLens read itself when it was written (`read`, `label`, `value`, `before` the value it was compared with, `n` and `n_before` the samples, `share` when they are shares). The numbers are of that day: read them again before you rely on them. `changed_since` says what changed about the subject since, such as a newer release. `versions` gives every version, oldest first, when one finding is asked for by `id`; `versions_count` counts them.",
+        ],
+    ),
+    (
         "record_ticket",
         &[
             "OpenLens keeps the finding's metric and its value now, then 14 days after the release that ships the fix it judges the metric: improved, worse or inconclusive, in the learning log (`tickets`) and on the Focus board. With a flag, the change is judged on the sessions with that flag against the others; otherwise on the metric's normal weekly range (mean ± 3σ of the 8 weeks before), else a before/after test for shares.",

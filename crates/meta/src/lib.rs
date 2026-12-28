@@ -71,6 +71,8 @@ pub mod alert_rules;
 pub mod announcements;
 mod collab;
 mod config;
+/// Findings: recorded conclusions, every version kept (#1144, D-209).
+pub mod findings;
 mod forget;
 mod identity;
 pub use identity::{Identified, IdentityTables, PersonIdentity};
@@ -781,6 +783,7 @@ impl Meta {
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
@@ -830,6 +833,7 @@ impl Meta {
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;

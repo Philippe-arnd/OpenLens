@@ -44,6 +44,7 @@ mod explore;
 mod features;
 mod feedback;
 mod feedback_themes;
+mod findings;
 mod flags;
 mod goals;
 mod handbook;
@@ -223,6 +224,7 @@ pub fn router(state: AppState) -> Router {
         .merge(approvals::routes())
         .merge(mcp_http::routes())
         .merge(feedback::routes())
+        .merge(findings::routes())
         .merge(accounts::routes())
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are
