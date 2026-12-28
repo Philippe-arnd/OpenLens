@@ -107,6 +107,52 @@ async fn touches<H: Host>(
     }
 }
 
+/// The ticket of a finding that left the findings, from what was stored of
+/// it when the person asked: no metric can be read for it any more.
+fn last_seen(pid: &str, f: &Finding, host: &str) -> Draft {
+    let fp = id_of(pid, &f.kind, &f.subject);
+    let mut md = format!(
+        "## Problem\n\n{}\n\n## Evidence (OpenLens, when it was last seen)\n\n",
+        f.title
+    );
+    for e in &f.evidence {
+        md.push_str(&format!("- {e}\n"));
+    }
+    md.push_str("\n## Links\n\n");
+    for l in &f.links {
+        md.push_str(&format!("- {host}{l}\n"));
+    }
+    md.push_str(&format!(
+        "\n## Acceptance criteria\n\n- [ ] This issue's link is recorded in OpenLens (`record_ticket`).\n\n<sub>Drafted by OpenLens. Fingerprint `{fp}`.</sub>\n"
+    ));
+    Draft {
+        ticket: Ticket {
+            fp,
+            kind: f.kind.clone(),
+            subject: f.subject.clone(),
+            title: f.title.chars().take(200).collect(),
+            metric: None,
+            baseline: None,
+            baseline_n: 0,
+            target: None,
+            up: false,
+            created: ymd(today()),
+            issue: None,
+            closed: None,
+            shipped_in: None,
+            outcome: None,
+            concluded: None,
+            seen_finding: None,
+            commented: None,
+            flag: None,
+            method: None,
+            recorded: false,
+        },
+        markdown: md,
+        app_outcomes: f.app_outcomes.clone(),
+    }
+}
+
 /// The input of `actions.propose`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProposeInput {
@@ -170,7 +216,7 @@ impl Command for Propose {
             predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
-        let mut t = record(&a, &tracked);
+        let read = record(&a, &tracked);
         let draft = tickets::draft(
             host,
             &p,
@@ -180,10 +226,12 @@ impl Command for Propose {
             None,
         )
         .await;
-        let draft = match (draft, &t.proposed) {
+        let draft = match (draft, &read.proposed) {
             (Ok(d), _) => d,
             // The finding left while the person waited for the answer.
             (Err(_), Some(earlier)) => earlier.draft.clone(),
+            // It left before any proposal: the answer still reaches them.
+            (Err(_), None) if read.asked.is_some() => last_seen(&p.id, &a.finding, &input.host),
             (Err(e), None) => return Err(Error::Invalid(e)),
         };
         let case = Case {
@@ -194,15 +242,29 @@ impl Command for Propose {
                 .map(bounded)
                 .filter(|r| !r.is_empty()),
             touches: touches(host, &p, input.paths).await?,
-            answers: t.asked.take().map(|q| q.note),
+            answers: read.asked.as_ref().map(|q| q.note.clone()),
         };
-        t.finding = a.finding.clone();
-        t.proposed = Some(Proposal {
+        let proposal = Proposal {
             day: ymd(today()),
             note: bounded(input.note.as_deref().unwrap_or("")),
             draft,
             case,
-        });
+        };
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
+        let (_, t) = change(host, &p.id, &a, |t| {
+            // Decided, proposed or asked about again while this was
+            // written: what is stored stands, and is given back.
+            let open = matches!(
+                state_of(Some(&*t), None, today()),
+                State::New | State::NeedsEvidence
+            );
+            if open && t.asked == read.asked {
+                t.finding = a.finding.clone();
+                t.asked = None;
+                t.proposed = Some(proposal);
+            }
+            Ok(())
+        })?;
         let out = action(
             a.id.clone(),
             a.finding.clone(),
@@ -211,8 +273,6 @@ impl Command for Propose {
             None,
             today(),
         );
-        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
-        store(host, &p.id, tracked, t)?;
         Ok(out)
     }
 }

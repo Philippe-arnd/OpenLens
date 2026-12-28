@@ -153,3 +153,43 @@ fn at_equal_rank_a_finding_linked_to_an_outcome_comes_first() {
     ]);
     assert_eq!(got[0], "stick_driver:big", "rank first");
 }
+
+/// What is no longer among the findings does not take the place of what
+/// is, unless a source could not be read.
+#[test]
+fn a_finding_that_is_gone_leaves_the_inbox_or_comes_last() {
+    let today = d("2026-11-28");
+    let proposed = |id: &str, kind: &str| {
+        let ticket = serde_json::json!({"fp": id, "kind": kind, "subject": id,
+            "title": "t", "created": "2026-11-01"});
+        let proposal = serde_json::json!({"day": "2026-11-01",
+            "draft": {"ticket": ticket, "markdown": "md"}});
+        let mut t = tracked(id, "2026-11-01");
+        t.finding.kind = kind.into();
+        t.proposed = Some(serde_json::from_value(proposal).unwrap());
+        t
+    };
+    let mut back = tracked("back", "2026-10-01");
+    back.dismissed = Some(Dismissal {
+        until: "2026-11-01".into(),
+        reason: "not now".into(),
+    });
+    let records = [
+        back,
+        proposed("closed", noted::KIND),
+        proposed("card", "insight"),
+    ];
+    let waiting = |unread: bool| -> Vec<String> {
+        let now = vec![from_card("p", &card("friction", "checkout", 3.0))];
+        let all = assemble("p", now, &records, &[], today);
+        inbox::split(all, unread)
+            .0
+            .into_iter()
+            .map(|a| a.id)
+            .collect()
+    };
+    let seen = id_of("p", "insight", "friction:checkout");
+    assert_eq!(waiting(false), [seen.clone(), "card".into()]);
+    let all = waiting(true);
+    assert!(all.len() == 4 && all[0] == seen, "{all:?}");
+}

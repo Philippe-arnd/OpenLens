@@ -2,6 +2,8 @@
 //! request for more that the agent reads and answers, and the recorded
 //! findings that ask for something.
 
+use std::sync::atomic::Ordering;
+
 use openlens_engine::commands::actions::{
     self, AskInput, INBOX, Inbox, NextInput, Offer, ProposeInput, State,
 };
@@ -12,6 +14,16 @@ use openlens_meta::findings::{FindingSubject, FindingVersion};
 use super::next_actions::Shop;
 
 fn conclude(h: &Shop, p: &Project, kind: &str, subject: &str, said: &serde_json::Value) {
+    conclude_as(h, p, "weekly review", (kind, subject), said);
+}
+
+fn conclude_as(
+    h: &Shop,
+    p: &Project,
+    author: &str,
+    (kind, subject): (&str, &str),
+    said: &serde_json::Value,
+) {
     h.meta()
         .record_finding(
             &p.id,
@@ -23,7 +35,7 @@ fn conclude(h: &Shop, p: &Project, kind: &str, subject: &str, said: &serde_json:
             },
             &FindingVersion {
                 at: chrono::Utc::now().timestamp(),
-                author: "weekly review".into(),
+                author: author.into(),
                 json: said.to_string(),
             },
         )
@@ -175,4 +187,153 @@ async fn a_recorded_finding_becomes_a_ticket_and_never_names_an_account() {
         .unwrap();
     let md = a.draft.unwrap();
     assert!(md.contains("Half of them leave.") && md.contains("Shorten the form."));
+}
+
+/// The agent files the draft as an issue, maybe on a public repository.
+#[tokio::test]
+async fn a_drafted_ticket_never_names_the_person_who_recorded_the_finding() {
+    let (h, p) = Shop::new();
+    conclude_as(&h, &p, "Ada Lovelace", ("app", ""), &problem("They leave."));
+    let id = actions::id_of(&p.id, "finding", "1");
+    let a = actions::Propose::run(&h, &Caller::default(), propose(&p, &id))
+        .await
+        .unwrap();
+    assert!(!a.finding.evidence.join(" ").contains("Ada"));
+    let md = a.draft.unwrap();
+    assert!(md.contains("They leave.") && md.contains("by a team member"));
+    assert!(!md.contains("Ada"), "{md}");
+}
+
+fn propose(p: &Project, id: &str) -> ProposeInput {
+    ProposeInput {
+        project: p.id.clone(),
+        id: id.into(),
+        ..ProposeInput::default()
+    }
+}
+
+/// A stored record, with `more` of its fields.
+fn kept(p: &Project, subject: &str, more: &serde_json::Value) -> serde_json::Value {
+    let mut v = serde_json::json!({
+        "id": actions::id_of(&p.id, "insight", subject), "since": "2026-01-01",
+        "finding": {"kind": "insight", "subject": subject, "title": "Half leave the cart",
+            "evidence": ["120 of 240"], "links": ["/p/x/replays"],
+            "impact": 0.5, "confidence": 0.5},
+    });
+    for (k, x) in more.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    v
+}
+
+fn actions_of(h: &Shop, p: &Project) -> Vec<serde_json::Value> {
+    let json = h.meta().project_setting(&p.id, "actions").unwrap().unwrap();
+    serde_json::from_str(&json).unwrap()
+}
+
+#[tokio::test]
+async fn a_decision_taken_while_a_proposal_is_written_stands() {
+    let (h, p) = Shop::new();
+    // How many boards one list reads: the next one is the ticket's.
+    inbox(&h, &p).await;
+    let n = h.boards.load(Ordering::Relaxed);
+    let approved = kept(
+        &p,
+        "friction:checkout",
+        &serde_json::json!({"approved": "2026-01-02"}),
+    );
+    let no = serde_json::json!({"dismissed": {"until": "2999-01-01", "reason": "Not now"}});
+    let json = serde_json::json!([approved, kept(&p, "friction:cart", &no)]);
+    *h.meanwhile.lock().unwrap() = Some((2 * n + 1, json.to_string()));
+    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    let a = actions::Propose::run(&h, &Caller::default(), propose(&p, &id))
+        .await
+        .unwrap();
+    assert!(h.boards.load(Ordering::Relaxed) > 2 * n, "it was stored");
+    assert_eq!(a.state, State::Approved);
+    let all = actions_of(&h, &p);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all[0]["proposed"].is_null() && all[0]["approved"] == "2026-01-02");
+    assert_eq!(all[1]["dismissed"]["reason"], "Not now");
+}
+
+#[tokio::test]
+async fn a_stored_list_that_cannot_be_read_is_never_overwritten() {
+    let (h, p) = Shop::new();
+    h.meta()
+        .set_project_setting(&p.id, "actions", "[{broken")
+        .unwrap();
+    let me = Caller::default();
+    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    let no = actions::DismissInput {
+        project: p.id.clone(),
+        id: id.clone(),
+        reason: "Not now".into(),
+    };
+    let yes = actions::ApproveInput {
+        project: p.id.clone(),
+        id: id.clone(),
+        host: String::new(),
+        prediction: None,
+    };
+    let refused = |r: Result<actions::Action, Error>| matches!(r, Err(Error::Storage(_)));
+    assert!(refused(actions::Dismiss::run(&h, &me, no).await));
+    assert!(refused(actions::Approve::run(&h, &me, yes).await));
+    assert!(refused(
+        actions::AskMore::run(&h, &me, ask(&p, &id, "Why?")).await
+    ));
+    assert!(refused(
+        actions::Propose::run(&h, &me, propose(&p, &id)).await
+    ));
+    let left = h.meta().project_setting(&p.id, "actions").unwrap();
+    assert_eq!(left.as_deref(), Some("[{broken"));
+}
+
+#[tokio::test]
+async fn a_question_is_answered_even_once_the_finding_left() {
+    let (h, p) = Shop::new();
+    let asked = serde_json::json!({"asked": {"day": "2026-01-02", "note": "Which cart?"}});
+    let all = serde_json::json!([kept(&p, "friction:cart", &asked)]);
+    h.meta()
+        .set_project_setting(&p.id, "actions", &all.to_string())
+        .unwrap();
+    let id = actions::id_of(&p.id, "insight", "friction:cart");
+    let a = actions::Propose::run(&h, &Caller::default(), propose(&p, &id))
+        .await
+        .unwrap();
+    assert_eq!((a.state, a.current), (State::Proposed, false));
+    assert_eq!(a.case.answers.as_deref(), Some("Which cart?"));
+    let md = a.draft.unwrap();
+    assert!(md.contains("Half leave the cart") && md.contains("120 of 240"));
+    // It waits for the person again, after what is seen now.
+    let seen = inbox(&h, &p).await;
+    let ids: Vec<&str> = seen.waiting.iter().map(|d| d.action.id.as_str()).collect();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[1], id);
+}
+
+#[tokio::test]
+async fn an_approval_does_not_come_back_after_a_dismissal() {
+    let (h, p) = Shop::new();
+    let me = Caller::default();
+    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    let yes = actions::ApproveInput {
+        project: p.id.clone(),
+        id: id.clone(),
+        host: String::new(),
+        prediction: None,
+    };
+    actions::Approve::run(&h, &me, yes).await.unwrap();
+    let no = actions::DismissInput {
+        project: p.id.clone(),
+        id,
+        reason: "Changed our mind".into(),
+    };
+    let a = actions::Dismiss::run(&h, &me, no).await.unwrap();
+    assert_eq!(a.state, State::Dismissed);
+    let t: actions::Tracked = serde_json::from_value(actions_of(&h, &p).remove(0)).unwrap();
+    let later = chrono::Utc::now().date_naive() + chrono::Duration::days(31);
+    assert_eq!(actions::state_of(Some(&t), None, later), State::New);
+    let kept = h.meta().decisions(&p.id).unwrap();
+    assert!(kept.iter().any(|d| d.decision == "approved"));
 }

@@ -413,10 +413,19 @@ pub(crate) fn load(meta: &Meta, project: &str) -> Vec<Tracked> {
         .unwrap_or_default()
 }
 
-fn save(meta: &Meta, project: &str, all: &[Tracked]) -> Result<(), Error> {
-    let j = serde_json::to_string(all).map_err(|e| Error::Storage(e.to_string()))?;
-    meta.set_project_setting(project, "actions", &j)
-        .map_err(|e| Error::Storage(e.to_string()))
+/// The records in `json`, before a change. What cannot be read is an
+/// error: a change never starts from an empty list.
+fn stored(json: Option<&str>) -> Result<Vec<Tracked>, Error> {
+    json.filter(|j| !j.is_empty()).map_or_else(
+        || Ok(Vec::new()),
+        |j| {
+            serde_json::from_str(j).map_err(|e| {
+                Error::Storage(format!(
+                    "the stored actions cannot be read, nothing was changed: {e}"
+                ))
+            })
+        },
+    )
 }
 
 fn day(s: &str) -> Option<NaiveDate> {
@@ -719,22 +728,39 @@ fn find(all: Vec<Action>, id: &str) -> Result<Action, Error> {
     })
 }
 
-/// Store `t` in place of the record with its id, then prune.
-fn store<H: Host>(host: &H, p: &str, mut all: Vec<Tracked>, t: Tracked) -> Result<(), Error> {
-    match all.iter_mut().find(|x| x.id == t.id) {
-        Some(x) => *x = t,
-        None => all.push(t),
-    }
+/// Change the record of `a` as it is stored now, not as it was read before
+/// the queries: a decision taken meanwhile is kept. Then prune. Gives the
+/// record before and after; an error of `edit` stores nothing.
+fn change<H: Host>(
+    host: &H,
+    p: &str,
+    a: &Action,
+    edit: impl FnOnce(&mut Tracked) -> Result<(), Error>,
+) -> Result<(Tracked, Tracked), Error> {
     let tickets = tickets::load(host.meta(), p);
     let by_fp = tickets_by_fp(&tickets);
     let today = today();
-    prune(&mut all, |t| {
-        (t.dismissed.is_some() && !hidden(t, today))
-            || by_fp
-                .get(t.id.as_str())
-                .is_some_and(|k| k.outcome.is_some())
-    });
-    save(host.meta(), p, &all)
+    let edited = |json: Option<String>| -> Result<(String, (Tracked, Tracked)), Error> {
+        let mut all = stored(json.as_deref())?;
+        let was = record(a, &all);
+        let mut t = was.clone();
+        edit(&mut t)?;
+        match all.iter_mut().find(|x| x.id == t.id) {
+            Some(x) => *x = t.clone(),
+            None => all.push(t.clone()),
+        }
+        prune(&mut all, |t| {
+            (t.dismissed.is_some() && !hidden(t, today))
+                || by_fp
+                    .get(t.id.as_str())
+                    .is_some_and(|k| k.outcome.is_some())
+        });
+        let json = serde_json::to_string(&all).map_err(|e| Error::Storage(e.to_string()))?;
+        Ok((json, (was, t)))
+    };
+    host.meta()
+        .edit_project_setting(p, "actions", edited)
+        .map_err(|e| Error::Storage(e.to_string()))?
 }
 
 /// The stored record of `a`, or a new one.
@@ -832,7 +858,7 @@ impl Command for Approve {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ApproveInput) -> Result<Action, Error> {
         let p = project(host, &input.project).await?;
-        let (all, tracked, _) = everything(host, &p).await?;
+        let (all, _, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
         let expected = predictions::ready(
             host.meta(),
@@ -845,11 +871,13 @@ impl Command for Approve {
             predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
-        let mut t = record(&a, &tracked);
-        let was = t.clone();
-        t.approved = Some(ymd(today()));
-        t.dismissed = None;
-        t.asked = None;
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
+        let (was, t) = change(host, &p.id, &a, |t| {
+            t.approved = Some(ymd(today()));
+            t.dismissed = None;
+            t.asked = None;
+            Ok(())
+        })?;
         let k = tickets::load(host.meta(), &p.id);
         let recorded = tickets_by_fp(&k).get(a.id.as_str()).copied();
         let out = action(
@@ -860,8 +888,6 @@ impl Command for Approve {
             recorded,
             today(),
         );
-        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
-        store(host, &p.id, tracked, t)?;
         learnings::journal(host, &p, &was, &out, Choice::Approved, "").await?;
         Ok(out)
     }
@@ -894,16 +920,20 @@ impl Command for Dismiss {
             return Err(Error::Invalid("Say why it is dismissed.".into()));
         }
         let p = project(host, &input.project).await?;
-        let (all, tracked, _) = everything(host, &p).await?;
+        let (all, _, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
-        let mut t = record(&a, &tracked);
-        let was = t.clone();
         let today = today();
-        t.dismissed = Some(Dismissal {
-            until: ymd(today + chrono::Duration::days(DISMISS_DAYS)),
-            reason: reason.clone(),
-        });
-        t.asked = None;
+        let (was, t) = change(host, &p.id, &a, |t| {
+            t.dismissed = Some(Dismissal {
+                until: ymd(today + chrono::Duration::days(DISMISS_DAYS)),
+                reason: reason.clone(),
+            });
+            // The last word is no: an approval before it does not come back
+            // when the dismissal ends (the product memory keeps it).
+            t.approved = None;
+            t.asked = None;
+            Ok(())
+        })?;
         let k = tickets::load(host.meta(), &p.id);
         let ticket = tickets_by_fp(&k).get(a.id.as_str()).copied().cloned();
         let out = action(
@@ -914,7 +944,6 @@ impl Command for Dismiss {
             ticket.as_ref(),
             today,
         );
-        store(host, &p.id, tracked, t)?;
         learnings::journal(host, &p, &was, &out, Choice::Dismissed, &reason).await?;
         Ok(out)
     }
