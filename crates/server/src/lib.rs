@@ -853,10 +853,7 @@ pub fn network_for_tests(state: &mut AppState, reach: fn() -> bool) {
 /// Make `ask` answer the uptime checks (`(ok, status, ms, error)` for an
 /// address), on a server that always has a network (tests).
 #[doc(hidden)]
-pub fn probe_for_tests(
-    state: &mut AppState,
-    ask: fn(&str) -> (bool, Option<u16>, Option<i64>, Option<String>),
-) {
+pub fn probe_for_tests(state: &mut AppState, ask: fn(&str) -> probes::Found) {
     state.caches = Arc::new(cache::Caches {
         probes: probes::Probes::asking(ask),
         network: network::Network::asking(|| true),

@@ -522,7 +522,7 @@ mod tests {
         let month = Month {
             month: "2026-11".into(),
             availability: None,
-            days: states.iter().zip(1..).map(|(s, n)| day(n, *s)).collect(),
+            days: states.iter().zip(1..).map(|(s, n)| day(n, s)).collect(),
         };
         let html = calendar(&[month]).into_string();
         assert!(html.contains("Down on 5 (5 min), 7 (7 min)."), "{html}");
