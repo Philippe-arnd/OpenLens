@@ -6,6 +6,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Added
 - **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.
+- **Alert rules** (#1139, D-201): say what to be warned about, in values you choose. "No event for 2 h, Mon to Fri, 8 to 19 (Europe/Paris)" is a rule.
+  - A rule names a measure (events, active users, sessions with an error, failed requests, a route's 5xx share, p95 or requests, a dependency's failures, a feature's success, a Web Vital, the error budget, a new error), a condition, a window, and optionally a minimum sample, hours, days and a wait.
+  - You or your agent write them: `rules.*` over `/api/projects/{id}/alert-rules`, `openlens-cli alert-rules`, and the MCP tools `alert_rules` and `set_alert_rule`, both in the default profile. A read token reads them only.
+  - Each change keeps who, when, why and the value before, and can be undone. A paused rule sends nothing and resumes by itself.
+  - Nothing is said about what was not measured: too small a sample, a failed read, OpenLens stopped or offline.
+  - An alert channel can be limited to them with the `rules` group.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.
   - Files that belong to no feature are listed. Counts only: no user, account, feedback text or error message.

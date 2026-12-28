@@ -18,6 +18,7 @@ mod access;
 mod agent_views;
 mod agents;
 mod alert_channels;
+mod alert_rules;
 mod allowlist;
 mod announcements;
 mod approvals;

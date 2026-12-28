@@ -47,6 +47,7 @@ pub mod release_notes;
 pub mod releases;
 pub mod replays;
 pub mod routes;
+pub mod rules;
 pub mod runtime;
 pub mod setup;
 pub mod status_page;
@@ -131,6 +132,13 @@ pub const REGISTRY: &[Spec] = &[
     spec::<alert_channels::Remove>(),
     spec::<alert_channels::Test>(),
     spec::<alert_channels::SetInherit>(),
+    // Alert rules the owner and the agent write (#1139, D-201).
+    spec::<rules::List>(),
+    spec::<rules::Set>(),
+    spec::<rules::Pause>(),
+    spec::<rules::Remove>(),
+    spec::<rules::GetHistory>(),
+    spec::<rules::Restore>(),
     spec::<releases::List>(),
     spec::<releases::ReleaseReport>(),
     // A release's notes from the git host (#574).

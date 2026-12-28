@@ -11,6 +11,7 @@ use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
 mod alert_channels;
+mod alert_rules;
 mod announcements;
 mod board_cohorts;
 mod board_curves;

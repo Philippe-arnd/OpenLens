@@ -20,6 +20,7 @@ fn group_name(g: &str) -> &str {
         "budget" => "Error budget",
         "jobs" => "Jobs (missed, failed, slower)",
         "status" => "Maintenance and announcements",
+        "rules" => "Alert rules of the project",
         other => other,
     }
 }

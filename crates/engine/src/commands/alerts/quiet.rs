@@ -58,7 +58,8 @@ pub async fn notify<H: Host>(
     let meta = host.meta();
     let s = Settings::load(meta, project);
     let mut msg = message(project, title, body, rule, resolved);
-    if !urgent(rule) && quiet_now(&s) {
+    let urgent = urgent(rule) || crate::rules::pass::urgent(meta, project, rule);
+    if !urgent && quiet_now(&s) {
         let mut q: Vec<(String, String, String, bool)> = meta
             .project_setting(project, "alert_queue")
             .ok()

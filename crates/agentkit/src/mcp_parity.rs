@@ -58,6 +58,13 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alerts.uptime", "alerts"),
     ("alerts.settings", "alerts"),
     ("alerts.set", "set_alerts"),
+    // Alert rules (#1139).
+    ("rules.list", "alert_rules"),
+    ("rules.history", "alert_rules"),
+    ("rules.set", "set_alert_rule"),
+    ("rules.pause", "set_alert_rule"),
+    ("rules.remove", "set_alert_rule"),
+    ("rules.restore", "set_alert_rule"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),

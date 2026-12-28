@@ -28,6 +28,9 @@ pub enum Profile {
 pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "accounts",
     "acquisition",
+    // The agent that wires an app also sets its rules (D-201).
+    "alert_rules",
+    "set_alert_rule",
     "list_approvals",
     "request_approval",
     "audience",

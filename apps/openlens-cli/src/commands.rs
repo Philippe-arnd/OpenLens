@@ -448,6 +448,12 @@ pub(super) enum Command {
         #[arg(long, default_value_t = 50)]
         limit: u32,
     },
+    /// Alert rules (#1139): what to be warned about, in values you chose.
+    /// Every change keeps its author, its reason and the value before.
+    AlertRules {
+        #[command(subcommand)]
+        action: crate::alert_rules::AlertRulesCmd,
+    },
     /// Planned maintenance windows (#563): incidents during one are not
     /// announced and its time is not counted against availability.
     Maintenance {

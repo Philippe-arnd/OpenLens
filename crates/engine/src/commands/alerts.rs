@@ -545,6 +545,8 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
     let announce = announced(host, project, rule);
     // Planned maintenance holds it: recorded, not announced (#563).
     let held = crate::maintenance::holding(m, project, rule, now).is_some();
+    // An alert rule speaks in its own words (#1139).
+    let words = crate::rules::pass::title(m, project, rule);
     match (open, failing) {
         (None, true) => {
             let _ = m.start_incident(project, rule, now, cause);
@@ -555,7 +557,10 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
                 .map_or_else(String::new, |t| t.format("%Y-%m-%d %H:%M").to_string());
             if !notified && now - started >= wait {
                 let _ = m.incident_notified(id, now);
-                let title = format!("🔴 {name} {}", label(rule));
+                let title = words.map_or_else(
+                    || format!("🔴 {name} {}", label(rule)),
+                    |w| format!("🔴 {name}: {w}"),
+                );
                 let after = crate::maintenance::ended_between(m, project, rule, started, now)
                     .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
                     .map(|t| {
@@ -572,6 +577,7 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
                 && !budget(rule)
                 // A job's incident is announced once (#609, D-086).
                 && !rule.starts_with("job:")
+                && !rule.starts_with(crate::rules::PREFIX)
                 && m.incident_last_notified(id)
                     .ok()
                     .flatten()
@@ -594,12 +600,13 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
             let _ = m.end_incident(id, now);
             if notified {
                 let mins = (now - started).max(0) / 60;
-                let title = if budget(rule) {
-                    format!("✅ {name}: error budget back on track")
-                } else {
-                    format!("✅ {name} is back")
+                let title = match &words {
+                    Some(w) => format!("✅ {name}, over: {w}"),
+                    None if budget(rule) => format!("✅ {name}: error budget back on track"),
+                    None => format!("✅ {name} is back"),
                 };
-                let body = format!("The incident lasted {mins} min ({}).", label(rule));
+                let what = words.as_deref().unwrap_or_else(|| label(rule));
+                let body = format!("The incident lasted {mins} min ({what}).");
                 notify(host, project, &title, &body, rule, true).await;
             }
         }

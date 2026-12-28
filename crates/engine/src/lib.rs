@@ -109,6 +109,7 @@ pub mod replay_rate;
 mod revenue;
 pub mod rollups;
 pub mod routes;
+pub mod rules;
 /// Runtime health per release (#610, D-087).
 pub mod runtime;
 /// One recorded session as a short list of moments (#961, D-154).
