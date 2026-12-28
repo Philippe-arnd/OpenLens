@@ -89,7 +89,7 @@ impl FeatureHealth {
     /// Share of users who reached success (None without a success event or users).
     #[must_use]
     pub fn success_rate(&self) -> Option<f64> {
-        (self.users > 0).then(|| self.success_users as f64 / self.users as f64)
+        (self.users > 0).then_some(self.success_users as f64 / self.users as f64)
     }
 }
 

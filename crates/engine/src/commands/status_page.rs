@@ -546,7 +546,7 @@ fn incident_component(rule: &str) -> Option<(&str, &'static str)> {
 }
 
 fn share(ok: i64, total: i64) -> Option<f64> {
-    (total > 0).then(|| ok as f64 / total as f64)
+    (total > 0).then_some(ok as f64 / total as f64)
 }
 
 /// The 95th percentile of `ms`.

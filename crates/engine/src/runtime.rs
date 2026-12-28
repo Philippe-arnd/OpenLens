@@ -80,7 +80,7 @@ impl RuntimeStat {
     #[must_use]
     pub fn restarts_per_day(&self) -> Option<f64> {
         let h = self.settled_hours();
-        (h >= 1.0).then(|| self.restarts as f64 * 24.0 / h)
+        (h >= 1.0).then_some(self.restarts as f64 * 24.0 / h)
     }
 }
 

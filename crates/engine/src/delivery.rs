@@ -313,7 +313,7 @@ pub fn metrics(
         lead_time_note,
         changes: n,
         failures: failed,
-        change_failure_rate: (n > 0).then(|| failed as f64 / n as f64),
+        change_failure_rate: (n > 0).then_some(failed as f64 / n as f64),
         restored: restores.len(),
         unrestored: failed.saturating_sub(restores.len()),
         restore_secs: median(restores),
