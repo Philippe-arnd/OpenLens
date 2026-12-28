@@ -31,8 +31,10 @@ use crate::web::html_page;
 
 mod findings;
 mod map_brief;
+mod screen;
 mod settings;
 pub(crate) mod usage;
+use screen::{came_from, screen};
 pub(crate) use settings::*;
 use usage::*;
 
@@ -393,6 +395,12 @@ async fn run_tool(
                         o.remove("definition");
                         // Session ids help the page, not the answer.
                         o.remove("sessions");
+                        let errors = o.get_mut("errors").and_then(Value::as_array_mut);
+                        for e in errors.into_iter().flatten() {
+                            if let Some(e) = e.as_object_mut() {
+                                e.remove("last_session");
+                            }
+                        }
                     }
                     (
                         v.to_string().chars().take(4000).collect(),
@@ -587,7 +595,7 @@ pub(crate) async fn answer(
     }
     let mut q = question.to_owned();
     if let Some(pg) = page {
-        q = format!("(I am on the dashboard page {pg})\n{q}");
+        q = format!("(I am on the dashboard page {})\n{q}", screen(pg));
     }
     msgs.push(Msg::User(q));
     let mut evidence: Vec<(String, String)> = Vec::new();
@@ -602,9 +610,17 @@ pub(crate) async fn answer(
             .ask_last_sent
             .insert(p.id.clone(), body.clone());
         let c2 = cfg.clone();
-        let reply = tokio::task::spawn_blocking(move || llm::send(&c2, &body))
+        let sent = tokio::task::spawn_blocking(move || llm::send(&c2, &body))
             .await
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string());
+        let reply = match sent {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) | Err(e) => {
+                // The steps before this one were paid for.
+                add_usage(state, &p.id, tokens);
+                return Err(e);
+            }
+        };
         tokens += reply.input_tokens + reply.output_tokens;
         cached += reply.cached_tokens;
         text = reply.text.clone();
@@ -664,16 +680,6 @@ async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
         .await
         .ok()?
         .ok()?
-}
-
-/// The dashboard page the person came from (same site only).
-fn came_from(headers: &HeaderMap, project: &str) -> Option<String> {
-    let r = headers.get("referer")?.to_str().ok()?;
-    let path = r
-        .split_once("://")
-        .map_or(r, |(_, rest)| rest.find('/').map_or("", |i| &rest[i..]));
-    (path.starts_with(&format!("/p/{project}")) && !path.contains("/ask") && path.len() <= 300)
-        .then(|| path.to_owned())
 }
 
 fn view(
