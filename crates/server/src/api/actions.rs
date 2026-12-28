@@ -397,6 +397,7 @@ async fn churn_flag_make(
         project: p.id.clone(),
         holdout: b.holdout,
         quiet: b.quiet,
+        filters: None,
     };
     match explore::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => {

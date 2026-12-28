@@ -22,8 +22,9 @@ use crate::{Filters, INTERACTION, int, text};
 const FRICTIONS: [Kind; 4] = [Kind::DeadClick, Kind::Rage, Kind::UTurn, Kind::Correction];
 /// Recordings whose events one query reads.
 const BATCH: usize = 25;
-/// The most rows of things met read.
-const MAX_ROWS: usize = 200_000;
+/// The most different things met read, those met in the most sessions
+/// first: one row each, however many sessions met it.
+const MAX_THINGS: usize = 10_000;
 /// A failed request's method and path, numbers and ids masked and its
 /// query left out. Reads the column `properties`.
 const REQUEST: &str = "concat(coalesce(upper(regexp_match(properties, '\"\\$method\":\"([A-Za-z]{1,10})\"')[1]), '?'), ' ', \
@@ -150,7 +151,8 @@ async fn met(
                      AND (event IN ('$error', '$request_failed', '$vital') \
                           OR ({INTERACTION} AND feature IS NOT NULL))) e \
                JOIN a ON e.session_id = a.sid WHERE e.timestamp <= a.answered_at) \
-         SELECT sid, kind, what, min(sample) AS sample FROM \
+         SELECT kind, what, min(sample) AS sample, array_agg(DISTINCT CAST(sid AS VARCHAR)) AS sids, \
+             count(DISTINCT sid) AS n FROM \
            (SELECT sid, \
               CASE WHEN event = '$error' THEN 'error' WHEN event = '$request_failed' THEN 'request' \
                    WHEN event = '$vital' THEN 'vital' ELSE 'feature' END AS kind, \
@@ -162,37 +164,27 @@ async fn met(
             FROM m \
             WHERE (event <> '$request_failed' OR NOT intr) \
               AND (event <> '$vital' OR vital_rating = 'poor')) x \
-         WHERE what IS NOT NULL GROUP BY sid, kind, what LIMIT {MAX_ROWS}",
+         WHERE what IS NOT NULL GROUP BY kind, what \
+         ORDER BY n DESC, kind, what LIMIT {MAX_THINGS}",
         a = latest(src, &w),
     );
     let mut out: BTreeMap<String, Met> = BTreeMap::new();
-    let mut samples: BTreeMap<String, String> = BTreeMap::new();
     for r in &q.sql(project, &sql).await?.rows {
-        let (Some(sid), Some(kind), Some(what)) =
-            (text(r, "sid"), text(r, "kind"), text(r, "what"))
-        else {
+        let (Some(kind), Some(what)) = (text(r, "kind"), text(r, "what")) else {
             continue;
         };
-        let subject = format!("{kind}:{what}");
+        let sids = r.get("sids").and_then(serde_json::Value::as_array);
         // An error's name quotes the first of its messages.
-        if let Some(m) = text(r, "sample")
-            && samples.get(&subject).is_none_or(|s| m < *s)
-        {
-            samples.insert(subject.clone(), m);
-        }
-        out.entry(subject)
-            .or_insert_with(|| Met {
-                name: super::name(&kind, &what, None),
-                ..Met::default()
-            })
-            .sessions
-            .insert(sid);
-    }
-    for (subject, m) in &mut out {
-        if let (Some(sample), Some((kind, what))) = (samples.get(subject), subject.split_once(':'))
-        {
-            m.name = super::name(kind, what, Some(sample.as_str()));
-        }
+        let met = Met {
+            name: super::name(&kind, &what, text(r, "sample").as_deref()),
+            recorded: false,
+            sessions: sids
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.as_str().map(str::to_owned))
+                .collect(),
+        };
+        out.insert(format!("{kind}:{what}"), met);
     }
     Ok(out)
 }
@@ -303,4 +295,51 @@ async fn recorded<H: Host>(
 /// A blocking task's result, or why it failed.
 fn joined<T>(r: Result<T, impl std::fmt::Display>) -> Result<T, Error> {
     r.map_err(|e| Error::Unavailable(format!("the recordings cannot be read: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One thing met in many sessions is one row: the engine's row limit
+    /// does not drop sessions, which would change the shares.
+    #[tokio::test]
+    async fn a_thing_met_keeps_every_session_past_the_row_limit() {
+        use openlens_storage::{FlushPolicy, Writer};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+        let ts = Utc::now() - chrono::Duration::hours(1);
+        let event = |i: i64, name: &str, minute: i64, properties: &str| openlens_event::Event {
+            uuid: format!("{name}-{i}"),
+            project: "p".into(),
+            event: name.into(),
+            distinct_id: format!("u{i}"),
+            session_id: Some(format!("s{i}")),
+            timestamp: ts + chrono::Duration::minutes(minute),
+            received_at: ts,
+            url: None,
+            path: Some("/export".into()),
+            feature: Some("export".into()),
+            role: None,
+            account: None,
+            plan: None,
+            environment: "production".into(),
+            release: None,
+            flags: None,
+            properties: properties.into(),
+        };
+        let answer = format!("{{\"{}\":1}}", openlens_event::mood::LEVEL);
+        let all: Vec<_> = (0..5)
+            .flat_map(|i| [event(i, "exported", 0, "{}"), event(i, MOOD, 5, &answer)])
+            .collect();
+        w.append(&all).unwrap();
+        w.flush().unwrap();
+        let limits = openlens_query::Limits {
+            max_rows: 3,
+            ..openlens_query::Limits::default()
+        };
+        let q = QueryEngine::new(dir.path(), limits);
+        let met = met(&q, "p", "events", &Filters::default()).await.unwrap();
+        assert_eq!(met["feature:export"].sessions.len(), 5, "{met:?}");
+    }
 }

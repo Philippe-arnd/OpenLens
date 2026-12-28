@@ -531,6 +531,23 @@ pub struct MakeAudienceInput {
     /// has no rule of its own for who is about to leave (D-217).
     #[serde(default)]
     pub quiet: Quiet,
+    /// The filters of the list the caller saw; the defaults when absent.
+    #[serde(default)]
+    pub filters: Option<Filters>,
+}
+
+/// `win-back-<day>`, or the next one free that day: a flag made earlier
+/// may be on, and is never replaced.
+fn free_key(taken: &[String], day: &str) -> String {
+    let first = format!("win-back-{day}");
+    (2..=taken.len() + 1)
+        .map(|n| format!("{first}-{n}"))
+        .fold(
+            first.clone(),
+            |key, next| {
+                if taken.contains(&key) { next } else { key }
+            },
+        )
 }
 
 /// The flag made.
@@ -567,7 +584,7 @@ impl Command for MakeAudience {
             ));
         }
         let p = project(host, &input.project).await?;
-        let Ok(c) = churn_report(host, &p, None, input.quiet).await else {
+        let Ok(c) = churn_report(host, &p, input.filters, input.quiet).await else {
             return Err(Error::Unavailable(
                 "The churn report is unavailable.".into(),
             ));
@@ -577,7 +594,15 @@ impl Command for MakeAudience {
                 "No user passes these limits right now.".into(),
             ));
         }
-        let key = format!("win-back-{}", chrono::Utc::now().format("%y%m%d"));
+        let taken: Vec<String> = host
+            .meta()
+            .flags(&p.id)
+            .map_err(|e| Error::Storage(e.to_string()))?
+            .iter()
+            .filter_map(|j| serde_json::from_str::<openlens_flags::Flag>(j).ok())
+            .map(|f| f.key)
+            .collect();
+        let key = free_key(&taken, &chrono::Utc::now().format("%y%m%d").to_string());
         let flag = openlens_flags::Flag {
             key: key.clone(),
             description: format!("Win-back nudge for {} quiet users", c.quiet.len()),
@@ -703,6 +728,17 @@ impl Command for GetLive {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_flag_of_the_day_does_not_replace_the_first() {
+        let mut taken: Vec<String> = Vec::new();
+        for want in ["win-back-261228", "win-back-261228-2", "win-back-261228-3"] {
+            let key = free_key(&taken, "261228");
+            assert_eq!(key, want);
+            taken.push(key);
+        }
+        assert_eq!(free_key(&taken, "261229"), "win-back-261229");
+    }
 
     #[test]
     fn acquisition_groups_by_channel_unless_asked() {

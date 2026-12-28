@@ -266,6 +266,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **An import the server could not store is taken again**: a chunk was marked as imported before it was stored, so after a failure `openlens-cli import` skipped it as already done and its events were lost. A refused line is now counted from the start of the file.
+- **`openlens-cli export` writes days of any size**: a day over 16 MB, or 30 seconds, stopped the whole export.
+- **Ask no longer tells the model which person's page you came from**: only the name of the screen is sent, never the person's id nor the page's search. A feature's errors go without their session id, and a question that fails counts the tokens it used.
+- **The quiet users' export and win-back flag follow the page's filters**: they listed production's users whatever the role, release or environment shown. A second flag made the same day no longer replaces the first.
+- **Comparisons on a busy app read whole sessions**: past 10,000 rows, the map's split, merge and step order candidates and what *Not great* sessions have in common were computed on sessions read in part, and old pages could be called new.
+- **MCP: arguments that were ignored**: `errors` follows `env`, `role` and `release`, and `recurring_revenue` its `limit`. A long `handbook` keeps its features instead of failing as too large.
+- `--tz` on `alert-rules drafts` and `replay` no longer answers 400.
 - **Goals, objectives and approval requests lose no write** (#1091): two changes at the same time are both kept, and a stored list that cannot be read is refused instead of being replaced. An objective is no longer closed as missed in an hour when the weekly numbers could not be read.
 - **What cannot be read no longer looks empty** (#1127): the decisions, the flags, the mood check and the weekly KPIs of goals and tickets say that they could not be read. Saving a flag at that moment no longer drops its list of users. `alerts.set` reports a failed write, and `record_subscription` past its limit says so.
 - **A slow alert pass no longer runs beside the next one** (#1158): the next pass does the work of the minutes skipped, and the uptime checks keep their own rhythm.

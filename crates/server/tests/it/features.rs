@@ -800,6 +800,24 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
         csv.starts_with("distinct_id,role,") && csv.contains("\"'=evil,\"\"x\"\"\""),
         "quoted, and no formula: {csv}"
     );
+    // The export and the flag are about the users the page listed: this
+    // one is an owner, in production.
+    for other in ["role=viewer", "env=staging"] {
+        let uri = format!("/p/default/churn/quiet.csv?{other}");
+        let csv = body_text(get(&h, &uri, Some(&owner), false).await).await;
+        assert!(!csv.contains("evil"), "{other}: {csv}");
+        assert_eq!(
+            post_form(
+                &h,
+                "/p/default/churn/audience",
+                &owner,
+                &format!("holdout=30&idle_days=8&{other}")
+            )
+            .await,
+            StatusCode::BAD_REQUEST,
+            "{other}"
+        );
+    }
     assert_eq!(
         get(&h, "/p/default/churn/quiet.csv", None, false)
             .await

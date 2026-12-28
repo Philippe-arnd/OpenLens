@@ -898,3 +898,15 @@ INSERT INTO status_pages VALUES ('default', 'acme', 1, '[]', 7);",
         .unwrap();
     assert!(row.link);
 }
+
+/// A chunk that could not be stored is taken when it is sent again.
+#[test]
+fn an_import_taken_back_can_be_sent_again() {
+    let m = Meta::in_memory().unwrap();
+    assert!(m.record_import("p", "sha", 3).unwrap());
+    assert!(!m.record_import("p", "sha", 3).unwrap());
+    m.forget_import("other", "sha").unwrap();
+    assert!(!m.record_import("p", "sha", 3).unwrap());
+    m.forget_import("p", "sha").unwrap();
+    assert!(m.record_import("p", "sha", 3).unwrap());
+}
