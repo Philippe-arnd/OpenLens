@@ -1,8 +1,13 @@
-//! Tests of the background jobs: they never wait for each other.
+//! Tests of the background jobs: they never wait for each other, and a
+//! rollup pass does what it can.
 
 #![allow(clippy::unwrap_used)]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use openlens_storage::rollup;
+
+use crate::rollup_pass::Retries;
 
 #[tokio::test]
 async fn closed_days_are_rolled_up_a_few_per_pass() {
@@ -56,14 +61,144 @@ async fn closed_days_are_rolled_up_a_few_per_pass() {
     // Ten days of events: today and yesterday are not closed yet.
     // A test erasing elsewhere in this process can make a pass skip a
     // day (it is redone next pass): count over passes.
-    let first = super::roll_up(&state, now).await;
+    let mut retries = Retries::default();
+    let first = super::roll_up(&state, now, &mut retries).await;
     assert!(first <= super::ROLLUPS_PER_PASS);
     let mut total = first;
     for _ in 0..5 {
-        total += super::roll_up(&state, now).await;
+        total += super::roll_up(&state, now, &mut retries).await;
     }
     assert_eq!(total, 8);
-    assert_eq!(super::roll_up(&state, now).await, 0);
+    assert_eq!(super::roll_up(&state, now, &mut retries).await, 0);
+}
+
+/// A server on `dir` whose project has one page view on each of the UTC
+/// `days`. Its identities come from the store, as once a server has
+/// started: a damaged file then fails its own day only.
+pub(crate) async fn server_with(
+    dir: &std::path::Path,
+    days: &[chrono::NaiveDate],
+) -> (crate::AppState, String) {
+    let meta = Arc::new(openlens_meta::Meta::in_memory().unwrap());
+    let project = meta.create_project("Rolled", None).unwrap().id;
+    let policy = openlens_storage::FlushPolicy::default();
+    let (mut writer, _) = openlens_storage::Writer::open(dir, policy).unwrap();
+    let views: Vec<_> = days
+        .iter()
+        .map(|day| {
+            let t = day.and_hms_opt(12, 0, 0).unwrap().and_utc();
+            openlens_event::Event {
+                uuid: format!("view-{day}"),
+                project: project.clone(),
+                event: "$pageview".into(),
+                distinct_id: "u1".into(),
+                session_id: Some(format!("s-{day}")),
+                timestamp: t,
+                received_at: t,
+                url: None,
+                path: Some("/search".into()),
+                feature: None,
+                role: None,
+                account: None,
+                plan: None,
+                environment: "production".into(),
+                release: None,
+                flags: None,
+                properties: "{}".into(),
+            }
+        })
+        .collect();
+    writer.append(&views).unwrap();
+    writer.flush().unwrap();
+    let query = openlens_query::QueryEngine::new(dir, openlens_query::Limits::default())
+        .with_identity(crate::identity::source(meta.clone()));
+    let state = crate::AppState {
+        meta,
+        writer: Arc::new(Mutex::new(writer)),
+        query,
+        data_dir: dir.to_path_buf(),
+        admin_token_hash: "x".into(),
+        session_key: "k".into(),
+        boards: Default::default(),
+        flushing: Default::default(),
+        metrics: Default::default(),
+        disk_space: crate::disk_space,
+        session_gen: Default::default(),
+        caches: Default::default(),
+    };
+    crate::identity::backfill(&state, &project).await.unwrap();
+    (state, project)
+}
+
+/// A table that fails costs its day neither the other tables, nor a second
+/// computation of them (#1196).
+#[tokio::test]
+async fn a_table_that_fails_leaves_the_others_and_is_the_only_one_done_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let now: chrono::DateTime<chrono::Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
+    let day: chrono::NaiveDate = "2026-03-17".parse().unwrap();
+    let (state, project) = server_with(dir.path(), &[day]).await;
+    let lacking = || rollup::lacking(dir.path(), &project, day);
+    let file = |name: &str| {
+        let days = rollup::rollups_dir(dir.path(), &project).unwrap();
+        days.join(format!("date={day}"))
+            .join(format!("{name}.parquet"))
+    };
+    // The first table cannot be written: a directory has its name.
+    let first = lacking()[0];
+    std::fs::create_dir_all(file(first)).unwrap();
+    let mut retries = Retries::default();
+    let mut complete = 0;
+    for _ in 0..3 {
+        complete += super::roll_up(&state, now, &mut retries).await;
+    }
+    assert_eq!((complete, lacking()), (0, vec![first]));
+    // A mark in the others, which computing them again would erase
+    // (`person_day` is opened to see its columns, so it is left alone).
+    let marked: Vec<_> = rollup::tables()
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| ![first, "person_day"].contains(name))
+        .collect();
+    for name in &marked {
+        std::fs::write(file(name), "as it was").unwrap();
+    }
+    std::fs::remove_dir(file(first)).unwrap();
+    for _ in 0..3 {
+        complete += super::roll_up(&state, now, &mut retries).await;
+    }
+    assert_eq!((complete, lacking()), (1, vec![]));
+    for name in marked {
+        let content = std::fs::read(file(name)).unwrap();
+        assert_eq!(content, b"as it was", "{name} was computed again");
+    }
+}
+
+/// Days that always fail, as many as a pass takes and older than one that
+/// can be done, do not hold it back (#1196).
+#[tokio::test]
+async fn days_that_always_fail_do_not_take_every_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let now: chrono::DateTime<chrono::Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
+    let newest = rollup::last_closed(now);
+    let days: Vec<chrono::NaiveDate> = newest
+        .iter_days()
+        .rev()
+        .take(1 + super::ROLLUPS_PER_PASS)
+        .collect();
+    let (state, project) = server_with(dir.path(), &days).await;
+    let events = openlens_storage::project_dir(dir.path(), &project).unwrap();
+    for day in days.iter().filter(|d| **d != newest) {
+        let damaged = events.join(format!("date={day}")).join("damaged.parquet");
+        std::fs::write(damaged, "not a Parquet file").unwrap();
+    }
+    let mut retries = Retries::default();
+    let mut complete = 0;
+    for _ in 0..3 {
+        complete += super::roll_up(&state, now, &mut retries).await;
+    }
+    assert!(rollup::has(dir.path(), &project, newest).unwrap());
+    assert_eq!(complete, 1, "the damaged days cannot be rolled up");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

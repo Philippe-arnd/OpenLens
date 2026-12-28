@@ -35,6 +35,8 @@ use identity::{AliasCache, person_of_udf};
 pub use identity::{IdentityFn, IdentityRows, IdentitySource, PersonRow};
 mod internal;
 mod json;
+mod reads;
+pub use reads::{QueryReads, Reads};
 mod retry;
 mod rollup;
 pub use openlens_storage::DaySize;
@@ -270,6 +272,8 @@ pub struct QueryEngine {
     /// Queries of this copy run on one thread, with no other hot query
     /// beside them ([`QueryEngine::alone`]).
     alone: bool,
+    /// Where this copy notes what its queries read (#1205): tests only.
+    reads: Option<Reads>,
 }
 
 impl QueryEngine {
@@ -297,6 +301,7 @@ impl QueryEngine {
             params: Arc::default(),
             cold: false,
             alone: false,
+            reads: None,
         }
     }
 
@@ -583,6 +588,7 @@ impl QueryEngine {
                 drain(
                     bind(plan(&ctx, sql).await?, &self.params)?,
                     self.limits.max_rows,
+                    self.reads.as_ref().map(|r| (r, sql)),
                 )
                 .await
             }),
@@ -633,6 +639,7 @@ impl QueryEngine {
                 drain(
                     bind(plan(&ctx, sql).await?, &self.params)?,
                     self.limits.max_rows,
+                    self.reads.as_ref().map(|r| (r, sql)),
                 )
                 .await
             }),
@@ -691,6 +698,7 @@ impl QueryEngine {
                 drain(
                     datafusion::dataframe::DataFrame::new(state, plan),
                     self.limits.max_rows,
+                    self.reads.as_ref().map(|r| (r, sql)),
                 )
                 .await
             }),
@@ -860,10 +868,12 @@ async fn plan(
         .map_err(|e| QueryError::Rejected(e.to_string()))
 }
 
-/// Run a query and collect at most `max_rows` rows as JSON objects.
+/// Run a query and collect at most `max_rows` rows as JSON objects. With
+/// `reads`, note there what it is planned to read, under its SQL.
 async fn drain(
     df: datafusion::dataframe::DataFrame,
     max_rows: usize,
+    reads: Option<(&Reads, &str)>,
 ) -> Result<QueryResult, QueryError> {
     let columns: Vec<String> = df
         .schema()
@@ -871,9 +881,16 @@ async fn drain(
         .iter()
         .map(|f| f.name().clone())
         .collect();
-    let mut stream = df
-        .execute_stream()
+    // `DataFrame::execute_stream`, with the plan at hand.
+    let task = Arc::new(df.task_ctx());
+    let plan = df
+        .create_physical_plan()
         .await
+        .map_err(|e| QueryError::Rejected(e.to_string()))?;
+    if let Some((reads, sql)) = reads {
+        reads.note(sql, &plan);
+    }
+    let mut stream = datafusion::physical_plan::execute_stream(plan, task)
         .map_err(|e| QueryError::Rejected(e.to_string()))?;
     let mut rows = Vec::new();
     let mut truncated = false;

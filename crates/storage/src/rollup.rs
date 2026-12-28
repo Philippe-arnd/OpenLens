@@ -427,6 +427,19 @@ pub(crate) fn forget_day(root: &Path, project: &str, day: NaiveDate) -> Result<(
     Ok(())
 }
 
+/// Delete the tables of `day` if it lacks some, because people are being
+/// erased from its events. A day gets its tables one by one (#1196, D-261),
+/// so it may hold counts that include them and no table with their rows,
+/// where [`erase`] looks for them. The next pass computes them all again. A
+/// day with every table is left to [`erase`]. The caller holds the
+/// maintenance lock.
+pub(crate) fn forget_partial(root: &Path, project: &str, day: NaiveDate) -> Result<()> {
+    if has(root, project, day)? {
+        return Ok(());
+    }
+    forget_day(root, project, day)
+}
+
 /// Remove `ids` from the project's rollups. A day that still has its
 /// events is deleted, to be rolled up again from them; an older day keeps
 /// its rollup without those people's rows in [`PERSON_TABLES`]. Returns
@@ -602,6 +615,51 @@ mod tests {
         assert_eq!(erase(root, "p", &ids).unwrap(), 0);
         drop_project(root, "p").unwrap();
         assert!(!rollups_dir(root, "p").unwrap().exists());
+    }
+
+    /// A day gets its tables one by one (#1196), so it may only have counts
+    /// when someone is erased: nothing in them says that they include that
+    /// person. They go when the day held events of theirs, and only then.
+    #[test]
+    fn erasing_someone_drops_the_counts_of_a_day_partly_rolled_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (bobs, anns) = (day("2026-01-02"), day("2026-01-03"));
+        let view = |who: &str, day: NaiveDate| {
+            let t = day.and_hms_opt(12, 0, 0).unwrap().and_utc();
+            openlens_event::Event {
+                uuid: format!("{who}-{day}"),
+                project: "p".into(),
+                event: "$pageview".into(),
+                distinct_id: who.into(),
+                session_id: None,
+                timestamp: t,
+                received_at: t,
+                url: None,
+                path: None,
+                feature: None,
+                role: None,
+                account: None,
+                plan: None,
+                environment: "production".into(),
+                release: None,
+                flags: None,
+                properties: "{}".into(),
+            }
+        };
+        let (mut w, _) = crate::Writer::open(root, crate::FlushPolicy::default()).unwrap();
+        w.append(&[view("bob", bobs), view("ann", bobs), view("ann", anns)])
+            .unwrap();
+        w.flush().unwrap();
+        let counts = [("metric_q", RecordBatch::new_empty(metric_schema()))];
+        for d in [bobs, anns] {
+            assert!(write(root, "p", d, generation(), &counts).unwrap());
+        }
+        let ids: HashSet<String> = ["bob".to_owned()].into();
+        assert_eq!(crate::erase(root, "p", &ids).unwrap(), 1);
+        let lacks_counts = |d| lacking(root, "p", d).contains(&"metric_q");
+        assert!(lacks_counts(bobs), "they counted bob's event");
+        assert!(!lacks_counts(anns), "bob had no event that day");
     }
 
     /// A `person_day` written before its interaction columns (D-148): the
