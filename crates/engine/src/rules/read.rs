@@ -38,7 +38,12 @@ pub(crate) struct Slot {
 
 impl Slot {
     fn late(self) -> Self {
-        let d = Duration::seconds(STATS_LATE);
+        self.back(STATS_LATE)
+    }
+
+    /// The same window, `secs` earlier.
+    pub(super) fn back(self, secs: i64) -> Self {
+        let d = Duration::seconds(secs);
         Self {
             from: self.from - d,
             to: self.to - d,
@@ -562,7 +567,7 @@ impl Grid {
         self.origin + Duration::seconds(i * self.step)
     }
 
-    fn all(&self) -> Slot {
+    pub(super) fn all(&self) -> Slot {
         Slot {
             from: self.origin,
             to: self.at(self.n),
@@ -570,7 +575,7 @@ impl Grid {
     }
 
     /// The window a row is in.
-    fn sql(&self) -> String {
+    pub(super) fn sql(&self) -> String {
         format!(
             "CAST(floor((date_part('epoch', timestamp) - {}.0) / {}.0) AS BIGINT)",
             self.origin.timestamp(),
@@ -600,11 +605,11 @@ pub(crate) async fn series(
     let Some(w) = within(&[g.all()]) else {
         return Ok(out);
     };
+    if m.by_feature() {
+        return super::features::series(q, project, map, ask, g).await;
+    }
     let mut params = Params::new();
     let part = format!("CAST({} AS VARCHAR)", g.sql());
-    if m.by_feature() {
-        return super::features::series(q, project, map, ask, (part, w), n).await;
-    }
     let subject = ask.subject.as_deref();
     let named: Vec<&str> = subject.into_iter().collect();
     let sql = match m {

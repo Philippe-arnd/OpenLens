@@ -108,7 +108,8 @@ pub(crate) async fn usage(
 /// Its tasks (#1078, D-165): the sessions that used it and those that
 /// reached its success event `success` (a success event counts for the
 /// feature it resolves to), now and before. A session crossing the cut
-/// counts in both windows, as with the errors.
+/// counts in both windows, as with the errors. One still open counts in
+/// none: its task may be completed yet (D-252).
 pub(crate) async fn completion(
     q: &QueryEngine,
     project: &str,
@@ -125,11 +126,15 @@ pub(crate) async fn completion(
         cut(),
     );
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN timestamp >= {cut} THEN session_id END) AS sessions, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND event = {ok} THEN session_id END) AS completed, \
-         count(DISTINCT CASE WHEN timestamp < {cut} THEN session_id END) AS prev_sessions, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND event = {ok} THEN session_id END) AS prev_completed \
-         FROM {src} WHERE {w} AND feature = {k} AND session_id IS NOT NULL"
+        "SELECT sum(cur) AS sessions, sum(cur_ok) AS completed, \
+         sum(prev) AS prev_sessions, sum(prev_ok) AS prev_completed FROM \
+         (SELECT max(CASE WHEN timestamp >= {cut} THEN 1 ELSE 0 END) AS cur, \
+          max(CASE WHEN timestamp >= {cut} AND event = {ok} THEN 1 ELSE 0 END) AS cur_ok, \
+          max(CASE WHEN timestamp < {cut} THEN 1 ELSE 0 END) AS prev, \
+          max(CASE WHEN timestamp < {cut} AND event = {ok} THEN 1 ELSE 0 END) AS prev_ok \
+          FROM {src} WHERE {w} AND feature = {k} AND session_id IS NOT NULL \
+          GROUP BY session_id HAVING {still} = 0) s",
+        still = crate::session_over::still("timestamp", Utc::now())
     );
     let r = q.sql(project, &sql).await?;
     let row = r.rows.first().cloned().unwrap_or_default();

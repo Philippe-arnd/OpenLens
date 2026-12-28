@@ -166,7 +166,8 @@ async fn a_feature_under_its_completion_target_reads_missed() {
             "features:\n  - key: checkout\n    name: Checkout\n    entry: { routes: ['/checkout'] }\n    success: paid\n    targets: { completion: 0.9 }\n",
         )
         .unwrap();
-    let at = (chrono::Utc::now() - chrono::Duration::minutes(10)).to_rfc3339();
+    // Their sessions are over (D-252).
+    let at = (chrono::Utc::now() - chrono::Duration::minutes(40)).to_rfc3339();
     let ev = |name: &str, who: &str| {
         serde_json::json!({"event": name, "distinct_id": who, "session_id": format!("s-{who}"), "timestamp": at,
             "properties": {"$pathname": "/checkout", "$environment": "production"}})

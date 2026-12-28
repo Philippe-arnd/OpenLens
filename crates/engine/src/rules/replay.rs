@@ -6,7 +6,9 @@
 //! same judgement as the live pass then runs over them. Silence is
 //! replayed every five minutes, as it is watched. The other rules are
 //! replayed on windows that do not overlap, so a live rule, checked every
-//! five minutes, may fire a little more often.
+//! five minutes, may fire a little more often. A window is named by when it
+//! is judged: task completion is read 30 minutes before it, as live
+//! (D-252).
 
 use chrono::{DateTime, Duration, Utc};
 use openlens_featuremap::FeatureMap;
