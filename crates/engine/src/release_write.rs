@@ -403,23 +403,23 @@ async fn write_one<H: Host>(
 
     // The news that a release is found healthy, on the issue an earlier
     // version opened when it regressed (OpenLens opens none since D-166).
-    if issue_todo(w, v) {
-        if let Some((n, _)) = w.issue.clone() {
-            let u = format!("{api}/repos/{repo}/issues/{n}/comments");
-            let body = format!(
-                "{}\nThis release is found healthy; close this issue once you agree.\n",
-                summary(j, base)
-            );
-            match host
-                .github_call("POST", &u, token, Some(json!({ "body": body })))
-                .await
-            {
-                Ok(_) => {
-                    w.issue_verdict = Some(v.to_owned());
-                    out.parts.push(format!("comment on issue #{n}"));
-                }
-                Err(e) => out.fail("issue", &e),
+    if issue_todo(w, v)
+        && let Some((n, _)) = w.issue.clone()
+    {
+        let u = format!("{api}/repos/{repo}/issues/{n}/comments");
+        let body = format!(
+            "{}\nThis release is found healthy; close this issue once you agree.\n",
+            summary(j, base)
+        );
+        match host
+            .github_call("POST", &u, token, Some(json!({ "body": body })))
+            .await
+        {
+            Ok(_) => {
+                w.issue_verdict = Some(v.to_owned());
+                out.parts.push(format!("comment on issue #{n}"));
             }
+            Err(e) => out.fail("issue", &e),
         }
     }
     if out.stop {

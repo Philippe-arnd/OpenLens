@@ -298,7 +298,7 @@ mod tests {
             stat("/api/export", 100, 60),
         ];
         let l = line(&now, &now, Some(&map()));
-        assert_eq!(l.worst().map(|k| k.feature.as_str()), Some("export"));
+        assert_eq!(l.lowest().map(|k| k.feature.as_str()), Some("export"));
         let first = &l.key_actions[0];
         assert!(first.success_rate() > l.key_actions[1].success_rate());
     }

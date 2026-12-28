@@ -45,8 +45,8 @@ mod board_window;
 /// The change brief: what a coding agent reads before it touches a
 /// feature or a set of files (#1088, D-188).
 pub mod brief;
-/// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod candidates;
+/// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
 /// The share of the pages served that a browser reported (#1099, D-241).
 pub mod capture_coverage;
