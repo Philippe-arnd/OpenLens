@@ -250,12 +250,16 @@ fn quiet(pid: &str, f: &Filters, c: &openlens_engine::ChurnReport, x: &ChurnExtr
     let typed = |v: Option<i64>| v.map_or_else(String::new, |d| d.to_string());
     let (idle, drop) = (typed(q.idle_days), typed(q.min_drop));
     let query = format!("idle_days={idle}&min_drop={drop}");
+    // The list, its exports and the flag are about the same users.
+    let kept = html! {
+        input type="hidden" name="env" value=(f.environment);
+        @if let Some(r) = &f.role { input type="hidden" name="role" value=(r); }
+        @if let Some(r) = &f.release { input type="hidden" name="release" value=(r); }
+        @if f.internal { input type="hidden" name="internal" value="1"; }
+    };
     let limits = html! {
         form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } {
-            input type="hidden" name="env" value=(f.environment);
-            @if let Some(r) = &f.role { input type="hidden" name="role" value=(r); }
-            @if let Some(r) = &f.release { input type="hidden" name="release" value=(r); }
-            @if f.internal { input type="hidden" name="internal" value="1"; }
+            (kept)
             label { "No activity for " input.narrow type="number" name="idle_days" min="0" max="90" value=(idle); " days or more" }
             label { "Active days lost against the window before: " input.narrow type="number" name="min_drop" min="0" max="90" value=(drop); " or more" }
             button.btn type="submit" { "Show" }
@@ -275,10 +279,11 @@ fn quiet(pid: &str, f: &Filters, c: &openlens_engine::ChurnReport, x: &ChurnExtr
             p.muted.small { "Open a profile to see their last sessions and replays." }
             @if x.admin && chosen {
                 div.actions {
-                    a.btn href={ "/p/" (pid) "/churn/quiet.csv?" (query) } { "CSV" }
-                    a.btn href={ "/p/" (pid) "/churn/quiet.json?" (query) } { "JSON" }
+                    a.btn href=(detail_url(pid, &format!("/churn/quiet.csv?{query}"), f)) { "CSV" }
+                    a.btn href=(detail_url(pid, &format!("/churn/quiet.json?{query}"), f)) { "JSON" }
                 }
                 form.inline method="post" action={ "/p/" (pid) "/churn/audience" } {
+                    (kept)
                     input type="hidden" name="idle_days" value=(idle);
                     input type="hidden" name="min_drop" value=(drop);
                     label { "Make a flag for them, holding out " input.narrow type="number" name="holdout" min="0" max="50" value="20"; " % as a control group " }

@@ -10,6 +10,7 @@ use openlens_engine::commands::{Caller, Command, Error};
 
 use super::{not_found, project};
 use crate::AppState;
+use crate::api::FilterQuery;
 use crate::auth;
 use crate::web::html_page;
 
@@ -38,8 +39,8 @@ fn quiet_typed(idle_days: &str, min_drop: &str) -> Quiet {
 }
 
 /// `GET /p/{id}/churn/quiet.csv` or `.json` (admins, #269), with the
-/// page's `idle_days` and `min_drop`: the quiet users listed, for a CRM or
-/// a mailing.
+/// page's `idle_days`, `min_drop` and filters: the quiet users listed, for
+/// a CRM or a mailing.
 pub(crate) async fn quiet_export(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
@@ -50,10 +51,14 @@ pub(crate) async fn quiet_export(
     let Some(p) = project(&state, &id).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let raw = raw.unwrap_or_default();
+    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
     let input = cmd::ChurnInput {
         project: p.id.clone(),
-        filters: None,
-        quiet: quiet_of(&raw.unwrap_or_default()),
+        filters: Some(q.filters(&auth::tz_for(&state, &headers))),
+        quiet: quiet_of(&raw),
     };
     let Ok(c) = cmd::Churn::run(&state, &Caller::default(), input).await else {
         return StatusCode::BAD_REQUEST.into_response();
@@ -116,6 +121,8 @@ pub(crate) async fn quiet_export(
 
 #[derive(serde::Deserialize)]
 pub(crate) struct AudienceForm {
+    #[serde(flatten)]
+    f: FilterQuery,
     #[serde(default)]
     holdout: Option<u8>,
     #[serde(default)]
@@ -141,6 +148,7 @@ pub(crate) async fn make_audience(
         project: p.id.clone(),
         holdout: form.holdout,
         quiet: quiet_typed(&form.idle_days, &form.min_drop),
+        filters: Some(form.f.filters(&auth::tz_for(&state, &headers))),
     };
     let key = match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => made.key,
