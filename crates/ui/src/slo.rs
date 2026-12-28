@@ -151,7 +151,7 @@ fn budget_card(env: &str, s: &Slo, digits: usize) -> Markup {
             p.muted.small {
                 "Burn rate: last hour " (burn(s.burn_1h)) ", last day " (burn(s.burn_1d))
                 ". At 1× the budget lasts exactly 30 days. "
-                @if let Some(d) = s.days_left().filter(|_| !s.spent()) { "At the last day's rate, what is left lasts " (format!("{d:.1}")) " days. " }
+                @if let Some(d) = s.days_left() { "At the last day's rate, what is left lasts " (format!("{d:.1}")) " days. " }
                 "An alert goes out when it is spent. To be told days ahead, add an alert rule on the error budget."
             }
         }

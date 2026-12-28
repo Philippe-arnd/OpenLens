@@ -116,6 +116,44 @@ fn a_conclusion_older_than_the_prediction_does_not_judge_it() {
     assert!(all.iter().all(|c| c.judged == 0));
 }
 
+/// The day a change was closed can be recorded after it: what was
+/// predicted later than that day could already read the result.
+#[test]
+fn a_prediction_made_after_the_change_is_shown_and_never_scored() {
+    let now = chrono::Utc::now();
+    let day = |back: i64| {
+        (now - chrono::Duration::days(back))
+            .format("%Y-%m-%d")
+            .to_string()
+    };
+    let shipped = |back: i64| format!("1.2|{}", day(back));
+    for (closed, shipped_in, late) in [
+        (Some(day(5)), None, true),
+        (None, Some(shipped(5)), true),
+        // The same day, and later: it was a prediction.
+        (Some(day(3)), Some(shipped(2)), false),
+        (Some(day(1)), None, false),
+        (None, None, false),
+    ] {
+        let (meta, p) = project(&["t".into()]);
+        let ticket = serde_json::json!([{"fp": "t", "kind": "error", "subject": "x",
+            "title": "Fix", "created": "2026-01-01", "recorded": true,
+            "closed": closed, "shipped_in": shipped_in}]);
+        meta.set_project_setting(&p, "tickets", &ticket.to_string())
+            .unwrap();
+        let at = (now - chrono::Duration::days(3)).timestamp();
+        predict(&meta, &p, "t", "agent", at, 1.0);
+        conclude(&meta, &p, "t", now.timestamp(), "improved");
+        let (tried, all) = on_tickets(&meta, &p).unwrap();
+        let judged: usize = all.iter().map(|c| c.judged).sum();
+        assert_eq!(judged, usize::from(!late), "{ticket}");
+        let seen = &tried[0].predictions[0];
+        assert_eq!(seen.late, late, "{ticket}");
+        assert_eq!(seen.happened, (!late).then_some(true), "{ticket}");
+        assert_eq!(seen.line().contains("not scored"), late, "{ticket}");
+    }
+}
+
 /// Two tries of one finding (#1146): each keeps its own conclusion, and
 /// what OpenLens judged before 0.19 is no conclusion of anyone.
 #[test]

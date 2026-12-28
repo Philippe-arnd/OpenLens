@@ -862,7 +862,7 @@ mod tests {
         assert_eq!(all.len(), 6, "{all:?}");
         assert_eq!((all[0].kind, all[0].subject.as_str()), ("feature", "share"));
         assert_eq!((all[0].a.n, all[0].b.n), (20, 20));
-        assert!((all[0].difference - 1.0).abs() < 1e-9);
+        assert!(all[0].difference.is_some_and(|d| (d - 1.0).abs() < 1e-9));
         assert_eq!(
             (all[1].kind, all[1].subject.as_str()),
             ("friction", "Rage clicks")

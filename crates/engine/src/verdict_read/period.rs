@@ -102,13 +102,14 @@ pub(super) async fn read(
         let (skip, rolled) = board_people::split(&rolled_features, now, days, &f, &role);
         let mut fr = format!(
             "SELECT session_id, release, feature, \
-             sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok \
+             sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, {still} AS still \
              FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL \
-             AND feature IS NOT NULL GROUP BY session_id, release, feature, date"
+             AND feature IS NOT NULL GROUP BY session_id, release, feature, date",
+            still = super::still(now)
         );
         if let Some(rw) = rolled {
             fr.push_str(&format!(
-                " UNION ALL SELECT session_id, release, feature, successes AS ok \
+                " UNION ALL SELECT session_id, release, feature, successes AS ok, 0 AS still \
                  FROM session_feature_day WHERE {rw}"
             ));
         }
@@ -116,7 +117,8 @@ pub(super) async fn read(
             "SELECT x.feature AS feature, count(*) AS sessions, \
              sum(CASE WHEN x.ok > 0 THEN 1 ELSE 0 END) AS succeeded \
              FROM (SELECT session_id, feature, sum(ok) AS ok FROM ({fr}) r \
-                   WHERE release IS NOT NULL GROUP BY session_id, feature) x \
+                   WHERE release IS NOT NULL GROUP BY session_id, feature \
+                   HAVING max(still) = 0) x \
              JOIN {started} ON x.session_id = s.session_id WHERE {within} \
              GROUP BY x.feature ORDER BY sessions DESC LIMIT {MAX_ROWS}"
         )

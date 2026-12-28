@@ -325,7 +325,7 @@ fn value(r: &mut Relation, after: (i64, i64), without: (i64, i64)) {
         ("", after.1, after.0),
         ("", without.1, without.0),
     ) {
-        r.difference = Some(c.difference);
+        r.difference = c.difference;
         r.interval = c.interval;
         r.p = c.p;
     }

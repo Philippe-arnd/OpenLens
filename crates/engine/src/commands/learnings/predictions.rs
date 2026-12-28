@@ -1,7 +1,9 @@
 //! Predictions (#1092, D-235): what an agent or a person expects of a
 //! change before it ships, compared with the conclusion someone recorded
 //! after. A prediction is made once, never replaced, and refused once the
-//! change shipped or was concluded: else it would predict nothing.
+//! change shipped or was concluded: else it would predict nothing. The day
+//! a change was closed can be told later than it happened: a prediction
+//! made after that day is kept and shown, and never scored.
 //!
 //! How well a group predicts is its Brier score: the mean of
 //! (confidence − happened)², 0 when always right and sure, 0.25 when
@@ -12,7 +14,8 @@ use openlens_meta::product_memory::PredictionRow;
 use serde::{Deserialize, Serialize};
 
 use super::{Conclusion, store};
-use crate::commands::{Error, tickets};
+use crate::commands::Error;
+use crate::commands::tickets::{self, Ticket};
 use crate::findings::{self, Kind, NOT_ENOUGH};
 
 /// Judged predictions a group needs before its score is given.
@@ -154,8 +157,13 @@ pub struct PredictionView {
     #[serde(flatten)]
     pub prediction: Prediction,
     /// Whether the recorded conclusion says it happened; none while there
-    /// is no conclusion, or not enough evidence for one.
+    /// is no conclusion, or not enough evidence for one, or when it is
+    /// `late`.
     pub happened: Option<bool>,
+    /// It was made after the day the change was closed: its result could
+    /// be read already, so it is not scored.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub late: bool,
 }
 
 impl PredictionView {
@@ -168,6 +176,7 @@ impl PredictionView {
         let happened = match self.happened {
             Some(true) => " (right)",
             Some(false) => " (wrong)",
+            None if self.late => " (made after the change, not scored)",
             None => "",
         };
         format!(
@@ -205,11 +214,13 @@ struct Seen {
     /// The conclusion recorded after it, before this author's next
     /// prediction on the same finding.
     conclusion: Option<Conclusion>,
+    /// Made after the change that conclusion is about was closed.
+    late: bool,
 }
 
 impl Seen {
     fn happened(&self) -> Option<bool> {
-        let c = self.conclusion.as_ref()?;
+        let c = self.conclusion.as_ref().filter(|_| !self.late)?;
         (c.conclusion != NOT_ENOUGH).then_some(c.conclusion == self.prediction.direction.happened())
     }
 }
@@ -248,10 +259,35 @@ fn conclusions(meta: &Meta, project: &str) -> Result<Vec<(String, i64, Conclusio
     Ok(out)
 }
 
+/// The day the change `c` concludes was closed, else the day of the
+/// release that shipped it; none when neither is known. A ticket names its
+/// last finding only: an earlier one is about the last ticket of `fp`.
+fn over(all: &[Ticket], fp: &str, c: &Conclusion) -> Option<String> {
+    let concluded = |t: &&Ticket| {
+        let on = t.concluded.as_ref().and_then(|x| x.finding);
+        on.is_some_and(|(id, _)| id == c.finding)
+    };
+    let t = all
+        .iter()
+        .rfind(concluded)
+        .or_else(|| all.iter().rfind(|t| t.fp == fp))?;
+    let shipped = || t.shipped_in.as_deref()?.rsplit_once('|').map(|(_, d)| d);
+    t.closed
+        .as_deref()
+        .or_else(shipped)
+        .filter(|d| !d.is_empty())
+        .map(str::to_owned)
+}
+
 impl Judged {
     pub(crate) fn load(meta: &Meta, project: &str) -> Result<Self, Error> {
         let rows = meta.predictions(project).map_err(store)?;
         let conclusions = conclusions(meta, project)?;
+        let tickets = if rows.is_empty() {
+            Vec::new()
+        } else {
+            tickets::load(meta, project)
+        };
         let seen = rows
             .iter()
             .filter_map(|r| {
@@ -266,6 +302,11 @@ impl Judged {
                         *fp == r.fp && *at >= r.at && until.is_none_or(|u| *at < u)
                     })
                     .map(|(_, _, c)| c.clone());
+                // Within the same day, nothing says which came first.
+                let late = conclusion
+                    .as_ref()
+                    .and_then(|c| over(&tickets, &r.fp, c))
+                    .is_some_and(|day| super::day(r.at) > day);
                 Some(Seen {
                     fp: r.fp.clone(),
                     author: Author::parse(&r.author)?,
@@ -277,6 +318,7 @@ impl Judged {
                         confidence: r.confidence,
                     },
                     conclusion,
+                    late,
                 })
             })
             .collect();
@@ -347,6 +389,7 @@ fn view(s: &Seen) -> PredictionView {
         day: super::day(s.at),
         prediction: s.prediction,
         happened: s.happened(),
+        late: s.late,
     }
 }
 

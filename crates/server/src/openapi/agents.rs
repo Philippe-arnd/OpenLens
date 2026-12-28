@@ -20,7 +20,7 @@ pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/learnings",
         "read",
-        "Product memory (#1092), newest first, 20 of each at most: `tried` (the recorded tickets, each with its `conclusion`, the finding someone recorded on it, and its `predictions` with `happened`), `dismissed` and `decided` (what a person decided on the next actions, with the `reason`), `retired` (the features whose `retire` ticket shipped) and `calibration` per author group (`brier`, null under `needed` judged predictions). Optional `feature`, `outcome` (the features serving it) and `search` (100 characters at most).",
+        "Product memory (#1092), newest first, 20 of each at most: `tried` (the recorded tickets, each with its `conclusion`, the finding someone recorded on it, and its `predictions` with `happened`, or `late` when made after the change was closed and so not scored), `dismissed` and `decided` (what a person decided on the next actions, with the `reason`), `retired` (the features whose `retire` ticket shipped) and `calibration` per author group (`brier`, null under `needed` judged predictions). Optional `feature`, `outcome` (the features serving it) and `search` (100 characters at most).",
     ),
     (
         "GET",

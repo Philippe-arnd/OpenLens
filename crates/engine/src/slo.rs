@@ -142,11 +142,11 @@ impl Slo {
     }
 
     /// Days before what is left is gone, at the last day's rate; none when
-    /// nothing went down in the last day.
+    /// nothing went down in the last day, or once the budget is spent.
     #[must_use]
     pub fn days_left(&self) -> Option<f64> {
         let per_day = self.down_per_day();
-        (per_day > 0.0).then_some(self.left_seconds as f64 / per_day)
+        (per_day > 0.0 && !self.spent()).then_some(self.left_seconds as f64 / per_day)
     }
 }
 
@@ -686,6 +686,7 @@ mod tests {
         let days = s(10.0, 1728).days_left().unwrap_or_default();
         assert!((days - 2.0).abs() < 1e-9, "{days}");
         assert!(s(0.0, 1000).days_left().is_none(), "nothing went down");
+        assert!(s(10.0, 0).days_left().is_none(), "already spent");
     }
 
     #[test]
