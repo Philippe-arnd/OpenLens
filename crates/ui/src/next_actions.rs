@@ -71,7 +71,7 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
             td { span.tag.tone-info { (a.finding.kind) } }
             td {
                 span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) }
-                @if let Some(rel) = a.ticket.as_ref().and_then(|t| t.shipped_in.as_ref()) { br; span.muted.small { "in " code { (rel) } } }
+                @if let Some(rel) = a.ticket.as_ref().and_then(|t| t.shipped_in.as_ref()) { br; span.muted.small { "in " a href=(crate::releases::link(pid, rel)) { code { (rel) } } } }
                 @if let Some((w, _)) = a.ticket.as_ref().and_then(|t| t.outcome.as_ref()) { br; span.muted.small { (openlens_engine::findings::words(w)) } }
             }
             td { @match a.finding.priority { Some(p) => (p.word()), None => span.muted { "—" } } }

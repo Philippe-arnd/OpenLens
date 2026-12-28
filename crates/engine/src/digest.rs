@@ -641,10 +641,10 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
                 .as_deref()
                 .map_or_else(String::new, |e| format!(", on “{e}”"));
             s.push_str(&format!(
-                "- **{}{page}**{on}: {} recorded sessions ({:.0}% of the page's), {} the week before\n",
+                "- **{}{page}**{on}: {} recorded sessions ({} of the page's), {} the week before\n",
                 f.what,
                 f.sessions,
-                f.share * 100.0,
+                crate::shares::words(f.share),
                 f.before
             ));
         }

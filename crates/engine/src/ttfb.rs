@@ -315,7 +315,10 @@ impl TtfbBreakdown {
             ("server", Some(side)) => label(side),
             _ => label(lead),
         };
-        let mut s = format!("{:.0}% of the slow first bytes: {who}.", share * 100.0);
+        let mut s = format!(
+            "{} of the slow first bytes: {who}.",
+            crate::shares::words(share)
+        );
         if let Some(m) = &self.median_ms {
             s.push_str(&format!(
                 " Median of their parts: connection setup {:.0} ms, server {:.0} ms, waiting before the request {:.0} ms.",

@@ -884,7 +884,7 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
     // The page says it too, for admins only.
     let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
     assert!(
-        page.contains("Completed the task: 0.0% against 87.0%") && page.contains("clear gap"),
+        page.contains("Completed the task: 0% against 87%") && page.contains("clear gap"),
         "{page}"
     );
 }

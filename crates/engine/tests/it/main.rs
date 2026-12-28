@@ -727,7 +727,10 @@ async fn pages_show_scroll_depth_hotspots_and_rage_clicks() {
     .await
     .unwrap();
     let p = &pages[0];
-    assert_eq!((p.path.as_str(), p.views, p.users), ("/checkout", 10, 10));
+    assert_eq!(
+        (p.path.as_str(), p.views, p.all_visitors),
+        ("/checkout", 10, 10)
+    );
     assert_eq!(p.hotspots[0].label, "Save draft");
     assert!(p.hotspots.iter().any(|h| h.label == "Pay" && h.rage == 2));
     assert!(

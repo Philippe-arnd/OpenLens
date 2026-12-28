@@ -217,7 +217,7 @@ pub fn breakdown(
                     head: html! {},
                     cols: &[
                         Col::Shown(label), Col::Shown("Users"), Col::Num("All visitors"), Col::Num("Sessions"),
-                        Col::Num("Tasks"), Col::Num("Errors"), Col::Num("Events"),
+                        Col::Num("Uses"), Col::Num("Errors"), Col::Num("Events"),
                     ],
                     body: html! { @for r in rows {
                         tr {

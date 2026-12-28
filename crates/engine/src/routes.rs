@@ -843,7 +843,7 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
                 format!("5xx of {}", label(c)),
                 now,
                 p.and_then(|p| Value::share(p.errors, p.requests)),
-                &|v| format!("{:.1}%", v * 100.0),
+                &crate::shares::words,
             ));
         }
         let mut p95 = Check::of(

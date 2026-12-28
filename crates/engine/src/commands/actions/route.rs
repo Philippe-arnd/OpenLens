@@ -4,6 +4,7 @@
 use super::Finding;
 use crate::routes::RouteStat;
 use crate::routes::drift::{BEFORE_FROM_DAYS, BEFORE_TO_DAYS, Drift, RECENT_DAYS};
+use crate::shares::words;
 
 /// A route slowing down over weeks (#771, D-121) in `env` (pure).
 #[must_use]
@@ -51,12 +52,12 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
             d.dependencies
                 .iter()
                 .map(|c| format!(
-                    "{} p95 {:.0} → {:.0} ms, failures {:.1}% → {:.1}%",
+                    "{} p95 {:.0} → {:.0} ms, failures {} → {}",
                     c.host,
                     c.previous_p95_ms,
                     c.p95_ms,
-                    c.previous_error_rate * 100.0,
-                    c.error_rate * 100.0
+                    words(c.previous_error_rate),
+                    words(c.error_rate)
                 ))
                 .collect::<Vec<_>>()
                 .join("; ")
@@ -108,13 +109,10 @@ fn stores_line(recent: &RouteStat, before: &RouteStat) -> String {
         .map(|s| {
             let was = before.stores.iter().find(|b| b.kind == s.kind);
             let mut line = format!(
-                "{}: {:.0}% of the time{}, {:.1} calls per request{}",
+                "{}: {} of the time{}, {:.1} calls per request{}",
                 s.kind,
-                s.time_share * 100.0,
-                was.map_or_else(String::new, |b| format!(
-                    " (was {:.0}%)",
-                    b.time_share * 100.0
-                )),
+                words(s.time_share),
+                was.map_or_else(String::new, |b| format!(" (was {})", words(b.time_share))),
                 s.calls_per_request,
                 was.map_or_else(String::new, |b| format!(
                     " (was {:.1})",
@@ -123,12 +121,9 @@ fn stores_line(recent: &RouteStat, before: &RouteStat) -> String {
             );
             if s.wait_ms > 0.0 {
                 line.push_str(&format!(
-                    ", {:.0}% waiting for a connection{}",
-                    s.wait_share * 100.0,
-                    was.map_or_else(String::new, |b| format!(
-                        " (was {:.0}%)",
-                        b.wait_share * 100.0
-                    )),
+                    ", {} waiting for a connection{}",
+                    words(s.wait_share),
+                    was.map_or_else(String::new, |b| format!(" (was {})", words(b.wait_share))),
                 ));
             }
             line

@@ -99,7 +99,7 @@ pub fn backend_layer(r: &Report) -> Option<Layer> {
     // Outgoing dependencies (#630).
     for d in r.dependencies.iter().take(MAX_HOSTS) {
         let sample = Some(format!("{} → {}", d.previous_calls, d.calls));
-        let share = |v: f64| format!("{:.1}%", v * 100.0);
+        let share = crate::shares::words;
         rows.push(Row {
             label: format!("{} failed calls", d.host),
             from: Some(share(d.previous_error_rate)),

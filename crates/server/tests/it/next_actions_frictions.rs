@@ -14,7 +14,7 @@ const DEAD: usize = 6;
 
 /// Records [`DEAD`] sessions that open /notes and click a help link
 /// nothing answers: a friction on /notes.
-async fn dead_help_links(h: &Harness) {
+pub(crate) async fn dead_help_links(h: &Harness) {
     let t0 = chrono::Utc::now() - chrono::Duration::seconds(300);
     let ms0 = t0.timestamp_millis();
     let at = |ms: i64| {

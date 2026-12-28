@@ -84,7 +84,8 @@ impl Guardrail {
         let mut s = match (self.baseline, self.interval) {
             (Some(v), Some((lo, hi))) => format!(
                 "{} of {} {} (95% interval {} to {})",
-                show(v),
+                self.target
+                    .map_or_else(|| show(v), |t| targets::show_beside(&self.measure, v, t)),
                 self.sample,
                 self.unit(),
                 show(lo),
@@ -94,7 +95,10 @@ impl Guardrail {
             (None, _) => "not measured yet".to_owned(),
         };
         if let Some(t) = self.target {
-            s.push_str(&format!(", target {}", show(t)));
+            s.push_str(&format!(
+                ", target {}",
+                targets::show_target(&self.measure, t)
+            ));
         }
         s
     }

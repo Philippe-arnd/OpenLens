@@ -515,7 +515,7 @@ pub fn targets_words(e: &Entry) -> Vec<String> {
                 targets::MISSED => "missed",
                 _ => "not checked",
             });
-            format!("{k} {} ({state})", targets::show(k, v))
+            format!("{k} {} ({state})", targets::show_target(k, v))
         })
         .collect()
 }

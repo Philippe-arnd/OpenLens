@@ -249,7 +249,7 @@ async fn against_target<H: Host>(
     told.push_str(&match last.and_then(|g| Some((g.value?, g.sample))) {
         Some((v, n)) => format!(
             " The last 7 days: {}, of {n} {}.",
-            show(v),
+            rule.measure.read(v, rule.value, None),
             rule.measure.sample().unwrap_or_default()
         ),
         None => " Not measured over the last 7 days.".to_owned(),
@@ -400,7 +400,7 @@ fn highest(rule: &mut Rule, h: &History, past: &str) -> Option<String> {
     };
     let mut told = format!(
         "The highest of {windows} {span} {past} was {}, of {sample} {unit}.",
-        rule.measure.show(v, rule.subject.as_deref())
+        rule.measure.read(v, None, rule.subject.as_deref())
     );
     let value = up(v);
     if value < 100.0 {
