@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 pub mod facts;
 pub mod feedback;
 pub mod mood;
+pub mod secrets;
 pub mod vital;
 pub use facts::{Facts, facts};
 pub use vital::{Vital, vital};
@@ -448,6 +449,11 @@ fn normalize_event(
         .map_or_else(default_environment, |e| normalize_environment(&e));
     let release = take_dim(&mut props, "$release")?;
     let flags = take_dim(&mut props, "$flags")?;
+
+    // What an error quotes may hold a secret (#1161, D-189).
+    if name == names::ERROR {
+        secrets::mask_properties(&mut props);
+    }
 
     let properties = Value::Object(props).to_string();
     if properties.len() > limits::MAX_PROPERTIES_BYTES {
