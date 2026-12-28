@@ -129,6 +129,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         tickets: &tickets,
         history: &history,
         users: &team,
+        digest_to: &[],
     };
 
     // While the health is being read: every feature, said so.
@@ -155,6 +156,21 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
             .iter()
             .any(|n| n.starts_with("1 owner is not routed"))
     );
+
+    // What the owner hears: named in alerts, or first in the digest too.
+    assert!(
+        h.markdown.contains(" (Ana Lima), named in alerts only"),
+        "{}",
+        h.markdown
+    );
+    let to = [team[0].email.clone()];
+    let first = build(&Sources {
+        digest_to: &to,
+        ..sources(None)
+    });
+    let news = |k: usize| first.areas[0].features[k].owner_news;
+    assert_eq!((news(0), news(1)), (Some("gets the digest first"), None));
+    assert_eq!(first.areas[1].features[0].owner_news, None, "not routed");
 
     // Once read: the summary, the numbers and the targets.
     let h = build(&sources(Some(&read)));

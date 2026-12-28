@@ -17,7 +17,7 @@ use serde::Serialize;
 use super::hours::Hours;
 use super::pass::{budget, holds, judge, watching};
 use super::read::{self, Ask, Got, Grid, Slot};
-use super::{Against, Condition, Measure, Rule};
+use super::{Against, Condition, Measure, Rule, Subject};
 use crate::commands::Host;
 use crate::commands::jobs::state_of;
 
@@ -446,7 +446,7 @@ pub async fn replay<H: Host>(
             told(rule, tz, first.max(since), now, f)
         }
         _ => {
-            let map = if rule.measure == Measure::SuccessEvent {
+            let map = if rule.measure.subject() == Subject::Feature {
                 host.feature_map(&p.id).await.map(|(m, _)| m)
             } else {
                 None

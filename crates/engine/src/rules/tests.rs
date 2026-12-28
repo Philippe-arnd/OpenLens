@@ -220,6 +220,46 @@ fn unknown_fields_and_values_are_refused() {
 }
 
 #[test]
+fn a_target_of_the_map_is_a_rule_someone_can_accept() {
+    let of = |name: &str, target: f64| {
+        let (measure, condition) = features::of_target(name).unwrap();
+        Rule {
+            state: State::Active,
+            measure,
+            condition,
+            subject: Some("checkout".into()),
+            value: Some(features::rule_value(measure, target)),
+            window_minutes: MAX_WINDOW,
+            ..Rule::default()
+        }
+    };
+    let all = [
+        ("completion", 0.8, "Task completion of checkout below 80%"),
+        (
+            "error_free_sessions",
+            0.995,
+            "Sessions without an error on checkout below 99.5%",
+        ),
+        (
+            "lcp_p75_ms",
+            2500.0,
+            "slowest page of checkout above 2500 ms",
+        ),
+        ("inp_p75_ms", 200.0, "slowest page of checkout above 200 ms"),
+        ("rating", 4.0, "Mean rating of checkout below 4 of 5"),
+    ];
+    for (name, target, said) in all {
+        let r = of(name, target);
+        assert_eq!(r.validate(), Ok(()), "{name}");
+        assert!(r.words().contains(said), "{}", r.words());
+        assert!(r.measure.by_feature());
+        let no_feature = Rule { subject: None, ..r };
+        assert!(no_feature.validate().is_err());
+    }
+    assert!(of("rating", 9.0).validate().is_err());
+}
+
+#[test]
 fn a_sample_under_the_minimum_gives_no_verdict() {
     let r = above(Measure::ErrorSessions, 5.0, 50);
     let got = |value: f64, sample: i64| Got {

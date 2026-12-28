@@ -186,8 +186,12 @@ async fn answers(q: &QueryEngine) -> String {
 }
 
 /// What a rule on the worst route and one on the worst host say.
+///
+/// The data end 5 minutes ago and a rule leaves the last 10 minutes to
+/// arrive: checked 4.5 minutes from now, the hour it reads is the failing
+/// one, whole, whatever the windows' length.
 async fn rules(evs: Vec<Event>) -> (Outcome, i64, Outcome) {
-    let now = Utc::now();
+    let now = Utc::now() + Duration::seconds(270);
     let route = serde_json::json!({"measure": "route_5xx", "value": 10, "min_sample": 20});
     let host =
         serde_json::json!({"measure": "dependency_failures", "value": 5, "window_minutes": 20});

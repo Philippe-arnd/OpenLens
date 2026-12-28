@@ -141,6 +141,10 @@ impl Host for AppState {
         }
     }
 
+    fn digest_to(&self) -> Vec<String> {
+        crate::digest::recipients()
+    }
+
     async fn handbook_health(
         &self,
         project: &str,

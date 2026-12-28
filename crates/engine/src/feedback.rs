@@ -165,16 +165,26 @@ pub struct FeedbackReport {
     pub latest: Vec<FeedbackItem>,
 }
 
+/// The feature a feedback names in its properties, as SQL.
+pub(crate) fn about_sql() -> String {
+    format!("regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1]")
+}
+
+/// Its rating, from 1 to 5, as SQL.
+pub(crate) fn rating_sql() -> String {
+    format!("TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT)")
+}
+
 /// The `$feedback` rows of `f`'s environment over `days`, with their
 /// feature key and rating extracted, people of the team left out unless
 /// `f` keeps them.
 fn base(f: &Filters, days: i64) -> Result<String> {
     let w = f.clause(days)?;
     Ok(format!(
-        "SELECT regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1] AS about, \
-                TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT) AS rating, \
-                timestamp, distinct_id, properties \
-         FROM events WHERE {w} AND event = '{FEEDBACK}'"
+        "SELECT {} AS about, {} AS rating, timestamp, distinct_id, properties \
+         FROM events WHERE {w} AND event = '{FEEDBACK}'",
+        about_sql(),
+        rating_sql()
     ))
 }
 
@@ -188,8 +198,9 @@ fn rows_sql(src: &str, f: &Filters, days: i64) -> Result<String> {
     let cols = |page: &str| {
         format!(
             "timestamp AS t, CAST(timestamp AS VARCHAR) AS ts, uuid, event, distinct_id, properties, {page} AS page, \
-             regexp_match(properties, '\"\\{ABOUT}\":\"([A-Za-z0-9_.-]+)\"')[1] AS about, \
-             TRY_CAST(regexp_match(properties, '\"\\{RATING}\":([1-5])')[1] AS BIGINT) AS rating"
+             {} AS about, {} AS rating",
+            about_sql(),
+            rating_sql()
         )
     };
     Ok(format!(

@@ -261,7 +261,8 @@ pub fn feedback_week(r: &FeedbackReport) -> Option<FeedbackWeek> {
 
 /// Fill the story's parts of `d` from the commands that compute them:
 /// `frictions.list`, `accounts.list`, `feedback.list` and `use.shape` over
-/// the production environment, and the decisions waiting. A part that cannot be read is left out; the
+/// the production environment, the decisions waiting, and the targets of
+/// the map missed (#1112). A part that cannot be read is left out; the
 /// digest still goes out.
 pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     use crate::commands::{accounts, feedback, frictions};
@@ -291,15 +292,25 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
             .ok()
             .flatten()
     };
-    let (f, a, fb, shape, inbox) = futures::join!(
+    let below = async {
+        match host.feature_map(project).await {
+            Some((map, _)) => {
+                crate::rules::features::below(host.query(), project, &map, chrono::Utc::now()).await
+            }
+            None => Vec::new(),
+        }
+    };
+    let (f, a, fb, shape, below, inbox) = futures::join!(
         frictions::List::run(host, &caller, f),
         accounts::List::run(host, &caller, a),
         feedback::List::run(host, &caller, fb),
         shape,
+        below,
         Box::pin(crate::commands::actions::inbox(host, project))
     );
     d.decisions = inbox.ok().as_ref().and_then(decisions_week);
     d.use_shape = shape;
+    d.below_target = below;
     if let Ok(f) = f {
         d.frictions = friction_lines(&f.groups);
     }
