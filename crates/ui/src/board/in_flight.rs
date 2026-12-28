@@ -152,7 +152,9 @@ fn ticket(t: &Measured) -> Markup {
                     Stage::Measured { release, word, evidence, by } => {
                         @if !release.is_empty() { "Shipped in " code { (release) } ": " }
                         @let tone = match word.as_str() { "improved" => "good", "worse" => "bad", _ => "info" };
-                        span class={ "tag tone-" (tone) } { (word) } " " (evidence) @if !by.is_empty() { " (" (by) ")" }
+                        span class={ "tag tone-" (tone) } { (word) }
+                        @if !evidence.is_empty() { " " (evidence) }
+                        @if !by.is_empty() { " (" (by) ")" }
                     }
                 }
             }

@@ -239,7 +239,8 @@ fn server_line(b: &Board) -> Option<String> {
 /// The *Active accounts* tile (#1060, D-216): how many of the listed
 /// accounts had an active user in the last 30 days, and the largest falls
 /// of their share of active users (accounts with fewer than 3 users are
-/// never named). No colour: the number is not judged.
+/// never named). No colour: the number is not judged. A share link names no
+/// account.
 fn accounts_tile(a: &openlens_engine::board_focus::AccountsTile) -> Kpi {
     let falls: Vec<String> = a
         .falls
@@ -248,7 +249,9 @@ fn accounts_tile(a: &openlens_engine::board_focus::AccountsTile) -> Kpi {
         .collect();
     Kpi {
         value: html! { (a.active) small { "of " (compact(a.listed as i64)) } },
-        sub: if falls.is_empty() {
+        sub: if shared() {
+            "had an active user, 30 days".to_owned()
+        } else if falls.is_empty() {
             "none lost active users, 30 days".to_owned()
         } else {
             falls.join(", ")

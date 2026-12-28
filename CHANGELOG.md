@@ -317,6 +317,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
+- **A shared board no longer gives the reason or the author of a finding on a ticket in flight**, only what it concludes, and *Active accounts* counts the accounts without naming any, as a shared digest already did (D-212).
 - **Secrets in captured errors are masked before they are stored** (#1161, D-189): private keys, signed tokens, tokens with a known prefix, `Bearer` and `Basic` credentials, passwords in an address, card numbers and the value after a name such as `password` or `api_key` become `[masked]` in an `$error`, whichever SDK sent it. The rest of the message and the stack positions stay. Errors already stored are not rewritten.
 - `serde_json` 1.0.157 and `lettre` 0.11.26 (RUSTSEC-2026-0649, -0650, -0659, -0665 to -0669): among them, a deeply nested JSON body could overflow the stack while parsing, and line breaks in SMTP arguments or header names could inject commands or headers into the emails OpenLens sends (#957).
 - **Signing out ends the session on the server** (GHSA-g7hr-cfgw-5c9w, low; D-142): *Sign out* now ends every session of that person, on every device, so a copied cookie no longer works after its owner signs out. Other people stay signed in. Sessions still last 30 days.
