@@ -883,30 +883,33 @@ fn sorted(batch: &RecordBatch) -> Result<RecordBatch> {
 /// compared with the same month a year earlier. Fixed by design (D-015).
 pub const EVENT_RETENTION_DAYS: i64 = 400;
 
-/// Delete a project's day partitions older than [`EVENT_RETENTION_DAYS`].
-/// Returns the number of days removed.
+/// Delete a project's day partitions older than [`EVENT_RETENTION_DAYS`],
+/// and what their rollups say of how each session started. Returns the
+/// number of days removed. The caller holds the maintenance lock.
 pub fn prune(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;
-    let cutoff = format!(
-        "date={}",
-        (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).format("%Y-%m-%d")
-    );
-    // Rollups stay: they hold counts for looking further back (D-026).
-    if !pdir.is_dir() {
-        return Ok(0);
-    }
+    let first = (now - chrono::Duration::days(EVENT_RETENTION_DAYS)).date_naive();
+    let cutoff = format!("date={}", first.format("%Y-%m-%d"));
     let mut removed = 0;
-    for entry in fs::read_dir(&pdir)? {
-        let path = entry?.path();
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        // `date=YYYY-MM-DD` sorts like the date it names.
-        if path.is_dir() && name.starts_with("date=") && name.len() == 15 && name < cutoff.as_str()
-        {
-            fs::remove_dir_all(&path)?;
-            removed += 1;
+    if pdir.is_dir() {
+        for entry in fs::read_dir(&pdir)? {
+            let path = entry?.path();
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            // `date=YYYY-MM-DD` sorts like the date it names.
+            if path.is_dir()
+                && name.starts_with("date=")
+                && name.len() == 15
+                && name < cutoff.as_str()
+            {
+                fs::remove_dir_all(&path)?;
+                removed += 1;
+            }
         }
     }
+    // Rollups stay: they hold counts for looking further back (D-026). The
+    // days in the cold tier have no events here, and the same limit.
+    rollup::forget_starts(root, project, first)?;
     Ok(removed)
 }
