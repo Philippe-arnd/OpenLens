@@ -4,6 +4,7 @@
 //! next to it.
 
 use maud::{Markup, html};
+use openlens_engine::commands::status_page::PublicDay;
 use openlens_engine::maintenance::length;
 use openlens_engine::slo::views::{Month, RANGES, ResponsePoint, ResponseTimes, SLOT_SECS, Slot};
 
@@ -59,6 +60,75 @@ pub(crate) fn bars(bars: &[Bar], columns: usize, class: &str, label: &str) -> Ma
             @for (state, d) in &plain { path class=(state) d=(d) {} }
             @for (k, (state, title)) in bars.iter().enumerate() {
                 @if let Some(t) = title { path class={ (class) " " (state) } d=(shape(state, k)) { title { (t) } } }
+            }
+        }
+    }
+}
+
+/// What the shapes of the bars mean.
+pub(crate) fn legend() -> Markup {
+    const KEYS: [(&str, &str); 5] = [
+        ("up", "No down time"),
+        ("partial", "Down less than an hour"),
+        ("down", "Down an hour or more"),
+        ("maintenance", "Planned maintenance"),
+        ("none", "Not checked"),
+    ];
+    html! {
+        p.legend {
+            @for (state, words) in KEYS {
+                span { svg.bars viewBox="0 0 10 28" aria-hidden="true" { path class=(state) d=(shape(state, 0)) {} } (words) }
+            }
+            span { "Days are UTC." }
+        }
+    }
+}
+
+/// `2026-11-27` as `27 Nov 2026`.
+fn date_words(day: &str) -> String {
+    chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .map_or_else(|_| day.to_owned(), |d| d.format("%-d %b %Y").to_string())
+}
+
+/// Daily bars (#559, #1157), `title` giving each one's tooltip: both ends
+/// with their date.
+pub(crate) fn day_bars(
+    days: &[PublicDay],
+    title: &dyn Fn(usize) -> Option<String>,
+    label: &str,
+) -> Markup {
+    let drawn: Vec<Bar> = days
+        .iter()
+        .enumerate()
+        .map(|(k, d)| (d.state, title(k)))
+        .collect();
+    html! {
+        div.uptime-view {
+            (bars(&drawn, days.len(), "uptime-day", label))
+            @if let (Some(a), Some(b)) = (days.first(), days.last()) {
+                p.bar-ends { span { (date_words(&a.day)) } span { (date_words(&b.day)) } }
+            }
+        }
+    }
+}
+
+/// The days with down time in words, the latest first; nothing when there
+/// are none.
+pub(crate) fn down_days(days: &[PublicDay]) -> Markup {
+    let down: Vec<&PublicDay> = days.iter().rev().filter(|d| d.down_seconds > 0).collect();
+    html! {
+        @if !down.is_empty() {
+            ul.down-days.small aria-label="Days with down time" {
+                @for d in down {
+                    li {
+                        (date_words(&d.day)) ": "
+                        @match d.availability {
+                            Some(a) => (format!("{:.2}% available, ", a * 100.0)),
+                            None => "still measuring, ",
+                        }
+                        (length(d.down_seconds)) " down"
+                    }
+                }
             }
         }
     }
@@ -299,11 +369,75 @@ pub(crate) fn calendar(months: &[Month]) -> Markup {
 
 #[cfg(test)]
 mod tests {
-    use openlens_engine::commands::status_page::PublicDay;
-
     use super::*;
 
     const STATES: [&str; 5] = ["up", "partial", "down", "maintenance", "none"];
+
+    /// Each fill stands out from the card it is drawn on, in light and
+    /// dark (WCAG 1.4.11: 3:1).
+    #[test]
+    fn the_fills_stand_out_from_the_card() {
+        // WCAG's relative luminance of `#rrggbb`.
+        let luminance = |hex: &str| {
+            let part = |i: usize| {
+                let v = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(1) + 0.7152 * part(3) + 0.0722 * part(5)
+        };
+        let token = |name: &str| {
+            let rest = crate::CSS.split(name).nth(1).unwrap();
+            rest.split(')').next().unwrap().trim()
+        };
+        // The card (`--surface`): a grey's luminance is its oklch
+        // lightness cubed.
+        let surface = token("--surface: light-dark(");
+        assert!(surface.starts_with("oklch(100%"), "{surface}");
+        let dark = crate::CSS
+            .split("--surface: light-dark(oklch(100% 0 0),")
+            .nth(1)
+            .and_then(|r| r.trim().strip_prefix("oklch("))
+            .and_then(|r| r.split('%').next())
+            .and_then(|n| n.parse::<f64>().ok())
+            .unwrap();
+        let cards = [1.0, (dark / 100.0).powi(3)];
+        for name in ["--fill-up", "--fill-partial", "--fill-down"] {
+            let both = token(&format!("{name}: light-dark("));
+            for (fill, card) in both.split(',').zip(cards) {
+                let (a, b) = (luminance(fill.trim()), card);
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= 3.0, "{name} {fill}: {ratio:.2}");
+            }
+        }
+    }
+
+    /// #1157: a day with down time is readable without a pointer.
+    #[test]
+    fn each_day_with_down_time_is_in_the_list() {
+        let day = |day: &str, state, availability, down_seconds| PublicDay {
+            day: day.into(),
+            state,
+            availability,
+            down_seconds,
+        };
+        let days = [
+            day("2026-11-27", "partial", Some(0.99), 720),
+            day("2026-11-28", "up", Some(1.0), 0),
+            day("2026-11-29", "down", None, 7200),
+        ];
+        let html = down_days(&days).into_string();
+        assert_eq!(html.matches("<li>").count(), 2, "{html}");
+        assert!(html.contains("27 Nov 2026: 99.00% available, 12 min down"));
+        assert!(html.contains("29 Nov 2026: still measuring, 2 h down"));
+        assert!(down_days(&days[1..2]).into_string().is_empty());
+        let bars = day_bars(&days, &|_| Some("x".into()), "3 days").into_string();
+        assert!(bars.contains("27 Nov 2026") && bars.contains("29 Nov 2026"));
+        assert_eq!(bars.matches("class=\"uptime-day ").count(), 3);
+    }
 
     /// The states differ by their shape, not only by their colour.
     #[test]

@@ -165,6 +165,23 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
         .find(|f| f["window"] == "24h")
         .and_then(|f| f["availability"].as_f64())
         .unwrap();
+    // Each of the four figures is the JSON's (#1157).
+    for (window, words) in [
+        ("24h", "24 hours"),
+        ("7d", "7 days"),
+        ("30d", "30 days"),
+        ("90d", "90 days"),
+    ] {
+        let figures = v["components"][0]["availability"].as_array().unwrap();
+        let f = figures.iter().find(|f| f["window"] == window).unwrap();
+        let shown = f["availability"]
+            .as_f64()
+            .map_or_else(|| "—".to_owned(), |a| format!("{:.2}%", a * 100.0));
+        let row = format!("<dt>{words}</dt><dd>{shown}</dd>");
+        assert!(html.contains(&row), "{row}: {html}");
+    }
+    assert!(html.contains("min down</li>"), "the day in words: {html}");
+    assert!(html.contains("Last checked "), "{html}");
     let shown = format!("{:.2}%", a * 100.0);
     assert!(html.contains(&shown), "{shown} on the page");
     let r = anonymous(&h, "/status/acme/badge.svg?window=24h", None).await;
@@ -185,6 +202,67 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     put(&h, serde_json::json!({"enabled": false})).await;
     let r = anonymous(&h, "/status/acme", None).await;
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+/// #1157: a component without a recent check says so, and the state is a
+/// dot with its word.
+#[tokio::test]
+async fn a_component_without_a_recent_check_says_so() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    put(&h, turn_on()).await;
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(html.contains("No recent check."), "{html}");
+    let old = chrono::Utc::now().timestamp() - 7200;
+    m.record_check("default", old, true, Some(200), Some(80), None)
+        .unwrap();
+    // Saving clears the cached page.
+    put(&h, turn_on()).await;
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(html.contains("No recent check: the last one was"), "{html}");
+    assert!(!html.contains("Last checked"), "{html}");
+    let mark = "<span class=\"status-state unknown\"><span class=\"state-dot\"";
+    assert!(html.contains(mark), "{html}");
+}
+
+/// #1157: maintenance and an incident never share a colour.
+#[tokio::test]
+async fn the_badge_of_maintenance_has_its_own_colour() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    let now = chrono::Utc::now().timestamp();
+    m.record_check("default", now, true, Some(200), Some(80), None)
+        .unwrap();
+    let mut colours = std::collections::BTreeSet::new();
+    let fill = async |state: &str| {
+        put(&h, turn_on()).await;
+        let svg = body_text(anonymous(&h, "/status/acme/badge.svg", None).await).await;
+        assert!(svg.contains(&format!("status: {state}")), "{svg}");
+        svg.split("fill=\"")
+            .nth(2)
+            .map(|s| s[..7].to_owned())
+            .unwrap()
+    };
+    colours.insert(fill("operational").await);
+    m.start_incident("default", "failing", now - 60, "x")
+        .unwrap();
+    colours.insert(fill("degraded").await);
+    m.start_incident("default", "down", now - 60, "x").unwrap();
+    colours.insert(fill("down").await);
+    m.add_maintenance(
+        "default",
+        &openlens_meta::maintenance::NewWindow {
+            starts_at: now - 120,
+            ends_at: now + 3600,
+            components: &["production".to_owned()],
+            text: "Upgrade",
+            created_by: "test",
+            now,
+        },
+    )
+    .unwrap();
+    colours.insert(fill("maintenance").await);
+    assert_eq!(colours.len(), 4, "{colours:?}");
 }
 
 /// #1154: the response time chart shows only when the admin chose it, its

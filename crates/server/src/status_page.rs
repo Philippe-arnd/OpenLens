@@ -203,7 +203,8 @@ fn xml(s: &str) -> String {
 fn colour(state: &str) -> &'static str {
     match state {
         "operational" => "#2b7a3d",
-        "degraded" | "maintenance" => "#9a6700",
+        "degraded" => "#9a6700",
+        "maintenance" => "#1d64b0",
         "down" => "#b3263e",
         _ => "#66667a",
     }

@@ -12,7 +12,7 @@ pub(crate) fn uptime_status(state: &str, since: Option<&str>) -> Markup {
     let (tone, word) = match state {
         "up" => ("good", "Up"),
         "down" => ("bad", "Down"),
-        "maintenance" => ("warn", "Under maintenance"),
+        "maintenance" => ("info", "Under maintenance"),
         "off" => ("muted", "Not checked"),
         _ => ("muted", "Waiting for the first check"),
     };

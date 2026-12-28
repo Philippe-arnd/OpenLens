@@ -55,7 +55,7 @@ pub const MAX_ANNOUNCEMENTS: usize = 50;
 /// Days ahead the page lists planned maintenance.
 pub const UPCOMING_DAYS: i64 = 30;
 /// A component without a check in this many seconds is `unknown`.
-const STALE_SECS: i64 = 600;
+pub const STALE_SECS: i64 = 600;
 
 /// The overall and component states, from the calmest.
 pub const STATES: [&str; 5] = ["operational", "unknown", "maintenance", "degraded", "down"];
@@ -471,6 +471,9 @@ pub struct PublicComponent {
     pub state: &'static str,
     /// Since when (Unix seconds), when known.
     pub since: Option<i64>,
+    /// The last check of the last 24 hours (Unix seconds, #1157). Older
+    /// than [`STALE_SECS`], it says nothing about now.
+    pub last_check: Option<i64>,
     /// Availability over each of [`WINDOWS`].
     pub availability: Vec<Figure>,
     /// The last [`DAYS`] days, oldest first.
@@ -724,6 +727,7 @@ fn component(
         name: c.name.clone(),
         state,
         since,
+        last_check: raw.iter().map(|c| c.0).max(),
         availability,
         days: days.days.iter().map(PublicDay::of).collect(),
         last_24h: views::last_day(meta, project, env, now)?,

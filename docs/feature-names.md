@@ -57,7 +57,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Search (Ctrl K) | The palette over Go to…: every page and a few actions (Invite someone, Set an objective…) by name, from the keyboard or the phone's Search button |
 | Availability | On Uptime: time up over time measured per window (24 hours to 365 days, this and last month), time with no check shown as not measured and planned maintenance left out |
 | Availability target | One per environment over a rolling 30 days; with it, the error budget (downtime it allows), what is spent and left, and the burn rate |
-| Status page | The public, read-only page of a project at `/status/<slug>`: its state, components, last 24 hours, 90 daily bars, announcements and planned maintenance |
+| Status page | The public, read-only page of a project at `/status/<slug>`: its state, components, last 24 hours, 90 daily bars, 12-month calendar, response times when an admin shows them, announcements and planned maintenance |
 | Component | A line of the status page: production or a monitored environment, under a public name |
 | Instance status page | The public, read-only page of the whole instance at `/status`: one section per project an instance admin selects (among those whose own status page is on), a banner that counts the apps down, degraded or not checked and names them, and their announcements merged and labelled |
 | Next actions | The Next actions page (Product › Next actions), `next_actions` and `openlens-cli next-actions`: the findings of the board, the errors, the goals at risk and the feature map's errors in one ranked list, each new, proposed (by an agent), approved, shipped or learned |

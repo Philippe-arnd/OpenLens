@@ -9,7 +9,7 @@
 
 pub use openlens_engine::commands::status_page::state_words;
 use openlens_engine::commands::status_page::{
-    Public, PublicAnnouncement, PublicComponent, PublicDay,
+    Public, PublicAnnouncement, PublicComponent, PublicDay, STALE_SECS,
 };
 
 use super::*;
@@ -53,14 +53,27 @@ fn chip_words(state: &str) -> &'static str {
     }
 }
 
-/// The v2 tag tone of a state or an announcement level.
-pub(crate) fn tone(state: &str) -> &'static str {
-    match state {
-        "operational" | "resolved" => "tone-good",
+/// The v2 tag tone of an announcement's level.
+fn tone(level: &str) -> &'static str {
+    match level {
+        "resolved" => "tone-good",
         "degraded" => "tone-warn",
-        "down" | "outage" => "tone-bad",
-        "unknown" => "tone-muted",
+        "outage" => "tone-bad",
         _ => "tone-info",
+    }
+}
+
+/// A state: a coloured dot, and `words` in the colour of the text.
+pub(crate) fn state_mark(state: &str, words: &str) -> Markup {
+    html! { span class={ "status-state " (state) } { span.state-dot aria-hidden="true" {} (words) } }
+}
+
+/// When the component was last checked, as of `now` (#1157).
+fn last_check(c: &PublicComponent, now: i64) -> String {
+    match c.last_check {
+        Some(t) if now - t <= STALE_SECS => format!("Last checked {}.", at(t)),
+        Some(t) => format!("No recent check: the last one was {}.", at(t)),
+        None => "No recent check.".to_owned(),
     }
 }
 
@@ -83,37 +96,36 @@ fn figure(c: &PublicComponent, window: &str) -> Option<f64> {
         .and_then(|f| f.availability)
 }
 
-/// A component's 90 daily bars.
-fn day_bars(c: &PublicComponent) -> Markup {
+/// A component's 90-day availability and its daily bars.
+pub(crate) fn day_bars(c: &PublicComponent) -> Markup {
+    let days = pct(figure(c, "90d"));
+    let label = format!(
+        "{}: daily availability over {} days, {days} over 90 days",
+        c.name,
+        c.days.len()
+    );
     html! {
-        div.uptime-days role="img" aria-label=(format!("{}: daily availability over {} days, {} over 90 days", c.name, c.days.len(), pct(figure(c, "90d")))) {
-            @for d in &c.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
-        }
+        p.status-days { strong { (days) } " available over 90 days" }
+        (crate::uptime_views::day_bars(&c.days, &|k| c.days.get(k).map(day_title), &label))
     }
 }
 
-/// An app's row on the instance page (#1156): the bars and the 90-day
-/// availability of its first component, production.
-pub(crate) fn row_bars(c: &PublicComponent) -> Markup {
-    html! {
-        (day_bars(c))
-        p.muted.small { (pct(figure(c, "90d"))) " available over 90 days" }
-    }
-}
-
-/// One component's card; `detail` is what only the app's own page adds.
-pub(crate) fn component(c: &PublicComponent, detail: &Markup) -> Markup {
+/// One component's card as of `now`; `detail` is what only the app's own
+/// page adds.
+pub(crate) fn component(c: &PublicComponent, now: i64, detail: &Markup) -> Markup {
     html! {
         section.card.status-component {
             div.status-line {
                 h2 { (c.name) }
-                span class={ "tag " (tone(c.state)) } { (chip_words(c.state)) }
+                (state_mark(c.state, chip_words(c.state)))
             }
             (day_bars(c))
+            (crate::uptime_views::down_days(&c.days))
             h3 { "Last 24 hours" }
             (crate::uptime_views::last_day(&c.last_24h, "UTC"))
             dl.status-figures {
                 div { dt { "24 hours" } dd { (pct(figure(c, "24h"))) } }
+                div { dt { "7 days" } dd { (pct(figure(c, "7d"))) } }
                 div { dt { "30 days" } dd { (pct(figure(c, "30d"))) } }
                 div { dt { "90 days" } dd { (pct(figure(c, "90d"))) } }
                 @if let Some(ms) = c.response_p95_ms { div { dt { "Response time (p95, 24 h)" } dd { (ms) " ms" } } }
@@ -122,6 +134,7 @@ pub(crate) fn component(c: &PublicComponent, detail: &Markup) -> Markup {
                     div { dt { "Error budget left" } dd { (openlens_engine::maintenance::length(s.left_seconds.max(0))) " of " (openlens_engine::maintenance::length(s.budget_seconds.max(0))) } }
                 }
             }
+            p.muted.small { (last_check(c, now)) }
             (detail)
         }
     }
@@ -221,7 +234,7 @@ pub fn status_page(v: &Public, slug: &str, range: &str) -> Markup {
                         }
                     }
                     section.card.status-now {
-                        span class={ "tag " (tone(v.state)) } { (state_words(v.state)) }
+                        (state_mark(v.state, state_words(v.state)))
                         @if let Some(s) = v.since {
                             p.muted { (if v.state == "operational" { "Last incident ended " } else { "Since " }) (at(s)) "." }
                         }
@@ -239,7 +252,7 @@ pub fn status_page(v: &Public, slug: &str, range: &str) -> Markup {
                                 li {
                                     div.status-line {
                                         strong { (m.components.join(", ")) }
-                                        @if m.state == "running" { span.tag.tone-warn { "Now" } } @else { span.tag.tone-info { "Planned" } }
+                                        @if m.state == "running" { span.tag.tone-info { "Now" } } @else { span.tag.tone-info { "Planned" } }
                                     }
                                     p.muted.small { (span(m.starts_at, Some(m.ends_at))) }
                                 }
@@ -252,8 +265,8 @@ pub fn status_page(v: &Public, slug: &str, range: &str) -> Markup {
                             ul { @for a in &current { (announcement(a, None)) } }
                         }
                     }
-                    @for c in &v.components { (component(c, &detail(c))) }
-                    p.muted.small.status-legend { "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC." }
+                    @for c in &v.components { (component(c, v.generated_at, &detail(c))) }
+                    (crate::uptime_views::legend())
                     @if !past.is_empty() {
                         section.card.status-list {
                             h2 { "Past announcements" }

@@ -46,7 +46,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "status_page",
             effect: Effect::ReadOnly,
-            description: "The public status page. Without `slug`: its settings (enabled, slug, components with their public names and response_time, link and the app address it would publish, path `/status/<slug>`, and the monitored environments that can be shown). With `slug`: the page as anyone reads it (`/status/<slug>.json`): state, components with 90 daily bars and availability over 24h/7d/30d/90d, announcements, planned maintenance and detected incidents.",
+            description: "The public status page. Without `slug`: its settings (enabled, slug, components with their public names and response_time, link and the app address it would publish, path `/status/<slug>`, and the monitored environments that can be shown). With `slug`: the page as anyone reads it (`/status/<slug>.json`): state, components with 90 daily bars, availability over 24h/7d/30d/90d, `last_check`, the last 24 hours in slots of 15 minutes (`last_24h`), the last 12 months (`calendar`) and, when shown, `response_times`, announcements, planned maintenance and detected incidents.",
             input_schema: json!({"type":"object","properties":{
                 "project": {"type": "string", "description": "Project id (default: default)"},
                 "slug": {"type": "string", "description": "Read the public page with this slug instead"}

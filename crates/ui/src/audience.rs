@@ -299,6 +299,8 @@ fn avail_texts(
 
 /// The Uptime page.
 pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
+    use openlens_engine::commands::status_page::PublicDay;
+    let days: Vec<PublicDay> = v.days.iter().map(PublicDay::of).collect();
     layout(
         "Uptime",
         Some(p),
@@ -337,14 +339,13 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             @if !v.days.is_empty() {
                 section.card.wide {
                     h2 { (icon("pulse")) "Last 90 days" }
-                    div.uptime-days role="img" aria-label=(format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| if v.days_measured > 0 { "measuring".to_owned() } else { "not checked yet".to_owned() }, |a| format!("{:.2}% available", a * 100.0)))) {
-                        @for d in &v.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
-                    }
+                    (crate::uptime_views::day_bars(&days, &|k| v.days.get(k).map(day_title), &format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| if v.days_measured > 0 { "measuring".to_owned() } else { "not checked yet".to_owned() }, |a| format!("{:.2}% available", a * 100.0)))))
                     p.muted.small {
                         @if let Some(a) = v.days_avail { strong { (format!("{:.2}%", a * 100.0)) } " available over the days checked. " }
                         @else if v.days_measured > 0 { "Measuring: " (openlens_engine::maintenance::length(v.days_measured)) " checked so far, too little for a figure. " }
-                        "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC; hover a day for its numbers."
                     }
+                    (crate::uptime_views::down_days(&days))
+                    (crate::uptime_views::legend())
                 }
             }
             @if v.url.is_some() && !v.calendar.is_empty() {

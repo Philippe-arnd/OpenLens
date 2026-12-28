@@ -37,7 +37,7 @@ fn app(pid: &str, s: &openlens_engine::commands::alerts::Status, tz: &str) -> Ce
         "up" => ("good", "Up", "Its checks pass".to_owned(), uptime),
         "down" => ("bad", "Down", format!("Down since {at}"), uptime),
         "maintenance" => (
-            "warn",
+            "info",
             "Maintenance",
             format!("Planned work since {at}"),
             uptime,

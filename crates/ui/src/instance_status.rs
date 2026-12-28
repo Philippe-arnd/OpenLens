@@ -9,7 +9,7 @@
 use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic, Section};
 
 use super::status_page::{
-    announcement, app_name, art, at, component, no_address, row_bars, span, tone,
+    announcement, app_name, art, at, component, day_bars, no_address, span, state_mark,
 };
 use super::*;
 
@@ -20,15 +20,15 @@ const COMPACT_FROM: usize = 5;
 /// and production's 90 days, its components below when it is `open` or
 /// not operational. The row opens with a plain link, so the address keeps
 /// it open when the page refreshes.
-fn row(place: usize, s: &Section, open: bool) -> Markup {
+fn row(place: usize, s: &Section, open: bool, now: i64) -> Markup {
     let working = s.state == "operational";
     html! {
         section.card.status-row id={ "app-" (place) } {
             div.status-line {
                 h2.status-app { (app_name(&format!("{ICON_PATH}?n={place}"), "20", &s.name, s.url.as_deref())) }
-                span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
+                (state_mark(s.state, state_words(s.state)))
             }
-            @if let Some(c) = s.components.first() { (row_bars(c)) }
+            @if let Some(c) = s.components.first() { (day_bars(c)) }
             @if let Some(t) = s.since.filter(|_| !working) {
                 p.muted { "Since " (at(t)) "." }
             }
@@ -41,7 +41,7 @@ fn row(place: usize, s: &Section, open: bool) -> Markup {
             }
         }
         @if open || !working {
-            @for c in &s.components { (component(c, &html! {})) }
+            @for c in &s.components { (component(c, now, &html! {})) }
         }
     }
 }
@@ -50,6 +50,7 @@ fn row(place: usize, s: &Section, open: bool) -> Markup {
 #[must_use]
 pub fn instance_status_page(v: &InstancePublic, open: Option<usize>) -> Markup {
     let base = "/status";
+    let now = v.generated_at;
     let compact = v.sections.len() >= COMPACT_FROM;
     let notices: Vec<i64> = v
         .sections
@@ -83,7 +84,7 @@ pub fn instance_status_page(v: &InstancePublic, open: Option<usize>) -> Markup {
                         }
                     }
                     section.card.status-now {
-                        span class={ "tag " (tone(v.state)) } { (v.summary.text) }
+                        (state_mark(v.state, &v.summary.text))
                     }
                     @for s in &v.sections {
                         @if let Some(n) = &s.notice {
@@ -100,7 +101,7 @@ pub fn instance_status_page(v: &InstancePublic, open: Option<usize>) -> Markup {
                                 li {
                                     div.status-line {
                                         strong { (m.project) " · " (m.item.components.join(", ")) }
-                                        @if m.item.state == "running" { span.tag.tone-warn { "Now" } } @else { span.tag.tone-info { "Planned" } }
+                                        @if m.item.state == "running" { span.tag.tone-info { "Now" } } @else { span.tag.tone-info { "Planned" } }
                                     }
                                     p.muted.small { (span(m.item.starts_at, Some(m.item.ends_at))) }
                                 }
@@ -114,21 +115,21 @@ pub fn instance_status_page(v: &InstancePublic, open: Option<usize>) -> Markup {
                         }
                     }
                     @for (k, s) in v.sections.iter().enumerate().filter(|_| compact) {
-                        (row(k + 1, s, open == Some(k + 1)))
+                        (row(k + 1, s, open == Some(k + 1), now))
                     }
                     @for (k, s) in v.sections.iter().enumerate().filter(|_| !compact) {
                         section.card.status-now {
                             div.status-line {
                                 h2.status-app { (app_name(&format!("{ICON_PATH}?n={}", k + 1), "20", &s.name, s.url.as_deref())) }
-                                span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
+                                (state_mark(s.state, state_words(s.state)))
                             }
                             @if let Some(t) = s.since.filter(|_| s.state != "operational") {
                                 p.muted { "Since " (at(t)) "." }
                             }
                         }
-                        @for c in &s.components { (component(c, &html! {})) }
+                        @for c in &s.components { (component(c, now, &html! {})) }
                     }
-                    p.muted.small.status-legend { "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC." }
+                    (crate::uptime_views::legend())
                     @if !past.is_empty() {
                         section.card.status-list {
                             h2 { "Past announcements" }
