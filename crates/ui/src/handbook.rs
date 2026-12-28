@@ -84,6 +84,7 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
                         (None, Some(why)) => { span.muted { " (not routed: " (why) ")" } }
                         (None, None) => {}
                     }
+                    @if let Some(n) = e.owner_news { span.muted { ", " (n) } }
                 }
             }
             @if !e.outcomes.is_empty() {
@@ -166,6 +167,7 @@ mod tests {
             tickets: &[],
             history: &history,
             users: &[],
+            digest_to: &[],
         });
         let html = handbook_page(&p, Some(&h), None).into_string();
         for part in [

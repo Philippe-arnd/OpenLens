@@ -569,6 +569,13 @@ pub fn title(meta: &Meta, project: &str, incident: &str) -> Option<String> {
     stored(meta, project, incident).map(|r| r.words())
 }
 
+/// The feature the rule behind an incident watches, by key.
+pub(crate) fn feature(meta: &Meta, project: &str, incident: &str) -> Option<String> {
+    stored(meta, project, incident)
+        .filter(|r| r.measure.subject() == Subject::Feature)
+        .and_then(|r| r.subject)
+}
+
 /// Whether the rule behind an incident is urgent: quiet hours do not hold
 /// it.
 #[must_use]

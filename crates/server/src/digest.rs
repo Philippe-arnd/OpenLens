@@ -7,7 +7,8 @@
 //! defaults to the first recipient. On Mondays from 07:00 UTC, at most
 //! once a week: one email when one project had users in the last two
 //! weeks, and one email with a section per project, in the portfolio's
-//! order, when several did (#717, D-118).
+//! order, when several did (#717, D-118). A recipient who owns features
+//! gets their own copy, which opens with them (#1113, D-206).
 //!
 //! `GET /api/digest` is the digest of every project the caller may see:
 //! one project's digest when they see one, a section per project when
@@ -210,6 +211,11 @@ fn mail_settings() -> Option<Mail> {
     (!to.is_empty()).then_some(Mail { url, to, from })
 }
 
+/// Who receives the weekly digest; nobody when it is not sent.
+pub(crate) fn recipients() -> Vec<String> {
+    mail_settings().map(|m| m.to).unwrap_or_default()
+}
+
 /// Called by the background loop: send this week's digests when it is time.
 pub(crate) async fn maybe_send(state: &AppState) {
     let Some(mail) = mail_settings() else { return };
@@ -249,17 +255,12 @@ pub(crate) async fn maybe_send(state: &AppState) {
         }
         active.push((p, d, md));
     }
-    let mut sent = 0;
-    match active.as_slice() {
-        [] => {}
-        [(p, d, md)] => {
-            let subject = format!("{}: your week ({} active users)", p.name, d.users.now);
-            if let Err(err) = send(&mail, &subject, md).await {
-                tracing::warn!(project = %p.id, %err, "digest email failed");
-            } else {
-                sent += 1;
-            }
-        }
+    let message = match active.as_slice() {
+        [] => None,
+        [(p, d, md)] => Some((
+            format!("{}: your week ({} active users)", p.name, d.users.now),
+            md.clone(),
+        )),
         many => {
             // One email, a section per project, in the portfolio's order
             // (#717, D-118).
@@ -282,7 +283,19 @@ pub(crate) async fn maybe_send(state: &AppState) {
                 "Your week across {} projects ({users} active users)",
                 many.len()
             );
-            if let Err(err) = send(&mail, &subject, &md).await {
+            Some((subject, md))
+        }
+    };
+    let mut sent = 0;
+    if let Some((subject, md)) = message {
+        // The features each recipient owns come first in their copy.
+        let mut news = Vec::new();
+        for (p, d, _) in &active {
+            let yours = openlens_engine::owners::news(state, &p.id, &mail.to, d, base);
+            news.push((p.name.clone(), Box::pin(yours).await));
+        }
+        for (to, body) in openlens_engine::owners::copies(&mail.to, &md, &news) {
+            if let Err(err) = send_mail(&mail.url, &mail.from, &to, &subject, &body).await {
                 tracing::warn!(%err, "digest email failed");
             } else {
                 sent += 1;
@@ -292,10 +305,6 @@ pub(crate) async fn maybe_send(state: &AppState) {
     let meta = state.meta.clone();
     let _ = tokio::task::spawn_blocking(move || meta.set_setting("digest_sent_week", &week)).await;
     tracing::info!(sent, "weekly digests sent");
-}
-
-async fn send(mail: &Mail, subject: &str, body: &str) -> Result<(), String> {
-    send_mail(&mail.url, &mail.from, &mail.to, subject, body).await
 }
 
 /// SMTP URL and sender for sign-in emails, when email is configured: the

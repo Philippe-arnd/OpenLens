@@ -443,6 +443,11 @@ pub trait Host: Sync {
         let _ = events;
         async { Err("this host stores no events".to_owned()) }
     }
+    /// Who receives the weekly digest by email (#1113): the handbook says
+    /// which owners do. Nobody by default.
+    fn digest_to(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Every feature's health for the handbook (#1081, D-174), as the host
     /// keeps it for map `version`; none while it is being read, and the
     /// host then reads it in the background. None by default: the

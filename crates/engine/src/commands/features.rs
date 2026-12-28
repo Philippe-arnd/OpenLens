@@ -274,6 +274,7 @@ impl Command for Handbook {
             tickets: &tickets,
             history: &history,
             users: &users,
+            digest_to: &host.digest_to(),
         }))
     }
 }

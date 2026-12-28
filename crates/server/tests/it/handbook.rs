@@ -76,6 +76,8 @@ async fn the_handbook_lists_every_feature_then_its_verdicts() {
     let checkout = &first["areas"][0]["features"][0];
     assert_eq!(checkout["key"], "checkout");
     assert_eq!(checkout["owner"]["member"], "Ana Lima", "{first}");
+    // No weekly digest is sent here (#1113).
+    assert_eq!(checkout["owner_news"], "named in alerts only", "{first}");
     assert_eq!(
         first["areas"][1]["features"][0]["owner"]["not_routed"],
         "no team member has this email or display name"

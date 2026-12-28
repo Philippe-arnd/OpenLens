@@ -22,6 +22,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Missed targets reach someone** (#1112, D-205): the weekly digest gets a *Below target* part. It lists each target of the feature map missed over the week, with the value, the target and the sample, on the page, in the email and in `below_target`.
   - Each target also gives a draft alert rule with the map's own value. Accept it to be warned once when the feature falls below, and once when it recovers.
   - Any rule can watch a feature's `completion`, `error_free_sessions`, `feature_lcp_p75`, `feature_inp_p75` and `rating`. A sample under the rule's minimum never opens an incident.
+- **News to owners** (#1113, D-206): a weekly digest recipient who owns features in the map gets a copy that opens with *Your features*: each one's verdict and what its week was. The other copies do not change, and the map never adds a recipient.
+  - An alert about a feature names its owner: "Feature: Checkout (owner: Ana Lima)". It shows the display name, never the email, and goes to the same people as before.
+  - The handbook says whether an owner gets the digest first or is named in alerts only.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.
   - Files that belong to no feature are listed. Counts only: no user, account, feedback text or error message.

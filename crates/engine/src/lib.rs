@@ -90,6 +90,7 @@ pub mod mood_score;
 /// (#1124, D-187).
 pub mod not_great;
 pub mod outcomes;
+pub mod owners;
 mod pages;
 mod people;
 pub mod person_story;

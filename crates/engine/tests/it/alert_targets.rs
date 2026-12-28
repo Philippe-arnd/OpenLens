@@ -32,7 +32,7 @@ fn map() -> FeatureMap {
 /// Ten sessions of the checkout at `t`: when `bad`, six are paid, three
 /// meet an error on its page, which shows in 3 s, and it is rated 3.
 /// Three sessions search and find nothing.
-fn sessions(t: DateTime<Utc>, bad: bool) -> Vec<Event> {
+pub(crate) fn sessions(t: DateTime<Utc>, bad: bool) -> Vec<Event> {
     let mut out = Vec::new();
     let mut add = |n: usize, name: &str, path: &str, props: &str| {
         let mut e = ev(n, name, &format!("u{n}"), t, props);

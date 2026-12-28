@@ -154,8 +154,14 @@ fn sees(u: &User, project: &str) -> bool {
 
 /// The team member `written` names in `project`: their email, else a
 /// display name exactly one member holds, case aside.
-#[must_use]
-pub fn owner_of(written: &str, users: &[User], project: &str) -> Owner {
+///
+/// # Errors
+/// Why it names no one member who can see the project.
+pub fn member<'a>(
+    written: &str,
+    users: &'a [User],
+    project: &str,
+) -> Result<&'a User, &'static str> {
     let w = written.trim().to_lowercase();
     let by_email: Vec<&User> = users.iter().filter(|u| u.email == w).collect();
     let found = if by_email.is_empty() {
@@ -170,20 +176,31 @@ pub fn owner_of(written: &str, users: &[User], project: &str) -> Owner {
     } else {
         by_email
     };
-    let (member, not_routed) = match found.as_slice() {
-        [] => (None, Some("no team member has this email or display name")),
-        [u] if u.disabled => (None, Some("this team member is disabled")),
-        [u] if !sees(u, project) => (None, Some("this team member cannot see the project")),
-        [u] => (
-            Some(
-                u.name
-                    .clone()
-                    .filter(|n| !n.trim().is_empty())
-                    .unwrap_or_else(|| "a team member".to_owned()),
-            ),
-            None,
-        ),
-        _ => (None, Some("several team members have this display name")),
+    match found.as_slice() {
+        [] => Err("no team member has this email or display name"),
+        [u] if u.disabled => Err("this team member is disabled"),
+        [u] if !sees(u, project) => Err("this team member cannot see the project"),
+        [u] => Ok(*u),
+        _ => Err("several team members have this display name"),
+    }
+}
+
+/// What a team member is called: their display name, `a team member`
+/// without one or when it is an address. Never their email.
+#[must_use]
+pub fn display(u: &User) -> String {
+    u.name
+        .clone()
+        .filter(|n| !n.trim().is_empty() && !n.contains('@'))
+        .unwrap_or_else(|| "a team member".to_owned())
+}
+
+/// [`member`], as the handbook shows it.
+#[must_use]
+pub fn owner_of(written: &str, users: &[User], project: &str) -> Owner {
+    let (member, not_routed) = match member(written, users, project) {
+        Ok(u) => (Some(display(u)), None),
+        Err(why) => (None, Some(why)),
     };
     Owner {
         written: written.trim().to_owned(),
@@ -263,6 +280,11 @@ pub struct Entry {
     pub purpose: Option<String>,
     /// Who owns it, and whether that maps to a team member.
     pub owner: Option<Owner>,
+    /// What a routed owner hears (#1113, D-206): `gets the digest first`
+    /// when they are a recipient of the weekly digest, else `named in
+    /// alerts only`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner_news: Option<&'static str>,
     /// The app outcomes it serves (D-171), with their names.
     pub outcomes: Vec<crate::outcomes::Named>,
     /// `beta`, `live` or `retiring` (D-172).
@@ -337,6 +359,8 @@ pub struct Sources<'a> {
     pub history: &'a crate::inforce::History,
     /// The team.
     pub users: &'a [User],
+    /// The recipients of the weekly digest; none when it is not sent.
+    pub digest_to: &'a [String],
 }
 
 /// The handbook of `s`.
@@ -350,6 +374,16 @@ pub fn build(s: &Sources<'_>) -> Handbook {
             .as_deref()
             .filter(|o| !o.trim().is_empty())
             .map(|o| owner_of(o, s.users, s.project));
+        let owner_news = owner
+            .as_ref()
+            .and_then(|o| member(&o.written, s.users, s.project).ok())
+            .map(|u| {
+                if crate::owners::receives(u, s.digest_to) {
+                    "gets the digest first"
+                } else {
+                    "named in alerts only"
+                }
+            });
         match &owner {
             Some(o) if o.member.is_some() => routed += 1,
             Some(_) => not_routed += 1,
@@ -366,6 +400,7 @@ pub fn build(s: &Sources<'_>) -> Handbook {
                 .map(|p| one_line(p, MAX_PURPOSE))
                 .filter(|p| !p.is_empty()),
             owner,
+            owner_news,
             outcomes: crate::outcomes::of_feature(s.map, &f.key),
             stage: f.stage.clone().unwrap_or_else(|| "live".to_owned()),
             cadence: f.cadence.clone(),
@@ -504,13 +539,14 @@ pub fn markdown(h: &Handbook) -> String {
             if let Some(o) = &e.owner {
                 let _ = writeln!(
                     s,
-                    "- **Owner:** {}{}",
+                    "- **Owner:** {}{}{}",
                     o.written,
                     match (&o.member, o.not_routed) {
                         (Some(m), _) => format!(" ({m})"),
                         (None, Some(why)) => format!(" (not routed: {why})"),
                         (None, None) => String::new(),
-                    }
+                    },
+                    e.owner_news.map_or_else(String::new, |n| format!(", {n}"))
                 );
             }
             if !e.outcomes.is_empty() {

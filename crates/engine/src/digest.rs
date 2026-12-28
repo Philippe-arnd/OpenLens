@@ -434,7 +434,7 @@ fn trend(d: &Delta) -> String {
 /// A completed task's trend, unless a map push inside the span makes it
 /// meaningless (#1001): an added feature has no trend, a changed one keeps
 /// it with the date of the change.
-fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
+pub(crate) fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
     match d.map_status.get(key) {
         Some(MapStatus::Added { .. }) => "new in the map".into(),
         Some(MapStatus::Changed { on }) => format!("{}, map changed on {on}", trend(t)),
