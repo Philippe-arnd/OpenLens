@@ -132,7 +132,7 @@ pub(crate) fn latest(pid: &str, l: &LatestCompared, tz: &str) -> Markup {
             h2 id="ver-h" { "Release " code { (l.release) } " compared" }
             p.muted.small {
                 @match previous {
-                    Some(p) => { "With " (p) ", in " (l.environment) ". The interval is where the difference lies 95 times in 100; n is the sample before and now." }
+                    Some(p) => { "With " (p) ", in " (l.environment) ". The interval is where the difference lies 95 times in 100, however often you look; n is the sample before and now." }
                     None => { "In " (l.environment) ", with nothing before it to compare with." }
                 }
             }

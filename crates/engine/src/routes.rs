@@ -40,8 +40,8 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::verdict::{Check, Value};
-use crate::{EngineError, Result, int, stats, text};
+use crate::verdict::{Check, Value, difference};
+use crate::{EngineError, Result, int, text};
 
 pub mod drift;
 pub mod health;
@@ -745,7 +745,8 @@ pub struct Change {
     pub error_rate: f64,
     /// 5xx share in the release before.
     pub previous_error_rate: f64,
-    /// The 95% interval of the difference between the two shares.
+    /// The interval of the difference between the two shares, valid at
+    /// every look (D-243).
     pub interval: Option<(f64, f64)>,
     /// p95 in the latest release, ms.
     pub p95_ms: f64,
@@ -780,7 +781,7 @@ pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String,
                 previous_requests: p.requests,
                 error_rate: c.error_rate(),
                 previous_error_rate: p.error_rate(),
-                interval: stats::difference(c.errors, c.requests, p.errors, p.requests),
+                interval: difference((c.errors, c.requests), (p.errors, p.requests)).map(|d| d.0),
                 p95_ms: c.p95(),
                 previous_p95_ms: p.p95(),
             };

@@ -61,6 +61,20 @@ fn a_finding_fills_the_deprecated_verdict_with_its_conclusion_and_author() {
     assert!(r.verdict.is_none());
 }
 
+/// #1095: the interval holds at every look, so it is wider than one fixed
+/// look would give, and it agrees with its p-value.
+#[test]
+fn the_interval_is_the_always_valid_one_and_agrees_with_its_p_value() {
+    let ((lo, hi), p) = difference((80, 400), (10, 500)).unwrap();
+    assert!((lo - 0.1153).abs() < 1e-3 && (hi - 0.2447).abs() < 1e-3);
+    assert!(p < DEFAULT_FALSE_ALARM && lo > 0.0);
+    let once = crate::stats::difference(80, 400, 10, 500).unwrap();
+    assert!(hi - lo > once.1 - once.0, "{lo} {hi} against {once:?}");
+    let ((lo, hi), p) = difference((8, 400), (10, 500)).unwrap();
+    assert!(p > DEFAULT_FALSE_ALARM && lo < 0.0 && hi > 0.0);
+    assert!(difference((0, 0), (1, 2)).is_none());
+}
+
 /// Three sessions get numbers at once, with an interval that says how
 /// little they tell; with nothing before, the numbers come alone.
 #[test]

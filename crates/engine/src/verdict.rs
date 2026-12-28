@@ -31,11 +31,11 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::anytime::{self, Counts, DEFAULT_EFFECT, DEFAULT_FALSE_ALARM};
 use crate::audience::Audience;
 use crate::findings::Finding;
 use crate::goals::{Goal, kpi_info};
 use crate::insights::MIN_GROUP;
-use crate::stats;
 use crate::vitals;
 
 mod sides;
@@ -267,11 +267,15 @@ pub struct Check {
     pub current: f64,
     /// `current - previous`.
     pub difference: Option<f64>,
-    /// The 95% interval of the difference, for a share.
+    /// The interval of the difference, for a share: valid at whatever moment
+    /// it is read (#1095, D-243), so an agent may look after every deploy.
+    /// It takes the sessions as independent: a few people with many of them
+    /// can move the truth outside it. `evidence.compare` measures how much
+    /// more they vary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval: Option<(f64, f64)>,
-    /// The two-sided p-value of the difference (a large-sample test: on a
-    /// few sessions, read the interval). A number, never a decision.
+    /// The p-value that goes with the interval, valid at every look too. A
+    /// number, never a decision.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub p_value: Option<f64>,
     /// The sample behind `current` (sessions, answers, requests,
@@ -304,7 +308,7 @@ impl Check {
         show: &dyn Fn(f64) -> String,
     ) -> Self {
         let label = label.into();
-        let counts = before.and_then(|b| Some((now.of?, b.of?)));
+        let moved = before.and_then(|b| difference(now.of?, b.of?));
         let sample = |n: Option<i64>| n.map_or_else(String::new, |n| format!(" (n = {n})"));
         let note = match before {
             Some(b) => format!(
@@ -323,10 +327,8 @@ impl Check {
             previous: before.map(|b| b.v),
             current: now.v,
             difference: before.map(|b| now.v - b.v),
-            interval: counts.and_then(|((k1, n1), (k2, n2))| stats::difference(k1, n1, k2, n2)),
-            p_value: counts.and_then(|((_, n1), (_, n2))| {
-                stats::two_proportions_from(1, now.v, n1, before.map_or(0.0, |b| b.v), n2)
-            }),
+            interval: moved.map(|m| m.0),
+            p_value: moved.map(|m| m.1),
             n: now.n,
             n_previous: before.and_then(|b| b.n),
             share: now.of.is_some(),
@@ -334,6 +336,18 @@ impl Check {
             exemplar: None,
         }
     }
+}
+
+/// The always-valid interval and p-value of the difference between two
+/// shares, each *k* of *n*, `now` less `before` (#1095, D-243), its trials
+/// taken as independent. None when a side is empty.
+pub(crate) fn difference(now: (i64, i64), before: (i64, i64)) -> Option<((f64, f64), f64)> {
+    let counts = |(k, n): (i64, i64)| Counts::new(k as f64, n as f64);
+    let e = anytime::difference(counts(before), counts(now), 1.0)?;
+    Some((
+        e.range(DEFAULT_EFFECT, DEFAULT_FALSE_ALARM),
+        e.p_value(DEFAULT_EFFECT),
+    ))
 }
 
 /// What a release was compared with.

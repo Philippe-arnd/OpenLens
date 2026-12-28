@@ -19,8 +19,8 @@ use serde::Serialize;
 use crate::board_verdict::{Layer, Row, points};
 use crate::findings::Finding;
 use crate::routes::{Exemplar, RouteStat};
-use crate::verdict::{Check, Report};
-use crate::{EngineError, Result, int, stats, text};
+use crate::verdict::{Check, Report, difference};
+use crate::{EngineError, Result, int, text};
 
 /// Routes the table shows at most.
 pub const MAX_ROUTES: usize = 8;
@@ -174,7 +174,8 @@ pub struct ComparedRoute {
     pub error_rate: f64,
     /// Before.
     pub previous_error_rate: Option<f64>,
-    /// The 95% interval of the difference between the two shares.
+    /// The interval of the difference between the two shares, valid at
+    /// every look (D-243).
     pub interval: Option<(f64, f64)>,
     /// p95, ms.
     pub p95_ms: f64,
@@ -242,7 +243,8 @@ pub fn routes(r: &Report) -> Vec<ComparedRoute> {
                 error_rate: s.error_rate(),
                 previous_error_rate: p.map(RouteStat::error_rate),
                 interval: p
-                    .and_then(|p| stats::difference(s.errors, s.requests, p.errors, p.requests)),
+                    .and_then(|p| difference((s.errors, s.requests), (p.errors, p.requests)))
+                    .map(|d| d.0),
                 p95_ms: s.p95(),
                 previous_p95_ms: p.map(RouteStat::p95),
                 top_error: None,
