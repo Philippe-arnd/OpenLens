@@ -402,6 +402,9 @@ fn every_reading_note_belongs_to_a_tool() {
     let tools = served(Profile::All);
     for (name, _) in crate::mcp_reading::NOTES {
         assert!(tools.contains(name), "`{name}` has a note but is no tool");
+        // Only the first note of a tool is sent.
+        let notes = crate::mcp_reading::NOTES.iter().filter(|(n, _)| n == name);
+        assert_eq!(notes.count(), 1, "`{name}` has two notes");
     }
 }
 

@@ -52,7 +52,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "subject":{"description":"Which one: a release's name, a ticket's `fp`, a feature key, an account of 3 people or more; nothing for the app","type":"string"},
                 "env":{"description":"The release's environment (default: production)","type":"string"},
                 "conclusion":{"description":"One word of the list of its kind","type":"string"},
-                "reason":{"description":"Why, in one paragraph: what you compared, the sample sizes, what else could explain it (600 characters at most)","type":"string","maxLength":600},
+                "reason":{"description":"Why, in one paragraph: what you compared, the difference with its interval, the sample sizes, how many things you compared, what else could explain it (600 characters at most)","type":"string","maxLength":600},
                 "priority":{"description":"How soon it matters, when it calls for something","type":"string","enum":["high","medium","low"]},
                 "next_step":{"description":"What to do next (300 characters at most)","type":"string","maxLength":300},
                 "reads":{"description":"The numbers it rests on, 5 at most: release_report, ticket, feature_health, account (its own subject), feature_health:<key>, kpis, kpi:<key>, error:<fingerprint>, goal:<id>. Default: the one about its subject","type":"array","items":{"type":"string"},"maxItems":5}

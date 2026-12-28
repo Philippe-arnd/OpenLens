@@ -173,3 +173,90 @@ async fn an_account_of_two_people_is_never_named() {
     let (s, v) = api_as(&h, "POST", PATH, &write, &body("acme")).await;
     assert_eq!(s, StatusCode::OK, "{v}");
 }
+
+/// #1150: the path of the agent guide (docs/agents/analyze.md), over MCP:
+/// read what is known, read the numbers, then record a finding with its
+/// reason, the numbers and their samples.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_method_of_the_agent_guide_ends_with_a_finding_that_holds_its_samples() {
+    let h = harness();
+    let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
+    let mut events = Vec::new();
+    for i in 0..4 {
+        for (release, hours) in [("v1", 72), ("v2", 30)] {
+            let (who, session) = (format!("u{i}"), format!("{release}-s{i}"));
+            events.push(serde_json::json!({
+                "event": "$pageview", "distinct_id": who, "session_id": session,
+                "timestamp": ago(hours),
+                "properties": {"$pathname": "/", "$release": release}
+            }));
+        }
+    }
+    events.push(serde_json::json!({
+        "event": "$error", "distinct_id": "u0", "session_id": "v2-s0", "timestamp": ago(29),
+        "properties": {"$message": "TypeError: x is undefined", "$release": "v2"}
+    }));
+    let body = serde_json::json!({ "key": h.key, "batch": events }).to_string();
+    let (s, v) = post(&h, "/capture", body.into_bytes(), false).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    openlens_server::flush_now(&h.state).unwrap();
+    let write = token(&h, "write").await;
+    let none = serde_json::json!({});
+
+    // Before: nobody analysed this app; its goals and rules are read.
+    let known = over_mcp(&h, &write, "findings", none.clone()).await;
+    assert_eq!(known["findings"].as_array().unwrap().len(), 0, "{known}");
+    assert!(known["last_analysis"].is_null(), "{known}");
+    for tool in ["goals", "alert_rules"] {
+        over_mcp(&h, &write, tool, none.clone()).await;
+    }
+
+    // While reading: the release against the days before, with both samples.
+    let release = serde_json::json!({"release": "v2"});
+    let report = over_mcp(&h, &write, "release_report", release).await;
+    let checks = report["checks"].as_array().unwrap();
+    let errors = checks.iter().find(|c| c["key"] == "error_rate").unwrap();
+    assert!(errors["interval"].is_array(), "{errors}");
+    let reason = format!(
+        "v2 against the 7 days before: sessions with an error {} (n {}), was {} (n {}), \
+         interval {}. One of {} checks. Too few sessions to tell.",
+        errors["current"],
+        errors["n"],
+        errors["previous"],
+        errors["n_previous"],
+        errors["interval"],
+        checks.len()
+    );
+
+    // Concluding: not enough evidence is an answer, recorded like another.
+    over_mcp(
+        &h,
+        &write,
+        "record_finding",
+        serde_json::json!({"kind": "release", "subject": "v2",
+            "conclusion": "not_enough_evidence", "reason": reason,
+            "next_step": "Read it again after a full week.", "reads": ["release_report"]}),
+    )
+    .await;
+
+    // After: the next reader finds the reason, the numbers and the samples.
+    let known = over_mcp(&h, &write, "findings", none).await;
+    let f = &known["findings"][0];
+    assert_eq!(f["subject"], "v2", "{f}");
+    assert_eq!(f["conclusion"], "not_enough_evidence", "{f}");
+    assert_eq!(f["reason"], reason.as_str(), "{f}");
+    let kept = f["numbers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["label"] == errors["label"])
+        .unwrap();
+    assert_eq!(kept["read"], "release_report", "{kept}");
+    assert_eq!(kept["value"], errors["current"], "{kept}");
+    assert_eq!(
+        (&kept["n"], &kept["n_before"]),
+        (&errors["n"], &errors["n_previous"])
+    );
+    assert_eq!(kept["n"], 4, "{kept}");
+    assert!(!known["last_analysis"].is_null(), "{known}");
+}

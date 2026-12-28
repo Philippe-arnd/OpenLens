@@ -343,6 +343,34 @@ fn init_makes_the_deploy_hook_and_lists_the_steps_that_keep_it_running() {
     );
     assert!(steps[3]["do"].as_str().unwrap().contains("--project app"));
 
+    // #1150: the guide served at /agents.md, the analysis guide, the
+    // findings' note and this step say the same thing.
+    let rules = steps[2]["do"].as_str().unwrap().to_owned();
+    for (place, text) in [
+        ("keep_it_running", rules),
+        (
+            "wire.md",
+            include_str!("../../../docs/agents/wire.md").to_owned(),
+        ),
+        (
+            "analyze.md",
+            include_str!("../../../docs/agents/analyze.md").to_owned(),
+        ),
+        ("the note", crate::mcp_reading::note("findings").unwrap()),
+    ] {
+        for said in [
+            "not_enough_evidence",
+            "on a schedule and after each release",
+        ] {
+            assert!(text.contains(said), "{place} does not say `{said}`");
+        }
+        let wakes = text.to_lowercase();
+        assert!(
+            wakes.contains("nothing wakes"),
+            "{place}: who starts the agent?"
+        );
+    }
+
     // A hook that cannot be made says how to make it, and shows no URL.
     let refused = Fake::new(Vec::new(), |_| Vec::new());
     let steps = keep_it_running(&refused, &json!({ "id": "app" }));

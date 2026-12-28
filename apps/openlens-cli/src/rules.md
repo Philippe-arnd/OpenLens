@@ -16,8 +16,9 @@
 - When a person decides to retire a feature, retire it as a measured change rather than deleting it
   at once: set its `stage: retiring`, hide it while the flag `retire-<key>` is on, roll that flag out
   to a share of users, and record its ticket (`ticket_draft` with kind `retire`). Remove the feature,
-  its code and the flag once the verdict shows nothing got worse. The MCP tool `subtraction_review`
-  lists the candidates; never remove a feature on it alone.
+  its code and the flag once a finding on that ticket says that nothing got worse. The MCP tool
+  `subtraction_review` sets what each feature costs against what it gives; never remove a feature on
+  it alone.
 - Never turn on the mood check (the SDK asking users "How's it going today?") yourself: it changes
   what the app's users see. Propose it with `request_approval` (command `mood.set`), and a person
   approves it. `mood` says whether it is on.
@@ -51,6 +52,17 @@
   now get (on for everyone) or dropping it (off).
 - `openlens-cli verify` lists the release layers that are active; keep them all active.
 
+### Analyse, then record what you conclude
+
+- OpenLens measures and concludes nothing, and nothing wakes you: analyse on a schedule and after each
+  release. The method: https://github.com/Philippe-arnd/OpenLens/blob/main/docs/agents/analyze.md
+- Before: read the MCP tools `findings`, `goals` and `alert_rules`. Ask the owner what matters when
+  nothing says it.
+- While reading: compare like with like, look at the sample and the interval of each number, count how
+  many things you compared, and look for another explanation. No threshold fits every app.
+- Record each conclusion with `record_finding`: what you compared, the sample sizes, what else could
+  explain it. `not_enough_evidence` is an answer. Revise it with its `id` when the facts change.
+
 ### Keep the alert rules true
 
 - The rules that warn the team are read with the MCP tool `alert_rules` and changed with
@@ -58,7 +70,7 @@
   a value the owner chose is theirs, so ask before you move it.
 - When a change adds an action that must never fail, or a rule fires for nothing, propose a rule or a
   new value from the app's own numbers (`view: drafts`, `view: replay`). Never invent one: without an
-  answer from the owner, it stays a draft.
+  answer from the owner, it stays a draft. A rule that fires without anyone acting is a rule to change.
 
 ### Privacy
 

@@ -64,7 +64,7 @@ pub fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
         },
         {
             "step": "rules",
-            "do": "Add the block printed by `openlens-cli rules` to the app's AGENTS.md (or CLAUDE.md): its agents then keep the feature map current, read `release_report` after each deploy and remove the flags `stale_flags` shows nobody needs.",
+            "do": "Add the block printed by `openlens-cli rules` to the app's AGENTS.md (or CLAUDE.md): its agents then keep the feature map current, read `release_report` after each deploy, record what they conclude with `record_finding` (`not_enough_evidence` is an answer), keep the alert rules true and remove the flags `stale_flags` shows nobody needs. Nothing wakes an agent: propose to your user to run one on a schedule and after each release (/agents.md, Analyse and record).",
         },
         {
             "step": "check",

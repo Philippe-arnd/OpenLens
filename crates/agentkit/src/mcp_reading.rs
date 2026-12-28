@@ -23,6 +23,8 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             RANGES,
             "Order: the fall or the share is ranked by the careful end of its range, so a small account does not lead on two or three people.",
+            "`team`, when the app sends `invite_sent`, `invite_accepted` or `seats` (#1103): `invitations` (`sent` and `accepted` in the last 30 days; `accepted_of_sent`: of those sent with an `invite_id`, accepted since, absent when none had an id), `seats` (`used` is its known users, `paid` the last number the app sent), `reached_success` (members who reached a success event of the map in 30 days, with its share), `days_to_three_members` (first member's signup to the third's). `invitations` on the list is the whole app's, small accounts included. These are counts: none of them says an account does well or badly.",
+            "`recurring`, when the app's server records subscriptions (#1102): what the account pays a month `now` and paid 30 days ago (`before`), per currency. Paid seats then come from its subscriptions.",
         ],
     ),
     (
@@ -115,6 +117,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         "findings",
         &[
             "Each finding: `id`, `kind` and `subject` (what it is about), `name`, `environment`, `conclusion` (its author's word, not OpenLens's), `reason`, `priority`, `next_step`, `author`, `at`, and `numbers`: what OpenLens read itself when it was written (`read`, `label`, `value`, `before` the value it was compared with, `n` and `n_before` the samples, `share` when they are shares). The numbers are of that day: read them again before you rely on them. `changed_since` says what changed about the subject since, such as a newer release. `versions` gives every version, oldest first, when one finding is asked for by `id`; `versions_count` counts them.",
+            "Before you add one: compare like with like (weekday, season, release), read each sample and interval, count how many things you compared, and look for another explanation. OpenLens has no threshold for you: use the goals and targets of the owner, and ask when there are none. `not_enough_evidence` is an answer. Nothing wakes an agent: analyse on a schedule and after each release.",
         ],
     ),
     (
@@ -145,13 +148,6 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
             "Fixed definitions (docs/kpis.md): visitor (anonymous visitors never linked, plus the accounts whose anonymous visits were linked) → account created (signup in the window: `created_at` from identify or import, else the first identify) → invited (of them, those who sent `invite_accepted` in the window; listed only when there is one) → activated (reached a success event of the map) → paid (revenue on a success event) → retained (of the accounts older than the churn window, active in the last 7 days; `retention` also has `judged` and `churned`).",
             "Every stage after visitor is a signup cohort: people who signed up before the window are in none of them, and `existing` (`active`, `retained_7d`, `churned`, same churn rule) counts them when the window ends now; when no account was created, `note` says why (for example `no signup in this window; 1 existing user active`). Only the stages with data are listed: an internal tool (everyone logged in) has no visitor stage, a project without revenue no paid stage.",
             "`visitor_rate.rate` is the visitor → account rate, a lower bound (linked accounts ÷ (never-linked visitors + linked accounts)), with `upper` (every account created ÷ (visitors + accounts)); in cookieless mode it is not available and says why. `groups` is the split asked with `by`. The board's Lifecycle block shows the same numbers for the same filters.",
-        ],
-    ),
-    (
-        "accounts",
-        &[
-            "`team`, when the app sends `invite_sent`, `invite_accepted` or `seats` (#1103): `invitations` (`sent` and `accepted` in the last 30 days; `accepted_of_sent`: of those sent with an `invite_id`, accepted since, absent when none had an id), `seats` (`used` is its known users, `paid` the last number the app sent), `reached_success` (members who reached a success event of the map in 30 days, with its share), `days_to_three_members` (first member's signup to the third's). `invitations` on the list is the whole app's, small accounts included. These are counts: none of them says an account does well or badly.",
-            "`recurring`, when the app's server records subscriptions (#1102): what the account pays a month `now` and paid 30 days ago (`before`), per currency. Paid seats then come from its subscriptions.",
         ],
     ),
     (
