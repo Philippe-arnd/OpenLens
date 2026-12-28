@@ -170,10 +170,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
-- **Breakdown, Acquisition, Forms, Churn and Audience open without computing a board.** They computed a whole one only to fill their filter bar.
-- **An instance admin sets a project's GitHub repository** (D-254): every project shares the GitHub token, so `PUT /api/projects/{id}/tickets/target`, `set_ticket_target` and the form on the Tickets page need an admin of every project. An agent files `tickets.target` with `request_approval`. What is already set keeps working.
-- **A proposal made with a `read` token takes the place of nothing** (D-255): a `write` token replaces it, and only a `write` token answers what a person asked.
-- **Many new errors at once make a few messages**: a rule on new errors tells the 5 that most people met, then one message counts the others.
+- **An instance admin sets a project's GitHub repository** (D-254), because every project shares the GitHub token. `PUT /api/projects/{id}/tickets/target`, the MCP tool `set_ticket_target` and the form on the Tickets page now need an admin of every project. An agent asks for it instead: `request_approval` with `tickets.target`. A repository already set keeps working.
+- **A proposal made with a `read` token replaces nothing** (D-255). A `write` token may replace it, and only a `write` token can answer when a person asked for more about a next action.
+- **Many new errors at once send a few messages, not one each**: a rule on new errors tells the 5 that most people met one by one, then one message counts the others.
+- **Breakdown, Acquisition, Forms, Churn and Audience open faster**: they no longer compute a whole board only to fill their filter bar.
 - **Tickets**: *From* says in words what a ticket comes from, and *Shipped in* links to the release.
 - **One way to write a share**: 3.1%, 38%, 99.4%. One decimal under 10% and above 99%, none in between, and never "100%" for a share that is not whole, on every page, email, ticket and sentence. API fields stay unrounded, and availability keeps its own decimals.
 - **Breaking: the board, the next actions, the digest and the portfolio show your findings, not OpenLens's** (#1148, D-212). OpenLens no longer picks what matters. Each place gives its numbers, then the findings you or your agent recorded, in your words and by the priority you gave, with when the app was last analysed and by whom, or *Not analysed yet*. Ask your agent to analyse the app and to use `record_finding`: until then the board shows measures only.
@@ -270,25 +270,25 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
-- **No report is cut at 10,000 rows without a word** (#1184). Weekly active users, stickiness, adoption and success per feature, Churn, Revenue and Map health count every person and payment, however many there are: past 10,000 rows they were computed on part of the people.
+- **No report is cut at 10,000 rows without a word** (#1184). Weekly active users, stickiness, adoption and success per feature, Churn, Revenue and Map health now count every person and payment. In an app large enough to pass 10,000 rows, they were computed on part of them, so these numbers can change after the upgrade.
   - Forms, Feature flow and the feature map's candidates leave out sessions read in part, and say when they are measured on part of the sessions (`partial`).
   - Releases and Delivery say from which day on they read when the oldest days are missing (`read_from`).
-- **A default board that fails is no longer tried again every 10 seconds.** The server waits four times as long as the failed attempt ran, at least a minute. Opening the page still computes it at once (D-072).
-- **The 68 M event benchmark gave failed boards as results.** The default board does not finish at that size: `docs/benchmarks.md` now says so, and why.
-- **Agents see every argument a tool reads** (#1188): the MCP tools `accounts` and `feedback` declare `env`, and `record_release` declares `dry_run`.
-- **An issue closed on the local day of an agent ahead of UTC is recorded** (#1188, D-259) instead of refused.
-- **A malformed body or query under `/api` answers `{code, message}` in JSON** (#1188), with the same status, and no longer quotes the value sent.
-- **A win-back flag lists the users the report shows** (#1188): the API and the MCP tools `churn` and `create_winback_flag` follow `env`, `role` and `release`.
 - **`/flags` answers 503 when the server cannot read the flags** (#1186), or the project, its surveys or its feature map. It answered an empty list, and browsers then dropped the flags they had stored.
 - **What could not be read is said, not shown as none** (#1186): the goals, tickets and flags in flight, the goals in the digest, the portfolio, Ask and the change brief, the settings page, and the approval requests across projects.
 - **A share link no longer says it expired when the server could not read it** (#1186), and a shared page with an unread part is not kept.
-- **The Node, Go and Ruby SDKs report a flag check that the server refuses** to the error handler (#1186). The flag is still off.
-- **`openlens-cli import` fails when nothing was imported** (#1187): it exits 1 when every line was refused or unreadable, and `rejected` counts all the refused lines. The server no longer remembers such a chunk as already imported. Importing the same file again still succeeds.
-- **`openlens-cli release` always reports the release it recorded** (#1187): `--wait` tries again after a network error or a 5xx until its deadline. A failed wait or unreadable source maps are said in the report, with a non-zero exit.
-- **CLI commands encode the project id in their addresses** (#1187), so a mistyped id cannot change the address.
-- **Ask always reads a feature's health** (#1189): a long feature or Web Vitals result loses whole list items instead of being cut in the middle, and says how many were left out.
-- **Ask runs at most 8 tool calls per question** (#1189): only the rounds were limited before.
 - **The Node SDK gives up on a server that does not answer**: every call fails after 5 seconds, as in the other SDKs, so `isEnabled`, `subscription` and `shutdown` no longer hold the app. The `timeout` option, in milliseconds, changes it.
+- **The Node, Go and Ruby SDKs report a flag check that the server refuses** to the error handler (#1186). The flag is still off.
+- **`openlens-cli import` fails when nothing was imported** (#1187): it exits 1 when every line was refused or unreadable, and `rejected` counts all the refused lines. The server no longer remembers such a chunk as already imported. Importing again a file that was already taken still succeeds.
+- **`openlens-cli release` always reports the release it recorded** (#1187): `--wait` tries again after a network error or a 5xx until its deadline. A failed wait or unreadable source maps are said in the report, with a non-zero exit.
+- **A default board that fails is no longer tried again every 10 seconds**, which kept the server busy (D-072). It waits four times as long as the failed attempt ran, at least a minute. Opening the page still computes it at once.
+- **A win-back flag lists the users the report shows** (#1188): the API and the MCP tools `churn` and `create_winback_flag` follow `env`, `role` and `release`.
+- **An issue closed today is recorded when the agent's day is ahead of UTC** (#1188, D-259). It was refused as a day in the future.
+- **A malformed body or query under `/api` answers `{code, message}` in JSON** (#1188), with the same status, and no longer quotes the value sent.
+- **Agents see every argument a tool reads** (#1188): the MCP tools `accounts` and `feedback` declare `env`, and `record_release` declares `dry_run`.
+- **Ask always reads a feature's health** (#1189): a long feature or Web Vitals result leaves out whole list items and says how many, instead of being cut in the middle.
+- **Ask runs at most 8 tool calls per question** (#1189): only the rounds were limited before.
+- **CLI commands encode the project id in their addresses** (#1187), so a mistyped id cannot change the address.
+- **The 68 M event benchmark gave failed boards as results.** The default board does not finish at that size: `docs/benchmarks.md` now says so, and why.
 - **An import the server could not store is taken again**: a chunk was marked as imported before it was stored, so after a failure `openlens-cli import` skipped it as already done and its events were lost. A refused line is now counted from the start of the file.
 - **`openlens-cli export` writes days of any size**: a day over 16 MB, or 30 seconds, stopped the whole export.
 - **Ask no longer tells the model which person's page you came from**: only the name of the screen is sent, never the person's id nor the page's search. A feature's errors go without their session id, and a question that fails counts the tokens it used.
@@ -340,14 +340,13 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
-- **A shared board no longer shows the text of clicked elements**, as a shared digest already did.
-- **Words that come from the app make no mention and no named link** in Slack, Discord, Teams, Google Chat and Mattermost alerts.
-- **A feedback theme that loses a text to an erasure goes** even when no AI model is set any more.
-- **Standing orders say who can start them**: anyone with an app's public key can send events that make a rule fire, so put in an order only what may safely be switched off (D-234).
-- The icon fetcher, uptime probe and alert webhooks also refuse the addresses a network translates to IPv4 itself (64:ff9b:1::/48).
 - **The PHP and Python SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to `onError` / `on_error`. Give the server's final address as the host. If your configured host answered with a redirect to another host, revoke that token and create a new one.
+- **A shared board shows less of what is private**, as a shared digest already did (D-212): not the text of clicked elements, nor the reason or the author of a finding on a ticket in flight, nor the name of an account (*Active accounts* only counts them).
+- **A feedback theme that loses a text to an erasure is removed** even when no AI model is set any more (D-184).
+- **Words that come from the app make no mention and no named link** in Slack, Discord, Teams, Google Chat and Mattermost alerts.
 - **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too (D-189).
-- **A shared board no longer gives the reason or the author of a finding on a ticket in flight**, only what it concludes, and *Active accounts* counts the accounts without naming any, as a shared digest already did (D-212).
+- **The icon fetcher, the uptime probe and the alert webhooks refuse more private addresses**: those behind a network's own IPv6 to IPv4 translation.
+- **Standing orders say who can start them** (D-234): an app's public key is enough to send the events a rule reads, so put in an order only what may safely be switched off.
 - **Secrets in captured errors are masked before they are stored** (#1161, D-189): private keys, signed tokens, tokens with a known prefix, `Bearer` and `Basic` credentials, passwords in an address, card numbers and the value after a name such as `password` or `api_key` become `[masked]` in an `$error`, whichever SDK sent it. The rest of the message and the stack positions stay. Errors already stored are not rewritten.
 - `serde_json` 1.0.157 and `lettre` 0.11.26 (RUSTSEC-2026-0649, -0650, -0659, -0665 to -0669): among them, a deeply nested JSON body could overflow the stack while parsing, and line breaks in SMTP arguments or header names could inject commands or headers into the emails OpenLens sends (#957).
 - **Signing out ends the session on the server** (GHSA-g7hr-cfgw-5c9w, low; D-142): *Sign out* now ends every session of that person, on every device, so a copied cookie no longer works after its owner signs out. Other people stay signed in. Sessions still last 30 days.
