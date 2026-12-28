@@ -284,7 +284,15 @@ async fn icons_only_for_shown_sections_and_links_only_when_chosen() {
     )
     .await;
     let html = body_text(anonymous(&h, "/status", None).await).await;
-    assert!(html.contains("href=\"https://shop.example.com\""), "{html}");
+    let link = html
+        .split("href=\"https://shop.example.com\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</a>").next())
+        .unwrap_or_default();
+    assert!(
+        link.contains("/status/app.icon?n=1") && link.contains("Shop"),
+        "the icon and the name in one link: {html}"
+    );
     assert!(!html.contains("secret.example.com"));
     let json = body_text(anonymous(&h, "/status.json", None).await).await;
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();

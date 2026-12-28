@@ -182,6 +182,54 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
 }
 
+/// #1152, D-197: off, neither the page nor its JSON holds the address; on,
+/// one link holds the icon and the name, at once, and the change is
+/// audited.
+#[tokio::test]
+async fn the_icon_and_the_name_open_the_app_only_when_chosen() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    m.set_project_setting("default", "app_url", "https://shop.example.com/login")
+        .unwrap();
+    put(&h, turn_on()).await;
+    for uri in ["/status/acme", "/status/acme.json"] {
+        let page = body_text(anonymous(&h, uri, None).await).await;
+        assert!(!page.contains("shop.example.com"), "{uri}: {page}");
+    }
+    let (s, v) = put(&h, serde_json::json!({"link": true})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["link"], true);
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    let link = html
+        .split("href=\"https://shop.example.com\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</a>").next())
+        .unwrap_or_default();
+    assert!(
+        link.contains("/status/acme/icon")
+            && link.contains(&m.project("default").unwrap().unwrap().name),
+        "the icon and the name in one link: {html}"
+    );
+    let json = body_text(anonymous(&h, "/status/acme.json", None).await).await;
+    assert!(json.contains("https://shop.example.com"), "{json}");
+    let log = m.audit_log(5).unwrap();
+    assert!(
+        log.iter()
+            .any(|e| e.3 == "status_page.set" && e.4.contains("linked to the app")),
+        "{log:?}"
+    );
+    // No address: no link, and the settings say so.
+    m.set_project_setting("default", "app_url", "").unwrap();
+    put(&h, serde_json::json!({"enabled": true})).await;
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(!html.contains("<a class=\"status-app\""), "{html}");
+    let admin = login_cookie(&h).await;
+    let settings =
+        body_text(get(&h, "/p/default/settings/sharing", Some(&admin), false).await).await;
+    assert!(settings.contains("no link shows"), "{settings}");
+    assert!(settings.contains("/p/default/settings#project"));
+}
+
 /// Missing traffic is an internal alert (#1151, D-196): the page, its
 /// JSON, its badge and the project's status all say the app works, and the
 /// incident closes by itself once the hour has no usual level.

@@ -131,8 +131,16 @@ pub(super) fn prepare<H: Host>(
                     } else {
                         shown.join(", ")
                     };
+                    // The address goes public: the person must read it here.
+                    let link = match instance_status_page::app_address(meta, &p.id) {
+                        Some(a) if s.link => format!(" Its name links to {a}."),
+                        None if s.link => {
+                            " Its name will link to the app's address, once one is set.".to_owned()
+                        }
+                        _ => String::new(),
+                    };
                     format!(
-                        "Publish this project's status page at /status/{slug}, showing {shown}. Anyone with the link sees whether the app is up."
+                        "Publish this project's status page at /status/{slug}, showing {shown}. Anyone with the link sees whether the app is up.{link}"
                     )
                 }
                 _ => "Keep this project's public status page off, with the settings given."

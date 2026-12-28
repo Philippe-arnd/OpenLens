@@ -412,10 +412,15 @@ pub(crate) async fn icon(
 
 fn detail(v: &View) -> String {
     format!(
-        "{} {} ({} components)",
+        "{} {} ({} components{})",
         if v.settings.enabled { "on" } else { "off" },
         v.settings.slug.as_deref().unwrap_or("-"),
-        v.settings.components.len()
+        v.settings.components.len(),
+        if v.settings.link {
+            ", linked to the app"
+        } else {
+            ""
+        }
     )
 }
 
@@ -427,7 +432,7 @@ fn saved(state: &AppState, headers: &HeaderMap, project: &str, v: &View) {
 }
 
 /// The settings form as `status_page.set`'s input: `enabled`, `slug`,
-/// and per environment `show:<env>`, `name:<env>`, `rt:<env>`. Only the
+/// `link`, and per environment `show:<env>`, `name:<env>`, `rt:<env>`. Only the
 /// project's own environments are read, so the form's size bounds
 /// nothing but itself.
 fn form_input(project: &str, monitored: &[String], f: &HashMap<String, String>) -> SetInput {
@@ -452,6 +457,7 @@ fn form_input(project: &str, monitored: &[String], f: &HashMap<String, String>) 
         enabled: Some(f.contains_key("enabled")),
         slug: (!slug.is_empty()).then_some(slug),
         components: Some(components),
+        link: Some(f.contains_key("link")),
     }
 }
 
@@ -517,6 +523,8 @@ pub(crate) async fn card(
         slug: v.settings.slug.clone().unwrap_or_default(),
         url: v.path.as_ref().map(|path| format!("{host}{path}")),
         components: rows,
+        link: v.settings.link,
+        address: v.address.clone(),
         admin,
     };
     Some(openlens_ui::status_page_card(&info, &view))

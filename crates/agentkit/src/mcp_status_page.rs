@@ -46,7 +46,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "status_page",
             effect: Effect::ReadOnly,
-            description: "The public status page. Without `slug`: its settings (enabled, slug, components with their public names and response_time, path `/status/<slug>`, and the monitored environments that can be shown). With `slug`: the page as anyone reads it (`/status/<slug>.json`): state, components with 90 daily bars and availability over 24h/7d/30d/90d, announcements, planned maintenance and detected incidents.",
+            description: "The public status page. Without `slug`: its settings (enabled, slug, components with their public names and response_time, link and the app address it would publish, path `/status/<slug>`, and the monitored environments that can be shown). With `slug`: the page as anyone reads it (`/status/<slug>.json`): state, components with 90 daily bars and availability over 24h/7d/30d/90d, announcements, planned maintenance and detected incidents.",
             input_schema: json!({"type":"object","properties":{
                 "project": {"type": "string", "description": "Project id (default: default)"},
                 "slug": {"type": "string", "description": "Read the public page with this slug instead"}
@@ -55,7 +55,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_status_page",
             effect: Effect::Destructive,
-            description: "Change the public status page (only the fields given change): enabled (needs a slug), slug (3 to 40 of a-z, 0-9 and -, unique across projects), components ([{environment, name, response_time}]; production is always first, other environments must be monitored). Off by default.",
+            description: "Change the public status page (only the fields given change): enabled (needs a slug), slug (3 to 40 of a-z, 0-9 and -, unique across projects), components ([{environment, name, response_time}]; production is always first, other environments must be monitored), link (`true` makes the page's icon and name open the app, which publishes its address on the page and in its JSON; off by default, so ask first). Off by default.",
             input_schema: json!({"type":"object","properties":{
                 "project": {"type": "string", "description": "Project id (default: default)"},
                 "enabled": {"description":"Publish the page (needs a slug)","type": "boolean"},
@@ -64,7 +64,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                     "environment": {"type": "string"},
                     "name": {"type": "string", "maxLength": 60},
                     "response_time": {"type": "boolean"}
-                }, "required": ["environment"]}}
+                }, "required": ["environment"]}},
+                "link": {"description":"Link the page's icon and name to the project's app address (public; off by default)","type": "boolean"}
             }}),
         },
         ToolSpec {
@@ -78,14 +79,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_instance_status_page",
             effect: Effect::Destructive,
-            description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name, link}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; `link: true` makes the section's name a link to the project's app address, public on the page and in its JSON, off by default; the list replaces the current one). Off by default.",
+            description: "Change the instance status page (admin token; only the fields given change): enabled, title (one line, 60 characters at most; empty: Status), projects ([{project, name, link}] in the page's order, at most 20, each with its own status page on; an empty name is the project's name; `link: true` makes the section's icon and name a link to the project's app address, public on the page and in its JSON, off by default; the list replaces the current one). Off by default.",
             input_schema: json!({"type":"object","properties":{
                 "enabled": {"description": "Publish the page at /status", "type": "boolean"},
                 "title": {"description": "The page's title", "type": "string", "maxLength": 60},
                 "projects": {"description": "The projects shown, in order, [{project, name, link}]", "type": "array", "maxItems": 20, "items": {"type": "object", "properties": {
                     "project": {"type": "string"},
                     "name": {"type": "string", "maxLength": 60},
-                    "link": {"type": "boolean", "description": "Link the section's name to the project's app address (public; off by default)"}
+                    "link": {"type": "boolean", "description": "Link the section's icon and name to the project's app address (public; off by default)"}
                 }, "required": ["project"]}}
             }}),
         },
@@ -100,7 +101,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             None => send(c, "GET", &base(args), None),
         },
         "set_status_page" => {
-            let body: Map<String, Value> = ["enabled", "slug", "components"]
+            let body: Map<String, Value> = ["enabled", "slug", "components", "link"]
                 .iter()
                 .filter_map(|k| args.get(*k).map(|v| ((*k).to_owned(), v.clone())))
                 .collect();

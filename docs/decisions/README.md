@@ -90,7 +90,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-076](D-076.md) | 2026-11-27 | Planned maintenance time is left out of availability, and the figure says so | accepted |
 | [D-077](D-077.md) | 2026-11-27 | Status announcements: plain text, one pinned notice, sent to the alert channels only when the project turns it on | accepted |
 | [D-078](D-078.md) | 2026-11-27 | Availability over fixed windows, time with no check counted neither way, and one 30-day availability target per environment as project data | accepted |
-| [D-079](D-079.md) | 2026-11-27 | The public status page: off by default, one slug per project, only public fields, one cached read per page | accepted |
+| [D-079](D-079.md) | 2026-11-27 | The public status page: off by default, one slug per project, only public fields, one cached read per page | amended by [D-197](D-197.md) |
 | [D-080](D-080.md) | 2026-11-26 | No webfont: the UI keeps the system font stack | accepted |
 | [D-081](D-081.md) | 2026-11-26 | No speculation rules: no prerender or prefetch on hover | accepted |
 | [D-082](D-082.md) | 2026-11-27 | Backend signal: server errors as `$error`, route stats aggregated in the SDK, trace headers same-origin by default | accepted |
@@ -148,7 +148,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |
 | [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | accepted |
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
-| [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | accepted |
+| [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | amended by [D-197](D-197.md) |
 | [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
 | [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | accepted |
@@ -193,3 +193,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-189](D-189.md) | 2026-12-28 | Secrets in captured errors are masked at ingestion, by shape and by name (#1161) | accepted |
 | [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | accepted |
 | [D-196](D-196.md) | 2026-12-28 | Missing traffic never shows an app as down: only the probe does; *traffic stopped* stays an internal alert, needs 3 regular weeks of 4 and closes with no message once the hour has no usual level (#1151) | accepted |
+| [D-197](D-197.md) | 2026-12-28 | A project's status page links its icon and name to the app only when the admin chooses to, off by default (#1152) | accepted |

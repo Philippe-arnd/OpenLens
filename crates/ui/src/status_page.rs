@@ -146,6 +146,26 @@ pub(crate) fn art() -> Markup {
     }
 }
 
+/// An app's icon and name, in one link to the app when the admin chose to
+/// publish its address (D-147, D-197).
+pub(crate) fn app_name(icon: &str, size: &str, name: &str, url: Option<&str>) -> Markup {
+    let inner = html! { img.status-icon src=(icon) alt="" width=(size) height=(size); (name) };
+    html! {
+        @match url {
+            Some(u) => a.status-app href=(u) rel="noopener noreferrer" { (inner) },
+            None => (inner),
+        }
+    }
+}
+
+/// "Link to the app" without an app address: nothing to link to, and
+/// where to set it.
+pub(crate) fn no_address(project: &str) -> Markup {
+    html! {
+        span.muted.small { "No app address, so no link shows. " a href={ "/p/" (url_enc(project)) "/settings#project" } { "Set the address" } }
+    }
+}
+
 /// The public page of `v`, served at `/status/<slug>`.
 #[must_use]
 pub fn status_page(v: &Public, slug: &str) -> Markup {
@@ -171,9 +191,8 @@ pub fn status_page(v: &Public, slug: &str) -> Markup {
             body.status-page {
                 main.status {
                     header.status-head {
-                        img.status-icon src={ (base) "/icon" } alt="" width="40" height="40";
                         div {
-                            h1 { (v.name) }
+                            h1.status-app { (app_name(&format!("{base}/icon"), "40", &v.name, v.url.as_deref())) }
                             p.muted { "Service status" }
                         }
                     }
@@ -277,6 +296,10 @@ pub struct StatusPageCard {
     pub url: Option<String>,
     /// Production first, then every monitored environment.
     pub components: Vec<StatusComponentRow>,
+    /// The page's icon and name link to the app (#1152).
+    pub link: bool,
+    /// The app address, when one is set.
+    pub address: Option<String>,
     /// Admins see the form.
     pub admin: bool,
 }
@@ -290,7 +313,7 @@ pub fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard) -> Markup {
                 h2 { (icon("pulse")) "Public status page" }
                 p.muted.small {
                     "A read-only page anyone can open without signing in: whether the app works now, 90 days of daily bars, availability, announcements and planned maintenance. "
-                    "It never shows an address, a health path, an error text, an event or a person. Off by default."
+                    "It never shows the app's address (unless you link it), a health path, an error text, an event or a person. Off by default."
                 }
                 @if let Some(u) = &v.url {
                     p.small { @if v.enabled { span.tag.tone-good { "On" } " " a href=(u) { (u) } } @else { span.tag.tone-info { "Off" } " Its address is kept: " (u) } }
@@ -308,6 +331,14 @@ pub fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard) -> Markup {
                             span { "Address" }
                             input type="text" name="slug" value=(v.slug) placeholder="my-app" pattern="[a-z0-9][a-z0-9-]{1,38}[a-z0-9]" minlength="3" maxlength="40";
                             small { "/status/<address>: 3 to 40 lowercase letters, digits and dashes. One project per address." }
+                        }
+                        div.field {
+                            span { "App link" }
+                            label.check { input type="checkbox" name="link" checked[v.link]; " Link to the app" }
+                            @match &v.address {
+                                Some(a) => small { "Makes " span.mono { (a) } " public: the page's icon and name open it, and its JSON holds it. Off by default." },
+                                None => (no_address(p.id)),
+                            }
                         }
                     }
                     div.table-scroll { table {

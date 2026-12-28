@@ -82,6 +82,7 @@ async fn turn_on(h: &TestHost, project: &str, slug: &str) -> Result<status_page:
             comp("production", "Web app", true),
             comp("staging", "Preview", false),
         ]),
+        link: None,
     };
     Set::run(h, &Caller::default(), input).await
 }
@@ -128,6 +129,35 @@ async fn the_page_shows_incidents_and_bars_and_nothing_from_inside() {
     }
 }
 
+/// #1152, D-197: the app's address is public only once the admin ticked
+/// "Link to the app", and other changes keep that choice.
+#[tokio::test]
+async fn the_app_address_is_public_only_when_chosen() {
+    let (h, _) = TestHost::new();
+    let id = seeded(&h);
+    let v = turn_on(&h, &id, "acme-status").await.unwrap();
+    assert!(!v.settings.link, "off by default");
+    assert_eq!(v.address.as_deref(), Some("https://app.internal.example"));
+    assert_eq!(public(&h, "acme-status").await.unwrap().url, None);
+    let set = |link: Option<bool>| SetInput {
+        project: id.clone(),
+        link,
+        ..SetInput::default()
+    };
+    Set::run(&h, &Caller::default(), set(Some(true)))
+        .await
+        .unwrap();
+    // A change that does not name it keeps it.
+    let v = Set::run(&h, &Caller::default(), set(None)).await.unwrap();
+    assert!(v.settings.link);
+    let shown = public(&h, "acme-status").await.unwrap();
+    assert_eq!(shown.url, v.address);
+    // Ticked without an address: nothing to link to.
+    h.meta().set_project_setting(&id, "app_url", "").unwrap();
+    let shown = public(&h, "acme-status").await.unwrap();
+    assert_eq!(shown.url, None);
+}
+
 #[tokio::test]
 async fn an_off_or_unknown_page_is_not_found_whatever_the_slug() {
     let (h, _) = TestHost::new();
@@ -161,6 +191,7 @@ async fn a_slug_belongs_to_one_project() {
         enabled: Some(true),
         slug: Some("acme-status".into()),
         components: None,
+        link: None,
     };
     let err = Set::run(&h, &Caller::default(), take()).await;
     assert!(matches!(err, Err(Error::Invalid(_))), "{err:?}");

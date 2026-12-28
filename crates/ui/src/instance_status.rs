@@ -3,12 +3,12 @@
 //! inline style, a refresh every minute, the system's theme) and prints
 //! only what [`InstancePublic`] holds: sections under their public names,
 //! never a project id. Each section shows its app's icon, addressed by
-//! the section's place, and links to the app only when the admin chose to
-//! (D-147).
+//! the section's place; its icon and name link to the app only when the
+//! admin chose to (D-147).
 
 use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic};
 
-use super::status_page::{announcement, art, at, component, span, tone};
+use super::status_page::{announcement, app_name, art, at, component, no_address, span, tone};
 use super::*;
 
 /// The public page, served at `/status`.
@@ -83,13 +83,7 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                     @for (k, s) in v.sections.iter().enumerate() {
                         section.card.status-now {
                             div.status-line {
-                                h2.status-app {
-                                    img.status-icon src={ (ICON_PATH) "?n=" (k + 1) } alt="" width="20" height="20";
-                                    @match &s.url {
-                                        Some(u) => { a href=(u) rel="noopener noreferrer" { (s.name) } }
-                                        None => { (s.name) }
-                                    }
-                                }
+                                h2.status-app { (app_name(&format!("{ICON_PATH}?n={}", k + 1), "20", &s.name, s.url.as_deref())) }
                                 span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
                             }
                         }
@@ -235,7 +229,7 @@ pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
                                             input type="checkbox" name={ "link:" (r.project) } checked[r.link] aria-label={ "Link " (r.name) " to its app" };
                                             @match &r.address {
                                                 Some(a) => { " " span.muted.small.mono { (a) } }
-                                                None => { " " span.muted.small { "No app address: set one in its Settings" } }
+                                                None => { " " (no_address(&r.project)) }
                                             }
                                         }
                                     }

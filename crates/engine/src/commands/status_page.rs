@@ -13,8 +13,12 @@
 //!   [`Error::NotFound`], whatever the reason, so a scan cannot tell them
 //!   apart.
 //!
-//! What [`public`] returns never holds a project id, an address, a health
-//! path, a probe's error text, an incident's cause, an event, a person or
+//! The page's icon and name link to the app only when the admin ticks
+//! "Link to the app" (off by default) and the project has an app address
+//! (#1152, D-197).
+//!
+//! What [`public`] returns never holds a project id, an address besides
+//! that one, a health path, a probe's error text, an incident's cause, an event, a person or
 //! who scheduled a maintenance window: components carry their public name
 //! only, and a detected incident is a component, a start and an end.
 
@@ -25,6 +29,7 @@ use openlens_meta::status_page::StatusPageRow;
 use openlens_meta::{Check, Meta, MetaError, UptimeDay};
 use serde::{Deserialize, Serialize};
 
+use super::instance_status_page::app_address;
 use super::{Access, Caller, Command, Error, Host, announcements, uptime};
 use crate::environments::{MAX_MONITORS, Rules, split_incident_rule};
 use crate::maintenance::{PRODUCTION, Window, covers, running_at, state_at};
@@ -89,6 +94,9 @@ pub struct Settings {
     pub slug: Option<String>,
     /// Production first, then the chosen environments.
     pub components: Vec<Component>,
+    /// The page's icon and name link to the app's address (#1152). Off by
+    /// default: the address becomes public only by the admin's choice.
+    pub link: bool,
 }
 
 fn production() -> Component {
@@ -105,6 +113,7 @@ impl Default for Settings {
             enabled: false,
             slug: None,
             components: vec![production()],
+            link: false,
         }
     }
 }
@@ -238,6 +247,7 @@ pub(crate) fn settings_of(row: &StatusPageRow, monitored: &[String]) -> Settings
         enabled: row.enabled,
         slug: Some(row.slug.clone()),
         components,
+        link: row.link,
     }
 }
 
@@ -269,6 +279,9 @@ pub struct View {
     pub path: Option<String>,
     /// The environments that can be shown besides production.
     pub monitored: Vec<String>,
+    /// The app address (Settings → Project), when one is set: what
+    /// "Link to the app" publishes.
+    pub address: Option<String>,
 }
 
 /// The input of the commands that only name a project.
@@ -294,6 +307,7 @@ impl Command for Get {
         Ok(View {
             path: settings.slug.as_ref().map(|s| format!("/status/{s}")),
             monitored: monitored(host.meta(), &p.id),
+            address: app_address(host.meta(), &p.id),
             settings,
         })
     }
@@ -315,6 +329,10 @@ pub struct SetInput {
     /// public names and whether their response time shows.
     #[serde(default)]
     pub components: Option<Vec<Component>>,
+    /// Link the page's icon and name to the app's address, which makes
+    /// that address public.
+    #[serde(default)]
+    pub link: Option<bool>,
 }
 
 /// The settings once `i` is applied to `current`, checked.
@@ -332,7 +350,10 @@ pub fn changed(current: &Settings, i: &SetInput, monitored: &[String]) -> Result
     if let Some(c) = &i.components {
         s.components = check_components(c, monitored)?;
     }
-    if s.slug.is_none() && (s.enabled || i.components.is_some()) {
+    if let Some(on) = i.link {
+        s.link = on;
+    }
+    if s.slug.is_none() && (s.enabled || s.link || i.components.is_some()) {
         return Err(Error::Invalid(
             "choose the page's address (slug) first".into(),
         ));
@@ -341,8 +362,9 @@ pub fn changed(current: &Settings, i: &SetInput, monitored: &[String]) -> Result
 }
 
 /// `status_page.set`: turn the page on or off, choose its slug (unique
-/// across projects), its components and their public names, and whether
-/// each shows its response time. The front end audits it.
+/// across projects), its components and their public names, whether each
+/// shows its response time, and whether the page links to the app. The
+/// front end audits it.
 pub struct Set;
 
 impl Command for Set {
@@ -361,13 +383,14 @@ impl Command for Set {
             let json =
                 serde_json::to_string(&s.components).map_err(|e| Error::Storage(e.to_string()))?;
             let now = Utc::now().timestamp();
-            meta.save_status_page(&p.id, slug, s.enabled, &json, now)
+            meta.save_status_page(&p.id, slug, s.enabled, &json, s.link, now)
                 .map_err(storage)?;
         }
         let settings = load(meta, &p.id)?;
         Ok(View {
             path: settings.slug.as_ref().map(|s| format!("/status/{s}")),
             monitored: envs,
+            address: app_address(meta, &p.id),
             settings,
         })
     }
@@ -498,6 +521,9 @@ pub struct PublicIncident {
 pub struct Public {
     /// The project's name.
     pub name: String,
+    /// The app's address, only when the admin chose to link it (D-197).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// `operational`, `degraded`, `down`, `maintenance` or `unknown`.
     pub state: &'static str,
     /// Since when (Unix seconds), when known.
@@ -670,7 +696,8 @@ fn component(
 }
 
 /// What the page of `project` (named `name`) shows for `components`, as
-/// of `now`: only public fields.
+/// of `now`: only public fields. Its `url` is left empty: linking the app
+/// is each page's own choice.
 ///
 /// # Errors
 /// When the store cannot be read.
@@ -793,6 +820,7 @@ pub fn public(
     let (state, since) = overall(&lines, &list, &incidents);
     Ok(Public {
         name: name.to_owned(),
+        url: None,
         state,
         since,
         generated_at: t,
@@ -876,6 +904,10 @@ impl Command for GetPublic {
             .ok_or(Error::NotFound)?;
         let p = project(host, &row.project).await?;
         let s = settings_of(&row, &monitored(meta, &p.id));
-        public(meta, &p.id, &p.name, &s.components, Utc::now())
+        let mut v = public(meta, &p.id, &p.name, &s.components, Utc::now())?;
+        if s.link {
+            v.url = app_address(meta, &p.id);
+        }
+        Ok(v)
     }
 }

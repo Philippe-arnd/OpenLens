@@ -239,9 +239,10 @@ async fn icon(
 
 fn detail(v: &View) -> String {
     format!(
-        "{} ({} projects)",
+        "{} ({} projects, {} linked)",
         if v.settings.enabled { "on" } else { "off" },
-        v.settings.projects.len()
+        v.settings.projects.len(),
+        v.settings.projects.iter().filter(|e| e.link).count()
     )
 }
 

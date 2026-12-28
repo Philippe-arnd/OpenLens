@@ -22,6 +22,7 @@ async fn own_page(h: &TestHost, project: &str, slug: &str, on: bool) {
             name: "App".into(),
             response_time: false,
         }]),
+        link: None,
     };
     status_page::Set::run(h, &Caller::default(), input)
         .await
