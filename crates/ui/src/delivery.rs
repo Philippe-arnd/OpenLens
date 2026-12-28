@@ -79,6 +79,7 @@ pub(crate) fn delivery_card(d: &Delivery) -> Markup {
         section.card.wide {
             h2 { "Delivery, last " (d.days) " days" }
             p.muted.small { "From the deploy hook's deploys, else from releases reaching live. Each ⓘ gives the definition." }
+            @if let Some(day) = &d.read_from { p.muted.small { "Traffic before " (day) " was not read: there are more releases and days than one read returns. Changes seen in traffic only are missing before that day." } }
             @if shipped.is_empty() {
                 p.small.muted { "Nothing shipped in this period yet." }
             }
@@ -122,9 +123,11 @@ mod tests {
                 metrics("production", Source::Deploys),
                 metrics("preview <x>", Source::None),
             ],
+            read_from: Some("2026-11-20".into()),
         };
         let html = delivery_card(&d).into_string();
         assert!(html.contains("production"));
+        assert!(html.contains("Traffic before 2026-11-20 was not read"));
         assert!(
             !html.contains("preview"),
             "an environment with nothing shipped is left out"

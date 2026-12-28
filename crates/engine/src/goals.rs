@@ -16,7 +16,11 @@ use openlens_featuremap::{FeatureMap, RevenueSettings};
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
+use crate::whole::{self, ASK};
 use crate::{Board, Filters, Result, float, int, source, text};
+
+mod users;
+pub use users::{AdoptionSeries, WeekUsers, fold_adoption, fold_users};
 
 /// KPIs a goal can target: (key, label, higher is better, is a share).
 /// Besides these, `success:<feature>`, `feature_adoption:<feature>` and
@@ -408,107 +412,12 @@ pub fn fold_revenue(
     out
 }
 
-/// Weekly adoption shares per feature: (Monday, share) points.
-pub type AdoptionSeries = BTreeMap<String, Vec<(String, f64)>>;
-
-/// Fold feature use into adoption (pure, #714): `pairs` are the (user,
-/// day) pairs of the active users, `weekly` the (Monday, feature, users)
-/// rows and `last30` the (feature, users) of the last 30 days. Each
-/// share is over the active users of the same week or 30 days.
-#[must_use]
-pub fn fold_adoption(
-    pairs: &[(String, String)],
-    weekly: &[(String, String, i64)],
-    last30: &[(String, i64)],
-    features: &[String],
-    today: NaiveDate,
-) -> (AdoptionSeries, BTreeMap<String, f64>) {
-    let mut per_week: BTreeMap<NaiveDate, BTreeSet<&str>> = BTreeMap::new();
-    let mut month: BTreeSet<&str> = BTreeSet::new();
-    let since = today - chrono::Duration::days(29);
-    for (u, d) in pairs {
-        if let Ok(day) = NaiveDate::parse_from_str(d.get(..10).unwrap_or(d), "%Y-%m-%d") {
-            per_week.entry(monday(day)).or_default().insert(u.as_str());
-            if (since..=today).contains(&day) {
-                month.insert(u.as_str());
-            }
-        }
-    }
-    let used: HashMap<(&str, &str), i64> = weekly
-        .iter()
-        .map(|(wk, f, n)| ((wk.get(..10).unwrap_or(wk), f.as_str()), *n))
-        .collect();
-    let this = monday(today);
-    let mut series: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
-    let mut now: BTreeMap<String, f64> = BTreeMap::new();
-    for f in features {
-        let mut pts = Vec::new();
-        for i in (0..12).rev() {
-            let wk = this - chrono::Duration::weeks(i);
-            let active = per_week.get(&wk).map_or(0, BTreeSet::len);
-            if active == 0 {
-                continue;
-            }
-            let key = wk.format("%Y-%m-%d").to_string();
-            let n = used.get(&(key.as_str(), f.as_str())).copied().unwrap_or(0);
-            pts.push((key, (n as f64 / active as f64).min(1.0)));
-        }
-        series.insert(f.clone(), pts);
-        if !month.is_empty() {
-            let n = last30.iter().find(|(k, _)| k == f).map_or(0, |(_, n)| *n);
-            now.insert(f.clone(), (n as f64 / month.len() as f64).min(1.0));
-        }
-    }
-    (series, now)
-}
-
 fn monday(d: NaiveDate) -> NaiveDate {
     d - chrono::Duration::days(i64::from(d.weekday().num_days_from_monday()))
 }
 
-/// Fold (user, day) pairs into weekly DAU, MAU and stickiness (pure).
-#[must_use]
-pub fn fold_users(pairs: &[(String, String)], today: NaiveDate) -> Weekly {
-    let this = monday(today);
-    let weeks: Vec<NaiveDate> = (0..12)
-        .rev()
-        .map(|i| this - chrono::Duration::weeks(i))
-        .collect();
-    let mut per_day: BTreeMap<NaiveDate, BTreeSet<&str>> = BTreeMap::new();
-    let mut per_week: BTreeMap<NaiveDate, BTreeSet<&str>> = BTreeMap::new();
-    for (u, d) in pairs {
-        if let Ok(day) = NaiveDate::parse_from_str(d.get(..10).unwrap_or(d), "%Y-%m-%d") {
-            per_day.entry(day).or_default().insert(u.as_str());
-            per_week.entry(monday(day)).or_default().insert(u.as_str());
-        }
-    }
-    let mut w = Weekly::default();
-    for wk in weeks {
-        let days: Vec<usize> = (0..7)
-            .filter_map(|i| {
-                let d = wk + chrono::Duration::days(i);
-                (d <= today).then(|| per_day.get(&d).map_or(0, BTreeSet::len))
-            })
-            .collect();
-        let mut month: BTreeSet<&str> = BTreeSet::new();
-        for back in 0..4 {
-            if let Some(us) = per_week.get(&(wk - chrono::Duration::weeks(back))) {
-                month.extend(us.iter().copied());
-            }
-        }
-        if month.is_empty() {
-            continue;
-        }
-        let dau = days.iter().sum::<usize>() as f64 / days.len().max(1) as f64;
-        let key = wk.format("%Y-%m-%d").to_string();
-        w.dau.push((key.clone(), dau));
-        w.mau.push((key.clone(), month.len() as f64));
-        w.stickiness.push((key, dau / month.len() as f64));
-    }
-    w
-}
-
-/// Measure [`Weekly`] (three queries over the last 16 weeks).
+/// Measure [`Weekly`] over the last 16 weeks, every count of people made
+/// in SQL (#1184).
 pub async fn weekly(
     q: &QueryEngine,
     project: &str,
@@ -520,9 +429,22 @@ pub async fn weekly(
     let w = f.clause(112)?;
     let day = f.day()?;
     let user = crate::USER;
-    let users = format!(
-        "SELECT distinct_id, {day} AS d FROM {src} WHERE {w} AND {user} GROUP BY 1, 2 LIMIT 1000000"
+    let today = chrono::Utc::now().date_naive();
+    let wk =
+        format!("substr(CAST(date_trunc('week', CAST({day} AS TIMESTAMP)) AS VARCHAR), 1, 10)");
+    let users = users::users_sql(
+        &format!("(SELECT distinct_id, {day} AS d FROM {src} WHERE {w} AND {user}) x"),
+        today,
     );
+    // The features of the map: an app may send any other name.
+    let features: Vec<String> = map
+        .map(|m| m.features.iter().map(|x| x.key.clone()).collect())
+        .unwrap_or_default();
+    let keys = features
+        .iter()
+        .map(|k| crate::lit(k))
+        .collect::<Result<Vec<_>>>()?
+        .join(", ");
     let successes: Vec<String> = map
         .map(|m| {
             m.features
@@ -538,7 +460,11 @@ pub async fn weekly(
         .join(", ");
     let success = (!successes.is_empty()).then(|| {
         format!(
-            "SELECT {day} AS d, feature, distinct_id, max(CASE WHEN event IN ({succ_list}) THEN 1 ELSE 0 END) AS s              FROM {src} WHERE {w} AND feature IS NOT NULL GROUP BY 1, 2, 3 LIMIT 1000000"
+            "SELECT wk, feature, count(*) AS users, sum(s) AS ok FROM \
+             (SELECT {wk} AS wk, feature, distinct_id, \
+              max(CASE WHEN event IN ({succ_list}) THEN 1 ELSE 0 END) AS s \
+              FROM {src} WHERE {w} AND feature IN ({keys}) GROUP BY 1, 2, 3) u \
+             GROUP BY wk, feature ORDER BY wk DESC LIMIT {ASK}"
         )
     });
     let vitals = format!(
@@ -551,7 +477,7 @@ pub async fn weekly(
         .then(|| -> Result<String> {
             Ok(format!(
                 "SELECT {day} AS d, {cur} AS cur, sum({amount}) AS amt FROM {src} \
-                 WHERE {w142} AND event IN ({succ_list}) AND {amount} IS NOT NULL GROUP BY 1, 2 LIMIT 100000",
+                 WHERE {w142} AND event IN ({succ_list}) AND {amount} IS NOT NULL GROUP BY 1, 2 LIMIT {ASK}",
                 cur = crate::revenue::CURRENCY,
                 amount = crate::revenue::AMOUNT,
                 w142 = f.clause(142)?,
@@ -560,23 +486,26 @@ pub async fn weekly(
         .transpose()?;
     // Feature adoption (#714): users per week and feature, and per
     // feature over 30 days, aggregated in SQL.
-    let features: Vec<String> = map
-        .map(|m| m.features.iter().map(|x| x.key.clone()).collect())
-        .unwrap_or_default();
-    let (adopt_weeks, adopt_30) = if features.is_empty() {
-        (None, None)
+    let (adopt_weeks, adopt_30, month) = if features.is_empty() {
+        (None, None, None)
     } else {
-        let wk =
-            format!("substr(CAST(date_trunc('week', CAST({day} AS TIMESTAMP)) AS VARCHAR), 1, 10)");
         (
             Some(format!(
                 "SELECT {wk} AS wk, feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w} AND feature IS NOT NULL AND {user} GROUP BY 1, 2 LIMIT 100000"
+                 WHERE {w} AND feature IN ({keys}) AND {user} GROUP BY 1, 2 \
+                 ORDER BY wk DESC LIMIT {ASK}"
             )),
             Some(format!(
                 "SELECT feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w30} AND feature IS NOT NULL AND {user} GROUP BY feature LIMIT 10000",
+                 WHERE {w30} AND feature IN ({keys}) AND {user} GROUP BY feature",
                 w30 = f.clause(30)?,
+            )),
+            Some(format!(
+                "SELECT count(DISTINCT distinct_id) AS n FROM {src} \
+                 WHERE {w32} AND {user} AND {day} >= '{since}' AND {day} <= '{today}'",
+                // A day may start up to 14 hours before its UTC day.
+                w32 = f.clause(32)?,
+                since = today - chrono::Duration::days(29),
             )),
         )
     };
@@ -586,23 +515,20 @@ pub async fn weekly(
             None => Ok(None),
         }
     };
-    let (u, v, rev, aw, a30, ng) = futures::join!(
+    let (u, v, rev, aw, a30, month, ng) = futures::join!(
         q.sql(project, &users),
         q.sql(project, &vitals),
         opt(revenue),
         opt(adopt_weeks),
         opt(adopt_30),
+        opt(month),
         crate::not_great::weeks(q, project, map, f),
     );
-    let pairs: Vec<(String, String)> = u?
-        .rows
-        .iter()
-        .filter_map(|r| Some((text(r, "distinct_id")?, text(r, "d")?)))
-        .collect();
-    let today = chrono::Utc::now().date_naive();
-    let mut out = fold_users(&pairs, today);
+    let per_week = users::week_users(&u?.rows);
+    let mut out = fold_users(&per_week, today);
     out.not_great = ng?;
     if let Some(rows) = rev? {
+        let cut = whole::cut(&rows);
         let rows: Vec<(String, Option<String>, f64)> = rows
             .rows
             .iter()
@@ -615,10 +541,19 @@ pub async fn weekly(
             })
             .collect();
         out.revenue = fold_revenue(&rows, map.and_then(|m| m.revenue.as_ref()), today);
+        if cut {
+            out.revenue = RevenueWeeks {
+                refused: Some("payments come in too many currencies to be added up".to_owned()),
+                ..RevenueWeeks::default()
+            };
+        }
     }
-    if let (Some(weeks), Some(last30)) = (aw?, a30?) {
+    if let (Some(weeks), Some(last30), Some(month)) = (aw?, a30?, month?) {
+        let month = month.rows.first().map_or(0, |r| int(r, "n"));
+        // The latest weeks first: a cut read has whole weeks, fewer of them.
+        let (weeks, cut) = whole::whole(weeks, "wk");
+        let read_from = weeks.last().and_then(|r| text(r, "wk")).filter(|_| cut);
         let weeks: Vec<(String, String, i64)> = weeks
-            .rows
             .iter()
             .filter_map(|r| Some((text(r, "wk")?, text(r, "feature")?, int(r, "users"))))
             .collect();
@@ -627,7 +562,14 @@ pub async fn weekly(
             .iter()
             .filter_map(|r| Some((text(r, "feature")?, int(r, "users"))))
             .collect();
-        (out.adoption, out.adoption_now) = fold_adoption(&pairs, &weeks, &last30, &features, today);
+        (out.adoption, out.adoption_now) =
+            fold_adoption(&per_week, month, &weeks, &last30, &features, today);
+        if let Some(from) = read_from {
+            // A week that was not read has no share, not a share of 0.
+            for points in out.adoption.values_mut() {
+                points.retain(|(wk, _)| *wk >= from);
+            }
+        }
     }
     // Vitals: daily p75s, averaged per week (an approximation of the weekly p75).
     let mut vit: BTreeMap<(String, NaiveDate), (f64, usize)> = BTreeMap::new();
@@ -647,25 +589,13 @@ pub async fn weekly(
             .push((wk.format("%Y-%m-%d").to_string(), sum / k as f64));
     }
     if let Some(sql) = success {
-        let mut acc: BTreeMap<(String, NaiveDate), (BTreeSet<String>, BTreeSet<String>)> =
-            BTreeMap::new();
-        for r in &q.sql(project, &sql).await?.rows {
-            if let (Some(d), Some(feat), Some(id)) =
-                (text(r, "d"), text(r, "feature"), text(r, "distinct_id"))
-                && let Ok(day) = NaiveDate::parse_from_str(d.get(..10).unwrap_or(&d), "%Y-%m-%d")
-            {
-                let e = acc.entry((feat, monday(day))).or_default();
-                if int(r, "s") > 0 {
-                    e.1.insert(id.clone());
-                }
-                e.0.insert(id);
+        // As above: whole weeks, the latest ones.
+        let (rows, _) = whole::whole(q.sql(project, &sql).await?, "wk");
+        for r in rows.iter().rev() {
+            if let (Some(wk), Some(feat)) = (text(r, "wk"), text(r, "feature")) {
+                let share = int(r, "ok") as f64 / int(r, "users").max(1) as f64;
+                out.success.entry(feat).or_default().push((wk, share));
             }
-        }
-        for ((feat, wk), (all, ok)) in acc {
-            out.success.entry(feat).or_default().push((
-                wk.format("%Y-%m-%d").to_string(),
-                ok.len() as f64 / all.len().max(1) as f64,
-            ));
         }
     }
     Ok(out)

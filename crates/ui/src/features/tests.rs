@@ -54,6 +54,7 @@ fn map_health_findings_keep_their_order_and_their_suggested_change() {
         coverage: 0.62,
         warnings: 3,
         findings_left_out: 7,
+        partial: vec!["`candidates` are measured on 900 sessions".into()],
         findings: vec![
             finding("Zeta is never used", Some("- key: zeta")),
             finding("Alpha overlaps billing", None),
@@ -62,6 +63,7 @@ fn map_health_findings_keep_their_order_and_their_suggested_change() {
         ..openlens_engine::MapHealth::default()
     };
     let html = map_health("d", &h).into_string();
+    assert!(html.contains("<code>candidates</code> are measured on 900 sessions."));
     csp_clean(&html);
     // The share covered and the counts, and no score (D-253).
     assert!(html.contains("62%") && html.contains("3 warnings"));

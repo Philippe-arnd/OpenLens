@@ -15,6 +15,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::whole::{ASK, whole};
 use crate::{Filters, Result, SAMPLE_WEIGHT, source, text};
 
 /// One field of a form.
@@ -49,6 +50,9 @@ pub struct FormStats {
     pub fields: Vec<FieldStats>,
     /// A session that abandoned it (for a replay link).
     pub abandoned_session: Option<String>,
+    /// Counted on part of the 30 days' sessions, each of them whole: one
+    /// read does not return more (#1184).
+    pub partial: bool,
 }
 
 impl FormStats {
@@ -218,7 +222,8 @@ pub fn fold(steps: &[Step]) -> Vec<FormStats> {
     out
 }
 
-/// Forms of the last 30 days.
+/// Forms of the last 30 days; past what one read returns, on part of the
+/// sessions, whole ([`FormStats::partial`]).
 pub async fn forms(
     q: &QueryEngine,
     project: &str,
@@ -235,9 +240,9 @@ pub async fn forms(
          CAST(regexp_match(properties, '\"\\$ms\":([0-9]+)')[1] AS BIGINT) AS ms, event, coalesce(path, '') AS path, \
          {SAMPLE_WEIGHT} AS w \
          FROM {src} WHERE {w} AND event IN ('$field', '$submit') AND session_id IS NOT NULL \
-         ORDER BY session_id, timestamp LIMIT 300000"
+         ORDER BY session_id, timestamp LIMIT {ASK}"
     );
-    let rows = q.sql(project, &sql).await?.rows;
+    let (rows, partial) = whole(q.sql(project, &sql).await?, "session_id");
     let steps: Vec<Step> = rows
         .iter()
         .filter_map(|r| {
@@ -260,7 +265,11 @@ pub async fn forms(
             })
         })
         .collect();
-    Ok(fold(&steps))
+    let mut out = fold(&steps);
+    for x in &mut out {
+        x.partial = partial;
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -332,5 +341,29 @@ mod tests {
         assert!(g.starts > f.starts && g.submits > f.submits, "{g:?}");
         assert!((g.abandonment() - f.abandonment()).abs() < 1e-9);
         assert!(g.fields[0].sessions > f.fields[0].sessions);
+    }
+
+    /// Past the engine's rows, the last session read is not shown as one
+    /// that gave up (#1184).
+    #[tokio::test]
+    async fn a_cut_read_leaves_out_the_session_read_in_part_and_says_so() {
+        use crate::whole::tests::{engine, event};
+        let all: Vec<_> = (0..4)
+            .flat_map(|i| {
+                [("$field", 0), ("$submit", 1)].map(|(name, after)| {
+                    let mut e = event(&format!("u{i}"), &format!("s{i}"), name);
+                    e.path = Some("/join".into());
+                    e.properties = r#"{"$form":"signup","$field":"email","$ms":900}"#.into();
+                    e.timestamp += chrono::Duration::seconds(after);
+                    e
+                })
+            })
+            .collect();
+        for (max_rows, starts, partial) in [(100, 4, false), (5, 2, true)] {
+            let (_dir, q) = engine(&all, max_rows);
+            let list = forms(&q, "p", None, &Filters::default()).await.unwrap();
+            assert_eq!((list[0].starts, list[0].partial), (starts, partial));
+            assert_eq!(list[0].submits, starts, "everyone sent it: {list:?}");
+        }
     }
 }
