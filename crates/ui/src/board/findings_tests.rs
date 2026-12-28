@@ -174,7 +174,7 @@ fn a_shared_board_keeps_only_the_conclusions_and_their_dates() {
 
 /// The frictions are counts (#1060, #1148): the element as escaped text, its
 /// sessions, an example in this dashboard's player, and no advice. On a
-/// share link they keep no link.
+/// share link they keep no link and no element, as in a shared digest.
 #[test]
 fn the_frictions_are_counts_with_an_example_to_watch() {
     let b = Board {
@@ -189,7 +189,9 @@ fn the_frictions_are_counts_with_an_example_to_watch() {
     assert!(s.contains("href=\"/p/p1/replays/s-1?t=42000\""), "{s}");
     assert!(!html.contains("elsewhere.example"), "{html}");
     let shared = shared_page(&b);
-    assert!(shared.contains("Continue"), "{shared}");
+    let s = between(&shared, r#"id="fric-h""#, "</section>");
+    assert!(s.contains("nothing happened") && s.contains(">34<"), "{s}");
+    assert!(!shared.contains("Continue"), "{shared}");
     assert!(!shared.contains("/replays/s-1"), "{shared}");
     // None read: no section, and nothing said about it.
     assert!(!page(&full()).contains("fric-h"));
