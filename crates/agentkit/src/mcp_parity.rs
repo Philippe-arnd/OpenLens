@@ -88,6 +88,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("explore.make_audience", "create_winback_flag"),
     ("explore.vitals", "vitals"),
     ("explore.audience", "audience"),
+    // The sessions browsing agents made (#1094).
+    ("visitors.agents", "agent_visitors"),
     ("explore.flows", "flows"),
     ("explore.live", "live"),
     // `GET /api/projects/{id}/board` runs it for a date range or a past

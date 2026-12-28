@@ -165,6 +165,11 @@ pub struct Caches {
     pub(crate) disk_logged: Mutex<Option<Instant>>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
     pub(crate) cookieless: Bounded<String, (String, i64)>,
+    /// The keys of agents that sign their requests (#1094), per host of
+    /// their key directory; empty when it could not be read (6 hours).
+    pub(crate) agent_keys: Bounded<String, std::sync::Arc<Vec<crate::signed_agent::Key>>>,
+    /// Key directories read, for the whole server (#1094).
+    pub(crate) agent_fetches: Mutex<crate::capture::Buckets>,
     /// Icons being fetched now.
     pub(crate) icons_in_flight: Bounded<String, ()>,
     /// OIDC: the provider's endpoints per issuer (an hour).
@@ -250,6 +255,8 @@ impl Default for Caches {
             network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
+            agent_keys: Bounded::new(256, 6 * 60 * MIN),
+            agent_fetches: Mutex::default(),
             icons_in_flight: Bounded::new(10_000, 5 * MIN),
             oidc: Bounded::new(16, 60 * MIN),
             reword: Bounded::new(1_000, crate::reword::TTL),
@@ -300,6 +307,7 @@ impl Caches {
             ("status_pages", n(self.status_pages.len())),
             ("instance_status", n(self.instance_status.len())),
             ("cookieless", n(self.cookieless.len())),
+            ("agent_keys", n(self.agent_keys.len())),
             ("icons_in_flight", n(self.icons_in_flight.len())),
             ("oidc", n(self.oidc.len())),
             ("reword", n(self.reword.len())),

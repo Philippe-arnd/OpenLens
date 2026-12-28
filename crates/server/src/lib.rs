@@ -5,6 +5,7 @@
 
 mod access;
 mod accounts;
+mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
 mod alert_send;
@@ -82,6 +83,7 @@ mod serve;
 mod settings;
 mod setup;
 mod share;
+mod signed_agent;
 mod slo;
 mod status_page;
 mod storage;

@@ -341,6 +341,10 @@ pub(super) enum Command {
     /// a set of files: who uses it, its health and frictions, what was
     /// tried, and what the release verdict will watch.
     Brief(crate::brief::BriefArgs),
+    /// The sessions browsing agents made (#1094, JSON), apart from people,
+    /// with their task success, and the clicked controls with no
+    /// accessible name.
+    AgentVisitors(crate::agent_visitors::AgentVisitorsArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

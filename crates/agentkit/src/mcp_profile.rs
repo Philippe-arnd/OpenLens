@@ -30,6 +30,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "acquisition",
     "list_approvals",
     "request_approval",
+    "agent_visitors",
     "audience",
     "board",
     "run_board_job",

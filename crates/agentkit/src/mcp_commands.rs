@@ -348,6 +348,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {
+            name: "agent_visitors",
+            effect: Effect::ReadOnly,
+            description: "The sessions browsing agents made for people, which no other number counts, with their task success, and the controls no agent can use because they have no accessible name.",
+            input_schema: json!({"type":"object","properties":with(json!({
+                "days":{"description":"Days read, 1 to 30 (default: 30)","type":"integer","minimum":1,"maximum":30}
+            }))}),
+        },
+        ToolSpec {
             name: "live",
             effect: Effect::ReadOnly,
             description: "Who is on the app right now: users of the last 5 and 30 minutes, errors, roles, releases, features and pages of the last 30 minutes, and the latest events.",
@@ -863,6 +871,11 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
             get(c, &query(args, "/lifecycle", &keys))
         }
         "forms" => get(c, &query(args, "/forms", FILTERS)),
+        "agent_visitors" => {
+            let days = args.get("days").and_then(Value::as_i64);
+            let q = days.map_or_else(String::new, |d| format!("?days={d}"));
+            get(c, &at(args, &format!("/agent-visitors{q}")))
+        }
         "audience" => get(c, &query(args, "/audience", FILTERS)),
         "live" => get(c, &query(args, "/live", FILTERS)),
         "accounts" => {

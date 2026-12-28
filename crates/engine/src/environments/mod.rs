@@ -49,6 +49,9 @@ pub use relabel::{
 
 /// The environment of events from bots, set at ingestion (never by a rule).
 pub(crate) const BOT_ENVIRONMENT: &str = "bot";
+/// The environment of the production events of browsing agents (#1094,
+/// D-233), set at ingestion (never by a rule).
+pub const AGENT_ENVIRONMENT: &str = "agent";
 
 /// Rules a project holds at most.
 pub const MAX_RULES: usize = 200;
@@ -169,18 +172,18 @@ pub fn check_target(raw: &str) -> std::result::Result<String, &'static str> {
     {
         return Err("environment must be 1-64 characters: a-z, 0-9, - and _");
     }
-    if e == UNKNOWN_ENVIRONMENT || e == "bot" {
-        return Err("unknown and bot are set by OpenLens, not by a rule");
+    if e == UNKNOWN_ENVIRONMENT || e == BOT_ENVIRONMENT || e == AGENT_ENVIRONMENT {
+        return Err("unknown, bot and agent are set by OpenLens, not by a rule");
     }
     Ok(e)
 }
 
 /// An environment name as stored (aliases, hidden, monitors): what
-/// [`check_target`] accepts, without `ignore`. `unknown` and `bot` are
+/// [`check_target`] accepts, without `ignore`. `unknown`, `bot` and `agent` are
 /// accepted when `system` is true (they can be hidden).
 fn check_name(raw: &str, system: bool) -> std::result::Result<String, &'static str> {
     let t = raw.trim().to_ascii_lowercase();
-    if system && (t == UNKNOWN_ENVIRONMENT || t == "bot") {
+    if system && (t == UNKNOWN_ENVIRONMENT || t == BOT_ENVIRONMENT || t == AGENT_ENVIRONMENT) {
         return Ok(t);
     }
     let e = check_target(&t)?;
@@ -784,7 +787,14 @@ mod tests {
         for bad_host in ["", "*.", "a b.com", "*.*.x.com", &"a".repeat(300)] {
             assert!(check_pattern(bad_host).is_err(), "{bad_host:?}");
         }
-        for bad_env in ["", "unknown", "bot", "Pro duction", &"e".repeat(65)] {
+        for bad_env in [
+            "",
+            "unknown",
+            "bot",
+            "agent",
+            "Pro duction",
+            &"e".repeat(65),
+        ] {
             assert!(check_target(bad_env).is_err(), "{bad_env:?}");
         }
         assert_eq!(check_target("prod"), Ok("production".into()));

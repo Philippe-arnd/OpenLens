@@ -16,6 +16,7 @@ use clap::{Parser, Subcommand};
 use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
+mod agent_visitors;
 mod brief;
 mod commands;
 mod frictions;
@@ -378,6 +379,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
+        Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::KpiReport {
             project,

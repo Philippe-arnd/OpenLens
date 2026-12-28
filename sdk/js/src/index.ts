@@ -8,7 +8,7 @@
  */
 
 import { buildFingerprint, detectEnvironment, detectRelease, fnv, pageAssets } from "./env";
-import { type At, authorLabel, failFacts, netFacts, personal } from "./attribution";
+import { type At, authorLabel, failFacts, netFacts, personal, selector, unnamed } from "./attribution";
 import { trackVitals } from "./vitals";
 import type { Bridge } from "./replay";
 import { Rage } from "./rage";
@@ -237,6 +237,8 @@ function base(): Props {
   if (state.dims.account) p.$account = state.dims.account;
   if (state.dims.plan) p.$plan = state.dims.plan;
   if (state.dims.internal) p.$internal = true;
+  // An automated browser says so (WebDriver); the server decides (D-233).
+  if (navigator.webdriver) p.$agent = "unknown";
   if (activeFlags.length) p.$flags = activeFlags.join(",");
   const vs = Object.entries(activeVariants);
   if (vs.length) p.$variants = vs.map(([k, v]) => `${k}=${v}`).join(",");
@@ -638,8 +640,8 @@ function describe(el: Element, path?: EventTarget[]): Props {
   const isInput = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
   // Text under data-openlens-mask is private (e.g. decrypted user content): never sent.
   const masked = up.some((x) => x.hasAttribute("data-openlens-mask"));
+  const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!isInput && !masked) {
-    const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
     // Under data-feature the text is the app's own label; elsewhere it may
     // be data shown to the user, kept only when it names nobody.
     if (text && (f || !personal(text))) p.$text = text;
@@ -648,6 +650,8 @@ function describe(el: Element, path?: EventTarget[]): Props {
   // under a bare data-openlens-mask; mask="all" drops it too (D-158).
   const label = authorLabel(up);
   if (label) p.$label = label;
+  // No accessible name: where it is, never what it holds (D-233).
+  if (!isInput && unnamed(el, text + label)) p.$unnamed = selector(el);
   const href = masked ? null : el.getAttribute("href");
   if (href) p.$href = href.split("?")[0]?.slice(0, 200);
   return p;

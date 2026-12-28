@@ -10,7 +10,8 @@
 //! `charts`: the daily curves, the Trends card and the retention line;
 //! `in_flight`: what is in progress (#617); `lifecycle`: the stages from
 //! visitor to retained (#708); `visitors`: the anonymous traffic per
-//! entry page and channel (#709). The other cards left for the pages that
+//! entry page and channel (#709); `agent_visitors`: the sessions by
+//! agents (#1094). The other cards left for the pages that
 //! own them (#620): Web Vitals for Pages, the release table for Releases,
 //! paths to value for Feature flow, funnels and journeys for each
 //! feature's page, flag cohorts for Flags, role gaps and the roles ×
@@ -18,6 +19,7 @@
 
 use crate::*;
 
+mod agent_visitors;
 mod charts;
 mod features;
 mod focus;
@@ -114,6 +116,7 @@ pub fn board(
                 }
                 (lifecycle::lifecycle(b))
                 (visitors::visitors(b))
+                (agent_visitors::agent_visitors(b))
                 (charts::retention_line(p.id, f, b))
                 p.muted.small.center {
                     @match b.map_version {

@@ -19,6 +19,7 @@ use crate::{Board, Filters};
 
 pub mod accounts;
 pub mod actions;
+pub mod agent_visitors;
 pub mod alert_channels;
 pub mod alerts;
 pub mod announcements;
@@ -172,6 +173,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<explore::GetAudience>(),
     spec::<explore::Flows>(),
     spec::<explore::GetLive>(),
+    // The sessions browsing agents made (#1094).
+    spec::<agent_visitors::Agents>(),
     // The board's cost estimate (#514).
     spec::<board::GetEstimate>(),
     // Delivery metrics (#523).

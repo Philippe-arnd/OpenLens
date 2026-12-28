@@ -5,6 +5,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **Browsing agents counted apart** (#1094, D-233): when an agent uses the app for someone, its production sessions leave every number about people. They are filed under the environment `agent`, and the board shows *Sessions by agents* with their task success.
+  - An agent has a name only when OpenLens verified the signature of its requests. A signature that could not be verified, or a browser that says it is automated, is shown as a hint. An agent that gives neither still counts as a person.
+  - `agent_visitors` (MCP), `openlens-cli agent-visitors` and `GET /api/projects/{id}/agent-visitors` also list the clicked controls with no accessible name, which agents and screen readers cannot use.
+  - Automated tests on the production app now count as agents. Staging and local environments are unchanged.
 - **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.

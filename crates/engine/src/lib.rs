@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 /// Account health, when the app sends `account` (#719, D-117).
 pub mod accounts;
 mod acquisition;
+/// The sessions browsing agents made, apart from people (#1094, D-233).
+pub mod agent_visitors;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;
@@ -724,6 +726,10 @@ pub struct Board {
     /// channels with their signup rate; none without anonymous sessions.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visitors: Option<visitors::Visitors>,
+    /// The sessions by agents of the window (#1094, D-233), in no other
+    /// number of the board; none without any, or outside production.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_visitors: Option<agent_visitors::AgentVisitors>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):
     /// their events are gone (cold tier, retention) and their rollups were
     /// not made with the map in force, so they count nobody. Oldest first.

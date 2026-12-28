@@ -39,6 +39,12 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "agent_visitors",
+        &[
+            "`by` says how sure a row is: `signature` (a key read from the agent's own host verified its requests, so `agent` is its name), `claim` (it says it signed, nothing proves it) or `automation` (the browser says it is automated); the last two are hints and `agent` is `unknown`. Task success is defined as for people. `unnamed_controls` are controls people or agents clicked that have no accessible name: give each a text or an `aria-label`; a page nobody clicked on is not checked.",
+        ],
+    ),
+    (
         "run_board_job",
         &[
             "`state`: queued, running, done, failed or cancelled. `progress`: 0 to 1, time against the estimate. Once done, `board` is what the `board` tool returns.",

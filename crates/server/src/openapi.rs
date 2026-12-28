@@ -673,6 +673,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/agent-visitors",
+        "read",
+        "The sessions browsing agents made (#1094), over the last `days` (1 to 30, default 30), counted in no number about people. Per agent: its name (the host whose key signed its requests) or `unknown`, `by` (`signature`: verified; `claim`: it says it signed, not verified; `automation`: the browser says it is automated; the last two are hints), its sessions and its task success. `unnamed_controls`: the clicked controls with no accessible name, which an agent or a screen reader cannot tell apart, with their page, a CSS selector, and the clicks of people and agents.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/live",
         "read",
         "Who is on the app now.",
