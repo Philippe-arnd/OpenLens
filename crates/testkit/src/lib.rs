@@ -31,9 +31,7 @@ pub fn hostile_capture_bodies() -> Vec<Vec<u8>> {
     ]
     .iter()
     .flat_map(|s| [(*s).to_owned(), s.repeat(2_000)])
-    .map(|s| {
-        format!(r#"{{"event":"$error","distinct_id":"u","properties":{{"$message":"{s}"}}}}"#)
-    })
+    .map(|s| format!(r#"{{"event":"$error","distinct_id":"u","properties":{{"$message":"{s}"}}}}"#))
     .collect::<Vec<_>>()
     .join(",");
     let cut_secrets = format!("{{\"batch\":[{cut_secrets}]}}");
