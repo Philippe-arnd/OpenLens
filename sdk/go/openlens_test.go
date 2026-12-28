@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -226,30 +227,29 @@ func TestSubscription(t *testing.T) {
 	}
 }
 
-func TestRedirectDoesNotCarryTheToken(t *testing.T) {
-	var mu sync.Mutex
-	var auth []string
-	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		auth = append(auth, r.Header.Get("authorization"))
-	}))
+func TestSubscriptionFollowsNoRedirect(t *testing.T) {
+	// The same host name, where the HTTP client would keep the token.
+	var asked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
 	defer other.Close()
-	to := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, to, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
 	}))
 	defer srv.Close()
-	ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: "olt_t", FlushInterval: time.Minute})
+	var errs []error
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: "olt_t", FlushInterval: time.Minute, OnError: func(e error) { errs = append(errs, e) }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ol.Shutdown()
-	ol.Subscription(context.Background(), SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"})
-	mu.Lock()
-	defer mu.Unlock()
-	if len(auth) != 1 || auth[0] != "" {
-		t.Fatalf("the other host got %q", auth)
+	if ol.Subscription(context.Background(), SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"}) {
+		t.Fatal("a redirect is not an answer")
+	}
+	if asked.Load() != 0 {
+		t.Fatal("the redirect was followed")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "307") {
+		t.Fatalf("reported %v", errs)
 	}
 }
 
