@@ -6,6 +6,20 @@
 use crate::*;
 use openlens_engine::Digest;
 
+/// The decisions waiting (#1091), before anything else; nothing when none
+/// waits, or on a share link.
+pub(crate) fn decisions(pid: &str, d: &Digest) -> Markup {
+    html! {
+        @if let Some(w) = d.decisions.as_ref().filter(|_| !shared()) {
+            section.card.pad aria-labelledby="digest-decide-h" {
+                h2 #digest-decide-h { (icon("task")) "Decisions waiting (" (w.waiting) ")" }
+                ul { @for t in &w.titles { li { (t) } } }
+                p { a.btn.primary href={ "/p/" (pid) "/actions" } { "Decide" } }
+            }
+        }
+    }
+}
+
 /// The week in a few sentences, as one short paragraph.
 pub(crate) fn story(d: &Digest) -> Markup {
     let s = openlens_engine::digest_week::story(d).join(" ");

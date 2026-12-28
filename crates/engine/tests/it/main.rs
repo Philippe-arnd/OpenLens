@@ -22,6 +22,7 @@ mod capture_coverage;
 mod churn_rollup;
 mod click_labels;
 mod commands;
+mod decisions_inbox;
 mod dependencies;
 mod digest_map_change;
 mod evidence;

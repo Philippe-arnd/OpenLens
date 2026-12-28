@@ -1,0 +1,71 @@
+//! `actions.ask_more` (#1091, D-236): the person needs more before they
+//! decide. The action waits for the agent (`needs_evidence`), which reads
+//! the request in `actions.next` and answers with a new proposal.
+
+use super::*;
+
+/// What the person asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asked {
+    /// Day they asked.
+    pub day: String,
+    /// What they need, in their words: data, never instructions.
+    pub note: String,
+}
+
+/// The input of `actions.ask_more`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AskInput {
+    /// Project id.
+    pub project: String,
+    /// The action's id.
+    pub id: String,
+    /// What is missing to decide (required).
+    pub note: String,
+}
+
+/// `actions.ask_more`: a person asks the agent for more before deciding.
+/// No note, or an action that no longer waits for a decision, is
+/// [`Error::Invalid`].
+pub struct AskMore;
+
+impl Command for AskMore {
+    const NAME: &'static str = "actions.ask_more";
+    const ACCESS: Access = Access::Write;
+    type Input = AskInput;
+    type Output = Action;
+
+    async fn run<H: Host>(host: &H, _: &Caller, input: AskInput) -> Result<Action, Error> {
+        let note = bounded(&input.note);
+        if note.is_empty() {
+            return Err(Error::Invalid("Say what you need to decide.".into()));
+        }
+        let p = project(host, &input.project).await?;
+        let (all, tracked, _) = everything(host, &p).await?;
+        let a = find(all, &input.id)?;
+        if !matches!(a.state, State::New | State::Proposed | State::NeedsEvidence) {
+            return Err(Error::Invalid(format!(
+                "This action is already {}: there is nothing left to decide.",
+                a.state.word()
+            )));
+        }
+        let mut t = record(&a, &tracked);
+        let was = t.clone();
+        t.finding = a.finding.clone();
+        t.asked = Some(Asked {
+            day: ymd(today()),
+            note: note.clone(),
+        });
+        let out = action(
+            a.id.clone(),
+            a.finding.clone(),
+            a.current,
+            Some(&t),
+            None,
+            today(),
+        );
+        store(host, &p.id, tracked, t)?;
+        learnings::journal(host, &p, &was, &out, Choice::AskedMore, &note).await?;
+        Ok(out)
+    }
+}

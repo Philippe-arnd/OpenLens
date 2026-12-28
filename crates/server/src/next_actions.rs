@@ -1,5 +1,5 @@
-//! Next actions (#715, D-114): the page and its Approve and Dismiss forms,
-//! and the REST routes the CLI and the MCP tools use (D-020): the list,
+//! Next actions (#715, D-114): the page and its Approve, Ask for more
+//! (#1091) and Dismiss forms, and the REST routes the CLI and the MCP tools use (D-020): the list,
 //! and an agent's proposal. The ranking, the states and the storage live
 //! in `openlens_engine::commands::actions`. Every change is written to the
 //! audit log.
@@ -12,7 +12,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
-    self as cmd, ApproveInput, DismissInput, NextInput, ProposeInput,
+    self as cmd, ApproveInput, AskInput, DismissInput, NextInput, Offer, ProposeInput,
 };
 use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
@@ -36,7 +36,7 @@ fn not_found() -> Response {
     )
 }
 
-/// `GET /p/{id}/actions`: the ranked actions.
+/// `GET /p/{id}/actions`: the decisions waiting, then the others.
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
@@ -46,17 +46,13 @@ pub(crate) async fn page(
     let Some(p) = state.project(&id).await else {
         return not_found();
     };
-    let input = NextInput {
-        project: p.id.clone(),
-        state: None,
-    };
     let orders =
         crate::orders::view(&state, &headers, &p.id).unwrap_or_else(|e| openlens_ui::OrdersView {
             unavailable: Some(e.to_string()),
             ..openlens_ui::OrdersView::default()
         });
     let orders = openlens_ui::orders_section(&info(&p), &orders);
-    match cmd::Next::run(&state, &Caller::default(), input).await {
+    match cmd::inbox(&state, &p.id).await {
         Ok(out) => html_page(
             StatusCode::OK,
             openlens_ui::next_actions(&info(&p), &out, v.admin, &orders),
@@ -107,6 +103,41 @@ pub(crate) async fn approve(
         Err(e) => html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Can't approve it", &e.to_string()),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AskForm {
+    #[serde(default)]
+    note: String,
+}
+
+/// `POST /p/{id}/actions/{action}/ask` (admins): ask the agent for more
+/// before deciding (#1091).
+pub(crate) async fn ask_more(
+    _: crate::access::ProjectWrite,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, action)): Path<(String, String)>,
+    Form(f): Form<AskForm>,
+) -> Response {
+    let input = AskInput {
+        project: id.clone(),
+        id: action,
+        note: f.note,
+    };
+    match cmd::AskMore::run(&state, &Caller::default(), input).await {
+        Ok(a) => {
+            let note = a.asked.as_ref().map_or("", |q| q.note.as_str());
+            let detail = format!("{}: {note}", a.finding.title);
+            crate::privacy::audit(&state, &headers, Some(&id), "action.ask_more", &detail);
+            Redirect::to(&format!("/p/{id}/actions")).into_response()
+        }
+        Err(Error::NotFound) => not_found(),
+        Err(e) => html_page(
+            StatusCode::BAD_REQUEST,
+            openlens_ui::message("Can't ask for more", &e.to_string()),
         ),
     }
 }
@@ -182,12 +213,18 @@ pub(crate) async fn api_list(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(crate) struct ProposeBody {
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
     prediction: Option<Prediction>,
+    #[serde(default)]
+    options: Vec<Offer>,
+    #[serde(default)]
+    recommendation: Option<String>,
+    #[serde(default)]
+    paths: Vec<String>,
 }
 
 /// `POST /api/projects/{id}/next-actions/{action}/propose`:
@@ -201,8 +238,8 @@ pub(crate) async fn api_propose(
     if let Some(r) = crate::api::guard(&state, &headers) {
         return r;
     }
-    let (note, prediction) = body.map_or((None, None), |b| (b.0.note, b.0.prediction));
-    if prediction.is_some() && !crate::learnings::may_predict(&state, &headers) {
+    let body = body.map(|b| b.0).unwrap_or_default();
+    if body.prediction.is_some() && !crate::learnings::may_predict(&state, &headers) {
         return crate::apierr::json(
             StatusCode::FORBIDDEN,
             "a prediction needs a token with the write scope; propose without it, or use one",
@@ -211,8 +248,11 @@ pub(crate) async fn api_propose(
     let input = ProposeInput {
         project: id.clone(),
         id: action,
-        note,
-        prediction,
+        note: body.note,
+        prediction: body.prediction,
+        options: body.options,
+        recommendation: body.recommendation,
+        paths: body.paths,
         host: crate::public_url(&headers),
     };
     match cmd::Propose::run(&state, &Caller::default(), input).await {

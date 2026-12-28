@@ -31,6 +31,10 @@ impl Delta {
 /// The digest of one project.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Digest {
+    /// The decisions waiting for a person now (#1091; set by the host).
+    /// None when there is none, or when they could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<crate::digest_week::DecisionsWeek>,
     /// Active users: the people identified, as on the board (#950,
     /// D-150), unless the project never identified anyone.
     pub users: Delta,
@@ -460,7 +464,15 @@ fn failed_requests(d: &Digest) -> String {
 /// The digest as Markdown (email body, agents).
 pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> String {
     let mut s = format!("# {project_name}: your week\n\n");
-    // The week as a short story first (#1064).
+    // What waits for the reader first (#1091), then the week as a short
+    // story (#1064).
+    if let Some(w) = &d.decisions {
+        s.push_str(&format!(
+            "**{}** {}. Decide: {board_url}/actions\n\n",
+            w.headline(),
+            w.titles.join("; ")
+        ));
+    }
     s.push_str(&crate::digest_week::story(d).join(" "));
     s.push_str("\n\n");
     if let Some(c) = &d.map_change {

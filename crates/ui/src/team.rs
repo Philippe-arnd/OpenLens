@@ -396,6 +396,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                             " → v" (c.to) "): trends of the changed features are not comparable." }
                     }
                 } }
+                (crate::digest_story::decisions(p.id, d))
                 (crate::digest_story::story(d))
                 section.kpis aria-label="Key numbers" {
                     (digest_tile("Active users", &d.users, true))

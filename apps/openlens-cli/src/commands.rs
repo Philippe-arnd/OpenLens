@@ -397,14 +397,14 @@ pub(super) enum Command {
     /// project's wiring, the next step and what to propose to the user.
     Onboarding,
     /// What to work on next (#715): findings ranked by impact ×
-    /// confidence, each with its id and state (new, proposed, approved,
-    /// shipped, learned).
+    /// confidence, each with its id and state (new, proposed,
+    /// needs_evidence, approved, shipped, learned).
     NextActions {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
         /// Only the actions in this state.
-        #[arg(long, value_parser = ["new", "proposed", "approved", "shipped", "learned", "dismissed"])]
+        #[arg(long, value_parser = ["new", "proposed", "needs_evidence", "approved", "shipped", "learned", "dismissed"])]
         state: Option<String>,
     },
     /// What the agents and the owner concluded (#1144): list the findings,

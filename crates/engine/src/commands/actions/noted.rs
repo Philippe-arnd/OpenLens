@@ -1,0 +1,137 @@
+//! The next action of a recorded finding (#1144, #1091): a conclusion
+//! whose author gave a priority or a next step asks for a decision. Its
+//! place in the list is the priority its author gave, not a judgement of
+//! OpenLens (D-200).
+
+use openlens_featuremap::FeatureMap;
+use openlens_meta::Meta;
+
+use super::Finding;
+use crate::findings::{self, Kind, Priority};
+
+/// The kind of these actions.
+pub(crate) const KIND: &str = "finding";
+/// Numbers of the finding an action repeats at most.
+const NUMBERS: usize = 5;
+
+/// What an action or a ticket says of it. An account is not named: the
+/// text stays after the account no longer has enough people (D-117).
+fn said(f: &findings::Finding) -> (String, Vec<String>) {
+    let by = format!("Recorded {}", f.byline());
+    if f.kind == Kind::Account {
+        return (
+            format!("An account: {}", findings::words(&f.latest.said.conclusion)),
+            vec![format!("Finding {} names it and says why.", f.id), by],
+        );
+    }
+    let s = &f.latest.said;
+    let evidence = std::iter::once(s.reason.clone())
+        .chain(s.next_step.as_ref().map(|n| format!("Next step: {n}")))
+        .chain(s.numbers.iter().take(NUMBERS).map(findings::Number::line))
+        .chain(std::iter::once(by))
+        .collect();
+    (f.headline(), evidence)
+}
+
+/// The page a finding is best read next to, as a path of the app.
+fn page(pid: &str, f: &findings::Finding) -> String {
+    match f.kind {
+        Kind::Release => format!("/p/{pid}/releases"),
+        Kind::Ticket => format!("/p/{pid}/tickets"),
+        Kind::Feature => format!("/p/{pid}/features/{}", f.subject),
+        Kind::Account | Kind::App => format!("/p/{pid}"),
+    }
+}
+
+fn outcomes(map: Option<&FeatureMap>, f: &findings::Finding) -> Vec<crate::outcomes::Named> {
+    match (map, f.kind) {
+        (Some(m), Kind::Feature) => crate::outcomes::of_feature(m, &f.subject),
+        _ => Vec::new(),
+    }
+}
+
+/// The actions of the open findings that ask for something.
+pub(super) fn all(
+    meta: &Meta,
+    pid: &str,
+    map: Option<&FeatureMap>,
+) -> Result<Vec<Finding>, String> {
+    Ok(findings::open(meta, pid)?
+        .iter()
+        .filter(|f| f.calls_for_action())
+        .map(|f| {
+            let (title, evidence) = said(f);
+            Finding {
+                kind: KIND.into(),
+                subject: f.id.to_string(),
+                title,
+                evidence,
+                links: vec![page(pid, f)],
+                impact: match f.latest.said.priority {
+                    Some(Priority::High) => 1.0,
+                    Some(Priority::Medium) => 0.6,
+                    Some(Priority::Low) | None => 0.3,
+                },
+                confidence: 1.0,
+                app_outcomes: outcomes(map, f),
+            }
+        })
+        .collect())
+}
+
+/// The feature the finding `id` is about, when it is about one.
+pub(crate) fn feature(meta: &Meta, pid: &str, id: &str) -> Option<String> {
+    let f = findings::one(meta, pid, id.parse().ok()?).ok()??;
+    (f.kind == Kind::Feature).then_some(f.subject)
+}
+
+/// What `tickets.draft` writes for the finding `id`: title, problem,
+/// evidence, links, metric and hypothesis. `base` is the project's
+/// address.
+#[allow(clippy::type_complexity)]
+pub(crate) fn draft(
+    meta: &Meta,
+    pid: &str,
+    map: &Option<(FeatureMap, i64)>,
+    base: &str,
+    id: &str,
+) -> Result<
+    (
+        String,
+        String,
+        Vec<String>,
+        Vec<String>,
+        Option<String>,
+        String,
+    ),
+    String,
+> {
+    let gone = || "This finding is not open any more.".to_owned();
+    let f = findings::one(meta, pid, id.parse().map_err(|_| gone())?)?
+        .filter(|f| f.closed.is_none())
+        .ok_or_else(gone)?;
+    let (title, evidence) = said(&f);
+    let metric = map
+        .as_ref()
+        .filter(|_| f.kind == Kind::Feature)
+        .and_then(|(m, _)| m.features.iter().find(|x| x.key == f.subject))
+        .filter(|x| x.success.is_some())
+        .map(|x| format!("success:{}", x.key));
+    let step = f
+        .latest
+        .said
+        .next_step
+        .as_deref()
+        .filter(|_| f.kind != Kind::Account)
+        .unwrap_or("the finding's cause");
+    let at = page(pid, &f);
+    let at = at.strip_prefix(&format!("/p/{pid}")).unwrap_or("");
+    Ok((
+        title.clone(),
+        title,
+        evidence,
+        vec![format!("Where to look: {base}{at}")],
+        metric,
+        format!("If we act on it ({step}), the finding no longer holds and can be closed."),
+    ))
+}

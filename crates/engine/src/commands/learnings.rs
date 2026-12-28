@@ -335,7 +335,12 @@ pub(super) async fn journal<H: Host>(
         kind: f.kind.clone(),
         subject: f.subject.clone(),
         title: f.title.clone(),
-        feature: feature_of(map.as_ref(), &f.kind, &f.subject, None),
+        feature: feature_of(map.as_ref(), &f.kind, &f.subject, None).or_else(|| {
+            // A recorded finding's subject is its id (#1091).
+            (f.kind == actions::noted::KIND)
+                .then(|| actions::noted::feature(meta, &p.id, &f.subject))
+                .flatten()
+        }),
         reason: reason.to_owned(),
     };
     add(meta, &p.id, chrono::Utc::now().timestamp(), d)
