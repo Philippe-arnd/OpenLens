@@ -39,7 +39,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-022](D-022.md) | 2026-11-24 | Ingestion limits follow the connection, and stop on a full disk | accepted |
 | [D-023](D-023.md) | 2026-11-24 | The board's snapshot cap stays at 4 M rows; larger apps wait for daily rollups | accepted |
 | [D-024](D-024.md) | 2026-11-24 | What a beta release promises | accepted |
-| [D-025](D-025.md) | 2026-11-24 | Rollups by 15-minute UTC bucket, gone with the events | amended by [D-026](D-026.md) |
+| [D-025](D-025.md) | 2026-11-24 | Rollups by 15-minute UTC bucket, gone with the events | amended by [D-026](D-026.md), [D-191](D-191.md), [D-261](D-261.md) |
 | [D-026](D-026.md) | 2026-11-24 | Rollups outlive the events | amended by [D-041](D-041.md) |
 | [D-027](D-027.md) | 2026-11-24 | SQL values are bound, or quoted in one place | accepted |
 | [D-028](D-028.md) | 2026-11-24 | Page rollups, and clicks lose their detail after 30 days | amended by [D-158](D-158.md) |
@@ -64,7 +64,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-047](D-047.md) | 2026-11-27 | The board's sessions and releases combine `session_day` for closed days with the events for the rest | accepted |
 | [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | amended by [D-194](D-194.md) |
 | [D-050](D-050.md) | 2026-11-26 | Self-hosting part 2: install.sh delegates to openlens-update, no in-binary updater, Nomad pinned by digest, NixOS built from source | accepted |
-| [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | accepted |
+| [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | amended by [D-261](D-261.md) |
 | [D-053](D-053.md) | 2026-11-26 | A per-project deploy hook: one secret URL, formats told apart by shape, deploys tied to releases by name, commit or time | accepted |
 | [D-054](D-054.md) | 2026-11-27 | Feature relations from a per-session, per-feature daily rollup; map numbers from `person_day` | accepted |
 | [D-055](D-055.md) | 2026-11-27 | The board pages read since the current release, against the same length before; every other caller keeps the fixed windows | amended by [D-161](D-161.md) (its default window is superseded) |
@@ -239,6 +239,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
+| [D-261](D-261.md) | 2026-12-29 | The daily tables of a closed day are computed and written one by one, each within two minutes: a board waits for one table, one that fails stops nothing else and is tried again less and less often; amends D-025, D-051 | accepted |
 | [D-262](D-262.md) | 2026-12-29 | In every time zone, the board counts people per day from the daily rollups: a row counts on the local days of its first and last moments, which gives the numbers of the events; amends D-040, D-061, D-137 | accepted |
 | [D-264](D-264.md) | 2026-12-29 | A board that is heavy to compute rests for 4 times as long as it took, is served meanwhile and gives the time of its numbers; background work no longer keeps a board warm; an erasure empties what is kept at once; amends D-072 | accepted |
 | [D-265](D-265.md) | 2026-12-28 | OpenLens aims to hold an app of 30,000 daily active users (68 M events in 90 days) on 1 vCPU and 1 GB, with exact numbers; a weekly test measures it, and the promise at 4 M events stays until it holds; amends D-097 | accepted |

@@ -1,10 +1,20 @@
 //! Computing one closed day's rollups (#322) from its events. Where they
 //! are written, and when they go away, is `openlens_storage::rollup`.
 
+use std::time::Duration;
+
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
+use datafusion::prelude::SessionContext;
 
 use crate::{QueryEngine, QueryError, offload};
+
+/// Longest one table of one day may take (#1196, D-261). A protection, not
+/// a setting (rule 17): boards wait while a table is computed, so one that
+/// never ends must give up. The limit of the other queries
+/// ([`crate::Limits::timeout`]) is shorter, for someone who waits for an
+/// answer, and stays as it is.
+const TABLE_LIMIT: Duration = Duration::from_secs(120);
 
 /// `person_q` of one UTC day, from the `events` view (people already
 /// merged with their anonymous visits).
@@ -304,7 +314,9 @@ impl QueryEngine {
     /// `(name, batch)` pairs in the schemas of `openlens_storage::rollup`.
     /// `features` resolves the features of `person_day` and
     /// `session_feature_day`, the tasks of those and `session_day`, and the
-    /// success events of `success_day`.
+    /// success events of `success_day`. Each table has its own time limit
+    /// (two minutes). One that fails fails the call: to keep the others,
+    /// ask for them one by one.
     pub async fn rollup_day(
         &self,
         project: &str,
@@ -321,12 +333,8 @@ impl QueryEngine {
             wanted.map(|w| w.iter().map(|n| (*n).to_owned()).collect());
         let features = features.clone();
         offload(async move {
-            let timeout = this.limits.timeout;
-            let work = this.rollup_here(&project, &day, wanted.as_deref(), &features);
-            match tokio::time::timeout(timeout, work).await {
-                Ok(r) => r,
-                Err(_) => Err(this.timed_out(timeout)),
-            }
+            this.rollup_here(&project, &day, wanted.as_deref(), &features)
+                .await
         })
         .await
     }
@@ -338,40 +346,59 @@ impl QueryEngine {
         wanted: Option<&[String]>,
         features: &DayFeatures,
     ) -> Result<Vec<(&'static str, RecordBatch)>, QueryError> {
-        let ctx = self.context(project).await?;
+        // This engine's own limit when it is longer (`cargo xtask bench-gen`).
+        let limit = self.limits.timeout.max(TABLE_LIMIT);
         let mut out = Vec::new();
         for (name, schema) in openlens_storage::rollup::tables() {
             if wanted.is_some_and(|w| !w.iter().any(|n| n == name)) {
                 continue;
             }
-            let sql = match name {
-                "person_q" => person_sql(day),
-                "person_day" => person_day_sql(day, features)?,
-                "session_day" => session_day_sql(day, features)?,
-                "session_feature_day" => session_feature_day_sql(day, features)?,
-                "success_day" => success_day_sql(day, features)?,
-                "metric_q" => metric_sql(day),
-                "click_q" => click_sql(day),
-                "label_q" => label_sql(day),
-                _ => scroll_sql(day),
+            let table = async {
+                let ctx = self.context(project).await?;
+                compute(&ctx, name, &schema, day, features).await
             };
-            let batches = ctx
-                .sql(&sql)
-                .await
-                .map_err(|e| QueryError::Storage(e.to_string()))?
-                .collect()
-                .await
-                .map_err(|e| QueryError::Storage(e.to_string()))?;
-            let mut batch = conform(&schema, &batches)?;
-            if name == "success_day" {
-                let marker = day_marker(&schema, features.map_version)?;
-                batch = arrow::compute::concat_batches(&schema, &[batch, marker])
-                    .map_err(|e| QueryError::Storage(e.to_string()))?;
+            match tokio::time::timeout(limit, table).await {
+                Ok(batch) => out.push((name, batch?)),
+                Err(_) => return Err(self.timed_out(limit)),
             }
-            out.push((name, batch));
         }
         Ok(out)
     }
+}
+
+/// The table `name` of one UTC day, in `schema`, from the events of `ctx`.
+async fn compute(
+    ctx: &SessionContext,
+    name: &str,
+    schema: &SchemaRef,
+    day: &str,
+    features: &DayFeatures,
+) -> Result<RecordBatch, QueryError> {
+    let sql = match name {
+        "person_q" => person_sql(day),
+        "person_day" => person_day_sql(day, features)?,
+        "session_day" => session_day_sql(day, features)?,
+        "session_feature_day" => session_feature_day_sql(day, features)?,
+        "success_day" => success_day_sql(day, features)?,
+        "metric_q" => metric_sql(day),
+        "click_q" => click_sql(day),
+        "label_q" => label_sql(day),
+        _ => scroll_sql(day),
+    };
+    let batches = ctx
+        .sql(&sql)
+        .await
+        .map_err(|e| QueryError::Storage(e.to_string()))?
+        .collect()
+        .await
+        .map_err(|e| QueryError::Storage(e.to_string()))?;
+    let batch = conform(schema, &batches)?;
+    if name != "success_day" {
+        return Ok(batch);
+    }
+    let marker = day_marker(schema, features.map_version)?;
+    arrow::compute::concat_batches(schema, &[batch, marker])
+        .map_err(|e| QueryError::Storage(e.to_string()))
 }
 
 /// One batch in exactly `schema` (same column order; types cast where

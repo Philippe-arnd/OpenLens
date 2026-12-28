@@ -152,7 +152,7 @@ pub fn day_sizes(
 }
 
 /// The `date=` day of a partition directory's name.
-fn day_of(dir: &Path) -> Option<chrono::NaiveDate> {
+pub(crate) fn day_of(dir: &Path) -> Option<chrono::NaiveDate> {
     dir.file_name()
         .and_then(|s| s.to_str())
         .and_then(|n| n.strip_prefix("date="))
