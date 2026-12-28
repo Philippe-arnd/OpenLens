@@ -1,6 +1,6 @@
 # Roadmap
 
-OpenLens is a method plus the tool that carries it out ([docs/method.md](docs/method.md)): **map → measure → focus → act → compare**, with every setup step done by agents. The milestones follow that loop. Each one has an exit check, and GitHub milestones mirror this file (this file wins if they disagree). From M12 on, each milestone serves one or more of the North Star's three promises (D-170).
+OpenLens is a method plus the tool that carries it out ([docs/method.md](docs/method.md)): **define → measure → analyse → improve → control**, with every setup step done by agents. The milestones follow that loop. Each one has an exit check, and GitHub milestones mirror this file (this file wins if they disagree). From M12 on, each milestone serves one or more of the North Star's three promises (D-170).
 
 ## North Star
 
