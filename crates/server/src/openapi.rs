@@ -109,7 +109,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/breakdown",
         "read",
-        "Users (identified people), all visitors (`all_visitors`: anonymous ones included), sessions and events by one dimension.",
+        "Users (identified people), all visitors (`all_visitors`: anonymous ones included), sessions, events and errors by one dimension; `tasks` counts the uses of the map's features, not the completed tasks of the KPIs.",
     ),
     (
         "GET",
@@ -271,7 +271,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases",
         "read",
-        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the verdict counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up.",
+        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the release report counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up.",
     ),
     (
         "GET",

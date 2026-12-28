@@ -69,7 +69,7 @@ pub struct BreakdownRow {
     pub sessions: i64,
     /// Events.
     pub events: i64,
-    /// Feature uses (tasks).
+    /// Feature uses, not the completed tasks of the KPIs.
     pub tasks: i64,
     /// Error events.
     pub errors: i64,

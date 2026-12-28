@@ -226,7 +226,7 @@ export class OpenLens {
 
   /**
    * Report a server exception. It is sent as `$error` with `$kind: "server"`,
-   * so it is grouped, alerted on and judged per release like a browser error.
+   * so it is grouped and compared per release like a browser error.
    * `ctx` comes from `req.openlens` (the middleware) or is given by hand.
    * @param {unknown} err
    * @param {{ distinctId?: string, sessionId?: string, traceId?: string, route?: string,

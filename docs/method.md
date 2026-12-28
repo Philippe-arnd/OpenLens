@@ -14,7 +14,7 @@ The loop below is [DMAIC](https://en.wikipedia.org/wiki/DMAIC), the Six Sigma me
 | **Improve** | 4. Act | the app's agents, from a finding to a ticket to a release |
 | **Control** | 5. Compare | OpenLens measures before and after, and runs the owner's rules, goals and targets; the agent or the owner judges |
 
-**OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). OpenLens says what happened, by how much, and how sure that number is. Whether it is good, bad or worth an alert depends on the app, so the owner and their agent decide. This is being built: until the issues listed in D-200 ship, some verdicts, cards and alerts still come from fixed limits, as the pages of this documentation describe.
+**OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). OpenLens says what happened, by how much, and how sure that number is. Whether it is good, bad or worth an alert depends on the app, so the owner and their agent decide.
 
 Control is meant in the Six Sigma sense. A change is read against the normal variation of its metric, so noise is not mistaken for an effect, and a gain that does not hold is seen on the next cycle ([D-108](decisions/D-108.md)).
 
@@ -77,7 +77,7 @@ Definitions are in [kpis.md](kpis.md). The feature map format is in [schema/feat
 
 ## Where the method goes next
 
-The North Star, *see everything, know what's next, keep it yours* (D-170), adds to each step. All of this is planned and none of it is available yet; the plan is in [vision.md](vision.md).
+The North Star, *see everything, know what's next, keep it yours* (D-170), adds to each step. The first version of all of it ships in v0.19.0; the plan is in [vision.md](vision.md).
 
 | Step | What it gains | Milestone |
 | --- | --- | --- |
@@ -85,4 +85,4 @@ The North Star, *see everything, know what's next, keep it yours* (D-170), adds 
 | 2. Measure | How people feel, in one tap; what OpenLens cannot see; the outcomes of AI features, recurring revenue, teams that grow and searches with no result. | M13, M15, M16 |
 | 3. Focus | What unhappy sessions have in common; feedback themes; a range on every rate. | M13, M15 |
 | 4. Act | A brief before the agent codes, the impact before it merges, the evidence budget and a decisions inbox. | M14, M15 |
-| 5. Compare | Verdicts as soon as the evidence is clear, with windows that follow the app's rhythm; control charts for small apps; standing orders; a product memory. | M14, M15 |
+| 5. Compare | Comparisons valid at any time, and the windows that fit the app's rhythm; control charts for small apps; standing orders; a product memory. | M14, M15 |
