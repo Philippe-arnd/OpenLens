@@ -211,7 +211,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
-        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
+        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or, with a `write` token, answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A `write` token replaces the proposal of a `read` one; any other stays. A person approves it on the Next actions page.",
     ),
     (
         "GET",
@@ -223,7 +223,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -679,8 +679,8 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "PUT",
         "/api/projects/{project}/tickets/target",
-        "write",
-        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The token is set on the Tickets page.",
+        "admin",
+        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The GitHub token is shared by every project, so this needs an instance admin (refused to a project-limited token): an agent files `tickets.target` with `POST /api/projects/{project}/approvals` instead. The token is set on the Tickets page.",
     ),
     (
         "GET",

@@ -347,3 +347,44 @@ async fn an_approval_does_not_come_back_after_a_dismissal() {
     let kept = h.meta().decisions(&p.id).unwrap();
     assert!(kept.iter().any(|d| d.decision == "approved"));
 }
+
+/// A token that only reads proposes, and takes the place of nothing
+/// (D-255).
+#[tokio::test]
+async fn a_reader_s_proposal_gives_way_to_one_that_writes() {
+    let (h, p) = Shop::new();
+    let me = Caller::default();
+    let id = actions::id_of(&p.id, "finding", NOTED);
+    let said = |note: &str, reader: bool| ProposeInput {
+        note: Some(note.into()),
+        reader,
+        ..propose(&p, &id)
+    };
+    let note = |a: &actions::Action| a.proposed.as_ref().map(|(_, n)| n.clone()).unwrap();
+    let a = actions::Propose::run(&h, &me, said("first", true))
+        .await
+        .unwrap();
+    assert_eq!((a.state, note(&a).as_str()), (State::Proposed, "first"));
+    for (words, reader, stays) in [
+        ("second", true, "first"),
+        ("third", false, "third"),
+        ("fourth", true, "third"),
+        ("fifth", false, "third"),
+    ] {
+        let a = actions::Propose::run(&h, &me, said(words, reader))
+            .await
+            .unwrap();
+        assert_eq!(note(&a), stays, "{words}");
+    }
+
+    actions::AskMore::run(&h, &me, ask(&p, &id, "Which browsers?"))
+        .await
+        .unwrap();
+    let refused = actions::Propose::run(&h, &me, said("sixth", true)).await;
+    assert!(matches!(refused, Err(Error::Invalid(_))), "{refused:?}");
+    assert_eq!(actions_of(&h, &p)[0]["asked"]["note"], "Which browsers?");
+    let a = actions::Propose::run(&h, &me, said("Safari", false))
+        .await
+        .unwrap();
+    assert_eq!((a.state, note(&a).as_str()), (State::Proposed, "Safari"));
+}

@@ -167,6 +167,10 @@ pub struct Proposal {
     pub note: String,
     /// The ticket, drafted then, not filed.
     pub draft: Draft,
+    /// Made with a token that only reads: one that writes may replace it
+    /// (D-255).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reader: bool,
     /// What to choose between, what it advises and what it would touch.
     #[serde(flatten)]
     pub case: Case,

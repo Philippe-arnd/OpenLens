@@ -27,6 +27,9 @@ use crate::commands::alerts::{Seen, notify, track_at};
 const HEARD: &str = "alert_rules_pass";
 /// A pass this late means OpenLens was stopped: nothing could arrive.
 const GAP_SECS: i64 = 900;
+/// New errors one rule tells one by one in a pass, those most people met;
+/// one more message counts the others. A protection of the channels.
+const MAX_TOLD: usize = 5;
 
 /// What a check of a rule said.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -568,7 +571,8 @@ async fn new_errors<H: Host>(
 }
 
 /// Announce, once each, the error groups first seen in the rule's window
-/// and met by more people than it says.
+/// and met by more people than it says: [`MAX_TOLD`] one by one, the others
+/// counted together.
 async fn announce_new<H: Host>(
     host: &H,
     p: &Project,
@@ -596,6 +600,8 @@ async fn announce_new<H: Host>(
         .iter()
         .filter(|e| e.first >= slot.from.timestamp() && e.users as f64 > limit)
         .collect();
+    let mut told = 0;
+    let mut others: Vec<String> = Vec::new();
     for e in &fresh {
         let name = format!("{base}:{}", crate::commands::short_hash(&e.fingerprint));
         if known
@@ -608,6 +614,11 @@ async fn announce_new<H: Host>(
         if let Ok(id) = meta.start_incident(&p.id, &name, at, &cause) {
             let _ = meta.incident_notified(id, at);
             let _ = meta.end_incident(id, at);
+            if told == MAX_TOLD {
+                others.push(name);
+                continue;
+            }
+            told += 1;
             Box::pin(notify(
                 host,
                 &p.id,
@@ -618,6 +629,19 @@ async fn announce_new<H: Host>(
             ))
             .await;
         }
+    }
+    if let Some(name) = others.first() {
+        let n = others.len();
+        let s = if n == 1 { "" } else { "s" };
+        Box::pin(notify(
+            host,
+            &p.id,
+            &format!("🟠 {}: and {n} more new error{s}", p.name),
+            "See Errors in OpenLens.",
+            name,
+            false,
+        ))
+        .await;
     }
     let most = fresh.iter().map(|e| e.users).max();
     Check {

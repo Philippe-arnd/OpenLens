@@ -3,7 +3,8 @@
 //! engine command from a fixed allow-list ([`ALLOWED`]), only what makes
 //! something public or sends data outside: the status pages, an alert
 //! channel without its key or headers, sending announcements, the mood
-//! check, a standing order (which no token may approve, #1090). The input
+//! check, a standing order (which no token may approve, #1090), the
+//! project's GitHub repository (D-254). The input
 //! is checked by the target command's own checks when it is filed, and
 //! again when it is approved. Only an instance admin (admin of every
 //! project) lists and decides requests.

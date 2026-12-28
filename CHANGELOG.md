@@ -170,6 +170,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **An instance admin sets a project's GitHub repository** (D-254): every project shares the GitHub token, so `PUT /api/projects/{id}/tickets/target`, `set_ticket_target` and the form on the Tickets page need an admin of every project. An agent files `tickets.target` with `request_approval`. What is already set keeps working.
+- **A proposal made with a `read` token takes the place of nothing** (D-255): a `write` token replaces it, and only a `write` token answers what a person asked.
+- **Many new errors at once make a few messages**: a rule on new errors tells the 5 that most people met, then one message counts the others.
 - **Tickets**: *From* says in words what a ticket comes from, and *Shipped in* links to the release.
 - **One way to write a share**: 3.1%, 38%, 99.4%. One decimal under 10% and above 99%, none in between, and never "100%" for a share that is not whole, on every page, email, ticket and sentence. API fields stay unrounded, and availability keeps its own decimals.
 - **Breaking: the board, the next actions, the digest and the portfolio show your findings, not OpenLens's** (#1148, D-212). OpenLens no longer picks what matters. Each place gives its numbers, then the findings you or your agent recorded, in your words and by the priority you gave, with when the app was last analysed and by whom, or *Not analysed yet*. Ask your agent to analyse the app and to use `record_finding`: until then the board shows measures only.
@@ -327,8 +330,12 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
+- **A shared board no longer shows the text of clicked elements**, as a shared digest already did.
+- **Words that come from the app make no mention and no named link** in Slack, Discord, Teams, Google Chat and Mattermost alerts.
+- **A feedback theme that loses a text to an erasure goes** even when no AI model is set any more.
+- **Standing orders say who can start them**: anyone with an app's public key can send events that make a rule fire, so put in an order only what may safely be switched off (D-234).
 - The icon fetcher, uptime probe and alert webhooks also refuse the addresses a network translates to IPv4 itself (64:ff9b:1::/48).
-- **The PHP and Python SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to `onError` / `on_error`. Give the server's final address as the host.
+- **The PHP and Python SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to `onError` / `on_error`. Give the server's final address as the host. If your configured host answered with a redirect to another host, revoke that token and create a new one.
 - **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too (D-189).
 - **A shared board no longer gives the reason or the author of a finding on a ticket in flight**, only what it concludes, and *Active accounts* counts the accounts without naming any, as a shared digest already did (D-212).
 - **Secrets in captured errors are masked before they are stored** (#1161, D-189): private keys, signed tokens, tokens with a known prefix, `Bearer` and `Basic` credentials, passwords in an address, card numbers and the value after a name such as `password` or `api_key` become `[masked]` in an `$error`, whichever SDK sent it. The rest of the message and the stack positions stay. Errors already stored are not rewritten.

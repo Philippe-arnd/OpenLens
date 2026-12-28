@@ -109,7 +109,7 @@ fn form(base: &str, v: &OrdersView) -> Markup {
             label: "Switch on a standing order",
             action: base,
             submit: "Switch it on",
-            note: html! { "OpenLens will act without asking you again. At most " (MAX_ACTIVE) " orders at once." },
+            note: html! { "OpenLens will act without asking you again. The events of an app come in with its public key, so anyone who has it can send some that make the rule fire: choose only what may safely be switched off. At most " (MAX_ACTIVE) " orders at once." },
             open: false,
         },
         html! {

@@ -446,6 +446,7 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
                 markdown: "md".into(),
                 app_outcomes: Vec::new(),
             },
+            reader: false,
             case: Default::default(),
         }),
         approved: None,
@@ -508,4 +509,20 @@ fn unreadable_tickets_are_not_replaced() {
     assert!(r.is_err());
     let kept = meta.project_setting(&p, "tickets").unwrap();
     assert_eq!(kept.as_deref(), Some(broken));
+}
+
+#[test]
+fn a_repository_is_an_owner_and_a_name() {
+    for (raw, stored) in [
+        ("acme/app", "acme/app"),
+        (" https://github.com/acme/my.app_2/ ", "acme/my.app_2"),
+        ("", ""),
+    ] {
+        assert_eq!(repository(raw).unwrap(), stored);
+    }
+    for bad in [
+        "acme", "a/b/c", "../app", "acme/..", "./app", "acme/.", "/app", "a b/c",
+    ] {
+        assert!(repository(bad).is_err(), "{bad}");
+    }
 }

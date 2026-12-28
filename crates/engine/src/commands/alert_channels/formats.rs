@@ -50,6 +50,27 @@ pub(crate) fn cut(s: &str, n: usize) -> String {
     out
 }
 
+/// `msg` as a chat service shows it literally. Its words may come from the
+/// app's pages (an error's message): a zero-width space after `<`, `@` and
+/// `]` keeps them from being read as a mention or a named link.
+fn literal(msg: &Message) -> Message {
+    let shown = |s: &str| {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            out.push(c);
+            if matches!(c, '<' | '@' | ']') {
+                out.push('\u{200B}');
+            }
+        }
+        out
+    };
+    Message {
+        title: shown(&msg.title),
+        body: shown(&msg.body),
+        ..msg.clone()
+    }
+}
+
 /// The title then the text, on two lines.
 fn plain(msg: &Message) -> String {
     format!("{}\n{}", msg.title, msg.body)
@@ -64,12 +85,13 @@ fn plain(msg: &Message) -> String {
 pub fn build(c: &AlertChannel, msg: &Message, now: DateTime<Utc>) -> Result<Outgoing, String> {
     let cfg = Config::parse(&c.config);
     let target = c.target.trim();
+    let chat = literal(msg);
     let mut out = match format_of(&c.kind, target, &cfg) {
-        SLACK => slack(target, msg),
-        DISCORD => discord(target, msg, now),
-        TEAMS => teams(target, msg),
-        GOOGLE_CHAT => Outgoing::json(target.to_owned(), &json!({ "text": plain(msg) })),
-        MATTERMOST => Outgoing::json(target.to_owned(), &json!({ "text": plain(msg) })),
+        SLACK => slack(target, &chat),
+        DISCORD => discord(target, &chat, now),
+        TEAMS => teams(target, &chat),
+        GOOGLE_CHAT => Outgoing::json(target.to_owned(), &json!({ "text": plain(&chat) })),
+        MATTERMOST => Outgoing::json(target.to_owned(), &json!({ "text": plain(&chat) })),
         TELEGRAM => telegram(target, msg, &cfg)?,
         NTFY_FORMAT => incidents::ntfy(target, msg, &cfg),
         PAGERDUTY => incidents::pagerduty(target, msg, &cfg)?,
@@ -225,6 +247,28 @@ pub(crate) mod tests {
             &none,
         ));
         assert!(g["text"].as_str().unwrap().contains("HTTP 502"));
+    }
+
+    #[test]
+    fn the_app_s_words_make_no_mention_and_no_named_link() {
+        let m = Message {
+            body: "<users/all> <!channel> @all [Sign in](https://x.example)".into(),
+            ..message(false)
+        };
+        for target in [
+            "https://chat.googleapis.com/v1/spaces/A/messages",
+            "https://mattermost.example/hooks/abc",
+            "https://hooks.slack.com/services/T/B/x",
+            "https://discord.com/api/webhooks/1/t",
+            "https://x.westeurope.logic.azure.com/workflows/1",
+        ] {
+            let o = build(&channel(target, &Config::default()), &m, Utc::now()).unwrap();
+            let sent = body(&o).to_string();
+            for markup in ["<users", "<!channel", "@all", "](http"] {
+                assert!(!sent.contains(markup), "{markup}: {sent}");
+            }
+            assert!(sent.contains("Sign in") && sent.contains("https://x.example"));
+        }
     }
 
     #[test]

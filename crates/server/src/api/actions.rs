@@ -328,8 +328,9 @@ struct RepoBody {
 }
 
 /// `PUT /api/projects/{id}/tickets/target`: `tickets.target`, the GitHub
-/// repository only. The token is shared by every project, so it is set
-/// on the Tickets page, not with a project's token.
+/// repository only. The token is shared by every project: it is set on
+/// the Tickets page, and only an instance admin's token changes the
+/// repository (D-254); an agent files it with `request_approval`.
 async fn ticket_repo(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -340,6 +341,9 @@ async fn ticket_repo(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    if crate::commands::caller(&state, &headers).projects.is_some() {
+        return err(StatusCode::FORBIDDEN, crate::scopes::REPOSITORY_BY);
+    }
     let input = tickets::TargetInput {
         project: p.id.clone(),
         repo: b.repo,

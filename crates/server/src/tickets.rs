@@ -30,7 +30,7 @@ pub(crate) fn github(state: &AppState, project: &str) -> Option<(String, String,
         .project_setting(project, "tickets_repo")
         .ok()
         .flatten()
-        .filter(|r| r.split('/').count() == 2)?;
+        .filter(|r| !r.is_empty() && cmd::repository(r).is_ok())?;
     let token = std::env::var("OPENLENS_GITHUB_TOKEN")
         .ok()
         .filter(|t| !t.trim().is_empty())
@@ -163,7 +163,7 @@ pub(crate) async fn list(
             &rows,
             &calibration,
             (&out.repo, out.github),
-            v.admin,
+            v.admin && v.projects.is_none(),
         ),
     )
 }
@@ -177,10 +177,10 @@ pub(crate) struct TargetForm {
     token: String,
 }
 
-/// `POST /p/{id}/tickets/target` (admins): the GitHub repository (and the
-/// token, shared by every project, stored sealed).
+/// `POST /p/{id}/tickets/target` (instance admins, D-254): the GitHub
+/// repository (and the token, shared by every project, stored sealed).
 pub(crate) async fn target(
-    _: crate::access::ProjectWrite,
+    _: crate::access::Admin,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
