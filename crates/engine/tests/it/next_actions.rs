@@ -9,10 +9,15 @@ use openlens_engine::commands::actions::{self, ApproveInput, NextInput, ProposeI
 use openlens_engine::commands::{Caller, Change, Command, Host, alerts, tickets};
 use openlens_engine::{Board, Filters, Insight};
 use openlens_featuremap::FeatureMap;
+use openlens_meta::findings::{FindingSubject, FindingVersion};
 use openlens_meta::{Meta, Project};
 use openlens_query::{Limits, QueryEngine};
 
-/// A host whose board shows one card and whose GitHub keeps the calls.
+/// The subject of the action [`Shop`] starts with: its first finding's id.
+pub(super) const NOTED: &str = "1";
+
+/// A host with one open finding, on the feature `checkout`, whose board
+/// has one card and whose GitHub keeps the calls.
 pub(super) struct Shop {
     dir: tempfile::TempDir,
     meta: Meta,
@@ -31,6 +36,26 @@ impl Shop {
         let dir = tempfile::tempdir().unwrap();
         let meta = Meta::in_memory().unwrap();
         let p = meta.create_project("shop", None).unwrap();
+        let said = serde_json::json!({
+            "conclusion": "painful",
+            "reason": "120 of 240 started checkouts finish.",
+            "next_step": "Watch the replays of the abandoned ones.",
+        });
+        meta.record_finding(
+            &p.id,
+            FindingSubject {
+                kind: "feature",
+                subject: "checkout",
+                environment: "production",
+                alone: true,
+            },
+            &FindingVersion {
+                at: chrono::Utc::now().timestamp() - 60,
+                author: "agent".into(),
+                json: said.to_string(),
+            },
+        )
+        .unwrap();
         let query = QueryEngine::new(dir.path(), Limits::default());
         let host = Self {
             dir,
@@ -152,9 +177,10 @@ async fn next(h: &Shop, p: &Project) -> Vec<actions::Action> {
 async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
     let (h, p) = Shop::new();
     let list = next(&h, &p).await;
+    assert_eq!(list.len(), 1, "a card of the board is no action: {list:?}");
     let card = list
         .iter()
-        .find(|a| a.finding.subject == "friction:checkout")
+        .find(|a| a.finding.kind == "finding" && a.finding.subject == NOTED)
         .unwrap();
     assert_eq!(card.state, State::New);
     let id = card.id.clone();
@@ -202,8 +228,8 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
     let url = "https://tracker.example/acme/shop/issues/42";
     let record = || tickets::RecordInput {
         project: p.id.clone(),
-        kind: "insight".into(),
-        subject: "friction:checkout".into(),
+        kind: "finding".into(),
+        subject: NOTED.into(),
         url: url.into(),
         number: None,
         flag: None,
@@ -243,15 +269,15 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
     );
 }
 
-/// With app outcomes in the map (#1077, D-171), the action of a card about
-/// a feature and its drafted ticket name the outcome the feature serves;
+/// With app outcomes in the map (#1077, D-171), the action of a finding on
+/// a feature, and the ticket drafted from a card about it, name the outcome the feature serves;
 /// without them, neither names any.
 #[tokio::test]
-async fn the_action_and_its_ticket_name_the_outcome_of_the_cards_feature() {
+async fn the_action_and_a_ticket_name_the_outcome_of_the_feature() {
     let (mut h, p) = Shop::new();
     let named = |list: Vec<actions::Action>| -> Vec<String> {
         list.iter()
-            .find(|a| a.finding.subject == "friction:checkout")
+            .find(|a| a.finding.subject == NOTED)
             .map(|a| {
                 a.finding
                     .app_outcomes

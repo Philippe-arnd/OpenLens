@@ -126,7 +126,7 @@ async fn the_friction_unhappy_sessions_met_is_named_first_with_their_sessions() 
     assert_eq!(sessions.len(), 3, "{first}");
     assert!(sessions.iter().all(|s| s.starts_with("sad-")), "{first}");
 
-    // `next_actions` lists it, with the subject `ticket_draft` takes.
+    // Nobody concluded anything: `next_actions` does not list it (#1148).
     let input = NextInput {
         project: "default".into(),
         state: None,
@@ -134,26 +134,9 @@ async fn the_friction_unhappy_sessions_met_is_named_first_with_their_sessions() 
     let next = actions::Next::run(&h.state, &Caller::default(), input)
         .await
         .unwrap();
-    assert!(
-        !next.unavailable.iter().any(|u| u.starts_with("unhappy")),
-        "{:?}",
-        next.unavailable
-    );
+    assert!(next.actions.is_empty(), "{:?}", next.actions);
+    // A ticket can still be drafted from it.
     let full = format!("unhappy:{subject}");
-    let action = next
-        .actions
-        .iter()
-        .find(|a| a.finding.kind == "insight" && a.finding.subject == full)
-        .expect("the unhappy card among the next actions");
-    assert!(
-        action
-            .finding
-            .links
-            .iter()
-            .any(|l| l.contains("/replays/sad-")),
-        "{:?}",
-        action.finding.links
-    );
     let p = h.state.meta.project("default").unwrap().unwrap();
     let draft = tickets::draft(&h.state, &p, "insight", &full, "", None)
         .await

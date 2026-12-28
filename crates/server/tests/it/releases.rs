@@ -275,8 +275,8 @@ async fn a_release_is_numbers_until_a_finding_concludes_on_it() {
 
 /// A release an agent found regressed (#614, #615, #1145): before the
 /// finding the board says it is not analysed yet, with its numbers; after
-/// it, the kept board shows it at once, and it leads what to focus on,
-/// with the actions to take.
+/// it, the kept board shows it at once, and it leads the findings, with
+/// its measures and where to look.
 #[tokio::test]
 async fn a_release_found_regressed_leads_the_board() {
     let h = harness();
@@ -296,7 +296,7 @@ async fn a_release_found_regressed_leads_the_board() {
     let before = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     let strip = &before[before.find(r#"aria-label="Production right now""#).unwrap()..];
     assert!(strip.contains(r#"<strong class="v">Not analysed yet</strong>"#));
-    assert!(!before.contains("Release regressed"), "{before}");
+    assert!(!before.contains("Release v2: regressed"), "{before}");
     conclude(&h, "v2", "regressed", "A new error on every session.").await;
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
@@ -307,7 +307,7 @@ async fn a_release_found_regressed_leads_the_board() {
     let lead = &board[board.find(r#"class="card lead""#).unwrap()..];
     let lead = &lead[..lead.find("</article>").unwrap()];
     assert!(
-        lead.contains("Release regressed") && lead.contains("A new error on every session."),
+        lead.contains("Release v2: regressed") && lead.contains("A new error on every session."),
         "{lead}"
     );
     for action in ["Errors on v2", "Full comparison"] {
@@ -332,7 +332,7 @@ async fn a_release_found_regressed_leads_the_board() {
 
 /// #594's scenario on the board (#623): release v2 breaks the sign-in
 /// route, a key action (5xx 0% → 100%), while the browser sees nothing
-/// new. Once found regressed, its lead names the route in the Backend
+/// new. Once found regressed, the finding names the route in the Backend
 /// group; the Releases page lists it first among the routes.
 #[tokio::test]
 async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_releases_page() {
@@ -383,7 +383,7 @@ async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_release
     assert!(strip.contains("Key actions"), "{strip}");
     let lead = &board[board.find(r#"class="card lead""#).unwrap()..];
     let lead = &lead[..lead.find("</article>").unwrap()];
-    assert!(lead.contains("Release regressed"), "{lead}");
+    assert!(lead.contains("Release v2: regressed"), "{lead}");
     let backend = &lead[lead.find("Backend").expect("a Backend group")..];
     assert!(backend.contains("POST /api/auth/sign-in"), "{lead}");
     assert!(backend.contains(">Key<"), "tagged a key action: {lead}");

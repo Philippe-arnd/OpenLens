@@ -38,24 +38,6 @@ fn what(g: &Group) -> Markup {
     }
 }
 
-/// A group as the title of a board card (#1060): the element in quotes,
-/// what it did, and on which page.
-pub(crate) fn headline(g: &Group) -> Markup {
-    let el = g.element.as_deref().filter(|e| !e.trim().is_empty());
-    let page = g.page.as_deref().unwrap_or(BEFORE_FIRST_PAGE);
-    html! {
-        @match (g.kind, el) {
-            (Kind::DeadClick, Some(e)) => { "“" (e) "” does nothing on " (page) },
-            (Kind::Rage, Some(e)) => { "“" (e) "” clicked again and again on " (page) },
-            (Kind::Correction, Some(e)) => { "“" (e) "” corrected again and again on " (page) },
-            (Kind::Error, Some(e)) => { "Error “" (e) "” on " (page) },
-            (Kind::FailedRequest, Some(e)) => { "Request “" (e) "” fails on " (page) },
-            (Kind::Help, Some(e)) => { "Help asked for with “" (e) "” on " (page) },
-            _ => { (what(g)) " on " (page) },
-        }
-    }
-}
-
 /// The share of the page's sessions in the window before and now; `new`
 /// when the window before had none, a dash when nothing was recorded then.
 fn trend(g: &Group) -> String {
@@ -68,7 +50,7 @@ fn trend(g: &Group) -> String {
 
 /// The player at the group's moment in its latest example, as a link of
 /// this dashboard (the engine's link may carry the public address).
-pub(crate) fn watch(pid: &str, g: &Group) -> Option<String> {
+fn watch(pid: &str, g: &Group) -> Option<String> {
     let e = g.examples.first()?;
     let at = e.link.rsplit_once("?t=").map(|(_, t)| t);
     Some(match at {
@@ -91,7 +73,7 @@ pub(crate) fn rows(pid: &str, groups: &[Group], max: usize) -> Markup {
                     }
                     span.n { strong.num { (compact(g.sessions as i64)) } " " span.lbl { @if g.sessions == 1 { "session" } @else { "sessions" } } }
                     span class="trend tone-muted" title="The share of its page's recorded sessions: in the window before, of the same length, then now" { (trend(g)) }
-                    @if let Some(href) = watch(pid, g) {
+                    @if let Some(href) = watch(pid, g).filter(|_| !crate::shared()) {
                         a.btn.ghost.sm href=(href) title="Play the latest example at that moment" { (icon("play")) "Watch" }
                     }
                 }

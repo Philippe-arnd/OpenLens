@@ -1,6 +1,6 @@
 //! *Since your visit* (#1060, UI v3 D8, D-168): one line above the status
 //! strip that says what changed since the viewer last looked at the
-//! board: new things to look at, releases and how the newest one went,
+//! board: findings, releases and what was concluded of the newest one,
 //! goals reached. The engine counts them
 //! ([`openlens_engine::board_visit`]); the line is left out when nothing
 //! changed. Dismissing it is a form (no script): the board then says
@@ -27,17 +27,17 @@ pub(super) fn when(at: DateTime<Utc>, tz: &str, now: DateTime<Utc>) -> String {
 /// The parts of the line, in the mockup's order.
 fn parts(s: &SinceVisit) -> Vec<String> {
     let mut out = Vec::new();
-    match s.new_cards {
+    match s.findings {
         0 => {}
-        1 => out.push("1 new thing to look at".to_owned()),
-        n => out.push(format!("{n} new things to look at")),
+        1 => out.push("1 finding".to_owned()),
+        n => out.push(format!("{n} findings")),
     }
     match (s.releases, s.worse) {
         (0, _) => {}
         (1, 0) => out.push("1 release".to_owned()),
-        (1, _) => out.push("1 release, worse".to_owned()),
+        (1, _) => out.push("1 release, found regressed".to_owned()),
         (n, 0) => out.push(format!("{n} releases")),
-        (n, w) => out.push(format!("{n} releases, {w} worse")),
+        (n, w) => out.push(format!("{n} releases, {w} found regressed")),
     }
     out.extend(s.goals.iter().map(|g| format!("Goal “{g}” reached")));
     out
@@ -67,10 +67,10 @@ pub(super) fn strip(pid: &str, f: &Filters, s: &SinceVisit) -> Markup {
 mod tests {
     use super::*;
 
-    fn since(new_cards: usize, releases: usize, worse: usize, goals: &[&str]) -> SinceVisit {
+    fn since(findings: usize, releases: usize, worse: usize, goals: &[&str]) -> SinceVisit {
         SinceVisit {
             at: Utc::now() - chrono::Duration::days(3),
-            new_cards,
+            findings,
             releases,
             worse,
             goals: goals.iter().map(|g| (*g).to_owned()).collect(),
@@ -86,18 +86,18 @@ mod tests {
         let at = |t: &str| html.find(t).unwrap_or(usize::MAX);
         assert!(html.contains("Since your visit on "), "{html}");
         assert!(
-            at("2 new things to look at") < at("3 releases, 1 worse"),
+            at("2 findings") < at("3 releases, 1 found regressed"),
             "{html}"
         );
         assert!(
-            at("3 releases, 1 worse") < at("Goal “Task completion” reached"),
+            at("3 releases, 1 found regressed") < at("Goal “Task completion” reached"),
             "{html}"
         );
         assert!(html.contains("action=\"/p/p1/board/seen\""), "{html}");
         assert!(html.contains("name=\"env\" value=\"production\""), "{html}");
         // A part that did not change is not said.
         let one = strip("p1", &f, &since(1, 0, 0, &[])).into_string();
-        assert!(one.contains("1 new thing to look at"), "{one}");
+        assert!(one.contains("1 finding"), "{one}");
         assert!(!one.contains("release"), "{one}");
     }
 

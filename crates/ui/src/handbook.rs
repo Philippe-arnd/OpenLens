@@ -75,6 +75,7 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
         dl.facts {
             dt { "Health" } dd { (health_words(h, e)) }
             @if let Some(x) = &e.health { dt { "Numbers" } dd { (numbers(x).join(" · ")) } }
+            @if let Some(n) = &e.finding { dt { "Finding" } dd { (n.line()) } }
             @if let Some(o) = &e.owner {
                 dt { "Owner" }
                 dd {
@@ -165,6 +166,7 @@ mod tests {
             version: 2,
             health: None,
             tickets: &[],
+            findings: &Ok(std::collections::BTreeMap::new()),
             history: &history,
             users: &[],
             digest_to: &[],

@@ -132,7 +132,7 @@ fn revenue_gets_a_tile_only_when_there_is_revenue() {
         }],
         ..openlens_engine::Revenue::default()
     };
-    let with = board(&project(), &b, &Filters::default(), "h", &[], Some(&r), &[]).into_string();
+    let with = board(&project(), &b, &Filters::default(), "h", Some(&r), &[]).into_string();
     let slots = |html: &str| {
         between(html, r#"id="out-h""#, "</section>")
             .matches(r#"class="kpi-slot""#)
@@ -152,7 +152,7 @@ fn each_outcome_opens_its_page_with_the_board_filters() {
         role: Some("admin".into()),
         ..Filters::default()
     };
-    let html = board(&project(), &full(), &f, "h", &[], None, &[]).into_string();
+    let html = board(&project(), &full(), &f, "h", None, &[]).into_string();
     let tiles = between(&html, r#"id="out-h""#, "</section>");
     for path in ["/audience", "/features", "/churn", "/errors", "/pages"] {
         let href = detail_url("p1", path, &f).replace('&', "&amp;");

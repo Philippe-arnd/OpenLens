@@ -123,7 +123,7 @@ async fn capture(h: &Harness, events: Vec<serde_json::Value>) {
 }
 
 /// The view behind a new share link of `scope`, opened without login.
-async fn shared(h: &Harness, owner: &str, scope: &str) -> String {
+pub(super) async fn shared(h: &Harness, owner: &str, scope: &str) -> String {
     let form = format!("scope={scope}&days=30");
     let (s, page) = post_form_body(h, "/p/default/settings/share", owner, &form).await;
     assert_eq!(s, StatusCode::OK);

@@ -12,6 +12,7 @@ use maud::{Markup, PreEscaped, html};
 mod ai_outcomes;
 mod alert_channels;
 mod alert_routing;
+mod analysed;
 mod announcements;
 mod approvals;
 pub use approvals::approvals_card;
@@ -437,9 +438,8 @@ mod tests {
         let src = include_str!("board/mod.rs");
         let body = [
             &src[src.find("pub fn board(").unwrap()..],
-            include_str!("board/focus.rs"),
+            include_str!("board/findings.rs"),
             include_str!("board/friction.rs"),
-            include_str!("board/lead.rs"),
             include_str!("board/now.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
@@ -483,59 +483,6 @@ mod tests {
         );
         let shared = render_shared(|| to("/x", "Releases")).into_string();
         assert_eq!(shared, "Releases", "no link on a share link");
-    }
-
-    #[test]
-    fn plain_wording_replaces_the_card_text_and_keeps_the_original() {
-        let mut b = Board {
-            total_events: 10,
-            ..Board::default()
-        };
-        b.insights.push(openlens_engine::Insight {
-            kind: "churn_point",
-            title: "72% of churned users were last seen in billing".into(),
-            evidence: "113 of 156 churned users".into(),
-            next_step: "Look at what happens in billing.".into(),
-            score: 1.0,
-            subject: "billing".into(),
-            figure: None,
-            app_outcomes: Vec::new(),
-            sessions: Vec::new(),
-        });
-        let p = ProjectInfo {
-            id: "p",
-            name: "P",
-            key: "pk",
-        };
-        let plain = [(
-            "Most people who left (72%) were in billing last".to_owned(),
-            "Check the billing page first.".to_owned(),
-        )];
-        let html = render(board(
-            &p,
-            &b,
-            &Filters::default(),
-            "http://x",
-            &plain,
-            None,
-            &[],
-        ));
-        assert!(html.contains("Most people who left (72%)"));
-        assert!(html.contains("Original: 72% of churned users were last seen in billing"));
-        assert!(html.contains("Check the billing page first."));
-        let html = render(board(
-            &p,
-            &b,
-            &Filters::default(),
-            "http://x",
-            &[],
-            None,
-            &[],
-        ));
-        assert!(
-            html.contains("72% of churned users were last seen in billing")
-                && !html.contains("Original:")
-        );
     }
 }
 

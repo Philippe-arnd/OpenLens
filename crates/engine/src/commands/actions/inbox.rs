@@ -19,6 +19,9 @@ pub struct Decision {
 /// What the Next actions page shows.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Inbox {
+    /// When the app was last analysed, and by whom; none when nobody did
+    /// yet: an empty inbox then says nothing about the app.
+    pub last_analysis: Option<LastAnalysis>,
     /// The decisions waiting, the proposed ones first (at most [`INBOX`]).
     pub waiting: Vec<Decision>,
     /// Decisions left out by the limit.
@@ -70,7 +73,12 @@ pub(super) fn split(all: Vec<Action>, unread: bool) -> (Vec<Action>, Vec<Action>
 /// As `actions.next`.
 pub async fn inbox<H: Host>(host: &H, project_id: &str) -> Result<Inbox, Error> {
     let p = project(host, project_id).await?;
-    let (all, _, unavailable) = everything(host, &p).await?;
+    let Everything {
+        all,
+        analysed,
+        unavailable,
+        ..
+    } = everything(host, &p).await;
     let dismissed = all.iter().filter(|a| a.state == State::Dismissed).count();
     let (mut waiting, mut decided) = split(all, !unavailable.is_empty());
     let more = waiting.len().saturating_sub(INBOX);
@@ -79,6 +87,7 @@ pub async fn inbox<H: Host>(host: &H, project_id: &str) -> Result<Inbox, Error> 
     decided.truncate(MAX_LISTED);
     let judged = predictions::Judged::load(host.meta(), &p.id)?;
     Ok(Inbox {
+        last_analysis: analysed.last_analysis,
         waiting: waiting
             .into_iter()
             .map(|action| Decision {

@@ -49,7 +49,6 @@ fn plain_tile(label: &str, value: Markup, sub: String) -> Markup {
             sub,
             moved: None,
         },
-        false,
     )
 }
 

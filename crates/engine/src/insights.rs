@@ -1,8 +1,10 @@
-//! Insight cards for the Focus board (docs/method.md, step 3).
+//! Insight cards (docs/method.md, step 3). No page nor answer lists them
+//! any more (#1148, D-212): `tickets.draft` reads the one it is asked for,
+//! by its kind and subject.
 //!
 //! Each card is computed by one SQL pass over the (map-resolved) events,
 //! carries the cohort sizes behind its numbers, a suggested next step, and
-//! a score used to rank the board. Cards below the minimum cohort sizes are
+//! a score that orders them. Cards below the minimum cohort sizes are
 //! not shown: no insight is better than a misleading one.
 //!
 //! A family that tests every feature, role or flag at once (stick drivers,
@@ -11,8 +13,7 @@
 //! discovery rate ([`crate::stats::fdr_cutoff`], D-109), on top of its
 //! size and lift thresholds: the more candidates, the stricter the test.
 //!
-//! The cards are the board page's. `insights` lists every comparison they
-//! are drawn from instead, without these limits ([`found`], #1149, D-218).
+//! `insights` lists every comparison they are drawn from instead, without these limits ([`found`], #1149, D-218).
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -33,7 +34,7 @@ pub const MIN_GROUP: i64 = 8;
 /// One insight card.
 #[derive(Debug, Clone, Serialize)]
 pub struct Insight {
-    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713), subtraction (#1082: the server's board page adds it), unhappy (#1085: `insights` and `next_actions` add it).
+    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713), unhappy (#1085).
     pub kind: &'static str,
     /// Headline in plain language.
     pub title: String,
@@ -45,8 +46,7 @@ pub struct Insight {
     pub score: f64,
     /// Feature, role or release the card is about.
     pub subject: String,
-    /// The card's number for a tag on the board's Features table (#618):
-    /// a stick driver's retention lift (none when nobody without the
+    /// The card's number: a stick driver's retention lift (none when nobody without the
     /// feature stays), a churn point's share of the churned users, a
     /// blind spot role's adoption, a friction card's finish rate.
     #[serde(skip_serializing_if = "Option::is_none")]

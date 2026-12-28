@@ -1,5 +1,5 @@
-//! `board.insights` (#1149, D-218): the comparisons behind the board's
-//! cards, the frictions of the recorded sessions, what the *Not great*
+//! `board.insights` (#1149, D-218): the comparisons made with the
+//! board, the frictions of the recorded sessions, what the *Not great*
 //! sessions met, and the server routes and outgoing hosts over the weeks.
 //! Every one is a candidate with its numbers; the caller filters and
 //! judges. The rules are in [`crate::candidates`].
@@ -99,7 +99,7 @@ impl Command for Insights {
             }
         }
         if let Some(r) = v["readiness"].as_object_mut() {
-            // What the board's cards need is not a limit here.
+            // What the former cards needed is not a limit here.
             r.remove("needed");
             r.insert("unhappy".to_owned(), as_value(&ready)?);
         }

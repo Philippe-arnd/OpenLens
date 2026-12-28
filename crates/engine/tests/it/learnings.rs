@@ -8,14 +8,14 @@ use openlens_engine::commands::learnings::{self, LIMIT, Learnings, ListInput};
 use openlens_engine::commands::{Caller, Command, Error, Host, tickets};
 use openlens_meta::Project;
 
-use super::next_actions::Shop;
+use super::next_actions::{NOTED, Shop};
 
 const MAP: &str = "outcomes:\n  - key: buy\n    name: People buy what they came for\n    measure: success:checkout\nfeatures:\n  - key: checkout\n    name: Checkout\n    success: order_placed\n    serves: [buy]\n  - key: search\n    name: Search\n";
 
 fn shop() -> (Shop, Project, String) {
     let (mut h, p) = Shop::new();
     h.map = openlens_featuremap::parse(MAP).map;
-    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    let id = actions::id_of(&p.id, "finding", NOTED);
     (h, p, id)
 }
 
@@ -166,8 +166,8 @@ async fn a_prediction_is_made_once_and_before_the_change_is_closed() {
 
     let record = |closed: Option<String>, prediction| tickets::RecordInput {
         project: p.id.clone(),
-        kind: "insight".into(),
-        subject: "friction:checkout".into(),
+        kind: "finding".into(),
+        subject: NOTED.into(),
         url: "https://tracker.example/acme/shop/issues/42".into(),
         number: None,
         flag: None,

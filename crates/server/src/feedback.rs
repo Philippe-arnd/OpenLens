@@ -1,7 +1,7 @@
 //! What users say (#718, D-116): `GET /api/projects/{id}/feedback`, the
 //! engine's `feedback.list` as JSON with the texts (the bearer token is an
 //! automation token); the Feedback page (#1126, D-182), the feature page
-//! and the board's insight cards read the same command, the texts for
+//! and the board's findings read the same command, the texts for
 //! admins only; and the hourly pass that removes the texts older than 90
 //! days from the files. `POST` on the same address records what someone
 //! heard (`feedback.record`, #1130, D-183). The themes the model makes
@@ -171,7 +171,7 @@ pub(crate) async fn of_feature(
 }
 
 /// Feedbacks of the last 7 days per feature key in `f`'s environment, for
-/// the board's insight cards; empty when there is none or it cannot be
+/// the board's findings; empty when there is none or it cannot be
 /// read (counts only, never a text).
 pub(crate) async fn week(
     state: &AppState,

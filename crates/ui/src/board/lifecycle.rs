@@ -102,7 +102,7 @@ pub(super) fn lifecycle(b: &Board) -> Markup {
                         moved: None,
                         graded: None,
                         more: (s.key == "account").then(|| visitor_rate(line)).flatten(),
-                    }, false))
+                    }))
                 }
             }
             @if let Some(e) = existing(line, &period) {

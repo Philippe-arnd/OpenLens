@@ -11,7 +11,7 @@ use openlens_engine::commands::{Caller, Command, Error, Host};
 use openlens_meta::Project;
 use openlens_meta::findings::{FindingSubject, FindingVersion};
 
-use super::next_actions::Shop;
+use super::next_actions::{NOTED, Shop};
 
 fn conclude(h: &Shop, p: &Project, kind: &str, subject: &str, said: &serde_json::Value) {
     conclude_as(h, p, "weekly review", (kind, subject), said);
@@ -63,7 +63,7 @@ fn ask(p: &Project, id: &str, note: &str) -> AskInput {
 async fn the_agent_reads_what_the_person_asked_and_answers_it() {
     let (h, p) = Shop::new();
     let me = Caller::default();
-    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    let id = actions::id_of(&p.id, "finding", NOTED);
     let empty = actions::AskMore::run(&h, &me, ask(&p, &id, "  ")).await;
     assert!(matches!(empty, Err(Error::Invalid(_))));
     let a = actions::AskMore::run(&h, &me, ask(&p, &id, "Is it all browsers?"))
@@ -140,8 +140,8 @@ async fn the_inbox_never_shows_more_than_its_limit_and_counts_the_rest() {
     // One that asks for nothing is no decision.
     let quiet = serde_json::json!({"conclusion": "healthy", "reason": "All is well."});
     conclude(&h, &p, "app", "", &quiet);
-    // The low card, proposed, comes before the findings.
-    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    // The one without a priority, proposed, comes before the others.
+    let id = actions::id_of(&p.id, "finding", NOTED);
     let input = ProposeInput {
         project: p.id.clone(),
         id: id.clone(),
@@ -194,7 +194,8 @@ async fn a_recorded_finding_becomes_a_ticket_and_never_names_an_account() {
 async fn a_drafted_ticket_never_names_the_person_who_recorded_the_finding() {
     let (h, p) = Shop::new();
     conclude_as(&h, &p, "Ada Lovelace", ("app", ""), &problem("They leave."));
-    let id = actions::id_of(&p.id, "finding", "1");
+    // The first finding is the shop's own.
+    let id = actions::id_of(&p.id, "finding", "2");
     let a = actions::Propose::run(&h, &Caller::default(), propose(&p, &id))
         .await
         .unwrap();
@@ -234,6 +235,12 @@ fn actions_of(h: &Shop, p: &Project) -> Vec<serde_json::Value> {
 #[tokio::test]
 async fn a_decision_taken_while_a_proposal_is_written_stands() {
     let (h, p) = Shop::new();
+    // Asked about, so still followed though no finding names it.
+    let asked = serde_json::json!({"asked": {"day": "2026-01-02", "note": "Which one?"}});
+    let all = serde_json::json!([kept(&p, "friction:checkout", &asked)]);
+    h.meta()
+        .set_project_setting(&p.id, "actions", &all.to_string())
+        .unwrap();
     // How many boards one list reads: the next one is the ticket's.
     inbox(&h, &p).await;
     let n = h.boards.load(Ordering::Relaxed);
@@ -264,7 +271,7 @@ async fn a_stored_list_that_cannot_be_read_is_never_overwritten() {
         .set_project_setting(&p.id, "actions", "[{broken")
         .unwrap();
     let me = Caller::default();
-    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    let id = actions::id_of(&p.id, "finding", NOTED);
     let no = actions::DismissInput {
         project: p.id.clone(),
         id: id.clone(),
@@ -316,7 +323,7 @@ async fn a_question_is_answered_even_once_the_finding_left() {
 async fn an_approval_does_not_come_back_after_a_dismissal() {
     let (h, p) = Shop::new();
     let me = Caller::default();
-    let id = actions::id_of(&p.id, "insight", "friction:checkout");
+    let id = actions::id_of(&p.id, "finding", NOTED);
     let yes = actions::ApproveInput {
         project: p.id.clone(),
         id: id.clone(),

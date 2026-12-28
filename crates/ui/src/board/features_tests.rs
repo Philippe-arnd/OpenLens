@@ -2,8 +2,11 @@
 //! #612, #1059), split from `tests.rs` to keep each file under 1000
 //! lines (#307).
 
-use super::tests::{between, curves, full, insight, page};
+use super::tests::{between, curves, full, page};
 use super::*;
+use crate::analysed::finding;
+use openlens_engine::analysed::Analysed;
+use openlens_engine::findings::Kind;
 
 /// A feature used by `users`, `completed_users` of whom reached its
 /// declared success event.
@@ -97,11 +100,12 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
 }
 
 #[test]
-fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
-    let mut blind = insight("role_blind_spot", "admin:reports");
-    blind.figure = Some(0.0);
-    let mut stick = insight("stick_driver", "export");
-    stick.figure = Some(5.2);
+fn the_most_used_features_come_first_with_what_was_concluded_of_them() {
+    let said = vec![
+        finding(Kind::Feature, "reports", "painful"),
+        finding(Kind::Feature, "export", "healthy"),
+        finding(Kind::Release, "v2", "regressed"),
+    ];
     let b = Board {
         features: vec![
             used("home", 140, 20),
@@ -112,7 +116,7 @@ fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
             used("labels", 20, 10),
             used("billing", 0, 0),
         ],
-        insights: vec![blind, stick, insight("release_regression", "v2")],
+        analysed: Analysed::of(said, "production"),
         ..full()
     };
     let html = page(&b);
@@ -122,7 +126,7 @@ fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
     assert!(at("home") < at("reports") && at("reports") < at("export"));
     assert!(at("tags").is_some());
     assert!(at("labels").is_none() && at("billing").is_none(), "{table}");
-    // Each row carries its first signal as a chip.
+    // Each row carries its finding's word as a chip.
     for key in ["reports", "export"] {
         let x = b.features.iter().find(|x| x.key == key).unwrap();
         let first = &b.feature_signals(x)[0];
@@ -134,7 +138,7 @@ fn the_most_used_features_come_first_with_the_signal_worth_knowing() {
         foot.contains("Not used") && foot.contains("/features/billing"),
         "{foot}"
     );
-    // A card about a release tags no feature.
+    // A feature nobody concluded on has no tag, nor has the release's.
     assert!(!row(&html, "home").contains(r#"class="tag "#));
     // Every feature is one link away.
     assert!(

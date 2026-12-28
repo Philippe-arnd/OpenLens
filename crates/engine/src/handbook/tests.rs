@@ -120,6 +120,17 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         features: BTreeMap::new(),
     };
     read.features.insert("checkout".to_owned(), brief());
+    let findings = Ok(BTreeMap::from([(
+        "checkout".to_owned(),
+        Noted {
+            id: 1,
+            conclusion: "painful".to_owned(),
+            reason: "One in three gives up.".to_owned(),
+            priority: None,
+            next_step: None,
+            by: "by agent, 27 Dec 2026".to_owned(),
+        },
+    )]));
     let sources = |health| Sources {
         project: "default",
         environment: "production",
@@ -127,6 +138,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         version: 3,
         health,
         tickets: &tickets,
+        findings: &findings,
         history: &history,
         users: &team,
         digest_to: &[],
@@ -194,6 +206,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         "- **Targets:** completion 80% (not read yet)",
         "- **Tickets:** “Make paying faster” (closed, improved)",
         "## No area",
+        "- **Finding:** painful: One in three gives up. (by agent, 27 Dec 2026)",
         "- **Owner:** product (not routed: no team member has this email or display name)",
         "- **Health:** Could not be read right now: see its page.",
     ] {

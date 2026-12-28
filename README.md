@@ -46,7 +46,7 @@ DMAIC (**D**efine, **M**easure, **A**nalyze, **I**mprove, **C**ontrol) is the Si
 | --- | --- | --- | --- |
 | **Define** | What is value in this app? | your agents | The **feature map** (`openlens.features.yaml`): features, success moments, roles. Agents draft it from the code and keep it current. |
 | **Measure** | What really happens? | **OpenLens** | One script, `identify(user, { role })`, and a backfill from the app's database: usage, sessions, errors, Web Vitals and server routes, each event tagged with its **release** and **environment**. Fixed [KPI definitions](docs/kpis.md). |
-| **Analyze** | Why, and where to look first? | **OpenLens** | 3 to 7 **ranked insight cards**, each with its evidence and cohort size, corrected for multiple comparisons: what makes users stick, where they churn, which journeys lead to value. Replays of the sessions behind them. |
+| **Analyze** | Why, and where to look first? | **OpenLens** | Every **comparison**, with both sizes and its uncertainty: what makes users stick, where they churn, which journeys lead to value. Your agent concludes, and the board shows its **findings**. |
 | **Improve** | What do we change? | your agents | `propose_action` turns a card into a drafted ticket; a human approves; the agent files the issue with its own tools, records its link (`record_ticket`) and ships it as a release, optionally behind a flag. |
 | **Control** | Did it work, and does it hold? | **OpenLens** | **Every release compared** with the days before it, with its interval and samples, and the finding your agent records on it written back to GitHub as the `openlens/release` commit status, **each ticket measured** before and after its release, over the days your agent chooses, with **control charts** of its metric, **goals** with trend and projection, **alerts**, and a learning log of what past changes did. |
 
@@ -72,16 +72,16 @@ The PM never sees any of this. They get a login link and open a board that alrea
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://philippe-arnd.github.io/OpenLens/img/board-dark.png">
-  <img alt="The OpenLens Focus board: ranked insight cards, KPIs, feature pulse, roles × features, retention cohorts and release comparison" src="https://philippe-arnd.github.io/OpenLens/img/board-light.png">
+  <img alt="The OpenLens Focus board: KPIs, findings, feature pulse, roles × features, retention cohorts and release comparison" src="https://philippe-arnd.github.io/OpenLens/img/board-light.png">
 </picture>
 
 ## 🎯 What the board answers
 
-- **What to focus on.** Three to seven ranked insight cards, each with its evidence, its cohort size and a next step:
-  - *"Users who use export in their first week stay 5.2× more"*
-  - *"72% of churned users were last seen in billing"*, with a ▶ link to a replay of one of those sessions
-  - *"Admins almost never use reports"*
-  - *"Release v2: sessions with errors went from 3% to 33%"*
+- **What was concluded.** The findings you or your agent recorded, by the priority they gave, each with its reason, its next step, its author and its date. For example:
+  - *"Feature export: opportunity. Users who use it in their first week stay more: 61% of 84, against 38% of 212."*
+  - *"Release v2: regressed. Sessions with errors went from 3% to 33%."*
+
+  The board always says when the app was last analysed, or *Not analysed yet*. OpenLens measures; it concludes nothing itself.
 - **Who does what.** Every KPI by role, account and plan, plus a *roles × features* grid. The team's own accounts are left out.
 - **KPIs with fixed definitions** ([docs/kpis.md](docs/kpis.md)):
   - DAU/WAU/MAU of identified users, and stickiness;
@@ -176,7 +176,7 @@ docker run -p 8686:8686 -v openlens-data:/data ghcr.io/philippe-arnd/openlens:la
 The [self-hosting guide](docs/deploy/README.md) covers requirements, release channels, updates, backups and settings for all of them.
 
 - The admin token generates itself.
-- Optional features stay off until their variables are set: SMTP digest, LLM rewording of cards, OpenID Connect single sign-on, S3 copy.
+- Optional features stay off until their variables are set: SMTP digest, OpenID Connect single sign-on, S3 copy.
 - `openlens backup` makes a consistent copy while the server runs.
 
 ## 🔍 How it works
@@ -184,7 +184,7 @@ The [self-hosting guide](docs/deploy/README.md) covers requirements, release cha
 - **Capture.** `POST /capture` takes gzip-compressed batches and treats every field as hostile: sizes and depth are bounded, and clock skew is corrected. Events reach a **write-ahead log** (fsynced), then **daily Parquet files** (zstd). Compaction merges each day and drops resent events.
 - **Metadata** lives in **SQLite**: projects, keys, people and role history, flags, surveys, users. Everything is in one directory you own.
 - **Queries** run on **DataFusion**, read-only and scoped to one project, with time, memory and row caps. `events` is a view that gives each user the events they sent before logging in.
-- **The method** is code, not configuration. The feature map resolves canonical roles and features in SQL. The engine computes the KPIs, insight cards, journeys, funnels, cohorts and significance tests, and each board is computed once per project and filters, then served from memory until new data lands (it shows the new data within about 20 s).
+- **The method** is code, not configuration. The feature map resolves canonical roles and features in SQL. The engine computes the KPIs, the comparisons, journeys, funnels, cohorts and significance tests, and each board is computed once per project and filters, then served from memory until new data lands (it shows the new data within about 20 s).
 - **The dashboard** is server-rendered HTML (maud) with a strict CSP: no inline script, no framework, no build. A few small first-party scripts add comfort (show a password, copy a block) and every page works without them (D-136); the replay player runs under its own policy.
 - **Agents** use `openlens-cli`, which prints JSON, and its MCP server. They drive the same commands as the dashboard.
 - **The codebase** is a layered Rust workspace (`cargo xtask layers`), with no `unwrap` or `panic` in production code ([architecture](docs/architecture.md), [decisions](docs/decisions/README.md)).
@@ -204,7 +204,7 @@ Measured on 2026-11-22, on one core of a 4-vCPU VPS ([docs/benchmarks.md](docs/b
 - **One node.** The WAL and SQLite have one writer, so Kubernetes runs one replica. S3 holds a copy of closed days, not shared storage; with the opt-in cold tier, it becomes the only copy of days older than 120 days (D-032).
 - **Web first.** There is no native mobile SDK yet.
 - **Sessions are cut at UTC midnight** by the SDK; KPI days follow the reader's browser zone (UTC in the API).
-- **Small samples:** insight cards wait for at least 8 users per compared group.
+- **Small samples:** every comparison comes with its sizes and its interval. With few users the interval is wide: read it before you conclude.
 - **npm:** `@openlens-obs/web` and `@openlens-obs/node` are published from v0.8.0 on. Use the script tag before that.
 
 The full list, with what is planned, is in [docs/gaps.md](docs/gaps.md) and the [backlog](https://github.com/Philippe-arnd/OpenLens/milestones).

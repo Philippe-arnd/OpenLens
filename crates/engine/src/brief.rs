@@ -1,7 +1,7 @@
 //! The change brief (#1088, D-188): what a coding agent reads before it
 //! touches a feature or a set of files. One read puts the users' reality
 //! in its context: who uses the features concerned, their health numbers,
-//! where people struggle, what was tried, what shipped, the flags active
+//! the open finding on them, where people struggle, what was tried, what shipped, the flags active
 //! while they were used, the goals that name them, and what the release
 //! report will compare once the change ships.
 //!
@@ -20,6 +20,7 @@ use openlens_featuremap::{Feature, FeatureMap, features_of_file};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::analysed::Noted;
 use crate::feature_health::{FeatureHealth, TargetCheck};
 use crate::handbook::{Owner, TicketLine, one_line};
 use crate::outcomes::Named;
@@ -350,6 +351,9 @@ pub struct FeatureBrief {
     pub success: Option<String>,
     /// Its health; none when it could not be read (`notes` says why).
     pub health: Option<Health>,
+    /// The open finding on it, on production, in its author's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Noted>,
     /// The latest releases that changed its code, with the files changed.
     pub releases: Vec<(String, i64)>,
     /// The latest tickets that name it: what was tried and what it did.
@@ -383,6 +387,8 @@ pub struct Shared<'a> {
     pub map: &'a FeatureMap,
     /// The project's tickets, oldest first.
     pub tickets: &'a [crate::commands::tickets::Ticket],
+    /// The open finding on each feature.
+    pub findings: &'a BTreeMap<String, Noted>,
     /// The recorded releases and the features they touched.
     pub history: &'a crate::inforce::History,
     /// The project's goals.
@@ -420,6 +426,7 @@ pub fn feature(s: &Shared<'_>, p: Parts<'_>) -> FeatureBrief {
         success: f.success.clone(),
         watch: watch(f, health.as_ref(), &goals),
         health,
+        finding: s.findings.get(&f.key).cloned(),
         releases,
         tickets,
         flags: p.flags.into_iter().take(MAX_ITEMS).collect(),

@@ -112,48 +112,73 @@ async fn the_digest_without_a_project_has_a_section_per_project() {
     );
 }
 
-/// #1012: `top_insight` is the first card, a friction card included, even when the kept board holds no card of its own.
+/// #1148 (D-212): what an agent records over MCP reads the same on the
+/// board, in the digest and in the portfolio. Before it, each says that
+/// nobody analysed the app, and still gives its numbers. A page without a
+/// login keeps the conclusion and its date only.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_top_insight_is_the_first_card_friction_cards_included() {
-    use openlens_engine::commands::actions::{self, NextInput};
-    use openlens_engine::commands::{Caller, Command};
-
+async fn a_finding_reads_the_same_everywhere_and_a_share_names_no_one() {
+    const REASON: &str = "Half of the exports never finish.";
+    const NEXT: &str = "Watch three of them.";
     let h = harness();
-    super::next_actions_frictions::dead_help_links(&h).await;
+    post(&h, "/capture", batch(&h.key), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
-    // The board page keeps the default board the portfolio reads.
+    let pages = ["/p/default", "/p/default/digest", "/portfolio"];
+    for page in pages {
+        let html = body_text(get(&h, page, Some(&owner), false).await).await;
+        assert!(html.contains("Not analysed yet"), "{page}: {html}");
+        assert!(!html.contains("Next step"), "{page}: {html}");
+    }
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    assert!(!board.contains("t show that"), "the board was computed");
+    for part in ["out-h", "use-h", "trend-h"] {
+        assert!(board.contains(&format!("id=\"{part}\"")), "{part}");
+    }
 
-    // Its words: `next_actions` lists the same card.
-    let next = actions::Next::run(
-        &h.state,
-        &Caller::default(),
-        NextInput {
-            project: "default".into(),
-            state: None,
-        },
-    )
-    .await
-    .unwrap();
-    let friction = next
-        .actions
-        .iter()
-        .find(|a| a.finding.subject.starts_with("friction:"))
-        .expect("a friction card");
-
-    let v = json(get(&h, "/api/portfolio", None, true).await).await;
-    let row = v["projects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["project"] == "default")
-        .cloned()
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("write", None, "weekly review", openlens_meta::OWNER)
         .unwrap();
-    assert_eq!(row["computing"], false, "{row}");
-    assert_eq!(
-        row["top_insight"].as_str(),
-        Some(friction.finding.title.as_str()),
-        "{row}"
+    let f = super::agent_views::over_mcp(
+        &h,
+        &token,
+        "record_finding",
+        serde_json::json!({"kind": "app", "conclusion": "problem", "priority": "high",
+            "reason": REASON, "next_step": NEXT}),
+    )
+    .await;
+    let author = f["author"].as_str().unwrap().to_owned();
+    assert!(author.contains("weekly review"), "{f}");
+    for page in pages {
+        let html = body_text(get(&h, page, Some(&owner), false).await).await;
+        for said in [
+            "The app: problem",
+            REASON,
+            "Last analysis: ",
+            "weekly review",
+        ] {
+            assert!(html.contains(said), "{said} on {page}: {html}");
+        }
+    }
+
+    let row = json(get(&h, "/api/portfolio", None, true).await).await["projects"][0].clone();
+    assert_eq!(row["finding"]["reason"], REASON, "{row}");
+    assert_eq!(row["open_findings"], 1, "{row}");
+    assert_eq!(row["last_analysis"]["by"], author.as_str(), "{row}");
+    let digest = json(get(&h, "/api/projects/default/digest", None, true).await).await;
+    let md = digest["markdown"].as_str().unwrap();
+    assert!(
+        md.contains("The app: problem") && md.contains(REASON),
+        "{md}"
     );
+
+    for kind in ["board", "digest"] {
+        let view = super::mood::shared(&h, &owner, kind).await;
+        assert!(view.contains("The app: problem"), "{kind}: {view}");
+        assert!(view.contains("Last analysis: "), "{kind}: {view}");
+        for secret in [REASON, NEXT, "weekly review"] {
+            assert!(!view.contains(secret), "{secret} on a shared {kind}");
+        }
+    }
 }

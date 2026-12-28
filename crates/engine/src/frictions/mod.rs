@@ -9,14 +9,14 @@
 //! file next to its recording, keyed by [`RULES`], the recording's chunk
 //! count and size and the feature map's version, and gone with the
 //! recording. This file is pure: grouping, ranking, trend, sample note and
-//! the insight cards.
+//! what a ticket is drafted from.
 //!
 //! Fixed rules (D-014): at most [`MAX_SCAN`] recordings per window, most
 //! recent first; at most [`MAX_LIMIT`] groups, [`MAX_GROUPS`] unless asked.
 //! The caller sets the limits and the order ([`Pick`], #1149, D-218); each
 //! group gives its share now and in the window before, the difference, its
-//! 95% interval and its p-value. The cards of the board page need
-//! [`CARD_SESSIONS`] sessions and a share of [`CARD_SHARE`]. A moment without a page of its own is on the
+//! 95% interval and its p-value. The board shows the [`CARDS`] that
+//! touched the most sessions. A moment without a page of its own is on the
 //! last page seen before it; one before the session's first page view is
 //! in a group without a page, labelled [`BEFORE_FIRST_PAGE`].
 
@@ -55,11 +55,7 @@ pub const EXAMPLES: usize = 3;
 /// The most bytes of groups returned (as JSON), under the MCP result
 /// bound (50 KiB) with the rest of the answer.
 pub const MAX_BYTES: usize = 40 * 1024;
-/// A group becomes an insight card from this many sessions touched...
-pub const CARD_SESSIONS: usize = 5;
-/// ... and this share of its page's recorded sessions.
-pub const CARD_SHARE: f64 = 0.10;
-/// The most friction cards among the insights.
+/// The most friction groups the board shows.
 pub const CARDS: usize = 3;
 /// What a group without a page is: its moments came before the
 /// session's first page view (#1009).
@@ -815,44 +811,21 @@ pub fn word(k: Kind) -> &'static str {
     }
 }
 
-/// The top groups that become cards of the board page: those with an element, at
-/// least [`CARD_SESSIONS`] sessions and a share of [`CARD_SHARE`], one
-/// per (page, element), at most [`CARDS`]. The board ranks them among
-/// its insights (#1060).
+/// The groups of an element on a page, one per (page, element), the most
+/// sessions first (#1148): whatever their size, their share says it.
 #[must_use]
 pub fn card_groups(groups: &[Group]) -> Vec<&Group> {
-    let reach = |g: &Group| g.share * g.sessions as f64;
     let mut ranked: Vec<&Group> = groups.iter().collect();
-    ranked.sort_by(|a, b| reach(b).total_cmp(&reach(a)));
-    let mut out: Vec<&Group> = Vec::new();
-    for g in ranked {
-        let (Some(page), Some(element)) = (&g.page, &g.element) else {
-            continue;
-        };
-        if g.sessions < CARD_SESSIONS || g.share < CARD_SHARE {
-            continue;
-        }
-        if out
-            .iter()
-            .any(|c| c.page.as_ref() == Some(page) && c.element.as_ref() == Some(element))
-        {
-            continue;
-        }
-        out.push(g);
-        if out.len() >= CARDS {
-            break;
-        }
-    }
-    out
+    ranked.sort_by(|a, b| b.sessions.cmp(&a.sessions));
+    let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
+    ranked.retain(|g| match (&g.page, &g.element) {
+        (Some(page), Some(element)) => seen.insert((page, element)),
+        _ => false,
+    });
+    ranked
 }
 
-/// A card group's score among the insights.
-#[must_use]
-pub fn card_score(g: &Group) -> f64 {
-    g.share * (g.sessions as f64).sqrt() * 2.0
-}
-
-/// The insight cards of the top groups (`friction`, subject
+/// What `tickets.draft` writes a ticket from, per group (`friction`, subject
 /// `<page>:<element>`), those of [`card_groups`]. The element stays a
 /// quoted value in the evidence, never in the title or the next step.
 #[must_use]
@@ -893,7 +866,7 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
                  answer as people expect, and fix it."
             }
             .to_owned(),
-            score: card_score(g),
+            score: g.sessions as f64,
             subject,
             figure: Some(g.share),
             app_outcomes: Vec::new(),

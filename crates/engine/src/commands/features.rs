@@ -13,8 +13,7 @@
 //! [`crate::handbook`].
 //!
 //! `features.subtraction` (#1082, D-176) is the subtraction review: what
-//! each feature costs against what it gives, the features to retire or
-//! simplify first. Written in [`crate::subtraction`].
+//! each feature costs against what it gives, with the finding on it. Written in [`crate::subtraction`].
 //!
 //! `features.brief` (#1088, D-188) is the change brief: what a coding
 //! agent reads before it touches a feature or a set of files. Written in
@@ -268,6 +267,7 @@ impl Command for Handbook {
         let tickets = super::tickets::load(host.meta(), &p.id);
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
         let users = host.meta().users().unwrap_or_default();
+        let findings = crate::analysed::on_features(host.meta(), &p.id, chrono::Utc::now());
         Ok(crate::handbook::build(&crate::handbook::Sources {
             project: &p.id,
             environment: &env,
@@ -275,6 +275,7 @@ impl Command for Handbook {
             version,
             health: health.as_ref(),
             tickets: &tickets,
+            findings: &findings,
             history: &history,
             users: &users,
             digest_to: &host.digest_to(),
@@ -430,10 +431,14 @@ impl Command for Brief {
         let history = crate::inforce::History::load(host.meta(), &p.id, &env);
         let goals = super::goals::load(host.meta(), &p.id);
         let users = host.meta().users().unwrap_or_default();
+        let findings = crate::analysed::on_features(host.meta(), &p.id, chrono::Utc::now());
+        let findings_unread = findings.is_err();
+        let findings = findings.unwrap_or_default();
         let shared = brief::Shared {
             project: &p.id,
             map: &map,
             tickets: &tickets,
+            findings: &findings,
             history: &history,
             goals: &goals,
             users: &users,
@@ -456,7 +461,10 @@ impl Command for Brief {
             };
             features.push(brief::feature(&shared, parts));
         }
-        let notes = brief::notes(&r, files.len(), &unread);
+        let mut notes = brief::notes(&r, files.len(), &unread);
+        if findings_unread {
+            notes.push(format!("{}.", crate::analysed::UNREAD));
+        }
         Ok(brief::Brief {
             project: p.id.clone(),
             environment: env,
