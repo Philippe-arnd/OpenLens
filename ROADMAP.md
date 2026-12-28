@@ -48,7 +48,7 @@ Last updated: 2026-12-28. Latest stable release: v0.18.0; `main` is on its way t
 | M14 Agents on both sides | ✅ | ✅ a standing order turns a flag off with an audit entry, and a planted agent visit is counted apart (tests); ⏳ the reference agent reads `change_brief` and a pull request gets its impact on a real app |
 | M15 Fast and honest with a few thousand users | ✅ | ✅ a comparison holds however often it is read, at the false alarm rate announced (simulations), and every headline rate has its range and its coverage. The rhythm is a measure and changes no window by itself (#1098) |
 | M16 Everything that happens | ✅ | ✅ each view shows only when the app sends its data (tests); ⏳ a real app that sends them |
-| M17 OpenLens measures, the agent judges | ✅ | ✅ no judgement constant and no automatic verdict is left ([D-200](docs/decisions/D-200.md)); alerts are facts, or rules the owner chose |
+| M17 OpenLens measures, the agent judges | ✅ | ✅ no automatic verdict on a release, a ticket, a feature, an account or a goal ([D-200](docs/decisions/D-200.md)); alerts are facts, or rules the owner chose; ⏳ a few words still come from a fixed limit: flag and variant comparisons, feedback themes, the map health score ([D-218](docs/decisions/D-218.md)) |
 
 ---
 
@@ -260,7 +260,7 @@ A fixed threshold is wrong for most apps. OpenLens gives numbers, differences an
 - Findings: what the agent or the owner concluded, with an author and a reason (#1144).
 - Releases, tickets, features, accounts, churn, goals and the digest give measures, not verdicts (#1145 to #1150).
 
-**Exit:** no judgement constant is left in the code, and nothing that was a verdict lost its numbers.
+**Exit:** no judgement constant is left in the code (a few remain, see the table above), and nothing that was a verdict lost its numbers.
 
 ## Next
 Batches A to E of the [Backlog](https://github.com/Philippe-arnd/OpenLens/milestone/12) milestone (#720–#724) are done.
