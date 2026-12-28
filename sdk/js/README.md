@@ -59,7 +59,7 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 | Call | What it does |
 | --- | --- |
 | `init(config)` | Start. Config: `host`, `key`, `release?`, `environment?`, `autocapture?`, `consent?` (`"granted"`, `"pending"` or `"denied"`), `replay?` |
-| `identify(id, { role, account, plan, internal })` | Name the user and the dimensions the board slices by. Links the anonymous visit before login. `internal: true` marks the team's own accounts, which the board leaves out by default. Safe to call on every page load: `$identify` is sent when it links an anonymous visit, when the id or a trait changed, and otherwise at most once a day. |
+| `identify(id, { role, account, plan, seats, internal })` | Name the user and the dimensions the board slices by. Links the anonymous visit before login. `internal: true` marks the team's own accounts, which the board leaves out by default. `seats` is the number of seats the account pays, when it pays per seat. Safe to call on every page load: `$identify` is sent when it links an anonymous visit, when the id or a trait changed, and otherwise at most once a day. |
 | `track(event, props?)` | A custom event, such as a feature's success moment |
 | `feature(key, props?)` | Mark the use of a feature without a DOM element |
 | `feedback(text, { feature?, rating? })` | What the user says: a free text (1,000 characters kept), optionally about a feature key and with a rating from 1 to 5. Shown on the feature's page; the text is removed after 90 days. |

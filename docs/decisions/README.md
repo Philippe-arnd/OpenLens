@@ -112,13 +112,13 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md) and [D-200](D-200.md) |
 | [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | amended by [D-200](D-200.md) |
 | [D-110](D-110.md) | 2026-11-28 | Health checks are not route stats; runtime stats every 10 minutes | accepted |
-| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md) |
+| [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md), [D-250](D-250.md) |
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
 | [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md) and [D-200](D-200.md) |
 | [D-115](D-115.md) | 2026-11-28 | MCP profiles: product tools by default, operations tools behind `--profile ops`, operations scope frozen | accepted |
 | [D-116](D-116.md) | 2026-11-28 | What users say: a `$feedback` event, its text kept 90 days and read by admins only | accepted |
-| [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | accepted |
+| [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | amended by [D-250](D-250.md) |
 | [D-118](D-118.md) | 2026-11-28 | The portfolio reads kept boards, and the digest across projects follows its order | accepted |
 | [D-119](D-119.md) | 2026-11-28 | Goals on business outcomes, each offered only when its data exists; the lifecycle's paid stage reads the plans | accepted |
 | [D-120](D-120.md) | 2026-11-28 | Node SDK: RegExp routes get a template, and one optional `route` function names the rest | accepted |
@@ -194,3 +194,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | accepted |
 | [D-200](D-200.md) | 2026-12-28 | OpenLens measures, the agent judges: no judgement constant and no automatic verdict; only facts alert without a rule; rules belong to the project, with author, reason, history and undo; the list of every judgement constant with the issue that removes it (#1138) | accepted |
 | [D-208](D-208.md) | 2026-12-28 | An MCP tool's description helps choose and call it; how to read its result is a note sent with the result, as a second content block outside the untrusted-data envelope, never with an error; no size limit on descriptions | accepted |
+| [D-250](D-250.md) | 2026-12-28 | Teams that grow: `invite_sent` and `invite_accepted` without an address, `seats` on `identify`, invitations, seats, team activation and days to 3 members per account, an *invited* stage in the lifecycle (#1103) | accepted |

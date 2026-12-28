@@ -308,7 +308,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/accounts",
         "read",
-        "Account health when the app sends `account`, over the last 30 days in one environment (`env`, production by default): per account its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, its plan (the one most of its users have) and its state (`healthy`, `at_risk`: the active share fell by a third or more or 25% of its users churned, `inactive`: no active user for 14 days). At risk first, then inactive, then healthy; `state` keeps one state, `limit` (1 to 500, default 50) caps the list. Accounts with fewer than 3 known users are only counted, together, under `small`.",
+        "Account health when the app sends `account`, over the last 30 days in one environment (`env`, production by default): per account its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, its plan (the one most of its users have) and its state (`healthy`, `at_risk`: the active share fell by a third or more or 25% of its users churned, `inactive`: no active user for 14 days). At risk first, then inactive, then healthy; `state` keeps one state, `limit` (1 to 500, default 50) caps the list. Accounts with fewer than 3 known users are only counted, together, under `small`. When the app sends invitations or `seats`: `team` per account (invitations sent and accepted, seats used and paid, members who reached a success event, days to 3 members) and the app's `invitations` (#1103).",
     ),
     (
         "GET",
@@ -645,7 +645,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/lifecycle",
         "read",
-        "Visitor, account created, activated, paid and retained: the stages with data, the visitor → account rate (a lower bound), the existing users (signed up before the window, active in it), optionally per `by` (channel, role, plan, release).",
+        "Visitor, account created, invited, activated, paid and retained: the stages with data, the visitor → account rate (a lower bound), the existing users (signed up before the window, active in it), optionally per `by` (channel, role, plan, release).",
     ),
     (
         "GET",

@@ -102,6 +102,7 @@ mod tests {
             last_active: None,
             state: AccountState::Healthy,
             mood,
+            team: None,
         }
     }
 

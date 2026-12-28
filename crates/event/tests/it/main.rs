@@ -603,3 +603,52 @@ fn ordinary_error_text_is_not_masked() {
     let out = normalize_batch("p", batch, Utc::now()).unwrap();
     assert!(out.events[0].properties.contains("hunter2"));
 }
+
+/// #1103: whatever the app sends with an invitation, the invitee's address
+/// is not stored: not as a property, not nested, not in the page's path or
+/// address, not as the invitation's id. The id that links the two events
+/// and the account stay.
+#[test]
+fn an_invitation_never_keeps_the_invitees_address() {
+    let who = format!("bob{}corp.example", '@');
+    let encoded = "bob%40corp.example";
+    let batch = CaptureBatch {
+        batch: vec![
+            raw(
+                "invite_sent",
+                json!({
+                    "invite_id": "inv_42", "$account": "acme", "$feature": "team",
+                    "email": who, "to": [who], "invitee": {"address": who, "name": "Bob Martin"},
+                    "message": "Bob Martin, join us", "$email": who,
+                    "$pathname": format!("/invite/{who}"),
+                    "$current_url": format!("https://app.example/invite/{encoded}"),
+                }),
+            ),
+            raw(
+                "invite_accepted",
+                json!({"invite_id": who, "$account": "acme"}),
+            ),
+            raw("invite_accepted", json!({"invite_id": 42})),
+        ],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    assert_eq!(out.events.len(), 3, "{:?}", out.rejected);
+    for e in &out.events {
+        let stored = serde_json::to_string(e).unwrap();
+        assert!(
+            !stored.contains("corp.example") && !stored.contains("Martin"),
+            "{stored}"
+        );
+    }
+    let sent = &out.events[0];
+    assert_eq!(sent.account.as_deref(), Some("acme"));
+    assert_eq!(sent.feature.as_deref(), Some("team"));
+    let id = |i: usize| -> serde_json::Value {
+        let p: serde_json::Value = serde_json::from_str(&out.events[i].properties).unwrap();
+        p["invite_id"].clone()
+    };
+    assert_eq!(id(0), "inv_42");
+    assert!(id(1).is_null(), "an address is no invitation id");
+    assert_eq!(id(2), "42");
+}

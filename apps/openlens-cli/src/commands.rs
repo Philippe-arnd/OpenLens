@@ -471,7 +471,8 @@ pub(super) enum Command {
     /// Account health (#719), when the app sends `account`: per account
     /// its users, active users and their share, weekly return, churned
     /// users, plan and state (healthy, at_risk, inactive), at risk first.
-    /// Accounts with fewer than 3 users are counted together.
+    /// Accounts with fewer than 3 users are counted together. With
+    /// invitations or `seats`, how each team grows (#1103).
     Accounts {
         /// Project id.
         #[arg(long, default_value = "default")]
@@ -483,8 +484,8 @@ pub(super) enum Command {
         #[arg(long)]
         limit: Option<u32>,
     },
-    /// The lifecycle of the last 30 days: visitor → account → activated →
-    /// paid → retained, the stages with data only (#708).
+    /// The lifecycle of the last 30 days: visitor → account → invited →
+    /// activated → paid → retained, the stages with data only (#708).
     Lifecycle {
         /// Project id.
         #[arg(long, default_value = "default")]

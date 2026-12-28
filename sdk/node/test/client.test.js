@@ -27,7 +27,7 @@ test("batches events with key, release and role, and checks flags", async () => 
     });
   });
   const ol = new OpenLens({ host: `http://localhost:${s.address().port}/`, key: "pk_t", release: "v9", flushInterval: 60000 });
-  ol.identify("u1", { role: "admin" });
+  ol.identify("u1", { role: "admin", seats: 12 });
   ol.capture("u1", "invoice_sent", { amount_bucket: "100-500" });
   ol.feature("u1", "export");
   await ol.shutdown();
@@ -36,6 +36,7 @@ test("batches events with key, release and role, and checks flags", async () => 
   const evs = got[0].body.batch;
   assert.deepEqual(evs.map((e) => e.event), ["$identify", "invoice_sent", "$feature"]);
   assert.equal(evs[0].properties.$role, "admin");
+  assert.equal(evs[0].properties.$seats, 12);
   assert.equal(evs[1].properties.$release, "v9");
   assert.equal(evs[2].properties.$feature, "export");
   assert.equal(await ol.isEnabled("beta", "u1", { role: "admin" }), true);

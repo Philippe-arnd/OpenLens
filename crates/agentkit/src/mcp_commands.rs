@@ -321,7 +321,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "lifecycle",
             effect: Effect::ReadOnly,
-            description: "The lifecycle of the last 30 days: how many visitors became accounts, then activated, paid and retained, with the visitor → account rate. Only the stages with data are listed. `by` splits it per first-touch channel, role, plan or release.",
+            description: "The lifecycle of the last 30 days: how many visitors became accounts, then were invited, activated, paid and retained, with the visitor → account rate. Only the stages with data are listed. `by` splits it per first-touch channel, role, plan or release.",
             input_schema: json!({"type":"object","properties":filtered(json!({
                 "by":{"description":"Split the lifecycle per first-touch channel, role, plan or release (default: no split)","type":"string","enum":["channel","role","plan","release"]}
             }))}),
@@ -378,7 +378,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "accounts",
             effect: Effect::ReadOnly,
-            description: "Account health, when the app sends `account` (identify(id, { account })): per account over the last 30 days its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, its plan (the one most of its users have) and its state: `at_risk` (active share fell by a third or more, or 25% of its users churned), `inactive` (no active user for 14 days) or `healthy`. At risk first; `state` keeps one state, `limit` 1 to 500 (default 50). Accounts with fewer than 3 users are only counted, under `small`. `mood` is how its people feel (the mood check's answers of the 30 days, `people` who answered, the net score with its range from 10 answers), only when at least 3 different people in it answered: no figure is one person's answer. For an internal tool, read accounts as teams. Drill into an account with kpi_report by account.",
+            description: "Account health, when the app sends `account` (identify(id, { account })): per account over the last 30 days its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, its plan (the one most of its users have) and its state: `at_risk` (active share fell by a third or more, or 25% of its users churned), `inactive` (no active user for 14 days) or `healthy`. At risk first; `state` keeps one state, `limit` 1 to 500 (default 50). Accounts with fewer than 3 users are only counted, under `small`. `mood` is how its people feel (the mood check's answers of the 30 days, `people` who answered, the net score with its range from 10 answers), only when at least 3 different people in it answered: no figure is one person's answer. With invitations or `seats`, how each team grows. For an internal tool, read accounts as teams. Drill into an account with kpi_report by account.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "state":{"description":"Only the accounts in this state (default: every state)","type":"string","enum":["healthy","at_risk","inactive"]},
                 "limit":{"description":"Accounts listed, 1 to 500 (default: 50)","type":"integer","minimum":1,"maximum":500}

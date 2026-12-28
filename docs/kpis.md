@@ -137,6 +137,7 @@ Where people are on the way from a first visit to a customer who stays (#708, D-
 | --- | --- |
 | **Visitor** | Anonymous visitors seen in the window who were never linked to a user, plus the accounts created in the window whose linked anonymous ids were seen in it. Shown when the window has anonymous traffic. |
 | **Account created** | People whose **signup** (see Users) falls in the window and who have an event in it under the filters. |
+| **Invited** | Of the accounts created, those whose person sent `invite_accepted` in the window (#1103, D-250). Shown when there is at least one. |
 | **Activated** | Of the accounts created, those who reached a success event of the feature map (the value moment). Shown when the map declares success events. |
 | **Paid** | Of the accounts created, those who pay. When the map's `plans:` declares a paid plan, a person pays when their plan (the plan of their last event in the window) resolves to a paid plan (#714, D-119); a value no plan matches is not paid. Without `plans:`, those with revenue (see Users) on a success event in the window, the fallback. Shown when at least one person of the window pays. |
 | **Retained / churned** | Of the accounts created in the window before the churn window started (old enough to judge), those active in the last 7 days, and those inactive for longer than the churn window (`churn_after_days`). Shown for a window that ends now. |
@@ -173,6 +174,12 @@ Shown only when the app sends `account` (`identify(id, { account })`): People â€
 | **State** | **inactive**: no active user for 14 days. Otherwise **at risk** when the active share fell by a third or more against the 30 days before, or churned users are 25 % or more of its users. Otherwise **healthy**. |
 | **Small accounts** | Accounts with fewer than 3 known users are not listed by name: they are counted together (accounts, users, active users), for privacy and because a share of 1 or 2 people is noise. |
 | **How people feel** | The mood check's answers of the last 30 days sent with the account: the people who answered, the answers and, from 10 answers, the net score with its range (D-178). Shown only when at least 3 different people in the account answered (D-180): under 3, no figure at all. |
+| **Invitations** | `invite_sent` and `invite_accepted` of the last 30 days, counted once per `invite_id`, on the account they were sent from (#1103, D-250). **Accepted of those sent**: of the invitations sent in these 30 days with an `invite_id`, those accepted since; not available when none carried an id. The app's total counts small accounts too. |
+| **Seats** | Used: the known users. Paid: the last `seats` the app sent with `identify` in the last 90 days. |
+| **Reached a success event** | Known users who reached a success event of the feature map in the last 30 days, and their share of the known users. |
+| **Days to 3 members** | From the signup of the account's first member to the signup of its third; none under 3 identified members. |
+
+The last four show only when the app sends invitations or `seats` (section *Teams that grow*, `team` and `invitations` in `accounts`).
 
 Ranking: at risk first (the largest drop of the active share first), then inactive (the most users first), then healthy (the lowest active share first).
 

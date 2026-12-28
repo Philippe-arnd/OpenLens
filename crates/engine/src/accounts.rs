@@ -98,6 +98,10 @@ pub struct AccountHealth {
     /// [`crate::mood_score::MIN_PEOPLE`] different people in it answered.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<crate::mood_score::GroupMood>,
+    /// How it grows as a team (#1103), when the app sends invitations or
+    /// seats.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team: Option<crate::teams::Team>,
 }
 
 /// The accounts with fewer than [`MIN_USERS`] known users, together.
@@ -129,6 +133,10 @@ pub struct Accounts {
     pub healthy: usize,
     /// The small accounts, counted together.
     pub small: SmallAccounts,
+    /// The invitations of the whole app (#1103), those of small accounts
+    /// and without an account included, when it sends them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invitations: Option<crate::teams::Invitations>,
     /// More accounts than one read returns: the list is partial.
     pub truncated: bool,
     /// Why the list is empty, when it is.
@@ -231,6 +239,8 @@ pub fn assemble(
             state: state(users, a),
             // Read by `accounts.list` (#1120).
             mood: None,
+            // Read by `accounts.list` (#1103).
+            team: None,
         });
     }
     out.sort_by(|x, y| {

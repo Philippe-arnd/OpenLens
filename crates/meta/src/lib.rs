@@ -101,6 +101,7 @@ pub mod setup_notes;
 pub use board_visits::BoardVisit;
 /// The public status page's settings (#561, D-079).
 pub mod status_page;
+mod team_growth;
 mod totp;
 mod uptime;
 /// Uptime history: daily rows, and checks kept around incidents (#559).

@@ -24,7 +24,7 @@ for ($i = 0; $i < 50 && @fsockopen('127.0.0.1', $port) === false; $i++) {
 }
 
 $ol = new OpenLens("http://127.0.0.1:$port/", 'pk_t', ['release' => 'v9']);
-$ol->identify('u1', ['role' => 'admin']);
+$ol->identify('u1', ['role' => 'admin', 'seats' => 12]);
 $ol->capture('u1', 'invoice_sent');
 $ol->feature('u1', 'export');
 $ol->flush();
@@ -34,6 +34,7 @@ $got = json_decode($lines[0], true);
 check($got['key'] === 'pk_t', 'key header');
 check(array_column($got['body']['batch'], 'event') === ['$identify', 'invoice_sent', '$feature'], 'event order');
 check($got['body']['batch'][0]['properties']['$role'] === 'admin', 'role');
+check($got['body']['batch'][0]['properties']['$seats'] === 12, 'seats');
 check($got['body']['batch'][1]['properties']['$release'] === 'v9', 'release');
 check($got['body']['batch'][1]['properties']['$lib'] === 'php', 'lib');
 check(preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $got['body']['batch'][0]['uuid']) === 1, 'uuid v4');

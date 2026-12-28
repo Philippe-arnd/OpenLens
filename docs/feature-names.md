@@ -10,7 +10,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Stick drivers | Features ranked by how much they lift retention |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
 | All visitors | Everyone who came, logged in or not, shown beside the users in the digest and the portfolio (#950, D-150) |
-| Lifecycle | `lifecycle` and the board: visitor → account created → activated → paid → retained, only the stages the data shows, with the visitor → account rate as a lower bound, and the existing users (signed up before the window, active in it) next to the signup cohort |
+| Lifecycle | `lifecycle` and the board: visitor → account created → invited → activated → paid → retained, only the stages the data shows, with the visitor → account rate as a lower bound, and the existing users (signed up before the window, active in it) next to the signup cohort |
 | Churn points | Last features and steps seen before users go inactive |
 | Role gap | A raw role value that the feature map does not match yet |
 | Conversion drivers | Features used in free users' first week that lift the share who move to a paid plan within 30 days (#713) |
@@ -71,6 +71,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Follow-up question | A micro-survey with a `target`: it asks only one cohort chosen by behaviour (left a task unfinished, users of an account at risk, sent the churn event, last mood answer *Not great*), and only an admin switches it on (#1131, D-186) |
 | Not great answers | The KPI `not_great`, and `not_great:<feature>` for the answers on a feature's pages (#1124, D-187): the share of *Not great* among the mood check's answers. Goals, app outcomes and the tickets drafted from an *unhappy* card use it |
 | Accounts | On People › Audience and in `accounts`, when the app sends `account`: each account's known and active users, weekly return, churned users, plan and state (healthy, at risk, inactive), at risk first; accounts under 3 users counted together as small accounts. For an internal tool, an account reads as a team |
+| Teams that grow | On People › Audience, and `team` and `invitations` in `accounts`, when the app sends `invite_sent`, `invite_accepted` or `seats` (#1103, D-250): per account its invitations sent and accepted, seats used and paid, members who reached a success event, and days to 3 members |
 | Viewport class | In `pages` and `GET /api/projects/{id}/pages`: a click's device class from the viewport width it was made at, `mobile` (below 768 px), `tablet` (768 to 1023 px) or `desktop` (1024 px and wider), fixed (#961) |
 | The week in short | The weekly digest's opening sentences (page, email, `GET /api/projects/{id}/digest`): users, releases, where people struggled (frictions), Web Vitals that got worse against the week before, accounts at risk (never one with fewer than 3 users) and feedback counts (#1064) |
 | Session digest | `session_digest`, `replays.digest`: one recorded session as a short timeline of moments (#961, D-154) |

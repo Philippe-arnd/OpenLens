@@ -4,6 +4,8 @@ export interface Dimensions {
   plan?: string;
   /** When the account was created (RFC 3339 or a Date): its signup. `identify` only. */
   created_at?: string | Date;
+  /** The seats the account pays. `identify` only. */
+  seats?: number;
 }
 export interface Options {
   host: string;

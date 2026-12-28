@@ -63,6 +63,8 @@ export interface Dimensions {
    * user who signed up long before the wiring is not counted as new. Sent
    * on `$identify` only, never stored on the device. */
   created_at?: string | Date;
+  /** The seats the account pays (#1103). Sent on `$identify` only. */
+  seats?: number;
   /** Other properties flag rules can target (`seats`, `beta_tester`…): sent
    * to `/flags` to decide, never stored on events. At most 20. */
   properties?: Record<string, string | number | boolean>;
@@ -449,11 +451,11 @@ export function identify(id: string, dims: Dimensions = {}): void {
   if (!cfg || !id) return;
   refresh();
   const anon = state.uid ? undefined : state.anon;
-  const { created_at, ...traits } = dims;
+  const { created_at, seats, ...traits } = dims;
   state.uid = String(id);
   state.dims = { ...state.dims, ...traits };
   const created = createdAt(created_at);
-  const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? ""));
+  const h = fnv(state.uid + JSON.stringify(state.dims) + (created ?? "") + (seats ?? ""));
   const day = new Date().toISOString().slice(0, 10);
   const same = !anon && h === state.ih && day === state.iday;
   // Without consent nothing is sent: nothing to remember either.
@@ -465,6 +467,7 @@ export function identify(id: string, dims: Dimensions = {}): void {
   if (same) return;
   const props: Props = anon ? { $anon_distinct_id: anon } : {};
   if (created) props.$created_at = created;
+  if (seats) props.$seats = seats;
   track("$identify", props);
   loadFlags();
 }
