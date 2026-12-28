@@ -463,6 +463,12 @@ impl Digest {
             f.element = None;
         }
         self.feedback = None;
+        // The conclusion on a release, never who wrote what.
+        for (_, line) in &mut self.releases {
+            if let Some((conclusion, _)) = line.split_once(": ") {
+                *line = conclusion.to_owned();
+            }
+        }
     }
 }
 
@@ -556,6 +562,10 @@ mod tests {
                 waiting: 7,
                 titles: vec!["Secret title".into()],
             }),
+            releases: vec![(
+                "v1".into(),
+                "regressed: Secret title: slower (by Ana, 27 Dec 2026)".into(),
+            )],
             ..Digest::default()
         };
         let md = crate::digest_markdown("App", "https://x/p/p", &d);
@@ -565,6 +575,8 @@ mod tests {
         d.for_share();
         let md = crate::digest_markdown("App", "https://x/p/p", &d);
         assert!(!md.contains("Secret title"), "{md}");
+        assert!(!md.contains("Ana"), "{md}");
+        assert_eq!(d.releases, [("v1".to_owned(), "regressed".to_owned())]);
     }
 
     #[test]

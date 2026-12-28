@@ -349,6 +349,16 @@ impl Finding {
         format!("by {}, {}", self.latest.author, day(&self.latest.at))
     }
 
+    /// Who and when, for a place OpenLens does not control (a GitHub
+    /// repository may be public): an agent's label, never a person's name.
+    #[must_use]
+    pub fn public_byline(&self) -> String {
+        let by = self.latest.author.as_str();
+        let agent = by == "agent" || by == "an API token" || by.starts_with("agent \"");
+        let who = if agent { by } else { "a team member" };
+        format!("by {who}, {}", day(&self.latest.at))
+    }
+
     /// Whether its author asks for something: a priority or a next step.
     #[must_use]
     pub fn calls_for_action(&self) -> bool {

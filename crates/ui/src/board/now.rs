@@ -112,7 +112,13 @@ fn release(pid: &str, env: &str, l: &LatestRelease) -> Cell {
                     if let Some(c) = word.get_mut(..1) {
                         c.make_ascii_uppercase();
                     }
-                    (tone, key, word, format!("{} ({})", said.reason, f.byline()))
+                    // A shared board says the conclusion, never who wrote what.
+                    let detail = if shared() {
+                        error_share(r)
+                    } else {
+                        format!("{} ({})", said.reason, f.byline())
+                    };
+                    (tone, key, word, detail)
                 }
                 None => (
                     "muted",

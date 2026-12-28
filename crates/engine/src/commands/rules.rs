@@ -223,14 +223,17 @@ fn change<H: Host>(
     if let Some(r) = after {
         r.validate().map_err(Error::Invalid)?;
     }
-    if before.is_none() && after.is_some() {
+    // A new rule, or a dismissed draft taken back, counts.
+    let back = before.is_some_and(|(r, _)| r.state == State::Dismissed)
+        && after.is_some_and(|r| r.state != State::Dismissed);
+    if back || (before.is_none() && after.is_some()) {
         let all = meta.alert_rules(project).map_err(store)?;
         let kept = all
             .iter()
             .filter(|r| Rule::parse(&r.json).is_none_or(|x| x.state != State::Dismissed))
             .count();
         let dismissed = after.is_some_and(|r| r.state == State::Dismissed);
-        if (!dismissed && kept >= MAX_RULES) || all.len() >= MAX_STORED {
+        if (!dismissed && kept >= MAX_RULES) || (!back && all.len() >= MAX_STORED) {
             return Err(Error::Invalid(format!(
                 "at most {MAX_RULES} alert rules; remove one first"
             )));

@@ -231,15 +231,25 @@ fn fires_on_absence(rule: &Rule) -> bool {
 /// Whether OpenLens could hear the app long enough, at `now`, for the
 /// rule to say that something is missing: its window, a day at most,
 /// since `deaf` (when it last could not hear). The figures of a route are
-/// read late, so they are heard later too.
+/// read late, so they are heard later too. A silence is counted in watched
+/// time: a rule with hours must have heard the app over all of it.
 pub(crate) fn heard(rule: &Rule, now: i64, deaf: Option<i64>) -> bool {
     let late = if rule.measure == Measure::RouteRequests {
         read::STATS_LATE
     } else {
         0
     };
-    !fires_on_absence(rule)
-        || deaf.is_none_or(|t| now - t >= i64::from(rule.window_minutes.min(1440)) * 60 + late)
+    let window = i64::from(rule.window_minutes.min(1440)) * 60;
+    let Some(deaf) = deaf.filter(|_| fires_on_absence(rule)) else {
+        return true;
+    };
+    let h = Hours::of(rule);
+    if rule.condition == Condition::Nothing && !h.always() {
+        return DateTime::from_timestamp(now, 0)
+            .and_then(|t| h.since(t, window))
+            .is_some_and(|from| deaf + late <= from.timestamp());
+    }
+    now - deaf >= window + late
 }
 
 /// When OpenLens last could not hear the app: the server without a

@@ -26,6 +26,18 @@ fn found(conclusion: &str, version: i64) -> Found {
     Found::of(&f)
 }
 
+/// A repository may be public: a person's name stays in OpenLens.
+#[test]
+fn github_never_gets_a_persons_name() {
+    let mut f = crate::findings::tests::on_release("v2", "regressed", None);
+    f.latest.author = "Ana Lima".into();
+    let md = summary(&Found::of(&f), None);
+    assert!(
+        md.contains("by a team member") && !md.contains("Ana"),
+        "{md}"
+    );
+}
+
 /// #1145: the status follows the author's conclusion, names them, and is
 /// neither green nor red when they were not.
 #[test]

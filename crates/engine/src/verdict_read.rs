@@ -135,7 +135,7 @@ async fn sides(
          g AS (SELECT distinct_id, release, timestamp, msg, srv, occ, {FINGERPRINT} AS fp FROM e), \
          fr AS (SELECT fp, first_value(release ORDER BY timestamp) AS rel FROM g GROUP BY fp) \
          SELECT g.release AS release, g.fp AS fp, min(g.msg) AS sample, \
-         count(DISTINCT g.distinct_id) AS users, sum(g.occ) AS n, max(g.srv) AS server \
+         count(DISTINCT CASE WHEN is_user(g.distinct_id) THEN g.distinct_id END) AS users, sum(g.occ) AS n, max(g.srv) AS server \
          FROM g JOIN fr ON g.fp = fr.fp AND g.release = fr.rel \
          GROUP BY g.release, g.fp ORDER BY users DESC, n DESC LIMIT {MAX_ROWS}"
     );

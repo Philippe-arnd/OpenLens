@@ -45,7 +45,10 @@ impl Command for Insights {
         // the releases: read only when the filter would not lie.
         let frictions = async {
             match f.role {
-                None => super::frictions::candidates(host, &p, f.release.as_deref()).await,
+                None => {
+                    super::frictions::candidates(host, &p, &f.environment, f.release.as_deref())
+                        .await
+                }
                 Some(_) => Ok(Vec::new()),
             }
         };

@@ -520,14 +520,16 @@ fn card_limits() -> Pick {
     }
 }
 
-/// Every friction group of the default window as a candidate (#1149), of
-/// `release` when given.
+/// Every friction group of the default window as a candidate (#1149), in
+/// `environment`, of `release` when given.
 pub(crate) async fn candidates<H: Host>(
     host: &H,
     p: &Project,
+    environment: &str,
     release: Option<&str>,
 ) -> Result<Vec<crate::candidates::Candidate>, Error> {
     let f = Filter {
+        environment: Some(environment.to_owned()),
         release: release.map(str::to_owned),
         pick: Pick {
             compared: true,
