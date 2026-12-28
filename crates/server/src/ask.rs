@@ -31,6 +31,7 @@ use crate::llm::{self, Call, Msg, Tool};
 use crate::web::html_page;
 
 mod findings;
+mod fit;
 mod map_brief;
 mod screen;
 mod settings;
@@ -39,8 +40,10 @@ use screen::{came_from, screen};
 pub(crate) use settings::*;
 use usage::*;
 
-/// Tool calls per question, at most.
+/// Rounds of tool calls per question, at most.
 const MAX_STEPS: usize = 4;
+/// Tool calls per question, all rounds together, at most.
+const MAX_CALLS: usize = 8;
 /// Rows in a tool result, at most.
 const MAX_ROWS: usize = 20;
 /// Turns kept per user and project.
@@ -390,21 +393,9 @@ async fn run_tool(
             };
             match ask_cmd::Feature::run(state, &caller, input).await {
                 Ok(Some(ctx)) => {
-                    let mut v = serde_json::to_value(&ctx).unwrap_or_default();
                     let key = ctx.definition.as_ref().map_or(k.clone(), |d| d.key.clone());
-                    if let Some(o) = v.as_object_mut() {
-                        o.remove("definition");
-                        // Session ids help the page, not the answer.
-                        o.remove("sessions");
-                        let errors = o.get_mut("errors").and_then(Value::as_array_mut);
-                        for e in errors.into_iter().flatten() {
-                            if let Some(e) = e.as_object_mut() {
-                                e.remove("last_session");
-                            }
-                        }
-                    }
                     (
-                        v.to_string().chars().take(4000).collect(),
+                        fit::feature(&ctx),
                         Some((
                             format!("Feature {k}"),
                             format!("{base}/features/{}", openlens_ui::url_enc(&key)),
@@ -451,10 +442,7 @@ async fn run_tool(
             }
         }
         "vitals" => match ask_cmd::Vitals::run(state, &caller, project).await {
-            Ok(v) => (
-                json!(v).to_string().chars().take(6000).collect(),
-                Some(("Web Vitals".into(), base)),
-            ),
+            Ok(v) => (fit::vitals(&v), Some(("Web Vitals".into(), base))),
             Err(e) => (failed(&e), None),
         },
         "goals" => {
@@ -603,6 +591,7 @@ pub(crate) async fn answer(
     let mut pending = None;
     let (mut tokens, mut cached) = (0i64, 0i64);
     let mut text = String::new();
+    let mut ran = 0usize;
     for step in 0..=MAX_STEPS {
         let tool_list: &[Tool] = if step == MAX_STEPS { &[] } else { &tools };
         let body = llm::body(&cfg, &model, RULES, &brief, &msgs, tool_list);
@@ -630,6 +619,13 @@ pub(crate) async fn answer(
         }
         let mut results = Vec::new();
         for c in &reply.calls {
+            // The providers want a result for each call, run or not.
+            if ran == MAX_CALLS {
+                let out = format!("not run: a question gets {MAX_CALLS} tool calls at most");
+                results.push((c.id.clone(), data_block(&c.name, &out)));
+                continue;
+            }
+            ran += 1;
             let (out, ev) = Box::pin(run_tool(state, p, user, admin, c)).await;
             match ev {
                 Some((label, d)) if label.starts_with("pending:") => {
