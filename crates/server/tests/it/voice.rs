@@ -3,7 +3,7 @@
 //! or the users' words (#1126); what agents recorded, second-hand
 //! (#1130); the themes the model groups them into, for admins (#1127),
 //! and how each theme's people behave against the others (#1128).
-//! Account health (#719): an account whose active users drop is at risk,
+//! Account health (#719): an account whose active users drop shows by how much,
 //! small accounts are grouped.
 
 use super::*;
@@ -375,7 +375,7 @@ async fn an_agent_records_what_someone_heard_and_it_never_counts_as_activity() {
 }
 
 #[tokio::test]
-async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
+async fn an_account_whose_users_drop_says_by_how_much_and_small_ones_are_grouped() {
     let h = harness();
     // Nothing new while the app sends no account.
     capture(
@@ -422,7 +422,9 @@ async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
     assert_eq!(list.len(), 1, "{v}");
     let acme = &list[0];
     assert_eq!(acme["account"], "acme", "{v}");
-    assert_eq!(acme["state"], "at_risk", "{v}");
+    assert!(acme.get("state").is_none(), "{v}");
+    assert_eq!(acme["change"], -0.5, "{v}");
+    assert_eq!(v["listed"], 1, "{v}");
     assert!(
         acme["active_share"].as_f64().unwrap() < acme["previous_share"].as_f64().unwrap(),
         "{v}"
@@ -439,10 +441,36 @@ async fn an_account_whose_users_drop_is_at_risk_and_small_ones_are_grouped() {
     let page = body_text(get(&h, "/p/default/audience", Some(&owner), false).await).await;
     let section = &page[page.find(r#"id="acc-h""#).unwrap()..];
     assert!(
-        section.contains("acme") && section.contains("at risk"),
+        section.contains("acme") && section.contains("−50 pts") && !section.contains("at risk"),
         "{section}"
     );
     assert!(!section.contains("duo"), "{section}");
+
+    // The caller filters and sorts; small accounts stay unnamed whatever
+    // the filters.
+    let list = |query: &'static str| {
+        let h = &h;
+        async move {
+            let r = get(
+                h,
+                &format!("/api/projects/default/accounts?{query}"),
+                None,
+                true,
+            )
+            .await;
+            (r.status(), body_text(r).await)
+        }
+    };
+    let (status, text) = list("sort=change&min_drop=50").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("acme") && !text.contains("duo"), "{text}");
+    let (_, text) = list("sort=last_active&min_drop=0&idle_days=0").await;
+    assert!(!text.contains("duo"), "{text}");
+    let (_, text) = list("min_drop=51").await;
+    assert!(!text.contains("acme"), "{text}");
+    for bad in ["sort=at_risk", "min_drop=101", "idle_days=-1"] {
+        assert_eq!(list(bad).await.0, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }
 
 /// A fake OpenAI-compatible model (#1127): it lists one model, keeps

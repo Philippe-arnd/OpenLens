@@ -224,14 +224,14 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
             }
         }
     }
-    let ask_cmd::GoalsStatus { at_risk, goals } = goals_status(state, &p.id).await;
+    let ask_cmd::GoalsStatus { missed, goals } = goals_status(state, &p.id).await;
     if !goals.is_empty() {
         s.push_str("\n## Goals\n");
         for (line, st) in goals.iter().take(10) {
             s.push_str(&format!("- {line}: {st}\n"));
         }
-        for o in at_risk {
-            s.push_str(&format!("- objective at risk: {o}\n"));
+        for o in missed {
+            s.push_str(&format!("- objective missed: {o}\n"));
         }
     }
     state
@@ -411,13 +411,13 @@ async fn run_tool(
             Err(e) => (failed(&e), None),
         },
         "goals" => {
-            let ask_cmd::GoalsStatus { at_risk, goals } = goals_status(state, &p.id).await;
+            let ask_cmd::GoalsStatus { missed, goals } = goals_status(state, &p.id).await;
             let mut t = String::from("goal\tstatus");
             for (l, s) in goals {
                 t.push_str(&format!("\n{l}\t{s}"));
             }
-            for o in at_risk {
-                t.push_str(&format!("\nobjective at risk: {o}\t"));
+            for o in missed {
+                t.push_str(&format!("\nobjective missed: {o}\t"));
             }
             (t, Some(("Goals".into(), format!("{base}/goals"))))
         }

@@ -1,9 +1,9 @@
-//! The friction cards and the *Accounts at risk* tile of the Focus board
+//! The friction cards and the *Active accounts* tile of the Focus board
 //! (#1060), split from `tests.rs` to keep each file under 1000 lines.
 
 use super::tests::{between, full, page};
 use super::*;
-use openlens_engine::board_focus::AccountsAtRisk;
+use openlens_engine::board_focus::AccountsTile;
 use openlens_engine::frictions::{Before, Example, Group, Trend};
 use openlens_engine::session_digest::Kind;
 
@@ -106,35 +106,34 @@ fn tile<'a>(html: &'a str, label: &str) -> Option<&'a str> {
         .find(|t| t.contains(&format!("Definition: {label}\"")))
 }
 
-/// When the app sends accounts, *Accounts at risk* takes the churn
-/// rate's place: how many of the judged accounts, the first two named and
-/// the rest counted; without accounts, the churn rate stays.
+/// When the app sends accounts, *Active accounts* takes the churn rate's
+/// place: how many of the listed accounts, and the two largest falls;
+/// without accounts, the churn rate stays.
 #[test]
-fn accounts_at_risk_take_the_churn_rates_place_and_name_two() {
+fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
     let mut b = full();
     assert!(tile(&page(&b), "Churn rate").is_some());
-    b.accounts = Some(AccountsAtRisk {
-        at_risk: 3,
+    b.accounts = Some(AccountsTile {
+        active: 25,
         listed: 28,
-        names: vec!["Acme".into(), "Globex".into()],
+        falls: vec![("Acme".into(), -0.5), ("Globex".into(), -0.12)],
         truncated: false,
     });
     let html = page(&b);
     assert!(tile(&html, "Churn rate").is_none(), "{html}");
-    let t = tile(&html, "Accounts at risk").unwrap_or_else(|| panic!("{html}"));
-    assert!(t.contains(r#"<span class="at-risk">3</span>"#), "{t}");
-    assert!(t.contains("of 28"), "{t}");
-    assert!(t.contains("Acme, Globex and 1 more"), "{t}");
+    let t = tile(&html, "Active accounts").unwrap_or_else(|| panic!("{html}"));
+    assert!(t.contains("25") && t.contains("of 28"), "{t}");
+    assert!(t.contains("Acme ↓ 50 pts, Globex ↓ 12 pts"), "{t}");
     assert!(t.contains("/audience"), "{t}");
-    // None at risk: said, not coloured.
-    b.accounts = Some(AccountsAtRisk {
-        at_risk: 0,
+    // A number, never called a risk nor coloured (#1147).
+    assert!(!t.contains("at-risk") && !t.contains("at risk"), "{t}");
+    b.accounts = Some(AccountsTile {
+        active: 28,
         listed: 28,
-        names: Vec::new(),
+        falls: Vec::new(),
         truncated: false,
     });
     let none = page(&b);
-    let t = tile(&none, "Accounts at risk").unwrap_or_else(|| panic!("{none}"));
-    assert!(!t.contains(r#"class="at-risk""#), "{t}");
-    assert!(t.contains("none in the last 30 days"), "{t}");
+    let t = tile(&none, "Active accounts").unwrap_or_else(|| panic!("{none}"));
+    assert!(t.contains("none lost active users"), "{t}");
 }

@@ -30,13 +30,14 @@ fn goal_row(current: f64) -> GoalRow {
         label: "Stickiness".into(),
         share: false,
         current: Some(current),
+        gap: Some(10.0 - current),
         projected: None,
         series: Vec::new(),
-        status: "on track".into(),
-        good: true,
+        status: "open".into(),
+        good: false,
         bad: false,
         days_left: 30,
-        state: openlens_engine::goals::Status::OnTrack,
+        state: openlens_engine::goals::Status::Open,
         guards: Vec::new(),
         moves: Vec::new(),
         marks: Vec::new(),
@@ -110,26 +111,70 @@ fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
     ))
 }
 
+/// #1147 (D-217): the last places are rows with both shares and a session
+/// to watch; none is put forward as the finding.
 #[test]
-fn churn_leads_with_a_finding_only_when_a_last_place_stands_out() {
-    let usual = churn_page(vec![("home".into(), 20, 0.3, 0.28)]);
-    assert!(
-        !usual.contains("class=\"card lead\""),
-        "no finding, no lead card"
-    );
-    let none = churn_page(Vec::new());
-    assert!(!none.contains("class=\"card lead\""));
-    let standing = churn_page(vec![
+fn churn_lists_the_last_places_without_putting_one_forward() {
+    let html = churn_page(vec![
         ("home".into(), 20, 0.3, 0.28),
         ("billing".into(), 12, 0.4, 0.1),
     ]);
-    assert_eq!(standing.matches("class=\"card lead\"").count(), 1);
-    let lead = &standing[standing.find("class=\"card lead\"").unwrap()..];
-    let lead = &lead[..lead.find("</article>").unwrap()];
-    assert!(lead.contains("billing") && !lead.contains("home"), "{lead}");
-    assert!(lead.contains("/p/d/watch?churned_at=billing"));
-    // The lead comes before the key numbers.
-    assert!(standing.find("card lead") < standing.find("Key numbers"));
+    assert!(!html.contains("class=\"card lead\""), "{html}");
+    let at = html.find("The last thing they did").unwrap();
+    let places = &html[at..];
+    assert!(places.contains("40%") && places.contains("10%"), "{places}");
+    assert!(places.contains("/p/d/watch?churned_at=billing"), "{places}");
+    for word in ["At risk", "Top reasons", "more than usual"] {
+        assert!(!html.contains(word), "{word}: {html}");
+    }
+}
+
+/// The reader's limits are said, and a list without one offers neither the
+/// export nor the flag.
+#[test]
+fn quiet_users_are_listed_by_the_readers_limits() {
+    let page = |quiet_filter| {
+        let c = ChurnReport {
+            window: 30,
+            quiet: vec![openlens_engine::QuietUser {
+                distinct_id: "ana".into(),
+                role: None,
+                last_day: "2026-12-01".into(),
+                idle_days: 9,
+                recent_days: 2,
+                before_days: 10,
+            }],
+            quiet_matched: 140,
+            quiet_filter,
+            ..ChurnReport::default()
+        };
+        let x = ChurnExtras {
+            admin: true,
+            churn_event: None,
+            exit: Vec::new(),
+            audiences: Vec::new(),
+        };
+        render(churn(
+            &project(),
+            &Board::default(),
+            &Filters::default(),
+            &c,
+            &x,
+        ))
+    };
+    let all = page(openlens_engine::churn::Quiet::default());
+    assert!(all.contains("1 of 140 users"), "{all}");
+    assert!(!all.contains("Make the flag"), "{all}");
+    let some = page(openlens_engine::churn::Quiet {
+        idle_days: Some(8),
+        min_drop: None,
+    });
+    assert!(some.contains("no activity for 8 days or more"), "{some}");
+    assert!(some.contains("Make the flag"), "{some}");
+    assert!(
+        some.contains("/churn/quiet.csv?idle_days=8&amp;min_drop="),
+        "{some}"
+    );
 }
 
 #[test]

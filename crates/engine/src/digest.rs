@@ -52,8 +52,8 @@ pub struct Digest {
     /// Goals, one line each with its status (#272; set by the server from
     /// the hourly goals pass).
     pub goals: Vec<(String, String)>,
-    /// Objectives at risk or off track (#272).
-    pub objectives_at_risk: Vec<String>,
+    /// Objectives with a key result missed at its deadline (#272).
+    pub objectives_missed: Vec<String>,
     /// The production releases first seen in the last 7 days, newest
     /// first: (release, its verdict and first reason) (#522, D-067; set by
     /// the server from `releases.list`).
@@ -78,7 +78,7 @@ pub struct Digest {
     pub frictions: Vec<crate::digest_week::FrictionLine>,
     /// The Web Vitals worse than the week before (#1064).
     pub vitals: Vec<crate::digest_week::VitalChange>,
-    /// The accounts at risk (#1064; set by the host). None when the app
+    /// The accounts (#1064; set by the host). None when the app
     /// sends no account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accounts: Option<crate::digest_week::AccountsWeek>,
@@ -554,14 +554,16 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             ));
         }
     }
-    if let Some(a) = d.accounts.as_ref().filter(|a| a.at_risk > 0) {
-        s.push_str("\n## Accounts at risk\n\n");
+    if let Some(a) = d.accounts.as_ref() {
+        s.push_str("\n## Accounts\n\n");
         s.push_str(&format!(
-            "- **{} at risk** over the last 30 days\n",
-            a.at_risk
+            "- **{} of {}** had an active user in the last 30 days\n",
+            a.active, a.listed
         ));
-        for name in &a.named {
-            s.push_str(&format!("- {name}\n"));
+        for (name, points) in &a.falls {
+            s.push_str(&format!(
+                "- {name}: {points} points of active users against the 30 days before\n"
+            ));
         }
     }
     if let Some(f) = &d.feedback {
@@ -579,8 +581,8 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     }
     if !d.goals.is_empty() {
         s.push_str("\n## Goals\n\n");
-        for o in &d.objectives_at_risk {
-            s.push_str(&format!("- **Objective at risk:** {o}\n"));
+        for o in &d.objectives_missed {
+            s.push_str(&format!("- **Objective missed:** {o}\n"));
         }
         for (line, st) in &d.goals {
             s.push_str(&format!("- {line} — **{st}**\n"));

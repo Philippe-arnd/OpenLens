@@ -74,138 +74,113 @@ fn group(kind: Kind, sessions: usize, share: f64) -> Group {
     }
 }
 
-fn verdict(m: Measures) -> FeatureHealth {
-    judge("checkout", "Checkout", "production", m)
+fn health(m: Measures) -> FeatureHealth {
+    describe("checkout", "Checkout", "production", m)
 }
 
 #[test]
-fn nothing_wrong_is_healthy_and_says_what_it_could_not_check() {
-    let h = verdict(fine());
-    assert_eq!(h.verdict, Verdict::Healthy);
+fn the_summary_and_facts_are_numbers_with_what_was_not_read() {
+    let h = health(fine());
+    assert_eq!(
+        h.summary,
+        "40 of 50 active users used it in the last 30 days (80%)."
+    );
+    assert!(h.missed.is_empty(), "{:?}", h.missed);
     assert!(h.unchecked.is_empty(), "{:?}", h.unchecked);
     assert_eq!(h.signals.len(), 5);
+    assert!(
+        h.facts
+            .iter()
+            .any(|f| f.starts_with("30 people reached its success event")),
+        "{:?}",
+        h.facts
+    );
 
-    // Without recordings, speed or ratings it stays healthy, but says so
-    // rather than reading as checked.
+    // Without recordings, speed or ratings, it says so rather than
+    // reading as checked.
     let mut m = fine();
     m.struggle = None;
     m.speed = None;
     m.said = None;
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::Healthy);
+    let h = health(m);
     assert!(h.unchecked.len() >= 3, "{:?}", h.unchecked);
-    assert!(h.signals.iter().filter(|s| !s.counts).count() >= 3);
 }
 
+/// #1147 (D-215): whatever the numbers, no state is concluded from them.
 #[test]
-fn the_rules_apply_in_order() {
-    // A solo audience proves nothing, even with errors everywhere.
+fn errors_a_stopped_event_or_one_person_are_measures_not_a_state() {
     let mut m = fine();
-    m.use_.active = MIN_ACTIVE - 1;
-    m.errors.with_errors = m.errors.sessions;
-    assert_eq!(verdict(m).verdict, Verdict::NotEnoughData);
+    m.use_.success = Some((0, 28));
+    m.errors.with_errors = 66;
+    m.said = Some(Said {
+        total: 2,
+        rated: 1,
+        mean: Some(1.0),
+        latest: None,
+    });
+    let h = health(m);
+    assert!(
+        h.facts.iter().any(|f| f
+            == "33% of the sessions that used it hit an error on its pages (66 of 200, last 30 days; 1.1% in the 30 days before)."),
+        "{:?}",
+        h.facts
+    );
+    assert!(
+        h.facts
+            .iter()
+            .any(|f| f.starts_with("0 people reached its success event")),
+        "{:?}",
+        h.facts
+    );
+    assert!(
+        h.facts.iter().any(|f| f.contains("(1 rating, ")),
+        "the sample goes with the mean: {:?}",
+        h.facts
+    );
+    // No target: no colour on its errors nor its ratings.
+    for label in ["Used by", "Sessions with errors", "Feedback"] {
+        let s = h.signals.iter().find(|s| s.label == label).unwrap();
+        assert_eq!(s.tone, "muted", "{s:?}");
+    }
+    let json = serde_json::to_string(&h).unwrap().to_lowercase();
+    for word in ["painful", "broken", "at risk", "verdict"] {
+        assert!(!json.contains(word), "{word}: {json}");
+    }
 
-    // Nobody used it: unused, whatever else.
+    // One person of one: the numbers, whatever the audience.
+    let mut m = fine();
+    m.use_ = Use {
+        users: 1,
+        active: 1,
+        ..Use::default()
+    };
+    let h = health(m);
+    assert!(
+        h.summary.starts_with("1 of 1 active user "),
+        "{}",
+        h.summary
+    );
+
+    // Only visitors used it (#1167): in use, by no user.
+    let mut m = fine();
+    m.use_.users = 0;
+    let h = health(m);
+    assert!(h.summary.starts_with("Only visitors"), "{}", h.summary);
+
+    // Nobody used it: a fact, with the map's stage (#1080, D-172).
     let mut m = fine();
     m.use_.users = 0;
     m.use_.uses = 0;
-    assert_eq!(verdict(m).verdict, Verdict::Unused);
-
-    // Only visitors used it (#1167): in use, with no user to judge it on.
-    let mut m = fine();
-    m.use_.users = 0;
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::NotEnoughData);
-    assert!(h.summary.starts_with("Only visitors"), "{}", h.summary);
-
-    // A couple of people: too few to judge.
-    let mut m = fine();
-    m.use_.users = MIN_USERS - 1;
-    assert_eq!(verdict(m).verdict, Verdict::NotEnoughData);
-
-    // Its success stopped: broken, even if errors also make it painful.
-    let mut m = fine();
-    m.use_.success = Some((0, MIN_USERS));
-    m.errors.with_errors = m.errors.sessions / 10;
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::Broken);
-    assert!(h.reasons.len() >= 2, "{:?}", h.reasons);
-}
-
-/// #1080 (D-172): a retiring feature whose success stopped and whose use
-/// fell is not broken and its drop is no warning; errors still count.
-#[test]
-fn a_retiring_feature_is_not_broken_by_its_expected_fall() {
-    let mut m = fine();
-    m.use_.success = Some((0, MIN_USERS));
-    m.use_.users = 10;
-    m.retiring = true;
-    let h = verdict(m.clone());
-    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
-    assert_eq!(h.signals[0].tone, "muted", "{:?}", h.signals[0]);
-    m.retiring = false;
-    let h = verdict(m.clone());
-    assert_eq!(h.verdict, Verdict::Broken);
-    assert_eq!(h.signals[0].tone, "warn", "{:?}", h.signals[0]);
-    // People who still use it should not hit failures.
-    m.retiring = true;
-    m.errors.with_errors = m.errors.sessions / 10;
-    assert_eq!(verdict(m).verdict, Verdict::Painful);
-}
-
-#[test]
-fn errors_on_its_pages_make_it_painful_then_broken() {
-    let at = |share: f64| {
-        let mut m = fine();
-        m.errors.with_errors = (m.errors.sessions as f64 * share).round() as i64;
-        verdict(m)
-    };
-    assert_eq!(at(PAINFUL_ERRORS / 2.0).verdict, Verdict::Healthy);
-    let painful = at(0.33);
-    assert_eq!(painful.verdict, Verdict::Painful);
-    assert!(
-        painful.summary.contains("one session in three"),
-        "{}",
-        painful.summary
+    assert_eq!(
+        health(m.clone()).summary,
+        "Nobody used it in the last 30 days."
     );
-    assert_eq!(at(BROKEN_ERRORS).verdict, Verdict::Broken);
-
-    // Too few sessions: no error rule, and said.
-    let mut m = fine();
-    m.errors = Errors {
-        sessions: MIN_SESSIONS - 1,
-        with_errors: MIN_SESSIONS - 1,
-        ..Errors::default()
-    };
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::Healthy);
-    assert!(h.unchecked.iter().any(|u| u.starts_with("Errors")));
+    m.retiring = true;
+    assert!(health(m).summary.contains("the map says it is retiring"));
 }
 
 #[test]
-fn a_wide_friction_a_poor_page_or_low_ratings_each_make_it_painful() {
-    // A friction under the card thresholds, or a long pause, does not.
-    let mut m = fine();
-    if let Some(s) = m.struggle.as_mut() {
-        s.groups = vec![
-            group(Kind::DeadClick, frictions::CARD_SESSIONS - 1, 0.5),
-            group(Kind::Idle, 40, 0.9),
-        ];
-    }
-    assert_eq!(verdict(m).verdict, Verdict::Healthy);
-
-    let mut m = fine();
-    if let Some(s) = m.struggle.as_mut() {
-        s.groups = vec![group(Kind::DeadClick, 34, 0.4)];
-    }
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::Painful);
-    assert!(
-        h.reasons.iter().any(|r| r.contains("“Continue”")),
-        "{:?}",
-        h.reasons
-    );
-
+fn a_poor_page_says_its_cause_and_keeps_the_public_rating() {
     let mut m = fine();
     m.pages[0].rating = "poor";
     m.pages[0].p75 = Some(6000.0);
@@ -214,31 +189,17 @@ fn a_wide_friction_a_poor_page_or_low_ratings_each_make_it_painful() {
         Some(("server", Some(1300.0))),
         None,
     ));
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::Painful);
+    m.speed = Some((6000.0, 100));
+    let h = health(m);
     assert!(
-        h.reasons.iter().any(|r| r.contains("server takes")),
+        h.facts.iter().any(|r| r.contains("server takes")),
         "{:?}",
-        h.reasons
+        h.facts
     );
-
-    let mut m = fine();
-    m.said = Some(Said {
-        total: 8,
-        rated: MIN_RATINGS,
-        mean: Some(2.4),
-        latest: None,
-    });
-    assert_eq!(verdict(m).verdict, Verdict::Painful);
-    // Too few ratings: not a reason.
-    let mut m = fine();
-    m.said = Some(Said {
-        total: 2,
-        rated: MIN_RATINGS - 1,
-        mean: Some(1.0),
-        latest: None,
-    });
-    assert_eq!(verdict(m).verdict, Verdict::Healthy);
+    assert_eq!(
+        (h.signals[3].change.as_str(), h.signals[3].tone),
+        ("Poor", "bad")
+    );
 }
 
 #[test]
@@ -258,52 +219,52 @@ fn slowness_is_explained_by_its_cause() {
 }
 
 #[test]
-fn a_measure_that_cannot_be_read_is_said_and_the_others_still_judge() {
-    // Errors everywhere, but unread: never a verdict on them, never zero.
+fn a_measure_that_cannot_be_read_is_said_and_never_reads_as_zero() {
     let mut m = fine();
     m.errors.with_errors = m.errors.sessions;
     m.unread = vec![Unread::Errors, Unread::Speed, Unread::Roles];
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    let h = health(m);
     for x in [Unread::Errors, Unread::Speed, Unread::Roles] {
         assert!(h.unchecked.contains(&x.sentence().to_owned()), "{x:?}");
     }
-    assert!(!h.unchecked.iter().any(|u| u.contains("too few page speed")));
+    assert!(!h.unchecked.iter().any(|u| u.contains("no page speed")));
+    assert!(!h.facts.iter().any(|f| f.contains("hit an error")));
     for label in ["Sessions with errors", "Speed"] {
         let s = h.signals.iter().find(|s| s.label == label).unwrap();
         assert_eq!((s.value.as_str(), s.change.as_str()), ("—", "Unavailable"));
-        assert!(!s.counts);
     }
     assert_eq!(h.unread.len(), 3);
 
-    // Without who used it, no verdict, and it says why.
+    // Without who used it, the summary says why.
     let mut m = fine();
     m.unread = vec![Unread::Adoption];
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::NotEnoughData);
+    let h = health(m);
     assert!(h.summary.contains("could not be read"), "{}", h.summary);
     assert_eq!(h.signals[0].change, "Unavailable");
 }
 
 #[test]
-fn a_painful_group_ranked_below_the_list_still_counts_and_is_listed() {
-    // Five small groups rank first; the wide one comes sixth.
-    let mut groups: Vec<Group> = (0..MAX_GROUPS)
-        .map(|_| group(Kind::DeadClick, 2, 0.5))
-        .collect();
-    groups.push(group(Kind::Rage, 8, 0.3));
+fn the_groups_listed_are_the_first_ones_and_the_first_is_a_fact() {
     let mut m = fine();
     m.struggle = Some(Struggle {
         seen: 60,
         touched: 20,
         touched_before: 3,
-        groups,
+        groups: (0..=MAX_GROUPS)
+            .map(|i| group(Kind::DeadClick, 20 - i, 0.5))
+            .collect(),
         ..Struggle::default()
     });
-    let h = verdict(m);
-    assert_eq!(h.verdict, Verdict::Painful, "{:?}", h.reasons);
+    let h = health(m);
     assert_eq!(h.frictions.len(), MAX_GROUPS);
-    assert_eq!(h.frictions[MAX_GROUPS - 1].kind, Kind::Rage);
+    assert_eq!(h.frictions[0].sessions, 20);
+    assert!(
+        h.facts
+            .iter()
+            .any(|f| f.contains("“Continue”") && f.contains("20 sessions recorded")),
+        "{:?}",
+        h.facts
+    );
 }
 
 /// `n` events of feature `key` on `path` in `env`, an hour ago.
@@ -375,111 +336,107 @@ fn state<'a>(h: &'a FeatureHealth, measure: &str) -> &'a TargetCheck {
 }
 
 #[test]
-fn completion_under_its_target_is_used_but_painful_and_named() {
+fn a_missed_target_is_said_with_its_value_and_its_sample() {
     let mut m = fine();
     m.completion = Some(Completion {
         sessions: 100,
         completed: 60,
         ..Completion::default()
     });
-    let h = verdict(with(
-        m.clone(),
-        openlens_featuremap::Targets {
-            completion: Some(0.8),
-            ..no_targets()
-        },
-    ));
-    assert_eq!(h.verdict, Verdict::Painful);
-    assert_eq!(state(&h, "completion").state, targets::MISSED);
-    assert!(
-        h.reasons.iter().any(|r| r
-            == "60% of the sessions that used it completed its task, under its target of 80% (60 of 100, last 30 days)."),
-        "{:?}",
-        h.reasons
+    let held_to = |completion: f64| {
+        health(with(
+            m.clone(),
+            openlens_featuremap::Targets {
+                completion: Some(completion),
+                ..no_targets()
+            },
+        ))
+    };
+    let h = held_to(0.8);
+    let c = state(&h, "completion");
+    assert_eq!(
+        (c.state, c.value, c.sample),
+        (targets::MISSED, Some(0.6), 100)
+    );
+    let (lo, hi) = c.interval.unwrap();
+    assert!(lo < 0.6 && 0.6 < hi, "{c:?}");
+    assert_eq!(
+        h.missed,
+        [
+            "60% of the sessions that used it completed its task, under its target of 80% (60 of 100, last 30 days)."
+        ]
     );
     assert!(
-        h.summary
-            .contains("only 60% of its sessions complete its task"),
+        h.summary.ends_with("; it misses its target."),
         "{}",
         h.summary
     );
 
-    // Met: healthy, and the summary says so.
-    let h = verdict(with(
-        m,
-        openlens_featuremap::Targets {
-            completion: Some(0.6),
-            ..no_targets()
-        },
-    ));
-    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
+    let h = held_to(0.6);
     assert_eq!(state(&h, "completion").state, targets::MET);
-    assert!(h.summary.contains("it meets its target"), "{}", h.summary);
+    assert!(h.missed.is_empty());
+    assert!(
+        h.summary.ends_with("; it meets its target."),
+        "{}",
+        h.summary
+    );
 }
 
 #[test]
-fn a_target_on_too_small_a_sample_is_unchecked_never_met() {
+fn a_target_is_checked_from_the_first_value_and_not_without_one() {
+    // Six sessions: compared, with a wide interval beside the value.
     let mut m = fine();
     m.completion = Some(Completion {
-        sessions: MIN_SESSIONS - 4,
-        completed: MIN_SESSIONS - 4,
+        sessions: 6,
+        completed: 3,
         ..Completion::default()
     });
     m.said = Some(Said {
         total: 3,
-        rated: 3,
-        mean: Some(2.0),
+        rated: 0,
+        mean: None,
         latest: None,
     });
-    let h = verdict(with(
-        m,
-        openlens_featuremap::Targets {
-            completion: Some(0.8),
-            rating: Some(4.0),
-            ..no_targets()
-        },
-    ));
-    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
-    assert_eq!(state(&h, "completion").state, targets::UNCHECKED);
+    let t = openlens_featuremap::Targets {
+        completion: Some(0.8),
+        rating: Some(4.0),
+        ..no_targets()
+    };
+    let h = health(with(m.clone(), t));
+    let c = state(&h, "completion");
+    assert_eq!((c.state, c.sample), (targets::MISSED, 6));
+    let (lo, hi) = c.interval.unwrap();
+    assert!(hi - lo > 0.4, "{c:?}");
+    // No rating at all: not checked, never met.
     assert_eq!(state(&h, "rating").state, targets::UNCHECKED);
-    assert!(
-        h.unchecked.iter().any(|u| u
-            == "Task completion target (80%): only 6 sessions used it in the last 30 days, 10 are needed."),
-        "{:?}",
-        h.unchecked
-    );
     assert!(
         h.unchecked
             .iter()
-            .any(|u| u.starts_with("Mean rating target (4.0 / 5): only 3 ratings")),
+            .any(|u| u == "Mean rating target (4.0 / 5): no rating in the last 30 days."),
         "{:?}",
         h.unchecked
     );
     // The rating target replaced the generic line, not added to it.
     assert!(!h.unchecked.iter().any(|u| u.starts_with("Feedback")));
-    assert!(!h.summary.contains("meets"), "{}", h.summary);
+    assert!(
+        h.summary
+            .ends_with("; 0 of its 2 targets met, 1 missed, 1 not checked."),
+        "{}",
+        h.summary
+    );
 
-    // Too few people: nothing is judged, no draft either.
-    let mut m = fine();
-    m.use_.active = MIN_ACTIVE - 1;
-    let h = verdict(with(
-        m,
-        openlens_featuremap::Targets {
-            error_free_sessions: Some(0.99),
-            ..no_targets()
-        },
-    ));
-    assert_eq!(h.verdict, Verdict::NotEnoughData);
-    assert_eq!(state(&h, "error_free_sessions").state, targets::UNCHECKED);
-    assert!(h.target_drafts.is_empty());
+    // No session: nothing to compare.
+    m.completion = Some(Completion::default());
+    let h = health(with(m, t));
+    assert_eq!(state(&h, "completion").state, targets::UNCHECKED);
 }
 
 #[test]
-fn a_target_replaces_only_the_rule_it_matches() {
+fn a_target_colours_its_own_measure_only() {
     let errors = |with_errors: i64, target: f64| {
         let mut m = fine();
         m.errors.with_errors = with_errors;
-        verdict(with(
+        health(with(
             m,
             openlens_featuremap::Targets {
                 error_free_sessions: Some(target),
@@ -487,59 +444,28 @@ fn a_target_replaces_only_the_rule_it_matches() {
             },
         ))
     };
-    // Looser than the fixed rule: 6% of sessions with an error is fine
-    // for a feature held to 90% without one.
-    let h = errors(12, 0.9);
-    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
-    assert_ne!(h.signals[1].tone, "bad");
-    // Stricter: 2% is painful for one held to 99%, and the reason says so.
+    assert_eq!(errors(12, 0.9).signals[1].tone, "good");
     let h = errors(4, 0.99);
-    assert_eq!(h.verdict, Verdict::Painful);
     assert_eq!(h.signals[1].tone, "bad");
-    assert!(
-        h.reasons[0].ends_with("; its target is 99% of sessions without an error."),
-        "{:?}",
-        h.reasons
-    );
-    // Half of the sessions with an error is still broken, whatever the
-    // target: no target hides a broken feature.
-    assert_eq!(errors(110, 0.4).verdict, Verdict::Broken);
+    assert_eq!(h.signals[4].tone, "muted");
+    assert_eq!(h.missed.len(), 1);
 
-    // A stopped success event too, with every target met.
-    let mut m = fine();
-    m.use_.success = Some((0, MIN_USERS));
-    let h = verdict(with(
-        m,
-        openlens_featuremap::Targets {
-            error_free_sessions: Some(0.9),
-            rating: Some(4.0),
-            ..no_targets()
-        },
-    ));
-    assert_eq!(h.verdict, Verdict::Broken);
-    assert!(h.targets.iter().all(|c| c.state == targets::MET));
-
-    // A rating target replaces the under-3 rule.
-    let h = verdict(with(
+    let h = health(with(
         fine(),
         openlens_featuremap::Targets {
             rating: Some(4.5),
             ..no_targets()
         },
     ));
-    assert_eq!(h.verdict, Verdict::Painful);
-    assert!(
-        h.reasons
-            .iter()
-            .any(|r| r == "Users rate it 4.2 out of 5, under its target of 4.5 / 5 (10 ratings, last 30 days)."),
-        "{:?}",
-        h.reasons
+    assert_eq!(
+        h.missed,
+        ["Users rate it 4.2 out of 5, under its target of 4.5 / 5 (10 rated, last 30 days)."]
     );
     assert_eq!(h.signals[4].tone, "bad");
 }
 
 #[test]
-fn speed_targets_are_judged_page_by_page() {
+fn speed_targets_are_checked_page_by_page() {
     let mut m = fine();
     m.pages.push(PageHealth {
         path: "/checkout/pay".into(),
@@ -555,44 +481,42 @@ fn speed_targets_are_judged_page_by_page() {
         lcp_p75_ms: Some(2500.0),
         ..no_targets()
     };
-    // The fixed rule only flags a poor page; the target flags this one.
-    assert_eq!(verdict(m.clone()).verdict, Verdict::Healthy);
-    let h = verdict(with(m.clone(), lcp));
-    assert_eq!(h.verdict, Verdict::Painful);
+    let h = health(with(m.clone(), lcp));
     let c = state(&h, "lcp_p75_ms");
     assert_eq!(
         (c.state, c.page.as_deref(), c.sample),
         (targets::MISSED, Some("/checkout/pay"), 20)
     );
-    assert!(
-        h.reasons.iter().any(|r| r
-            == "On /checkout/pay, one visit in four waits 2.6 s or more for the main content, above its target of 2.5 s (last 30 days)."),
-        "{:?}",
-        h.reasons
+    assert_eq!(
+        h.missed,
+        [
+            "On /checkout/pay, one visit in four waits 2.6 s or more for the main content, above its target of 2.5 s (20 measured, last 30 days)."
+        ]
     );
     assert_eq!(h.signals[3].change, "Over target");
 
-    // A page with too few measurements does not miss it.
-    m.pages[1].samples = crate::insights::MIN_GROUP - 1;
-    let h = verdict(with(m.clone(), lcp));
-    assert_eq!(h.verdict, Verdict::Healthy, "{:?}", h.reasons);
-    assert_eq!(state(&h, "lcp_p75_ms").page.as_deref(), Some("/checkout"));
+    // Under it everywhere: met, judged on the slowest page.
+    m.pages[1].p75 = Some(2400.0);
+    let h = health(with(m.clone(), lcp));
+    assert_eq!(
+        state(&h, "lcp_p75_ms").page.as_deref(),
+        Some("/checkout/pay")
+    );
     assert_eq!(h.signals[3].change, "On target");
 
-    // The response to a click is an added check.
-    let h = verdict(with(
+    // The response to a click is its own check.
+    let h = health(with(
         m,
         openlens_featuremap::Targets {
             inp_p75_ms: Some(200.0),
             ..no_targets()
         },
     ));
-    assert_eq!(h.verdict, Verdict::Painful);
-    assert!(
-        h.reasons.iter().any(|r| r
-            == "On /checkout/pay, one click in four waits 350 ms or more for the page to respond, above its target of 200 ms (last 30 days)."),
-        "{:?}",
-        h.reasons
+    assert_eq!(
+        h.missed,
+        [
+            "On /checkout/pay, one click in four waits 350 ms or more for the page to respond, above its target of 200 ms (30 measured, last 30 days)."
+        ]
     );
 }
 
@@ -606,7 +530,7 @@ fn drafts_hold_it_to_its_last_days_and_never_lower_a_bar() {
     });
     m.pages[0].inp_p75 = Some(180.0);
     m.pages[0].inp_samples = 40;
-    let d = verdict(m.clone()).target_drafts;
+    let d = health(m.clone()).target_drafts;
     // 120 of 150: the Wilson lower bound is 72.9%; 200 of 200 without an
     // error: 98.1%.
     assert_eq!(d.completion, Some(0.72));
@@ -615,7 +539,7 @@ fn drafts_hold_it_to_its_last_days_and_never_lower_a_bar() {
     assert_eq!(d.inp_p75_ms, Some(200.0));
     assert_eq!(d.rating, Some(4.0));
 
-    // A draft is offered only when stricter than the bar it has today.
+    // A draft is offered only when stricter than the target it has.
     let t = openlens_featuremap::Targets {
         completion: Some(0.75),
         error_free_sessions: Some(0.99),
@@ -623,70 +547,36 @@ fn drafts_hold_it_to_its_last_days_and_never_lower_a_bar() {
         inp_p75_ms: Some(300.0),
         rating: Some(3.5),
     };
-    let d = verdict(with(m.clone(), t)).target_drafts;
+    let d = health(with(m, t)).target_drafts;
     assert_eq!(d.completion, None);
     assert_eq!(d.error_free_sessions, None);
     assert_eq!(d.lcp_p75_ms, None);
     assert_eq!(d.inp_p75_ms, Some(200.0));
     assert_eq!(d.rating, Some(4.0));
-
-    // Nor where the fixed rule already flags it: a poor page, a share of
-    // errors that is painful, a rating under 3.
-    m.pages[0].p75 = Some(5000.0);
-    m.pages[0].rating = "poor";
-    m.errors.with_errors = 20;
-    m.said = Some(Said {
-        total: 10,
-        rated: 10,
-        mean: Some(2.6),
-        latest: None,
-    });
-    let d = verdict(m).target_drafts;
-    assert_eq!(
-        (d.lcp_p75_ms, d.error_free_sessions, d.rating),
-        (None, None, None)
-    );
 }
 
 #[test]
-fn how_people_feel_is_a_sixth_signal_that_never_changes_the_verdict() {
-    // #1120: unhappy answers on its pages are said, never judged (#1084,
-    // question 6).
+fn how_people_feel_is_a_sixth_signal_with_its_range() {
+    // #1120, #1147: the score and its range, whatever the answers.
     use crate::mood_score::{Answers, MoodScore};
-    let unhappy = Answers {
-        levels: [20, 5, 5],
-        shown: 60,
+    let felt = |levels, shown| {
+        health(Measures {
+            mood: MoodScore::of(Answers { levels, shown }, Answers::default()),
+            ..fine()
+        })
     };
-    let h = verdict(Measures {
-        mood: MoodScore::of(unhappy, Answers::default()),
-        ..fine()
-    });
-    assert_eq!(h.verdict, verdict(fine()).verdict);
-    assert_eq!(verdict(fine()).signals.len(), 5);
+    let h = felt([20, 5, 5], 60);
     assert_eq!(h.signals.len(), 6);
     let s = &h.signals[5];
     assert_eq!(
-        (s.label, s.value.as_str(), s.tone, s.counts),
-        ("How people feel", "−50", "warn", false),
+        (s.label, s.value.as_str(), s.tone),
+        ("How people feel", "−50", "muted"),
         "{s:?}"
     );
     assert!(s.detail.starts_with("Range −"), "{s:?}");
     assert_eq!(h.measures.mood.as_ref().map(|x| x.answers), Some(30));
-    // Too few answers: said, with what it still needs.
-    let mut few = verdict(Measures {
-        mood: MoodScore::of(
-            Answers {
-                levels: [1, 1, 1],
-                shown: 9,
-            },
-            Answers::default(),
-        ),
-        ..fine()
-    });
-    let s = few.signals.pop().unwrap();
-    assert_eq!(
-        (s.value.as_str(), s.change.as_str()),
-        ("—", "Not enough answers")
-    );
-    assert!(s.detail.starts_with("3 of the 10 needed"), "{s:?}");
+    let few = felt([1, 1, 1], 9);
+    let s = &few.signals[5];
+    assert_ne!(s.value, "—", "{s:?}");
+    assert!(s.detail.ends_with("3 answers"), "{s:?}");
 }

@@ -53,32 +53,34 @@ fn projects_the_trend_to_the_deadline() {
         guardrails: Vec::new(),
         releases: None,
     };
-    // Falling 0.02 a month: reaches 0.04 by June → on track.
+    // Falling 0.02 a month: near 0.02 by June, past the target.
     let falling = s(&[
         ("2026-01-01", 0.12),
         ("2026-02-01", 0.10),
         ("2026-03-01", 0.08),
     ]);
-    assert_eq!(status(&g, Some(0.08), &falling, today).0, Status::OnTrack);
-    // Flat at 0.08 → off track (60% above the target).
+    let (st, at) = status(&g, Some(0.08), &falling, today);
+    assert_eq!(st, Status::Open);
+    assert!(at.is_some_and(|v| v < g.target), "{at:?}");
+    // Flat at 0.08: the line stays there, and no word is put on it.
     let flat = s(&[
         ("2026-01-01", 0.08),
         ("2026-02-01", 0.08),
         ("2026-03-01", 0.08),
     ]);
-    assert_eq!(status(&g, Some(0.08), &flat, today).0, Status::OffTrack);
-    // Close: projected 0.054 → at risk.
-    let close = s(&[
-        ("2026-01-01", 0.058),
-        ("2026-02-01", 0.057),
-        ("2026-03-01", 0.056),
-    ]);
-    assert_eq!(status(&g, Some(0.056), &close, today).0, Status::AtRisk);
-    assert_eq!(status(&g, Some(0.04), &flat, today).0, Status::Reached);
+    let (st, at) = status(&g, Some(0.08), &flat, today);
+    assert_eq!(st, Status::Open);
+    assert!(at.is_some_and(|v| (v - 0.08).abs() < 1e-9), "{at:?}");
+    // Two points give no projection; reached and missed are facts.
     assert_eq!(
-        status(&g, Some(0.08), &flat[..2], today).0,
-        Status::NotEnoughData
+        status(&g, Some(0.08), &flat[..2], today),
+        (Status::Open, None)
     );
+    assert_eq!(status(&g, Some(0.04), &flat, today).0, Status::Reached);
+    let late = NaiveDate::from_ymd_opt(2026, 6, 2).unwrap_or_default();
+    assert_eq!(status(&g, Some(0.08), &flat, late).0, Status::Missed);
+    assert_eq!(status(&g, Some(0.05), &flat, late).0, Status::Reached);
+    assert_eq!(status(&g, None, &flat, late).0, Status::NotMeasured);
 }
 
 #[test]
@@ -105,10 +107,10 @@ fn guardrails_breach_when_worse_than_the_limit() {
 #[test]
 fn objectives_take_their_worst_key_result() {
     assert_eq!(
-        objective_status(&[Status::Reached, Status::AtRisk, Status::OnTrack]),
-        Status::AtRisk
+        objective_status(&[Status::Reached, Status::Missed, Status::Open]),
+        Status::Missed
     );
-    assert_eq!(objective_status(&[]), Status::NotEnoughData);
+    assert_eq!(objective_status(&[]), Status::NotMeasured);
 }
 
 #[test]

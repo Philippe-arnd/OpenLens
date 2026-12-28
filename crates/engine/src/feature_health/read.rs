@@ -291,14 +291,13 @@ pub(crate) async fn speed(
         .filter(|(_, n)| *n > 0);
 
     // The part of LCP that weighs most in each page's slow measurements.
-    let min = crate::insights::MIN_GROUP;
     let mut measured: BTreeMap<String, Lcp> = BTreeMap::new();
     for r in &rows {
         let (Some(path), Some(p75)) = (text(r, "path"), part(r, "p75")) else {
             continue;
         };
         let timed = int(r, "timed");
-        let phase = if timed >= min {
+        let phase = if timed > 0 {
             PHASES
                 .iter()
                 .filter(|p| p.vital == "LCP")
@@ -324,8 +323,7 @@ pub(crate) async fn speed(
     let by_ttfb: Vec<String> = measured
         .iter()
         .filter(|(_, m)| {
-            matches!(rate(Some(m.p75), m.n), "poor" | "needs-improvement")
-                && m.phase == Some("ttfb")
+            matches!(rate(Some(m.p75)), "poor" | "needs-improvement") && m.phase == Some("ttfb")
         })
         .map(|(p, _)| p.clone())
         .collect();
@@ -336,7 +334,7 @@ pub(crate) async fn speed(
         .map(|(path, events)| {
             let m = measured.get(path);
             let (p75, samples) = m.map_or((None, 0), |m| (Some(m.p75), m.n));
-            let rating = rate(p75, samples);
+            let rating = rate(p75);
             let cause = m
                 .filter(|_| matches!(rating, "poor" | "needs-improvement"))
                 .map(|m| {

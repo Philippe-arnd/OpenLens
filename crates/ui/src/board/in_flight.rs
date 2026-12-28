@@ -79,9 +79,8 @@ fn more(n: usize) -> Markup {
 
 fn status_tag(status: &str) -> Markup {
     let tone = match status {
-        "reached" | "on track" => "good",
-        "at risk" => "warn",
-        "off track" => "bad",
+        "reached" => "good",
+        "missed" => "bad",
         _ => "info",
     };
     html! { span class={ "tag tone-" (tone) } { (status) } }
@@ -338,7 +337,7 @@ mod tests {
             target: 0.05,
             deadline: "2027-01-31".into(),
             current: Some(current),
-            status: Some("on track".into()),
+            status: Some("open".into()),
         };
         let measured = |stage: Stage| Measured {
             title: "Fix checkout".into(),
@@ -398,7 +397,7 @@ mod tests {
             g.contains("2 goals") && g.contains(&pct(0.09)) && g.contains(&pct(0.06)),
             "{g}"
         );
-        assert!(g.contains(&pct(0.05)) && g.contains("on track"), "{g}");
+        assert!(g.contains(&pct(0.05)) && g.contains("open"), "{g}");
         let widths: Vec<f64> = g
             .split(r#"class="fg" width=""#)
             .skip(1)

@@ -1,14 +1,16 @@
-//! A person's story (#1063, UI v3 D5): whether they are at risk of
-//! leaving and why, their lifecycle stage, where they first came from,
+//! A person's story (#1063, UI v3 D5): whether they left, how active they
+//! were in the last churn window against the one before, their lifecycle
+//! stage, where they first came from,
 //! their account's health, their latest recorded session with its
 //! frictions, and the features they use. `explore.person` returns it, so
 //! the person page, the REST timeline and the MCP `user_timeline` read the
 //! same words.
 //!
-//! Nothing here is a new rule: at risk and churned are the churn
-//! section's ([`crate::churn::is_at_risk`], `churn_after_days`, the map's
-//! `churn_event`), the stage is the lifecycle's (D-111, #714), the account
-//! state is account health's (D-117, accounts under 3 users never named),
+//! Nothing here is a new rule, and nothing says who is about to leave
+//! (D-217): churned is the owner's definition (`churn_after_days`, the
+//! map's `churn_event`), the stage is the lifecycle's (D-111, #714), the
+//! account's numbers are account health's (accounts under 3 users never
+//! named),
 //! and the frictions are the session digest's, from the cache the
 //! frictions report keeps next to each recording (D-155). Frictions come
 //! from recordings, so only a session of the last
@@ -22,7 +24,7 @@ use openlens_meta::Person;
 use openlens_replay::Summary;
 use serde::Serialize;
 
-use crate::accounts::{self, AccountState};
+use crate::accounts;
 use crate::commands::Host;
 use crate::frictions::{self, Spot, derive};
 use crate::session_digest::{self, Kind};
@@ -33,15 +35,12 @@ pub const FEATURES: usize = 8;
 /// The most frictions of the latest session returned.
 pub const MAX_FRICTIONS: usize = 50;
 
-/// Whether a person is leaving, by the churn section's rules.
+/// Whether a person left, by the owner's definition of churn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Risk {
-    /// Neither at risk nor churned.
-    Steady,
-    /// Quiet for over half the churn window and less active than in the
-    /// window before ([`crate::churn::is_at_risk`]).
-    AtRisk,
+pub enum Standing {
+    /// Not churned.
+    Active,
     /// No interaction for longer than the churn window, or sent the map's
     /// `churn_event`.
     Churned,
@@ -83,12 +82,16 @@ pub struct FirstTouch {
 pub struct AccountNote {
     /// The account as the app sends it.
     pub account: String,
-    /// Its state.
-    pub state: AccountState,
     /// Its known users.
     pub users: i64,
     /// Of them, active in the last 30 days.
     pub active: i64,
+    /// The change of its share of active users against the 30 days
+    /// before, −1 to 1.
+    pub change: f64,
+    /// Whole days since its last activity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idle_days: Option<i64>,
 }
 
 /// One friction of the latest session.
@@ -147,10 +150,10 @@ pub struct FeatureUse {
 /// A person's story.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Story {
-    /// At risk, churned or steady; none for an anonymous visitor.
+    /// Active or churned; none for an anonymous visitor.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub risk: Option<Risk>,
-    /// Why, in a few sentences, when at risk or churned.
+    pub standing: Option<Standing>,
+    /// What says they churned, in a few sentences.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub why: Vec<String>,
     /// Days since their last active day; none without an interaction in
@@ -159,6 +162,10 @@ pub struct Story {
     pub idle_days: Option<i64>,
     /// The churn window (`churn_after_days`).
     pub churn_days: i64,
+    /// Days they were active on in the last `churn_days`.
+    pub recent_days: i64,
+    /// The same, in the window before.
+    pub before_days: i64,
     /// Their lifecycle stage.
     pub stage: Stage,
     /// The stage in words.
@@ -323,21 +330,20 @@ pub async fn read(
     Ok((out, touch, features))
 }
 
-/// At risk, churned or steady, by the churn section's rules. Without an
+/// Active or churned, by the owner's definition. Without an
 /// interaction in production over 90 days, they are judged only when
 /// nothing at all was seen of them (`seen`: an event of any kind, in any
 /// environment, in that time): an `$identify` or an error alone, or
 /// events outside production, are no reason to call them gone, so they
 /// get no judgement.
 #[must_use]
-pub fn risk(f: &Facts, c: i64, seen: bool) -> Option<Risk> {
+pub fn standing(f: &Facts, seen: bool) -> Option<Standing> {
     match f.idle {
-        _ if f.cancelled => Some(Risk::Churned),
-        Some(_) if f.gone => Some(Risk::Churned),
-        Some(idle) if crate::churn::is_at_risk(idle, c, f.recent, f.before) => Some(Risk::AtRisk),
-        Some(_) => Some(Risk::Steady),
+        _ if f.cancelled => Some(Standing::Churned),
+        Some(_) if f.gone => Some(Standing::Churned),
+        Some(_) => Some(Standing::Active),
         None if seen => None,
-        None => Some(Risk::Churned),
+        None => Some(Standing::Churned),
     }
 }
 
@@ -348,7 +354,7 @@ pub fn risk(f: &Facts, c: i64, seen: bool) -> Option<Risk> {
 pub fn stage(
     map: Option<&FeatureMap>,
     identified: bool,
-    risk: Option<Risk>,
+    risk: Option<Standing>,
     activated: bool,
     plan: Option<&str>,
 ) -> (Stage, String) {
@@ -359,7 +365,7 @@ pub fn stage(
         .is_some_and(|(_, p)| p.paid);
     let (s, words) = if !identified {
         (Stage::Visitor, "visitor, never logged in")
-    } else if risk == Some(Risk::Churned) {
+    } else if risk == Some(Standing::Churned) {
         (Stage::Churned, "churned")
     } else if paying {
         (Stage::Paying, "paying")
@@ -425,12 +431,12 @@ fn worst(frictions: &[Friction]) -> Option<String> {
     ))
 }
 
-/// Why they are at risk or churned, in a few sentences: their activity
-/// against the window before, the friction they met most in their latest
-/// session, and their account when it is at risk or inactive too.
+/// What says they churned, in a few sentences: how long nothing was seen,
+/// the friction they met most in their latest session, and their account's
+/// active users.
 #[must_use]
 pub fn why(
-    risk: Risk,
+    standing: Standing,
     f: &Facts,
     c: i64,
     churn_event: Option<&str>,
@@ -438,35 +444,30 @@ pub fn why(
     account: Option<&AccountNote>,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    match (risk, f.idle) {
-        (Risk::Steady, _) => return out,
-        (Risk::Churned, _) if f.cancelled => out.push(format!(
+    match (standing, f.idle) {
+        (Standing::Active, _) => return out,
+        (Standing::Churned, _) if f.cancelled => out.push(format!(
             "Sent {}, which counts as leaving.",
             churn_event.unwrap_or("the cancel event")
         )),
-        (Risk::Churned, Some(idle)) => out.push(format!(
+        (Standing::Churned, Some(idle)) => out.push(format!(
             "Nothing for {}, past the {}-day churn window.",
             days(idle),
             c
         )),
-        (Risk::Churned, None) => out.push("No activity in the last 90 days.".to_owned()),
-        (Risk::AtRisk, idle) => out.push(format!(
-            "Active on {} of the {c} days before, {} in the last {c}; nothing for {}.",
-            f.before,
-            f.recent,
-            days(idle.unwrap_or(0))
-        )),
+        (Standing::Churned, None) => out.push("No activity in the last 90 days.".to_owned()),
     }
     if let Some(s) = latest.and_then(|l| l.frictions.as_deref()).and_then(worst) {
         out.push(s);
     }
-    match account.map(|a| (a.state, a.account.as_str())) {
-        Some((AccountState::AtRisk, a)) => out.push(format!("{a} is at risk too.")),
-        Some((AccountState::Inactive, a)) => out.push(format!(
-            "{a} has had no active user for {} days.",
-            accounts::INACTIVE_DAYS
-        )),
-        _ => {}
+    if let Some(a) = account {
+        out.push(format!(
+            "{}: {} of its {} users were active in the last {} days.",
+            a.account,
+            a.active,
+            a.users,
+            accounts::DAYS
+        ));
     }
     out
 }
@@ -555,12 +556,12 @@ pub(crate) async fn build<H: Host>(
     let c = m.map_or(14, |m| i64::from(m.churn_days()));
     let (facts, first_touch, features) = read(host.query(), project, m, who).await?;
     let seen = seen || facts.last_seen.is_some();
-    let risk = person.and_then(|_| risk(&facts, c, seen));
+    let standing = person.and_then(|_| standing(&facts, seen));
     let plan = plans
         .last()
         .map(|(p, _)| p.as_str())
         .or_else(|| person.and_then(|p| p.plan.as_deref()));
-    let (stage, stage_label) = stage(m, person.is_some(), risk, facts.activated, plan);
+    let (stage, stage_label) = stage(m, person.is_some(), standing, facts.activated, plan);
 
     // Their account, named only when it is listed (3 known users or more).
     let mut account = None;
@@ -576,18 +577,19 @@ pub(crate) async fn build<H: Host>(
             .filter(|(x, _, _)| x == a)
             .collect();
         let f = Filters::default();
-        if let Ok((activity, _)) =
-            accounts::activity(host.query(), project, &f, Utc::now(), Some(a)).await
+        let now = Utc::now();
+        if let Ok((activity, _)) = accounts::activity(host.query(), project, &f, now, Some(a)).await
         {
-            account = accounts::assemble(&known, &activity)
+            account = accounts::assemble(&known, &activity, now.date_naive())
                 .0
                 .into_iter()
                 .next()
                 .map(|h| AccountNote {
                     account: h.account,
-                    state: h.state,
                     users: h.users,
                     active: h.active,
+                    change: h.change,
+                    idle_days: h.idle_days,
                 });
         }
     }
@@ -629,7 +631,7 @@ pub(crate) async fn build<H: Host>(
             friction_count,
         });
     }
-    let why = risk.map_or_else(Vec::new, |r| {
+    let why = standing.map_or_else(Vec::new, |r| {
         why(
             r,
             &facts,
@@ -640,10 +642,12 @@ pub(crate) async fn build<H: Host>(
         )
     });
     Ok(Story {
-        risk,
+        standing,
         why,
         idle_days: facts.idle,
         churn_days: c,
+        recent_days: facts.recent,
+        before_days: facts.before,
         stage,
         stage_label,
         first_touch,
@@ -682,20 +686,18 @@ mod tests {
         }
     }
 
-    /// The churn section's rule decides: quieter than before and idle for
-    /// over half the window is at risk; as active as before is steady;
-    /// past the window is churned.
+    /// Only the owner's definition of churn says someone left: a person
+    /// who comes less than before is still active (D-217).
     #[test]
-    fn the_person_is_judged_by_the_churn_rule() {
-        assert_eq!(risk(&quiet(2, 10, 9), 14, true), Some(Risk::AtRisk));
-        assert_eq!(risk(&quiet(10, 10, 9), 14, true), Some(Risk::Steady));
-        assert_eq!(risk(&quiet(2, 10, 3), 14, true), Some(Risk::Steady));
-        assert_eq!(risk(&quiet(0, 10, 20), 14, true), Some(Risk::Churned));
+    fn only_the_churn_window_and_the_cancel_event_say_they_left() {
+        assert_eq!(standing(&quiet(2, 10, 9), true), Some(Standing::Active));
+        assert_eq!(standing(&quiet(10, 10, 9), true), Some(Standing::Active));
+        assert_eq!(standing(&quiet(0, 10, 20), true), Some(Standing::Churned));
         let cancelled = Facts {
             cancelled: true,
             ..quiet(10, 10, 1)
         };
-        assert_eq!(risk(&cancelled, 14, true), Some(Risk::Churned));
+        assert_eq!(standing(&cancelled, true), Some(Standing::Churned));
     }
 
     /// No interaction in production (just identified, only errors, or
@@ -708,14 +710,14 @@ mod tests {
             last_seen: Some("2026-12-22T10:00:00+00:00".into()),
             ..Facts::default()
         };
-        assert_eq!(risk(&none, 14, true), None);
-        assert_eq!(risk(&Facts::default(), 14, false), Some(Risk::Churned));
+        assert_eq!(standing(&none, true), None);
+        assert_eq!(standing(&Facts::default(), false), Some(Standing::Churned));
     }
 
-    /// The headline says why: the drop in activity, the friction met most
-    /// (idle left out) and the account when it is at risk too.
+    /// The headline says what is known: how long nothing was seen, the
+    /// friction met most (idle left out) and the account's users.
     #[test]
-    fn why_names_the_drop_the_worst_friction_and_the_account() {
+    fn why_names_the_silence_the_worst_friction_and_the_account() {
         let latest = LatestSession {
             session: "s1".into(),
             started: String::new(),
@@ -734,48 +736,20 @@ mod tests {
         };
         let acct = AccountNote {
             account: "Acme".into(),
-            state: AccountState::AtRisk,
             users: 5,
             active: 2,
+            change: -0.4,
+            idle_days: Some(1),
         };
-        let w = why(
-            Risk::AtRisk,
-            &quiet(2, 10, 9),
-            14,
-            None,
-            Some(&latest),
-            Some(&acct),
-        );
-        assert_eq!(w.len(), 3);
-        assert!(w[0].contains("nothing for 9 days"));
-        assert!(w[1].contains("dead click on /checkout twice"));
-        assert!(w[2].contains("Acme"));
-        let healthy = AccountNote {
-            state: AccountState::Healthy,
-            ..acct
-        };
-        assert!(
-            why(
-                Risk::Steady,
-                &quiet(10, 10, 1),
-                14,
-                None,
-                Some(&latest),
-                Some(&healthy)
-            )
-            .is_empty()
-        );
+        let told = |s: Standing, f: &Facts| why(s, f, 14, None, Some(&latest), Some(&acct));
+        let w = told(Standing::Churned, &quiet(0, 10, 20));
+        assert_eq!(w.len(), 3, "{w:?}");
+        assert!(w[0].contains("Nothing for 20 days"), "{w:?}");
+        assert!(w[1].contains("dead click on /checkout twice"), "{w:?}");
         assert_eq!(
-            why(
-                Risk::AtRisk,
-                &quiet(2, 10, 9),
-                14,
-                None,
-                None,
-                Some(&healthy)
-            )
-            .len(),
-            1
+            w[2],
+            "Acme: 2 of its 5 users were active in the last 30 days."
         );
+        assert!(told(Standing::Active, &quiet(2, 10, 9)).is_empty());
     }
 }

@@ -1,7 +1,7 @@
 //! What the board adds to its own numbers (#1060, UI v3 D1 and D6):
 //! the friction groups across recorded sessions ranked among its
 //! insights, as the agent's `board.insights` ranks them (#1012), and the
-//! accounts at risk for its tile. Both are read with the board, in the
+//! account numbers for its tile. Both are read with the board, in the
 //! background job that computes it (D-072), never per page view.
 
 use serde::Serialize;
@@ -69,40 +69,42 @@ impl Board {
     }
 }
 
-/// The *Accounts at risk* tile (D-117): of the accounts with
-/// [`crate::accounts::MIN_USERS`] known users or more, those at risk.
-/// Smaller accounts are never named nor judged.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct AccountsAtRisk {
-    /// Accounts at risk.
-    pub at_risk: usize,
-    /// Accounts judged (at risk, inactive or healthy).
+/// The *Active accounts* tile (D-117, D-216): of the accounts with
+/// [`crate::accounts::MIN_USERS`] known users or more, those with an
+/// active user in the last 30 days, and the largest falls. Smaller
+/// accounts are never named nor counted here.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AccountsTile {
+    /// Accounts with an active user.
+    pub active: usize,
+    /// Accounts listed: with enough known users.
     pub listed: usize,
-    /// The first accounts at risk, the steepest fall first (at most
-    /// [`AccountsAtRisk::NAMED`]).
-    pub names: Vec<String>,
+    /// The accounts whose share of active users fell the most against the
+    /// 30 days before, with the change (−1 to 0), at most
+    /// [`AccountsTile::NAMED`]; empty when none fell.
+    pub falls: Vec<(String, f64)>,
     /// More accounts than one read returns: the counts are partial.
     pub truncated: bool,
 }
 
-impl AccountsAtRisk {
+impl AccountsTile {
     /// Accounts the tile names.
     pub const NAMED: usize = 2;
 
-    /// The tile of account health `a`; none when no account is judged
-    /// (the app sends none, or every one has fewer than 3 users).
+    /// The tile of account health `a`, sorted by change; none when no
+    /// account is listed (the app sends none, or every one has fewer than
+    /// 3 users).
     #[must_use]
     pub fn of(a: &Accounts) -> Option<Self> {
-        let listed = a.at_risk + a.inactive + a.healthy;
-        (listed > 0).then(|| Self {
-            at_risk: a.at_risk,
-            listed,
-            names: a
+        (a.listed > 0).then(|| Self {
+            active: a.active,
+            listed: a.listed,
+            falls: a
                 .accounts
                 .iter()
-                .filter(|x| x.state == crate::accounts::AccountState::AtRisk)
+                .filter(|x| x.change < 0.0)
                 .take(Self::NAMED)
-                .map(|x| x.account.clone())
+                .map(|x| (x.account.clone(), x.change))
                 .collect(),
             truncated: a.truncated,
         })

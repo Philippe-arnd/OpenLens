@@ -1,7 +1,7 @@
-//! A feature's health on its page (#1062): the five signals behind the
-//! verdict, its quality targets (#1078), where people struggle on it, its
+//! A feature's health on its page (#1062): its signals, each with
+//! its sample, its quality targets (#1078), where people struggle on it, its
 //! pages with their speed and the cause of a slow one, who uses it and
-//! what changed it. The verdict and every word of it come from the
+//! what changed it. No verdict (#1147): every word comes from the
 //! engine's `features.health`; this file lays them out.
 
 use maud::{Markup, html};
@@ -21,14 +21,29 @@ fn tone(t: &str) -> &'static str {
     }
 }
 
-/// The verdict as a tag, beside the feature's name.
+/// How it does against its targets, as a tag beside its name: how many it
+/// misses, or that it meets them all. Nothing without a target, nor when
+/// one could not be checked: the tiles and the list say it.
+pub(crate) fn target_tag(checks: &[TargetCheck]) -> Markup {
+    let of = |state: &str| checks.iter().filter(|c| c.state == state).count();
+    let (missed, met) = (of(targets::MISSED), of(targets::MET));
+    html! {
+        @if missed > 0 {
+            " " span.tag.tone-bad { (missed) @if missed == 1 { " target missed" } @else { " targets missed" } }
+        } @else if met > 0 && met == checks.len() {
+            " " span.tag.tone-good { @if met == 1 { "Target met" } @else { "Targets met" } }
+        }
+    }
+}
+
+/// [`target_tag`] of a feature's health.
 pub(crate) fn tag(h: &FeatureHealth) -> Markup {
-    html! { span class={ "tag tone-" (h.tone) } { (h.label) } }
+    target_tag(&h.targets)
 }
 
 /// The five signals, with how people feel on its pages when they asked
-/// (#1120, never weighed), then why: the reasons, what could not be
-/// checked and the windows.
+/// (#1120), then the same in sentences: the missed targets, what was
+/// measured, what could not be checked and the windows.
 pub(crate) fn signals(h: &FeatureHealth) -> Markup {
     html! {
         section.signals aria-label="Feature health signals" {
@@ -41,11 +56,11 @@ pub(crate) fn signals(h: &FeatureHealth) -> Markup {
                 }
             }
         }
-        @if !h.reasons.is_empty() || !h.unchecked.is_empty() {
+        @if !h.missed.is_empty() || !h.facts.is_empty() || !h.unchecked.is_empty() {
             details.why {
-                summary { "Why this verdict" }
+                summary { "What was measured" }
                 ul {
-                    @for r in &h.reasons { li { (r) } }
+                    @for r in h.missed.iter().chain(&h.facts) { li { (r) } }
                     @for u in &h.unchecked { li.muted { "Not checked. " (u) } }
                 }
                 p.muted.small { (h.note) }
@@ -55,7 +70,7 @@ pub(crate) fn signals(h: &FeatureHealth) -> Markup {
 }
 
 /// One target's row: its value in its state's tone, the state with the
-/// target, and what it was judged on.
+/// target, and the sample behind it.
 fn target_row(c: &TargetCheck) -> (String, &'static str, String, String) {
     let value = c
         .value
@@ -81,7 +96,7 @@ fn target_row(c: &TargetCheck) -> (String, &'static str, String, String) {
 }
 
 /// Its quality targets (#1078, D-173), each met, missed or not checked;
-/// then the targets its last days support, stricter than its bar today,
+/// then the targets its last days support, stricter than its own today,
 /// for the agent to write into the map once a person accepts them. The
 /// map is edited in `openlens.features.yaml` or by the agent, not here.
 pub(crate) fn targets(h: &FeatureHealth) -> Markup {
@@ -93,7 +108,7 @@ pub(crate) fn targets(h: &FeatureHealth) -> Markup {
         section aria-labelledby="its-targets-h" {
             div.sec-head { h2 #its-targets-h { "Its targets" } span.lbl { "From the feature map, last " (DAYS) " days" } }
             @if h.targets.is_empty() {
-                p.empty-line { "No target in the feature map: it is judged with the fixed rules." }
+                p.empty-line { "No target in the feature map: nothing says how it should do." }
             } @else {
                 ul.card.struggle.its-pages role="list" {
                     @for c in &h.targets {
@@ -109,7 +124,7 @@ pub(crate) fn targets(h: &FeatureHealth) -> Markup {
             }
             @if !drafts.is_empty() {
                 p.small {
-                    "Its last " (DAYS) " days support stricter targets: "
+                    "Its last " (DAYS) " days support these targets: "
                     @for (i, (k, v)) in drafts.iter().enumerate() {
                         @if i > 0 { " · " }
                         code { (k) ": " (v) }
@@ -159,7 +174,7 @@ fn speed(p: &PageHealth) -> (String, &'static str, String) {
         ),
         "not measured" => ("—".to_owned(), "", "Not measured".to_owned()),
         NOT_READ => ("—".to_owned(), "", "Could not be read right now".to_owned()),
-        _ => (v, "", format!("Too few measurements ({})", p.samples)),
+        _ => (v, "", String::new()),
     }
 }
 

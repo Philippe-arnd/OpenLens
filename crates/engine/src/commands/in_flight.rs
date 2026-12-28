@@ -55,7 +55,7 @@ pub struct GoalProgress {
     pub deadline: String,
     /// Value at the last hourly pass; none before the first one.
     pub current: Option<f64>,
-    /// Status at the last hourly pass (`on track`…); none before it.
+    /// Status at the last hourly pass (`open`, `reached`…); none before it.
     pub status: Option<String>,
 }
 
@@ -311,7 +311,7 @@ mod tests {
         };
         set(
             "goals_snapshot",
-            serde_json::json!({ "rows": [["g2", 0.08, "on track"]], "suggestion": tip }),
+            serde_json::json!({ "rows": [["g2", 0.08, "open"]], "suggestion": tip }),
         );
         let empty = in_flight(&meta, &p, &Board::default());
         assert_eq!(empty.suggestion.as_ref(), Some(&tip));
@@ -357,7 +357,7 @@ mod tests {
         assert!(d.suggestion.is_none());
         assert_eq!(d.goals.len(), 2);
         assert!(d.goals[0].current.is_none() && d.goals[0].status.is_none());
-        assert_eq!(d.goals[1].status.as_deref(), Some("on track"));
+        assert_eq!(d.goals[1].status.as_deref(), Some("open"));
         assert!(d.goals[1].progress() > Some(0.0));
         // Filed tickets only, the unmeasured one first.
         let titles: Vec<&str> = d.tickets.iter().map(|t| t.title.as_str()).collect();

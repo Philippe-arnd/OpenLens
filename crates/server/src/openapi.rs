@@ -273,13 +273,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn",
         "read",
-        "Churn report and people at risk.",
+        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them.",
     ),
     (
         "GET",
         "/api/projects/{project}/goals",
         "read",
-        "Goals and their progress.",
+        "Goals and their progress: value, target, `gap`, days left, the projection at the deadline when there are 3 points, and a status that is a fact (reached, missed, open or not measured).",
     ),
     (
         "POST",
@@ -345,7 +345,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/accounts",
         "read",
-        "Account health when the app sends `account`, over the last 30 days in one environment (`env`, production by default): per account its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, each share with its 95% range (`<share>_range`), its plan (the one most of its users have) and its state (`healthy`, `at_risk`: the active share fell by a third or more or 25% of its users churned, `inactive`: no active user for 14 days). At risk first, then inactive, then healthy; `state` keeps one state, `limit` (1 to 500, default 50) caps the list. Accounts with fewer than 3 known users are only counted, together, under `small`. When the app sends invitations or `seats`: `team` per account (invitations sent and accepted, seats used and paid, members who reached a success event, days to 3 members) and the app's `invitations` (#1103).",
+        "Account health when the app sends `account`, over the last 30 days in one environment (`env`, production by default): per account its known users, active users and their share (and the share over the 30 days before), the weekly return of its users, churned users, each share with its 95% range (`<share>_range`), its plan (the one most of its users have), the `change` of the active share (−1 to 1), its last activity and the days since (`idle_days`). No state is given: `sort` picks the column (`users`, the default, `active`, `change`, `churned`, `last_active` or `name`), `idle_days` keeps the accounts without activity for that many days or more, `min_drop` those whose active share fell by that many points or more; `limit` (1 to 500, default 50) caps the list. `listed`, `active` and `matched` count the accounts before the filters, those with an active user and those the filters keep. Accounts with fewer than 3 known users are only counted, together, under `small`. When the app sends invitations or `seats`: `team` per account (invitations sent and accepted, seats used and paid, members who reached a success event, days to 3 members) and the app's `invitations` (#1103).",
     ),
     (
         "GET",
@@ -712,13 +712,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn/flags",
         "read",
-        "Flags made from the users at risk, with how many treated and held-out users were active in the last 7 days.",
+        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days.",
     ),
     (
         "POST",
         "/api/projects/{project}/churn/flags",
         "write",
-        "Make a flag, off, listing the users at risk now with a control group (`holdout`, percent, default 20, at most 50).",
+        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50).",
     ),
     (
         "GET",
@@ -820,7 +820,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/portfolio",
         "read",
-        "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, goals off track, open incidents, then activity), with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null with fewer than 5 sessions, `not_enough_data` says why), the latest production release and verdict, goals at risk or off track, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
+        "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, missed goals, open incidents, then activity), with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null with fewer than 5 sessions, `not_enough_data` says why), the latest production release and verdict, missed goals, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
     ),
     (
         "GET",
@@ -850,7 +850,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/features/{key}/health",
         "read",
-        "A feature's health in words (#1062): Healthy, Used but painful, Unused, Broken or Not enough data, from its adoption, the sessions with an error on its pages and its success event (last 30 days against the 30 before), where people struggle on it (frictions of its recorded sessions, last 14 days), the speed of its pages with the cause of a slow one, and its feedback. `reasons` gives each rule that holds with its window, `unchecked` the signals that could not be read, `signals` the five tiles, `pages`, `roles` and `frictions` the evidence. `env` picks the environment (production by default).",
+        "A feature's health in numbers (#1062, #1147), no verdict: `summary` (who uses it, and how many of its targets it meets), `missed` (each target of the map it misses, with its value and sample), `facts` (its success event, the sessions with an error on its pages, its first friction, its slowest page with the cause, its ratings, each with its sample), `unchecked` (what could not be read), `signals` (the tiles), `targets` (met, missed or unchecked, with the 95% interval of a share), and `pages`, `roles` and `frictions`. Use, errors, speed and feedback over the last 30 days against the 30 before, frictions over the last 14 days. `env` picks the environment (production by default).",
     ),
     (
         "GET",
@@ -868,7 +868,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/brief",
         "read",
-        "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` judges it in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release verdict and the goals will check once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
+        "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` measures it, in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release verdict and the goals will check once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
     ),
     (
         "GET",

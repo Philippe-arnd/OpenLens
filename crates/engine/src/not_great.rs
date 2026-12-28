@@ -3,9 +3,9 @@
 //! answers on a feature's pages (D-177). Lower is better. Counts only: no
 //! text is read (D-178).
 //!
-//! A goal reads its weekly series and its value now ([`values`]); a
-//! ticket's verdict counts answers, not sessions ([`answers`]), with the
-//! floor of D-179: under [`MIN_ANSWERS`] answers on a side, not judged.
+//! A goal reads its weekly series and its value now ([`values`]), from
+//! the first answer (D-215); a ticket's verdict counts answers, not
+//! sessions ([`answers`]), with the floor of D-179 ([`MIN_ANSWERS`]).
 
 use std::collections::BTreeMap;
 
@@ -18,8 +18,7 @@ use crate::{Filters, Result, int, text};
 
 /// The KPI's key for the whole app; `not_great:<feature>` per feature.
 pub const KPI: &str = "not_great";
-/// Answers a week needs to be a point of the series, and a side of a
-/// ticket's verdict to be judged (D-179).
+/// Answers a side of a ticket's verdict needs to be judged (D-179).
 pub const MIN_ANSWERS: i64 = 3;
 /// The days the value now reads: the board's 7 days (D-161).
 pub const NOW_DAYS: i64 = 7;
@@ -30,12 +29,12 @@ const SERIES_DAYS: i64 = 112;
 /// feature (its key).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Weeks {
-    /// Per key: (Monday, share) for the weeks with [`MIN_ANSWERS`]
-    /// answers or more, oldest first.
+    /// Per key: (Monday, share) for the weeks with an answer, oldest
+    /// first.
     pub series: BTreeMap<String, Vec<(String, f64)>>,
     /// Per key: the value now and the answers behind it: the last
-    /// [`NOW_DAYS`] days when they hold [`MIN_ANSWERS`] answers, else the
-    /// last week of the series. A key without either has no value.
+    /// [`NOW_DAYS`] days when they hold an answer, else the last week of
+    /// the series. A key without either has no value.
     pub now: BTreeMap<String, (f64, i64)>,
 }
 
@@ -125,10 +124,8 @@ pub fn fold(
     let share = |(bad, n): (i64, i64)| bad as f64 / n as f64;
     let mut out = Weeks::default();
     for (key, weeks) in per {
-        let full: Vec<(String, (i64, i64))> = weeks
-            .into_iter()
-            .filter(|(_, (_, n))| *n >= MIN_ANSWERS)
-            .collect();
+        let full: Vec<(String, (i64, i64))> =
+            weeks.into_iter().filter(|(_, (_, n))| *n > 0).collect();
         if let Some((_, c)) = full.last() {
             out.now.insert(key.clone(), (share(*c), c.1));
         }
@@ -138,7 +135,7 @@ pub fn fold(
         }
     }
     for (key, c) in last {
-        if c.1 >= MIN_ANSWERS {
+        if c.1 > 0 {
             out.now.insert(key, (share(c), c.1));
         }
     }
@@ -197,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_week_counts_from_three_answers_and_every_answer_counts_for_the_app() {
+    fn a_week_counts_from_its_first_answer_and_every_answer_counts_for_the_app() {
         let wk = |d: &str| d.to_owned();
         let export = Some("export".to_owned());
         let w = fold(
@@ -206,16 +203,19 @@ mod tests {
                 (wk("2026-11-30"), None, 0, 2),
                 (wk("2026-12-07"), export.clone(), 3, 4),
             ],
-            &[(export.clone(), 1, 2), (None, 0, 1)],
+            &[(None, 1, 3)],
         );
         // The app: 1 of 4, then 3 of 4; export's first week has 2 answers.
         assert_eq!(
             w.series[""],
             vec![(wk("2026-11-30"), 0.25), (wk("2026-12-07"), 0.75)]
         );
-        assert_eq!(w.series["export"], vec![(wk("2026-12-07"), 0.75)]);
-        // Now: 3 answers for the app; 2 on export, under the floor, so its
-        // last full week stands, with that week's answers.
+        assert_eq!(
+            w.series["export"],
+            vec![(wk("2026-11-30"), 0.5), (wk("2026-12-07"), 0.75)]
+        );
+        // Now: 3 answers for the app; none on export, so its last week
+        // stands, with that week's answers.
         assert_eq!(values(&w, "not_great").unwrap().0, Some(1.0 / 3.0));
         assert_eq!(answers(&w, "not_great"), Some(3));
         assert_eq!(values(&w, "not_great:export").unwrap().0, Some(0.75));

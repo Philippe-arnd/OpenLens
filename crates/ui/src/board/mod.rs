@@ -35,7 +35,6 @@ mod tiles;
 mod visitors;
 
 pub(crate) use charts::{bar_with, barcell, tenth};
-pub(crate) use focus::{Side, compare};
 // The board's deltas, also on the Releases page (#549).
 pub(crate) use tiles::{Kpi, delta, delta_mark, kpi_tile};
 

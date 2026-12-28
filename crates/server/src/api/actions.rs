@@ -352,7 +352,7 @@ async fn ticket_repo(
 }
 
 /// `GET /api/projects/{id}/churn/flags`: `explore.flag_audiences`, the
-/// flags made from the users at risk and how many of each group were
+/// flags made from the quiet users and how many of each group were
 /// active in the last 7 days.
 async fn churn_flags(
     State(state): State<AppState>,
@@ -374,10 +374,12 @@ async fn churn_flags(
 struct HoldoutBody {
     #[serde(default)]
     holdout: Option<u8>,
+    #[serde(flatten)]
+    quiet: openlens_engine::churn::Quiet,
 }
 
 /// `POST /api/projects/{id}/churn/flags`: `explore.make_audience`, a flag,
-/// off, listing the users at risk now with a control group.
+/// off, listing the quiet users the limits keep, with a control group.
 async fn churn_flag_make(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -391,6 +393,7 @@ async fn churn_flag_make(
     let input = explore::MakeAudienceInput {
         project: p.id.clone(),
         holdout: b.holdout,
+        quiet: b.quiet,
     };
     match explore::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => {

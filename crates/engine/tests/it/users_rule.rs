@@ -5,7 +5,6 @@
 use openlens_engine::commands::features::{Health, HealthInput};
 use openlens_engine::commands::releases::{ReleaseReport, ReportInput};
 use openlens_engine::commands::{Caller, Change, Command, Host, alert_channels, alerts, tickets};
-use openlens_engine::feature_health::Verdict;
 use openlens_engine::releases::State;
 use openlens_engine::{Board, Filters, History, board, goals};
 use openlens_event::Event;
@@ -418,8 +417,11 @@ async fn feature_health_without_login_counts_visitors_but_not_the_server() {
     evs.extend(people("user", nobody, Some("{}")));
     let host = Mixed::new(&evs);
     let health = search_health(&host).await;
-    assert_eq!(health.verdict, Verdict::NotEnoughData, "{}", health.summary);
-    assert!(health.summary.starts_with("Only visitors"));
+    assert!(
+        health.summary.starts_with("Only visitors"),
+        "{}",
+        health.summary
+    );
     let h = openlens_engine::map_health(&host.query, "p", &map(), &Filters::default())
         .await
         .unwrap();

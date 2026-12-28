@@ -45,12 +45,20 @@ pub(crate) fn feedback(
 pub(crate) fn accounts(
     c: &Client,
     project: &str,
-    state: Option<&str>,
+    sort: Option<&str>,
+    idle_days: Option<u32>,
+    min_drop: Option<f64>,
     limit: Option<u32>,
 ) -> Result<bool, String> {
     let mut q = Vec::new();
-    if let Some(s) = state {
-        q.push(format!("state={}", enc(s)));
+    if let Some(s) = sort {
+        q.push(format!("sort={}", enc(s)));
+    }
+    if let Some(n) = idle_days {
+        q.push(format!("idle_days={n}"));
+    }
+    if let Some(n) = min_drop {
+        q.push(format!("min_drop={n}"));
     }
     if let Some(n) = limit {
         q.push(format!("limit={n}"));

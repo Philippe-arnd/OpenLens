@@ -1,6 +1,6 @@
 //! The weekly digest as a short story (#1064): the week in a few
 //! sentences, then where people struggled, the Web Vitals that got
-//! worse, the accounts at risk and the feedback. The words come from the
+//! worse, the accounts and the feedback. The words come from the
 //! engine (`digest_week`); app-sent text is escaped by maud.
 
 use crate::*;
@@ -18,7 +18,7 @@ pub(crate) fn story(d: &Digest) -> Markup {
 }
 
 /// Where people struggled, the Web Vitals that got worse, the accounts
-/// at risk and the feedback; each only when it has something to say.
+/// and the feedback; each only when it has something to say.
 /// A share link gets no link to the project's pages.
 pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
     let links = !shared();
@@ -62,15 +62,15 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                 html! {},
             ))
         }
-        @if let Some(a) = d.accounts.as_ref().filter(|a| a.at_risk > 0) {
+        @if let Some(a) = &d.accounts {
             section.card.pad aria-labelledby="digest-acc-h" {
-                h2 #digest-acc-h { (icon("users")) "Accounts at risk" }
+                h2 #digest-acc-h { (icon("users")) "Accounts" }
                 p {
-                    strong { (a.at_risk) } " at risk over the last 30 days"
-                    @if !a.named.is_empty() { ", among them:" } @else { "." }
+                    strong { (a.active) } " of " (a.listed) " had an active user in the last 30 days."
+                    @if !a.falls.is_empty() { " The share of active users fell the most in:" }
                 }
-                @if !a.named.is_empty() {
-                    ul.plain-list { @for n in &a.named { li { span.tag.tone-bad { "at risk" } " " (n) } } }
+                @if !a.falls.is_empty() {
+                    ul.plain-list { @for (n, points) in &a.falls { li { (n) " " span.muted { (points) " points" } } } }
                 }
                 @if links { p.small { a href={ "/p/" (pid) "/audience" } { "See every account" } } }
             }
@@ -105,8 +105,9 @@ mod tests {
                 before: 2,
             }],
             accounts: Some(AccountsWeek {
-                at_risk: 1,
-                named: vec!["Acme".into()],
+                listed: 3,
+                active: 2,
+                falls: vec![("Acme".into(), -40)],
             }),
             ..Digest::default()
         }
