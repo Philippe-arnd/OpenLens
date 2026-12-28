@@ -2,7 +2,7 @@
 
 What is missing or behaves differently from what a user might expect. The UI and the CLI point here when they say "not available yet". Each gap with a plan has a backlog issue.
 
-- **Freshness:** events show on the board within about 10 seconds. The server flushes its write-ahead log to Parquet every 10 s, or every 50,000 events, whichever comes first. A board that takes more than 2.5 s to compute is computed less often, and gives the time of its numbers once events have waited for over a minute (D-264).
+- **Freshness:** events show on the board within about 10 seconds. The server flushes its write-ahead log to Parquet every 10 s, or every 50,000 events, whichever comes first. A board that takes more than 2.5 s to compute is computed less often, and gives the time of its numbers when they are over a minute old and newer events are not in them yet (D-264).
 - **One node:** one process with a local disk (the WAL and SQLite have a single writer). On Kubernetes this means one replica with a persistent volume. S3 holds a copy of closed days, not shared storage; with the opt-in cold tier, it becomes the only copy of days older than 120 days (D-032).
 - **npm:** `@openlens-obs/web` and `@openlens-obs/node` are published from v0.8.0 on (`.github/workflows/npm.yml`, #156). Use the script tag (`/c.js`) or a git dependency before that.
 - **Web only:** no native mobile SDK. Server-side events go through the Node, Python, Go, Ruby or PHP client, or `POST /capture`.

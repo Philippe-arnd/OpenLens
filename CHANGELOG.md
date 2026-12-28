@@ -170,15 +170,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
-- **A board that is heavy to compute is computed less often** (#1199, D-264): it rests for 4 times as long as it took, five minutes at most, and the kept one is served meanwhile. Once events have waited for over a minute, the page gives the time of its numbers and the API gives `computed_at`. A board that takes 2.5 s or less follows every batch of new data, as before.
-- **Breakdown, Acquisition, Forms, Churn and Audience open without computing a board.** They computed a whole one only to fill their filter bar.
-- **An instance admin sets a project's GitHub repository** (D-254): every project shares the GitHub token, so `PUT /api/projects/{id}/tickets/target`, `set_ticket_target` and the form on the Tickets page need an admin of every project. An agent files `tickets.target` with `request_approval`. What is already set keeps working.
-- **A proposal made with a `read` token takes the place of nothing** (D-255): a `write` token replaces it, and only a `write` token answers what a person asked.
-- **Many new errors at once make a few messages**: a rule on new errors tells the 5 that most people met, then one message counts the others.
 - **An instance admin sets a project's GitHub repository** (D-254), because every project shares the GitHub token. `PUT /api/projects/{id}/tickets/target`, the MCP tool `set_ticket_target` and the form on the Tickets page now need an admin of every project. An agent asks for it instead: `request_approval` with `tickets.target`. A repository already set keeps working.
 - **A proposal made with a `read` token replaces nothing** (D-255). A `write` token may replace it, and only a `write` token can answer when a person asked for more about a next action.
 - **Many new errors at once send a few messages, not one each**: a rule on new errors tells the 5 that most people met one by one, then one message counts the others.
 - **Breakdown, Acquisition, Forms, Churn and Audience open faster**: they no longer compute a whole board only to fill their filter bar.
+- **A board that is heavy to compute is computed less often** (#1199, D-264): it rests for 4 times as long as it took, five minutes at most, and the kept one is served meanwhile. When its numbers are over a minute old and newer events are not in them yet, the page gives their time and the API gives `computed_at`. A board that takes 2.5 s or less follows every batch of new data, as before.
 - **Tickets**: *From* says in words what a ticket comes from, and *Shipped in* links to the release.
 - **One way to write a share**: 3.1%, 38%, 99.4%. One decimal under 10% and above 99%, none in between, and never "100%" for a share that is not whole, on every page, email, ticket and sentence. API fields stay unrounded, and availability keeps its own decimals.
 - **Breaking: the board, the next actions, the digest and the portfolio show your findings, not OpenLens's** (#1148, D-212). OpenLens no longer picks what matters. Each place gives its numbers, then the findings you or your agent recorded, in your words and by the priority you gave, with when the app was last analysed and by whom, or *Not analysed yet*. Ask your agent to analyse the app and to use `record_finding`: until then the board shows measures only.
@@ -275,14 +271,6 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
-- **A server nobody looks at computed boards for a quarter of every hour** (#1199, D-264): the hourly check of the goals counted as someone looking at the board.
-- **After an erasure, the boards computed before it go at once** (#1199, D-264), long boards finished in the background included. They could still be served for a few seconds, or up to an hour for a long board.
-- **A default board that fails is no longer tried again every 10 seconds.** The server waits four times as long as the failed attempt ran, at least a minute. Opening the page still computes it at once (D-072).
-- **The 68 M event benchmark gave failed boards as results.** The default board does not finish at that size: `docs/benchmarks.md` now says so, and why.
-- **Agents see every argument a tool reads** (#1188): the MCP tools `accounts` and `feedback` declare `env`, and `record_release` declares `dry_run`.
-- **An issue closed on the local day of an agent ahead of UTC is recorded** (#1188, D-259) instead of refused.
-- **A malformed body or query under `/api` answers `{code, message}` in JSON** (#1188), with the same status, and no longer quotes the value sent.
-- **A win-back flag lists the users the report shows** (#1188): the API and the MCP tools `churn` and `create_winback_flag` follow `env`, `role` and `release`.
 - **No report is cut at 10,000 rows without a word** (#1184). Weekly active users, stickiness, adoption and success per feature, Churn, Revenue and Map health now count every person and payment. In an app large enough to pass 10,000 rows, they were computed on part of them, so these numbers can change after the upgrade.
   - Forms, Feature flow and the feature map's candidates leave out sessions read in part, and say when they are measured on part of the sessions (`partial`).
   - Releases and Delivery say from which day on they read when the oldest days are missing (`read_from`).
@@ -294,6 +282,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **`openlens-cli import` fails when nothing was imported** (#1187): it exits 1 when every line was refused or unreadable, and `rejected` counts all the refused lines. The server no longer remembers such a chunk as already imported. Importing again a file that was already taken still succeeds.
 - **`openlens-cli release` always reports the release it recorded** (#1187): `--wait` tries again after a network error or a 5xx until its deadline. A failed wait or unreadable source maps are said in the report, with a non-zero exit.
 - **A default board that fails is no longer tried again every 10 seconds**, which kept the server busy (D-072). It waits four times as long as the failed attempt ran, at least a minute. Opening the page still computes it at once.
+- **A server nobody looks at computed boards for a quarter of every hour** (#1199, D-264): the hourly check of the goals counted as someone looking at the board.
+- **After an erasure, the boards computed before it go at once** (#1199, D-264), long boards finished in the background included. They could still be served for a few seconds, or up to an hour for a long board.
 - **A win-back flag lists the users the report shows** (#1188): the API and the MCP tools `churn` and `create_winback_flag` follow `env`, `role` and `release`.
 - **An issue closed today is recorded when the agent's day is ahead of UTC** (#1188, D-259). It was refused as a day in the future.
 - **A malformed body or query under `/api` answers `{code, message}` in JSON** (#1188), with the same status, and no longer quotes the value sent.

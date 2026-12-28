@@ -203,7 +203,7 @@ Each kind lists its 10 highest, by the low end of the interval; `candidates_left
 
 **Days not available:** `board.unavailable_days` and `map_health.unavailable_days` list the closed UTC days the numbers read that count nobody: their events are gone (cold tier, retention) and their daily rollups were not made with the map in force. Say so instead of reading a drop in those days as a drop in use.
 
-**Numbers behind:** on a large app, the board is computed less often than events arrive. `board.computed_at` is there when events have waited for over a minute, and says when the numbers were computed. Without it they are live.
+**Numbers behind:** on a large app, the board is computed less often than events arrive. `board.computed_at` is there when the numbers are over a minute old and newer events are not in them yet, and says when they were computed. Without it they are live.
 
 **`insights` compares, you judge** (D-218). It returns every comparison made, whatever its size: `a` and `b` with their `n`, the `difference`, its 95% `interval` and `p`. A small sample is listed with its wide interval. Without filters it gives the 30 least likely by chance; `left_out` says how many more there are. Kinds:
 
