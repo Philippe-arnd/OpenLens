@@ -346,29 +346,23 @@ impl QueryEngine {
         wanted: Option<&[String]>,
         features: &DayFeatures,
     ) -> Result<Vec<(&'static str, RecordBatch)>, QueryError> {
-        let ctx = self.within_limit(self.context(project)).await?;
+        // This engine's own limit when it is longer (`cargo xtask bench-gen`).
+        let limit = self.limits.timeout.max(TABLE_LIMIT);
         let mut out = Vec::new();
         for (name, schema) in openlens_storage::rollup::tables() {
             if wanted.is_some_and(|w| !w.iter().any(|n| n == name)) {
                 continue;
             }
-            let table = compute(&ctx, name, &schema, day, features);
-            out.push((name, self.within_limit(table).await?));
+            let table = async {
+                let ctx = self.context(project).await?;
+                compute(&ctx, name, &schema, day, features).await
+            };
+            match tokio::time::timeout(limit, table).await {
+                Ok(batch) => out.push((name, batch?)),
+                Err(_) => return Err(self.timed_out(limit)),
+            }
         }
         Ok(out)
-    }
-
-    /// `work`, stopped after [`TABLE_LIMIT`], or after this engine's own
-    /// limit when that one is longer (`cargo xtask bench-gen`).
-    async fn within_limit<T>(
-        &self,
-        work: impl Future<Output = Result<T, QueryError>>,
-    ) -> Result<T, QueryError> {
-        let limit = self.limits.timeout.max(TABLE_LIMIT);
-        match tokio::time::timeout(limit, work).await {
-            Ok(r) => r,
-            Err(_) => Err(self.timed_out(limit)),
-        }
     }
 }
 
