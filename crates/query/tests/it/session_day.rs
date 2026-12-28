@@ -242,6 +242,33 @@ async fn assert_matches_events(q: &QueryEngine) {
     }
 }
 
+/// Rewrite a `session_day` file as a release before #1207 wrote it.
+fn without_starts(file: &std::path::Path) {
+    use datafusion::parquet::arrow::{ArrowWriter, arrow_reader::ParquetRecordBatchReaderBuilder};
+    let read = ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(file).unwrap())
+        .unwrap()
+        .build()
+        .unwrap();
+    let old: Vec<_> = read
+        .map(|b| {
+            let b = b.unwrap();
+            let kept: Vec<usize> = (0..b.num_columns())
+                .filter(|&i| {
+                    let name = b.schema().field(i).name().clone();
+                    name != "first_id" && !name.starts_with("landing_")
+                })
+                .collect();
+            b.project(&kept).unwrap()
+        })
+        .collect();
+    let mut w =
+        ArrowWriter::try_new(std::fs::File::create(file).unwrap(), old[0].schema(), None).unwrap();
+    for b in &old {
+        w.write(b).unwrap();
+    }
+    w.close().unwrap();
+}
+
 #[tokio::test]
 async fn sessions_reassembled_from_their_days_match_the_events() {
     let dir = tempfile::tempdir().unwrap();
@@ -295,6 +322,14 @@ async fn sessions_reassembled_from_their_days_match_the_events() {
         std::fs::read(dir1.join("metric_q.parquet")).unwrap(),
         metric
     );
+    assert_eq!(rows(&q, all).await, before);
+
+    // So does a day rolled up before the table said how a session started
+    // (#1207), and its other tables stay as they are.
+    without_starts(&dir1.join("session_day.parquet"));
+    assert_eq!(rollup::lacking(root, "a", day(DAYS[1])), ["session_day"]);
+    assert!(rollup::has(root, "a", day(DAYS[1])).unwrap());
+    assert_eq!(roll_up(&q, root, &DAYS).await, ["session_day"]);
     assert_eq!(rows(&q, all).await, before);
 
     // The first day is past retention: erasing bob trims its rows there;

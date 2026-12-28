@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use arrow::array::RecordBatch;
 use arrow::datatypes::SchemaRef;
+use datafusion::execution::FunctionRegistry;
 use datafusion::prelude::SessionContext;
 
 use crate::{QueryEngine, QueryError, offload};
@@ -146,21 +147,53 @@ pub const SAMPLE_WEIGHT: &str = "CASE WHEN strpos(properties, '\"$sample\":') > 
      THEN least(greatest(coalesce(1.0 / nullif(CAST(regexp_match(properties, '\"\\$sample\":(0\\.[0-9]{1,20})[,}]')[1] AS DOUBLE), 0.0), 1.0), 1.0), 100000.0) \
      ELSE 1.0 END";
 
+/// The `events` view with the id each event was stored with beside the
+/// merged one, for [`session_day_sql`] only.
+const STORED: &str = "events_with_stored_id";
+
+/// Register [`STORED`] on `ctx`, whose `events` merges people when
+/// `person_of` is there.
+async fn register_stored(ctx: &SessionContext) -> Result<(), QueryError> {
+    let storage = |e: datafusion::error::DataFusionError| QueryError::Storage(e.to_string());
+    let merge = ctx.udf("person_of").is_ok();
+    let view = ctx
+        .sql(&crate::view_sql(merge, Some("r.distinct_id AS stored_id")))
+        .await
+        .map_err(storage)?
+        .into_view();
+    ctx.register_table(STORED, view).map_err(storage)?;
+    Ok(())
+}
+
 /// `session_day` of one UTC day (#493): per session, person, environment,
-/// release and role, from the `events` view (people already merged).
+/// release and role, from the `events` view (people already merged), with
+/// how the session started that day (#1207, D-268). At the same time, an id
+/// that is no user's comes first (#1164).
 fn session_day_sql(day: &str, f: &DayFeatures) -> Result<String, QueryError> {
     let (task, version) = (task_sql(f)?, version_sql(f));
+    let landing = |column: &str| {
+        format!(
+            "first_value(CASE WHEN event = '$pageview' THEN {column} END \
+             ORDER BY CASE WHEN event = '$pageview' THEN 0 ELSE 1 END, timestamp)"
+        )
+    };
     Ok(format!(
         "SELECT session_id, person, environment, release, role, \
          min(timestamp) AS first_ts, max(timestamp) AS last_ts, \
          sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS interactions, \
          sum(err) AS errors, \
          sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS tasks, \
-         CAST({version} AS BIGINT) AS map_version \
-         FROM (SELECT session_id, distinct_id AS person, environment, release, role, \
-               {feature} AS feature, event, timestamp, {ERROR_COUNT} AS err \
-               FROM events WHERE date = '{day}' AND session_id IS NOT NULL) e \
+         CAST({version} AS BIGINT) AS map_version, \
+         first_value(stored_id ORDER BY timestamp, \
+           CASE WHEN is_user(stored_id) THEN 1 ELSE 0 END, stored_id) AS first_id, \
+         min(CASE WHEN event = '$pageview' THEN timestamp END) AS landing_ts, \
+         {path} AS landing_path, {channel} AS landing_channel \
+         FROM (SELECT session_id, distinct_id AS person, stored_id, environment, release, role, \
+               {feature} AS feature, event, timestamp, path, acq_channel, {ERROR_COUNT} AS err \
+               FROM {STORED} WHERE date = '{day}' AND session_id IS NOT NULL) e \
          GROUP BY 1, 2, 3, 4, 5",
+        path = landing("path"),
+        channel = landing("acq_channel"),
         feature = f.feature
     ))
 }
@@ -374,6 +407,9 @@ async fn compute(
     day: &str,
     features: &DayFeatures,
 ) -> Result<RecordBatch, QueryError> {
+    if name == "session_day" {
+        register_stored(ctx).await?;
+    }
     let sql = match name {
         "person_q" => person_sql(day),
         "person_day" => person_day_sql(day, features)?,
