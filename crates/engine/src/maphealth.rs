@@ -387,13 +387,17 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         if r.users < MIN_USERS {
             r.status = "low_sample";
         }
+        // Only visitors used it (#1167): no user to judge its success on.
+        if r.users == 0 {
+            continue;
+        }
         if r.success_users == 0 {
             r.status = "issues";
             findings.push(finding(
                 "success_never",
                 "warning",
                 Some(&f.key),
-                format!("the success event `{ev}` of `{}` never fired in 30 days", f.key),
+                format!("no user of `{}` reached its success event `{ev}` in 30 days", f.key),
                 format!("{} users used the feature, 0 reached `{ev}`", r.users),
                 Some(format!(
                     "# Track it where the user gets value: openlens.track(\"{ev}\")\n# or point success at an event the app sends:\n- key: {}\n  success: <event name>",

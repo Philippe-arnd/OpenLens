@@ -2,9 +2,14 @@
 //! identified person; every visitor while nobody outside the team was
 //! identified; never the team nor `$server`.
 
-use openlens_engine::{Filters, board, goals};
+use openlens_engine::commands::features::{Health, HealthInput};
+use openlens_engine::commands::{Caller, Change, Command, Host, alert_channels, alerts, tickets};
+use openlens_engine::feature_health::Verdict;
+use openlens_engine::{Board, Filters, History, board, goals};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
+use openlens_meta::{Meta, Project};
+use openlens_query::QueryEngine;
 
 use super::lifecycle::{ev, store};
 
@@ -235,4 +240,193 @@ async fn a_visitor_who_comes_back_is_not_a_user_back_after_a_gap() {
     evs.extend(back("alice"));
     evs.push(ev("alice", "$identify", "new-alice", 59, "/", "{}"));
     assert_eq!(counts(evs).await, (1, 1), "alice only");
+}
+
+/// A host with the events of a test and the map of [`map`].
+struct Mixed {
+    dir: tempfile::TempDir,
+    query: QueryEngine,
+    meta: Meta,
+}
+
+impl Mixed {
+    fn new(evs: &[Event]) -> Self {
+        let (dir, query) = store(evs);
+        let meta = Meta::in_memory().unwrap();
+        assert_eq!(meta.create_project("p", None).unwrap().id, "p");
+        Self { dir, query, meta }
+    }
+}
+
+impl Host for Mixed {
+    fn meta(&self) -> &Meta {
+        &self.meta
+    }
+    fn query(&self) -> &QueryEngine {
+        &self.query
+    }
+    async fn project(&self, id: &str) -> Option<Project> {
+        self.meta.project(id).ok().flatten()
+    }
+    async fn feature_map(&self, _: &str) -> Option<(FeatureMap, i64)> {
+        Some((map(), 1))
+    }
+    async fn board(
+        &self,
+        project: &str,
+        f: &Filters,
+        m: Option<(&FeatureMap, i64)>,
+    ) -> openlens_engine::Result<Board> {
+        board(&self.query, project, f, m).await
+    }
+    fn changes(&self, _: &str, _: &[(String, String)], _: i64) -> Vec<Change> {
+        Vec::new()
+    }
+    fn alert_level(&self, _: &str, _: &str) -> String {
+        "log".into()
+    }
+    async fn send_alert(&self, _: &alert_channels::Message) -> Vec<alerts::Delivery> {
+        Vec::new()
+    }
+    fn github(&self, _: &str) -> Option<tickets::GitHub> {
+        None
+    }
+    async fn github_call(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        Err("no GitHub in this test".into())
+    }
+    fn set_github_token(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn random_hex(&self, bytes: usize) -> String {
+        "0".repeat(bytes * 2)
+    }
+    fn data_dir(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+}
+
+/// The health of *search*, as the API and the MCP tool give it.
+async fn search_health(host: &Mixed) -> openlens_engine::feature_health::FeatureHealth {
+    let input = HealthInput {
+        project: "p".into(),
+        key: "search".into(),
+        environment: None,
+    };
+    Health::run(host, &Caller::default(), input).await.unwrap()
+}
+
+/// #1167: feature health, map health, the feature's page, the feature map
+/// page and the friction card count users; uses, errors and sessions stay
+/// on all traffic.
+#[tokio::test]
+async fn a_feature_has_the_same_users_on_every_surface() {
+    let (users, visitors) = (
+        Kind {
+            came: 12,
+            used: 10,
+            done: 2,
+        },
+        Kind {
+            came: 24,
+            used: 20,
+            done: 20,
+        },
+    );
+    let mut evs = mixed(users, visitors);
+    for e in &mut evs {
+        e.flags = Some("beta".into());
+    }
+    let host = Mixed::new(&evs);
+    let (q, m, f) = (&host.query, map(), Filters::default());
+
+    let health = search_health(&host).await;
+    let used = &health.measures.use_;
+    assert_eq!((used.users, used.active), (10, 12), "{used:?}");
+    assert_eq!(used.success, Some((2, 0)), "{used:?}");
+    let member = &health.roles[0];
+    assert_eq!((member.users, member.active), (10, 12), "{member:?}");
+    let sessions = i64::try_from(users.used + visitors.used + 1).unwrap();
+    let errors = &health.measures.errors;
+    assert_eq!((errors.sessions, errors.with_errors), (sessions, 1));
+
+    let ctx = openlens_engine::feature_context(q, "p", &m, &History::default(), &f, "search")
+        .await
+        .unwrap()
+        .unwrap();
+    let mapped = ctx.health.as_ref().unwrap();
+    assert_eq!((mapped.users, mapped.success_users), (10, 2), "{mapped:?}");
+    assert!(mapped.uses > sessions, "uses are everyone's: {mapped:?}");
+    assert_eq!(ctx.roles, vec![("member".to_owned(), 10, 2)]);
+    let flag = &ctx.flags[0];
+    assert_eq!((flag.users, flag.success_users), (10, 2), "{flag:?}");
+    let v1 = ctx.releases.iter().find(|r| r.release == "v1").unwrap();
+    assert_eq!((v1.users, v1.success_users), (10, 2), "{v1:?}");
+    assert!(v1.uses > sessions, "{v1:?}");
+    assert_eq!(ctx.errors.iter().map(|e| e.count).sum::<i64>(), 1);
+    assert_eq!(ctx.sessions.len(), users.used + visitors.used + 1);
+
+    let live = openlens_engine::reads::map_live(q, "p", Some(&m)).await;
+    let live = live.uses.iter().find(|(k, _, _)| k == "search").unwrap();
+    assert_eq!(live.2, 10, "{live:?}");
+
+    // 2 of the 10 users finish; with the visitors most people would.
+    let b = board(q, "p", &f, Some((&m, 1))).await.unwrap();
+    let card = b
+        .insights
+        .iter()
+        .find(|c| c.kind == "friction" && c.subject == "search")
+        .unwrap();
+    assert!(card.evidence.starts_with("2 of 10 users"), "{card:?}");
+}
+
+/// #1167: without anyone identified the visitors are the users, never
+/// `$server`; once someone is, a feature only visitors use is not unused.
+#[tokio::test]
+async fn feature_health_without_login_counts_visitors_but_not_the_server() {
+    let visitors = Kind {
+        came: 6,
+        used: 5,
+        done: 4,
+    };
+    let mut evs = people("anon", visitors, None);
+    evs.push(ev(
+        "$server",
+        "search_done",
+        "s-server",
+        70,
+        "/search",
+        "{}",
+    ));
+    let used = search_health(&Mixed::new(&evs)).await.measures.use_;
+    assert_eq!((used.users, used.active), (5, 6), "{used:?}");
+    assert_eq!(used.success, Some((4, 0)), "{used:?}");
+
+    let nobody = Kind {
+        came: 4,
+        used: 0,
+        done: 0,
+    };
+    evs.extend(people("user", nobody, Some("{}")));
+    let host = Mixed::new(&evs);
+    let health = search_health(&host).await;
+    assert_eq!(health.verdict, Verdict::NotEnoughData, "{}", health.summary);
+    assert!(health.summary.starts_with("Only visitors"));
+    let h = openlens_engine::map_health(&host.query, "p", &map(), &Filters::default())
+        .await
+        .unwrap();
+    let search = h.features.iter().find(|x| x.key == "search").unwrap();
+    assert_eq!((search.users, search.status), (0, "low_sample"));
+    assert!(
+        !h.findings
+            .iter()
+            .any(|x| x.feature.as_deref() == Some("search") && x.kind.starts_with("success")),
+        "{:?}",
+        h.findings
+    );
 }

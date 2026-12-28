@@ -24,7 +24,7 @@ use crate::feature_health::{FeatureHealth, TargetCheck, Verdict};
 use crate::handbook::{Owner, TicketLine, one_line};
 use crate::outcomes::Named;
 use crate::session_digest::Kind;
-use crate::{Filters, Result, int, text};
+use crate::{Filters, Result, USER, int, text};
 
 /// Files read per call.
 pub const MAX_FILES: usize = 100;
@@ -514,7 +514,7 @@ pub async fn flags(
     let (src, w30, k) = (crate::source(Some(map)), f.clause(30)?, crate::lit(key)?);
     let sql = format!(
         "WITH y AS (SELECT distinct_id, unnest(string_to_array(flags, ',')) AS flag \
-           FROM {src} WHERE {w30} AND feature = {k} AND flags IS NOT NULL) \
+           FROM {src} WHERE {w30} AND {USER} AND feature = {k} AND flags IS NOT NULL) \
          SELECT flag, count(DISTINCT distinct_id) AS u FROM y WHERE flag <> '' \
          GROUP BY flag ORDER BY u DESC, flag LIMIT {MAX_ITEMS}"
     );

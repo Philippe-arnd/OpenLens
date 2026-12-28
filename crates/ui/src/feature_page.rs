@@ -555,6 +555,7 @@ mod tests {
                 prev_users: 30,
                 active: 42,
                 prev_active: 42,
+                uses: 300,
                 success: None,
             },
             errors: fh::Errors {

@@ -10,7 +10,8 @@ use super::*;
 /// What the last 7 days say about a feature map (#221).
 #[derive(Debug, Default)]
 pub struct MapLive {
-    /// (feature, uses, users).
+    /// (feature, uses, users): the uses are everyone's, the users leave
+    /// visitors and the team out (#1167).
     pub uses: Vec<(String, i64, i64)>,
     /// (success event, hits).
     pub success_hits: Vec<(String, i64)>,
@@ -30,7 +31,8 @@ pub async fn map_live(q: &QueryEngine, project: &str, map: Option<&FeatureMap>) 
     let since = (Utc::now() - Duration::days(7)).format("%Y-%m-%d");
     let src = source(Some(m));
     let uses = format!(
-        "SELECT feature, count(*) AS n, count(DISTINCT distinct_id) AS u FROM {src} \
+        "SELECT feature, count(*) AS n, \
+         count(DISTINCT CASE WHEN {USER} AND NOT is_internal(distinct_id) THEN distinct_id END) AS u FROM {src} \
          WHERE date >= '{since}' AND feature IS NOT NULL GROUP BY feature"
     );
     let roles = format!(

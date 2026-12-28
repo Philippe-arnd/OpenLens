@@ -19,7 +19,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
 use crate::relations::{Counts, MAX_PER_SESSION, MIN_TOGETHER, Pair, Relation};
-use crate::{Filters, Result, board_people, int, lit, lookups, source, text};
+use crate::{Filters, Result, USER, USERS, board_people, int, lit, lookups, source, text};
 
 /// The closed days the map's numbers can read from the rollups.
 #[derive(Debug, Clone)]
@@ -88,8 +88,8 @@ impl MapDays {
         ))
     }
 
-    /// The numbers [`crate::maphealth::assess`] takes per feature: uses and
-    /// users (`by_feature`), users who succeeded (`success`), and the
+    /// The numbers [`crate::maphealth::assess`] takes per feature: uses (on
+    /// all traffic) and users ([`USER`], #1167) (`by_feature`), users who succeeded (`success`), and the
     /// (user, feature) pairs of the features in `pair_keys` (SQL literals).
     pub(crate) async fn usage(
         &self,
@@ -102,17 +102,17 @@ impl MapDays {
     ) -> Result<()> {
         let people = self.people(m, f)?;
         let by_feature = format!(
-            "SELECT feature, cur, sum(events) AS n, count(DISTINCT distinct_id) AS u \
+            "SELECT feature, cur, sum(events) AS n, {USERS} AS u \
              FROM {people} GROUP BY feature, cur"
         );
         let with_success = keys(m, |x| x.success.is_some())?;
         let success = format!(
             "SELECT feature, cur, count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END) AS u \
-             FROM {people} WHERE feature IN ({}) GROUP BY feature, cur",
+             FROM {people} WHERE {USER} AND feature IN ({}) GROUP BY feature, cur",
             with_success.join(", ")
         );
         let pairs = format!(
-            "SELECT DISTINCT distinct_id, feature FROM {people} WHERE cur AND feature IN ({}) LIMIT 200000",
+            "SELECT DISTINCT distinct_id, feature FROM {people} WHERE cur AND {USER} AND feature IN ({}) LIMIT 200000",
             pair_keys.join(", ")
         );
         // A query left out (no feature to ask about) has no rows.
@@ -166,8 +166,8 @@ impl MapDays {
             "0"
         };
         Ok(format!(
-            "SELECT coalesce(role, '(anonymous)') AS role, count(DISTINCT distinct_id) AS u, {s} AS s \
-             FROM {people} WHERE cur AND feature = {key} GROUP BY 1 ORDER BY u DESC LIMIT 20",
+            "SELECT coalesce(role, '(no role)') AS role, count(DISTINCT distinct_id) AS u, {s} AS s \
+             FROM {people} WHERE cur AND {USER} AND feature = {key} GROUP BY 1 ORDER BY u DESC LIMIT 20",
             people = self.people(m, f)?
         ))
     }

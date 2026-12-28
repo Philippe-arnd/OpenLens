@@ -11,6 +11,7 @@ fn fine() -> Measures {
             prev_users: 36,
             active: 50,
             prev_active: 50,
+            uses: 400,
             success: Some((30, 28)),
         },
         errors: Errors {
@@ -106,7 +107,15 @@ fn the_rules_apply_in_order() {
     // Nobody used it: unused, whatever else.
     let mut m = fine();
     m.use_.users = 0;
+    m.use_.uses = 0;
     assert_eq!(verdict(m).verdict, Verdict::Unused);
+
+    // Only visitors used it (#1167): in use, with no user to judge it on.
+    let mut m = fine();
+    m.use_.users = 0;
+    let h = verdict(m);
+    assert_eq!(h.verdict, Verdict::NotEnoughData);
+    assert!(h.summary.starts_with("Only visitors"), "{}", h.summary);
 
     // A couple of people: too few to judge.
     let mut m = fine();

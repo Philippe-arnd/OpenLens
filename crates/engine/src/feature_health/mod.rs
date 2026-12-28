@@ -118,15 +118,18 @@ impl Verdict {
 /// Who used it, last [`DAYS`] days and the [`DAYS`] before.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Use {
-    /// People who used it.
+    /// Users who used it (identified people, else every visitor, D-191).
     pub users: i64,
     /// The days before.
     pub prev_users: i64,
-    /// People who used the app.
+    /// Users of the app.
     pub active: i64,
     /// The days before.
     pub prev_active: i64,
-    /// People who reached its success event, now and before; none
+    /// Its events, visitors' included: a feature only visitors use has 0
+    /// users and some uses.
+    pub uses: i64,
+    /// Users who reached its success event, now and before; none
     /// without one declared.
     pub success: Option<(i64, i64)>,
 }
@@ -622,8 +625,14 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
         Verdict::NotEnoughData
     } else if u.active < MIN_ACTIVE {
         reasons.push(format!(
-            "Only {} people used the app in the last {DAYS} days: too few to judge.",
-            u.active
+            "Only {} {} of the app in the last {DAYS} days: too few to judge.",
+            u.active,
+            if u.active == 1 { "user" } else { "users" }
+        ));
+        Verdict::NotEnoughData
+    } else if u.users == 0 && u.uses > 0 {
+        reasons.push(format!(
+            "Only visitors who are not logged in used it in the last {DAYS} days: no user to judge it on."
         ));
         Verdict::NotEnoughData
     } else if u.users == 0 {

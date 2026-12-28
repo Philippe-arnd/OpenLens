@@ -159,12 +159,12 @@ pub(crate) async fn compute(
     );
     let roles_sql = format!(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {} \
-         WHERE role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature",
+         WHERE {USER} AND role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature",
         tables.roles30
     );
     let role_totals_sql = format!(
         "SELECT role, count(DISTINCT distinct_id) AS users FROM {} \
-         WHERE role IS NOT NULL GROUP BY role",
+         WHERE {USER} AND role IS NOT NULL GROUP BY role",
         tables.roles30
     );
     let release_sql = format!(
@@ -179,7 +179,7 @@ pub(crate) async fn compute(
         format!(
             "SELECT feature, count(DISTINCT distinct_id) AS started, \
              count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END) AS succeeded \
-             FROM {} WHERE feature IS NOT NULL GROUP BY feature",
+             FROM {} WHERE {USER} AND feature IS NOT NULL GROUP BY feature",
             tables.people30
         )
     });
@@ -471,7 +471,7 @@ pub(crate) async fn compute(
             if rate < 0.5 {
                 cards.push(Insight {
                     kind: "friction",
-                    title: format!("Only {} of people who start {feat} finish it", pct(rate)),
+                    title: format!("Only {} of users who start {feat} finish it", pct(rate)),
                     evidence: format!(
                         "{done} of {started} users reached its success event in 30 days"
                     ),

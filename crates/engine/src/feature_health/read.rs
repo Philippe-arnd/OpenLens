@@ -67,7 +67,8 @@ pub(crate) async fn pages(
         .collect())
 }
 
-/// Who used it and the app, and who reached `success`, now and before.
+/// Its users and those of the app, and who reached `success`, now and
+/// before ([`USER`], #1167); its uses, visitors' included.
 pub(crate) async fn usage(
     q: &QueryEngine,
     project: &str,
@@ -83,12 +84,13 @@ pub(crate) async fn usage(
         None => "NULL".to_owned(),
     };
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN timestamp >= {cut} THEN distinct_id END) AS active, \
-         count(DISTINCT CASE WHEN timestamp < {cut} THEN distinct_id END) AS prev_active, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success \
+        "SELECT count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} THEN distinct_id END) AS active, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} THEN distinct_id END) AS prev_active, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success, \
+         sum(CASE WHEN timestamp >= {cut} AND feature = {k} THEN 1 ELSE 0 END) AS uses \
          FROM {src} WHERE {w}"
     );
     let r = q.sql(project, &sql).await?;
@@ -98,6 +100,7 @@ pub(crate) async fn usage(
         prev_users: int(&row, "prev_users"),
         active: int(&row, "active"),
         prev_active: int(&row, "prev_active"),
+        uses: int(&row, "uses"),
         success: success.map(|_| (int(&row, "success"), int(&row, "prev_success"))),
     })
 }
@@ -178,7 +181,7 @@ pub(crate) async fn errors(
     })
 }
 
-/// Per role: who used it and who used the app, most users first.
+/// Per role: its users and those of the app, most users first.
 pub(crate) async fn roles(
     q: &QueryEngine,
     project: &str,
@@ -191,7 +194,7 @@ pub(crate) async fn roles(
     let sql = format!(
         "SELECT role, count(DISTINCT distinct_id) AS active, \
          count(DISTINCT CASE WHEN feature = {k} THEN distinct_id END) AS users \
-         FROM {src} WHERE {w} AND role IS NOT NULL GROUP BY role \
+         FROM {src} WHERE {w} AND {USER} AND role IS NOT NULL GROUP BY role \
          ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}"
     );
     Ok(q.sql(project, &sql)

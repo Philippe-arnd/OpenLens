@@ -18,7 +18,7 @@ use openlens_meta::release_maps::ReleaseMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, Result, int, source, text};
+use crate::{Filters, Result, USER, USERS, int, source, text};
 
 /// Releases shown at most (the newest).
 const MAX_RELEASES: usize = 10;
@@ -297,8 +297,8 @@ pub(crate) async fn releases(
             .and_then(|s| crate::lit(s).ok())
             .unwrap_or_else(|| "NULL".to_owned());
         let sql = format!(
-            "SELECT coalesce(release, 'untagged') AS release, count(DISTINCT distinct_id) AS u, \
-             count(*) AS n, count(DISTINCT CASE WHEN event = {ok} THEN distinct_id END) AS s \
+            "SELECT coalesce(release, 'untagged') AS release, {USERS} AS u, \
+             count(*) AS n, count(DISTINCT CASE WHEN {USER} AND event = {ok} THEN distinct_id END) AS s \
              FROM {src} WHERE {w90} AND feature = {k} \
              AND coalesce(release, 'untagged') IN ({}) GROUP BY 1",
             names.join(", ")
