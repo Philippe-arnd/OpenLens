@@ -601,8 +601,9 @@ async fn exit_answers(
 /// Flags made from the quiet users (#269): how many of the treated and
 /// of the held-out users were active in the last 7 days.
 async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience> {
-    let input = cmd::ProjectInput {
+    let input = cmd::FlagAudiencesInput {
         project: project.to_owned(),
+        filters: None,
     };
     cmd::FlagAudiences::run(state, &Caller::default(), input)
         .await

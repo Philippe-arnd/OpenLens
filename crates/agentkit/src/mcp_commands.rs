@@ -300,8 +300,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "churn",
             effect: Effect::ReadOnly,
-            description: "Who leaves and why (report): churn rate, net change, churned per week, survival and median lifetime, the last feature or page before leaving, errors on the last day, what differs between those who left and those who stayed (`comparisons`, each with both sizes, the difference and its range), a suggested churn_after_days with the number of gaps between active days it rests on (`suggested_from`), and the quiet users your `idle_days` and `min_drop` keep (everyone who has not churned without them, 100 at most, `quiet_matched` counts them); and the win-back flags made from such a list, with how many treated and held-out users were active in the last 7 days (winback_flags).",
-            input_schema: json!({"type":"object","properties":with(json!({
+            description: "Who leaves and why (report): churn rate, net change, churned per week, survival and median lifetime, the last feature or page before leaving, errors on the last day, what differs between those who left and those who stayed (`comparisons`, each with both sizes, the difference and its range), a suggested churn_after_days with the number of gaps between active days it rests on (`suggested_from`), and the quiet users your `idle_days` and `min_drop` keep (everyone who has not churned without them, 100 at most, `quiet_matched` counts them); and the win-back flags made from such a list, with how many treated and held-out users were active in the last 7 days (winback_flags). `env`, `role` and `release` filter both.",
+            input_schema: json!({"type":"object","properties":filtered(json!({
                 "idle_days":{"description":"Quiet users: without activity for this many days or more, 0 to 90","type":"integer","minimum":0,"maximum":90},
                 "min_drop":{"description":"Quiet users: active on this many fewer days or more in the last churn window than in the one before, 0 to 90","type":"integer","minimum":0,"maximum":90}
             }))}),
@@ -309,8 +309,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "create_winback_flag",
             effect: Effect::Additive,
-            description: "Make a flag, off, listing the quiet users your limits keep (`idle_days`, `min_drop` or both: at least one is needed, check them with `churn` first) with a control group held out, for a win-back nudge behind openlens.isEnabled(key). Switch it on with update_flag; churn then compares the two groups.",
-            input_schema: json!({"type":"object","properties":with(json!({
+            description: "Make a flag, off, listing the quiet users your limits keep (`idle_days`, `min_drop` or both: at least one is needed, check them with `churn` first and give the same `env`, `role` and `release`) with a control group held out, for a win-back nudge behind openlens.isEnabled(key). Switch it on with update_flag; churn then compares the two groups.",
+            input_schema: json!({"type":"object","properties":filtered(json!({
                 "idle_days":{"description":"Users without activity for this many days or more, 0 to 90","type":"integer","minimum":0,"maximum":90},
                 "min_drop":{"description":"Users active on this many fewer days or more in the last churn window than in the one before, 0 to 90","type":"integer","minimum":0,"maximum":90},
                 "holdout":{"description":"Share of these users held out as the control group, 0 to 50 % (default: 20)","type":"integer","minimum":0,"maximum":50}
@@ -610,10 +610,9 @@ fn update_flag(c: &dyn Api, args: &Value) -> Result<Value, String> {
 }
 
 fn churn(c: &dyn Api, args: &Value) -> Result<Value, String> {
-    let mut path = at(args, "/churn");
-    add_numbers(&mut path, args, &["idle_days", "min_drop"]);
-    let report = get(c, &path)?;
-    let flags = get(c, &at(args, "/churn/flags"))?;
+    let limits = ["idle_days", "min_drop"];
+    let report = get(c, &numbered(args, "/churn", FILTERS, &limits))?;
+    let flags = get(c, &query(args, "/churn/flags", FILTERS))?;
     Ok(json!({ "report": report, "winback_flags": flags["flags"] }))
 }
 
@@ -811,6 +810,9 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 "holdout": holdout,
                 "idle_days": args.get("idle_days"),
                 "min_drop": args.get("min_drop"),
+                "env": s(args, "env"),
+                "role": s(args, "role"),
+                "release": s(args, "release"),
             });
             send(c, "POST", &at(args, "/churn/flags"), Some(body))
         }

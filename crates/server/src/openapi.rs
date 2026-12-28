@@ -253,7 +253,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn",
         "read",
-        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them.",
+        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them. `env` (production by default), `role` and `release` filter the whole report.",
     ),
     (
         "GET",
@@ -686,13 +686,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn/flags",
         "read",
-        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days.",
+        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days. With `env`, `role` or `release`, only the activity under these filters counts (`env` is then production by default); without any, all of it.",
     ),
     (
         "POST",
         "/api/projects/{project}/churn/flags",
         "write",
-        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50).",
+        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50). `env` (production by default), `role` and `release` filter as in `GET …/churn`: with the same values, the flag lists the same users.",
     ),
     (
         "GET",
