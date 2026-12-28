@@ -266,6 +266,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **The Node SDK gives up on a server that does not answer**: every call fails after 5 seconds, as in the other SDKs, so `isEnabled`, `subscription` and `shutdown` no longer hold the app. The `timeout` option, in milliseconds, changes it.
 - **An import the server could not store is taken again**: a chunk was marked as imported before it was stored, so after a failure `openlens-cli import` skipped it as already done and its events were lost. A refused line is now counted from the start of the file.
 - **`openlens-cli export` writes days of any size**: a day over 16 MB, or 30 seconds, stopped the whole export.
 - **Ask no longer tells the model which person's page you came from**: only the name of the screen is sent, never the person's id nor the page's search. A feature's errors go without their session id, and a question that fails counts the tokens it used.

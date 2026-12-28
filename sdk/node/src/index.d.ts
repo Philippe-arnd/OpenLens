@@ -15,6 +15,8 @@ export interface Options {
   environment?: string;
   flushAt?: number;
   flushInterval?: number;
+  /** How long a call may take, in milliseconds, before it fails. Default: 5000. */
+  timeout?: number;
   onError?: (e: unknown) => void;
   fetch?: typeof fetch;
   /** Stats window in seconds: 60, 300 or 600 (anything else is ignored). Default: the window the
