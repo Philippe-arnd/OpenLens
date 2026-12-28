@@ -491,6 +491,23 @@ pub(super) enum Command {
         #[command(subcommand)]
         action: crate::alert_rules::AlertRulesCmd,
     },
+    /// What the project learned (#1092, JSON): the changes tried with
+    /// their conclusion, the ideas dismissed and why, the decisions taken,
+    /// the features retired. Read it before proposing an idea.
+    Learnings {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Only what is about this feature.
+        #[arg(long)]
+        feature: Option<String>,
+        /// Only what is about the features serving this app outcome.
+        #[arg(long)]
+        outcome: Option<String>,
+        /// Only what holds this text.
+        #[arg(long)]
+        search: Option<String>,
+    },
     /// The standing orders (#1090, JSON): what an admin allowed OpenLens
     /// to switch off by itself when an alert rule fires, and each run.
     Orders {

@@ -72,6 +72,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("rules.dismiss", "set_alert_rule"),
     // The owner wants no rule (#1142).
     ("rules.decline", "set_alert_rule"),
+    // Product memory (#1092).
+    ("learnings.list", "learnings"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),

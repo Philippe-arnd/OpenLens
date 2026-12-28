@@ -133,6 +133,8 @@ pub struct TicketRow {
     pub shipped_in: Option<String>,
     /// (verdict, evidence) once measured.
     pub outcome: Option<(String, String)>,
+    /// What was predicted of it and concluded (#1092).
+    pub memory: Option<openlens_engine::commands::learnings::Tried>,
 }
 
 /// The tag tone of a ticket's measured effect.
@@ -151,8 +153,8 @@ fn effect_tone(verdict: &str) -> &'static str {
 pub fn tickets(
     p: &ProjectInfo<'_>,
     rows: &[TicketRow],
-    repo: &str,
-    connected: bool,
+    calibration: &[openlens_engine::commands::learnings::predictions::Calibration],
+    (repo, connected): (&str, bool),
     admin: bool,
 ) -> Markup {
     let measured: Vec<&TicketRow> = rows
@@ -207,12 +209,13 @@ pub fn tickets(
                             td.small { @match &r.outcome {
                                 Some((w, ev)) => { span class={ "tag tone-" (effect_tone(w)) } { (w) } br; span.muted { (ev) } },
                                 None => span.muted { "waiting" },
-                            } }
+                            } (crate::product_memory::beside(r.memory.as_ref())) }
                         }
                     } },
                     foot: html! {},
                 }
                 .render())
+                (crate::product_memory::calibration(calibration, rows.iter().any(|r| r.memory.as_ref().is_some_and(|m| !m.predictions.is_empty()))))
             }
             @if admin {
                 form.card.wide.form-card method="post" action={ "/p/" (p.id) "/tickets/target" } aria-labelledby="github-h" {

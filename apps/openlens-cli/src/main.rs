@@ -27,6 +27,7 @@ mod handbook;
 mod impact;
 mod import;
 mod journeys;
+mod learnings;
 mod maintenance;
 mod orders;
 mod pages;
@@ -588,6 +589,20 @@ fn run(cli: Cli) -> Result<bool, String> {
         }
         Command::AlertRules { action } => alert_rules::run(&client()?, action),
         Command::Orders { project } => orders::run(&client()?, project),
+        Command::Learnings {
+            project,
+            feature,
+            outcome,
+            search,
+        } => learnings::run(
+            &client()?,
+            project,
+            [
+                ("feature", feature.as_deref()),
+                ("outcome", outcome.as_deref()),
+                ("search", search.as_deref()),
+            ],
+        ),
         Command::Findings { action } => findings::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),

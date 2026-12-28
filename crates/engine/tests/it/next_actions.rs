@@ -12,16 +12,16 @@ use openlens_meta::{Meta, Project};
 use openlens_query::{Limits, QueryEngine};
 
 /// A host whose board shows one card and whose GitHub keeps the calls.
-struct Shop {
+pub(super) struct Shop {
     dir: tempfile::TempDir,
     meta: Meta,
     query: QueryEngine,
     calls: Mutex<Vec<(String, String)>>,
-    map: Option<FeatureMap>,
+    pub(super) map: Option<FeatureMap>,
 }
 
 impl Shop {
-    fn new() -> (Self, Project) {
+    pub(super) fn new() -> (Self, Project) {
         let dir = tempfile::tempdir().unwrap();
         let meta = Meta::in_memory().unwrap();
         let p = meta.create_project("shop", None).unwrap();
@@ -147,6 +147,7 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
         project: p.id.clone(),
         id: id.clone(),
         note: Some("I will look at the replays first".into()),
+        prediction: None,
         host: "https://analytics.example".into(),
     };
     for _ in 0..2 {
@@ -168,6 +169,7 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
     let approve = || ApproveInput {
         project: p.id.clone(),
         id: id.clone(),
+        prediction: None,
         host: "https://analytics.example".into(),
     };
     for _ in 0..2 {
@@ -189,6 +191,7 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
         number: None,
         flag: None,
         closed: None,
+        prediction: None,
         host: "https://analytics.example".into(),
     };
     for _ in 0..2 {

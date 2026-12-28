@@ -52,6 +52,7 @@ mod handbook;
 mod hooks;
 mod icon;
 pub mod identity;
+mod learnings;
 mod llm;
 mod llm_presets;
 mod log_path;
@@ -224,6 +225,7 @@ pub fn router(state: AppState) -> Router {
         .merge(alert_rules::routes())
         .merge(orders::routes())
         .merge(alert_rules_page::routes())
+        .merge(learnings::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())

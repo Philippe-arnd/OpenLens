@@ -1,0 +1,90 @@
+//! Product memory (#1092, D-235) over MCP, the API and the Tickets page.
+
+use openlens_meta::findings::{FindingSubject, FindingVersion};
+use openlens_meta::product_memory::PredictionRow;
+
+use super::agent_views::over_mcp;
+use super::team::api_as;
+use super::*;
+
+/// A shipped ticket, an agent's prediction on it, and what was concluded.
+fn tried(h: &Harness) {
+    let meta = &h.state.meta;
+    let ticket = r#"[{"fp":"t1","kind":"error","subject":"abc","title":"Fix the empty cart","created":"2026-01-01","closed":"2026-01-02","shipped_in":"1.2|2026-01-03"}]"#;
+    meta.set_project_setting("default", "tickets", ticket)
+        .unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let predicted = PredictionRow {
+        fp: "t1".into(),
+        author: "agent".into(),
+        attempt: 0,
+        at: now - 100,
+        direction: "improve".into(),
+        size: None,
+        confidence: 0.7,
+    };
+    assert!(meta.add_prediction("default", &predicted).unwrap());
+    meta.record_finding(
+        "default",
+        FindingSubject {
+            kind: "ticket",
+            subject: "t1",
+            environment: "production",
+            alone: true,
+        },
+        &FindingVersion {
+            at: now,
+            author: "weekly review".into(),
+            json: r#"{"conclusion":"no_change","reason":"Carts stay empty."}"#.into(),
+        },
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_ticket_shows_its_prediction_next_to_its_conclusion() {
+    let h = harness();
+    tried(&h);
+    let admin = login_cookie(&h).await;
+    let page = body_text(get(&h, "/p/default/tickets", Some(&admin), false).await).await;
+    assert!(page.contains("An agent predicted, 70% sure"), "{page}");
+    assert!(page.contains("(wrong)") && page.contains("Carts stay empty."));
+    assert!(page.contains("not enough judged predictions"));
+
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("read", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let v = over_mcp(
+        &h,
+        &token,
+        "learnings",
+        serde_json::json!({"search": "cart"}),
+    )
+    .await;
+    assert_eq!(
+        v["tried"][0]["conclusion"]["conclusion"], "no_change",
+        "{v}"
+    );
+    assert_eq!(v["tried"][0]["predictions"][0]["happened"], false, "{v}");
+    let long = format!("/api/projects/default/learnings?search={}", "x".repeat(101));
+    let (s, _) = api_as(&h, "GET", &long, &token, "").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_read_token_adds_no_prediction() {
+    let h = harness();
+    let uri = "/api/projects/default/next-actions/nope/propose";
+    let body = r#"{"note":"n","prediction":{"direction":"improve","confidence":0.7}}"#;
+    for (scope, refused) in [("read", true), ("write", false)] {
+        let (_, token) = h
+            .state
+            .meta
+            .create_api_token(scope, None, "agent", openlens_meta::OWNER)
+            .unwrap();
+        let (s, v) = api_as(&h, "POST", uri, &token, body).await;
+        assert_eq!(s == StatusCode::FORBIDDEN, refused, "{scope}: {s} {v}");
+    }
+}
