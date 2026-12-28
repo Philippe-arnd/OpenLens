@@ -59,10 +59,11 @@ async fn api_list(
     }
 }
 
-/// Whether the caller's token may add a prediction. Proposing takes a
-/// `read` token; a prediction counts in the calibration, so it takes
-/// `write`. A token that cannot be read adds none.
-pub(crate) fn may_predict(state: &AppState, headers: &HeaderMap) -> bool {
+/// Whether the caller's token has the `write` scope at least. Proposing
+/// takes a `read` token; a prediction counts in the calibration, and an
+/// answer replaces what is there (D-255), so both take `write`. A token
+/// that cannot be read has not.
+pub(crate) fn may_write(state: &AppState, headers: &HeaderMap) -> bool {
     match crate::scopes::token_id(state, headers) {
         // The automation token.
         None => true,

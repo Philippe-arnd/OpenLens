@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-254). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-255). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -115,7 +115,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md), [D-250](D-250.md) |
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
-| [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md), [D-200](D-200.md), [D-211](D-211.md), [D-212](D-212.md) and [D-236](D-236.md) |
+| [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md), [D-200](D-200.md), [D-211](D-211.md), [D-212](D-212.md), [D-236](D-236.md) and [D-255](D-255.md) |
 | [D-115](D-115.md) | 2026-11-28 | MCP profiles: product tools by default, operations tools behind `--profile ops`, operations scope frozen | amended by [D-201](D-201.md) |
 | [D-116](D-116.md) | 2026-11-28 | What users say: a `$feedback` event, its text kept 90 days and read by admins only | accepted |
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | amended by [D-216](D-216.md) and [D-250](D-250.md) |
@@ -230,10 +230,11 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-203](D-203.md) | 2026-12-28 | An optional setup step for the alert rules: the agent asks four questions with a proposed answer; done with a rule or with a recorded refusal; never blocks *App wired* | accepted |
 | [D-235](D-235.md) | 2026-12-28 | Product memory (`learnings.list`): what was tried with its recorded conclusion, dismissed and why, decided and retired; decisions are a journal; a prediction is made once, before the change ships (a later one is never scored), and scored (Brier) for agents and for people from 20 judged ones (#1092) | amended by [D-253](D-253.md) |
 | [D-218](D-218.md) | 2026-12-28 | `insights` gives every comparison with its sizes, interval and p, and the caller filters; the same for frictions, relations, the shape of the map and stale flags; mood answers are compared from 3 people a side (#1149); amends D-069, D-109, D-155, D-160, D-181 | amended by [D-212](D-212.md) and [D-253](D-253.md) |
-| [D-236](D-236.md) | 2026-12-28 | The decisions inbox: Next actions opens with 5 decisions at most and counts the rest; approve, ask for more (`needs_evidence`) or dismiss; the agent brings the options, their cost, its advice and the files; recorded findings enter the list by their author's priority; the digest opens with the decisions (#1091) | amended by [D-212](D-212.md) |
+| [D-236](D-236.md) | 2026-12-28 | The decisions inbox: Next actions opens with 5 decisions at most and counts the rest; approve, ask for more (`needs_evidence`) or dismiss; the agent brings the options, their cost, its advice and the files; recorded findings enter the list by their author's priority; the digest opens with the decisions (#1091) | amended by [D-212](D-212.md) and [D-255](D-255.md) |
 | [D-204](D-204.md) | 2026-12-28 | The alerts that judged are stopped: with no rule only facts alert; an upgrade turns each one that was on into a draft, once, without a message; `down` comes from the probe only; the former settings are refused | accepted |
 | [D-205](D-205.md) | 2026-12-28 | A missed target: a line in the weekly digest, and a draft alert rule with the map's own value; five measures per feature, one query each, over 7 days | amended by [D-252](D-252.md) |
 | [D-206](D-206.md) | 2026-12-28 | News to owners: a digest recipient who owns features gets those first in their copy; an alert about a feature names its owner's display name; no new recipient, setting or event | accepted |
 | [D-252](D-252.md) | 2026-12-28 | A session counts for a task once it has been quiet for 30 minutes, on every surface that gives a completion; a rule on `completion` judges the window that ended 30 minutes ago; sessions, errors and bounces count at once; amends D-165, D-201, D-202, D-205, D-210, D-215, D-233 | accepted |
 | [D-253](D-253.md) | 2026-12-28 | The last limits that judged are gone: feedback themes, map health (no score), slow pages, routes over weeks, flags and variants, jobs and the board's colours give values, difference, interval and sample; the constants that stay are listed with their reason (#1149); amends D-086, D-109, D-121, D-153, D-158, D-175, D-185, D-195, D-200, D-218, D-235 | accepted |
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
+| [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |

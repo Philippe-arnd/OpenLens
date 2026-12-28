@@ -66,6 +66,17 @@ async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
         .meta
         .create_api_token("read", None, "agent", openlens_meta::OWNER)
         .unwrap();
+    // A token that only reads does not close the person's question
+    // (D-255); one that writes answers it.
+    let uri = format!("/api/projects/default/next-actions/{id}/propose");
+    let (s, v) = api_as(&h, "POST", &uri, &token, r#"{"note": "Later."}"#).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("write"), "{v}");
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("write", None, "agent", openlens_meta::OWNER)
+        .unwrap();
     let state = serde_json::json!({"state": "needs_evidence"});
     let v = over_mcp(&h, &token, "next_actions", state).await;
     assert_eq!(v["actions"][0]["asked"]["note"], "Which browsers?", "{v}");
