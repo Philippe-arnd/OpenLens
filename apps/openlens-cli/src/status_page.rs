@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use openlens_agentkit::slug_path;
 
-use crate::{Body, Client, out};
+use crate::{Body, Client, out, query_value};
 
 #[derive(Subcommand)]
 pub(crate) enum StatusPageCmd {
@@ -161,7 +161,7 @@ pub(crate) fn set_body(
 
 /// Run one `status-page` subcommand: true when the server agreed.
 pub(crate) fn run(c: &Client, cmd: &StatusPageCmd) -> Result<bool, String> {
-    let at = |project: &str| format!("/api/projects/{project}/status-page");
+    let at = |project: &str| format!("/api/projects/{}/status-page", query_value(project));
     let (status, v): (u16, Value) = match cmd {
         StatusPageCmd::Show { project } => c.call("GET", &at(project), None)?,
         StatusPageCmd::Set {
