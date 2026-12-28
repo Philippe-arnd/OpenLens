@@ -787,6 +787,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/rhythm",
+        "read",
+        "The app's rhythm (#1098): how often people come back, over the last 90 days (UTC days), for the app (`app`) and per feature of use (`features`, the most used first, 100 at most). `median_days` is the median, over the people active on 3 days or more (`sample`, of `used_by`), of the mean days between two active days, with its 95% range (`low`, `high`); `rhythm` is `daily`, `weekly` or `monthly` when the whole range gives the same one, else null and `why`. A feature has its `declared` cadence and whether the learnt one `differs`. `windows` are the periods that fit (`period_days`, `churn_after_days`, `cohort_days`; `learnt` false: today's windows). A measure: no number changes by itself, and `churn_in_force` is the churn window in use. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/use-shape",
+        "read",
+        "The shape of use (#1105). `active_days`: how many people were active on 1, 2 … N days of the last period, and the same per role (`roles`) and feature (`features`), 12 of each at most, those with 3 people or more. `growth`: per period, oldest first, the people who are `new`, `back`, `stayed` or `left`; `change` is always `new` + `back` − `left`, and `quick_ratio` is (`new` + `back`) ÷ `left`. `accounts`: the same for the accounts, when the app sends `account`. A period is 7, 28 or 84 whole UTC days ending yesterday: the one that fits the app's rhythm (`period_from`: `rhythm`, or `default` when it is not known), or `period` = `week`, `month` or `quarter`. `feature` or `account` keeps one (422 for an account with fewer than 3 people). Counts only. `env`, `role`, `release` and `internal` filter.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/mood",
         "read",
         "The mood check (#1083): `on` (the browser SDK asks the app's users \"How's it going today?\" with three answers), `every_days` (30: at most one prompt per browser in that time), `languages` (the page languages it speaks, English otherwise), `after` (the map's success events it may follow; with none, only quiet moments) and `how` to change it. Off by default.",

@@ -91,6 +91,11 @@ pub struct Digest {
     /// nobody was asked and nobody answered in the two weeks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<crate::mood_score::MoodScore>,
+    /// The shape of use (#1105, D-227): who came and who left, over the
+    /// period that fits the app's rhythm (set by the host). None when
+    /// nobody was active, or when it could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_shape: Option<crate::use_shape::Short>,
 }
 
 /// A feature map push inside the digest's 14 days (#1001).

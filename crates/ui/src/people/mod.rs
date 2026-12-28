@@ -11,6 +11,7 @@ use crate::*;
 mod accounts;
 mod churn;
 mod retention;
+mod usage;
 pub use churn::*;
 pub use retention::*;
 

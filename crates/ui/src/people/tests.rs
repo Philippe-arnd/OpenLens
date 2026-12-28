@@ -321,8 +321,104 @@ fn retention_page() -> (Board, String) {
         median_days: Some(21),
         ..ChurnReport::default()
     };
-    let html = render(retention(&project(), &b, &Filters::default(), &c));
+    let html = render(retention(
+        &project(),
+        &b,
+        &Filters::default(),
+        &c,
+        None,
+        None,
+    ));
     (b, html)
+}
+
+/// #1098: the page says the rhythm, or that it is not known and why, and
+/// marks a feature used at another rhythm than the map expects.
+#[test]
+fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
+    use openlens_engine::rhythm::{ChurnInForce, FeatureRhythm, Interval, Rhythm, Windows};
+    let page = |app: Interval| {
+        let r = Rhythm {
+            environment: "production".into(),
+            days: 90,
+            windows: Windows::of(&app, None),
+            churn_in_force: ChurnInForce {
+                days: 14,
+                set: false,
+            },
+            features: vec![FeatureRhythm {
+                key: "report".into(),
+                name: Some("Report".into()),
+                declared: Some("daily".into()),
+                differs: app.rhythm.map(|_| true),
+                interval: app.clone(),
+            }],
+            unavailable_days: Vec::new(),
+            note: app.why.clone().unwrap_or_else(|| "The note.".into()),
+            app,
+        };
+        let c = ChurnReport::default();
+        let f = Filters::default();
+        render(retention(
+            &project(),
+            &Board::default(),
+            &f,
+            &c,
+            Some(&r),
+            None,
+        ))
+    };
+    let known = page(Interval::new(20, 12, 7.0, 6.0, 8.0));
+    assert!(
+        known.contains("<strong>Weekly</strong>") && known.contains(">differs<"),
+        "{known}"
+    );
+    let unknown = page(Interval::new(4, 2, 7.0, 6.0, 8.0));
+    assert!(unknown.contains("<strong>Not known</strong>") && unknown.contains("Not enough data"));
+    assert!(!unknown.contains(">differs<"));
+}
+
+/// #1105: the page shows who came and left, and says so when a part
+/// could not be read.
+#[test]
+fn the_retention_tab_shows_who_came_and_who_left() {
+    use openlens_engine::use_shape::{Growth, Shape};
+    let mut s = Shape {
+        environment: "production".into(),
+        feature: None,
+        account: None,
+        period_days: 7,
+        period_from: "rhythm",
+        people: 9,
+        active_days: vec![5, 1, 0, 0, 3, 0, 0],
+        growth: vec![Growth {
+            from: "2026-12-01".into(),
+            to: "2026-12-07".into(),
+            active: 9,
+            before: 11,
+            new: 2,
+            back: 1,
+            stayed: 6,
+            left: 5,
+            change: -2,
+            quick_ratio: Some(0.6),
+        }],
+        accounts: None,
+        roles: Vec::new(),
+        features: Vec::new(),
+        sentences: vec!["More people left than came.".into()],
+        unavailable_days: Vec::new(),
+        notes: Vec::new(),
+    };
+    let (c, f) = (ChurnReport::default(), Filters::default());
+    let b = Board::default();
+    let page = |s: &Shape| render(retention(&project(), &b, &f, &c, None, Some(s)));
+    let html = page(&s);
+    assert!(html.contains("More people left than came.") && html.contains("(-2)"));
+    assert!(html.contains("2026-12-01 to 2026-12-07"));
+    assert!(!html.contains(" style="));
+    s.growth.clear();
+    assert!(page(&s).contains("Nobody was active yet"));
 }
 
 #[test]

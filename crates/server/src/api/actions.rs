@@ -12,9 +12,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
+use openlens_engine::commands::views::FilteredInput;
 use openlens_engine::commands::{
     Caller, Command, Error, alerts, explore, features, frictions, goals, mood, pages, replays,
-    tickets,
+    tickets, usage,
 };
 use openlens_meta::Project;
 use serde::Deserialize;
@@ -61,6 +62,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/projects/{project}/handbook", get(handbook))
         .route("/api/projects/{project}/subtraction", get(subtraction))
         .route("/api/projects/{project}/brief", get(brief))
+        .route("/api/projects/{project}/rhythm", get(rhythm))
+        .route("/api/projects/{project}/use-shape", get(use_shape))
         .route(
             "/api/projects/{project}/mood",
             get(mood_state).put(mood_set),
@@ -767,6 +770,57 @@ async fn brief(
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(features::Brief::run(&state, &caller, input).await)
+}
+
+/// `GET /api/projects/{id}/rhythm`: `use.rhythm` (#1098, D-226), how
+/// often people come back to the app and to each feature.
+async fn rhythm(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<FilterQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = FilteredInput {
+        project: p.id,
+        filters: q.filters("UTC"),
+    };
+    answer(usage::Rhythm::run(&state, &Caller::default(), input).await)
+}
+
+#[derive(Deserialize)]
+struct ShapeQuery {
+    feature: Option<String>,
+    account: Option<String>,
+    /// `week`, `month` or `quarter`.
+    period: Option<String>,
+}
+
+/// `GET /api/projects/{id}/use-shape[?feature=][&account=][&period=]`:
+/// `use.shape` (#1105, D-227), how many days people are active, and who
+/// came and left.
+async fn use_shape(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<FilterQuery>,
+    Query(s): Query<ShapeQuery>,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = usage::ShapeInput {
+        project: p.id,
+        filters: q.filters("UTC"),
+        feature: s.feature,
+        account: s.account,
+        period: s.period,
+    };
+    answer(usage::Shape::run(&state, &Caller::default(), input).await)
 }
 
 /// `GET /api/projects/{id}/mood`: `mood.get` (#1083, D-177), whether

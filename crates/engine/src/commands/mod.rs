@@ -55,6 +55,7 @@ pub mod status_page;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
+pub mod usage;
 pub mod views;
 
 /// Who may run a command, in the terms of the server's access policy
@@ -266,6 +267,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // The app's rhythm (#1098).
+    spec::<usage::Rhythm>(),
+    // The shape of use (#1105).
+    spec::<usage::Shape>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

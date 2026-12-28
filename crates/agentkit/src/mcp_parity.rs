@@ -159,6 +159,10 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // The app's rhythm (#1098).
+    ("use.rhythm", "rhythm"),
+    // The shape of use (#1105).
+    ("use.shape", "use_shape"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

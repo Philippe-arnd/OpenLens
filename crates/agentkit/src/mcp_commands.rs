@@ -476,6 +476,22 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             }))}),
         },
         ToolSpec {
+            name: "rhythm",
+            effect: Effect::ReadOnly,
+            description: "How often people come back to the app and to each feature (daily, weekly, monthly, or unknown and why), with the range and the sample, learnt from the last 90 days, and the windows that fit. Read it before you choose a period, a churn window or an alert rule, or declare a feature's `cadence`. It changes nothing by itself.",
+            input_schema: json!({"type":"object","properties":filtered(json!({}))}),
+        },
+        ToolSpec {
+            name: "use_shape",
+            effect: Effect::ReadOnly,
+            description: "What an average of active users hides: how many people were active on 1, 2 … N days of the last period (all, per role, per feature), and per period how many are new, back, stayed or left, for people and for accounts. Read it when active users move, or to see whether a small core uses the app a lot. The period follows the app's rhythm.",
+            input_schema: json!({"type":"object","properties":filtered(json!({
+                "feature":{"description":"Only the use of this feature: its key, as in the feature map","type":"string"},
+                "account":{"description":"Only the people of this account (at least 3)","type":"string"},
+                "period":{"description":"The period to read (default: the one that fits the app's rhythm)","type":"string","enum":["week","month","quarter"]}
+            }))}),
+        },
+        ToolSpec {
             name: "mood",
             effect: Effect::ReadOnly,
             description: "The mood check (#1083): whether the browser SDK asks the app's users \"How's it going today?\" with three answers (not great, okay, great), and how. `on`, `every_days` (30: at most one prompt per browser in that time, counted from when it shows), `languages` (the page's `<html lang>`; English otherwise), `after` (the map's success events the prompt may follow; with none, it only shows at a quiet moment) and `how` to change it. Off by default: it changes what users see, so propose it to your user with `request_approval` (command `mood.set`, input {\"on\": true}) and let a person approve it; never turn it on for them. It never shows during typing, in cookieless mode, without consent, or to someone identified as internal. Answers arrive as `$mood` events (`$level` 1 to 3, an optional `$text` kept 90 days and read by admins only); the prompt shown is `$mood_shown`.",
@@ -904,6 +920,11 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "handbook" => get(c, &query(args, "/handbook", &["env"])),
         "subtraction_review" => get(c, &query(args, "/subtraction", &["env"])),
         "change_brief" => change_brief(c, args),
+        "rhythm" => get(c, &query(args, "/rhythm", FILTERS)),
+        "use_shape" => {
+            let keys = ["env", "role", "release", "feature", "account", "period"];
+            get(c, &query(args, "/use-shape", &keys))
+        }
         "mood" => get(c, &at(args, "/mood")),
         "flows" => {
             let keys = ["env", "role", "release", "from", "to"];

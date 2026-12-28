@@ -94,6 +94,7 @@ pub mod not_great;
 pub mod outcomes;
 mod pages;
 mod people;
+mod person_days;
 pub mod person_story;
 pub mod plans;
 /// The 95% range of a rate or a change, and careful rankings (#1097, D-240).
@@ -111,6 +112,8 @@ pub mod release_write;
 pub mod releases;
 pub mod replay_rate;
 mod revenue;
+/// The app's rhythm, learnt from the days people use it (#1098, D-226).
+pub mod rhythm;
 pub mod rollups;
 pub mod routes;
 /// Runtime health per release (#610, D-087).
@@ -128,6 +131,8 @@ pub mod tracking;
 pub mod ttfb;
 mod unavailable;
 pub mod unhappy;
+/// The shape of use: active days and growth accounting (#1105, D-227).
+pub mod use_shape;
 mod variants;
 pub mod verdict;
 /// The backend of a release verdict, ready to show (#623).
