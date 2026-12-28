@@ -48,5 +48,5 @@ Set the [optional variables](README.md#optional-settings-d-016) in the service's
 
 ## Apps you deploy with Coolify
 
-- **Release name:** the server SDKs read `SOURCE_COMMIT`, which Coolify sets. Give the same value to the browser build.
+- **Release name:** the server SDKs read `SOURCE_COMMIT`, which Coolify sets, and shorten it to 12 characters. Give the same name to the browser build.
 - **Deploy hook:** paste the project's hook URL in Coolify's notifications, as a webhook ([wiring guide](../agents/wire.md), step 5c).

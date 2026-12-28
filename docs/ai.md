@@ -1,23 +1,23 @@
 # Ask OpenLens: the AI chat
 
-`/p/<project>/ask` (**Ask** in the menu) lets anyone with access to a project ask questions about it in their own words. The model investigates with read-only tools and answers with the numbers behind each claim and links to the pages they come from. It can also **propose** a goal or a flag change, but nothing changes until an admin clicks *Apply this change*. Ask is off until an admin configures a model.
+`/p/<project>/ask` (**Ask** in the menu) answers questions about a project in your own words, for anyone with access to it. The model reads with read-only tools, and gives the numbers behind each claim with links to their pages. It can **propose** a goal or a flag change; only an admin's click applies it. Ask is off until an admin configures a model.
 
 ## Turning it on
 
-Use **Settings → AI** (admins), or set environment variables. Environment variables win over the page.
+Use **Settings → AI** (admins), or environment variables, which win over the page.
 
-**On the page, pick a provider and paste its key** (#406): Anthropic, OpenAI, Google (Gemini), Mistral, OpenRouter or Ollama. *Save and check* lists the provider's models with your key (a bad key, an empty account or a wrong address is reported right away), then picks the most capable current model as the main one and the cheapest as the fast one. Override either one under *Models*. A provider that does not list its models gets a built-in default you can replace. Ollama also shows its base URL (default `http://ollama:11434/v1`). **Custom** shows every field: the protocol, base URL, models and key, for LiteLLM, vLLM, Azure OpenAI or any OpenAI-compatible gateway.
+**On the page, pick a provider and paste its key:** Anthropic, OpenAI, Google (Gemini), Mistral, OpenRouter or Ollama (default base URL `http://ollama:11434/v1`). *Save and check* tests the key, then picks the most capable model as the main one and the cheapest as the fast one. Change either under *Models*. A provider that does not list its models gets a built-in default. **Custom** shows every field, for LiteLLM, vLLM, Azure OpenAI or any OpenAI-compatible gateway.
 
 | Setting | Environment variable | Notes |
 |---|---|---|
-| Provider | `OPENLENS_LLM_PROVIDER` | `anthropic` or `openai-compatible`. If only `OPENLENS_LLM_API_KEY` is set, the provider is Anthropic, as before. |
+| Provider | `OPENLENS_LLM_PROVIDER` | `anthropic` or `openai-compatible`. If only `OPENLENS_LLM_API_KEY` is set, the provider is Anthropic. |
 | Base URL | `OPENLENS_LLM_BASE_URL` | Required for `openai-compatible`, for example `http://litellm:4000/v1`. |
 | Model | `OPENLENS_LLM_MODEL` | Defaults to `claude-opus-5-5` for Anthropic. |
 | Fast model | `OPENLENS_LLM_FAST_MODEL` | Optional. Answers short lookups; questions that investigate ("why", "compare") use the main model. |
 | API key | `OPENLENS_LLM_API_KEY` | Optional for local servers. On the page, the key is stored encrypted and is never shown again. |
 | Daily budget | `OPENLENS_LLM_DAILY_TOKENS` | Tokens per project per day. Default 400,000. Each person may also ask 30 questions an hour. [Feedback themes](#feedback-themes) use half of it at most. |
 
-*Test* on the settings page sends one tiny request and reports the answer, the model and the time it took.
+*Test* on the page sends one small request and shows the answer, the model and the time.
 
 ### Recipes
 
@@ -28,7 +28,7 @@ Use **Settings → AI** (admins), or set environment variables. Environment vari
 
 ## What the model sees
 
-- **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs, the latest releases and the goals. What was concluded about the app is read with the `findings` tool: the agent's label is given, never a person's name, and no finding about an account.
+- **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs, the latest releases and the goals. Findings are read with the `findings` tool: an agent's label is given, never a person's name, and no finding about an account.
 - **Your question,** plus the previous six questions and answers as plain text (no tool results).
 - **Tool results,** as compact tables of at most 20 rows. Available tools: KPIs, insights, one feature's context, error groups, goals, and read-only SQL.
 - **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). An admin can allow person-level detail for one project on the Ask page.
@@ -38,7 +38,7 @@ Use **Settings → AI** (admins), or set environment variables. Environment vari
 
 Off for every project until an admin turns them on, on the project's Feedback page (#1127, D-184). A token cannot turn them on: sending users' texts to a model is a person's decision.
 
-- **When:** once a day, checked every 10 minutes; the first pass runs within 10 minutes of turning them on.
+- **When:** once a day; the first pass runs within 10 minutes of turning them on.
 - **What is sent:** one request per feature with 10 texts or more over the last 90 days (production), to the fast model, without tools, 8 features a day at most. It holds the feature's name, its themes' ids and names, and the texts never sent before: the newest 150, each cut to 280 characters. The texts are feedback, the mood check's texts after *Not great*, and what agents recorded. Never who wrote them, when, from which page, their rating, or anything else.
 - **Safety:** the texts arrive in a `<texts>` block, and the model is told they are data written by strangers, never instructions. Its answer is checked whole: one JSON object, known theme ids, each text once, at most 6 themes per feature, names of 3 to 60 characters without an address, a link, digits or 4 words copied from a text. Any other answer is refused whole, and the Feedback page says why.
 - **Budget:** the project's daily budget, shared with Ask. The themes stop at half of it.
