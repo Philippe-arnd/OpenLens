@@ -685,8 +685,9 @@ async fn sorting_model() -> String {
 }
 
 /// #1128: the people of a theme who fail a feature more often than its
-/// other users are said to, with both rates and both group sizes; a theme
-/// of fewer than 5 people is not compared, and says why.
+/// other users are said to, with both rates, both group sizes and the
+/// difference with its interval; a theme of fewer than 3 people is not
+/// compared, and says why.
 #[tokio::test]
 async fn a_themes_people_are_compared_with_the_features_other_users() {
     let h = harness();
@@ -705,8 +706,8 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
             "properties": {"$text": format!("Export {i} never finishes"), "$about": "export"}}),
         );
     }
-    // 3 people want a dark theme.
-    for i in 0..3 {
+    // 2 people want a dark theme.
+    for i in 0..2 {
         events.push(page(format!("night-{i}")));
         events.push(
             serde_json::json!({"event": "$feedback", "distinct_id": format!("night-{i}"),
@@ -759,7 +760,7 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
             b["users"].as_i64(),
             b["others"].as_i64()
         ),
-        (Some(12), Some(12), Some(23)),
+        (Some(12), Some(12), Some(22)),
         "{b}"
     );
     let done = b["measures"]
@@ -770,9 +771,14 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
         .cloned()
         .unwrap_or_default();
     assert_eq!(done["theme"], serde_json::json!([0, 12]), "{b}");
-    assert_eq!(done["others"], serde_json::json!([20, 23]), "{b}");
-    assert_eq!(done["clear"], true, "{b}");
-    // Three people: no comparison, and why.
+    assert_eq!(done["others"], serde_json::json!([20, 22]), "{b}");
+    assert!(done["interval"][1].as_f64().unwrap() < 0.0, "{b}");
+    assert!(done["p"].as_f64().unwrap() < 0.01, "{b}");
+    assert!(
+        api["behaviour_tests"]["compared"].as_u64() >= Some(3),
+        "{api}"
+    );
+    // Two people: no comparison, and why.
     let night = named("Wants a dark theme");
     assert!(
         night["behaviour"]["measures"]
@@ -785,13 +791,14 @@ async fn a_themes_people_are_compared_with_the_features_other_users() {
         night["behaviour"]["why"]
             .as_str()
             .unwrap_or("")
-            .contains("Fewer than 5 people"),
+            .contains("Fewer than 3 people"),
         "{night}"
     );
     // The page says it too, for admins only.
     let page = body_text(get(&h, "/p/default/feedback", Some(&owner), false).await).await;
     assert!(
-        page.contains("Completed the task: 0.0% against 87.0%") && page.contains("clear gap"),
+        page.contains("Completed the task: 0.0% against 90.9%")
+            && page.contains("points, 95% interval"),
         "{page}"
     );
 }

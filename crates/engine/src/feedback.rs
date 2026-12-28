@@ -158,6 +158,11 @@ pub struct FeedbackReport {
     pub groups: Vec<FeedbackGroup>,
     /// The period held more than [`MAX_ROWS`]: the oldest were left out.
     pub capped: bool,
+    /// How many comparisons the themes' `behaviour` holds, and the false
+    /// discovery cutoff of their p-values (D-109, D-253): information, it
+    /// hides nothing. None without a comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub behaviour_tests: Option<crate::candidates::Family>,
     /// Whether `latest` carries the texts: only for admins and the
     /// automation token.
     pub texts: bool,
@@ -427,6 +432,7 @@ pub async fn feedback(
         // How each theme's people behaved (#1128).
         crate::feedback_behaviour::fill(q, project, map, f, days, &mut out.groups, &held, store)
             .await;
+        out.behaviour_tests = crate::feedback_behaviour::family(&out.groups);
     }
     out.groups.sort_by(|a, b| {
         a.feature
