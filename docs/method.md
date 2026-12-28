@@ -12,7 +12,7 @@ See what happens in a web app, decide what to change, and learn whether it worke
 | **Improve** | drafts the ticket, shows what a change touches | proposes, predicts, then builds | approves, asks for more, or dismisses |
 | **Control** | measures again, runs the rules, remembers | concludes on the change | agrees the rules |
 
-OpenLens never says that a number is good, bad or enough: no limit fits every app.
+OpenLens does not decide whether a number is good, bad or enough: no limit fits every app. [A few exceptions](vision.md#three-promises) are left.
 
 ## What starts the loop
 

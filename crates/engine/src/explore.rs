@@ -24,7 +24,7 @@ pub struct EventRow {
 }
 
 /// The last sessions of churned users whose last event was at `place` (a
-/// feature or page, as on the churn-point card), newest first, with the time
+/// feature or page, as a `last_place` comparison names it), newest first, with the time
 /// of that last event: what to watch to see why they left.
 pub async fn churned_sessions(
     q: &QueryEngine,
@@ -69,7 +69,7 @@ pub struct BreakdownRow {
     pub sessions: i64,
     /// Events.
     pub events: i64,
-    /// Feature uses (tasks).
+    /// Feature uses, not the completed tasks of the KPIs.
     pub tasks: i64,
     /// Error events.
     pub errors: i64,

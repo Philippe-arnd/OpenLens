@@ -550,7 +550,7 @@ fn read_notes<H: Host>(host: &H, project: &str, environment: &str, release: &str
         None => {
             return none(
                 NotesState::NoRange,
-                "No deploy recorded for this release. Optional: record deploys to get release notes (`openlens-cli release --commit <sha>` in the deploy step, or the deploy hook); its verdict works without it.",
+                "No deploy recorded for this release. Optional: record deploys to get release notes (`openlens-cli release --commit <sha>` in the deploy step, or the deploy hook); the release is compared without it.",
             );
         }
     };
@@ -636,7 +636,7 @@ pub struct ListedNotes {
 }
 
 /// Why there are no release notes while no deploy is recorded (#864).
-pub const NO_DEPLOYS: &str = "Optional: record deploys to get release notes (the deploy hook, or `openlens-cli release --commit <sha>` in the deploy step), with a GitHub repository and read token set on the Tickets page. Verdicts work without them, from the release the SDK sends.";
+pub const NO_DEPLOYS: &str = "Optional: record deploys to get release notes (the deploy hook, or `openlens-cli release --commit <sha>` in the deploy step), with a GitHub repository and read token set on the Tickets page. Releases are compared without them, from the release the SDK sends.";
 
 /// The notes of the newest releases of `project` recorded with a commit
 /// range (at most [`LISTED`]).
@@ -651,7 +651,7 @@ pub fn listed<H: Host>(host: &H, project: &str) -> ListedNotes {
     if host.github(project).is_none() {
         return ListedNotes {
             unavailable: Some(
-                "Release notes need a GitHub repository and a read token: set them on the Tickets page. Without them the verdicts are not written back to GitHub either.".into(),
+                "Release notes need a GitHub repository and a read token: set them on the Tickets page. Without them the findings on releases are not written back to GitHub either.".into(),
             ),
             releases: Vec::new(),
         };

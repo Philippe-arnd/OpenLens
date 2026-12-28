@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use chrono::{Duration, Utc};
+use openlens_engine::candidates::Candidate;
 use openlens_engine::{EventQuery, Filters, board, event_list, family, recent_events};
 use openlens_event::Event;
 use openlens_featuremap::parse;
@@ -372,38 +373,39 @@ async fn insights_find_every_planted_pattern() {
     w.flush().unwrap();
     let q = QueryEngine::new(dir.path(), Limits::default());
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    let kinds: Vec<_> = b
-        .insights
-        .iter()
-        .map(|i| (i.kind, i.subject.as_str()))
-        .collect();
-    let find = |k: &str| b.insights.iter().find(|i| i.kind == k);
+    let all = b.comparisons();
+    let find = |kind: &str, subject: &str| {
+        all.iter()
+            .find(|c| c.kind == kind && c.subject == subject)
+            .unwrap_or_else(|| panic!("no {kind} on {subject} in {all:?}"))
+    };
+    let retention = stand_out(&all, "retention");
+    let role_use = stand_out(&all, "role_use");
 
-    let driver = find("stick_driver").unwrap_or_else(|| panic!("no stick driver in {kinds:?}"));
-    assert_eq!(driver.subject, planted::DRIVER, "{kinds:?}");
+    let driver = find("retention", planted::DRIVER);
+    assert!(driver.difference.unwrap() > 0.1, "{driver:?}");
     assert!(
-        b.insights
-            .iter()
-            .filter(|i| i.kind == "stick_driver")
-            .all(|i| i.subject == planted::DRIVER),
-        "search has no effect on retention and must not be a driver: {kinds:?}"
+        !retention.is_empty() && retention.iter().all(|c| c.subject == planted::DRIVER),
+        "search has no effect on retention and must not stand out: {retention:?}"
     );
-    assert_eq!(
-        find("churn_point").unwrap().subject,
-        planted::CHURN_POINT,
-        "{kinds:?}"
+    let left_at = find("last_place", planted::CHURN_POINT);
+    assert!(
+        left_at.a.value >= 0.25 && left_at.a.value > left_at.b.value * 1.2,
+        "{left_at:?}"
     );
-    assert_eq!(
-        find("role_blind_spot").unwrap().subject,
-        format!("{}:{}", planted::BLIND_ROLE, planted::BLIND_FEATURE),
-        "{kinds:?}"
+    let blind = format!("{}:{}", planted::BLIND_ROLE, planted::BLIND_FEATURE);
+    assert!(find("role_use", &blind).difference.unwrap() < 0.0);
+    assert!(role_use.iter().any(|c| c.subject == blind), "{role_use:?}");
+    let release = find("release_errors", planted::BAD_RELEASE);
+    assert!(
+        release.difference.unwrap() > 0.03 && release.p.unwrap() < 0.05,
+        "{release:?}"
     );
-    assert_eq!(
-        find("release_regression").unwrap().subject,
-        planted::BAD_RELEASE,
-        "{kinds:?}"
+    assert!(
+        all.iter()
+            .any(|c| c.kind == "vital" && c.difference.is_some_and(|d| d > 0.0)),
+        "a vital over the limit of poor: {all:?}"
     );
-    assert!(find("slow_pages").is_some(), "{kinds:?}");
     // Who uses what: the blind role barely touches the blind feature.
     let used = |role: &str, feat: &str| {
         b.role_features
@@ -418,35 +420,40 @@ async fn insights_find_every_planted_pattern() {
         "{:?}",
         b.role_features
     );
-    // The churn-point card leads to the sessions where those users left.
+    // The place people left leads to the sessions where those users left.
     let left =
         openlens_engine::churned_sessions(&q, "p", None, &Filters::default(), planted::CHURN_POINT)
             .await
             .unwrap();
     assert!(left.len() >= 8, "{}", left.len());
-    assert!(b.insights.len() <= 7);
-    let mut subjects: Vec<_> = b
-        .insights
-        .iter()
-        .map(|i| (i.kind, i.subject.clone()))
-        .collect();
-    subjects.sort();
-    subjects.dedup();
-    assert_eq!(
-        subjects.len(),
-        b.insights.len(),
-        "no duplicate cards: {kinds:?}"
-    );
     assert!(b.readiness.judged_users > 100);
 }
 
-/// The card kinds decided by a p-value (D-109).
-const TESTED_KINDS: [&str; 4] = [
-    "stick_driver",
-    "role_blind_spot",
-    "flag_regression",
-    "flag_win",
-];
+/// The comparisons of `kind` worth a look: 8 people or sessions a side, a
+/// gap in the direction that matters, and a p-value under the false
+/// discovery cutoff of the kind (D-109). A feature is taken once, used
+/// against not used.
+fn stand_out<'a>(all: &[&'a Candidate], kind: &str) -> Vec<&'a Candidate> {
+    let of: Vec<&'a Candidate> = all
+        .iter()
+        .copied()
+        .filter(|c| c.kind == kind && c.size() >= 8 && !c.a.who.contains("times or more"))
+        .collect();
+    let ps: Vec<f64> = of.iter().filter_map(|c| c.p).collect();
+    let cut = openlens_engine::stats::fdr_cutoff(&ps, openlens_engine::stats::FDR);
+    let gap = |c: &Candidate| {
+        let d = c.difference.unwrap_or(0.0);
+        match kind {
+            "retention" => d > 0.1,
+            "role_use" => d <= -0.24,
+            "flag_errors" => d > 0.03,
+            _ => d >= 0.05,
+        }
+    };
+    of.into_iter()
+        .filter(|c| gap(c) && c.p.is_some_and(|p| cut.is_some_and(|cut| p <= cut)))
+        .collect()
+}
 
 #[tokio::test]
 async fn insights_find_almost_nothing_where_nothing_is_planted() {
@@ -466,27 +473,32 @@ async fn insights_find_almost_nothing_where_nothing_is_planted() {
         b.flag_cohorts
     );
     assert!(b.role_features.len() >= openlens_testkit::UNPLANTED_FEATURES.len());
-    // Five features, two roles and a flag tested at a 5% false discovery
-    // rate per family: a chance card at most.
-    let found: Vec<_> = b
-        .insights
-        .iter()
-        .filter(|i| TESTED_KINDS.contains(&i.kind))
-        .map(|i| (i.kind, i.subject.as_str()))
-        .collect();
-    assert!(found.len() <= 1, "chance cards: {found:?}");
+    // Five features, two roles and a flag, each kind held to a 5% false
+    // discovery rate (D-109): a subject by chance at most.
+    let all = b.comparisons();
+    let mut found: Vec<(&str, &str)> = Vec::new();
+    for kind in ["retention", "role_use", "flag_errors", "flag_value"] {
+        assert!(
+            all.iter().any(|c| c.kind == kind && c.p.is_some()),
+            "{kind} is compared"
+        );
+        found.extend(
+            stand_out(&all, kind)
+                .iter()
+                .map(|c| (c.kind, c.subject.as_str())),
+        );
+    }
+    assert!(found.len() <= 1, "by chance: {found:?}");
 }
 
 #[tokio::test]
-async fn no_insights_without_enough_users() {
+async fn a_solo_audience_compares_no_people() {
     let (_d, q) = dataset();
-    let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    assert!(
-        b.insights
-            .iter()
-            .all(|i| i.kind == "slow_pages" || i.kind == "release_regression")
-    );
-    assert!(b.readiness.judged_users < b.readiness.needed);
+    let mut b = board(&q, "p", &Filters::default(), None).await.unwrap();
+    assert!(b.readiness.judged_users < 16);
+    b.audience = openlens_engine::audience::Audience::Solo;
+    let people = ["retention", "last_place", "role_use", "finish"];
+    assert!(b.comparisons().iter().all(|c| !people.contains(&c.kind)));
 }
 
 #[tokio::test]
@@ -547,11 +559,12 @@ async fn a_flag_with_more_errors_shows_up_as_its_own_cohort() {
         b.flag_cohorts.iter().all(|c| c.flag != "x') OR 1=1 --"),
         "hostile flag names are ignored"
     );
-    assert!(
-        b.insights
-            .iter()
-            .any(|i| i.kind == "flag_regression" && i.subject == "new-editor")
-    );
+    let on = b.comparisons();
+    let errors = on
+        .iter()
+        .find(|x| x.kind == "flag_errors" && x.subject == "new-editor")
+        .unwrap();
+    assert!(errors.difference.unwrap() > 0.03 && errors.p.unwrap() < 0.05);
 }
 
 #[tokio::test]
@@ -601,16 +614,13 @@ async fn funnels_follow_declared_steps_in_order_and_flag_the_big_drop() {
         "success appended; out-of-order saves excluded"
     );
     assert!(f.steps[1].median_secs > 200.0, "~5 minutes between steps");
-    let card = b
-        .insights
+    let on = b.comparisons();
+    let drop = on
         .iter()
-        .find(|i| i.kind == "funnel_drop")
-        .expect("drop card");
-    assert!(
-        card.title.contains("fill_section") && card.title.contains("entry_saved"),
-        "{}",
-        card.title
-    );
+        .find(|c| c.kind == "funnel_step" && c.subject == "write:entry_saved")
+        .expect("the step");
+    assert_eq!((drop.b.who.as_str(), drop.b.n), ("fill_section", 16));
+    assert!((drop.difference.unwrap() + 0.75).abs() < 1e-9, "{drop:?}");
 }
 
 #[tokio::test]
@@ -717,7 +727,10 @@ async fn pages_show_scroll_depth_hotspots_and_rage_clicks() {
     .await
     .unwrap();
     let p = &pages[0];
-    assert_eq!((p.path.as_str(), p.views, p.users), ("/checkout", 10, 10));
+    assert_eq!(
+        (p.path.as_str(), p.views, p.all_visitors),
+        ("/checkout", 10, 10)
+    );
     assert_eq!(p.hotspots[0].label, "Save draft");
     assert!(p.hotspots.iter().any(|h| h.label == "Pay" && h.rage == 2));
     assert!(

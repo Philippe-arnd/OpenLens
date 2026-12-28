@@ -67,7 +67,7 @@ text{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helveti
 <text class="ltr" x="830" y="162">C</text>
 <text class="pill" x="830" y="94" style="fill:var(--a)">OpenLens</text>
 <text class="nm" x="830" y="218">Control</text>
-<text class="ds" x="830" y="238">Verdict per release, goals,</text>
+<text class="ds" x="830" y="238">Releases compared, goals,</text>
 <text class="ds" x="830" y="254">control charts, alerts</text>
 </g>
 <circle r="7" fill="url(#g)"><animateMotion dur="14.0s" repeatCount="indefinite" rotate="auto"><mpath href="#lp"/></animateMotion></circle>

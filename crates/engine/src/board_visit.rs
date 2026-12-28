@@ -12,7 +12,7 @@ use openlens_meta::{BoardVisit, Meta};
 
 use crate::Board;
 use crate::commands::short_hash;
-use crate::findings::Finding;
+use crate::findings::{Finding, Kind};
 
 /// A view this long after the last one is a new visit (30 minutes).
 pub const GAP_SECS: i64 = 30 * 60;
@@ -28,8 +28,7 @@ pub struct SinceVisit {
     pub findings: usize,
     /// Releases first listed since.
     pub releases: usize,
-    /// Of them, the newest when its finding says it regressed (0 or 1: the
-    /// board reads the newest release's only).
+    /// Of them, those an open finding says regressed.
     pub worse: usize,
     /// Goals reached since (their KPI labels).
     pub goals: Vec<String>,
@@ -121,7 +120,12 @@ pub fn compare(b: &Board, at: DateTime<Utc>, before: &str) -> SinceVisit {
         }
     }
     out.releases = fresh.len();
-    out.worse = usize::from(b.release_lead().is_some_and(|l| fresh.contains(&l.release)));
+    let regressed = |r: &String| {
+        b.analysed.findings.iter().any(|f| {
+            f.kind == Kind::Release && f.subject == *r && f.latest.said.conclusion == "regressed"
+        })
+    };
+    out.worse = fresh.iter().filter(|r| regressed(r)).count();
     out
 }
 
@@ -243,6 +247,20 @@ mod tests {
         // Another user's visits are their own.
         let other = ("u2", "p", "production");
         assert_eq!(visit(&m, other, &next, after).unwrap(), None);
+    }
+
+    /// A new release counts as worse once its finding says it regressed,
+    /// the newest or not; one seen before does not.
+    #[test]
+    fn the_new_releases_found_regressed_are_counted() {
+        let mut b = board(&["v4", "v3", "v2", "v1"]);
+        let seen = keys(&board(&["v1"]));
+        for (release, conclusion) in [("v1", "regressed"), ("v3", "regressed"), ("v4", "healthy")] {
+            let f = on_release(release, conclusion, None);
+            b.analysed.findings.push(f);
+        }
+        let s = compare(&b, Utc::now(), &seen);
+        assert_eq!((s.releases, s.worse), (3, 1));
     }
 
     /// Past the cap, an item is neither stored nor new: the same board

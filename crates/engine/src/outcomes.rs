@@ -2,7 +2,7 @@
 //! map's `outcomes:`, and the features that serve each.
 //!
 //! Every reader that names a feature or a KPI names the outcomes behind it
-//! through this module, so they all say the same: insight cards, next
+//! through this module, so they all say the same: comparisons, next
 //! actions, ticket drafts, release reports, a feature's context, the map's
 //! overview and goals. Readers call the field `app_outcomes`, since a
 //! ticket's `outcome` is its measured result. Without `outcomes:` in the
@@ -11,7 +11,7 @@
 use openlens_featuremap::{FeatureMap, Outcome};
 use serde::{Deserialize, Serialize};
 
-use crate::Insight;
+use crate::insights::found::kind_of;
 
 /// An app outcome as a reader names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,29 +77,22 @@ pub fn of_kpi(m: &FeatureMap, kpi: &str) -> Vec<Named> {
         .collect()
 }
 
-/// The feature of map `m` an insight card is about, when it is about one:
-/// the subject of the feature cards, the feature of `<role>:<feature>`
-/// (role blind spots) and of `<feature>:<step>` (funnel drops), and the
-/// feature whose routes match the page of a recorded friction
-/// (`<page>:<element>`, #961), and the feature an `unhappy` card's thing
-/// was met on (#1085). None for a card about a role, a release, a flag,
-/// the pages' speed or an error.
+/// The feature of map `m` a comparison (`insights`, by its kind and
+/// subject) is about, when it is about one: the subject of those per
+/// feature, the feature of `<role>:<feature>` and of `<feature>:<step>`,
+/// the feature whose routes match the page of a recorded friction
+/// (`<page>[:<element>]`, #961), and the one a thing unhappy sessions met
+/// is on (#1085). None for a release, a flag, a vital, a route or an
+/// error. A card's name from before 0.19 counts.
 #[must_use]
 pub fn card_feature<'a>(m: &'a FeatureMap, kind: &str, subject: &str) -> Option<&'a str> {
-    let key = match kind {
-        "stick_driver" | "value_moment" | "churn_point" | "conversion_driver" | "subtraction" => {
-            subject
-        }
-        "role_blind_spot" => subject.rsplit_once(':').map_or(subject, |(_, f)| f),
-        "funnel_drop" => subject.split_once(':').map_or(subject, |(f, _)| f),
+    let key = match kind_of(kind, subject) {
+        "retention" | "last_place" | "finish" | "conversion" => subject,
+        "role_use" => subject.rsplit_once(':').map_or(subject, |(_, f)| f),
+        "funnel_step" => subject.split_once(':').map_or(subject, |(f, _)| f),
         // A recorded friction names a page; the longest page first, since
         // its element may hold a `:` too.
-        "friction" if subject.starts_with('/') => {
-            return subject
-                .rmatch_indices(':')
-                .find_map(|(i, _)| subject.get(..i).and_then(|p| m.feature_for_path(p)));
-        }
-        "friction" => subject,
+        "friction" => return on_page(m, subject),
         // What unhappy sessions have in common (#1085): a feature used, a
         // poor vital's feature or page (`vital:<name>:<place>`), or a
         // friction's page (`friction:<kind>:<page>[:<element>]`, the
@@ -115,11 +108,7 @@ pub fn card_feature<'a>(m: &'a FeatureMap, kind: &str, subject: &str) -> Option<
             }
             Some(("friction", what)) => {
                 let page = what.split_once(':').map_or("", |(_, p)| p);
-                return page
-                    .rmatch_indices(':')
-                    .map(|(i, _)| i)
-                    .chain(std::iter::once(page.len()))
-                    .find_map(|i| page.get(..i).and_then(|p| m.feature_for_path(p)));
+                return on_page(m, page);
             }
             _ => return None,
         },
@@ -131,33 +120,33 @@ pub fn card_feature<'a>(m: &'a FeatureMap, kind: &str, subject: &str) -> Option<
         .map(|f| f.key.as_str())
 }
 
-/// The outcomes behind an insight card ([`card_feature`]).
+/// The feature on the page of `<page>[:<element>]`: the longest page
+/// first, since a page and an element may hold a `:`.
+fn on_page<'a>(m: &'a FeatureMap, place: &str) -> Option<&'a str> {
+    place
+        .rmatch_indices(':')
+        .map(|(i, _)| i)
+        .chain(std::iter::once(place.len()))
+        .find_map(|i| place.get(..i).and_then(|p| m.feature_for_path(p)))
+}
+
+/// The outcomes behind a comparison ([`card_feature`]).
 #[must_use]
-pub fn of_card(m: &FeatureMap, kind: &str, subject: &str) -> Vec<Named> {
+pub fn of_comparison(m: &FeatureMap, kind: &str, subject: &str) -> Vec<Named> {
     card_feature(m, kind, subject)
         .map(|f| of_feature(m, f))
         .unwrap_or_default()
 }
 
-/// Name the outcomes behind each of `cards`.
-pub fn tag(m: &FeatureMap, cards: &mut [Insight]) {
-    if m.outcomes.is_empty() {
-        return;
-    }
-    for c in cards {
-        c.app_outcomes = of_card(m, c.kind, &c.subject);
-    }
-}
-
 /// The outcomes behind a finding of next actions or a ticket, by its kind
-/// and subject as `tickets.draft` takes them: an insight card's feature
-/// (`<card kind>:<card subject>`) and a map finding's feature
+/// and subject as `tickets.draft` takes them: a comparison's feature
+/// (`<kind>:<subject>`) and a map finding's feature
 /// (`<finding kind>:<feature>`). A goal names those of its KPI
-/// ([`of_kpi`]); errors, routes and the release lead name none.
+/// ([`of_kpi`]); errors, routes and releases name none.
 #[must_use]
 pub fn of_finding(m: &FeatureMap, kind: &str, subject: &str) -> Vec<Named> {
     match (kind, subject.split_once(':')) {
-        ("insight", Some((k, s))) => of_card(m, k, s),
+        ("insight", Some((k, s))) => of_comparison(m, k, s),
         ("map", Some((_, f))) => of_feature(m, f),
         ("retire", _) => of_feature(m, subject),
         _ => Vec::new(),
@@ -260,18 +249,27 @@ mod tests {
         .unwrap()
     }
 
-    /// Each card kind about a feature names that feature's outcomes,
-    /// whatever its subject's shape; a card about a role or a flag names
-    /// none.
+    /// Each comparison about a feature names that feature's outcomes,
+    /// whatever its subject's shape, under its name of before 0.19 too;
+    /// one about a flag names none.
     #[test]
-    fn cards_name_the_outcomes_of_the_feature_they_are_about() {
+    fn comparisons_name_the_outcomes_of_the_feature_they_are_about() {
         let m = map();
         let keys = |kind: &str, subject: &str| -> Vec<String> {
-            of_card(&m, kind, subject)
+            of_comparison(&m, kind, subject)
                 .into_iter()
                 .map(|n| n.key)
                 .collect()
         };
+        assert_eq!(keys("retention", "write"), ["reflect"]);
+        assert_eq!(keys("last_place", "editor"), ["reflect"], "former key");
+        assert_eq!(keys("role_use", "coach:share"), ["share"]);
+        assert_eq!(keys("funnel_step", "write:fill"), ["reflect"]);
+        assert_eq!(keys("finish", "share"), ["share"]);
+        assert_eq!(keys("friction", "/entries/42/edit"), ["reflect"]);
+        assert!(keys("flag_value", "write").is_empty());
+        // The names an action or a ticket recorded before 0.19 has.
+        assert_eq!(keys("friction", "write"), ["reflect"]);
         assert_eq!(keys("stick_driver", "write"), ["reflect"]);
         assert_eq!(keys("churn_point", "editor"), ["reflect"], "former key");
         assert_eq!(keys("role_blind_spot", "unmatched:coach:share"), ["share"]);

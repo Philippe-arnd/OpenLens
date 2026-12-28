@@ -1,4 +1,4 @@
-//! The reads behind the `unhappy` cards (#1085, D-181): each person's
+//! The reads behind the `unhappy` comparisons (#1085, D-181): each person's
 //! latest answer, what their session's events met before it, and the
 //! frictions its recording holds before it.
 
@@ -14,10 +14,9 @@ use crate::candidates::Candidate;
 use crate::commands::{Error, Host};
 use crate::errors::{FINGERPRINT, INTERRUPTED};
 use crate::frictions::{self, derive};
-use crate::insights::MIN_GROUP;
 use crate::mood_score::MIN_PEOPLE;
 use crate::session_digest::Kind;
-use crate::{Filters, INTERACTION, Insight, int, text};
+use crate::{Filters, INTERACTION, int, text};
 
 /// The frictions of a recording that are compared.
 const FRICTIONS: [Kind; 4] = [Kind::DeadClick, Kind::Rage, Kind::UTurn, Kind::Correction];
@@ -31,23 +30,6 @@ const REQUEST: &str = "concat(coalesce(upper(regexp_match(properties, '\"\\$meth
      coalesce(regexp_replace(regexp_replace(regexp_match(properties, '\"\\$path\":\"([^\"]{1,300})\"')[1], \
        '[?#].*$', ''), '[0-9a-fA-F-]{12,}|[0-9]+', 'N', 'g'), '?'))";
 
-/// The `unhappy` cards of project `p` with filters `f`, highest score
-/// first, and what they rest on.
-pub(crate) async fn cards<H: Host>(
-    host: &H,
-    p: &Project,
-    f: &Filters,
-) -> Result<(Vec<Insight>, Readiness), Error> {
-    let s = sample(host, p, f, MIN_GROUP).await?;
-    let base = host.public_url().unwrap_or_default();
-    let replays = format!("{}/p/{}/replays", base.trim_end_matches('/'), p.id);
-    let (mut cards, ready) = super::cards(&s, &replays);
-    if let Some((m, _)) = host.feature_map(&p.id).await {
-        crate::outcomes::tag(&m, &mut cards);
-    }
-    Ok((cards, ready))
-}
-
 /// Everything compared between the *Not great* sessions and the others
 /// (#1149), and what it rests on.
 pub(crate) async fn candidates<H: Host>(
@@ -55,14 +37,14 @@ pub(crate) async fn candidates<H: Host>(
     p: &Project,
     f: &Filters,
 ) -> Result<(Vec<Candidate>, Readiness), Error> {
-    let s = sample(host, p, f, MIN_PEOPLE).await?;
+    let s = sample(host, p, f).await?;
     Ok(super::found::candidates(&s))
 }
 
 /// The answers and what their sessions met. Nothing is read past the
-/// answers while a side has fewer than `min` people; the recordings'
+/// answers while a side has fewer than [`MIN_PEOPLE`]; the recordings'
 /// frictions are extra, left out when the recordings cannot be read.
-async fn sample<H: Host>(host: &H, p: &Project, f: &Filters, min: i64) -> Result<Sample, Error> {
+async fn sample<H: Host>(host: &H, p: &Project, f: &Filters) -> Result<Sample, Error> {
     let map = host.feature_map(&p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
     let src = crate::source(map.as_ref().map(|(m, _)| m));
@@ -75,7 +57,7 @@ async fn sample<H: Host>(host: &H, p: &Project, f: &Filters, min: i64) -> Result
         answered,
         ..Sample::default()
     };
-    if sad >= min && s.answered.len() as i64 - sad >= min {
+    if sad >= MIN_PEOPLE && s.answered.len() as i64 - sad >= MIN_PEOPLE {
         s.met = met(host.query(), &p.id, &src, f)
             .await
             .map_err(unavailable)?;
@@ -145,7 +127,7 @@ async fn answered(
         .collect())
 }
 
-/// What each answered session's events met before its answer, by card
+/// What each answered session's events met before its answer, by
 /// subject: error groups, failed requests the visitor did not interrupt,
 /// Web Vitals rated poor (per vital and feature, else page) and features
 /// used.
@@ -217,7 +199,7 @@ async fn met(
 
 /// The answered sessions whose recording was read, the latest answers
 /// first and at most [`frictions::MAX_SCAN`], and the frictions each
-/// recording holds before its answer, by card subject
+/// recording holds before its answer, by subject
 /// (`friction:<kind>:<page>[:<element>]`). A recording's positions start
 /// at its session's first event: a friction is kept when it came before
 /// the answer.

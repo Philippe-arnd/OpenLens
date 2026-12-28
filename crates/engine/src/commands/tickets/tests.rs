@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use openlens_meta::Meta;
 
-use super::hourly::comment;
+use super::hourly::{comment, keep};
 use super::learning::{attach, read_old};
 use super::measure::weeks;
 use super::record::{Follow, fallback, follow, number_of, on_repo, record, valid_url};
@@ -463,4 +463,49 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
         "proposed"
     );
     assert!(fallback("f3", &tickets, &props).is_none());
+}
+
+/// The hourly pass waits for GitHub: what is recorded meanwhile stays, and
+/// what the pass learned lands on its own ticket.
+#[test]
+fn a_ticket_recorded_during_the_hourly_pass_is_not_lost() {
+    let (meta, p) = store();
+    let today = d("2026-12-20");
+    let issue = |n: u64| (n, format!("https://github.com/o/r/issues/{n}"));
+    let mut read = record(&meta, &p, draft_on("2026-12-01"), issue(1), None, today).unwrap();
+    // The pass read it; another finding is recorded before it is done.
+    let mut other = draft_on("2026-12-20");
+    other.ticket.fp = "other".into();
+    record(&meta, &p, other, issue(2), None, today).unwrap();
+    read.closed = Some("2026-12-10".into());
+    read.shipped_in = Some("v2|2026-12-11".into());
+    keep(&meta, &p, &read).unwrap();
+    let all = load(&meta, &p);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].shipped_in.as_deref(), Some("v2|2026-12-11"));
+    assert_eq!((&all[1].closed, &all[1].shipped_in), (&None, &None));
+    // Recorded on another issue meanwhile: the old one's release is not its.
+    record(&meta, &p, draft_on("2026-12-01"), issue(3), None, today).unwrap();
+    keep(&meta, &p, &read).unwrap();
+    assert!(load(&meta, &p)[0].shipped_in.is_none());
+}
+
+/// Tickets that cannot be read are not an empty list to write over.
+#[test]
+fn unreadable_tickets_are_not_replaced() {
+    let (meta, p) = store();
+    let broken = r#"[{"fp": 1}]"#;
+    meta.set_project_setting(&p, "tickets", broken).unwrap();
+    let issue = (1, "https://github.com/o/r/issues/1".to_owned());
+    let r = record(
+        &meta,
+        &p,
+        draft_on("2026-12-01"),
+        issue,
+        None,
+        d("2026-12-20"),
+    );
+    assert!(r.is_err());
+    let kept = meta.project_setting(&p, "tickets").unwrap();
+    assert_eq!(kept.as_deref(), Some(broken));
 }
