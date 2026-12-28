@@ -11,6 +11,7 @@ use crate::*;
 mod accounts;
 mod churn;
 mod retention;
+mod teams;
 mod usage;
 pub use churn::*;
 pub use retention::*;
@@ -165,7 +166,7 @@ pub fn audience(
                     (list("aud-lang", "Languages", &a.languages, None))
                     (list("aud-screens", "Screens", &a.screens, None))
                 }
-                @if let Some(x) = accounts { (accounts::section(x)) }
+                @if let Some(x) = accounts { (accounts::section(x)) (teams::section(x)) }
             }
         },
     )

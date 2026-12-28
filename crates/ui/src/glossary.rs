@@ -17,6 +17,10 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "People whose signup falls in the period: the account's created_at when the app sends it with identify or the import, else their first identify ever.",
     ),
     (
+        "Invited",
+        "Accounts created in the period whose person accepted an invitation (invite_accepted) in it. Shown when the app sends it.",
+    ),
+    (
         "Activated",
         "Accounts created in the period that reached a success event of the feature map (the value moment).",
     ),

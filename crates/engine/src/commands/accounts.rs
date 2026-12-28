@@ -101,17 +101,34 @@ impl Command for List {
             }
             .to_owned()
         });
-        Ok(Accounts {
-            environment: f.environment,
+        let mut out = Accounts {
+            environment: f.environment.clone(),
             days: accounts::DAYS,
             accounts: list,
             at_risk,
             inactive,
             healthy,
             small,
+            invitations: None,
             truncated,
             note,
-        })
+        };
+        // How the accounts grow as teams (#1103), when the app says it.
+        let map = host.feature_map(&p.id).await.map(|(m, _)| m);
+        let mut growth =
+            crate::teams::read(host.query(), &p.id, map.as_ref(), &f, chrono::Utc::now())
+                .await
+                .map_err(|e| Error::Unavailable(e.to_string()))?;
+        if !growth.is_empty() {
+            growth.grew = host
+                .meta()
+                .account_growth(&p.id, accounts::MIN_USERS)
+                .map_err(|e| Error::Unavailable(e.to_string()))?
+                .into_iter()
+                .collect();
+            growth.onto(&mut out);
+        }
+        Ok(out)
     }
 }
 

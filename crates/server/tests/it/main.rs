@@ -63,6 +63,7 @@ mod slo;
 mod status_page;
 mod subtraction;
 mod team;
+mod teams;
 mod time_zone;
 mod token_owners;
 mod totp;

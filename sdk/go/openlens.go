@@ -116,6 +116,8 @@ type Traits struct {
 	// CreatedAt is when the account was created: its signup (Identify
 	// only, #707). The zero time sends nothing.
 	CreatedAt time.Time
+	// Seats the account pays (Identify only, #1103). 0 sends nothing.
+	Seats int
 	// Properties feed flag rules (IsEnabled only, never stored).
 	Properties map[string]string
 }
@@ -239,6 +241,9 @@ func (c *Client) Identify(distinctID string, t Traits) {
 	}
 	if !t.CreatedAt.IsZero() {
 		p["$created_at"] = t.CreatedAt.UTC().Format(time.RFC3339)
+	}
+	if t.Seats > 0 {
+		p["$seats"] = t.Seats
 	}
 	c.Capture(distinctID, "$identify", p)
 }

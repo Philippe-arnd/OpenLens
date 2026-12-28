@@ -2,7 +2,8 @@
 //! paid → retained / churned, with fixed definitions (docs/kpis.md).
 //!
 //! A stage shows only when its data exists: visitors when the window has
-//! anonymous traffic, activated when the map declares success events,
+//! anonymous traffic, invited when a new account accepted an invitation
+//! (`invite_accepted`, #1103), activated when the map declares success events,
 //! paid when someone pays (their plan resolves to a paid plan of the
 //! map's `plans:`, #714; without `plans:`, a success event carries
 //! revenue), retention when the window ends now. An internal tool,
@@ -18,6 +19,7 @@
 //! window (or, without `plans:`, the success events), the payers.
 
 use chrono::{DateTime, Utc};
+use openlens_event::invite::ACCEPTED;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
@@ -69,7 +71,7 @@ impl By {
 /// One stage of the lifecycle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stage {
-    /// `visitor`, `account`, `activated`, `paid` or `retained`.
+    /// `visitor`, `account`, `invited`, `activated`, `paid` or `retained`.
     pub key: &'static str,
     /// People at this stage.
     pub people: i64,
@@ -177,6 +179,7 @@ struct Counts {
     cookieless: i64,
     linked: i64,
     accounts: i64,
+    invited: i64,
     activated: i64,
     paid: i64,
     judged: i64,
@@ -193,6 +196,7 @@ impl Counts {
         self.cookieless += o.cookieless;
         self.linked += o.linked;
         self.accounts += o.accounts;
+        self.invited += o.invited;
         self.activated += o.activated;
         self.paid += o.paid;
         self.judged += o.judged;
@@ -209,6 +213,7 @@ impl Counts {
 struct Present {
     visitors: bool,
     cookieless: bool,
+    invited: bool,
     activated: bool,
     paid: bool,
     retention: bool,
@@ -233,6 +238,12 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
         key: "account",
         people: c.accounts,
     });
+    if p.invited {
+        stages.push(Stage {
+            key: "invited",
+            people: c.invited,
+        });
+    }
     if p.activated {
         stages.push(Stage {
             key: "activated",
@@ -386,8 +397,10 @@ pub(crate) async fn compute(
          l AS (SELECT DISTINCT a.person FROM (SELECT DISTINCT distinct_id FROM raw_events \
                WHERE {w} AND distinct_id IN (SELECT anon FROM person_aliases)) r \
                JOIN person_aliases a ON a.anon = r.distinct_id), \
-         pay AS ({payers}) \
+         pay AS ({payers}), \
+         inv AS (SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND event = '{ACCEPTED}') \
          SELECT {key} AS g, count(*) AS accounts, \
+         sum(CASE WHEN inv.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS invited, \
          sum(CASE WHEN x.successes > 0 THEN 1 ELSE 0 END) AS activated, \
          sum(CASE WHEN pay.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS paid, \
          sum(CASE WHEN l.person IS NOT NULL THEN 1 ELSE 0 END) AS linked, \
@@ -396,6 +409,7 @@ pub(crate) async fn compute(
          sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned \
          FROM x JOIN s ON s.person = x.distinct_id{join_k} \
          LEFT JOIN pay ON pay.distinct_id = x.distinct_id LEFT JOIN l ON l.person = x.distinct_id \
+         LEFT JOIN inv ON inv.distinct_id = x.distinct_id \
          WHERE s.signup >= {start}{until} GROUP BY 1"
     );
     // The existing base (#1006, D-159): people who signed up before the
@@ -458,6 +472,7 @@ pub(crate) async fn compute(
             .entry(text(row, "g").unwrap_or_default())
             .or_default();
         c.accounts += int(row, "accounts");
+        c.invited += int(row, "invited");
         c.activated += int(row, "activated");
         c.paid += int(row, "paid");
         c.linked += int(row, "linked");
@@ -488,6 +503,7 @@ pub(crate) async fn compute(
         visitors: total.visitors + total.linked > 0,
         // Most never-linked visitors carry the server's daily ids.
         cookieless: total.cookieless * 2 > total.visitors,
+        invited: total.invited > 0,
         activated: !r.success_list.is_empty(),
         paid: paid_any? > 0,
         retention: span.end == 0,

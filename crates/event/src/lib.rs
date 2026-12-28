@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 
 pub mod facts;
 pub mod feedback;
+pub mod invite;
 pub mod mood;
 pub mod search;
 pub mod secrets;
@@ -446,6 +447,10 @@ fn normalize_event(
     // A search keeps its text only when it found nothing (#1104, D-220).
     if name == names::SEARCH {
         search::clean(&mut props);
+    }
+    // An invitation never keeps the invitee's address (#1103, D-250).
+    if invite::is_invite(name) {
+        invite::clean(&mut props);
     }
     let url = take_dim(&mut props, "$current_url")?.map(|u| clean_url(&u));
     let path = take_dim(&mut props, "$pathname")?;

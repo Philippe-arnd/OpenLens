@@ -180,6 +180,8 @@ export class OpenLens {
       const t = dims.created_at instanceof Date ? dims.created_at : new Date(String(dims.created_at));
       if (!isNaN(t.getTime())) p.$created_at = t.toISOString();
     }
+    // The seats the account pays (#1103).
+    if (Number.isInteger(dims.seats) && dims.seats >= 0) p.$seats = dims.seats;
     this.capture(distinctId, "$identify", p);
   }
 

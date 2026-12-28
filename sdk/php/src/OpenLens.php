@@ -274,7 +274,8 @@ final class OpenLens
     /**
      * Set the user's role (and account, plan). `created_at` (a DateTimeInterface
      * or an RFC 3339 string) is when the account was created: its signup.
-     * @param array{role?: string, account?: string, plan?: string, created_at?: string|\DateTimeInterface} $traits
+     * `seats` is how many the account pays.
+     * @param array{role?: string, account?: string, plan?: string, created_at?: string|\DateTimeInterface, seats?: int} $traits
      */
     public function identify(string $distinctId, array $traits = []): void
     {
@@ -289,6 +290,9 @@ final class OpenLens
             $p['$created_at'] = $created->format(\DateTimeInterface::RFC3339);
         } elseif (is_string($created) && $created !== '') {
             $p['$created_at'] = $created;
+        }
+        if (isset($traits['seats'])) {
+            $p['$seats'] = (int) $traits['seats'];
         }
         $this->capture($distinctId, '$identify', $p);
     }

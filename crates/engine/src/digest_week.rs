@@ -514,6 +514,7 @@ mod tests {
             last_active: None,
             state,
             mood: None,
+            team: None,
         }
     }
 
