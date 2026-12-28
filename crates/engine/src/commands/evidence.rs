@@ -38,7 +38,7 @@ fn given(v: Option<&str>) -> Result<Option<&str>, Error> {
 }
 
 /// A day the caller gave.
-fn day(name: &str, v: Option<&str>) -> Result<Option<NaiveDate>, Error> {
+pub(super) fn day(name: &str, v: Option<&str>) -> Result<Option<NaiveDate>, Error> {
     given(v)?
         .map(|v| {
             NaiveDate::parse_from_str(v, "%Y-%m-%d")
@@ -50,7 +50,13 @@ fn day(name: &str, v: Option<&str>) -> Result<Option<NaiveDate>, Error> {
 }
 
 /// A number the caller gave between `low` and `high`, else `default`.
-fn number(name: &str, v: Option<f64>, default: f64, low: f64, high: f64) -> Result<f64, Error> {
+pub(super) fn number(
+    name: &str,
+    v: Option<f64>,
+    default: f64,
+    low: f64,
+    high: f64,
+) -> Result<f64, Error> {
     match v {
         None => Ok(default),
         Some(v) if (low..=high).contains(&v) => Ok(v),

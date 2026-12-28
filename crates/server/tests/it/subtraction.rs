@@ -168,7 +168,7 @@ async fn a_changed_feature_nobody_uses_comes_first_and_gets_a_card() {
     );
     assert!(page.contains("Subtraction"));
 
-    // Its ticket hides it behind its flag and is judged on task completion.
+    // Its ticket hides it behind its flag and is read on task completion.
     let draft = get(
         &h,
         "/api/projects/default/tickets/draft?kind=retire&subject=export",

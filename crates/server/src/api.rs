@@ -87,6 +87,10 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/projects/{project}/tickets/draft",
             get(crate::tickets::api_draft),
         )
+        .route(
+            "/api/projects/{project}/tickets/{ticket}/measure",
+            get(crate::tickets::api_measure),
+        )
         // Next actions (#715, D-114).
         .route(
             "/api/projects/{project}/next-actions",

@@ -190,8 +190,8 @@ pub struct TicketLine {
     pub title: String,
     /// `open`, `closed` or `shipped`.
     pub state: &'static str,
-    /// What was learned: its outcome (`improved`, `worse`,
-    /// `inconclusive`), once judged.
+    /// What was learned: the conclusion of the finding on it (`improved`,
+    /// `worse`, `no change`…), once there is one.
     pub learned: Option<String>,
     /// The issue's address, when filed.
     pub url: Option<String>,
@@ -225,7 +225,7 @@ pub(crate) fn tickets_of(f: &Feature, tickets: &[Ticket]) -> Vec<TicketLine> {
                 (Some(_), Some(_)) => "shipped",
                 (Some(_), None) => "closed",
             },
-            learned: t.outcome.as_ref().map(|(o, _)| o.clone()),
+            learned: t.outcome.as_ref().map(|(o, _)| crate::findings::words(o)),
             url: t.issue.as_ref().map(|(_, u)| u.clone()),
         })
         .collect()

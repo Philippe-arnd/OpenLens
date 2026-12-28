@@ -105,7 +105,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool, orders: &
         html! {
             div.heading { div {
                 h1 { "Next actions" }
-                p.muted { "What to work on next: the board's findings, the errors, the missed goals and the feature map's errors in one list, ranked by impact × confidence. An agent proposes to take one (its ticket is drafted, nothing is posted); an admin approves it; the agent files the issue with its own tools and records its link; OpenLens then follows it to the release that ships it and to its measured effect." }
+                p.muted { "What to work on next: the board's findings, the errors, the missed goals and the feature map's errors in one list, ranked by impact × confidence. An agent proposes to take one (its ticket is drafted, nothing is posted); an admin approves it; the agent files the issue with its own tools and records its link; OpenLens then follows it to the release that ships it, and measures its effect when the agent asks." }
             } }
             @if !v.unavailable.is_empty() {
                 p.muted.small { "Not read now, so missing from the list: " (v.unavailable.join("; ")) }

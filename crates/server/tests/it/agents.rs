@@ -366,13 +366,79 @@ async fn a_recorded_issue_is_followed_and_its_effect_is_reported() {
     );
     let list = body_text(get(&h, "/p/default/tickets", Some(&owner), false).await).await;
     assert!(list.contains("issues/7") && !list.contains("ghp_secret"));
-    // Closed 30 days ago, release v2 seen 20 days ago: measured and reported.
+    // Closed 30 days ago, release v2 seen 20 days ago: followed to it, and
+    // nothing is concluded (#1146).
+    let comments = || {
+        let calls = seen.lock().unwrap();
+        let of = calls.iter().filter(|c| c.starts_with("comment"));
+        of.cloned().collect::<Vec<String>>()
+    };
+    let tickets = || async {
+        let b = body_text(get(&h, "/api/projects/default/tickets", None, true).await).await;
+        serde_json::from_str::<serde_json::Value>(&b).unwrap()
+    };
     openlens_server::alert_tick(&h.state, 4).await;
+    assert!(comments().is_empty(), "OpenLens says nothing by itself");
+    let v = tickets().await;
+    assert_eq!(v["learning"]["measured"], 0, "{v}");
+    let t = &v["tickets"][0];
+    assert!(t["shipped_in"].as_str().unwrap().starts_with("v2|"), "{v}");
+    assert!(t["outcome"].is_null(), "{v}");
+    // Measured when asked: 20 days after its release here.
+    let id = t["fp"].as_str().unwrap().to_owned();
+    let m = body_text(
+        get(
+            &h,
+            &format!("/api/projects/default/tickets/{id}/measure?period_days=1"),
+            None,
+            true,
+        )
+        .await,
+    )
+    .await;
+    let m: serde_json::Value = serde_json::from_str(&m).unwrap();
+    assert_eq!(m["release"], "v2", "{m}");
+    assert_eq!(m["before_after"]["after"]["count"], 6, "{m}");
+    assert_eq!(m["before_after"]["before"]["of"], 0, "{m}");
+    assert!(m["outcome"].is_null(), "{m}");
+    for (path, want) in [
+        (
+            format!("{id}/measure?from=soon"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ("ghost/measure".to_owned(), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let uri = format!("/api/projects/default/tickets/{path}");
+        assert_eq!(get(&h, &uri, None, true).await.status(), want, "{path}");
+    }
+    // A read token cannot conclude; whoever concludes is named.
+    let finding = serde_json::json!({"kind": "ticket", "subject": id,
+        "conclusion": "worse", "reason": "Every session still fails."})
+    .to_string();
+    let read = serde_json::json!({"scope": "read", "label": "reader"}).to_string();
+    let (s, v) = super::team::api_as(&h, "POST", "/api/tokens", "adm_test", &read).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let reader = v["token"].as_str().unwrap();
+    let path = "/api/projects/default/findings";
+    let (s, _) = super::team::api_as(&h, "POST", path, reader, &finding).await;
+    assert!(s.is_client_error(), "{s}");
+    assert_eq!(tickets().await["learning"]["measured"], 0);
+    let (s, v) = super::team::api_as(&h, "POST", path, "adm_test", &finding).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(
+        v["numbers"][0]["days"].is_string(),
+        "the days measured: {v}"
+    );
+    // The issue gets it once, not at every pass.
+    for _ in 0..2 {
+        openlens_server::alert_tick(&h.state, 4).await;
+        assert_eq!(comments().len(), 1, "{:?}", comments());
+    }
     let calls = seen.lock().unwrap().clone();
     assert!(
         calls
             .iter()
-            .any(|c| c.contains("OpenLens: ") && c.contains("Shipped in `v2`")),
+            .any(|c| c.contains("OpenLens: worse") && c.contains("Shipped in v2")),
         "{calls:?}"
     );
     let api: serde_json::Value = serde_json::from_str(
@@ -380,6 +446,9 @@ async fn a_recorded_issue_is_followed_and_its_effect_is_reported() {
     )
     .unwrap();
     assert_eq!(api["learning"]["measured"], 1, "{api}");
+    assert_eq!(api["learning"]["judged_by_openlens"], 0, "{api}");
+    let by = &api["tickets"][0]["concluded"];
+    assert!(by["by"].is_string() && by["at"].is_string(), "{api}");
     assert_eq!(
         api["tickets"].as_array().map(Vec::len),
         Some(1),

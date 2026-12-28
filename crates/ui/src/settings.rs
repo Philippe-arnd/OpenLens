@@ -131,13 +131,15 @@ pub struct TicketRow {
     pub metric: Option<String>,
     /// The release that shipped it.
     pub shipped_in: Option<String>,
-    /// (verdict, evidence) once measured.
+    /// (conclusion, reason) of the finding on it.
     pub outcome: Option<(String, String)>,
+    /// Who concluded and when, with the days measured.
+    pub by: Option<String>,
 }
 
-/// The tag tone of a ticket's measured effect.
-fn effect_tone(verdict: &str) -> &'static str {
-    match verdict {
+/// The tag tone of what a ticket did.
+fn effect_tone(word: &str) -> &'static str {
+    match word {
         "improved" => "good",
         "worse" => "bad",
         _ => "warn",
@@ -169,12 +171,12 @@ pub fn tickets(
         html! {
             div.heading { div {
                 h1 { "Tickets" }
-                p.muted { "From a finding to an issue, a release, and the measured effect: your agent files the issue with its own tools and records its link here; OpenLens follows it to the release that ships it and measures its metric 14 days later (against the flag's other sessions, or the metric's normal weekly range): improved, worse or inconclusive. The findings to act on, ranked, with what agents propose: " a href={ "/p/" (p.id) "/actions" } { "Next actions" } "." }
+                p.muted { "From a finding to an issue, a release, and what it did: your agent files the issue with its own tools and records its link here; OpenLens follows it to the release that ships it and measures its metric whenever it is asked. Your agent reads those numbers and concludes, when the evidence is enough. The findings to act on, ranked, with what agents propose: " a href={ "/p/" (p.id) "/actions" } { "Next actions" } "." }
             } }
             @if !measured.is_empty() {
                 // no_detail (#409): the measured tickets are listed below.
                 section.tiles aria-label="Learning" {
-                    (tile("mint", "star", "Changes that moved their metric", &format!("{improved} of {}", measured.len()), "measured 14 days after their release"))
+                    (tile("mint", "star", "Changes that moved their metric", &format!("{improved} of {}", measured.len()), "as concluded on each ticket below"))
                 }
             }
             @if rows.is_empty() {
@@ -182,7 +184,7 @@ pub fn tickets(
                     (crate::tables::empty_art())
                     div {
                         h2 #no-tickets { "No ticket yet" }
-                        p { "Ask your agent to file it; it will appear here. It reads the finding's draft (" code { "ticket_draft" } "), files the issue in your tracker, then records its link (" code { "record_ticket" } "): OpenLens follows it to the release that ships it and measures the effect." }
+                        p { "Ask your agent to file it; it will appear here. It reads the finding's draft (" code { "ticket_draft" } "), files the issue in your tracker, then records its link (" code { "record_ticket" } "): OpenLens follows it to the release that ships it and measures the effect on request." }
                         div.actions {
                             a.btn.primary href={ "/p/" (p.id) } { "Open the Focus board" }
                             a.btn href={ "/p/" (p.id) "/errors" } { "Errors" }
@@ -205,8 +207,8 @@ pub fn tickets(
                             td.small { (r.metric.as_deref().unwrap_or("—")) }
                             td.small { @match &r.shipped_in { Some(s) => code { (s) }, None => span.muted { "not yet" } } }
                             td.small { @match &r.outcome {
-                                Some((w, ev)) => { span class={ "tag tone-" (effect_tone(w)) } { (w) } br; span.muted { (ev) } },
-                                None => span.muted { "waiting" },
+                                Some((w, ev)) => { span class={ "tag tone-" (effect_tone(w)) } { (openlens_engine::findings::words(w)) } br; span.muted { (ev) } @if let Some(by) = &r.by { br; span.muted { (by) } } },
+                                None => span.muted { @if r.shipped_in.is_some() { "Not analysed yet" } @else { "waiting" } },
                             } }
                         }
                     } },
@@ -227,7 +229,7 @@ pub fn tickets(
                             small { "Stored encrypted (or set " code { "OPENLENS_GITHUB_TOKEN" } ") and shared by every project." }
                         }
                     }
-                    (crate::project_settings::form_foot("Save", html! { "OpenLens opens no issue. It reads the recorded issues on this repository to know when they close, and comments their measured effect. Without it, your agent records the day an issue closed." }))
+                    (crate::project_settings::form_foot("Save", html! { "OpenLens opens no issue. It reads the recorded issues on this repository to know when they close, and comments the finding on them. Without it, your agent records the day an issue closed." }))
                 }
             }
         },

@@ -2,7 +2,7 @@
 //! worked. Three rows: the goals and how far along they are (or the
 //! Goals page's suggested target), the tickets the agent filed from
 //! findings and recorded (D-166) with the release that shipped them and
-//! the effect measured 14 days later,
+//! what the finding on them says,
 //! and the flags running with their cohort result. An empty row says how
 //! the loop works in one sentence and offers one action; when all three
 //! are empty, one row says it for the three. On a share link
@@ -143,15 +143,15 @@ fn ticket(t: &Measured) -> Markup {
             br;
             span.muted.small {
                 @match &t.stage {
-                    Stage::Open => { "Issue open: measured 14 days after the release that ships it." }
+                    Stage::Open => { "Issue open: it can be measured from the release that ships it." }
                     Stage::Closed { day } => { "Closed on " (day) ", waiting for a release to ship it." }
-                    Stage::Shipped { release, measure_on } => {
-                        "Shipped in " code { (release) } "; the effect is measured on " (measure_on) "."
+                    Stage::Shipped { release, since } => {
+                        "Shipped in " code { (release) } " on " (since) ". Not analysed yet."
                     }
-                    Stage::Measured { release, word, evidence } => {
+                    Stage::Measured { release, word, evidence, by } => {
                         @if !release.is_empty() { "Shipped in " code { (release) } ": " }
                         @let tone = match word.as_str() { "improved" => "good", "worse" => "bad", _ => "info" };
-                        span class={ "tag tone-" (tone) } { (word) } " " (evidence)
+                        span class={ "tag tone-" (tone) } { (word) } " " (evidence) @if !by.is_empty() { " (" (by) ")" }
                     }
                 }
             }
@@ -163,10 +163,7 @@ fn tickets(pid: &str, b: &Board) -> Markup {
     let d = &b.in_flight;
     if !d.tickets.is_empty() {
         let n = d.tickets.len() + d.more_tickets;
-        let title = format!(
-            "{n} {} being measured",
-            if n == 1 { "ticket" } else { "tickets" }
-        );
+        let title = format!("{n} {} followed", if n == 1 { "ticket" } else { "tickets" });
         let body = html! {
             ul.plain-list { @for t in &d.tickets { (ticket(t)) } }
             (more(d.more_tickets))
@@ -181,8 +178,8 @@ fn tickets(pid: &str, b: &Board) -> Markup {
     // OpenLens files no ticket (D-166): the agent files it and records it.
     row(
         "task",
-        "No ticket being measured",
-        html! { p.muted.small { "Ask your agent to file a card as an issue; it will appear here, and 14 days after the release that ships it, its effect." } },
+        "No ticket followed",
+        html! { p.muted.small { "Ask your agent to file a card as an issue; it will appear here, with the release that ships it and what your agent concludes." } },
         Some((format!("/p/{pid}/tickets"), "Tickets")),
     )
 }
@@ -363,12 +360,13 @@ mod tests {
                 tickets: vec![
                     measured(Stage::Shipped {
                         release: "v2.1".into(),
-                        measure_on: "2026-12-05".into(),
+                        since: "2026-12-05".into(),
                     }),
                     measured(Stage::Measured {
                         release: "v2.0".into(),
                         word: "improved".into(),
                         evidence: "4.0% before → 2.9% after".into(),
+                        by: "by agent \"wiring\", 27 Dec 2026".into(),
                     }),
                 ],
                 more_tickets: 2,
@@ -405,15 +403,19 @@ mod tests {
             .collect();
         assert_eq!(widths.len(), 2, "{g}");
         assert!(widths[1] > widths[0], "{widths:?}");
-        // Tickets: the release, the day it is measured, then the effect.
+        // Tickets: the release and its day, then what was concluded and
+        // by whom.
         let t = &rs[1];
         assert!(
-            t.contains("4 tickets being measured") && t.contains("And 2 more"),
+            t.contains("4 tickets followed") && t.contains("And 2 more"),
             "{t}"
         );
         assert!(t.contains("v2.1") && t.contains("2026-12-05"), "{t}");
         assert!(
-            t.contains("v2.0") && t.contains("improved") && t.contains("2.9% after"),
+            t.contains("v2.0")
+                && t.contains("improved")
+                && t.contains("2.9% after")
+                && t.contains("27 Dec 2026"),
             "{t}"
         );
         assert!(

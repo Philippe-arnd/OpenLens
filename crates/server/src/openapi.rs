@@ -187,7 +187,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/tickets",
         "read",
-        "The issues recorded for findings, with their measured outcome, and the learning log.",
+        "The issues recorded for findings, the release that shipped each, what the finding on each concludes (`outcome`: conclusion and reason; `concluded`: `by`, `at`, `finding`, `days`), and the learning log's counts. Outcomes OpenLens judged itself before 0.19 have `by` `OpenLens`.",
     ),
     (
         "GET",
@@ -199,7 +199,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens measures its effect. OpenLens opens no issue.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
     ),
     (
         "GET",

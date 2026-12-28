@@ -11,10 +11,10 @@ use crate::{Filters, anytime};
 
 /// The share behind a ticket's `metric`, and the feature it is about; none
 /// for a metric that is no share of sessions, tasks or answers.
-fn share_of(metric: &str) -> Option<(Measure, Option<&str>)> {
+pub(super) fn share_of(metric: &str) -> Option<(Measure, Option<&str>)> {
     match metric {
         "error_rate" => Some((Measure::Errors, None)),
-        // `tasks_per_session` tickets were judged on completion (D-165).
+        // `tasks_per_session` tickets read completion (D-165).
         "task_completion" | "tasks_per_session" => Some((Measure::TaskCompletion, None)),
         crate::not_great::KPI => Some((Measure::NotGreat, None)),
         m => m

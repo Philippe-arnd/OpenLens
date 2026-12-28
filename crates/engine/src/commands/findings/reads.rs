@@ -24,7 +24,8 @@ pub(super) enum Read {
     Kpi(String),
     /// The comparison of the release the finding is about.
     Release,
-    /// The metric of the ticket the finding is about.
+    /// The metric of the ticket the finding is about, since the release
+    /// that shipped it.
     Ticket,
     /// The measures of a feature (the finding's own when none is named).
     Feature(Option<String>),
@@ -275,7 +276,8 @@ pub(super) async fn numbers<H: Host>(
             }
             Read::Ticket => {
                 out.extend(
-                    crate::commands::tickets::numbers(host, p, &about.subject, &name).await?,
+                    crate::commands::tickets::numbers(host, caller, p, &about.subject, &name)
+                        .await?,
                 );
             }
             Read::Feature(k) => {

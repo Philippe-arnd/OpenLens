@@ -27,7 +27,6 @@ Three rules come with the promises:
 - **OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). OpenLens carries Define and Measure, and runs the rules it is given. Analyze, and the judgement in Control, belong to the agent and the owner. The limits that still judge in the code, and the issue that removes each one, are listed in the decision.
 - **No arbitrary calendar windows.** Windows follow each app's rhythm and traffic, and a verdict comes as soon as the evidence is clear. The fixed windows in use today stay until M15 replaces each one with its own decision:
   - the board's 7 days (D-161);
-  - the control charts' 8 weeks and the tickets' 14 days (D-108);
   - `churn_after_days`;
   - the 30-day reads.
 - **Product knowledge lives in the feature map.** Agents write it and keep it current; it never becomes settings (D-014).
@@ -49,7 +48,7 @@ OpenLens already measures most of what happens and judges every release. Here is
 | Promise | Already there | Missing |
 | --- | --- | --- |
 | See everything | <ul><li>Use per feature and role, completed tasks</li><li>Errors with source maps, Web Vitals with their causes, failed requests</li><li>Server routes, runtime and dependencies, uptime and job check-ins</li><li>Releases, replays and frictions</li><li>`$feedback`, micro-surveys, revenue on success events, plans</li></ul> | <ul><li>How people feel, at scale and tied to their sessions</li><li>What OpenLens cannot capture</li><li>Agents visiting the app</li><li>The outcomes of AI features</li><li>Recurring revenue, invitations and seats</li><li>Searches with no result</li></ul> |
-| Know what's next | <ul><li>Ranked cards with false discovery control, feature health (D-169)</li><li>Next actions, a drafted ticket the agent files, then its verdict in the learning log (D-166)</li><li>Ask, the weekly digest, goals and alerts</li></ul> | <ul><li>The *why*: what each feature is for, and the bar it must meet</li><li>A brief for the agent before it codes, and the impact before it merges</li><li>Immediate, bounded reactions</li><li>A short decision ritual</li><li>A memory of what was tried, and calibrated predictions</li><li>Knowing what to remove</li></ul> |
+| Know what's next | <ul><li>Ranked cards with false discovery control, feature health (D-169)</li><li>Next actions, a drafted ticket the agent files, then its conclusion in the learning log (D-166, D-211)</li><li>Ask, the weekly digest, goals and alerts</li></ul> | <ul><li>The *why*: what each feature is for, and the bar it must meet</li><li>A brief for the agent before it codes, and the impact before it merges</li><li>Immediate, bounded reactions</li><li>A short decision ritual</li><li>A memory of what was tried, and calibrated predictions</li><li>Knowing what to remove</li></ul> |
 | Keep it yours | <ul><li>One binary, no required setting, fixed retentions</li><li>A local model for Ask</li><li>The solo audience (D-160), low-confidence verdicts (D-151)</li></ul> | <ul><li>Verdicts as soon as the evidence is clear</li><li>Control charts made for small numbers, and a range on every rate</li><li>Windows set by the app's rhythm</li><li>Knowing what the traffic can teach</li></ul> |
 
 Read through DMAIC, the loop keeps its shape, and each phase gains:

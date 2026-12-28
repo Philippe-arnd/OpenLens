@@ -1,6 +1,12 @@
+use chrono::NaiveDate;
+use openlens_meta::Meta;
+
+use super::hourly::comment;
+use super::learning::{attach, read_old};
+use super::measure::weeks;
 use super::record::{Follow, fallback, follow, number_of, on_repo, record, valid_url};
 use super::*;
-use crate::FlagCohort;
+use crate::findings::{Finding, Kind, NOT_ENOUGH, Number};
 
 fn t(baseline: f64, n: i64, up: bool) -> Ticket {
     Ticket {
@@ -18,6 +24,9 @@ fn t(baseline: f64, n: i64, up: bool) -> Ticket {
         closed: None,
         shipped_in: None,
         outcome: None,
+        concluded: None,
+        seen_finding: None,
+        commented: None,
         flag: None,
         method: None,
         recorded: false,
@@ -28,257 +37,25 @@ fn d(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
 }
 
-/// Shipped on Monday 2026-11-02: `before` are the weeks just before
-/// it (oldest first), `after` the weeks from it.
-fn series(before: &[f64], after: &[f64]) -> Vec<(String, f64)> {
-    let ship = d("2026-11-02");
-    let n = before.len() as i64;
-    before
-        .iter()
-        .enumerate()
-        .map(|(i, v)| (ship - chrono::Duration::weeks(n - i as i64), *v))
-        .chain(
-            after
-                .iter()
-                .enumerate()
-                .map(|(i, v)| (ship + chrono::Duration::weeks(i as i64), *v)),
-        )
-        .map(|(m, v)| (m.format("%Y-%m-%d").to_string(), v))
-        .collect()
-}
-
-fn on(weekly: &[(String, f64)], after: f64, n: i64, share: bool) -> Measures<'_> {
-    Measures {
-        after,
-        after_n: n,
-        share,
-        weekly,
-        shipped: Some(d("2026-11-02")),
-        today: d("2026-11-16"),
-        cohort: None,
-    }
-}
-
-fn cohort(with: f64, with_n: i64, without: f64, without_n: i64) -> Cohort {
-    Cohort {
-        flag: "new-checkout".into(),
-        with,
-        with_n,
-        without,
-        without_n,
-        p: crate::stats::two_proportions(with, with_n, without, without_n),
-    }
-}
-
-const NORMAL: [f64; 8] = [100.0, 110.0, 90.0, 105.0, 95.0, 100.0, 108.0, 92.0];
-
-#[test]
-fn a_change_within_normal_weekly_variation_is_inconclusive() {
-    let w = series(&NORMAL, &[104.0, 106.0]);
-    let v = verdict(&t(100.0, 500, true), &on(&w, 105.0, 500, false));
-    assert_eq!(
-        (v.word.as_str(), v.method.as_str()),
-        (INCONCLUSIVE, "control_chart")
-    );
-    assert!(
-        v.evidence.contains("3σ") && v.evidence.contains("8 weeks before"),
-        "{}",
-        v.evidence
-    );
+/// A finding of an agent on the ticket `fp`, at its `version`.
+fn said(id: i64, version: i64, fp: &str, conclusion: &str) -> Finding {
+    let mut f = crate::findings::tests::on_release("1.0", conclusion, None);
+    f.id = id;
+    f.kind = Kind::Ticket;
+    f.subject = fp.to_owned();
+    f.versions_count = version;
+    f.latest.author = "agent \"wiring\"".into();
+    f.latest.said.numbers = vec![Number {
+        days: Some("2026-12-10 to 2026-12-28".into()),
+        ..Number::of("ticket", "Sessions with errors", 0.1)
+    }];
+    f
 }
 
 #[test]
-fn a_step_outside_the_band_is_judged_in_the_metrics_direction() {
-    let up = series(&NORMAL, &[160.0, 165.0]);
-    let down = series(&NORMAL, &[40.0, 45.0]);
-    let judge = |w: &[(String, f64)], better_up: bool| {
-        verdict(&t(100.0, 500, better_up), &on(w, 0.0, 500, false)).word
-    };
-    assert_eq!(judge(&up, true), IMPROVED);
-    assert_eq!(judge(&up, false), WORSE);
-    assert_eq!(judge(&down, true), WORSE);
-    assert_eq!(judge(&down, false), IMPROVED);
-    // Flat weeks before: a 5% band around their mean.
-    let flat = [100.0; 6];
-    assert_eq!(judge(&series(&flat, &[103.0, 104.0]), true), INCONCLUSIVE);
-    assert_eq!(judge(&series(&flat, &[110.0, 112.0]), true), IMPROVED);
-}
-
-#[test]
-fn the_chart_needs_four_weeks_before_and_waits_for_two_after() {
-    // Three weeks of history: not a chart.
-    let short = series(&[100.0, 110.0, 90.0], &[160.0, 165.0]);
-    let v = verdict(&t(100.0, 500, true), &on(&short, 160.0, 500, false));
-    assert_ne!(v.method, "control_chart");
-    // Shipped on a Wednesday, checked 14 days later: one full week
-    // after, so the check waits; a few days on, it can run.
-    let w = series(&NORMAL, &[]);
-    assert!(waiting(&w, d("2026-11-04"), d("2026-11-18")));
-    assert!(!waiting(&w, d("2026-11-04"), d("2026-11-23")));
-    assert!(
-        !waiting(&[], d("2026-11-04"), d("2026-11-18")),
-        "no series: no wait"
-    );
-}
-
-#[test]
-fn a_flagged_ticket_is_judged_on_its_cohorts() {
-    let mut tk = t(0.2, 500, false);
-    tk.flag = Some("new-checkout".into());
-    // The weekly series shows nothing, the cohorts a clear drop in errors.
-    let w = series(&NORMAL, &[100.0, 101.0]);
-    let mut m = on(&w, 0.2, 500, true);
-    m.cohort = Some(cohort(0.05, 2000, 0.10, 2000));
-    let v = verdict(&tk, &m);
-    assert_eq!((v.word.as_str(), v.method.as_str()), (IMPROVED, "flag"));
-    assert!(v.evidence.contains("2000 sessions") && v.evidence.contains("p = "));
-    // More errors with the flag: worse.
-    m.cohort = Some(cohort(0.10, 2000, 0.05, 2000));
-    assert_eq!(verdict(&tk, &m).word, WORSE);
-    // The same gap on a handful of sessions: no test, inconclusive.
-    m.cohort = Some(cohort(0.05, 10, 0.10, 2000));
-    assert_eq!(verdict(&tk, &m).word, INCONCLUSIVE);
-    // Not seen on any session: judged without the flag.
-    m.cohort = Some(cohort(0.0, 0, 0.10, 2000));
-    assert_ne!(verdict(&tk, &m).method, "flag");
-}
-
-/// A retirement flag (#1082): the verdict says what its cohorts leave
-/// out and what they do not measure.
-#[test]
-fn a_retirement_flag_says_what_its_verdict_leaves_out() {
-    let mut tk = t(0.6, 500, true);
-    tk.metric = Some("task_completion".into());
-    tk.flag = Some("retire-export".into());
-    let w = series(&NORMAL, &[100.0, 101.0]);
-    let mut m = on(&w, 0.6, 500, true);
-    let mut c = cohort(0.61, 2000, 0.60, 2000);
-    c.flag = "retire-export".into();
-    m.cohort = Some(c);
-    let v = verdict(&tk, &m);
-    assert_eq!((v.word.as_str(), v.method.as_str()), (INCONCLUSIVE, "flag"));
-    assert!(
-        v.evidence.contains("`export` is hidden with the flag")
-            && v.evidence
-                .contains("Retention and feedback are not measured")
-            && v.evidence.contains("does not prove"),
-        "{}",
-        v.evidence
-    );
-    // Any other flag: no such note.
-    m.cohort = Some(cohort(0.61, 2000, 0.60, 2000));
-    assert!(!verdict(&tk, &m).evidence.contains("not measured"));
-}
-
-#[test]
-fn cohorts_measure_errors_and_tasks_only() {
-    let c = FlagCohort {
-        flag: "f".into(),
-        with: crate::CohortStats {
-            sessions: 40,
-            error_rate: 0.1,
-            ..Default::default()
-        },
-        without: crate::CohortStats::default(),
-        p_errors: Some(0.5),
-        p_tasks: None,
-        p_value: None,
-    };
-    assert!(cohort_for(&c, "error_rate").is_some_and(|x| x.with_n == 40 && x.p == c.p_errors));
-    assert!(cohort_for(&c, "avg_secs").is_none());
-}
-
-/// A ticket on the value (D-165), or on tasks per session from before
-/// it, is judged on the cohorts' task completion.
-#[test]
-fn a_ticket_on_tasks_per_session_reads_the_cohorts_task_completion() {
-    let side = |completed: i64| crate::CohortStats {
-        sessions: 400,
-        tasks_per_session: 2.0,
-        value: crate::TaskValue::new(300, completed, true),
-        ..Default::default()
-    };
-    let c = FlagCohort {
-        flag: "f".into(),
-        with: side(240),
-        without: side(150),
-        p_errors: None,
-        p_tasks: Some(0.9),
-        p_value: Some(0.001),
-    };
-    for metric in ["task_completion", "tasks_per_session"] {
-        let x = cohort_for(&c, metric);
-        assert!(
-            x.as_ref()
-                .is_some_and(|x| x.with > x.without && x.with_n == 300 && x.p == c.p_value),
-            "{metric}: {x:?}"
-        );
-    }
-}
-
-#[test]
-fn without_history_shares_keep_the_test_and_other_metrics_are_inconclusive() {
-    // Errors 20% → 10% on 500 sessions each: improved, significant.
-    let v = verdict(&t(0.2, 500, false), &on(&[], 0.1, 500, true));
-    assert_eq!(
-        (v.word.as_str(), v.method.as_str()),
-        (IMPROVED, "before_after")
-    );
-    assert!(v.evidence.contains("500 sessions") && v.evidence.contains("p = "));
-    // 20% → 19%: within chance.
-    assert_eq!(
-        verdict(&t(0.2, 500, false), &on(&[], 0.19, 500, true)).word,
-        INCONCLUSIVE
-    );
-    // Errors up: worse.
-    assert_eq!(
-        verdict(&t(0.1, 500, false), &on(&[], 0.2, 500, true)).word,
-        WORSE
-    );
-    // Too few sessions for a test: no 5% rule any more.
-    assert_eq!(
-        verdict(&t(0.2, 10, false), &on(&[], 0.1, 10, true)).word,
-        INCONCLUSIVE
-    );
-    // Not a share, no weekly series: inconclusive, even on a large move.
-    let v = verdict(&t(100.0, 0, true), &on(&[], 150.0, 0, false));
-    assert_eq!((v.word.as_str(), v.method.as_str()), (INCONCLUSIVE, "none"));
-}
-
-/// A ticket on the share of *Not great* counts answers (#1124, D-187):
-/// under 3 on a side it is not judged; the test needs 30 on each side.
-#[test]
-fn a_not_great_ticket_counts_answers_with_the_mood_floors() {
-    let mut tk = t(0.4, 40, false);
-    tk.metric = Some("not_great:export".into());
-    let v = verdict(&tk, &on(&[], 0.1, 40, true));
-    assert_eq!(
-        (v.word.as_str(), v.method.as_str()),
-        (IMPROVED, "before_after")
-    );
-    assert!(v.evidence.contains("40 answers") && !v.evidence.contains("sessions"));
-    tk.baseline_n = 2;
-    let v = verdict(&tk, &on(&[], 0.1, 40, true));
-    assert_eq!(v.word, INCONCLUSIVE);
-    assert!(
-        v.evidence.contains("under 3 answers on a side, not judged"),
-        "{}",
-        v.evidence
-    );
-    tk.baseline_n = 12;
-    let v = verdict(&tk, &on(&[], 0.0, 12, true));
-    assert_eq!(v.word, INCONCLUSIVE);
-    assert!(
-        v.evidence.contains("under 30 answers on a side, no test"),
-        "{}",
-        v.evidence
-    );
-}
-
-#[test]
-fn the_learning_log_counts_the_new_words_and_reads_the_old_one() {
+fn the_learning_log_counts_conclusions_and_marks_what_openlens_judged() {
     let with = |w: &str| Ticket {
-        outcome: Some((w.into(), String::new())),
+        outcome: Some((w.into(), "p = 0.01".into())),
         ..t(0.1, 1, false)
     };
     let mut all = vec![
@@ -291,11 +68,173 @@ fn the_learning_log_counts_the_new_words_and_reads_the_old_one() {
     read_old(&mut all);
     let l = Learning::of(&all);
     assert_eq!(l.inconclusive, 1, "no effect reads as inconclusive");
-    assert_eq!(l.measured, l.improved + l.worse + l.inconclusive);
+    assert_eq!((l.measured, l.judged_by_openlens), (3, 3));
+    let old = all[0].concluded.as_ref().unwrap();
+    assert_eq!((old.by.as_str(), old.kept), (OPENLENS, true));
+    assert!(old.byline().contains("before 0.19"), "{}", old.byline());
+    assert_eq!(all[0].outcome.as_ref().unwrap().1, "p = 0.01", "readable");
+    assert!(all[4].concluded.is_none());
+    // An author's conclusions count beside them, whatever the word.
+    for (fp, word) in [("a", IMPROVED), ("b", NO_CHANGE), ("c", NOT_ENOUGH)] {
+        let mut k = [Ticket {
+            fp: fp.into(),
+            ..t(0.1, 1, false)
+        }];
+        attach(&mut k, &[said(1, 1, fp, word)]);
+        all.extend(k);
+    }
+    let l = Learning::of(&all);
+    assert_eq!((l.improved, l.worse, l.inconclusive), (2, 1, 3));
+    assert_eq!((l.measured, l.judged_by_openlens), (6, 3));
+}
+
+/// #1146: a ticket is concluded by a finding on it, with its author, day
+/// and days measured; without one it has no outcome.
+#[test]
+fn only_a_finding_on_the_ticket_concludes_it() {
+    let shipped = Ticket {
+        shipped_in: Some("v2|2026-11-05".into()),
+        ..t(0.2, 500, false)
+    };
+    let mut all = [shipped.clone()];
+    attach(&mut all, &[said(4, 1, "another", IMPROVED)]);
+    assert!(all[0].outcome.is_none() && all[0].concluded.is_none());
+    attach(&mut all, &[said(5, 2, "f", IMPROVED)]);
+    let c = all[0].concluded.as_ref().unwrap();
+    assert_eq!(all[0].outcome.as_ref().unwrap().0, IMPROVED);
+    assert_eq!((c.finding, c.kept), (Some((5, 2)), false));
+    assert!(c.by.contains("wiring") && c.byline().contains("2026"));
+    assert_eq!(c.days.as_deref(), Some("2026-12-10 to 2026-12-28"));
+    // Recorded again after that finding: it is about the ticket before.
+    let mut again = [Ticket {
+        seen_finding: Some((5, 2)),
+        ..shipped
+    }];
+    attach(&mut again, &[said(5, 2, "f", IMPROVED)]);
+    assert!(again[0].outcome.is_none());
+    attach(&mut again, &[said(5, 3, "f", WORSE)]);
+    assert_eq!(again[0].outcome.as_ref().unwrap().0, WORSE, "revised since");
+}
+
+fn write_finding(meta: &Meta, p: &str, conclusion: &str) -> i64 {
+    let v = openlens_meta::findings::FindingVersion {
+        at: 1_798_400_000,
+        author: "agent".into(),
+        json: serde_json::json!({"conclusion": conclusion, "reason": "Errors halved."}).to_string(),
+    };
+    let about = openlens_meta::findings::FindingSubject {
+        kind: "ticket",
+        subject: "f",
+        environment: "",
+        alone: true,
+    };
+    match meta.record_finding(p, about, &v).unwrap() {
+        openlens_meta::findings::Recorded::New(id) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The finding stays the one place a conclusion lives: revised, the log
+/// follows it; closed, what was learned stays; recorded again with another
+/// issue, the ticket before keeps its conclusion and the new one has none.
+#[test]
+fn a_conclusion_is_read_from_its_finding_and_kept_for_the_ticket_before() {
+    let (meta, p) = store();
+    let today = d("2026-12-28");
+    let a = (1, "https://tracker.example/1".to_owned());
+    record(&meta, &p, draft_on("2026-12-01"), a.clone(), None, today).unwrap();
+    let id = write_finding(&meta, &p, IMPROVED);
+    let all = load(&meta, &p);
+    assert_eq!(all[0].outcome.as_ref().unwrap().0, IMPROVED);
+    save(&meta, &p, &all);
+    let kept = super::stored(&meta, &p);
+    assert!(kept[0].outcome.is_none() && kept[0].concluded.is_none());
     assert!(
-        l.measured < all.len(),
-        "no metric and waiting are not measured"
+        meta.close_finding(&p, id, 1_798_400_100, "agent", "Done.")
+            .unwrap()
     );
+    assert!(
+        load(&meta, &p)[0].outcome.is_some(),
+        "closed, still learned"
+    );
+    // The same issue, closed later: still the same ticket.
+    let day = Some("2026-12-05".to_owned());
+    record(&meta, &p, draft_on("2026-12-01"), a, day, today).unwrap();
+    let all = load(&meta, &p);
+    assert_eq!(all.len(), 1);
+    assert!(all[0].closed.is_some() && all[0].outcome.is_some());
+    // Another issue for the same finding of the board: a new attempt.
+    let b = (2, "https://tracker.example/2".to_owned());
+    record(&meta, &p, draft_on("2026-12-28"), b, None, today).unwrap();
+    let all = load(&meta, &p);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].outcome.as_ref().unwrap().0, IMPROVED);
+    assert!(all[1].outcome.is_none(), "{:?}", all[1].concluded);
+}
+
+/// The weeks around a change shipped on Wednesday 2026-11-04.
+fn around(before: &[f64], to: &str) -> Weeks {
+    let monday = |i: i64| (d("2026-11-02") + chrono::Duration::weeks(i)).to_string();
+    let n = before.len() as i64;
+    let series: Vec<(String, f64)> = before
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (monday(i as i64 - n), *v))
+        .chain([(monday(0), 130.0), (monday(1), 104.0), (monday(2), 170.0)])
+        .collect();
+    weeks(&series, Some(d("2026-11-04")), d(to))
+}
+
+#[test]
+fn a_number_is_read_by_whole_weeks_against_the_weeks_before() {
+    let w = around(&[100.0, 110.0, 90.0, 105.0], "2026-11-22");
+    let sides: Vec<&str> = w.points.iter().map(|x| x.side).collect();
+    assert_eq!(
+        sides,
+        [
+            "before", "before", "before", "before", "during", "after", "after"
+        ]
+    );
+    let outside: Vec<bool> = w.points.iter().map(|x| x.outside).collect();
+    assert_eq!(outside, [false, false, false, false, false, false, true]);
+    assert!(w.low < w.centre && w.centre < w.high && w.why.is_none());
+    // The last week is not over: left out.
+    assert_eq!(
+        around(&[100.0, 110.0, 90.0, 105.0], "2026-11-20")
+            .points
+            .len(),
+        6
+    );
+    // Too few weeks, or weeks that never move: numbers without limits.
+    let short = around(&[100.0, 110.0, 90.0], "2026-11-22");
+    assert!(short.high.is_none() && short.why.is_some_and(|w| w.contains("fewer than 4")));
+    assert_eq!(short.points.len(), 6);
+    let flat = around(&[100.0; 5], "2026-11-22");
+    assert!(flat.high.is_none() && flat.why.is_some_and(|w| w.contains("nothing varied")));
+}
+
+/// The comment on the issue says who concluded, over which days, and
+/// escapes what they wrote.
+#[test]
+fn the_comment_names_its_author_and_escapes_their_text() {
+    let mut all = [Ticket {
+        shipped_in: Some("v2|2026-11-05".into()),
+        ..t(0.2, 500, false)
+    }];
+    assert!(
+        comment(&all[0]).is_none(),
+        "nothing concluded, nothing said"
+    );
+    let mut f = said(5, 1, "f", NO_CHANGE);
+    f.latest.said.reason = "See <img src=x> @team".into();
+    attach(&mut all, &[f]);
+    let c = comment(&all[0]).unwrap();
+    assert!(c.starts_with("**OpenLens: no change**, by agent"), "{c}");
+    assert!(
+        c.contains("Shipped in v2.") && c.contains("Measured over 2026"),
+        "{c}"
+    );
+    assert!(c.contains(r"\<img") && !c.contains("@team"), "{c}");
 }
 
 fn gh(api: &str) -> GitHub {

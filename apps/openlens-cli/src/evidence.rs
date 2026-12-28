@@ -15,6 +15,9 @@ pub(crate) enum EvidenceCmd {
     /// A control chart (#1096): a measure per period, the limits of its
     /// normal variation, and what the rules cost in false alarms.
     Chart(ChartArgs),
+    /// What a recorded ticket's metric did (#1146), over the days you
+    /// choose: before and after its release, on its flag, period by period.
+    Ticket(TicketArgs),
     /// What the traffic can teach about a change before it ships (#1100):
     /// for each way to measure it, the smallest change it shows and the
     /// days it needs.
@@ -101,6 +104,37 @@ pub(crate) struct ChartArgs {
     env: Option<String>,
 }
 
+/// The arguments of `openlens-cli evidence ticket`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct TicketArgs {
+    /// Project id.
+    #[arg(long, default_value = "default")]
+    project: String,
+    /// The ticket's `fp`, as the tickets list gives it.
+    ticket: String,
+    /// First day after the change (YYYY-MM-DD; default: its release's).
+    #[arg(long)]
+    from: Option<String>,
+    /// Last day read (default: today).
+    #[arg(long)]
+    to: Option<String>,
+    /// First day compared with (default: 28 days before --base-to).
+    #[arg(long)]
+    base_from: Option<String>,
+    /// Last day compared with (default: the day before --from).
+    #[arg(long)]
+    base_to: Option<String>,
+    /// Days in a period of the chart, 1 for a daily series (default: 7).
+    #[arg(long)]
+    period_days: Option<i64>,
+    /// The size of change that matters to you: 0.05 is 5 points.
+    #[arg(long)]
+    effect: Option<f64>,
+    /// The rate of false alarms you accept (default: 0.05).
+    #[arg(long)]
+    false_alarm: Option<f64>,
+}
+
 /// The arguments of `openlens-cli evidence budget`.
 #[derive(clap::Args, Debug)]
 pub(crate) struct BudgetArgs {
@@ -133,7 +167,7 @@ pub(crate) struct BudgetArgs {
     env: Option<String>,
 }
 
-/// `GET /api/projects/{project}/evidence/{read}`, printed.
+/// `GET /api/projects/{project}/{read}`, printed.
 fn get(
     c: &Client,
     project: &str,
@@ -145,7 +179,7 @@ fn get(
         .filter_map(|(k, v)| Some(format!("{k}={}", query_value(v.as_ref()?))))
         .collect();
     let path = format!(
-        "/api/projects/{}/evidence/{read}?{}",
+        "/api/projects/{}/{read}?{}",
         query_value(project),
         q.join("&")
     );
@@ -173,7 +207,7 @@ pub(crate) fn run(c: &Client, action: &EvidenceCmd) -> Result<bool, String> {
                 ("false_alarm", false_alarm.as_deref()),
                 ("env", a.env.as_deref()),
             ];
-            get(c, &a.project, "compare", &q)
+            get(c, &a.project, "evidence/compare", &q)
         }
         EvidenceCmd::Chart(a) => {
             let whole = |v: Option<i64>| v.map(|v| v.to_string());
@@ -191,7 +225,22 @@ pub(crate) fn run(c: &Client, action: &EvidenceCmd) -> Result<bool, String> {
                 ("trend", trend.as_deref()),
                 ("env", a.env.as_deref()),
             ];
-            get(c, &a.project, "chart", &q)
+            get(c, &a.project, "evidence/chart", &q)
+        }
+        EvidenceCmd::Ticket(a) => {
+            let period = a.period_days.map(|d| d.to_string());
+            let (effect, false_alarm) = (number(a.effect), number(a.false_alarm));
+            let q = [
+                ("from", a.from.as_deref()),
+                ("to", a.to.as_deref()),
+                ("base_from", a.base_from.as_deref()),
+                ("base_to", a.base_to.as_deref()),
+                ("period_days", period.as_deref()),
+                ("effect", effect.as_deref()),
+                ("false_alarm", false_alarm.as_deref()),
+            ];
+            let read = format!("tickets/{}/measure", query_value(&a.ticket));
+            get(c, &a.project, &read, &q)
         }
         EvidenceCmd::Budget(a) => {
             let days = a.days.map(|d| d.to_string());
@@ -207,7 +256,7 @@ pub(crate) fn run(c: &Client, action: &EvidenceCmd) -> Result<bool, String> {
                 ("rollout", rollout.as_deref()),
                 ("env", a.env.as_deref()),
             ];
-            get(c, &a.project, "budget", &q)
+            get(c, &a.project, "evidence/budget", &q)
         }
     }
 }
