@@ -219,7 +219,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                             rect.track width="100" height="6" {}
                             rect.bar width=(h.score.min(100)) height="6" {}
                         }
-                        p.evidence { (pct(h.coverage)) " of pages and clicks belong to a feature." }
+                        p.evidence { (ranged(h.coverage, h.coverage_range)) " of pages and clicks belong to a feature." }
                     }
                     (crate::cost::unavailable_note(&h.unavailable_days))
                     div.next {
@@ -280,7 +280,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                         th scope="row" { code { (r.from) } }
                         td { code { (r.to) } }
                         td.num { (compact(r.from_users)) }
-                        td.num { strong { (pct(r.reached as f64 / r.from_users.max(1) as f64)) } }
+                        td.num { strong { (ranged(r.reached as f64 / r.from_users.max(1) as f64, r.reached_rate_range)) } }
                         td.num { (compact(r.skipped)) }
                     }
                 } },

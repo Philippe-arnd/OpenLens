@@ -142,6 +142,8 @@ Once the app is wired, every release should be measured without anyone asking. `
 
 The release layers never make `verify` fail: `ok` stays about the wiring.
 
+`verify` also returns `capture_coverage`: of the pages the server served in the last 7 days, the share a browser reported (#1099). It is unknown, with `why`, until a server SDK sends route stats, and it never changes `ok`.
+
 **Feature map from production.** `suggested_features` turns what production uses and no feature claims (map health's `coverage`, `drift` and `undeclared` findings, 30 days, production only) into proposed entries. Check each against the code, add its success event, then `set_feature { feature }` adds or replaces that entry (by key) and pushes the map as a new version. It returns the whole map as YAML: write it to `openlens.features.yaml` and commit it, since the file stays the source of truth and pushing an older file would undo the change. The stored map's comments are not kept.
 
 **Flags ready to remove.** `stale_flags` reads the flags and the production page views of the last 90 days. A flag is ready to remove when it is **off** and was seen before but on no page view of the last 14 days (delete it and the code behind `isEnabled`), or **on for everyone** (rollout 100, no roles, accounts, rules, users, variants or holdout) and carried by 95% or more of at least 100 production page views of the last 14 days (delete it and keep the code path users get now; the first visit of a user is sent before the SDK knows its flags, hence 95%). Off flags never seen in 90 days are listed under `never_seen`, and flags still rolling out or targeted under `in_rollout`.

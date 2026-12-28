@@ -7,6 +7,7 @@
 //! `features`: what people use most and the most done tasks (#618,
 //! #1059); `tiles`: is
 //! the product getting better, the outcomes with their curves (#616);
+//! `seen`: the share of the pages served that a browser reported (#1099);
 //! `charts`: the daily curves, the Trends card and the retention line;
 //! `in_flight`: what is in progress (#617); `lifecycle`: the stages from
 //! visitor to retained (#708); `visitors`: the anonymous traffic per
@@ -26,6 +27,7 @@ mod in_flight;
 mod lead;
 mod lifecycle;
 mod now;
+mod seen;
 mod since;
 mod tiles;
 mod visitors;

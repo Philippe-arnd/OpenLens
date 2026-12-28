@@ -279,6 +279,8 @@ async fn lines_now(
     }
     for (role, l) in &mut out.by_role {
         l.median_days = lives.get(role).and_then(|v| median_days(v));
+        l.churn_rate = l.rate();
+        l.churn_rate_range = crate::ranges::Range::of(l.churned_recent, l.active_at_start);
     }
     Ok(out)
 }

@@ -16,6 +16,7 @@ mod board_cohorts;
 mod board_curves;
 mod board_people;
 mod board_window;
+mod capture_coverage;
 mod churn_rollup;
 mod click_labels;
 mod commands;

@@ -47,6 +47,20 @@ fn a_bigger_day_is_drawn_higher_and_a_day_without_a_value_breaks_the_line() {
     assert!(table.contains("—"), "{table}");
 }
 
+/// #1097: a share's curve has a band and its table the range; a count has
+/// neither.
+#[test]
+fn a_share_is_drawn_with_the_band_of_its_range() {
+    let b = full();
+    let card = charts::trends("p1", &b, &[]).into_string();
+    let charts: Vec<&str> = card.split(r#"<svg class="tchart""#).skip(1).collect();
+    let (users, errors) = (charts[0], charts[1]);
+    assert!(!users.contains(r#"class="band""#), "{users}");
+    assert_eq!(errors.matches(r#"<polygon class="band""#).count(), 1);
+    let day = b.curves.as_ref().unwrap().current()[0].error_range();
+    assert!(errors.contains(&format!("({})", range_words(day.unwrap()))));
+}
+
 #[test]
 fn the_trends_card_offers_one_metric_at_a_time_without_script() {
     let mut b = full();

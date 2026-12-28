@@ -15,6 +15,7 @@ mod mcp_environments;
 mod mcp_files;
 mod mcp_maintenance;
 mod mcp_profile;
+mod mcp_reading;
 mod mcp_schema;
 mod mcp_status_page;
 mod mcp_tokens;

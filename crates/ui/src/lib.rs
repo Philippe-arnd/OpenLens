@@ -285,6 +285,21 @@ pub fn pct(r: f64) -> String {
     }
 }
 
+/// A 95% range in words (#1097): "61.0% to 78.0%".
+pub(crate) fn range_words(r: openlens_engine::ranges::Range) -> String {
+    format!("{} to {}", pct(r.low), pct(r.high))
+}
+
+/// A share with its 95% range on hover (#1097, D-240).
+pub(crate) fn ranged(share: f64, range: Option<openlens_engine::ranges::Range>) -> Markup {
+    html! {
+        @match range {
+            Some(r) => span title={ "95% range: " (range_words(r)) } { (pct(share)) },
+            None => (pct(share)),
+        }
+    }
+}
+
 /// A UTC timestamp (`2026-11-23 10:04:05.123`, `T` or space, optional
 /// `Z`) shown in the reader's time zone as `YYYY-MM-DD HH:MM[:SS]` (#215).
 /// Unparseable input is shown as it came.

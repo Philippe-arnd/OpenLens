@@ -85,6 +85,9 @@ fn planted_defects_are_all_found_with_fixes() {
     assert!(h.score < 60, "{}", h.score);
     let share = &h.ladder[0];
     assert_eq!((share.from_users, share.reached, share.skipped), (5, 5, 20));
+    // Five of five is 100%, and far from sure (#1097).
+    assert_eq!(share.reached_rate, Some(1.0));
+    assert!(share.reached_rate_range.unwrap().low < h.coverage_range.unwrap().low);
     let writing = h.areas.iter().find(|a| a.area == "Writing").unwrap();
     assert_eq!(
         (writing.features, writing.uses, writing.users),
@@ -109,6 +112,10 @@ fn a_clean_map_scores_100() {
     assert_eq!(h.score, 100, "{:?}", h.findings);
     assert!(h.areas.is_empty());
     assert_eq!(h.features[0].success_rate(), Some(0.4));
+    // The rate is served with its range (#1097).
+    assert_eq!(h.features[0].success_rate, Some(0.4));
+    let r = h.features[0].success_rate_range.unwrap();
+    assert!(r.low < 0.4 && 0.4 < r.high, "{r:?}");
 }
 
 #[test]

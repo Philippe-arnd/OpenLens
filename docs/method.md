@@ -8,13 +8,15 @@ The loop below is [DMAIC](https://en.wikipedia.org/wiki/DMAIC), the Six Sigma me
 
 | DMAIC | Step here | Carried by |
 | --- | --- | --- |
-| **Define** | 1. Map | the app's agents, in `openlens.features.yaml` |
+| **Define** | 1. Map | the app's agents write it, in `openlens.features.yaml`; OpenLens keeps it |
 | **Measure** | 2. Measure | OpenLens: the SDK, the backfill, release and environment on every event |
-| **Analyze** | 3. Focus | OpenLens: ranked insights with their evidence |
-| **Improve** | 4. Act | the app's agents, from a card to a ticket to a release |
-| **Control** | 5. Compare | OpenLens: the release verdict, control charts on each ticket's metric, goals, alerts |
+| **Analyze** | 3. Focus | the agent and the owner, on OpenLens's numbers, differences and sample sizes |
+| **Improve** | 4. Act | the app's agents, from a finding to a ticket to a release |
+| **Control** | 5. Compare | OpenLens measures before and after, and runs the owner's rules, goals and targets; the agent or the owner judges |
 
-Control is meant in the Six Sigma sense. A change is judged against the normal variation of its metric (the mean ± 3σ of the 8 full weeks before the release), so noise is not mistaken for an effect, and a gain that does not hold is seen on the next cycle ([D-108](decisions/D-108.md)).
+**OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). OpenLens says what happened, by how much, and how sure that number is. Whether it is good, bad or worth an alert depends on the app, so the owner and their agent decide. This is being built: until the issues listed in D-200 ship, some verdicts, cards and alerts still come from fixed limits, as the pages of this documentation describe.
+
+Control is meant in the Six Sigma sense. A change is read against the normal variation of its metric, so noise is not mistaken for an effect, and a gain that does not hold is seen on the next cycle ([D-108](decisions/D-108.md)).
 
 ## The loop
 

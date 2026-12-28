@@ -28,6 +28,30 @@ Everything on this list shows only when the app sends `plan` in `identify(id, { 
 | **Downgrades** | The reverse: a lower plan, or paid to free. |
 | **Free â†’ paid conversion** | Of the free users first seen 30 to 89 days ago whose first plan (within their first week) was free, the share who moved to a paid plan within 30 days of their first visit. It drives the *conversion drivers* card (docs/agents/analyze.md). |
 
+## Ranges
+
+Most rates of a small app rest on a few people. Each headline rate therefore carries its **95% range** (#1097, D-240): `<rate>_range`, with `low` and `high` on the rate's own 0 to 1 scale, in `board`, `kpi_report`, `accounts` and `map_overview`. The dashboard shows it on hover, as a band on the daily curves of *Trends*, and in the table under them.
+
+- **Which rates:** sessions with errors, bounce rate, the value number, stickiness, churn rate, the two cohorts of the retention line, each release's rates, an account's shares, and the map's coverage, success rates and ladder.
+- **Which have none:** means and percentiles (tasks per session or per user-day, session time, Web Vitals), which are not a share of a count.
+- **Method:** the Wilson score interval at every size. 2 out of 2 is 100%, with a range from 34% to 100%.
+- **Limit:** it takes the counted things as independent. The sessions of one person are not quite, so a range on sessions is a little too narrow.
+- **Information only:** a range hides nothing and judges nothing (D-200). The rates are as measured.
+- **Rankings:** a list ordered by a rate, or by the fall of one, is ordered on the careful end of the range: accounts, and the key actions of the board. 2 out of 2 never comes before 80 out of 100. Lists ordered by a count (features, roles, pages) keep their order.
+
+## What OpenLens sees
+
+A blocked script leaves no trace in the browser's numbers, so a 20% hole can read as a 20% drop. **Capture coverage** (#1099, D-241) is the share of the pages the server served that a browser reported. It is `capture_coverage` in `board`, `kpi_report` and `verify`, and one line under the board's tiles.
+
+- **Served:** the requests of the server SDK's route stats for a GET route answered 2xx or 304. **Reported:** the first page view of each page load, on the same routes. A view made by in-app navigation asks the server for nothing and is left out. Both sides include the team and leave no person behind.
+- **Which routes are pages:** those a page load matched, in the period or the one before. An API route is never read as an unseen page; `other_routes` counts the routes left out.
+- **Per page, per day and overall,** over the board's window and the one before, with the 95% range, the change and its range. Loads are held page by page to what was served, so a cache in front of one page does not hide the hole of another.
+- **Unknown without a server SDK,** and `why` says so.
+- **Older SDKs** (`older_sdk`): the share of page views from a browser SDK older than the server.
+- **Sampling** (`detailed`): the share of sessions that sent their vitals, scrolls and form fields (D-107).
+- **Not told apart:** refused consent (nothing is sent after a refusal, not even a count), robots that run no script, and pages a cache answers. `left_out` says it in every answer.
+- **Nothing is corrected:** the other numbers stay as received, and no limit says which share is low.
+
 ## Users
 
 | KPI | Definition |
@@ -177,7 +201,7 @@ Shown only when the app sends `account` (`identify(id, { account })`): People â€
 | **Small accounts** | Accounts with fewer than 3 known users are not listed by name: they are counted together (accounts, users, active users), for privacy and because a share of 1 or 2 people is noise. |
 | **How people feel** | The mood check's answers of the last 30 days sent with the account: the people who answered, the answers and, from 10 answers, the net score with its range (D-178). Shown only when at least 3 different people in the account answered (D-180): under 3, no figure at all. |
 
-Ranking: at risk first (the largest drop of the active share first), then inactive (the most users first), then healthy (the lowest active share first).
+Ranking: at risk first (the largest sure fall of the active share first), then inactive (the most users first), then healthy (the lowest active share first). *Sure* and *lowest* read the careful end of the 95% range (see Ranges), so a small account does not lead on two or three people.
 
 ## Delivery
 

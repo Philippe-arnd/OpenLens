@@ -75,7 +75,7 @@ pub struct ServerLine {
     /// Features with key actions in the map.
     pub declared: usize,
     /// Those with a request in the window or before: the degraded first,
-    /// then the lowest success rate.
+    /// then the lowest success rate, by the high end of its 95% range.
     pub key_actions: Vec<KeyAction>,
 }
 
@@ -164,9 +164,10 @@ pub fn line(current: &[RouteStat], previous: &[RouteStat], map: Option<&FeatureM
         b.degraded
             .cmp(&a.degraded)
             .then(
-                a.success_rate()
-                    .unwrap_or(1.0)
-                    .total_cmp(&b.success_rate().unwrap_or(1.0)),
+                // The careful end of each rate (#1097, D-240): one failed
+                // request out of one does not come before 60 out of 100.
+                crate::ranges::at_most(a.requests - a.errors, a.requests)
+                    .total_cmp(&crate::ranges::at_most(b.requests - b.errors, b.requests)),
             )
             .then(a.feature.cmp(&b.feature))
     });
@@ -304,6 +305,20 @@ mod tests {
         // The 5xx share counts every route.
         let rate = l.error_rate().unwrap();
         assert!(rate > 10.0 / 1_000.0 && rate < 120.0 / 400.0, "{rate}");
+    }
+
+    /// #1097: one failed request out of one is not the worst key action
+    /// next to one that fails more than half of a hundred.
+    #[test]
+    fn a_key_action_with_one_request_does_not_come_first() {
+        let now = [
+            stat("/api/auth/sign-in", 1, 1),
+            stat("/api/export", 100, 60),
+        ];
+        let l = line(&now, &now, Some(&map()));
+        assert_eq!(l.worst().map(|k| k.feature.as_str()), Some("export"));
+        let first = &l.key_actions[0];
+        assert!(first.success_rate() > l.key_actions[1].success_rate());
     }
 
     #[test]

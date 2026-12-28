@@ -50,6 +50,12 @@ impl CurveDay {
         (self.sessions > 0).then_some(self.errored as f64 / self.sessions as f64)
     }
 
+    /// The 95% range of [`Self::error_rate`] (#1097, D-240).
+    #[must_use]
+    pub fn error_range(&self) -> Option<ranges::Range> {
+        ranges::Range::of(self.errored, self.sessions)
+    }
+
     /// The day's net score, −100 to +100 (D-178); none with fewer than
     /// [`crate::mood_score::MIN_ANSWERS`] answers that day.
     #[must_use]

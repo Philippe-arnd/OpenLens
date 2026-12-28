@@ -33,6 +33,14 @@ pub(super) async fn over_mcp(
     serde_json::from_str(openlens_mcp::unwrap_envelope(text).unwrap()).unwrap()
 }
 
+/// `v[key]` is a rate inside its 95% range `v[key_range]` (#1097).
+fn holds(v: &serde_json::Value, key: &str) {
+    let rate = v[key].as_f64().unwrap();
+    let r = &v[format!("{key}_range")];
+    let (low, high) = (r["low"].as_f64().unwrap(), r["high"].as_f64().unwrap());
+    assert!((low..=high).contains(&rate) && low < high, "{key}: {v}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn each_view_tool_answers_what_its_engine_command_returns() {
     let h = harness();
@@ -89,6 +97,10 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
     let mcp = over_mcp(&h, &token, "map_overview", serde_json::json!({})).await;
     assert_eq!(mcp, engine, "map_overview");
     assert!(engine["features"].is_array(), "{engine}");
+    // #1097: each rate with its range.
+    holds(&engine, "coverage");
+    holds(&engine["features"][0], "success_rate");
+    holds(&engine["ladder"][0], "reached_rate");
 
     let input = views::SuggestionsInput {
         project: "default".into(),
@@ -142,6 +154,9 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         let args = by.map_or_else(|| serde_json::json!({}), |b| serde_json::json!({"by": b}));
         let mcp = over_mcp(&h, &token, "kpi_report", args).await;
         assert_eq!(mcp, engine, "kpi_report by {by:?}");
+        holds(&engine["users"], "stickiness");
+        holds(&engine["sessions"], "error_rate");
+        holds(&engine["sessions"], "bounce_rate");
         assert_eq!(engine["breakdown"].is_null(), by.is_none(), "{engine}");
     }
 }
