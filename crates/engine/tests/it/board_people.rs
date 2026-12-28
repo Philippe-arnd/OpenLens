@@ -220,9 +220,18 @@ fn people_only(b: &Board) -> String {
     gaps.sort();
     let mut role_features = b.role_features.clone();
     role_features.sort();
+    // The daily curves of the users and of the features.
+    let curves = b.curves.as_ref().unwrap();
+    let daily: Vec<i64> = curves.series.iter().map(|d| d.users).collect();
+    let mut by_feature: Vec<_> = curves
+        .features
+        .iter()
+        .map(|c| (c.key.clone(), c.daily.clone()))
+        .collect();
+    by_feature.sort();
     let u = &b.users;
     format!(
-        "users {} {} {} known {} anonymous {}\nseries {:?}\nfeatures {features:?}\nroles {roles:?} {gaps:?}\nrole x feature {role_features:?}",
+        "users {} {} {} known {} anonymous {}\nseries {:?}\nfeatures {features:?}\nroles {roles:?} {gaps:?}\nrole x feature {role_features:?}\ncurves {daily:?} {by_feature:?}",
         u.dau, u.wau, u.mau, u.known, u.anonymous, b.dau_series
     )
 }
@@ -253,11 +262,9 @@ async fn boards_with(root: &std::path::Path, version: i64, all: bool) -> Vec<Str
             environment: "staging".into(),
             ..Filters::default()
         },
-        // Sessions count user-days on the project's days, which are not the
-        // rollup's UTC days here (the crossing session starts on Paris's
-        // next day). Only sessions and releases are compared: the daily
-        // series and features of such a zone stay on the events (D-040),
-        // so a day without its events shows there.
+        // The reader's days are not the rollup's UTC days here: the crossing
+        // session starts on Paris's next day, and the people of a UTC day
+        // may be on two of Paris's (D-262).
         Filters {
             tz: "Europe/Paris".into(),
             ..Filters::default()
@@ -265,9 +272,8 @@ async fn boards_with(root: &std::path::Path, version: i64, all: bool) -> Vec<Str
     ];
     let n = if all { filters.len() } else { 1 };
     for f in filters.into_iter().take(n) {
-        let utc = f.tz == "UTC";
         let b = board(&q, "p", &f, Some((&m, version))).await.unwrap();
-        out.push(if utc { people(&b) } else { sessions(&b) });
+        out.push(people(&b));
     }
     out
 }
