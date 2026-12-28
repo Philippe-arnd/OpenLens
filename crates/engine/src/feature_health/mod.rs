@@ -542,7 +542,7 @@ pub fn group_words(g: &Group) -> String {
 
 /// The adoption phrase that opens the summary.
 fn adoption(u: &Use) -> String {
-    let share = (u.active > 0).then(|| u.users as f64 / u.active as f64);
+    let share = (u.active > 0).then_some(u.users as f64 / u.active as f64);
     match share {
         Some(s) if s >= 0.5 => "Most people use it".to_owned(),
         Some(s) => format!("Used by {} of active users", pct(s)),
