@@ -415,10 +415,10 @@ pub fn story(d: &Digest) -> Vec<String> {
             .as_deref()
             .map_or_else(String::new, |p| format!(" on {p}"));
         s.push(format!(
-            "The friction seen in the most recorded sessions: {}{page}, {} ({:.0}% of the page's).",
+            "The friction seen in the most recorded sessions: {}{page}, {} ({} of the page's).",
             f.what.to_lowercase(),
             count(f.sessions as i64, "session", "sessions"),
-            f.share * 100.0
+            crate::shares::words(f.share)
         ));
     }
     if !d.vitals.is_empty() {

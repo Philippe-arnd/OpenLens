@@ -348,7 +348,7 @@ mod tests {
         assert!(page.contains("Saving loses work") && page.contains("1 → 2"));
         // #1128: both rates, the clear gap and both sizes.
         assert!(
-            page.contains("Completed the task: 25.0% against 90.0%"),
+            page.contains("Completed the task: 25% against 90%"),
             "{page}"
         );
         assert!(

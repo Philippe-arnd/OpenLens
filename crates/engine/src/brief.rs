@@ -25,7 +25,7 @@ use crate::feature_health::{FeatureHealth, TargetCheck};
 use crate::handbook::{Owner, TicketLine, one_line};
 use crate::outcomes::Named;
 use crate::session_digest::Kind;
-use crate::{Filters, Result, USER, int, text};
+use crate::{Filters, Result, USER, int, shares, text};
 
 /// Files read per call.
 pub const MAX_FILES: usize = 100;
@@ -246,15 +246,10 @@ pub fn goals_of(f: &Feature, goals: &[crate::goals::Goal]) -> Vec<GoalLine> {
         .collect()
 }
 
-/// `x` as a whole percentage.
-fn pct(x: f64) -> String {
-    format!("{:.0}%", x * 100.0)
-}
-
-/// A target's value in its unit.
-fn unit(measure: &str, v: f64) -> String {
+/// A target, or the value read beside it, in its unit.
+fn unit(measure: &str, v: f64, share: impl Fn(f64) -> String) -> String {
     match measure {
-        "completion" | "error_free_sessions" => pct(v),
+        "completion" | "error_free_sessions" => share(v),
         "rating" => format!("{v:.1}"),
         _ => format!("{v:.0} ms"),
     }
@@ -268,7 +263,7 @@ pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String>
     match (&f.success, h.and_then(|h| h.completion)) {
         (Some(ok), Some((done, n))) if n > 0 => out.push(format!(
             "Task completion: {} of {n} sessions reached `{ok}` over 30 days. The release report compares it first on the release that ships the change.",
-            pct(done as f64 / n as f64)
+            shares::words(done as f64 / n as f64)
         )),
         (Some(ok), _) => out.push(format!(
             "Task completion: no session started its task in 30 days, so the release report compares `{ok}` once sessions use it."
@@ -281,16 +276,18 @@ pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String>
     if let Some((bad, n)) = h.map(|h| h.errors).filter(|(_, n)| *n > 0) {
         out.push(format!(
             "Sessions with an error on its pages: {} of {n} over 30 days.",
-            pct(bad as f64 / n as f64)
+            shares::words(bad as f64 / n as f64)
         ));
     }
     for t in h.map(|h| h.targets.as_slice()).unwrap_or_default() {
         out.push(format!(
             "Target {}: {}, now {} ({}).",
             t.label,
-            unit(t.measure, t.target),
-            t.value
-                .map_or_else(|| "unmeasured".to_owned(), |v| unit(t.measure, v)),
+            unit(t.measure, t.target, shares::limit),
+            t.value.map_or_else(
+                || "unmeasured".to_owned(),
+                |v| unit(t.measure, v, |v| shares::beside(v, t.target))
+            ),
             t.state
         ));
     }
@@ -317,7 +314,7 @@ pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String>
             "Goal: {} to {} by {}.",
             g.label,
             if crate::goals::kpi_info(&g.kpi).2 {
-                pct(g.target)
+                shares::limit(g.target)
             } else {
                 g.target.to_string()
             },

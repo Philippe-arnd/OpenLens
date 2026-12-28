@@ -378,8 +378,8 @@ pub fn findings(
                     level: "warning",
                     feature: Some(key.to_owned()),
                     message: format!(
-                        "{:.0}% of `{name}` events arrive without `{p}`, which `{key}` declares required",
-                        100.0 * without as f64 / judged as f64
+                        "{} of `{name}` events arrive without `{p}`, which `{key}` declares required",
+                        crate::shares::words(without as f64 / judged as f64)
                     ),
                     evidence: format!("{without} of {judged} events {period} without it or with it null"),
                     fix: Some(format!(

@@ -153,6 +153,7 @@ pub mod searches;
 /// One recorded session as a short list of moments (#961, D-154).
 pub mod session_digest;
 mod session_over;
+pub mod shares;
 mod sim;
 pub mod slo;
 pub mod stats;

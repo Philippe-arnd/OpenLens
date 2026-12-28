@@ -462,10 +462,6 @@ pub fn value_key(v: &crate::TaskValue) -> &'static str {
     }
 }
 
-fn pct(r: f64) -> String {
-    format!("{:.1}%", r * 100.0)
-}
-
 /// Compare `current` with `previous` (what ran before it in the same
 /// environment), `age_hours` after the release's first event, for a
 /// project of `audience`. `goals` apply in production only (the caller
@@ -542,7 +538,14 @@ fn kpis(c: &Side, p: Option<&Side>) -> Vec<Check> {
             Value::share(k, n)
         };
         if let Some(now) = of(c) {
-            out.push(Check::of(kind, key, label, now, p.and_then(of), &pct));
+            out.push(Check::of(
+                kind,
+                key,
+                label,
+                now,
+                p.and_then(of),
+                &crate::shares::words,
+            ));
         }
     };
     add("kpi", "error_rate", "Sessions with errors", &|s| {
@@ -633,7 +636,7 @@ fn features(c: &Side, p: Option<&Side>) -> (Vec<Check>, Vec<Check>) {
             format!("Success rate of {}{stage}{changed}", f.feature),
             Value::share(f.succeeded, f.sessions)?,
             before,
-            &pct,
+            &crate::shares::words,
         ))
     };
     let touched = c

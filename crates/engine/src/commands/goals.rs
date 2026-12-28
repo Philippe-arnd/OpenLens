@@ -685,15 +685,13 @@ pub fn guard_checks(ev: &Evaluated) -> Vec<GuardCheck> {
     for r in &ev.rows {
         for (gr, row) in r.goal.guardrails.iter().zip(&r.guards) {
             let Some(cur) = row.current else { continue };
+            let (now, limit) = beside(cur, gr.limit, row.share);
             out.push(GuardCheck {
                 rule: format!("guardrail:{}:{}", r.goal.id, gr.kpi),
                 breached: row.breached,
                 text: format!(
-                    "While pursuing \"{}\", {} is {} (limit {})",
-                    r.label,
-                    row.label,
-                    fmt(cur, row.share),
-                    fmt(gr.limit, row.share)
+                    "While pursuing \"{}\", {} is {now} (limit {limit})",
+                    r.label, row.label
                 ),
             });
         }
@@ -760,8 +758,9 @@ pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
                 format!(
                     "{}: {} now, target {} by {}",
                     r.label,
-                    r.current.map_or_else(|| "—".into(), |c| fmt(c, r.share)),
-                    fmt(r.goal.target, r.share),
+                    r.current
+                        .map_or_else(|| "—".into(), |c| beside(c, r.goal.target, r.share).0),
+                    beside(r.goal.target, r.goal.target, r.share).1,
                     r.goal.deadline
                 ),
                 r.status.clone(),
@@ -829,9 +828,21 @@ pub fn measured(
     )
 }
 
+/// A KPI's `now` and its limit (a target, a guardrail) as people read them.
+fn beside(now: f64, limit: f64, share: bool) -> (String, String) {
+    if share {
+        (
+            crate::shares::beside(now, limit),
+            crate::shares::limit(limit),
+        )
+    } else {
+        (fmt(now, false), fmt(limit, false))
+    }
+}
+
 fn fmt(v: f64, share: bool) -> String {
     if share {
-        format!("{:.1}%", v * 100.0)
+        crate::shares::words(v)
     } else if v.abs() >= 100.0 {
         format!("{v:.0}")
     } else {

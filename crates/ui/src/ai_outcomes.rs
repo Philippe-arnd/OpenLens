@@ -10,7 +10,7 @@ use crate::{compact, icon, th_num};
 
 /// A share as `62%`, or a dash.
 fn pct(x: Option<f64>) -> String {
-    x.map_or_else(|| "—".to_owned(), |x| format!("{:.0}%", x * 100.0))
+    x.map_or_else(|| "—".to_owned(), crate::pct)
 }
 
 /// A share's range as `55% to 70%`.

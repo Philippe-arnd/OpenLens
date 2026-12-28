@@ -132,8 +132,8 @@ pub fn findings(o: &Observed) -> Vec<(String, Finding)> {
                 feature: None,
                 message: format!("`{route}` is new in release `{release}` and no feature claims it"),
                 evidence: format!(
-                    "{n} pages and clicks in `{release}` ({:.0}% of the release), none before it",
-                    100.0 * n as f64 / total as f64
+                    "{n} pages and clicks in `{release}` ({} of the release), none before it",
+                    crate::shares::words(n as f64 / total as f64)
                 ),
                 fix: Some(format!(
                     "# A new feature of this release, or a new route of an existing one:\n- key: {key}\n  name: {}\n  entry:\n    routes: [\"{route}\"]",

@@ -121,7 +121,7 @@ fn shown(c: &Check, v: f64) -> String {
         "vital" => crate::vitals::show(&c.key, v),
         "errors" => format!("{v:.0} users"),
         "route" if !c.share => format!("{v:.0} ms"),
-        _ if c.share => format!("{:.1}%", v * 100.0),
+        _ if c.share => crate::shares::words(v),
         _ => format!("{v:.1}"),
     }
 }
