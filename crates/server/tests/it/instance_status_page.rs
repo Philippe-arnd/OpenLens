@@ -288,6 +288,80 @@ async fn the_page_the_json_and_the_badge_agree_on_how_many_apps_are_down() {
     agree("maintenance", "Planned maintenance on 2 apps").await;
 }
 
+/// #1156: from five apps, one row each, open for an app that has a
+/// problem or that the address names; four keep the full layout.
+#[tokio::test]
+async fn five_apps_are_rows_and_only_those_with_a_problem_or_asked_for_are_open() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    let now = chrono::Utc::now().timestamp();
+    let mut ids = Vec::new();
+    for k in 1..=5 {
+        let id = m.create_project(&format!("zq inner {k}"), None).unwrap().id;
+        own_page(&h, &id, &format!("own-slug-{k}"), &format!("Part {k}")).await;
+        m.record_check(&id, now, true, Some(200), Some(80), None)
+            .unwrap();
+        ids.push(id);
+    }
+    m.start_incident(&ids[1], "down", now - 60, "x").unwrap();
+    let show = async |n: usize| {
+        let projects: Vec<_> = ids[..n]
+            .iter()
+            .enumerate()
+            .map(|(k, id)| serde_json::json!({"project": id, "name": format!("App {}", k + 1)}))
+            .collect();
+        let body = serde_json::json!({"enabled": true, "projects": projects});
+        let (s, v) = send(&h, "PUT", "/api/status-page", body).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    };
+    let page = async |query: &str| {
+        let r = anonymous(&h, &format!("/status{query}"), None).await;
+        assert_eq!(r.status(), StatusCode::OK, "{query}");
+        body_text(r).await
+    };
+    let rows = |html: &str| html.matches("status-row").count();
+    // The parts shown are the open apps'.
+    let open = |html: &str| -> Vec<usize> {
+        (1..=5)
+            .filter(|k| html.contains(&format!("<h2>Part {k}</h2>")))
+            .collect()
+    };
+
+    show(5).await;
+    let html = page("").await;
+    assert_eq!(rows(&html), 5);
+    assert_eq!(open(&html), [2], "the app that is down");
+    let html = page("?app=4").await;
+    assert_eq!(open(&html), [2, 4]);
+    assert!(
+        html.contains("http-equiv=\"refresh\" content=\"60\""),
+        "the refresh keeps the address, so the row: {html}"
+    );
+    assert!(html.contains("href=\"/status?app=3#app-3\""), "{html}");
+    let hostile = format!("?app={}", ids[2]);
+    for odd in [
+        "?app=0",
+        "?app=6",
+        "?app=-1",
+        "?app=",
+        "?app=99999999999999999999999",
+        "?app=%3Cscript%3E",
+        hostile.as_str(),
+    ] {
+        let html = page(odd).await;
+        assert_eq!((rows(&html), open(&html)), (5, vec![2]), "{odd}");
+        assert!(!html.contains("<script"), "{odd}");
+        for (k, id) in ids.iter().enumerate() {
+            assert!(!html.contains(id.as_str()), "{odd}: a project id");
+            assert!(!html.contains(&format!("own-slug-{}", k + 1)), "{odd}");
+        }
+    }
+    show(4).await;
+    let html = page("?app=1").await;
+    assert_eq!(rows(&html), 0, "four apps keep the full layout");
+    assert_eq!(open(&html), [1, 2, 3, 4]);
+}
+
 /// D-147: each section's icon is served by its place on the page, never
 /// for a project that is not shown; a section name links to the app only
 /// when "Link to the app" is on and the project has an app address.

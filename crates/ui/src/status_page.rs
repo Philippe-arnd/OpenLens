@@ -76,29 +76,46 @@ fn day_title(d: &PublicDay) -> String {
     }
 }
 
+fn figure(c: &PublicComponent, window: &str) -> Option<f64> {
+    c.availability
+        .iter()
+        .find(|f| f.window == window)
+        .and_then(|f| f.availability)
+}
+
+/// A component's 90 daily bars.
+fn day_bars(c: &PublicComponent) -> Markup {
+    html! {
+        div.uptime-days role="img" aria-label=(format!("{}: daily availability over {} days, {} over 90 days", c.name, c.days.len(), pct(figure(c, "90d")))) {
+            @for d in &c.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
+        }
+    }
+}
+
+/// An app's row on the instance page (#1156): the bars and the 90-day
+/// availability of its first component, production.
+pub(crate) fn row_bars(c: &PublicComponent) -> Markup {
+    html! {
+        (day_bars(c))
+        p.muted.small { (pct(figure(c, "90d"))) " available over 90 days" }
+    }
+}
+
 /// One component's card; `detail` is what only the app's own page adds.
 pub(crate) fn component(c: &PublicComponent, detail: &Markup) -> Markup {
-    let figure = |w: &str| {
-        c.availability
-            .iter()
-            .find(|f| f.window == w)
-            .and_then(|f| f.availability)
-    };
     html! {
         section.card.status-component {
             div.status-line {
                 h2 { (c.name) }
                 span class={ "tag " (tone(c.state)) } { (chip_words(c.state)) }
             }
-            div.uptime-days role="img" aria-label=(format!("{}: daily availability over {} days, {} over 90 days", c.name, c.days.len(), pct(figure("90d")))) {
-                @for d in &c.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
-            }
+            (day_bars(c))
             h3 { "Last 24 hours" }
             (crate::uptime_views::last_day(&c.last_24h, "UTC"))
             dl.status-figures {
-                div { dt { "24 hours" } dd { (pct(figure("24h"))) } }
-                div { dt { "30 days" } dd { (pct(figure("30d"))) } }
-                div { dt { "90 days" } dd { (pct(figure("90d"))) } }
+                div { dt { "24 hours" } dd { (pct(figure(c, "24h"))) } }
+                div { dt { "30 days" } dd { (pct(figure(c, "30d"))) } }
+                div { dt { "90 days" } dd { (pct(figure(c, "90d"))) } }
                 @if let Some(ms) = c.response_p95_ms { div { dt { "Response time (p95, 24 h)" } dd { (ms) " ms" } } }
                 @if let Some(s) = &c.slo {
                     div { dt { "Target" } dd { (format!("{:.2}%", s.target * 100.0)) } }

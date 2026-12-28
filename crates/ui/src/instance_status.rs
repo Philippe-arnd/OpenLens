@@ -6,15 +6,51 @@
 //! the section's place; its icon and name link to the app only when the
 //! admin chose to (D-147).
 
-use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic};
+use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic, Section};
 
-use super::status_page::{announcement, app_name, art, at, component, no_address, span, tone};
+use super::status_page::{
+    announcement, app_name, art, at, component, no_address, row_bars, span, tone,
+};
 use super::*;
+
+/// From this many apps, the page gives each one row (#1156).
+const COMPACT_FROM: usize = 5;
+
+/// One app in the compact view, at `place` from 1: a row with its state
+/// and production's 90 days, its components below when it is `open` or
+/// not operational. The row opens with a plain link, so the address keeps
+/// it open when the page refreshes.
+fn row(place: usize, s: &Section, open: bool) -> Markup {
+    let working = s.state == "operational";
+    html! {
+        section.card.status-row id={ "app-" (place) } {
+            div.status-line {
+                h2.status-app { (app_name(&format!("{ICON_PATH}?n={place}"), "20", &s.name, s.url.as_deref())) }
+                span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
+            }
+            @if let Some(c) = s.components.first() { (row_bars(c)) }
+            @if let Some(t) = s.since.filter(|_| !working) {
+                p.muted { "Since " (at(t)) "." }
+            }
+            @if working {
+                @if open {
+                    a.small href="/status" aria-label={ "Hide the details of " (s.name) } { "Hide the details" }
+                } @else {
+                    a.small href={ "/status?app=" (place) "#app-" (place) } aria-label={ "Show the details of " (s.name) } { "Show the details" }
+                }
+            }
+        }
+        @if open || !working {
+            @for c in &s.components { (component(c, &html! {})) }
+        }
+    }
+}
 
 /// The public page, served at `/status`.
 #[must_use]
-pub fn instance_status_page(v: &InstancePublic) -> Markup {
+pub fn instance_status_page(v: &InstancePublic, open: Option<usize>) -> Markup {
     let base = "/status";
+    let compact = v.sections.len() >= COMPACT_FROM;
     let notices: Vec<i64> = v
         .sections
         .iter()
@@ -77,7 +113,10 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                             ul { @for a in &current { (announcement(&a.item, Some(&a.project))) } }
                         }
                     }
-                    @for (k, s) in v.sections.iter().enumerate() {
+                    @for (k, s) in v.sections.iter().enumerate().filter(|_| compact) {
+                        (row(k + 1, s, open == Some(k + 1)))
+                    }
+                    @for (k, s) in v.sections.iter().enumerate().filter(|_| !compact) {
                         section.card.status-now {
                             div.status-line {
                                 h2.status-app { (app_name(&format!("{ICON_PATH}?n={}", k + 1), "20", &s.name, s.url.as_deref())) }

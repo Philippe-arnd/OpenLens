@@ -5,6 +5,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **A compact instance status page for many apps** (#1156, D-198): from 5 apps, `/status` gives each one row with its state, its 90 daily bars and its availability. An app with a problem is open; a plain link opens another one, and it stays open when the page refreshes.
 - **A calendar of the last 12 months** (#1155, D-199): Uptime and an app's status page show each day and each month's availability, with the days that had down time or no check in words. A month shows "—" until half of it is measured.
 - **Response time over time** (#1154, D-199): Uptime and an app's status page draw the median and p95 response time over 24 hours, 7, 30 or 90 days. A gap in the checks breaks the line. On the public page the chart shows only for a component whose response time an admin chose to show.
 - **The last 24 hours, in detail** (#1153, D-199): the status pages and the Uptime page show the last day in slots of 15 minutes, with the time and the length of each outage in words. Time without a check stays grey, and planned maintenance is not drawn as down time.

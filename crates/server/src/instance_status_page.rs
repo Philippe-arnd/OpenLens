@@ -102,15 +102,22 @@ fn refused(s: StatusCode) -> Response {
     }
 }
 
-/// `GET /status`.
-async fn page(State(state): State<AppState>, peer: Peer, headers: HeaderMap) -> Response {
+/// `GET /status[?app=<place>]`: with many apps, the one at that place is
+/// open (#1156); any other value opens nothing.
+async fn page(
+    State(state): State<AppState>,
+    peer: Peer,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let v = match gate(&state, &peer, &headers).await {
         Ok(v) => v,
         Err(s) => return refused(s),
     };
+    let open = q.get("app").and_then(|n| n.parse().ok());
     let mut r = (
         StatusCode::OK,
-        axum::response::Html(openlens_ui::instance_status_page(&v).into_string()),
+        axum::response::Html(openlens_ui::instance_status_page(&v, open).into_string()),
     )
         .into_response();
     public_headers(&mut r, "public, max-age=30");
