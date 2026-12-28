@@ -542,7 +542,7 @@
   .status-head p { margin: 0; }
   .status-icon { border-radius: var(--r-s); flex: none; }
   .status-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-  .status-now .tag { height: 32px; padding: 0 14px; font-size: var(--step-1); }
+  .status-now .tag { min-height: 32px; padding: 5px 14px; font-size: var(--step-1); border-radius: var(--r); overflow-wrap: anywhere; }
   .status-now p { margin: 0; }
   .status-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; }
   .status-line h2 { margin: 0; }

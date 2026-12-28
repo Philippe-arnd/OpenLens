@@ -1,5 +1,5 @@
 //! The instance status page (#803): off is a 404 with no body; on, it
-//! shows the selected projects as sections, the worst state overall and
+//! shows the selected projects as sections, how many are down and
 //! their announcements labelled; a project that is not selected, or whose
 //! own page is off, never appears; and one address is limited.
 
@@ -109,7 +109,7 @@ async fn the_page_is_off_by_default_and_a_404_with_no_body() {
 }
 
 #[tokio::test]
-async fn two_selected_projects_are_sections_merged_labelled_and_the_worst_state() {
+async fn two_selected_projects_are_sections_merged_and_labelled() {
     let h = harness();
     let (billing, hidden) = three(&h).await;
     // A project whose own page is off cannot be added.
@@ -154,7 +154,8 @@ async fn two_selected_projects_are_sections_merged_labelled_and_the_worst_state(
     assert_eq!(sections.len(), 2);
     assert_eq!(sections[0]["name"], "Shop", "the admin's order");
     assert_ne!(sections[0]["state"], sections[1]["state"]);
-    assert_eq!(v["state"], sections[1]["state"], "the worst section's");
+    assert_eq!(sections[1]["state"], "down");
+    assert_eq!(v["state"], "degraded", "one app down of two (#1160)");
     let labelled = v["announcements"]
         .as_array()
         .unwrap()
@@ -215,6 +216,76 @@ async fn two_selected_projects_are_sections_merged_labelled_and_the_worst_state(
     .await;
     let r = anonymous(&h, "/status", None).await;
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+/// #1160, D-198: the page, its JSON and its badge say the same thing in
+/// each case, and the banner names the apps concerned.
+#[tokio::test]
+async fn the_page_the_json_and_the_badge_agree_on_how_many_apps_are_down() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    let billing = m.create_project("zq billing 4471", None).unwrap().id;
+    own_page(&h, "default", "acme", "App").await;
+    own_page(&h, &billing, "billing", "App").await;
+    let now = chrono::Utc::now().timestamp();
+    let agree = async |state: &str, text: &str| {
+        // Saving clears the cached page.
+        let (s, v) = send(
+            &h,
+            "PUT",
+            "/api/status-page",
+            serde_json::json!({"enabled": true, "projects": [
+                {"project": "default", "name": "Shop"},
+                {"project": billing, "name": "Billing"}
+            ]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let html = body_text(anonymous(&h, "/status", None).await).await;
+        assert!(html.contains(text), "{text}: {html}");
+        let json = body_text(anonymous(&h, "/status.json", None).await).await;
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["state"], state, "{v}");
+        assert_eq!(v["summary"]["text"], text, "{v}");
+        let badge = body_text(anonymous(&h, "/status/badge.svg", None).await).await;
+        assert!(badge.contains(&format!("status: {state}")), "{badge}");
+        assert!(!html.contains(&billing) && !json.contains(&billing));
+        html
+    };
+    agree("unknown", "Not checked yet").await;
+    for p in ["default", billing.as_str()] {
+        m.record_check(p, now, true, Some(200), Some(80), None)
+            .unwrap();
+    }
+    let html = agree("operational", "All apps are working").await;
+    assert!(!html.contains("Since "), "{html}");
+    m.start_incident(&billing, "failing", now - 60, "x")
+        .unwrap();
+    agree("degraded", "1 of 2 apps is degraded: Billing").await;
+    m.start_incident(&billing, "down", now - 60, "x").unwrap();
+    let html = agree("degraded", "1 of 2 apps is down: Billing").await;
+    assert_eq!(
+        html.matches("Since ").count(),
+        1,
+        "on Billing's own section: {html}"
+    );
+    m.start_incident("default", "down", now - 60, "x").unwrap();
+    agree("down", "All apps are down").await;
+    for p in ["default", billing.as_str()] {
+        m.add_maintenance(
+            p,
+            &openlens_meta::maintenance::NewWindow {
+                starts_at: now - 120,
+                ends_at: now + 3600,
+                components: &["production".to_owned()],
+                text: "Upgrade",
+                created_by: "test",
+                now,
+            },
+        )
+        .unwrap();
+    }
+    agree("maintenance", "Planned maintenance on 2 apps").await;
 }
 
 /// D-147: each section's icon is served by its place on the page, never

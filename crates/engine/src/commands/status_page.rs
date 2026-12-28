@@ -65,6 +65,18 @@ pub fn rank(state: &str) -> usize {
     STATES.iter().position(|s| *s == state).unwrap_or(0)
 }
 
+/// A state as the head of a page says it.
+#[must_use]
+pub fn state_words(state: &str) -> &'static str {
+    match state {
+        "operational" => "Everything is working",
+        "degraded" => "Partly degraded",
+        "down" => "Down",
+        "maintenance" => "Under planned maintenance",
+        _ => "Not checked yet",
+    }
+}
+
 fn storage(e: MetaError) -> Error {
     match e {
         MetaError::Invalid(m) => Error::Invalid(m.to_owned()),

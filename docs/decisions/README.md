@@ -130,7 +130,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-126](D-126.md) | 2026-11-29 | A new host rule re-labels its host's past events by default; `unknown` leaves the selector once no host is left in it | accepted |
 | [D-127](D-127.md) | 2026-11-29 | API tokens belong to a team member; the owner's state wins | amended by [D-134](D-134.md) |
 | [D-128](D-128.md) | 2026-11-29 | Alert channels: N per instance and per project, inherited, retried and logged | accepted |
-| [D-129](D-129.md) | 2026-11-29 | The instance status page: one public page at `/status` with the projects an instance admin selects | amended by [D-147](D-147.md) |
+| [D-129](D-129.md) | 2026-11-29 | The instance status page: one public page at `/status` with the projects an instance admin selects | amended by [D-147](D-147.md), [D-198](D-198.md) |
 | [D-130](D-130.md) | 2026-11-29 | Approval requests: the agent prepares a command, an instance admin approves it in one click | accepted |
 | [D-131](D-131.md) | 2026-11-29 | The coding agent's status lines on *Setup progress*: the last 20 per project, 7 days | accepted |
 | [D-132](D-132.md) | 2026-11-29 | A show/hide toggle on password fields: the one script besides the replay player | amended by [D-136](D-136.md) |
@@ -194,3 +194,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | accepted |
 | [D-196](D-196.md) | 2026-12-28 | Missing traffic never shows an app as down: only the probe does; *traffic stopped* stays an internal alert, needs 3 regular weeks of 4 and closes with no message once the hour has no usual level (#1151) | accepted |
 | [D-197](D-197.md) | 2026-12-28 | A project's status page links its icon and name to the app only when the admin chooses to, off by default (#1152) | accepted |
+| [D-198](D-198.md) | 2026-12-28 | The instance status page's banner counts the apps down, degraded or not checked and names them; `down` only when all are (#1160) | accepted |

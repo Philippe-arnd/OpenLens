@@ -7,6 +7,7 @@
 //! public fields; posted text is escaped and only `http(s)://` words
 //! become links.
 
+pub use openlens_engine::commands::status_page::state_words;
 use openlens_engine::commands::status_page::{
     Public, PublicAnnouncement, PublicComponent, PublicDay,
 };
@@ -41,18 +42,6 @@ pub(crate) fn span(a: i64, b: Option<i64>) -> String {
     }
 }
 
-/// The page's headline for a state.
-#[must_use]
-pub fn state_words(state: &str) -> &'static str {
-    match state {
-        "operational" => "Everything is working",
-        "degraded" => "Partly degraded",
-        "down" => "Down",
-        "maintenance" => "Under planned maintenance",
-        _ => "Not checked yet",
-    }
-}
-
 /// A component's state, short.
 fn chip_words(state: &str) -> &'static str {
     match state {
@@ -68,8 +57,9 @@ fn chip_words(state: &str) -> &'static str {
 pub(crate) fn tone(state: &str) -> &'static str {
     match state {
         "operational" | "resolved" => "tone-good",
-        "degraded" | "maintenance" => "tone-warn",
+        "degraded" => "tone-warn",
         "down" | "outage" => "tone-bad",
+        "unknown" => "tone-muted",
         _ => "tone-info",
     }
 }

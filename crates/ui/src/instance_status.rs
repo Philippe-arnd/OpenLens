@@ -47,10 +47,7 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                         }
                     }
                     section.card.status-now {
-                        span class={ "tag " (tone(v.state)) } { (state_words(v.state)) }
-                        @if let Some(s) = v.since {
-                            p.muted { (if v.state == "operational" { "Last incident ended " } else { "Since " }) (at(s)) "." }
-                        }
+                        span class={ "tag " (tone(v.state)) } { (v.summary.text) }
                     }
                     @for s in &v.sections {
                         @if let Some(n) = &s.notice {
@@ -85,6 +82,9 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                             div.status-line {
                                 h2.status-app { (app_name(&format!("{ICON_PATH}?n={}", k + 1), "20", &s.name, s.url.as_deref())) }
                                 span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
+                            }
+                            @if let Some(t) = s.since.filter(|_| s.state != "operational") {
+                                p.muted { "Since " (at(t)) "." }
                             }
                         }
                         @for c in &s.components { (component(c)) }

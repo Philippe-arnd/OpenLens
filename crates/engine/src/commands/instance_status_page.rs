@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::status_page::{
     self, MAX_ANNOUNCEMENTS, MAX_NAME, PublicAnnouncement, PublicComponent, PublicIncident,
-    PublicMaintenance, check_name, rank,
+    PublicMaintenance, check_name,
 };
 use super::{Access, Caller, Command, Error, Host};
 
@@ -365,10 +365,13 @@ pub struct Labelled<T> {
 pub struct InstancePublic {
     /// The page's title.
     pub name: String,
-    /// The worst state of the sections.
+    /// The state of the page as a whole ([`Summary::state`]).
     pub state: &'static str,
-    /// Since when (Unix seconds), when known.
+    /// Since when (Unix seconds), only for an app alone on the page: one
+    /// date for several apps would read as one outage (#1160).
     pub since: Option<i64>,
+    /// How many apps are in each state, and the banner's sentence.
+    pub summary: Summary,
     /// When this was computed (Unix seconds).
     pub generated_at: i64,
     /// One per project shown, in the admin's order.
@@ -381,24 +384,106 @@ pub struct InstancePublic {
     pub incidents: Vec<Labelled<PublicIncident>>,
 }
 
-/// The overall state: the worst section's. Since when: the earliest start
-/// among the sections in that state, or, when all work, the end of the
-/// last incident.
-#[must_use]
-pub fn overall(sections: &[Section]) -> (&'static str, Option<i64>) {
-    let Some(worst) = sections.iter().map(|s| s.state).max_by_key(|s| rank(s)) else {
-        return ("unknown", None);
-    };
-    let at = sections
+/// Apps the banner names at most; the others are counted.
+const NAMED: usize = 3;
+
+/// The page's banner (#1160, D-198): how many apps are in each state, the
+/// page's own state, and both in one sentence. The page, its JSON and its
+/// badge read this one result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    /// The sentence: `1 of 6 apps is down: Shop`.
+    pub text: String,
+    /// Apps on the page.
+    pub apps: usize,
+    /// Apps that work.
+    pub working: usize,
+    /// Apps partly down or slower.
+    pub degraded: usize,
+    /// Apps that are down.
+    pub down: usize,
+    /// Apps under planned maintenance.
+    pub maintenance: usize,
+    /// Apps without a recent check: never counted as working.
+    pub not_checked: usize,
+    /// `operational`, `degraded`, `down`, `maintenance` or `unknown`. An
+    /// app down among others is `degraded`; `down` is for all of them.
+    #[serde(skip)]
+    pub state: &'static str,
+}
+
+/// `Shop, Billing, Docs and 2 more`.
+fn names_of(sections: &[Section], state: &str) -> String {
+    let all: Vec<&str> = sections
         .iter()
-        .filter(|s| s.state == worst)
-        .filter_map(|s| s.since);
-    let since = if worst == "operational" {
-        at.max()
-    } else {
-        at.min()
+        .filter(|s| s.state == state)
+        .map(|s| s.name.as_str())
+        .collect();
+    let named = all.iter().take(NAMED).copied().collect::<Vec<_>>();
+    let named = named.join(", ");
+    match all.len().saturating_sub(NAMED) {
+        0 => named,
+        more => format!("{named} and {more} more"),
+    }
+}
+
+/// The banner of a page that shows `sections`. An app alone on the page
+/// keeps its own state and words.
+#[must_use]
+pub fn summary(sections: &[Section]) -> Summary {
+    let count = |state: &str| sections.iter().filter(|s| s.state == state).count();
+    let (apps, down, degraded) = (sections.len(), count("down"), count("degraded"));
+    let (maintenance, working) = (count("maintenance"), count("operational"));
+    let not_checked = apps - down - degraded - maintenance - working;
+    let is = |n: usize| if n == 1 { "is" } else { "are" };
+    let some = |n: usize, word: &str, state: &str| {
+        format!(
+            "{n} of {apps} apps {} {word}: {}",
+            is(n),
+            names_of(sections, state)
+        )
     };
-    (worst, since)
+    let (state, mut text) = match sections {
+        [only] => (only.state, status_page::state_words(only.state).to_owned()),
+        _ if not_checked == apps => ("unknown", "Not checked yet".to_owned()),
+        _ if down == apps => ("down", "All apps are down".to_owned()),
+        _ if down > 0 => ("degraded", some(down, "down", "down")),
+        _ if degraded > 0 => ("degraded", some(degraded, "degraded", "degraded")),
+        _ if maintenance > 0 => (
+            "maintenance",
+            format!(
+                "Planned maintenance on {maintenance} app{}",
+                if maintenance == 1 { "" } else { "s" }
+            ),
+        ),
+        _ if working == apps => ("operational", "All apps are working".to_owned()),
+        _ => (
+            "operational",
+            format!("{working} of {apps} apps {} working", is(working)),
+        ),
+    };
+    // What the sentence leaves out, counted apart.
+    if apps > 1 {
+        if down > 0 && degraded > 0 {
+            text.push_str(&format!(" · {degraded} degraded"));
+        }
+        if down + degraded > 0 && maintenance > 0 {
+            text.push_str(&format!(" · {maintenance} under maintenance"));
+        }
+        if not_checked > 0 && not_checked < apps {
+            text.push_str(&format!(" · {not_checked} not checked"));
+        }
+    }
+    Summary {
+        text,
+        apps,
+        working,
+        degraded,
+        down,
+        maintenance,
+        not_checked,
+        state,
+    }
 }
 
 /// One shown project: its section's public name, id and name.
@@ -460,11 +545,16 @@ pub fn public(
     announcements.truncate(MAX_ANNOUNCEMENTS);
     maintenance.sort_by_key(|m| (m.item.starts_at, m.item.ends_at));
     incidents.sort_by_key(|i| std::cmp::Reverse(i.item.started_at));
-    let (state, since) = overall(&sections);
+    let summary = summary(&sections);
+    let since = match sections.as_slice() {
+        [only] => only.since,
+        _ => None,
+    };
     Ok(InstancePublic {
         name: title.to_owned(),
-        state,
+        state: summary.state,
         since,
+        summary,
         generated_at: now.timestamp(),
         sections,
         announcements,

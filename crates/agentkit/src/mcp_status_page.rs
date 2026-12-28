@@ -71,7 +71,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "instance_status_page",
             effect: Effect::ReadOnly,
-            description: "The instance status page (one public page for the whole instance at `/status`). Without `public`: its settings (admin token: enabled, title, projects [{project, name, link}] in order, path `/status`, the candidates that may be listed — projects whose own status page is on — and the selected projects hidden because their own page is off). With `public: true`: the page as anyone reads it (`/status.json`): overall state (the worst section's), one section per project with its components, and the announcements, maintenance and incidents of all sections, each labelled with its section's public name.",
+            description: "The instance status page (one public page for the whole instance at `/status`). Without `public`: its settings (admin token: enabled, title, projects [{project, name, link}] in order, path `/status`, the candidates that may be listed — projects whose own status page is on — and the selected projects hidden because their own page is off). With `public: true`: the page as anyone reads it (`/status.json`): overall state and `summary` (how many apps work, are degraded, down, under maintenance or not checked, and the sentence that says it; `down` only when all are), one section per project with its components, and the announcements, maintenance and incidents of all sections, each labelled with its section's public name.",
             input_schema: json!({"type":"object","properties":{
                 "public": {"type": "boolean", "description": "Read the public page instead of the settings"}
             }}),
