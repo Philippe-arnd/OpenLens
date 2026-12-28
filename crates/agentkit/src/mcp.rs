@@ -755,7 +755,13 @@ impl<A: Api> Tools for OpenLensTools<A> {
                         q.push(format!("{k}={}", enc(&v)));
                     }
                 }
-                let path = format!("/api/projects/{}/{name}?{}", project(args), q.join("&"));
+                // Each path in full: the CLI's contract test reads them here.
+                let (p, q) = (project(args), q.join("&"));
+                let path = if name == "vitals" {
+                    format!("/api/projects/{p}/vitals?{q}")
+                } else {
+                    format!("/api/projects/{p}/errors?{q}")
+                };
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
