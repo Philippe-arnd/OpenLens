@@ -16,7 +16,7 @@ const MAX_QUEUE: usize = 100;
 /// Urgent rules are never held by quiet hours.
 fn urgent(rule: &str) -> bool {
     let rule = split_incident_rule(rule).map_or(rule, |(_, c)| c);
-    rule == "down" || rule == "cert_expired" || rule == "test" || rule.starts_with("key:")
+    rule == "down" || rule == "cert_expired" || rule == "test"
 }
 
 /// Is it within the project's quiet hours now? Hours are UTC: a project

@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-203). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-204). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -86,22 +86,22 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-072](D-072.md) | 2026-11-27 | A board reads its rollups once, into memory; task times resolve the map only near a success; the default board is computed ahead | accepted |
 | [D-073](D-073.md) | 2026-11-27 | A cold board page shows a waiting panel with the last compute time, hidden in CSS when the board arrives | accepted |
 | [D-074](D-074.md) | 2026-11-27 | A board that failed for memory is computed once more, alone; boards hold no rollup rows | accepted |
-| [D-075](D-075.md) | 2026-11-27 | Uptime history: raw checks for 7 days, the checks around an incident for a year, one row per UTC day for good | accepted |
+| [D-075](D-075.md) | 2026-11-27 | Uptime history: raw checks for 7 days, the checks around an incident for a year, one row per UTC day for good | amended by [D-204](D-204.md) |
 | [D-076](D-076.md) | 2026-11-27 | Planned maintenance time is left out of availability, and the figure says so | accepted |
 | [D-077](D-077.md) | 2026-11-27 | Status announcements: plain text, one pinned notice, sent to the alert channels only when the project turns it on | accepted |
-| [D-078](D-078.md) | 2026-11-27 | Availability over fixed windows, time with no check counted neither way, and one 30-day availability target per environment as project data | accepted |
+| [D-078](D-078.md) | 2026-11-27 | Availability over fixed windows, time with no check counted neither way, and one 30-day availability target per environment as project data | amended by [D-204](D-204.md) |
 | [D-079](D-079.md) | 2026-11-27 | The public status page: off by default, one slug per project, only public fields, one cached read per page | accepted |
 | [D-080](D-080.md) | 2026-11-26 | No webfont: the UI keeps the system font stack | accepted |
 | [D-081](D-081.md) | 2026-11-26 | No speculation rules: no prerender or prefetch on hover | accepted |
 | [D-082](D-082.md) | 2026-11-27 | Backend signal: server errors as `$error`, route stats aggregated in the SDK, trace headers same-origin by default | accepted |
-| [D-083](D-083.md) | 2026-11-27 | Server routes in the verdict and the alerts: fixed rules, key actions in the map, no new setting | accepted |
+| [D-083](D-083.md) | 2026-11-27 | Server routes in the verdict and the alerts: fixed rules, key actions in the map, no new setting | amended by [D-204](D-204.md) |
 | [D-084](D-084.md) | 2026-11-27 | OpenTelemetry alignment: trace context read, never written; semantic-convention names | accepted |
 | [D-085](D-085.md) | 2026-11-27 | OTLP metrics ingestion: `http.server.request.duration` over OTLP/HTTP, no spans | accepted |
-| [D-086](D-086.md) | 2026-11-27 | Job check-ins: one endpoint, a learned schedule, three alerts, one availability switch | accepted |
+| [D-086](D-086.md) | 2026-11-27 | Job check-ins: one endpoint, a learned schedule, three alerts, one availability switch | amended by [D-204](D-204.md) |
 | [D-087](D-087.md) | 2026-11-27 | Runtime health per release: `$runtime_stats` from the Node SDK, restarts judged, memory and loop delay shown | accepted |
 | [D-088](D-088.md) | 2026-11-27 | Capacity follows the host: one disk budget drives the recordings kept a day | accepted |
 | [D-089](D-089.md) | 2026-11-27 | Exemplars: the slowest request and the first 5xx of each route window, linked to its session, never to the user | accepted |
-| [D-090](D-090.md) | 2026-11-27 | Outgoing dependencies: `$client_stats` per external host, shown in the verdict, alerted after 15 minutes of failures | accepted |
+| [D-090](D-090.md) | 2026-11-27 | Outgoing dependencies: `$client_stats` per external host, shown in the verdict, alerted after 15 minutes of failures | amended by [D-204](D-204.md) |
 | [D-091](D-091.md) | 2026-11-27 | The route-stats window follows the disk: 1, 5 or 10 minutes, advertised by the server, one SDK override | accepted |
 | [D-092](D-092.md) | 2026-11-27 | Code paths per feature: a bounded glob subset in the map, matched by a pure function | accepted |
 | [D-093](D-093.md) | 2026-11-27 | Git host link, read side: each recorded release's commits, merged pull requests and files, read hourly from GitHub and kept | accepted |
@@ -158,7 +158,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-154](D-154.md) | 2026-12-11 | The session digest is computed on read from the recording and the session's events, with fixed thresholds and recording-only dead clicks | accepted |
 | [D-155](D-155.md) | 2026-12-11 | Frictions group the session digest's moments across recorded sessions, on read, with a per-recording cache that goes with the recording | accepted |
 | [D-156](D-156.md) | 2026-12-12 | The board computed at 4 M events targets 8 s, not 4 s | accepted |
-| [D-157](D-157.md) | 2026-12-12 | Server SDKs send a Bloom filter of the trace ids they received per 10-minute window; a failed browser request absent from it never reached the server | accepted |
+| [D-157](D-157.md) | 2026-12-12 | Server SDKs send a Bloom filter of the trace ids they received per 10-minute window; a failed browser request absent from it never reached the server | amended by [D-204](D-204.md) |
 | [D-158](D-158.md) | 2026-12-14 | Clicks carry the authors' label (`$label`) even under mask, and a click is named by its element, not by its page's feature | accepted |
 | [D-159](D-159.md) | 2026-12-16 | The lifecycle counts the existing users (signed up before the window, active in it) next to its signup cohort | accepted |
 | [D-160](D-160.md) | 2026-12-16 | A project with 2 identified users at most is a solo audience: releases are judged on sessions, per-person numbers are not enough people to tell | accepted |
@@ -191,8 +191,9 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-187](D-187.md) | 2026-12-22 | The share of *Not great* answers as a KPI (`not_great`, `not_great:<feature>`, lower is better): the last 7 days from 3 answers, else the last week with 3; weekly points from 3 answers; a goal KPI and a map measure; a ticket from an *unhappy* card measures it, its before/after test counts answers (under 3 a side not judged, the test needs 30 a side); counts only (#1124) | accepted |
 | [D-188](D-188.md) | 2026-12-28 | The change brief (`features.brief`, MCP `change_brief`, `GET …/brief`): for a feature, the files of a change or both, what its users meet in one bounded read (5 features in full), found through the map's `paths`; counts only, no error message (#1088) | accepted |
 | [D-189](D-189.md) | 2026-12-28 | Secrets in captured errors are masked at ingestion, by shape and by name (#1161) | accepted |
-| [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | accepted |
+| [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | amended by [D-204](D-204.md) |
 | [D-200](D-200.md) | 2026-12-28 | OpenLens measures, the agent judges: no judgement constant and no automatic verdict; only facts alert without a rule; rules belong to the project, with author, reason, history and undo; the list of every judgement constant with the issue that removes it (#1138) | accepted |
 | [D-201](D-201.md) | 2026-12-28 | Alert rules: measures from a closed list, a condition and a value the project chose, hours and days in the rule's own zone; up to 50, author, reason, history and undo; one read per measure; what was not measured opens nothing; in the default MCP profile (#1139) | accepted |
 | [D-202](D-202.md) | 2026-12-28 | Rule drafts: proposed from the app's own history, at the edge of what it holds, empty under 14 days; the replay says how often a rule would have fired over 28 days; nothing runs before someone accepts | accepted |
 | [D-203](D-203.md) | 2026-12-28 | An optional setup step for the alert rules: the agent asks four questions with a proposed answer; done with a rule or with a recorded refusal; never blocks *App wired* | accepted |
+| [D-204](D-204.md) | 2026-12-28 | The alerts that judged are stopped: with no rule only facts alert; an upgrade turns each one that was on into a draft, once, without a message; `down` comes from the probe only; the former settings are refused | accepted |

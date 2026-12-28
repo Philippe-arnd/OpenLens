@@ -23,6 +23,8 @@ pub struct RulesPage<'a> {
     pub drafts: Option<&'a Drafts>,
     /// The project said that it wants no rule.
     pub declined: Option<&'a Declined>,
+    /// Drafts made from the alerts an upgrade stopped, still to review.
+    pub stopped: usize,
     /// Dismissed drafts were asked for too.
     pub dismissed: bool,
     /// The reader may change them.
@@ -31,6 +33,21 @@ pub struct RulesPage<'a> {
     pub tz: &'a str,
     /// What was just done, for the message at the top.
     pub done: Option<&'a str>,
+}
+
+/// The alerts an upgrade stopped, until someone has decided on each draft
+/// (#1143): shown on the board, the alert settings and the rules page.
+pub(crate) fn stopped_notice(pid: &str, n: usize) -> Markup {
+    let page = format!("/p/{}/rules?drafts=1#drafts", url_enc(pid));
+    html! {
+        @if n > 0 {
+            p.alert role="status" {
+                strong { @if n == 1 { "1 alert stopped with the upgrade." } @else { (n) " alerts stopped with the upgrade." } }
+                " OpenLens no longer chooses what is abnormal for this app. Each one waits as a draft with its former values, and sends nothing until it is accepted. "
+                a href=(page) { "Review the drafts" }
+            }
+        }
+    }
 }
 
 fn when(t: i64, tz: &str) -> String {
@@ -104,6 +121,7 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
                 html! { @if v.admin { a.btn.primary href={ (base) "/edit" } { (icon("plus")) "Add a rule" } } },
             ))
             @if let Some(m) = v.done.and_then(done_words) { (flash(m)) }
+            (stopped_notice(p.id, v.stopped))
             @if live.is_empty() { (nothing(p, &base, v)) } @else {
                 section.card.table-card.wide aria-labelledby="rules-h" {
                     h2 #rules-h { (icon("alert")) "Watched" }
@@ -126,7 +144,7 @@ fn nothing(p: &ProjectInfo<'_>, base: &str, v: &RulesPage<'_>) -> Markup {
     html! {
         section.card.wide aria-labelledby="none-h" {
             h2 #none-h { (icon("alert")) "No rule watches this project" }
-            p { (facts()) " Each can be switched off in the " a href={ "/p/" (p.id) "/settings/alerts" } { "alert settings" } "." }
+            p { (facts()) " Most can be switched off in the " a href={ "/p/" (p.id) "/settings/alerts" } { "alert settings" } "." }
             p.muted {
                 "Everything else is yours to choose: how long a silence matters, how many errors are too many. "
                 @if v.admin { "Add a rule, start from the drafts below, or ask your agent: it proposes rules from this app's own numbers." }
@@ -422,7 +440,7 @@ pub fn rule_form(p: &ProjectInfo<'_>, f: &RuleForm<'_>) -> Markup {
                     }
                     label.field { "Of what"
                         input type="text" name="subject" value=(r.subject.as_deref().unwrap_or_default()) maxlength="300" placeholder="POST /api/orders";
-                        small { "A route, a host, a feature's key, or LCP, INP, CLS, FCP, TTFB. Empty for the whole app, or for any route or host." }
+                        small { "A route, a host, a job, a feature's key, or LCP, INP, CLS, FCP, TTFB. Empty for the whole app, or for any route, host or job." }
                     }
                     label.field { "Warn when it"
                         select name="condition" { @for c in [Condition::Above, Condition::Below, Condition::Nothing, Condition::Rises, Condition::Falls] {
@@ -431,7 +449,7 @@ pub fn rule_form(p: &ProjectInfo<'_>, f: &RuleForm<'_>) -> Markup {
                     }
                     label.field { "Value"
                         input type="number" name="value" min="0" step="any" value=[r.value.map(|v| v.to_string())];
-                        small { "Percent, milliseconds, days or a count, as the measure. Empty for nothing." }
+                        small { "Percent, milliseconds, days or a count, as the measure. For a job, percent of what is usual for it: 200 is twice as long. Empty for nothing." }
                     }
                     label.field { "Over (minutes)"
                         input type="number" name="window_minutes" min="5" max="10080" required value=(r.window_minutes);
@@ -445,7 +463,7 @@ pub fn rule_form(p: &ProjectInfo<'_>, f: &RuleForm<'_>) -> Markup {
                     }
                     label.field { "Smallest sample"
                         input type="number" name="min_sample" min="0" max="1000000" value=(r.min_sample);
-                        small { "No verdict under this many sessions, requests or calls. 0: none asked." }
+                        small { "No verdict under this many sessions, requests, calls or check-ins. 0: none asked." }
                     }
                     label.field { "Wait before telling (minutes)"
                         input type="number" name="wait_minutes" min="0" max="1440" value=(r.wait_minutes);

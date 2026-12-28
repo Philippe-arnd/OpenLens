@@ -785,6 +785,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         alert_channels::migrate(&conn)?;
+        alert_rules::migrate(&conn)?;
         let readers = (0..READERS)
             .map(|_| {
                 let r = Connection::open_with_flags(
@@ -834,6 +835,7 @@ impl Meta {
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
         alert_channels::migrate(&conn)?;
+        alert_rules::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             readers: Vec::new(),

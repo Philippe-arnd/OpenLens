@@ -457,9 +457,14 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
     let mut t = every(Duration::from_secs(60), Duration::from_secs(60));
     tokio::spawn(async move {
         let mut minute: u64 = 0;
+        // Once (#1143): the alerts that judged become drafts.
+        let mut stopped = alerts::stop_judged(&st).await;
         loop {
             t.tick().await;
             minute += 1;
+            if !stopped {
+                stopped = alerts::stop_judged(&st).await;
+            }
             let s = st.clone();
             tokio::spawn(async move { alerts::tick(&s, minute).await });
         }
@@ -830,6 +835,12 @@ pub(crate) async fn record_release_maps(
 #[doc(hidden)]
 pub async fn alert_tick(state: &AppState, minute: u64) {
     alerts::tick(state, minute).await;
+}
+
+/// Run the start-up step of #1143 now (tests): whether it is done.
+#[doc(hidden)]
+pub async fn stop_judged_alerts(state: &AppState) -> bool {
+    alerts::stop_judged(state).await
 }
 
 /// Make `reach` say whether the server has a network (tests).

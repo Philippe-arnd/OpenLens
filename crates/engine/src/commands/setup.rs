@@ -571,7 +571,7 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
             alerts,
             s(
                 "alerts",
-                "Know when an app is down or traffic stops: one alert channel for the instance serves every project.",
+                "Know when an app is down or an alert rule fires: one alert channel for the instance serves every project.",
                 Some("set_alerts"),
                 Some("ops"),
                 true,

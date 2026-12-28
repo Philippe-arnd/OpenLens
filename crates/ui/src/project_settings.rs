@@ -109,18 +109,13 @@ pub struct AlertsView {
     pub down: bool,
     /// Minutes before announcing.
     pub down_wait: u32,
-    /// Alert when traffic stops.
-    pub traffic: bool,
-    /// Alert on regressions and new errors.
-    pub regressions: bool,
     /// Certificate expiry.
     pub cert: bool,
-    /// Failing-requests spike.
-    pub failing: bool,
     /// Error budget spent (#560).
     pub budget_spent: bool,
-    /// Error budget burning fast (#560).
-    pub budget_burn: bool,
+    /// Drafts made from the alerts an upgrade stopped, still to review
+    /// (#1143).
+    pub stopped: usize,
     /// Quiet hours (start, end).
     pub quiet: Option<(u8, u8)>,
     /// Probe path.
@@ -446,12 +441,8 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
     let a = &v.alerts;
     let mut watched = [
         (a.down, "app down"),
-        (a.traffic, "traffic stopped"),
-        (a.regressions, "regressions and new errors"),
-        (a.failing, "failing requests"),
         (a.cert, "certificate expiring"),
         (a.budget_spent, "error budget spent"),
-        (a.budget_burn, "error budget burning fast"),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -505,12 +496,8 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                 .value("alerts-down_wait", None)
                 .and_then(|w| w.parse().ok())
                 .unwrap_or(a.down_wait),
-            traffic: on("traffic"),
-            regressions: on("regressions"),
             cert: on("cert"),
-            failing: on("failing"),
             budget_spent: on("budget_spent"),
-            budget_burn: on("budget_burn"),
             quiet: hour("quiet_start").zip(hour("quiet_end")),
             health_path: er
                 .value("alerts-health_path", None)
@@ -540,12 +527,8 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
                     label.field { "Announce after (min)" input type="number" name="down_wait" min="1" max="60" value=(a.down_wait); small { "A shorter outage stays quiet." } }
                     label.field { "Health path" input type="text" name="health_path" value=(a.health_path) maxlength="200" list="health-paths"; small { @if let Some(d) = &a.health_detected { "Auto: " code { (d) } ". Set a path to override it." } @else { "Leave / to let OpenLens find a health route. A 4xx counts as down." } } }
                 }))
-                (alert_row("traffic", a.traffic, "Traffic stopped", "Much longer than usual, after four weeks of history.", html! {}))
-                (alert_row("regressions", a.regressions, "Regressions and new errors", "Checked every hour: more errors after a release or a flag, pages turning slow, a new error hitting several users.", html! {}))
-                (alert_row("failing", a.failing, "Failing requests spike", "Many more failed requests than usual.", html! {}))
                 (alert_row("cert", a.cert, "Certificate expiring", "14 days before it ends.", html! {}))
                 (alert_row("budget_spent", a.budget_spent, "Error budget spent", "With an availability target (Uptime): once, when its 30-day budget is used up.", html! {}))
-                (alert_row("budget_burn", a.budget_burn, "Error budget burning fast", "At the last day's rate, what is left of the budget is gone within 2 days.", html! {}))
             }
             datalist id="health-paths" { option value="/api/health" {} option value="/health" {} option value="/healthz" {} option value="/readyz" {} option value="/" {} }
             fieldset {
@@ -574,7 +557,8 @@ fn alerts(p: &ProjectInfo<'_>, v: &SettingsView<'_>, base: &str) -> Markup {
             ("Quiet hours", quiet),
             ("Email", email),
         ], edit.as_ref()))
-        p.small.muted { "OpenLens checks the app address every minute (" a href={ "/p/" (p.id) "/uptime" } { "Uptime" } ") and reads the board every hour. One message when an incident starts, one when it ends." }
+        (crate::rules_page::stopped_notice(p.id, a.stopped))
+        p.small.muted { "OpenLens checks the app address every minute (" a href={ "/p/" (p.id) "/uptime" } { "Uptime" } "). One message when an incident starts, one when it ends. A job that fails, or misses the schedule it declared, and a goal's guardrail that is breached always alert. Everything else is yours to choose, as " a href={ "/p/" (p.id) "/rules" } { "alert rules" } "." }
         @if let Some(c) = &a.channels { (c) }
         @if v.admin {
             section.card.wide {

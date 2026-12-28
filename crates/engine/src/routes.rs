@@ -13,10 +13,10 @@
 //!   goes up significantly by at least [`MIN_5XX_MOVE`], or when its p95 is
 //!   at least [`P95_RATIO`] times the one before and [`P95_MIN_MS`] above
 //!   it. A release with no stats keeps the verdict it had.
-//! - **Hourly** ([`failing_routes`]): a route whose 5xx share over the
-//!   last hour is far above its previous seven days.
+//! - **Alerts:** a route's 5xx share, p95 or requests in an alert rule of
+//!   the project ([`crate::rules`]); no limit of our own (#1143).
 //! - **Key actions:** a feature map's `server:` routes. Their regression is
-//!   named as such, and their alert is urgent (quiet hours never hold it).
+//!   named as such.
 //! - **Exemplars** (#607, D-089): a point may carry real requests
 //!   (`exemplars`, OpenTelemetry's shape). Per route, the slowest of the
 //!   period and its first 5xx are returned ([`Exemplar`]), with their
@@ -884,91 +884,6 @@ pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
         });
     }
     out
-}
-
-/// One route failing in the last hour.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Failing {
-    /// `POST /api/login`.
-    pub route: String,
-    /// The feature whose key action it is.
-    pub key_of: Option<String>,
-    /// In plain words.
-    pub cause: String,
-}
-
-/// Requests a route needs in the last hour to raise an alert.
-pub const MIN_HOUR_REQUESTS: i64 = 20;
-
-/// Is a route failing now? Its 5xx share over the last hour is at least
-/// 10 % and three times its previous seven days plus 5 points, on
-/// [`MIN_HOUR_REQUESTS`] requests or more.
-#[must_use]
-pub fn failing(hour: &RouteStat, week: Option<&RouteStat>) -> Option<Failing> {
-    if hour.requests < MIN_HOUR_REQUESTS {
-        return None;
-    }
-    let now = hour.error_rate();
-    let before = week.map_or(0.0, RouteStat::error_rate);
-    (now >= 0.10 && now >= 3.0 * before + 0.05).then(|| Failing {
-        route: hour.name(),
-        key_of: hour.key_of.clone(),
-        cause: format!(
-            "{} answered 5xx to {:.0}% of {} requests in the last hour (usually {:.1}%)",
-            label(hour),
-            now * 100.0,
-            hour.requests,
-            before * 100.0
-        ),
-    })
-}
-
-/// The routes of production failing in the last hour (the closed windows
-/// that started in the last 70 minutes, whatever their length), against
-/// the seven days before.
-///
-/// # Errors
-/// A failed query.
-pub async fn failing_routes(
-    q: &QueryEngine,
-    project: &str,
-    map: Option<&FeatureMap>,
-) -> Result<Vec<Failing>> {
-    let now = chrono::Utc::now();
-    let since = (now - chrono::Duration::days(8)).format("%Y-%m-%d");
-    let w = format!("date >= '{since}' AND environment = 'production'");
-    // The last hour of closed windows (a window is stamped with its start
-    // and sent when it ends, so 70 minutes back for 10-minute windows; with
-    // finer ones a few more minutes, a share is a share), and the week
-    // before.
-    let part = "CASE WHEN timestamp >= now() - INTERVAL '70 minutes' THEN 'hour' ELSE 'week' END";
-    let sql = stats_sql(&w, Some(part), MAX_ROUTES);
-    // Map order (#999): the cause names every feature sharing the route
-    // and the rule none, so no uses query runs every 10 minutes.
-    let keys = key_actions(map);
-    let r = q.sql(project, &sql).await?;
-    let mut hour = Vec::new();
-    let mut week = Vec::new();
-    for x in &r.rows {
-        let Some(s) = row_stat(x, &keys) else {
-            continue;
-        };
-        if text(x, "part").as_deref() == Some("hour") {
-            hour.push(s);
-        } else {
-            week.push(s);
-        }
-    }
-    Ok(hour
-        .iter()
-        .filter_map(|h| {
-            failing(
-                h,
-                week.iter()
-                    .find(|w| w.method == h.method && w.route == h.route),
-            )
-        })
-        .collect())
 }
 
 #[cfg(test)]

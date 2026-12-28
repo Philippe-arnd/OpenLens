@@ -71,14 +71,6 @@ fn unnamed_routes_are_never_judged_by_the_verdict() {
 }
 
 #[test]
-fn a_failing_hour_alerts_only_well_above_the_usual_share() {
-    let week = stat(10_000, 100, 9_000, 4);
-    assert!(failing(&stat(100, 80, 90, 4), Some(&week)).is_some());
-    assert!(failing(&stat(100, 2, 90, 4), Some(&week)).is_none());
-    assert!(failing(&stat(5, 5, 0, 4), Some(&week)).is_none());
-}
-
-#[test]
 fn a_days_p95_comes_from_its_merged_histograms_never_an_average_of_p95s() {
     let days = trend_days(chrono::Utc::now());
     assert_eq!(days.len() as i64, TREND_DAYS);
@@ -234,10 +226,10 @@ fn a_route_several_features_claim_names_all_of_them_the_most_used_first() {
     assert!(wire.get("shared_with").is_none(), "{wire}");
 }
 
-/// #999: the alert of a shared route and the release verdict's checks
-/// on it name every feature that claims it.
+/// #999: the release verdict's checks on a shared route name every
+/// feature that claims it.
 #[test]
-fn the_alert_and_the_checks_of_a_shared_route_name_every_feature() {
+fn the_checks_of_a_shared_route_name_every_feature() {
     let keys = key_actions(Some(&shared_map()));
     let shared = |requests: i64, errors: i64| {
         let mut s = RouteStat {
@@ -249,14 +241,6 @@ fn the_alert_and_the_checks_of_a_shared_route_name_every_feature() {
         s
     };
     let names = ["complete-task", "move-task", "reopen-task"];
-    let alert = failing(&shared(100, 80), Some(&shared(10_000, 100)));
-    let Some(alert) = alert else {
-        panic!("the route fails");
-    };
-    assert!(alert.key_of.is_some());
-    for n in names {
-        assert!(alert.cause.contains(n), "{n} missing: {}", alert.cause);
-    }
     let worse = checks(&[shared(400, 400)], &[shared(400, 0)]);
     let five = worse.iter().find(|c| c.key.starts_with("5xx:"));
     let Some(five) = five else {

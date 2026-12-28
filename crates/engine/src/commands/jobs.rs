@@ -2,17 +2,20 @@
 //! OpenLens it ran (`jobs.check_in`, from `POST /check-in/…` or a server
 //! SDK's `checkIn`), and OpenLens learns how often it runs and how long it
 //! takes. The minute pass ([`alert_pass`]) opens an incident, through the
-//! alert channels, when a job did not run (no check-in for 1.5 times its
-//! usual gap), failed (its last check-in said `error`) or got slower (its
-//! last run took twice its usual time or more), and closes it with the
-//! next good check-in. A sibling of the uptime probe: the probe asks the
-//! app, a job reports itself.
+//! alert channels, when a job says that it failed, or misses the schedule
+//! it declared (no check-in for 1.5 times its `expectEvery`), and closes it
+//! with the next good check-in. A sibling of the uptime probe: the probe
+//! asks the app, a job reports itself.
+//!
+//! What was only learned from the check-ins is shown, and alerts nobody by
+//! itself (#1143, D-204): an alert rule (`job_gap`, `job_time`) says how
+//! late or how slow is too much.
 //!
 //! - **Schedule:** the median gap between the kept check-ins, once there
 //!   are [`MIN_GAPS`] gaps; or the gap the job declared (`expectEvery`).
 //!   No cron expression to type.
-//! - **Incidents:** `job:<slug>:missed|failed|slower`, announced once (no
-//!   hourly reminder), closed by the next check-in that clears them.
+//! - **Incidents:** `job:<slug>:missed|failed`, announced once (no hourly
+//!   reminder), closed by the next check-in that clears them.
 //! - **Availability:** off by default; with the project's one switch
 //!   ([`SetAvailability`]), the time of a job's *missed* or *failed*
 //!   incident counts as down time in production's availability, the
@@ -34,7 +37,7 @@ pub const MAX_JOBS: i64 = 200;
 pub const MIN_GAPS: usize = 3;
 /// Earlier durations needed before a run can be judged slower.
 pub const MIN_DURATIONS: usize = 3;
-/// A job is missed after this many times its usual gap with no check-in.
+/// A job is missed after this many times its gap with no check-in.
 pub const LATE: f64 = 1.5;
 /// A run is slower at this many times its usual duration or more.
 pub const SLOWER: f64 = 2.0;
@@ -224,36 +227,23 @@ pub fn state_of(job: &Job, now: i64) -> JobState {
     }
 }
 
-/// The three incident checks of a job: `(rule, failing, cause)`.
+/// The two incident checks of a job, both facts: `(rule, failing,
+/// cause)`. Late on a schedule it never declared is none of them.
 #[must_use]
-pub fn checks(s: &JobState) -> [(String, bool, String); 3] {
+pub fn checks(s: &JobState) -> [(String, bool, String); 2] {
     let slug = &s.slug;
     let last = s.last_at.map(utc).unwrap_or_default();
     let every = s.every.map(every_words).unwrap_or_default();
-    let ratio = s
-        .last_ms
-        .zip(s.usual_ms)
-        .filter(|(_, u)| *u > 0)
-        .map_or(0.0, |(m, u)| m as f64 / u as f64);
     [
         (
             format!("job:{slug}:missed"),
-            s.missed,
-            format!("{slug}: no check-in since {last} UTC (usually every {every})"),
+            s.missed && s.declared,
+            format!("{slug}: no check-in since {last} UTC (it declared a run every {every})"),
         ),
         (
             format!("job:{slug}:failed"),
             s.failed,
             format!("{slug}: the run of {last} UTC reported an error"),
-        ),
-        (
-            format!("job:{slug}:slower"),
-            s.slower,
-            format!(
-                "{slug}: the run of {last} UTC took {} ms, {ratio:.1} times its usual {} ms",
-                s.last_ms.unwrap_or(0),
-                s.usual_ms.unwrap_or(0)
-            ),
         ),
     ]
 }
@@ -269,14 +259,14 @@ pub fn in_availability(meta: &Meta, project: &str) -> bool {
 
 /// Close the open incidents of a job without a message (a removed job).
 fn close_quietly(meta: &Meta, project: &str, slug: &str, now: i64) {
-    for kind in ["missed", "failed", "slower"] {
+    for kind in ["missed", "failed"] {
         if let Ok(Some((id, _, _))) = meta.open_incident(project, &format!("job:{slug}:{kind}")) {
             let _ = meta.end_incident(id, now);
         }
     }
 }
 
-/// The minute pass: each job's three checks become incidents (opened,
+/// The minute pass: each job's two checks become incidents (opened,
 /// announced once, closed by the check-in that clears them); the
 /// incidents of a job that was removed are closed without a message.
 pub async fn alert_pass<H: Host>(host: &H, p: &Project) {

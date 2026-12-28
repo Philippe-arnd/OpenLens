@@ -119,7 +119,7 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
             )),
         ),
         "alerts" => (
-            "Where OpenLens tells you the app is down or its traffic stopped: an email, a webhook or an ntfy topic. A channel set for the instance serves every project.",
+            "Where OpenLens tells you the app is down, or that one of your alert rules fires: an email, a webhook or an ntfy topic. A channel set for the instance serves every project.",
             link(
                 "Add a channel for this project, or one for every project.",
                 format!("/p/{}/settings/alerts", url_enc(id)),

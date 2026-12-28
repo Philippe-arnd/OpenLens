@@ -4,7 +4,7 @@
 
 use super::*;
 
-async fn call(
+pub(crate) async fn call(
     h: &Harness,
     method: &str,
     uri: &str,
@@ -227,4 +227,42 @@ async fn a_draft_is_completed_or_dismissed_from_the_page() {
     let all = format!("{drafts}&dismissed=1");
     let html = body_text(get(&h, &all, Some(&owner), false).await).await;
     assert!(html.contains("id=\"draft-errors\""));
+}
+
+/// An upgrade (#1143): the former alerts wait as drafts, named on the page
+/// and the alert settings until reviewed; the former settings are refused
+/// over the API and from a form left open, with nothing stored.
+#[tokio::test]
+async fn an_upgrade_leaves_drafts_to_review_and_refuses_the_former_settings() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let done = openlens_meta::alert_rules::JUDGED_STOPPED;
+    h.state.meta.set_setting(done, "").unwrap();
+    assert!(openlens_server::stop_judged_alerts(&h.state).await);
+    assert!(openlens_server::stop_judged_alerts(&h.state).await);
+    let (_, v) = call(&h, "GET", RULES, "adm_test", serde_json::Value::Null).await;
+    assert_eq!(v["rules"].as_array().unwrap().len(), 7, "{v}");
+    for page in [PAGE, "/p/default/settings/alerts"] {
+        let html = body_text(get(&h, page, Some(&owner), false).await).await;
+        assert!(html.contains("7 alerts stopped with the upgrade"), "{page}");
+    }
+    let (s, v) = call(
+        &h,
+        "GET",
+        "/api/projects/default/status",
+        "adm_test",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!((s, &v["stopped_alerts"]), (StatusCode::OK, &7.into()));
+    let settings = "/api/projects/default/alerts";
+    let change = serde_json::json!({"traffic": true, "down_wait": 9});
+    let (s, v) = call(&h, "PUT", settings, "adm_test", change).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(v.to_string().contains("alert rules replace it"), "{v}");
+    let old = "down=on&down_wait=9&traffic=on&health_path=%2F";
+    post_form(&h, "/p/default/settings/alerts", &owner, old).await;
+    let (_, v) = call(&h, "GET", settings, "adm_test", serde_json::Value::Null).await;
+    assert_ne!(v["down_wait"], 9, "{v}");
+    assert!(v.get("traffic").is_none(), "{v}");
 }

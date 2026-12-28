@@ -74,7 +74,27 @@ pub(crate) async fn tick(h: &TestHost, p: &Project, t: DateTime<Utc>) {
     pass::run(h, p, t, None, true).await;
 }
 
-async fn view(h: &TestHost, p: &Project, key: &str) -> rules::RuleView {
+/// What a rule says of `evs` at `now`, on a host of its own.
+pub(crate) async fn check_of(
+    evs: Vec<Event>,
+    fields: serde_json::Value,
+    now: DateTime<Utc>,
+) -> pass::Check {
+    let (h, p) = TestHost::new();
+    let evs: Vec<Event> = evs
+        .into_iter()
+        .map(|e| Event {
+            project: "shop".into(),
+            ..e
+        })
+        .collect();
+    store(&h, &evs);
+    set(&h, &p, "tested", fields).await.unwrap();
+    tick(&h, &p, now).await;
+    view(&h, &p, "tested").await.check.unwrap()
+}
+
+pub(crate) async fn view(h: &TestHost, p: &Project, key: &str) -> rules::RuleView {
     let input = ListInput {
         project: p.id.clone(),
     };

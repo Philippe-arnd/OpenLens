@@ -1,9 +1,10 @@
 //! Is the app down? (#256) The transports and the schedule of alerts:
 //! the probe of the app address every minute, the certificate check, and
 //! sending one message by email and on the alert channels (webhooks,
-//! Slack- and Discord-compatible, and ntfy topics: `alert_send`, #800). The logic (settings, incidents, quiet hours, the checks behind
-//! *traffic stopped*, *failing requests* and regressions) is the engine's
-//! `alerts` commands and pass (#499).
+//! Slack- and Discord-compatible, and ntfy topics: `alert_send`, #800). The
+//! logic (settings, incidents, quiet hours) is the engine's `alerts`
+//! commands and pass (#499), and what is too much is an alert rule of the
+//! project (`rules::pass`, #1139).
 //!
 //! A non-production environment with a monitor (#410, Settings →
 //! Environments) gets its own probe and certificate check, as incidents
@@ -155,8 +156,36 @@ async fn unmeasured(state: &AppState, ok: bool, code: Option<u16>) -> bool {
     .unwrap_or(false)
 }
 
+/// Once per instance (#1143): the alerts that judged an app on limits of
+/// our own stop, and those that were on become drafts. False when the
+/// store refused: it is tried again a minute later.
+pub(crate) async fn stop_judged(state: &AppState) -> bool {
+    let meta = state.meta.clone();
+    let now = chrono::Utc::now().timestamp();
+    let done =
+        tokio::task::spawn_blocking(move || openlens_engine::rules::upgrade::run(&meta, now)).await;
+    match done {
+        Ok(Ok(0)) => true,
+        Ok(Ok(drafts)) => {
+            tracing::info!(
+                drafts,
+                "former alerts are drafts now: review them on each project's Alert rules page"
+            );
+            true
+        }
+        Ok(Err(err)) => {
+            tracing::warn!(%err, "former alerts not turned into drafts; will retry");
+            false
+        }
+        Err(err) => {
+            tracing::warn!(%err, "former alerts not turned into drafts; will retry");
+            false
+        }
+    }
+}
+
 /// Every minute (background loop): probe each project with an address,
-/// and every five minutes check whether its traffic stopped.
+/// and every five minutes run its alert rules.
 pub(crate) async fn tick(state: &AppState, minute: u64) {
     let Ok(projects) = state.meta.projects() else {
         return;
@@ -197,13 +226,10 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
             }
         }
         Box::pin(environments(state, &p, &s, minute)).await;
-        // Job check-ins (#609): missed, failed or slower runs.
+        // Job check-ins (#609): failed runs, missed declared schedules.
         Box::pin(openlens_engine::commands::jobs::alert_pass(state, &p)).await;
-        if s.regressions && minute % 60 == 1 {
-            Box::pin(cmd::regressions(state, &p)).await;
-        }
         if minute % 60 == 3 {
-            Box::pin(crate::goals::hourly(state, &p, s.regressions)).await;
+            Box::pin(crate::goals::hourly(state, &p)).await;
         }
         if minute % 60 == 4 {
             Box::pin(openlens_engine::commands::tickets::hourly(state, &p)).await;
@@ -234,24 +260,6 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
                 }
             }
         }
-        if s.failing
-            && minute.is_multiple_of(5)
-            && let Some((failing, cause)) = Box::pin(cmd::failing_spike(&state.query, &p.id)).await
-        {
-            Box::pin(cmd::track(
-                state, &p.id, &p.name, "failing", failing, &cause, 0,
-            ))
-            .await;
-        }
-        // Failing server routes (#594): every 10 minutes, the longest stats
-        // window (#628).
-        if s.failing && minute % 10 == 6 {
-            Box::pin(cmd::failing_routes(state, &p)).await;
-        }
-        // Failing outgoing dependencies (#608): the latest closed window.
-        if s.failing && minute % 5 == 1 {
-            Box::pin(cmd::failing_dependencies(state, &p)).await;
-        }
         // Error budgets of the environments with a target (#560).
         if minute % 5 == 2 {
             Box::pin(openlens_engine::slo::alert_pass(
@@ -275,23 +283,6 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
             .await;
         }
         Box::pin(cmd::flush_queue(state, &p.id, &s)).await;
-        if s.traffic
-            && minute.is_multiple_of(5)
-            && let Some((stopped, cause)) =
-                Box::pin(cmd::traffic_stopped(
-                    &state.query,
-                    &p.id,
-                    state.caches.network.last_offline(),
-                ))
-                .await
-            // No event can arrive without a network (#1162).
-            && !(stopped && unmeasured(state, false, None).await)
-        {
-            Box::pin(cmd::track(
-                state, &p.id, &p.name, "traffic", stopped, &cause, 0,
-            ))
-            .await;
-        }
     }
 }
 

@@ -532,13 +532,13 @@ impl Public {
 }
 
 /// The component an incident rule is about, and whether the rule takes it
-/// down (`down`, `traffic`) or only degrades it (`failing`).
+/// down (`down`) or only degrades it (`failing`, no longer raised: #1143).
 fn incident_component(rule: &str) -> Option<(&str, &'static str)> {
     match split_incident_rule(rule) {
         Some((env, "down")) => Some((env, "down")),
         Some(_) => None,
         None => match rule {
-            "down" | "traffic" => Some((PRODUCTION, "down")),
+            "down" => Some((PRODUCTION, "down")),
             "failing" => Some((PRODUCTION, "degraded")),
             _ => None,
         },

@@ -7,16 +7,19 @@
 //! There is no SQL in a rule: [`read`] builds one read per measure from
 //! the rules due, [`pass`] runs them every five minutes and opens or
 //! closes the incident `rule:<key>`. [`replay`] says how often a rule would
-//! have fired over the history, and [`drafts`] proposes rules from it. The commands are
-//! [`crate::commands::rules`].
+//! have fired over the history, and [`drafts`] proposes rules from it.
+//! [`upgrade`] turned the alerts of before the rules into drafts. The
+//! commands are [`crate::commands::rules`].
 
 use serde::{Deserialize, Serialize};
 
 pub mod drafts;
 pub mod hours;
+mod jobs;
 pub mod pass;
 pub(crate) mod read;
 pub mod replay;
+pub mod upgrade;
 pub mod words;
 
 #[cfg(test)]
@@ -68,6 +71,11 @@ pub enum Measure {
     ErrorBudget,
     /// People hit by an error group never seen before.
     NewError,
+    /// Time since a job's last check-in, in percent of its gap: the one it
+    /// declared, or its usual one.
+    JobGap,
+    /// A job's last run, in percent of its usual duration.
+    JobTime,
 }
 
 /// Every measure, in the order lists show them.
@@ -84,6 +92,8 @@ pub const MEASURES: &[Measure] = &[
     Measure::WebVital,
     Measure::ErrorBudget,
     Measure::NewError,
+    Measure::JobGap,
+    Measure::JobTime,
 ];
 
 /// What a measure's subject is.
@@ -97,6 +107,8 @@ pub enum Subject {
     Route,
     /// A host; none given: each host, and the worst one counts.
     AnyHost,
+    /// A job; none given: each job, and the worst one counts.
+    AnyJob,
     /// A feature key of the map, required.
     Feature,
     /// `LCP`, `INP`, `CLS`, `FCP` or `TTFB`, required.
@@ -120,6 +132,7 @@ impl Measure {
             Self::Route5xx | Self::RouteP95 => Subject::AnyRoute,
             Self::RouteRequests => Subject::Route,
             Self::DependencyFailures => Subject::AnyHost,
+            Self::JobGap | Self::JobTime => Subject::AnyJob,
             Self::SuccessEvent => Subject::Feature,
             Self::WebVital => Subject::Vital,
         }
@@ -144,6 +157,7 @@ impl Measure {
             Self::Route5xx | Self::RouteP95 => Some("requests"),
             Self::DependencyFailures => Some("calls"),
             Self::WebVital => Some("measurements"),
+            Self::JobGap | Self::JobTime => Some("check-ins"),
             Self::Events
             | Self::ActiveUsers
             | Self::RouteRequests
@@ -153,7 +167,14 @@ impl Measure {
         }
     }
 
-    /// Its value is a percentage.
+    /// It is read from what OpenLens keeps, as it stands at the check: the
+    /// rule's window does not matter.
+    #[must_use]
+    pub fn at_once(self) -> bool {
+        matches!(self, Self::ErrorBudget | Self::JobGap | Self::JobTime)
+    }
+
+    /// Its value is a percentage, 100 at most.
     #[must_use]
     pub fn percent(self) -> bool {
         matches!(
@@ -178,6 +199,8 @@ impl Measure {
             Self::WebVital => "web_vital",
             Self::ErrorBudget => "error_budget",
             Self::NewError => "new_error",
+            Self::JobGap => "job_gap",
+            Self::JobTime => "job_time",
         }
     }
 }
@@ -474,6 +497,9 @@ impl Rule {
             (Subject::AnyRoute | Subject::AnyHost, None) if self.condition.compares() => {
                 Err("subject: name the route or the host to compare over time".into())
             }
+            (Subject::AnyJob, Some(s)) if crate::commands::jobs::valid_slug(s).is_err() => {
+                Err("subject: a job, by the name it checks in with".into())
+            }
             (Subject::Feature, None) => {
                 Err("subject: name the feature, by its key in the feature map".into())
             }
@@ -494,6 +520,11 @@ impl Rule {
             }
             (Measure::ErrorBudget, c) if c != Condition::Below => {
                 return Err("condition: error_budget is `below` a number of days left".into());
+            }
+            (Measure::JobGap | Measure::JobTime, c) if c != Condition::Above => {
+                return Err(format!(
+                    "condition: {name} is `above` a percentage of what is usual"
+                ));
             }
             (Measure::NewError, c) if c != Condition::Above => {
                 return Err("condition: new_error is `above` a number of people".into());
@@ -572,7 +603,7 @@ impl Rule {
             if i64::from(self.window_minutes) * 60 > h.weekly_seconds() {
                 return Err("window_minutes: longer than the time watched in a week".into());
             }
-        } else if self.measure != Measure::ErrorBudget
+        } else if !self.measure.at_once()
             && self.window_minutes < 1440
             && i64::from(self.window_minutes) * 60 > h.daily_seconds()
         {

@@ -659,7 +659,33 @@ fn status(state: &'static str, open: &[&str]) -> openlens_engine::commands::aler
             .collect(),
         maintenance: Vec::new(),
         failing_channels: Vec::new(),
+        last_event: None,
+        stopped_alerts: 0,
     }
+}
+
+/// A silent app is up while its probe answers (#1143): the last event is a
+/// figure next to the state.
+#[test]
+fn a_silent_app_reads_up_with_the_time_of_its_last_event() {
+    let b = Board {
+        alerts: Some(openlens_engine::commands::alerts::Status {
+            last_event: Some(1_700_000_000),
+            stopped_alerts: 7,
+            ..status("up", &[])
+        }),
+        ..full()
+    };
+    let html = page(&b);
+    let app = cells(&html).remove(0);
+    assert!(app.starts_with("good") && app.contains(">Up<"), "{app}");
+    assert!(app.contains("no event since 2023-11-14"), "{app}");
+    // The alerts an upgrade stopped are named until they are reviewed,
+    // never on a shared board.
+    let notice = "7 alerts stopped with the upgrade";
+    assert!(html.contains(notice) && html.contains("/p/p1/rules?drafts=1#drafts"));
+    assert!(!shared_page(&b).contains(notice));
+    assert!(!page(&full()).contains("stopped with the upgrade"));
 }
 
 /// The strip's cells, as rendered.
@@ -744,13 +770,13 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     assert!(all[1].contains("Release v2") && all[1].contains("Healthy"));
     // Trouble: each cell says it in words, not only in red.
     let bad = Board {
-        alerts: Some(status("down", &["traffic", "job:backup:failed"])),
+        alerts: Some(status("down", &["down", "job:backup:failed"])),
         latest_release: Some(judged(80)),
         setup: Some((1, 3)),
         ..fine.clone()
     };
     let all = cells(&page(&bad));
-    let words = ["Traffic stopped", "Regressed", "2 open", "1 of 3 done"];
+    let words = ["Down", "Regressed", "2 open", "1 of 3 done"];
     for (c, w) in all.iter().zip(words) {
         assert!(!c.starts_with("good"), "{c}");
         assert!(

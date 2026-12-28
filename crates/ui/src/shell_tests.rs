@@ -400,9 +400,11 @@ fn pages_carry_no_inline_style_and_no_script() {
         alerts: Some(openlens_engine::commands::alerts::Status {
             state: "down",
             since: Some(1_700_000_000),
-            open: vec![("traffic".into(), 1_700_000_000, "No traffic".into())],
+            open: vec![("down".into(), 1_700_000_000, "HTTP 503".into())],
             maintenance: Vec::new(),
             failing_channels: Vec::new(),
+            last_event: None,
+            stopped_alerts: 0,
         }),
         setup: Some((1, 3)),
         ..Board::default()

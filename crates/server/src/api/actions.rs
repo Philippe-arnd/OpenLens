@@ -242,6 +242,9 @@ fn merged(stored: &alerts::Settings, change: &Value) -> Result<alerts::Settings,
                 "`{k}` is an alert channel now: POST /api/projects/{{id}}/alert-channels (#800)"
             ));
         }
+        if let Some(why) = alerts::replaced(k) {
+            return Err(why);
+        }
         if !o.contains_key(k) {
             return Err(format!("unknown setting `{k}`"));
         }
@@ -825,12 +828,19 @@ mod tests {
     fn an_alert_change_keeps_what_it_does_not_name_and_refuses_unknown_fields() {
         let stored = alerts::Settings::default();
         let mut back = shown(&stored);
-        back["traffic"] = json!(!stored.traffic);
+        back["cert"] = json!(!stored.cert);
         let s = merged(&stored, &back).unwrap();
-        assert_ne!(s.traffic, stored.traffic);
+        assert_ne!(s.cert, stored.cert);
         assert_eq!(s.down_wait, stored.down_wait);
         assert!(merged(&stored, &json!({ "nope": true })).is_err());
         assert!(merged(&stored, &json!({ "down_wait": "soon" })).is_err());
+        // The alerts rules replaced (#1143): said, whatever the value.
+        for old in alerts::REPLACED {
+            for on in [true, false] {
+                let gone = merged(&stored, &json!({ old: on, "down_wait": 5 }));
+                assert!(gone.is_err_and(|m| m.contains("alert rules")), "{old}");
+            }
+        }
         // A webhook is an alert channel now (#800): said, not dropped.
         let moved = merged(&stored, &json!({ "webhook": "https://hooks.example/x" }));
         assert!(moved.is_err_and(|m| m.contains("alert-channels")));

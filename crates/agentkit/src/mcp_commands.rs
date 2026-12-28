@@ -71,12 +71,8 @@ const FILTERS: &[&str] = &["env", "role", "release"];
 const ALERT_FIELDS: &[&str] = &[
     "down",
     "down_wait",
-    "traffic",
-    "regressions",
     "cert",
-    "failing",
     "budget_spent",
-    "budget_burn",
     "quiet",
     "health_path",
     "email",
@@ -102,10 +98,10 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     // default that takes everything, as before routing.
     let routing = || {
         json!({"description":"Which alerts the channel takes; fields left out take their default (in update_channel, the routing given replaces the stored one)","type":"object","properties":{
-            "rules":{"description":"Rule groups it takes; empty: every rule","type":"array","items":{"type":"string","enum":["down","cert","traffic","failing","regressions","budget","jobs","status","rules"]}},
+            "rules":{"description":"Rule groups it takes; empty: every rule","type":"array","items":{"type":"string","enum":["down","cert","regressions","budget","jobs","status","rules"]}},
             "environments":{"description":"Environments it takes (production, or a monitored one at its notify level); empty: production and every monitored one","type":"array","items":{"type":"string"}},
             "projects":{"description":"Instance channels only: the project ids it serves; empty: every project that inherits the instance's channels","type":"array","items":{"type":"string"}},
-            "min_severity":{"description":"The lowest severity it takes: info (everything, the default), warning (skips regressions, slower jobs, maintenance and announcements), critical (down and an expired certificate)","type":"string","enum":["info","warning","critical"]},
+            "min_severity":{"description":"The lowest severity it takes: info (everything, the default), warning (skips maintenance and announcements), critical (down and an expired certificate)","type":"string","enum":["info","warning","critical"]},
             "resolutions":{"description":"Also the message saying an incident ended (default true)","type":"boolean"},
             "quiet_hours":{"description":"Quiet hours hold its non-urgent alerts as they hold email (default true); false: they reach it at once. Down is never held","type":"boolean"}
         }})
@@ -233,7 +229,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "incidents",
             effect: Effect::ReadOnly,
-            description: "Every incident of the project (kept as long as the project), newest first, page by page: limit (1-100, default 50) and before (the previous page's next). Each has its id, rule (down, traffic, failing, cert, insight:…, error:…, env:<env>:down…), start, end (null while open), minutes and cause.",
+            description: "Every incident of the project (kept as long as the project), newest first, page by page: limit (1-100, default 50) and before (the previous page's next). Each has its id, rule (down, cert, rule:<key> of an alert rule, job:<slug>:missed, env:<env>:down…), start, end (null while open), minutes and cause.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "before":{"description":"The `next` of the previous page, to read the page after it","type":"integer"},
                 "limit":{"description":"Incidents per page, 1 to 100 (default: 50)","type":"integer","minimum":1,"maximum":100}
@@ -242,7 +238,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "jobs",
             effect: Effect::ReadOnly,
-            description: "Cron and background jobs that check in (POST /check-in/<key>/<slug>, or checkIn in a server SDK): per job its state (learning, ok, missed: no check-in for 1.5 times its usual gap, failed: its last check-in said error, slower: its last run took twice its usual time or more), last check-in, status and duration, the gap expected (declared with expectEvery, or learned: the median gap once there are 3), when it counts as missed, and its usual duration; and whether jobs count in availability. Missed, failed and slower open incidents (job:<slug>:missed|failed|slower) announced once on the alert channels.",
+            description: "Cron and background jobs that check in (POST /check-in/<key>/<slug>, or checkIn in a server SDK): per job its state (learning, ok, missed: no check-in for 1.5 times its usual gap, failed: its last check-in said error, slower: its last run took twice its usual time or more), last check-in, status and duration, the gap expected (declared with expectEvery, or learned: the median gap once there are 3), when it counts as missed, and its usual duration; and whether jobs count in availability. An alert by itself: a failed run, and a run missed on a declared schedule (job:<slug>:failed|missed, announced once). Late on a learned schedule, or slower: only with an alert rule (measures job_gap and job_time).",
             input_schema: json!({"type":"object","properties":proj()}),
         },
         ToolSpec {
@@ -268,16 +264,12 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_alerts",
             effect: Effect::Destructive,
-            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), traffic (traffic stopped), regressions (regressions and new error groups), cert (certificate expiring), failing (spike of failing requests), budget_spent and budget_burn (an availability target's error budget spent, or gone within 2 days at the last day's rate), quiet ([start, end) hours in UTC, or null), health_path, email. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Each channel sends in its format (Slack, Discord, Teams, Google Chat, Mattermost, Telegram, ntfy, generic signed JSON, PagerDuty, Opsgenie), detected from its address. Targets, keys and header values are stored and never shown again, only masked; an agent never sets a key or headers. Each channel may be routed (routing in add_channel or update_channel): rules, environments, projects (instance channels), min_severity, resolutions, quiet_hours; by default it takes every alert, as before. A channel that failed its last 5 messages is flagged on the setup card and the board. With test true, then sends a test message on every channel and says which failed.",
+            description: "Change alert settings: only the fields given change. down (probe the app address every minute), down_wait (minutes before announcing), cert (certificate expiring), budget_spent (an availability target's error budget spent), quiet ([start, end) hours in UTC, or null), health_path, email. Traffic, errors, routes, hosts and speed are watched by alert rules only: set_alert_rule. Alert channels (webhooks for Slack, Discord, Mattermost or JSON, ntfy topics; at most 10 per project and 10 for the instance): add_channel, update_channel, remove_channel, test_channel (one test message: the status and the start of the answer), inherit (true: the project's alerts also go to the instance's channels, the default; false: only its own). With instance true, the channel changes apply to the instance's channels, which every project inheriting them uses (an admin token). Each channel sends in its format (Slack, Discord, Teams, Google Chat, Mattermost, Telegram, ntfy, generic signed JSON, PagerDuty, Opsgenie), detected from its address. Targets, keys and header values are stored and never shown again, only masked; an agent never sets a key or headers. Each channel may be routed (routing in add_channel or update_channel): rules, environments, projects (instance channels), min_severity, resolutions, quiet_hours; by default it takes every alert, as before. A channel that failed its last 5 messages is flagged on the setup card and the board. With test true, then sends a test message on every channel and says which failed.",
             input_schema: json!({"type":"object","properties":with(json!({
                 "down":{"description":"Alert when the app's address stops answering (checked every minute)","type":"boolean"},
                 "down_wait":{"description":"Minutes the app stays down before the alert goes out","type":"integer","minimum":0},
-                "traffic":{"description":"Alert when traffic stops","type":"boolean"},
-                "regressions":{"description":"Alert on regressed releases and new error groups","type":"boolean"},
                 "cert":{"description":"Alert when the TLS certificate is about to expire","type":"boolean"},
-                "failing":{"description":"Alert on a spike of failing requests","type":"boolean"},
                 "budget_spent":{"description":"Alert when an availability target's error budget is spent","type":"boolean"},
-                "budget_burn":{"description":"Alert when the error budget would be gone within 2 days at the last day's rate","type":"boolean"},
                 "quiet":{"description":"Quiet hours [start, end) in UTC, 0 to 23, or null for none","type":["array","null"],"items":{"type":"integer","minimum":0,"maximum":23},"minItems":2,"maxItems":2},
                 "health_path":{"description":"The path the uptime probe requests, such as /health. / (the default) lets OpenLens find a health route among the usual ones, else / is probed. Up means a 2xx or 3xx answer; a 4xx or 5xx is down","type":"string"},
                 "email":{"description":"Send alerts by email","type":"boolean"},
@@ -569,6 +561,13 @@ fn set_alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
         if args.get(k).is_some() {
             return Err(format!(
                 "{k} is an alert channel now (#800): give add_channel {{ target }}"
+            ));
+        }
+    }
+    for k in ["traffic", "regressions", "failing", "budget_burn"] {
+        if args.get(k).is_some() {
+            return Err(format!(
+                "{k} is no longer a setting (#1143): alert rules replace it, see set_alert_rule"
             ));
         }
     }

@@ -131,6 +131,7 @@ async fn page(
         changes: &changes,
         drafts: drafts.as_ref(),
         declined: declined.as_ref(),
+        stopped: openlens_engine::rules::upgrade::to_review(&state.meta, &p.id),
         dismissed: q.dismissed.is_some(),
         admin: crate::auth::viewer(&state, &headers).is_some_and(|v| v.admin),
         tz: &tz,

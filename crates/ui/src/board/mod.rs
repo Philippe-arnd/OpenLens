@@ -105,6 +105,7 @@ pub fn board(
                 }
                 @if let Some(s) = &b.since_visit { (since::strip(p.id, f, s)) }
                 (now::strip(p.id, f, b))
+                @if !shared() { (crate::rules_page::stopped_notice(p.id, b.alerts.as_ref().map_or(0, |a| a.stopped_alerts))) }
                 (focus::focus(p.id, f, b, plain))
                 (features::features(p.id, f, b))
                 (tiles::outcomes(p.id, f, b, revenue))

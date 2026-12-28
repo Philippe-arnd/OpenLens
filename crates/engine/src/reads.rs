@@ -218,6 +218,29 @@ pub async fn recent_activity(q: &QueryEngine, project: &str) -> (i64, Option<Str
     row.map_or((0, None), |r| (int(&r, "n"), text(&r, "last")))
 }
 
+/// When production's last event arrived (Unix seconds), over the last 28
+/// days. The last day is read first: it is enough for an app in use.
+/// None when there is none or it could not be read.
+pub async fn last_event(q: &QueryEngine, project: &str) -> Option<i64> {
+    for days in [1, 28] {
+        let since = (Utc::now() - Duration::days(days)).format("%Y-%m-%d");
+        let sql = format!(
+            "SELECT CAST(max(date_part('epoch', timestamp)) AS BIGINT) AS last FROM events \
+             WHERE date >= '{since}' AND environment = 'production'"
+        );
+        let r = q.sql(project, &sql).await.ok()?;
+        let last = r
+            .rows
+            .first()
+            .and_then(|x| x.get("last"))
+            .and_then(Value::as_i64);
+        if last.is_some() {
+            return last;
+        }
+    }
+    None
+}
+
 /// `scheme://host` most page views of the last 7 days came from, as
 /// stored (not checked: the caller parses it).
 pub async fn top_page_origin(q: &QueryEngine, project: &str) -> Option<String> {
