@@ -385,3 +385,18 @@ test("checkIn posts the slug with the key in a header, and never throws", async 
   await down.shutdown();
   assert.ok(errors.length >= 2);
 });
+
+test("an AI outcome carries its labels, its session and no content", async () => {
+  const ol = new OpenLens({ host: "http://127.0.0.1:9", key: "pk_t", onError: () => {}, flushInterval: 60000 });
+  ol.aiOutcome("u1", "summary", "edited", { promptVersion: "v2", id: "a1", sessionId: "s-1", prompt: "SECRET" });
+  ol.aiOutcome("u1", "summary", "shown");
+  const [a, b] = JSON.parse(JSON.stringify(ol.queue));
+  assert.equal(a.event, "$ai_outcome");
+  assert.equal(a.session_id, "s-1");
+  assert.equal(a.properties.$outcome, "edited");
+  assert.equal(a.properties.$prompt_version, "v2");
+  assert.ok(!("$model" in a.properties));
+  assert.ok(!JSON.stringify(a).includes("SECRET"));
+  assert.equal(b.session_id, undefined);
+  await ol.shutdown();
+});

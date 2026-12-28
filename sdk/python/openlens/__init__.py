@@ -165,6 +165,25 @@ class OpenLens:
         """Mark a use of a feature (a task start)."""
         self.capture(distinct_id, "$feature", {**(properties or {}), "$feature": key})
 
+    def ai_outcome(
+        self,
+        distinct_id: str,
+        feature: str,
+        outcome: str,
+        prompt_version: Optional[str] = None,
+        model: Optional[str] = None,
+        id: Optional[str] = None,
+        session_id: Optional[str] = None,
+    ) -> None:
+        """What became of one answer of an AI feature: shown, accepted,
+        edited, rejected, retried or abandoned. Never the prompt nor the
+        answer. `id` is your own id of the answer (its outcomes count once);
+        `session_id` comes from `request_context(headers)`.
+        """
+        labels = {"$about": feature, "$outcome": outcome, "$prompt_version": prompt_version, "$model": model, "$interaction": id}
+        sid = session_id if session_id and _SESSION_ID.match(session_id) else None
+        self._push(distinct_id, "$ai_outcome", {k: v for k, v in labels.items() if v is not None}, sid)
+
     def identify(
         self,
         distinct_id: str,

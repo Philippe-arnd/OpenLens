@@ -53,6 +53,17 @@ class ClientTest(unittest.TestCase):
         srv.shutdown()
         srv.server_close()
 
+    def test_ai_outcome_carries_labels_and_its_session(self):
+        ol = OpenLens(host="http://127.0.0.1:9", key="pk_t", on_error=lambda e: None, flush_interval=60, timeout=1)
+        ol.ai_outcome("u1", "summary", "edited", prompt_version="v2", session_id="s-1")
+        ev = ol._queue[0]
+        self.assertEqual(ev["event"], "$ai_outcome")
+        self.assertEqual(ev["session_id"], "s-1")
+        self.assertEqual(ev["properties"]["$about"], "summary")
+        self.assertEqual(ev["properties"]["$outcome"], "edited")
+        self.assertNotIn("$model", ev["properties"])
+        ol.shutdown()
+
     def test_never_raises_when_down(self):
         errors = []
         ol = OpenLens(host="http://127.0.0.1:9", key="pk_t", on_error=errors.append, flush_interval=60, timeout=1)

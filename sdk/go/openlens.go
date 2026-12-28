@@ -227,6 +227,30 @@ func (c *Client) Feature(distinctID, key string, properties map[string]any) {
 	c.Capture(distinctID, "$feature", p)
 }
 
+// AIAnswer names one answer of an AI feature, never its content.
+type AIAnswer struct {
+	PromptVersion string
+	Model         string
+	ID            string // your own id of the answer: its outcomes count once
+	SessionID     string // see RequestContext
+}
+
+// AIOutcome records what became of one answer of an AI feature: shown,
+// accepted, edited, rejected, retried or abandoned.
+func (c *Client) AIOutcome(distinctID, feature, outcome string, a AIAnswer) {
+	p := map[string]any{"$about": feature, "$outcome": outcome}
+	for k, v := range map[string]string{"$prompt_version": a.PromptVersion, "$model": a.Model, "$interaction": a.ID} {
+		if v != "" {
+			p[k] = v
+		}
+	}
+	session := ""
+	if sessionID.MatchString(a.SessionID) {
+		session = a.SessionID
+	}
+	c.push(distinctID, "$ai_outcome", p, session)
+}
+
 // Identify sets the user's role (and account, plan).
 func (c *Client) Identify(distinctID string, t Traits) {
 	p := map[string]any{}

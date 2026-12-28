@@ -19,6 +19,7 @@ use crate::{Board, Filters};
 
 pub mod accounts;
 pub mod actions;
+pub mod ai_outcomes;
 pub mod alert_channels;
 pub mod alerts;
 pub mod announcements;
@@ -238,6 +239,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<feedback::Record>(),
     // Searches with no result and help asked for (#1104).
     spec::<searches::List>(),
+    // What becomes of the AI features' answers (#1101).
+    spec::<ai_outcomes::Outcomes>(),
     // Account health (#719).
     spec::<accounts::List>(),
     // Get started, the instance's first setup (#777).

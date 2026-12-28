@@ -64,6 +64,7 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 | `feature(key, props?)` | Mark the use of a feature without a DOM element |
 | `feedback(text, { feature?, rating? })` | What the user says: a free text (1,000 characters kept), optionally about a feature key and with a rating from 1 to 5. Shown on the feature's page; the text is removed after 90 days. |
 | `search(query, { results })` | A search in your app and how many results it gave. The text is sent only when it found nothing, and removed after 90 days. Call it once per search, not at each key press. |
+| `import { aiOutcome }`: `aiOutcome(feature, outcome, { promptVersion?, model?, id? })` | What a person did with an answer of an AI feature: `shown`, `accepted`, `edited`, `rejected`, `retried` or `abandoned`. Labels only, never the prompt or the answer. From a script tag, `openlens.track("$ai_outcome", { feature, outcome, prompt_version, model, interaction })`. |
 | `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached. |
 | `reset()` | Forget the user (logout) |
 | `setConsent(granted)` | Grant or withdraw consent at runtime |

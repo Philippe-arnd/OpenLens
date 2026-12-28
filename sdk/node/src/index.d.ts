@@ -50,10 +50,23 @@ export declare const SESSION_HEADER: "x-openlens-session";
 export declare const MAX_CLIENT_HOSTS: number;
 /** Data-store kinds measured per route by `instrumentPg` and `captureOutgoing` (#772). */
 export declare const STORE_KINDS: readonly string[];
+/** What a person did with an answer of an AI feature. */
+export type AiOutcome = "shown" | "accepted" | "edited" | "rejected" | "retried" | "abandoned";
+/** Labels of the answer: letters, digits and `-_.:/@+`, 64 at most. */
+export interface AiOutcomeOptions {
+  promptVersion?: string;
+  model?: string;
+  /** Your own id of the answer: its outcomes count once. */
+  id?: string;
+  /** From `req.openlens`: whether the success event followed is read per session. */
+  sessionId?: string;
+}
 export declare class OpenLens {
   constructor(opts: Options);
   capture(distinctId: string, event: string, properties?: Record<string, unknown>): void;
   feature(distinctId: string, key: string, properties?: Record<string, unknown>): void;
+  /** What became of one answer of an AI feature (`$ai_outcome`). Never the prompt nor the answer. */
+  aiOutcome(distinctId: string, feature: string, outcome: AiOutcome, opts?: AiOutcomeOptions): void;
   identify(distinctId: string, dims?: Dimensions): void;
   isEnabled(flag: string, distinctId: string, dims?: Dimensions): Promise<boolean>;
   /** Send a server exception as `$error` (`$kind: "server"`). */

@@ -9,6 +9,7 @@
 
 use maud::{Markup, PreEscaped, html};
 
+mod ai_outcomes;
 mod alert_channels;
 mod alert_routing;
 mod announcements;

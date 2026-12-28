@@ -11,6 +11,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - Nothing new is sent. Refused consent is not counted on its own, and the output says so. No other number changes.
 - **A range on every headline rate** (#1097, D-240): `board`, `kpi_report`, `accounts` and `map_overview` serve a `<rate>_range` beside each rate, its 95% range (`low`, `high`). The board, the accounts and the feature map show it on hover, and *Trends* draws it as a band and lists it in its table.
   - Accounts and the board's key actions are ordered on the careful end of the range, so a group of two or three people does not lead a list by luck. The rates themselves do not change, and nothing is hidden.
+- **What becomes of an AI feature's answers** (#1101, D-221): the app sends one event per answer (`$ai_outcome`: shown, accepted, edited, rejected, retried or abandoned), with a prompt version and a model as labels. A prompt or an answer is never stored: capture drops every other field.
+  - Per AI feature: the share of each outcome with its range, and how often the success event follows. The newest prompt version and model are compared with the one before, with the difference and its range. Numbers only, no verdict.
+  - On the feature's page, as a signal in `feature_health`, in the MCP tool `ai_outcomes`, `openlens-cli ai-outcomes` and `GET /api/projects/{id}/ai-outcomes`.
+  - Helpers in the npm package and in the Node, Python, Go, PHP and Ruby SDKs. An app that sends none of this sees nothing new.
 - **Searches with no result, and help asked for** (#1104, D-220): two more signs that people struggle. The app calls `openlens.search(query, { results })` and marks its help with `data-openlens-help`, or lists its help addresses under `help` in the feature map.
   - Both are frictions of the recorded sessions (`search_no_result` and `help`), grouped by page with the others and counted in a feature's struggle signal.
   - The Pages page, a feature's page, the MCP tool `searches`, `openlens-cli searches` and `GET /api/projects/{id}/searches` count them over every session, with the texts searched most.

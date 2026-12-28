@@ -169,6 +169,19 @@ export class OpenLens {
     this.capture(distinctId, "$feature", { ...properties, $feature: key });
   }
 
+  /**
+   * What became of one answer of an AI feature: shown, accepted, edited,
+   * rejected, retried or abandoned. Never the prompt nor the answer: only
+   * the labels named here are sent. `id` is your own id of the answer (its
+   * outcomes count once); `sessionId` comes from `req.openlens`.
+   * @param {{ promptVersion?: string, model?: string, id?: string, sessionId?: string }} opts
+   */
+  aiOutcome(distinctId, feature, outcome, { promptVersion, model, id, sessionId } = {}) {
+    if (!distinctId) return;
+    const labels = { $about: feature, $outcome: outcome, $prompt_version: promptVersion, $model: model, $interaction: id };
+    this.push("$ai_outcome", distinctId, labels, /^[A-Za-z0-9_-]{1,100}$/.test(sessionId || "") ? sessionId : undefined);
+  }
+
   /** Set the user's role (and account, plan): what OpenLens slices every KPI by. */
   identify(distinctId, dims = {}) {
     const p = {};

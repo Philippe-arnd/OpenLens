@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 /// Account health, when the app sends `account` (#719, D-117).
 pub mod accounts;
 mod acquisition;
+/// What becomes of the AI features' answers (#1101, D-221).
+pub mod ai_outcomes;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;

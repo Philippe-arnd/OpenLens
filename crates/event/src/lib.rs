@@ -12,6 +12,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+pub mod ai;
 pub mod facts;
 pub mod feedback;
 pub mod invite;
@@ -104,6 +105,9 @@ pub mod names {
     /// only: capture refuses it. Second-hand, so no user activity: the
     /// `events` view leaves it out. See [`crate::feedback::recorded`].
     pub const FEEDBACK_RECORDED: &str = "$feedback_recorded";
+    /// What became of an AI feature's answer (#1101, D-221), never its
+    /// content. See [`crate::ai`].
+    pub const AI_OUTCOME: &str = "$ai_outcome";
     /// A search in the app (#1104, D-220): `$results`, and `$text` only
     /// when it is 0. See [`crate::search`].
     pub const SEARCH: &str = "$search";
@@ -345,6 +349,9 @@ pub enum EventError {
     /// A `$mood` without a level from 1 to 3 (#1083).
     #[error("mood has no level from 1 to 3")]
     NoMoodLevel,
+    /// A `$ai_outcome` without one of the six outcomes (#1101).
+    #[error("ai_outcome has no outcome (shown, accepted, edited, rejected, retried or abandoned)")]
+    NoOutcome,
     /// An event only OpenLens writes, sent to capture (#1130).
     #[error("{0} is written by OpenLens only")]
     Reserved(&'static str),
@@ -443,6 +450,10 @@ fn normalize_event(
         && !mood::clean(&mut props, name == names::MOOD)
     {
         return Err(EventError::NoMoodLevel);
+    }
+    // An AI feature's outcome, without any content (#1101, D-221).
+    if name == names::AI_OUTCOME && !ai::clean(&mut props) {
+        return Err(EventError::NoOutcome);
     }
     // A search keeps its text only when it found nothing (#1104, D-220).
     if name == names::SEARCH {

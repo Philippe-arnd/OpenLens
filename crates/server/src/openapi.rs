@@ -335,6 +335,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "Searches with no result and help asked for (#1104) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all. `searches` counts the `$search` events (`openlens.search(query, { results })`), `no_result` those that found nothing and `people` who made them; `help` counts the clicks on an element marked `data-openlens-help` or on a link the map lists under `help`. `places` gives them by page and feature, the most first (20 at most); `top` the texts searched most with no result (`limit` 1 to 200, default 20; `texts` says whether they are included), personal data removed after 90 days.",
     ),
     (
+        "GET",
+        "/api/projects/{project}/ai-outcomes",
+        "read",
+        "What becomes of the answers of each AI feature (#1101), from the `$ai_outcome` events the app sends, over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all. Per feature: `rates` (accepted, edited, rejected, retried and abandoned over the answers with an outcome, and `success`, its success event following in the same session), each with `count`, `of`, `share` and its 95 % range (`low`, `high`); the same per prompt version and per model, the newest first; and `comparisons`, the newest against the one before, with each `difference` and its range. Numbers only, no verdict. The events never hold a prompt or an answer.",
+    ),
+    (
         "POST",
         "/api/projects/{project}/feedback",
         "write",

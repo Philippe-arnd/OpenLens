@@ -328,6 +328,9 @@ pub struct Measures {
     /// the [`DAYS`] before; none when its pages never asked or it could
     /// not be read. It never weighs in the verdict.
     pub mood: Option<crate::mood_score::MoodScore>,
+    /// What becomes of its AI answers (#1101), last [`DAYS`] days; none
+    /// without an `$ai_outcome`. It never weighs in the verdict.
+    pub ai: Option<crate::ai_outcomes::AiFeature>,
 }
 
 /// One of the five signals, ready to print: a tile.
@@ -414,6 +417,9 @@ pub struct MeasuresOut {
     /// How people feel on its pages (#1120); absent when they never asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<crate::mood_score::MoodScore>,
+    /// What becomes of its AI answers (#1101); absent when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai: Option<crate::ai_outcomes::AiFeature>,
 }
 
 /// `x` as a whole percentage.
@@ -841,6 +847,7 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
             feedback: m.said,
             completion: m.completion,
             mood: m.mood,
+            ai: m.ai,
         },
         targets: checks,
         target_drafts,

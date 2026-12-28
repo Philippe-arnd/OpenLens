@@ -272,6 +272,27 @@ final class OpenLens
     }
 
     /**
+     * What became of one answer of an AI feature: shown, accepted, edited,
+     * rejected, retried or abandoned. Never the prompt nor the answer: only
+     * the labels named here are sent. `id` is your own id of the answer (its
+     * outcomes count once); `sessionId` comes from requestContext($_SERVER).
+     * @param array{promptVersion?: string, model?: string, id?: string, sessionId?: string} $options
+     */
+    public function aiOutcome(string $distinctId, string $feature, string $outcome, array $options = []): void
+    {
+        $labels = array_filter([
+            '$about' => $feature,
+            '$outcome' => $outcome,
+            '$prompt_version' => $options['promptVersion'] ?? null,
+            '$model' => $options['model'] ?? null,
+            '$interaction' => $options['id'] ?? null,
+        ], fn ($v) => $v !== null);
+        $sid = $options['sessionId'] ?? '';
+        $session = is_string($sid) && preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1 ? $sid : null;
+        $this->push($distinctId, '$ai_outcome', $labels, $session);
+    }
+
+    /**
      * Set the user's role (and account, plan). `created_at` (a DateTimeInterface
      * or an RFC 3339 string) is when the account was created: its signup.
      * `seats` is how many the account pays.
