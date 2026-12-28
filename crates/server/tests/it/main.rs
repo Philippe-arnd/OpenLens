@@ -51,6 +51,7 @@ mod portfolio;
 mod privacy;
 mod probes;
 mod reach;
+mod release_impact;
 mod releases;
 mod replay_csp;
 mod replay_story;

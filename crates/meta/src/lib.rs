@@ -83,6 +83,8 @@ pub mod maintenance;
 mod projects;
 /// The features each release touched, from its changed files (#576).
 pub mod release_features;
+/// The impact of a change, recorded against its commit (#1089, D-247).
+pub mod release_impacts;
 /// The feature map version each release shipped with (#483).
 pub mod release_maps;
 /// What the git host said about each recorded release (#574, D-093).
@@ -776,6 +778,7 @@ impl Meta {
         conn.execute_batch(jobs::SCHEMA)?;
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;
+        conn.execute_batch(release_impacts::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
@@ -824,6 +827,7 @@ impl Meta {
         conn.execute_batch(jobs::SCHEMA)?;
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;
+        conn.execute_batch(release_impacts::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;

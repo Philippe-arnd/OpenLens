@@ -173,7 +173,16 @@ pub(crate) fn required(method: &Method, path: &str) -> Scope {
             .and_then(|(_, tail)| tail.strip_prefix("next-actions/"))
             .and_then(|tail| tail.strip_suffix("/propose"))
             .is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    // The impact of a change only reads (#1089, D-247): its files are in
+    // the body because a diff does not fit in an address. Recording it is
+    // the `PUT` under it.
+    let impact = *method == Method::POST
+        && path
+            .strip_prefix("/api/projects/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(_, tail)| tail == "impact");
     let reads = matches!(*method, Method::GET | Method::HEAD)
+        || impact
         || (*method == Method::POST
             && (path.ends_with("/sql") || path == "/api/feature-map/validate"))
         || board_job
@@ -422,6 +431,16 @@ mod tests {
         );
         assert_eq!(
             required(&Method::POST, "/api/projects/a/next-actions/0a1b/x/propose"),
+            Scope::Write
+        );
+        // The impact of a change is read with `read`, recorded with
+        // `write` (#1089).
+        assert_eq!(
+            required(&Method::POST, "/api/projects/a/impact"),
+            Scope::Read
+        );
+        assert_eq!(
+            required(&Method::PUT, "/api/projects/a/impact/aaaaaaa1"),
             Scope::Write
         );
         // The instance's alert channels (#800): listed with `read`,

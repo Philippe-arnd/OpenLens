@@ -279,7 +279,7 @@ impl Command for Handbook {
 }
 
 /// The environment asked for: production when absent.
-fn environment(asked: Option<&str>) -> Result<String, Error> {
+pub(super) fn environment(asked: Option<&str>) -> Result<String, Error> {
     match asked.map(str::trim) {
         None | Some("") => Ok(crate::releases::PRODUCTION.to_owned()),
         Some(e) if e.len() > MAX_TEXT => Err(Error::Invalid(format!(

@@ -163,6 +163,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("use.rhythm", "rhythm"),
     // The shape of use (#1105).
     ("use.shape", "use_shape"),
+    // The impact of a change (#1089).
+    ("releases.impact", "change_impact"),
+    ("releases.arm", "arm_release"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.
