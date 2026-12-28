@@ -5,7 +5,7 @@
 
 use openlens_featuremap::{
     MAX_CHANGED_FILES, MAX_EVENTS, MAX_FEATURE_EVENTS, MAX_PATHS, MAX_PROPS, MAX_REQUIRED,
-    code_path_matches, parse, route_regex, to_yaml, touched_features, valid_prop,
+    code_path_matches, features_of_file, parse, route_regex, to_yaml, touched_features, valid_prop,
 };
 
 const EXAMPLE: &str = include_str!("../../../../docs/schema/features.example.yaml");
@@ -273,6 +273,16 @@ fn changed_files_name_the_features_touched_and_count_the_rest() {
     );
     assert_eq!(t.skipped, 0);
     assert!(t.features_with_paths < m.features.len());
+    // One file at a time (#1088): its features in map order, none for a
+    // file no feature claims, an empty or an overlong path.
+    assert_eq!(
+        features_of_file(&m, "./src/export/pdf_page.rs"),
+        ["export", "pdf"]
+    );
+    assert_eq!(features_of_file(&m, "src/search/index.rs"), ["search"]);
+    assert!(features_of_file(&m, "README.md").is_empty());
+    assert!(features_of_file(&m, "").is_empty());
+    assert!(features_of_file(&m, &"a/".repeat(1000)).is_empty());
 }
 
 #[test]

@@ -34,6 +34,9 @@ pub mod board_verdict;
 /// *Since your visit* on the board (#1060, D-168).
 pub mod board_visit;
 mod board_window;
+/// The change brief: what a coding agent reads before it touches a
+/// feature or a set of files (#1088, D-188).
+pub mod brief;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
 pub mod churn;
@@ -484,7 +487,7 @@ impl TaskValue {
             started,
             completed,
             completion,
-            rate: (started > 0).then(|| completed as f64 / started as f64),
+            rate: (started > 0).then_some(completed as f64 / started as f64),
         }
     }
 

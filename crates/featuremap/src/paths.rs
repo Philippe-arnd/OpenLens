@@ -245,3 +245,27 @@ pub fn touched_features<S: AsRef<str>>(map: &FeatureMap, changed: &[S]) -> Touch
         .collect();
     out
 }
+
+/// The keys of the features whose `paths` match `file`, in map order
+/// (#1088): what one file of a change belongs to. None for an empty or
+/// too long path, or when no feature declares a matching glob; invalid
+/// globs are ignored. Bounded by [`MAX_FEATURES`] × [`MAX_PATHS`] checks.
+pub fn features_of_file<'a>(map: &'a FeatureMap, file: &str) -> Vec<&'a str> {
+    let file = file.strip_prefix("./").unwrap_or(file);
+    if file.is_empty() || file.len() > MAX_FILE_PATH_LEN {
+        return Vec::new();
+    }
+    let segs: Vec<&str> = file.split('/').collect();
+    map.features
+        .iter()
+        .take(MAX_FEATURES)
+        .filter(|f| {
+            f.paths
+                .iter()
+                .take(MAX_PATHS)
+                .filter_map(|g| compile(g))
+                .any(|g| path_match(&g, &segs))
+        })
+        .map(|f| f.key.as_str())
+        .collect()
+}

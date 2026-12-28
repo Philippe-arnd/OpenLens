@@ -30,6 +30,13 @@
   no feature claims, each with a proposed entry; `set_feature` adds or updates one entry. Write the
   map it returns to `openlens.features.yaml` and commit it: the file stays the source of truth.
 
+### Read the change brief first
+
+- Before you change a mapped feature, call the MCP tool `change_brief` with its key or the files you
+  will touch (or `openlens-cli brief <files>`): who uses it, where people struggle, what was already
+  tried, and what the release will be compared on. When it lists a file under `unmatched`, add its
+  folder to the `paths` of the feature it serves.
+
 ### Keep releases measured
 
 - The deploy step runs `openlens-cli release` (or the `openlens-release` GitHub Action) after the

@@ -5,6 +5,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
+  - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.
+  - Files that belong to no feature are listed. Counts only: no user, account, feedback text or error message.
 - **Not great answers as a KPI** (#1124, D-187): the share of *Not great* among the mood check's answers is a KPI, `not_great`, and per feature `not_great:<feature>` for the answers on its pages. Lower is better, and only counts are read.
   - A goal can target it once it has 3 answers in a week, and an app outcome in the feature map can be measured by it. Its weekly curve counts a week from 3 answers.
   - A ticket drafted from an *unhappy* card now measures it, per feature when the card names one, instead of the feature's success or the error rate. Its before/after test counts answers, not sessions: under 3 on a side it is not judged, and the test needs 30 on each side.

@@ -22,7 +22,7 @@ pub use facts::{CADENCES, MAX_SAY_CHARS, MAX_SAYS, STAGES};
 pub use outcomes::{MAX_OUTCOMES, MEASURES, Outcome, check_measure};
 pub use paths::{
     MAX_CHANGED_FILES, MAX_FILE_PATH_LEN, MAX_GLOB_CHECKS, MAX_PATH_LEN, MAX_PATHS, Touched,
-    TouchedFeature, check_code_path, code_path_matches, touched_features,
+    TouchedFeature, check_code_path, code_path_matches, features_of_file, touched_features,
 };
 pub use resolver::Resolver;
 pub use targets::{MAX_TARGET_MS, Targets};

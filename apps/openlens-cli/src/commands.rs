@@ -337,6 +337,10 @@ pub(super) enum Command {
     /// success, accounts, revenue), the features to retire or simplify
     /// first.
     Subtraction(crate::subtraction::SubtractionArgs),
+    /// The change brief (#1088, JSON), to read before changing a feature or
+    /// a set of files: who uses it, its health and frictions, what was
+    /// tried, and what the release verdict will watch.
+    Brief(crate::brief::BriefArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).
