@@ -748,21 +748,21 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     _ => ok_or(st, v),
                 }
             }
-            "vitals" => {
+            "vitals" | "errors" => {
                 let mut q = Vec::new();
                 for k in ["env", "role", "release"] {
                     if let Some(v) = s(args, k) {
                         q.push(format!("{k}={}", enc(&v)));
                     }
                 }
-                let path = format!("/api/projects/{}/vitals?{}", project(args), q.join("&"));
+                let path = format!("/api/projects/{}/{name}?{}", project(args), q.join("&"));
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)
             }
             "digest" => {
                 // No project: the digest across the token's projects (#717).
                 let path = match s(args, "project") {
-                    Some(p) => format!("/api/projects/{p}/digest"),
+                    Some(p) => format!("/api/projects/{}/digest", enc(&p)),
                     None => "/api/digest".to_owned(),
                 };
                 let (st, v) = c.call("GET", &path, None)?;
@@ -774,14 +774,6 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 let (st, v) = c.call(
                     "GET",
                     &format!("/api/projects/{}/people/{who}", project(args)),
-                    None,
-                )?;
-                ok_or(st, v)
-            }
-            "errors" => {
-                let (st, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{}/errors", project(args)),
                     None,
                 )?;
                 ok_or(st, v)

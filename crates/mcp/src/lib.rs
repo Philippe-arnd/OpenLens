@@ -256,8 +256,8 @@ fn bounded_text(v: Value) -> String {
     };
     let Some(key) = obj
         .iter()
-        .filter_map(|(k, v)| v.as_array().map(|a| (k, a.len())))
-        .max_by_key(|(_, n)| *n)
+        .filter(|(_, v)| v.is_array())
+        .max_by_key(|(_, v)| serde_json::to_string(v).map_or(0, |t| t.len()))
         .map(|(k, _)| k.clone())
     else {
         return too_large(size);
@@ -608,6 +608,16 @@ mod tests {
         assert_eq!(v["total"], 10_000);
         assert_eq!(v["rows"][0]["n"], 0, "the leading rows are kept");
         assert!(v["hint"].as_str().unwrap().contains("LIMIT"));
+
+        // The array that is cut is the one that takes the room, not the
+        // one with the most items.
+        let areas: Vec<Value> = (0..3)
+            .map(|_| json!({ "text": "x".repeat(MAX_RESULT_BYTES / 2) }))
+            .collect();
+        let text = call_text(json!({ "areas": areas, "notes": ["a", "b", "c", "d"] }));
+        let v: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((&v["shown"], &v["total"]), (&json!(1), &json!(3)));
+        assert_eq!(v["notes"].as_array().map(Vec::len), Some(4));
 
         // Too large without any array to cut: still valid JSON that says so.
         let text = call_text(json!({ "blob": "x".repeat(MAX_RESULT_BYTES * 2) }));
