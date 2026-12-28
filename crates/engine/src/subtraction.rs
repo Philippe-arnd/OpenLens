@@ -361,7 +361,7 @@ pub fn review(m: &FeatureMap, h: &MapHealth, r: &Releases, v: &Value, env: &str)
                 success_users: num(|x| x.success_users),
                 prev_uses: num(|x| x.prev_uses),
                 users_share: (!solo && v.active_users > 0)
-                    .then(|| users as f64 / v.active_users as f64),
+                    .then_some(users as f64 / v.active_users as f64),
                 accounts: if v.accounts.is_empty() {
                     None
                 } else {
