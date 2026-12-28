@@ -151,7 +151,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",
-        "Map health: `coverage` (the share of pages and clicks a feature claims), `warnings` (their count), `findings`, each with its `numbers` and a YAML fix (`findings_left_out`: how many more), the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`).",
+        "Map health: `coverage` (the share of pages and clicks a feature claims), `warnings` (their count), `findings`, each with its `numbers` and a YAML fix (`findings_left_out`: how many more), the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`). `partial`, when present, says in words what was measured on part of the 30 days only.",
     ),
     (
         "GET",
@@ -163,13 +163,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/overview",
         "read",
-        "Map health's coverage, warnings, features, areas and adoption ladder, each rate with its 95% range (`<rate>_range`), without the findings.",
+        "Map health's coverage, warnings, features, areas and adoption ladder, each rate with its 95% range (`<rate>_range`), without the findings. `partial`, when not null, says in words what was measured on part of the 30 days only.",
     ),
     (
         "GET",
         "/api/projects/{project}/feature-map/suggestions",
         "read",
-        "The map changes map health suggests (its findings with a fix), each with its evidence and patch; `limit` from 1 to 50 (default 10).",
+        "The map changes map health suggests (its findings with a fix), each with its evidence and patch; `limit` from 1 to 50 (default 10). `partial` as in the overview.",
     ),
     (
         "GET",
@@ -199,7 +199,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`, `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed` (the day it was closed, YYYY-MM-DD, in your time zone or UTC), `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
     ),
     (
         "GET",
@@ -211,7 +211,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
-        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
+        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or, with a `write` token, answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A `write` token replaces the proposal of a `read` one; any other stays. A person approves it on the Next actions page.",
     ),
     (
         "GET",
@@ -223,7 +223,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`, `tickets.target`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -241,7 +241,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/flows",
         "read",
-        "Feature flows.",
+        "Feature flows over 30 days. `partial`: measured on part of the sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",
@@ -253,7 +253,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/churn",
         "read",
-        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them.",
+        "Churn report: how many left, after how long and where, `comparisons` between those who left and those who stayed (both sizes, the difference, its 95% interval, the p-value; the 20 least likely by chance, `compared` counts all), and `quiet`: the users who have not churned and pass `idle_days` (days without activity, or more) and `min_drop` (fewer active days than in the window before, by this many or more), 0 to 90 each, 100 at most, `quiet_matched` counts them. `env` (production by default), `role` and `release` filter the whole report.",
     ),
     (
         "GET",
@@ -271,7 +271,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases",
         "read",
-        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the release report counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up.",
+        "Releases per environment over 90 days (`env` for one): state (rolling out, live, superseded, rolled back; failed or deploying for a deploy with no traffic) from the share of daily visitors (logged in or not, without the team unless nobody else came), first and last seen, users (identified people, as the release report counts them), `all_visitors`, time in staging, deploy time and last deploy status; the deploys the deploy hook recorded; when the hook was set up. `read_from`, when present: the first day whose visitors were read; the older days did not fit in one read.",
     ),
     (
         "GET",
@@ -301,7 +301,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/delivery",
         "read",
-        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and releases a finding says regressed) and time to restore, as medians in seconds.",
+        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and releases a finding says regressed) and time to restore, as medians in seconds. `read_from`, when present: the first day whose traffic was read; the older days did not fit in one read.",
     ),
     (
         "GET",
@@ -679,20 +679,20 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "PUT",
         "/api/projects/{project}/tickets/target",
-        "write",
-        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The token is set on the Tickets page.",
+        "admin",
+        "Set the project's GitHub repository (`repo`, owner/name; empty unsets it): recorded issues on it are followed and get their outcome as a comment. The GitHub token is shared by every project, so this needs an instance admin (refused to a project-limited token): an agent files `tickets.target` with `POST /api/projects/{project}/approvals` instead. The token is set on the Tickets page.",
     ),
     (
         "GET",
         "/api/projects/{project}/churn/flags",
         "read",
-        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days.",
+        "Flags made from the quiet users of the churn report, with how many treated and held-out users were active in the last 7 days. With `env`, `role` or `release`, only the activity under these filters counts (`env` is then production by default); without any, all of it.",
     ),
     (
         "POST",
         "/api/projects/{project}/churn/flags",
         "write",
-        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50).",
+        "Make a flag, off, listing the quiet users that `idle_days` and `min_drop` keep (at least one is required) with a control group (`holdout`, percent, default 20, at most 50). `env` (production by default), `role` and `release` filter as in `GET …/churn`: with the same values, the flag lists the same users.",
     ),
     (
         "GET",
@@ -710,7 +710,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/forms",
         "read",
-        "Forms and where people give up.",
+        "Forms and where people give up. `partial` on each: counted on part of the 30 days' sessions, each of them whole, when there are more of them than one read returns.",
     ),
     (
         "GET",
@@ -758,7 +758,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/digest",
         "read",
-        "The weekly digest: the numbers against the week before, `findings` (the open ones written or revised in the week), `older_findings` (how many older ones are open) and `last_analysis` (when and by whom, null: never); `below_target` lists the features that missed a target of the map this week.",
+        "The weekly digest: the numbers against the week before, `findings` (the open ones written or revised in the week), `older_findings` (how many older ones are open) and `last_analysis` (when and by whom, null: never); `below_target` lists the features that missed a target of the map this week; `goals_unread` is there when the goals could not be read.",
     ),
     (
         "GET",
@@ -770,7 +770,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/setup",
         "read",
-        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_coverage`, a percentage, and `map_warnings`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret.",
+        "`setup.status` (#779), what the MCP tool `onboarding` returns: the Get started `steps` (`account`, `agent`, `first_app`, `wired`), each project's one checklist (`projects`, for the projects the token may see, #799: each step with `by` `agent` or `human`, `required`, `done`; `?project=` adds that project's `map_coverage`, a percentage, and `map_warnings`), `watch_url` (the *Setup progress* page to send the user to), `agent_active`, the `next` step (null once an app is wired) and `suggestions`, the features not on yet, each with `needs_operator` when it sends messages outside, makes something public or needs a secret, and `waiting_on_human`, the approval requests waiting for a person (`waiting_unread`: the projects whose requests could not be read now).",
     ),
     (
         "GET",
@@ -788,7 +788,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/portfolio",
         "read",
-        "`portfolio.get` (#717): one row per project the token may see, by the highest priority the author of an open finding gave, then by activity, with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null without a session, `not_enough_data` says why), the latest production release and the finding on it, missed goals, open incidents, `finding` (the first open one), `open_findings` and `last_analysis`. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
+        "`portfolio.get` (#717): one row per project the token may see, by the highest priority the author of an open finding gave, then by activity, with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null without a session, `not_enough_data` says why), the latest production release and the finding on it, missed goals (`goals_unavailable` says why they could not be read), open incidents, `finding` (the first open one), `open_findings` and `last_analysis`. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
     ),
     (
         "GET",
@@ -918,7 +918,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/features/{key}",
         "read",
-        "One feature: its context and numbers.",
+        "One feature: its context and numbers. `partial`, when present, says in words what was measured on part of the 30 days only.",
     ),
     (
         "GET",

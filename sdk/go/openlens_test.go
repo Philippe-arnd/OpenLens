@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -83,6 +84,26 @@ func TestAIOutcomeCarriesLabelsAndItsSession(t *testing.T) {
 		t.Fatal("no model was given")
 	}
 	ol.Shutdown()
+}
+
+func TestAFlagThatCannotBeCheckedIsOffAndReported(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"the flags could not be read now, try again"}`))
+	}))
+	defer srv.Close()
+	var errs []error
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", FlushInterval: time.Minute, OnError: func(e error) { errs = append(errs, e) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	if ol.IsEnabled(context.Background(), "beta", "u1", Traits{}) {
+		t.Fatal("flag on without an answer")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "503") {
+		t.Fatalf("reported %v", errs)
+	}
 }
 
 func TestNeverPanicsWhenDown(t *testing.T) {
@@ -203,6 +224,32 @@ func TestSubscription(t *testing.T) {
 	b := bodies[0]
 	if len(b) != 6 || b["account"] != "acme" || b["amount"] != 49.9 || b["seats"] != float64(3) || b["environment"] != "production" {
 		t.Fatalf("body %v", b)
+	}
+}
+
+func TestSubscriptionFollowsNoRedirect(t *testing.T) {
+	// The same host name, where the HTTP client would keep the token.
+	var asked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	var errs []error
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: "olt_t", FlushInterval: time.Minute, OnError: func(e error) { errs = append(errs, e) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	if ol.Subscription(context.Background(), SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"}) {
+		t.Fatal("a redirect is not an answer")
+	}
+	if asked.Load() != 0 {
+		t.Fatal("the redirect was followed")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "307") {
+		t.Fatalf("reported %v", errs)
 	}
 }
 

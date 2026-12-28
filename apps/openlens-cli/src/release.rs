@@ -10,10 +10,18 @@ use serde_json::{Value, json};
 
 use crate::{Body, Client, api_error, out, query_value};
 
-/// How long `--wait` polls for the finding.
-const WAIT: Duration = Duration::from_secs(30 * 60);
-/// Time between two polls.
-const POLL: Duration = Duration::from_secs(30);
+/// How `--wait` polls for the finding.
+struct Polling {
+    /// For how long.
+    total: Duration,
+    /// Time between two polls.
+    every: Duration,
+}
+
+const POLLING: Polling = Polling {
+    total: Duration::from_secs(30 * 60),
+    every: Duration::from_secs(30),
+};
 
 /// Upload every `*.map` file under `dir` for `release`.
 pub(crate) fn sourcemaps(
@@ -63,7 +71,11 @@ fn upload(c: &Client, project: &str, release: &str, dir: &Path) -> Result<(Value
             std::fs::read_to_string(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
         let (status, v) = c.call(
             "PUT",
-            &format!("/api/projects/{project}/sourcemaps/{rel}/{bundle}"),
+            &format!(
+                "/api/projects/{}/sourcemaps/{rel}/{}",
+                query_value(project),
+                query_value(bundle)
+            ),
             Some(Body::Text(text)),
         )?;
         if status == 200 {
@@ -113,21 +125,24 @@ pub(crate) fn run(c: &Client, cmd: &crate::commands::Command) -> Result<bool, St
         sourcemaps: sourcemaps.as_deref(),
         wait: *wait,
     };
-    release(c, &args)
+    let (report, ok) = release(c, &args, &POLLING)?;
+    out(&report);
+    Ok(ok)
 }
 
 /// Record the release (`releases.record`), upload its source maps, and
 /// with `wait` poll the releases list until someone, a person or an agent,
-/// recorded a finding on it (#1145). Prints one JSON document; `Ok(false)`
-/// when an upload failed, the finding says it regressed, or none came in
-/// time.
+/// recorded a finding on it (#1145). Returns the report, and false when an
+/// upload failed, the finding says it regressed, or none was read in time.
+/// Once the release is recorded, nothing loses the report (#1187): what
+/// fails after that is said in it.
 ///
 /// With a commit, it first asks the server where the range starts (unless
 /// `--from` says it), then reads from the local git history when the
 /// range's first commit was made, the start of the lead time (#633), and
 /// records the impact of the range's files against the commit (#1089).
-fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
-    let path = format!("/api/projects/{}/releases", a.project);
+fn release(c: &Client, a: &Args<'_>, polling: &Polling) -> Result<(Value, bool), String> {
+    let path = format!("/api/projects/{}/releases", query_value(a.project));
     let body = |from: Option<&str>, first: Option<i64>, dry_run: bool| {
         json!({
             "release": a.name,
@@ -198,7 +213,8 @@ fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
     }
     let mut ok = true;
     if let Some(dir) = a.sourcemaps {
-        let (v, good) = upload(c, a.project, a.name, dir)?;
+        let (v, good) =
+            upload(c, a.project, a.name, dir).unwrap_or_else(|e| (json!({ "error": e }), false));
         report["sourcemaps"] = v;
         ok &= good;
     }
@@ -206,27 +222,36 @@ fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
         // The name and environment as the server kept them.
         let name = recorded["release"].as_str().unwrap_or(a.name);
         let env = recorded["environment"].as_str().unwrap_or(a.env);
-        match wait_for_finding(c, a.project, name, env)? {
-            Some(f) => {
+        let later = format!(
+            "Read it later with MCP `releases` (or GET /api/projects/{}/releases).",
+            a.project
+        );
+        match wait_for_finding(c, a.project, name, env, polling) {
+            Ok(Some(f)) => {
                 ok &= !regressed(&f);
                 report["verdict"] = conclusion(&f).clone();
                 report["finding"] = f;
             }
-            None => {
+            Ok(None) => {
                 ok = false;
                 report["verdict"] = Value::Null;
                 report["note"] = json!(format!(
                     "no finding on it after {} minutes: OpenLens gives no verdict, a person or an \
-                     agent records it (MCP `release_report`, then `record_finding`). Read it later \
-                     with MCP `releases` (or GET /api/projects/{}/releases).",
-                    WAIT.as_secs() / 60,
-                    a.project
+                     agent records it (MCP `release_report`, then `record_finding`). {later}",
+                    polling.total.as_secs() / 60
+                ));
+            }
+            Err(e) => {
+                ok = false;
+                report["verdict"] = Value::Null;
+                report["note"] = json!(format!(
+                    "the release is recorded, but whether it has a finding could not be read: \
+                     {e}. {later}"
                 ));
             }
         }
     }
-    out(&report);
-    Ok(ok)
+    Ok((report, ok))
 }
 
 /// Commits of a range read from git at most: past it the range is too
@@ -269,34 +294,39 @@ fn oldest(log: &str) -> Option<i64> {
     log.lines().filter_map(|l| l.trim().parse().ok()).min()
 }
 
-/// Poll the project's releases until `name` in `env` has a finding, for
-/// at most [`WAIT`].
+/// Poll the project's releases until `name` in `env` has a finding, or the
+/// time is up. A network error or a 5xx passes (a restart, a deploy of
+/// OpenLens itself), so it is tried again (#1187); any other refusal does
+/// not, and stops the wait.
 fn wait_for_finding(
     c: &Client,
     project: &str,
     name: &str,
     env: &str,
+    polling: &Polling,
 ) -> Result<Option<Value>, String> {
-    let deadline = Instant::now() + WAIT;
+    let path = format!(
+        "/api/projects/{}/releases?env={}",
+        query_value(project),
+        query_value(env)
+    );
+    let deadline = Instant::now() + polling.total;
     loop {
-        let (status, v) = c.call(
-            "GET",
-            &format!("/api/projects/{project}/releases?env={}", query_value(env)),
-            None,
-        )?;
-        if status != 200 {
-            return Err(format!(
-                "cannot read the releases: {}",
-                api_error(status, &v)
-            ));
+        let failed = match c.call("GET", &path, None) {
+            Ok((200, v)) => {
+                if let Some(f) = finding_of(&v, name, env) {
+                    return Ok(Some(f));
+                }
+                None
+            }
+            Ok((status, v)) if status >= 500 => Some(api_error(status, &v)),
+            Ok((status, v)) => return Err(api_error(status, &v)),
+            Err(e) => Some(e),
+        };
+        if Instant::now() + polling.every > deadline {
+            return failed.map_or(Ok(None), Err);
         }
-        if let Some(f) = finding_of(&v, name, env) {
-            return Ok(Some(f));
-        }
-        if Instant::now() + POLL > deadline {
-            return Ok(None);
-        }
-        std::thread::sleep(POLL);
+        std::thread::sleep(polling.every);
     }
 }
 
@@ -327,6 +357,74 @@ mod tests {
     use super::*;
     use crate::Cli;
     use crate::commands::Command;
+    use crate::http_tests::scripted;
+
+    /// `release v2 --wait` against scripted answers, the first being that
+    /// of the recording.
+    fn waited(
+        total: Duration,
+        polls: Vec<Option<(u16, String)>>,
+        sourcemaps: Option<&Path>,
+    ) -> (Value, bool) {
+        let recorded = json!({ "release": "v2", "environment": "production" });
+        let mut answers = vec![Some((200, recorded.to_string()))];
+        answers.extend(polls);
+        let (c, _) = scripted(answers);
+        let args = Args {
+            project: "p",
+            name: "v2",
+            commit: None,
+            from: None,
+            env: "production",
+            sourcemaps,
+            wait: true,
+        };
+        let every = Duration::from_millis(1);
+        let got = release(&c, &args, &Polling { total, every }).unwrap();
+        assert_eq!(got.0["recorded"], recorded, "never lost");
+        got
+    }
+
+    fn healthy() -> Option<(u16, String)> {
+        let list = json!({ "releases": [{ "release": "v2", "environment": "production",
+            "finding": { "conclusion": "healthy" } }] });
+        Some((200, list.to_string()))
+    }
+
+    #[test]
+    fn the_wait_survives_failed_polls() {
+        let down = Some((503, json!({ "code": "unavailable" }).to_string()));
+        let polls = vec![None, down, healthy()];
+        let (report, ok) = waited(Duration::from_secs(20), polls, None);
+        assert!(ok, "{report}");
+        assert_eq!(report["verdict"], "healthy");
+    }
+
+    #[test]
+    fn a_wait_that_gives_up_still_reports_the_release() {
+        let (report, ok) = waited(Duration::ZERO, vec![None], None);
+        assert!(!ok);
+        let note = report["note"].as_str().unwrap();
+        assert!(note.contains("the release is recorded"), "{note}");
+
+        // A refusal is not tried again.
+        let no = json!({ "code": "forbidden", "message": "read scope" });
+        let polls = vec![Some((403, no.to_string())), healthy()];
+        let (report, ok) = waited(Duration::from_secs(20), polls, None);
+        assert!(!ok);
+        let note = report["note"].as_str().unwrap();
+        assert!(note.contains("HTTP 403"), "{note}");
+    }
+
+    #[test]
+    fn source_maps_that_cannot_be_read_do_not_lose_the_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone");
+        let (report, ok) = waited(Duration::ZERO, vec![healthy()], Some(&gone));
+        assert!(!ok);
+        assert!(report["sourcemaps"]["error"].is_string(), "{report}");
+        assert_eq!(report["verdict"], "healthy");
+    }
 
     #[test]
     fn release_takes_its_range_source_maps_and_wait() {

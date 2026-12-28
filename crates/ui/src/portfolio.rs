@@ -66,7 +66,9 @@ fn release(pid: &str, r: Option<&ReleaseLine>) -> Markup {
 
 fn goals(pid: &str, r: &Row) -> Markup {
     html! {
-        @if r.goals_missed == 0 {
+        @if r.goals_unavailable.is_some() {
+            span.muted { "The goals could not be read now" }
+        } @else if r.goals_missed == 0 {
             span.muted { "None missed" }
         } @else {
             a href={ "/p/" (pid) "/goals" } {
@@ -184,6 +186,7 @@ mod tests {
             latest_release: None,
             goals_missed: 0,
             worst_goal: None,
+            goals_unavailable: None,
             open_incidents: 0,
             finding: None,
             open_findings: 0,
@@ -207,6 +210,16 @@ mod tests {
         .into_string();
         assert!(html.contains("not enough data: 2 sessions"), "{html}");
         assert!(!html.contains("0.00"), "no zero value is shown");
+    }
+
+    #[test]
+    fn goals_that_could_not_be_read_are_not_none_missed() {
+        let mut shop = r("shop", true);
+        let page = |r: &Row| goals("shop", r).into_string();
+        assert!(page(&shop).contains("None missed"));
+        shop.goals_unavailable = Some("disk".into());
+        let html = page(&shop);
+        assert!(html.contains("could not be read") && !html.contains("None missed"));
     }
 
     #[test]

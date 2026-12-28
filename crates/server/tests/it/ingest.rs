@@ -439,3 +439,20 @@ async fn an_import_that_was_not_stored_is_taken_again() {
     assert_eq!(send().await, StatusCode::OK, "it was never stored");
     assert_eq!(send().await, StatusCode::CONFLICT);
 }
+
+/// Every line refused: sent again, the chunk is refused again, not
+/// "already imported", or a second run of the CLI would pass (#1187).
+#[tokio::test]
+async fn an_import_that_took_nothing_is_not_kept_as_imported() {
+    let h = harness();
+    for _ in 0..2 {
+        let req = Request::post("/api/projects/default/import")
+            .header("authorization", "Bearer adm_test")
+            .body(Body::from("not json"))
+            .unwrap();
+        let resp = router(h.state.clone()).oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_text(resp).await;
+        assert!(body.contains("not a JSON object"), "{body}");
+    }
+}

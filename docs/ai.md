@@ -30,7 +30,7 @@ Use **Settings → AI** (admins), or environment variables, which win over the p
 
 - **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs, the latest releases and the goals. Findings are read with the `findings` tool: an agent's label is given, never a person's name, and no finding about an account.
 - **Your question,** plus the previous six questions and answers as plain text (no tool results).
-- **Tool results,** as compact tables of at most 20 rows. Available tools: KPIs, insights, one feature's context, error groups, goals, and read-only SQL.
+- **Tool results,** as compact tables of at most 20 rows. Available tools: KPIs, insights, one feature's context, error groups, goals, and read-only SQL. A question gets 4 rounds of tool calls and 8 calls in all, at most. A long feature or Web Vitals result leaves out whole list items and says how many.
 - **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). An admin can allow person-level detail for one project on the Ask page.
 - **What is sent** (on the Ask page, admins only) shows the exact body of the last request for the project. The key travels in a header and is never stored with it.
 

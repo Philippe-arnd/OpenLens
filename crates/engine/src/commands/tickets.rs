@@ -40,10 +40,10 @@ mod record;
 pub use self::hourly::hourly;
 #[cfg(test)]
 use self::learning::save;
-pub(crate) use self::learning::stored;
 pub use self::learning::{
     Concluded, IMPROVED, INCONCLUSIVE, Learning, NO_CHANGE, OPENLENS, WORSE, load,
 };
+pub(crate) use self::learning::{read, stored};
 pub(super) use self::measure::numbers;
 pub use self::measure::{Measure, MeasureInput, TicketMeasure, Week, Weeks};
 pub use self::record::{Record, RecordInput};
@@ -657,33 +657,44 @@ pub struct TargetInput {
     pub token: String,
 }
 
+/// The GitHub repository `raw` names, as `owner/name`; empty for none.
+///
+/// # Errors
+/// [`Error::Invalid`] when it is not a repository's name.
+pub fn repository(raw: &str) -> Result<&str, Error> {
+    let repo = raw
+        .trim()
+        .trim_start_matches("https://github.com/")
+        .trim_end_matches('/');
+    let part = |p: &str| {
+        !matches!(p, "" | "." | "..")
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    if repo.is_empty() || (repo.split('/').count() == 2 && repo.split('/').all(part)) {
+        Ok(repo)
+    } else {
+        Err(Error::Invalid("Write owner/name.".into()))
+    }
+}
+
 /// `tickets.target`: the project's GitHub repository (and the token): the
 /// recorded issues on it are read and get the finding on them as a
 /// comment, and release findings are written back to it (D-096). Gives the
-/// repository as stored. A malformed repository is [`Error::Invalid`]; a token that cannot be sealed is
-/// [`Error::Storage`].
+/// repository as stored. An instance admin's (D-254): the token is shared
+/// by every project, so an agent files it as an approval request (D-130).
+/// A malformed repository is [`Error::Invalid`]; a token that cannot be
+/// sealed is [`Error::Storage`].
 pub struct SetTarget;
 
 impl Command for SetTarget {
     const NAME: &'static str = "tickets.target";
-    const ACCESS: Access = Access::Write;
+    const ACCESS: Access = Access::Admin;
     type Input = TargetInput;
     type Output = String;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: TargetInput) -> Result<String, Error> {
-        let repo = input
-            .repo
-            .trim()
-            .trim_start_matches("https://github.com/")
-            .trim_end_matches('/');
-        let ok = repo.is_empty()
-            || (repo.split('/').count() == 2
-                && repo
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b)));
-        if !ok {
-            return Err(Error::Invalid("Write owner/name.".into()));
-        }
+        let repo = repository(&input.repo)?;
         let _ = host
             .meta()
             .set_project_setting(&input.project, "tickets_repo", repo);

@@ -305,7 +305,7 @@ fn effort_of(f: &Feature, r: &Releases) -> Effort {
 /// Why no feature's effort is known, when none is.
 fn effort_unknown(r: &Releases, env: &str) -> Option<String> {
     if !r.linked {
-        return Some("no GitHub repository is linked, so the files each release changed are not read: link the app's repository in the project's settings".to_owned());
+        return Some("no GitHub repository is linked, so the files each release changed are not read: an instance admin links the app's repository on the Tickets page".to_owned());
     }
     if r.deployed == 0 {
         return Some(format!(

@@ -125,15 +125,14 @@ pub(super) fn valid_day(d: &str) -> bool {
     NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok()
 }
 
-/// Whether `closed` lies between the ticket's day and `today`.
-fn closed_ok(closed: &str, created: &str, today: NaiveDate) -> bool {
-    let (Ok(c), Ok(from)) = (
-        NaiveDate::parse_from_str(closed, "%Y-%m-%d"),
-        NaiveDate::parse_from_str(created, "%Y-%m-%d"),
-    ) else {
-        return false;
-    };
-    from <= c && c <= today
+/// The day to keep for an issue closed on `closed`: not before the
+/// ticket's day, nor after `today` (UTC) but for the one day an agent's
+/// clock may be ahead of it (D-259). That day is kept as `today`: the
+/// issue is closed already, and a release of today may ship it.
+fn closing_day(closed: &str, created: &str, today: NaiveDate) -> Option<String> {
+    let day = |d: &str| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    let (c, from) = (day(closed)?, day(created)?);
+    (from <= c && c <= today.succ_opt()?).then(|| c.min(today).format("%Y-%m-%d").to_string())
 }
 
 /// Tickets still followed: one with a conclusion no longer counts toward
@@ -176,13 +175,14 @@ fn put(
     let created = open
         .as_ref()
         .map_or(d.ticket.created.clone(), |t| t.created.clone());
-    if let Some(c) = &closed
-        && !closed_ok(c, &created, today)
-    {
-        return Err(format!(
-            "closed is the day the issue was closed: not before the ticket's day ({created}), nor after today."
-        ));
-    }
+    let closed = match closed {
+        Some(c) => Some(closing_day(&c, &created, today).ok_or_else(|| {
+            format!(
+                "closed is the day the issue was closed: not before the ticket's day ({created}), nor after today where you are."
+            )
+        })?),
+        None => None,
+    };
     let t = match open {
         Some(t) => {
             if t.issue.as_ref() != Some(&issue) {
@@ -272,8 +272,8 @@ pub struct RecordInput {
     #[serde(default)]
     pub flag: Option<String>,
     /// The day the issue was closed (`YYYY-MM-DD`, not before the ticket's
-    /// day nor after today), for an issue OpenLens does not read (not on
-    /// the project's GitHub repository).
+    /// day nor after today where the agent is, D-259), for an issue
+    /// OpenLens does not read (not on the project's GitHub repository).
     #[serde(default)]
     pub closed: Option<String>,
     /// What the agent expects of the change (#1092, D-235), before it is

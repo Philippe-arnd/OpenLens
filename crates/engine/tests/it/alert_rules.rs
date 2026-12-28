@@ -385,6 +385,39 @@ async fn the_figures_come_from_production_and_say_when_the_sample_is_small() {
     assert_eq!(news(), 1, "a new error is told once");
 }
 
+/// Many new errors at once: a few messages, one of them with the count of
+/// the others, and none of them told again.
+#[tokio::test]
+async fn many_new_errors_at_once_make_a_few_messages() {
+    let (h, p) = TestHost::new();
+    let now = Utc::now();
+    let t = now - Duration::minutes(20);
+    let groups = 12;
+    let mut evs = Vec::new();
+    for g in 0..groups {
+        for u in 0..3 {
+            let props = format!(
+                r#"{{"$message":"boom {}","$source":"/app.js:1:2"}}"#,
+                "x".repeat(g + 1)
+            );
+            evs.push(ev(g * 10 + u, "$error", &format!("u{u}"), t, &props));
+        }
+    }
+    store(&h, &evs);
+    set(&h, &p, "new", json!({"measure": "new_error", "value": 2}))
+        .await
+        .unwrap();
+    tick(&h, &p, now).await;
+    let sent = h.sent();
+    let alone = sent.iter().filter(|s| s.0.contains("a new error")).count();
+    assert!(alone > 0 && alone < groups, "{sent:?}");
+    assert_eq!(sent.len(), alone + 1);
+    let rest = format!("and {} more new errors", groups - alone);
+    assert!(sent[alone].0.contains(&rest), "{sent:?}");
+    tick(&h, &p, now + Duration::minutes(5)).await;
+    assert_eq!(h.sent().len(), alone + 1, "none is told again");
+}
+
 #[tokio::test]
 async fn routes_and_hosts_are_read_from_their_statistics() {
     let (h, p) = TestHost::new();

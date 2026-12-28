@@ -505,7 +505,7 @@ fn secrets_in_an_error_are_masked() {
     let body = "a1B2c3D4e5F6g7H8i9J0k1L2";
     let jwt = format!("eyJ{body}.eyJ{body}.{body}");
     let pem = |label: &str| format!("-----{label} RSA PRIVATE KEY-----");
-    let cases: [(&str, String, &str); 16] = [
+    let cases: [(&str, String, &str); 17] = [
         ("401 for Bearer ", body.into(), " on /me"),
         ("sent Basic ", "YTpi".into(), ""),
         ("bad session ", jwt, "."),
@@ -535,6 +535,7 @@ fn secrets_in_an_error_are_masked() {
         ),
         // Cut before its end by the SDK's length limit.
         ("private_key=", format!("{}\nMIIE", pem("BEGIN")), ""),
+        ("sent Bearer ", format!("{}\nMIIE", pem("BEGIN")), ""),
     ];
     for (before, secret, after) in cases {
         let text = format!("{before}{secret}{after}");

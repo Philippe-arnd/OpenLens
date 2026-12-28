@@ -88,6 +88,9 @@ pub struct Status {
     /// The approval requests waiting for a person, in the projects the
     /// caller may see (#804): send your user to each `approve_at`.
     pub waiting_on_human: Vec<super::approvals::Waiting>,
+    /// The projects whose requests could not be read: some may wait there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waiting_unread: Vec<String>,
 }
 
 /// Where a step is explained: the tool that does or checks it, and the
@@ -413,7 +416,7 @@ pub fn status<H: Host>(
     let next = next_step(&steps, best);
     let suggestions = best.map_or_else(Vec::new, |w| suggestions(host, w));
     let ids: Vec<&str> = projects.iter().map(|w| w.id.as_str()).collect();
-    let waiting_on_human = super::approvals::waiting(meta, &ids, now.timestamp());
+    let (waiting_on_human, waiting_unread) = super::approvals::waiting(meta, &ids, now.timestamp());
     Ok(Status {
         total: steps.len(),
         done,
@@ -425,6 +428,7 @@ pub fn status<H: Host>(
         next,
         suggestions,
         waiting_on_human,
+        waiting_unread,
         steps,
     })
 }

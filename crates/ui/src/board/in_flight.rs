@@ -5,7 +5,8 @@
 //! what the finding on them says,
 //! and the flags running with their cohort result. An empty row says how
 //! the loop works in one sentence and offers one action; when all three
-//! are empty, one row says it for the three. On a share link
+//! are empty, one row says it for the three. A part that could not be read
+//! says so, and never why. On a share link
 //! the actions and the issue links, which need a login, are left out.
 
 use crate::features::difference_words;
@@ -22,7 +23,7 @@ pub(super) fn in_flight(pid: &str, b: &Board) -> Markup {
                 span.muted.small { "Act, then compare" }
             }
             div.loop {
-                @if d.goals.is_empty() && d.suggestion.is_none() && d.tickets.is_empty() && d.flags.is_empty() {
+                @if !d.unread() && d.goals.is_empty() && d.suggestion.is_none() && d.tickets.is_empty() && d.flags.is_empty() {
                     (nothing_yet(pid))
                 } @else {
                     (goals(pid, d))
@@ -73,6 +74,16 @@ fn row(glyph: &str, title: &str, body: Markup, action: Option<(String, &str)>) -
     }
 }
 
+/// The row of a part (`what`) that could not be read.
+fn unread(glyph: &str, title: &str, what: &str, href: String) -> Markup {
+    row(
+        glyph,
+        title,
+        html! { p.muted.small { "The " (what) " could not be read now." } },
+        Some((href, title)),
+    )
+}
+
 /// "and 2 more", under a list cut at three.
 fn more(n: usize) -> Markup {
     html! { @if n > 0 { p.muted.small { "And " (n) " more." } } }
@@ -107,6 +118,9 @@ fn goal(g: &GoalProgress) -> Markup {
 
 fn goals(pid: &str, d: &InFlight) -> Markup {
     let href = format!("/p/{pid}/goals");
+    if d.goals_unread {
+        return unread("flag", "Goals", "goals", href);
+    }
     if !d.goals.is_empty() {
         let n = d.goals.len() + d.more_goals;
         let title = format!("{n} {}", if n == 1 { "goal" } else { "goals" });
@@ -164,6 +178,9 @@ fn ticket(t: &Measured) -> Markup {
 
 fn tickets(pid: &str, b: &Board) -> Markup {
     let d = &b.in_flight;
+    if d.tickets_unread {
+        return unread("task", "Tickets", "tickets", format!("/p/{pid}/tickets"));
+    }
     if !d.tickets.is_empty() {
         let n = d.tickets.len() + d.more_tickets;
         let title = format!("{n} {} followed", if n == 1 { "ticket" } else { "tickets" });
@@ -213,6 +230,9 @@ fn flag(r: &Running) -> Markup {
 
 fn flags(pid: &str, d: &InFlight) -> Markup {
     let href = format!("/p/{pid}/flags");
+    if d.flags_unread {
+        return unread("release", "Flags", "flags", href);
+    }
     if d.flags.is_empty() {
         return row(
             "release",
@@ -268,6 +288,23 @@ mod tests {
         assert_eq!(rows(&shared).len(), 1);
         assert!(!shared.contains("btn"), "{shared}");
         assert!(!shared.contains("/p/p1/"), "{shared}");
+    }
+
+    #[test]
+    fn a_part_that_could_not_be_read_says_so_and_the_others_still_show() {
+        let b = Board {
+            in_flight: InFlight {
+                goals_unread: true,
+                ..InFlight::default()
+            },
+            ..Board::default()
+        };
+        let rs = rows(&card(&b));
+        assert_eq!(rs.len(), 3, "{rs:?}");
+        assert!(rs[0].contains("The goals could not be read now"), "{rs:?}");
+        assert!(!rs[0].contains("No goal yet"), "{rs:?}");
+        assert!(rs[1].contains("No ticket followed"), "{rs:?}");
+        assert!(rs[2].contains("No flag running"), "{rs:?}");
     }
 
     #[test]

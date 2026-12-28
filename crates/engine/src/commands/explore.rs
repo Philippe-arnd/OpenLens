@@ -32,13 +32,6 @@ fn unavailable(e: EngineError) -> Error {
     Error::Unavailable(e.to_string())
 }
 
-/// A project.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ProjectInput {
-    /// Project id.
-    pub project: String,
-}
-
 /// A project and the filters a report honours.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FilteredInput {
@@ -459,6 +452,17 @@ pub fn flag_audience(
     }
 }
 
+/// The input of `explore.flag_audiences`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FlagAudiencesInput {
+    /// Project id.
+    pub project: String,
+    /// Count only the activity under these filters; any activity when
+    /// absent.
+    #[serde(default)]
+    pub filters: Option<Filters>,
+}
+
 /// `explore.flag_audiences`: the first five flags made from a list of
 /// users (the quiet users, #269), with how many were active lately.
 pub struct FlagAudiences;
@@ -466,15 +470,30 @@ pub struct FlagAudiences;
 impl Command for FlagAudiences {
     const NAME: &'static str = "explore.flag_audiences";
     const ACCESS: Access = Access::Read;
-    type Input = ProjectInput;
+    type Input = FlagAudiencesInput;
     type Output = Vec<FlagAudience>;
 
     async fn run<H: Host>(
         host: &H,
         _: &Caller,
-        input: ProjectInput,
+        input: FlagAudiencesInput,
     ) -> Result<Vec<FlagAudience>, Error> {
         let project = input.project.as_str();
+        // The filters' values and the columns they are compared with, the
+        // role as the map names it, as in the report.
+        let (mut kept, mut only) = (openlens_sqlgen::Params::new(), String::new());
+        let mut src = crate::source(None);
+        if let Some(f) = &input.filters {
+            kept = f.params().map_err(unavailable)?;
+            only.push_str(" AND environment = $env");
+            if f.role.is_some() {
+                only.push_str(" AND role = $role");
+                src = crate::source(map(host, project).await.as_ref());
+            }
+            if f.release.is_some() {
+                only.push_str(" AND release = $release");
+            }
+        }
         let flags: Vec<openlens_flags::Flag> = host
             .meta()
             .flags(project)
@@ -486,14 +505,14 @@ impl Command for FlagAudiences {
             .unwrap_or_default();
         let mut out = Vec::new();
         for f in flags.into_iter().filter(|f| !f.users.is_empty()).take(5) {
-            let mut params = openlens_sqlgen::Params::new();
+            let mut params = kept.clone();
             let ids: Vec<String> = f.users.iter().filter_map(|u| params.bind(u).ok()).collect();
             if ids.is_empty() {
                 continue;
             }
             let since = (chrono::Utc::now() - chrono::Duration::days(7)).format("%Y-%m-%d");
             let sql = format!(
-                "SELECT DISTINCT distinct_id FROM events WHERE date >= '{since}' AND distinct_id IN ({})",
+                "SELECT DISTINCT distinct_id FROM {src} WHERE date >= '{since}'{only} AND distinct_id IN ({})",
                 ids.join(", ")
             );
             let active: std::collections::HashSet<String> = host

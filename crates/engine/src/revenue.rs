@@ -10,6 +10,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::whole::{ASK, cut};
 use crate::{Filters, Result, USER, int, lit, source, text};
 
 /// Revenue figures in one currency.
@@ -41,6 +42,10 @@ pub struct Revenue {
     pub by_release: Vec<(String, String, f64)>,
     /// Whether amounts were converted into the display currency.
     pub converted: bool,
+    /// Some roles or releases are left out of `by_role` and `by_release`:
+    /// more of them than one read returns (#1184). The totals and the
+    /// features count every payment.
+    pub partial: bool,
 }
 
 /// An event's amount: its `revenue` property, else its `value` (#231).
@@ -75,6 +80,24 @@ pub(crate) fn shown(
     }
 }
 
+/// The currency an amount in `cur` is shown in, in SQL: [`shown`]'s rule.
+fn shown_sql(settings: Option<&openlens_featuremap::RevenueSettings>, cur: &str) -> Result<String> {
+    let Some(s) = settings else {
+        return Ok(format!("coalesce({cur}, '?')"));
+    };
+    let into = lit(&s.currency)?;
+    let list = s
+        .rates
+        .keys()
+        .chain([&s.currency])
+        .map(|c| lit(c))
+        .collect::<Result<Vec<_>>>()?
+        .join(", ");
+    Ok(format!(
+        "CASE WHEN {cur} IS NULL OR {cur} IN ({list}) THEN {into} ELSE {cur} END"
+    ))
+}
+
 /// Revenue of a project, or None when no success event carries an amount.
 pub async fn revenue(
     q: &QueryEngine,
@@ -101,27 +124,53 @@ pub async fn revenue(
         .join(", ");
     let amount = AMOUNT;
     let cur = CURRENCY;
+    let settings = m.revenue.as_ref();
+    // Added up in SQL (#1184): the rows follow the features, roles, releases
+    // and currencies, not the payments. An amount too large to be a number
+    // is no payment.
+    let paid = format!(
+        "(SELECT * FROM (SELECT event, coalesce(role, '(none)') AS role, \
+          coalesce(release, '(none)') AS release, distinct_id, {cur} AS cur, {amount} AS amt \
+          FROM {src} WHERE {w} AND event IN ({list})) r \
+          WHERE amt BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308) AS paid"
+    );
+    // The features' rows first: they hold every payment once.
     let sql = format!(
-        "SELECT event, role, release, distinct_id, {cur} AS cur, {amount} AS amt FROM {src} \
-         WHERE {w} AND event IN ({list}) AND {amount} IS NOT NULL LIMIT 500000"
+        "SELECT cur, event, role, release, sum(amt) AS amt, count(*) AS orders FROM {paid} \
+         GROUP BY GROUPING SETS ((cur, event), (cur, role), (cur, release)) \
+         ORDER BY event IS NULL, orders DESC, role, release, cur LIMIT {ASK}"
+    );
+    let payers_sql = format!(
+        "SELECT shown, count(DISTINCT distinct_id) AS n FROM \
+         (SELECT distinct_id, {shown} AS shown FROM {paid}) s GROUP BY shown",
+        shown = shown_sql(settings, "cur")?,
     );
     let active_sql =
         format!("SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {USER}");
-    let (rows, active) = futures::join!(q.sql(project, &sql), q.sql(project, &active_sql));
-    let rows = rows?.rows;
+    let (rows, payers, active) = futures::join!(
+        q.sql(project, &sql),
+        q.sql(project, &payers_sql),
+        q.sql(project, &active_sql)
+    );
+    let rows = rows?;
+    let partial = cut(&rows);
+    let rows = rows.rows;
     if rows.is_empty() {
         return Ok(None);
     }
+    let payers: BTreeMap<String, i64> = payers?
+        .rows
+        .iter()
+        .filter_map(|r| Some((text(r, "shown")?, int(r, "n"))))
+        .collect();
     let active = active?.rows.first().map_or(0, |r| int(r, "n")).max(1);
-    let settings = m.revenue.as_ref();
     let feature_of = |event: &str| -> String {
         successes
             .iter()
             .find(|(_, s)| s == event)
             .map_or_else(|| event.to_owned(), |(k, _)| k.clone())
     };
-    let mut totals: BTreeMap<String, (f64, i64, std::collections::HashSet<String>)> =
-        BTreeMap::new();
+    let mut totals: BTreeMap<String, (f64, i64)> = BTreeMap::new();
     let mut by_f: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut by_r: BTreeMap<(String, String), f64> = BTreeMap::new();
     let mut by_rel: BTreeMap<(String, String), f64> = BTreeMap::new();
@@ -130,32 +179,22 @@ pub async fn revenue(
         let Some(amt) = r.get("amt").and_then(serde_json::Value::as_f64) else {
             continue;
         };
-        if !amt.is_finite() {
-            continue;
-        }
         let raw_cur = text(r, "cur");
         let (c, v) = shown(settings, raw_cur.clone(), amt);
         if raw_cur.is_some_and(|rc| rc != c) {
             converted = true;
         }
-        let t = totals.entry(c.clone()).or_default();
-        t.0 += v;
-        t.1 += 1;
-        if let Some(id) = text(r, "distinct_id") {
-            t.2.insert(id);
+        // One of the three is set: the grouping the row belongs to.
+        if let Some(event) = text(r, "event") {
+            let t = totals.entry(c.clone()).or_default();
+            t.0 += v;
+            t.1 += int(r, "orders");
+            *by_f.entry((feature_of(&event), c)).or_default() += v;
+        } else if let Some(role) = text(r, "role") {
+            *by_r.entry((role, c)).or_default() += v;
+        } else if let Some(release) = text(r, "release") {
+            *by_rel.entry((release, c)).or_default() += v;
         }
-        *by_f
-            .entry((feature_of(&text(r, "event").unwrap_or_default()), c.clone()))
-            .or_default() += v;
-        *by_r
-            .entry((
-                text(r, "role").unwrap_or_else(|| "(none)".into()),
-                c.clone(),
-            ))
-            .or_default() += v;
-        *by_rel
-            .entry((text(r, "release").unwrap_or_else(|| "(none)".into()), c))
-            .or_default() += v;
     }
     let flat = |m: BTreeMap<(String, String), f64>| {
         let mut v: Vec<(String, String, f64)> =
@@ -166,11 +205,11 @@ pub async fn revenue(
     };
     let mut t: Vec<Money> = totals
         .into_iter()
-        .map(|(currency, (total, orders, payers))| Money {
+        .map(|(currency, (total, orders))| Money {
+            payers: payers.get(&currency).copied().unwrap_or(0),
             currency,
             total,
             orders,
-            payers: payers.len() as i64,
             per_active_user: total / active as f64,
         })
         .collect();
@@ -181,5 +220,49 @@ pub async fn revenue(
         by_role: flat(by_r),
         by_release: flat(by_rel),
         converted,
+        partial,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::whole::tests::{engine, event};
+
+    /// Payments past the engine's rows are added up, each payer once per
+    /// currency shown (#1184).
+    #[tokio::test]
+    async fn every_payment_counts_past_the_row_limit() {
+        let all: Vec<_> = (0..12)
+            .map(|i| {
+                // Three people pay four times each, half of it in dollars.
+                let mut e = event(&format!("u{}", i % 3), &format!("s{i}"), "paid");
+                let cur = if i % 2 == 0 { "EUR" } else { "USD" };
+                e.properties = format!("{{\"revenue\":10,\"currency\":\"{cur}\"}}");
+                e.role = Some("admin".into());
+                e
+            })
+            .collect();
+        let map = |more: &str| {
+            let base = "features:\n  - key: pay\n    name: Pay\n    success: paid\n    entry: { routes: ['/pay'] }\n";
+            openlens_featuremap::parse(&format!("{more}{base}"))
+                .map
+                .unwrap()
+        };
+        let (_dir, q) = engine(&all, 6);
+        let f = Filters::default();
+        let own = revenue(&q, "p", Some(&map("")), &f).await.unwrap().unwrap();
+        let each: Vec<_> = own.totals.iter().map(|t| (t.orders, t.payers)).collect();
+        assert_eq!(each, [(6, 3), (6, 3)], "{own:?}");
+        let one = map("revenue: { currency: EUR, rates: { USD: 0.5 } }\n");
+        let one = revenue(&q, "p", Some(&one), &f).await.unwrap().unwrap();
+        assert!(one.converted && !one.partial, "{one:?}");
+        let t = &one.totals[0];
+        assert_eq!((one.totals.len(), t.orders, t.payers), (1, 12, 3));
+        assert!((t.total - 90.0).abs() < 1e-9, "{one:?}");
+        for by in [&one.by_feature, &one.by_role, &one.by_release] {
+            assert!((by[0].2 - t.total).abs() < 1e-9, "{one:?}");
+        }
+    }
 }

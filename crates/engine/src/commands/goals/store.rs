@@ -59,10 +59,12 @@ pub(super) fn edit<L: Serialize + DeserializeOwned, T>(
         .map_err(|e| Error::Storage(e.to_string()))?
 }
 
-/// The goals, for a page that has no way to say that they could not be
-/// read: none then.
-pub(crate) fn load(meta: &Meta, project: &str) -> Vec<Goal> {
-    read(meta, project, GOALS).unwrap_or_default()
+/// The goals.
+///
+/// # Errors
+/// They cannot be read: that is not a project without goals.
+pub(crate) fn stored(meta: &Meta, project: &str) -> Result<Vec<Goal>, Error> {
+    read(meta, project, GOALS)
 }
 
 /// The open objectives whose period ended before `today`: whether there

@@ -256,6 +256,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
                 }
+                @for x in &v.ctx.partial { p.muted.small { (crate::features::ticks(x)) "." } }
                 @if !v.ctx.candidates.is_empty() {
                     (shapes(v.p.id, &v.ctx.candidates, 0))
                 }

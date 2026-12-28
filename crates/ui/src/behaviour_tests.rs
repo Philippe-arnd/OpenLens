@@ -231,10 +231,12 @@ fn forms_draw_a_longer_funnel_bar_for_a_field_more_sessions_reach() {
         starts: 10,
         submits: 4,
         fields: vec![field("email", 9), field("phone", 3)],
+        partial: true,
         ..FormStats::default()
     }];
     let html = forms(&demo(), &Board::default(), &Filters::default(), &list).into_string();
     clean(&html);
+    assert!(html.contains("Counted on part of the sessions"));
     assert_eq!(html.matches("class=\"card table-card\"").count(), 1);
     let w = bar_widths(&html);
     assert_eq!(w.len(), 2);
@@ -258,6 +260,7 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
         links: vec![link(0, "search", SUCCESS, 6), link(0, "search", EXIT, 4)],
         sessions: 10,
         succeeded: 6,
+        partial: true,
     };
     let html = flows(
         &demo(),
@@ -270,6 +273,7 @@ fn feature_flow_colours_nodes_by_class_and_keeps_the_table_as_a_disclosure() {
     )
     .into_string();
     clean(&html);
+    assert!(html.contains("Measured on part of the sessions"));
     assert!(html.contains("class=\"node s0\"") && html.contains("class=\"node ok\""));
     assert!(html.contains("<details class=\"card disclose flow-table\""));
     assert!(part(&html, "<details", "</details>").contains("As a table"));

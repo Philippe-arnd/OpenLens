@@ -125,7 +125,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "propose_action",
             effect: Effect::ReadOnly,
-            description: "Propose to work on a next action (its id from next_actions), with what a person needs to decide: a note on what you plan, the options and their costs, your recommendation, the files it would touch, your prediction. It also answers an action in `needs_evidence`. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing. A dismissed action cannot be proposed until its dismissal ends.",
+            description: "Propose to work on a next action (its id from next_actions), with what a person needs to decide: a note on what you plan, the options and their costs, your recommendation, the files it would touch, your prediction. It also answers an action in `needs_evidence`, with a `write` token. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing, except that a `write` token replaces the proposal of a `read` one. A dismissed action cannot be proposed until its dismissal ends.",
             input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500},"options":{"description":"The ways to act worth choosing between: ship it, a cheaper test, wait for more evidence","type":"array","maxItems":4,"items":{"type":"object","properties":{"what":{"description":"What would be done","type":"string","maxLength":500},"cost":{"description":"What it costs: your estimate, in work or risk","type":"string","maxLength":500}},"required":["what"],"additionalProperties":false}},"recommendation":{"description":"Which option you advise, and why","type":"string","maxLength":500},"paths":{"description":"The files the change would touch, from the repository root: OpenLens adds the features and people that is","type":"array","items":{"type":"string"}},"prediction":crate::mcp_learnings::prediction()})),"required":["id"]}),
         },
         ToolSpec {
@@ -161,7 +161,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "portfolio",
             effect: Effect::ReadOnly,
-            description: "Every project the token may see on one page (#717), by the highest priority the author of an open finding gave, then by activity (reach). Per project: `outcomes` over the last 7 days (rolling, the board's default window too (D-161), so a deploy does not empty them; `window` says so): `reach` users, `sessions`, `value` the task completion rate (completed ÷ started tasks; the share of sessions with a completed task when the map declares no success event, `value_is_completion` false), `retention` churn rate (the churn window), `quality` share of sessions with an error, `speed_ms` LCP p75, `mood` how people feel (the mood check's net score with its range, absent when the app never asked); `value` and `quality` are null without a session, `not_enough_data` then says why (read them with `sessions`), `latest_release` (release, `verdict`: the conclusion of its finding, `not_analysed` without one, and its reason), `goals_missed` and `worst_goal` (last hourly snapshot), `open_incidents`, `finding` (the first open finding on production, as recorded), `open_findings` (how many), `last_analysis` (when and by whom, null when nobody analysed the project: that says nothing about how it does) and `board_url`. Read from each project's board as last computed, never computed for this call: a project whose board is not kept yet has `computing: true`, no numbers, and `last_compute_secs` (how long it took last time) when known; `board_age_secs` says how old the numbers are.",
+            description: "Every project the token may see on one page (#717), by the highest priority the author of an open finding gave, then by activity (reach). Per project: `outcomes` over the last 7 days (rolling, the board's default window too (D-161), so a deploy does not empty them; `window` says so): `reach` users, `sessions`, `value` the task completion rate (completed ÷ started tasks; the share of sessions with a completed task when the map declares no success event, `value_is_completion` false), `retention` churn rate (the churn window), `quality` share of sessions with an error, `speed_ms` LCP p75, `mood` how people feel (the mood check's net score with its range, absent when the app never asked); `value` and `quality` are null without a session, `not_enough_data` then says why (read them with `sessions`), `latest_release` (release, `verdict`: the conclusion of its finding, `not_analysed` without one, and its reason), `goals_missed` and `worst_goal` (last hourly snapshot; `goals_unavailable` says why they could not be read, and 0 then says nothing), `open_incidents`, `finding` (the first open finding on production, as recorded), `open_findings` (how many), `last_analysis` (when and by whom, null when nobody analysed the project: that says nothing about how it does) and `board_url`. Read from each project's board as last computed, never computed for this call: a project whose board is not kept yet has `computing: true`, no numbers, and `last_compute_secs` (how long it took last time) when known; `board_age_secs` says how old the numbers are.",
             input_schema: json!({"type":"object","properties":{}}),
         },
         ToolSpec {
@@ -284,7 +284,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_ticket_target",
             effect: Effect::Destructive,
-            description: "Set the project's GitHub repository (owner/name); empty unsets it. The issues recorded on it with `record_ticket` are read to know when they close and get the finding on them as a comment, and the findings on its releases are written back to it. OpenLens opens no issue. The GitHub token is set by a person on the Tickets page.",
+            description: "Set the project's GitHub repository (owner/name); empty unsets it. The issues recorded on it with `record_ticket` are read to know when they close and get the finding on them as a comment, and the findings on its releases are written back to it. OpenLens opens no issue. Every project shares the GitHub token, which a person sets on the Tickets page, so this needs an admin token for every project: with another one, file `tickets.target` with `request_approval`.",
             input_schema: json!({"type":"object","properties":with(json!({"repo":{"description":"The GitHub repository as owner/name; empty unsets it","type":"string"}})),"required":["repo"]}),
         },
         ToolSpec {
@@ -300,8 +300,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "churn",
             effect: Effect::ReadOnly,
-            description: "Who leaves and why (report): churn rate, net change, churned per week, survival and median lifetime, the last feature or page before leaving, errors on the last day, what differs between those who left and those who stayed (`comparisons`, each with both sizes, the difference and its range), a suggested churn_after_days with the number of gaps between active days it rests on (`suggested_from`), and the quiet users your `idle_days` and `min_drop` keep (everyone who has not churned without them, 100 at most, `quiet_matched` counts them); and the win-back flags made from such a list, with how many treated and held-out users were active in the last 7 days (winback_flags).",
-            input_schema: json!({"type":"object","properties":with(json!({
+            description: "Who leaves and why (report): churn rate, net change, churned per week, survival and median lifetime, the last feature or page before leaving, errors on the last day, what differs between those who left and those who stayed (`comparisons`, each with both sizes, the difference and its range), a suggested churn_after_days with the number of gaps between active days it rests on (`suggested_from`), and the quiet users your `idle_days` and `min_drop` keep (everyone who has not churned without them, 100 at most, `quiet_matched` counts them); and the win-back flags made from such a list, with how many treated and held-out users were active in the last 7 days (winback_flags). `env`, `role` and `release` filter both.",
+            input_schema: json!({"type":"object","properties":filtered(json!({
                 "idle_days":{"description":"Quiet users: without activity for this many days or more, 0 to 90","type":"integer","minimum":0,"maximum":90},
                 "min_drop":{"description":"Quiet users: active on this many fewer days or more in the last churn window than in the one before, 0 to 90","type":"integer","minimum":0,"maximum":90}
             }))}),
@@ -309,8 +309,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "create_winback_flag",
             effect: Effect::Additive,
-            description: "Make a flag, off, listing the quiet users your limits keep (`idle_days`, `min_drop` or both: at least one is needed, check them with `churn` first) with a control group held out, for a win-back nudge behind openlens.isEnabled(key). Switch it on with update_flag; churn then compares the two groups.",
-            input_schema: json!({"type":"object","properties":with(json!({
+            description: "Make a flag, off, listing the quiet users your limits keep (`idle_days`, `min_drop` or both: at least one is needed, check them with `churn` first and give the same `env`, `role` and `release`) with a control group held out, for a win-back nudge behind openlens.isEnabled(key). Switch it on with update_flag; churn then compares the two groups.",
+            input_schema: json!({"type":"object","properties":filtered(json!({
                 "idle_days":{"description":"Users without activity for this many days or more, 0 to 90","type":"integer","minimum":0,"maximum":90},
                 "min_drop":{"description":"Users active on this many fewer days or more in the last churn window than in the one before, 0 to 90","type":"integer","minimum":0,"maximum":90},
                 "holdout":{"description":"Share of these users held out as the control group, 0 to 50 % (default: 20)","type":"integer","minimum":0,"maximum":50}
@@ -336,7 +336,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "forms",
             effect: Effect::ReadOnly,
-            description: "The app's forms, the most abandoned first: sessions that started and submitted each, median time to fill, and per field the sessions, the abandons where it was the last field touched, corrections and median time; a session that gave up, to replay.",
+            description: "The app's forms, the most abandoned first: sessions that started and submitted each, median time to fill, and per field the sessions, the abandons where it was the last field touched, corrections and median time; a session that gave up, to replay. `partial`: counted on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
             input_schema: json!({"type":"object","properties":filtered(json!({}))}),
         },
         ToolSpec {
@@ -366,6 +366,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":with(json!({
                 "feature":{"description":"One feature key of the map (default: every feature)","type":"string"},
                 "days":{"description":"Days of the period, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},
+                "env":{"type":"string"},
                 "limit":{"description":"Latest texts listed, 1 to 200 (default: 20)","type":"integer","minimum":1,"maximum":200}
             }))}),
         },
@@ -410,6 +411,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "sort":{"description":"Column to sort by: users (default, most first), active (lowest share first), change (largest fall first), churned (highest share first), last_active (longest ago first) or name","type":"string","enum":["users","active","change","churned","last_active","name"]},
                 "idle_days":{"description":"Only the accounts without activity for this many days or more, 0 to 60","type":"integer","minimum":0,"maximum":60},
                 "min_drop":{"description":"Only the accounts whose share of active users fell by this many points or more, 0 to 100","type":"number","minimum":0,"maximum":100},
+                "env":{"type":"string"},
                 "limit":{"description":"Accounts listed, 1 to 500 (default: 50)","type":"integer","minimum":1,"maximum":500}
             }))}),
         },
@@ -521,7 +523,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "flows",
             effect: Effect::ReadOnly,
-            description: "How sessions move between features, step by step: the nodes of each step and the links between them with their sessions, and how many sessions reached a success event. `from` (a feature key) starts at its first use; `to: success` keeps the sessions that reached one.",
+            description: "How sessions move between features, step by step: the nodes of each step and the links between them with their sessions, and how many sessions reached a success event. `from` (a feature key) starts at its first use; `to: success` keeps the sessions that reached one. `partial`: measured on part of the 30 days' sessions, each of them whole, because there are more of them than one read returns.",
             input_schema: json!({"type":"object","properties":filtered(json!({
                 "from":{"description":"A feature key: start the flows at its first use","type":"string"},
                 "to":{"description":"success keeps only the sessions that reached a success event","type":"string","enum":["success"]}
@@ -608,10 +610,9 @@ fn update_flag(c: &dyn Api, args: &Value) -> Result<Value, String> {
 }
 
 fn churn(c: &dyn Api, args: &Value) -> Result<Value, String> {
-    let mut path = at(args, "/churn");
-    add_numbers(&mut path, args, &["idle_days", "min_drop"]);
-    let report = get(c, &path)?;
-    let flags = get(c, &at(args, "/churn/flags"))?;
+    let limits = ["idle_days", "min_drop"];
+    let report = get(c, &numbered(args, "/churn", FILTERS, &limits))?;
+    let flags = get(c, &query(args, "/churn/flags", FILTERS))?;
     Ok(json!({ "report": report, "winback_flags": flags["flags"] }))
 }
 
@@ -809,6 +810,9 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 "holdout": holdout,
                 "idle_days": args.get("idle_days"),
                 "min_drop": args.get("min_drop"),
+                "env": s(args, "env"),
+                "role": s(args, "role"),
+                "release": s(args, "release"),
             });
             send(c, "POST", &at(args, "/churn/flags"), Some(body))
         }

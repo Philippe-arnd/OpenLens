@@ -727,6 +727,29 @@ async fn goals_part_two_guardrails_objectives_and_the_api() {
     assert!(digest.contains("## Goals"), "{digest}");
 }
 
+/// #1188: who came back is counted under the roles the map names, as the
+/// churn report counts them.
+#[tokio::test]
+async fn win_back_flags_follow_the_roles_of_the_map() {
+    let h = harness();
+    let meta = &h.state.meta;
+    let map = "roles:\n  - key: staff\n    match: [owner]\nfeatures:\n  - key: notes\n    name: Notes\n    entry: { routes: ['/notes'] }\n";
+    meta.save_feature_map("default", map).unwrap();
+    let back = r#"{"key":"back","enabled":true,"rollout":100,"users":["u1"]}"#;
+    meta.save_flag("default", "back", back).unwrap();
+    let body = serde_json::json!({ "key": h.key, "batch": [
+        {"event": "$pageview", "distinct_id": "u1", "properties": {"$pathname": "/notes", "$role": "owner"}}
+    ]});
+    post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    for (role, active) in [("staff", 1), ("owner", 0)] {
+        let uri = format!("/api/projects/default/churn/flags?role={role}");
+        let text = body_text(get(&h, &uri, None, true).await).await;
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["flags"][0]["treated_active"], active, "{role}: {text}");
+    }
+}
+
 #[tokio::test]
 async fn churn_part_two_cancels_exports_and_win_back_flags() {
     let h = harness();
@@ -750,7 +773,7 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
     let mut batch = Vec::new();
     // "=evil": quiet for 10 of 14 days and slowing down.
     for d in [27, 26, 25, 20, 18, 10] {
-        batch.push(serde_json::json!({"event": "$pageview", "distinct_id": "=evil,\"x\"", "timestamp": ts(d), "properties": {"$pathname": "/notes"}}));
+        batch.push(serde_json::json!({"event": "$pageview", "distinct_id": "=evil,\"x\"", "timestamp": ts(d), "properties": {"$pathname": "/notes", "$role": "owner"}}));
     }
     batch.push(serde_json::json!({"event": "$identify", "distinct_id": "=evil,\"x\"", "timestamp": ts(27), "properties": {"$role": "owner"}}));
     // "quitter" cancels explicitly, yesterday.
@@ -842,4 +865,49 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
     assert_eq!((f.enabled, f.holdout, f.users.len()), (false, 30, 1));
     let page = body_text(get(&h, "/p/default/churn?idle_days=8", Some(&owner), false).await).await;
     assert!(page.contains("Win-back flags"));
+    // #1188: the API's flag lists the users its report lists, filter by
+    // filter.
+    for (k, v, listed) in [
+        ("role", "owner", 1),
+        ("role", "viewer", 0),
+        ("env", "staging", 0),
+    ] {
+        let uri = format!("/api/projects/default/churn?idle_days=8&{k}={v}");
+        let text = body_text(get(&h, &uri, None, true).await).await;
+        let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(report["quiet_matched"], listed, "{k}={v}: {text}");
+        let mut body = serde_json::json!({ "idle_days": 8 });
+        body[k] = v.into();
+        let r = router(h.state.clone())
+            .oneshot(
+                Request::post("/api/projects/default/churn/flags")
+                    .header("authorization", "Bearer adm_test")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        if listed == 0 {
+            assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{k}={v}");
+            continue;
+        }
+        assert_eq!(r.status(), StatusCode::OK, "{k}={v}");
+        let made: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+        let flags = openlens_server::flags_for_tests(&h.state, "default").await;
+        let f = flags.iter().find(|f| made["flag"] == f.key.as_str());
+        assert_eq!(f.unwrap().users, ["=evil,\"x\""], "{k}={v}");
+    }
+    // Who came back counts under the filters asked for: this person was
+    // active this week, in production only.
+    let back = r#"{"key":"back","enabled":true,"rollout":100,"users":["quitter"]}"#;
+    h.state.meta.save_flag("default", "back", back).unwrap();
+    for (query, active) in [("", 1), ("?env=production", 1), ("?env=staging", 0)] {
+        let uri = format!("/api/projects/default/churn/flags{query}");
+        let text = body_text(get(&h, &uri, None, true).await).await;
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut flags = v["flags"].as_array().unwrap().iter();
+        let f = flags.find(|f| f["flag"] == "back").unwrap();
+        assert_eq!(f["treated_active"], active, "{query}: {text}");
+    }
 }

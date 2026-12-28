@@ -1,8 +1,9 @@
 //! What an approval request may hold (#804, D-130): a fixed allow-list of
 //! commands, as small as possible: only what makes something public,
 //! sends data outside or changes what the app's users see (the mood
-//! check, #1083, D-177; a standing order, #1090, D-234). Each request is checked by the target command's
-//! own parser and checks when it is filed and again when a person
+//! check, #1083, D-177; a standing order, #1090, D-234; the project's
+//! GitHub repository, D-254). Each request is checked by the target
+//! command's own parser and checks when it is filed and again when a person
 //! approves it, described in one plain sentence written here (never the
 //! agent's words), and run as the approving person.
 //!
@@ -19,7 +20,7 @@ use serde_json::Value;
 
 use super::super::{
     Caller, Command, Error, Host, alert_channels, announcements, instance_status_page, mood,
-    orders, status_page,
+    orders, status_page, tickets,
 };
 
 /// The commands a request may hold, and nothing else.
@@ -30,6 +31,7 @@ pub const ALLOWED: &[&str] = &[
     "announcements.send",
     "mood.set",
     "orders.set",
+    "tickets.target",
 ];
 
 /// Input fields that carry a secret, besides the alert channels' own
@@ -234,6 +236,23 @@ pub(super) fn prepare<H: Host>(
                 input: value(&o.input)?,
             })
         }
+        "tickets.target" => {
+            let mut i: tickets::TargetInput = parse(command, &in_project(input, &p.id))?;
+            i.repo = tickets::repository(&i.repo)?.to_owned();
+            let description = if i.repo.is_empty() {
+                "Unlink this project's GitHub repository: its issues and releases are no longer read or written to.".to_owned()
+            } else {
+                format!(
+                    "Link the GitHub repository {} to this project. With the GitHub token every project shares, OpenLens reads its issues, commits and pull requests, and writes the findings on them.",
+                    i.repo
+                )
+            };
+            Ok(Prepared {
+                description,
+                input: value(&i)?,
+                target: "repository".into(),
+            })
+        }
         _ => Err(Error::Invalid(format!(
             "`{}` cannot be requested: a request holds one of {}",
             command.chars().take(64).collect::<String>(),
@@ -302,6 +321,14 @@ pub(super) async fn run<H: Host>(
             orders::Set::run(host, caller, parse(command, input)?).await?;
             Ok("The standing order is on. See it in Next actions.".into())
         }
+        "tickets.target" => {
+            let repo = tickets::SetTarget::run(host, caller, parse(command, input)?).await?;
+            Ok(if repo.is_empty() {
+                "No GitHub repository is linked any more.".into()
+            } else {
+                format!("The GitHub repository {repo} is linked.")
+            })
+        }
         _ => Err(Error::Invalid(format!(
             "`{}` cannot be run from a request",
             command.chars().take(64).collect::<String>()
@@ -331,6 +358,6 @@ mod tests {
         ] {
             assert!(!ALLOWED.contains(&gone), "{gone}");
         }
-        assert_eq!(ALLOWED.len(), 6);
+        assert_eq!(ALLOWED.len(), 7);
     }
 }

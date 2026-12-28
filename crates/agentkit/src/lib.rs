@@ -31,6 +31,8 @@ mod verify;
 #[cfg(test)]
 mod agent_kit_tests;
 #[cfg(test)]
+mod mcp_declared;
+#[cfg(test)]
 mod mcp_parity;
 
 pub use agent_kit::keep_it_running;

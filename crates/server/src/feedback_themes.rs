@@ -44,29 +44,28 @@ pub(crate) fn spawn(state: AppState) {
 }
 
 /// One pass over every project whose themes are on and were not grouped
-/// today. Nothing runs without a model.
+/// today. Without a model nothing is sent, and the themes there are still
+/// lose what was erased.
 pub(crate) async fn pass(state: &AppState) {
-    let Some(cfg) = llm::config(state) else {
-        return;
-    };
+    let cfg = llm::config(state);
     let Ok(projects) = state.meta.projects() else {
         return;
     };
     for p in projects {
         if themes::is_on(&state.meta, &p.id) {
-            project(state, &cfg, &p.id).await;
+            project(state, cfg.as_ref(), &p.id).await;
         }
     }
 }
 
 /// Group one project's new texts, once a day: production's texts of the
 /// last 90 days, one request per feature with 10 texts or more and texts
-/// never sent.
-async fn project(state: &AppState, cfg: &llm::Config, id: &str) {
+/// never sent; none without a model.
+async fn project(state: &AppState, cfg: Option<&llm::Config>, id: &str) {
     let now = chrono::Utc::now();
     let today = now.format("%Y-%m-%d").to_string();
     let mut store = themes::load(&state.meta, id);
-    if store.day == today {
+    if store.day == today || (cfg.is_none() && store.features.is_empty()) {
         return;
     }
     // Before the texts are read: an erasure from here on may concern them.
@@ -107,6 +106,10 @@ async fn project(state: &AppState, cfg: &llm::Config, id: &str) {
             todo.push((k.clone(), new));
         }
     }
+    let Some(cfg) = cfg else {
+        finish(state, id, &store, erasures);
+        return;
+    };
     todo.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
     let mut notes: Vec<String> = Vec::new();
     if todo.len() > MAX_FEATURES {

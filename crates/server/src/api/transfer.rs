@@ -12,7 +12,8 @@ use super::*;
 /// `$identify` as `$created_at`. Any other line is an event (`event`, `distinct_id`,
 /// `timestamp`, `properties`), e.g. a past success event. Every imported
 /// event carries `$backfill: true`. A chunk whose SHA-256 was already
-/// imported is refused with 409, so re-running a backfill is safe.
+/// imported is refused with 409, so re-running a backfill is safe. A chunk
+/// that gave no event and no person is not kept as imported (#1187).
 pub(super) async fn import(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -141,6 +142,10 @@ pub(super) async fn import(
     let pid = p.id.clone();
     let n_persons = persons.len();
     let stored = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        // Nothing was taken: sent again, it must not read as imported.
+        if events.is_empty() && persons.is_empty() {
+            return st.meta.forget_import(&pid, &sha).map_err(|e| e.to_string());
+        }
         // The imported people and the identity of the events: one write (#510).
         let seen: Vec<openlens_meta::Seen<'_>> = persons
             .iter()

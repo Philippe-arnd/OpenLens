@@ -133,17 +133,146 @@ fn deadlines_in_releases_use_the_median_gap() {
     assert_eq!(deadline_in_releases(&firsts[..1], 3, today), None);
 }
 
+/// DAU, MAU and stickiness as they are defined, on (user, day) pairs:
+/// what the counts made in SQL must give.
+fn by_hand(pairs: &[(String, NaiveDate)], today: NaiveDate) -> [Vec<(String, f64)>; 3] {
+    let distinct = |from: NaiveDate, to: NaiveDate| {
+        let of: BTreeSet<&str> = pairs
+            .iter()
+            .filter(|(_, d)| (from..=to).contains(d))
+            .map(|(u, _)| u.as_str())
+            .collect();
+        of.len() as f64
+    };
+    let day = chrono::Duration::days;
+    let mut out = [Vec::new(), Vec::new(), Vec::new()];
+    for back in (0..12).rev() {
+        let wk = monday(today) - day(7 * back);
+        let month = distinct(wk - day(21), wk + day(6));
+        if month == 0.0 {
+            continue;
+        }
+        let days: Vec<NaiveDate> = (0..7).map(|i| wk + day(i)).collect();
+        let past: Vec<f64> = days
+            .iter()
+            .filter(|d| **d <= today)
+            .map(|d| distinct(*d, *d))
+            .collect();
+        let dau = past.iter().sum::<f64>() / past.len() as f64;
+        for (series, v) in out.iter_mut().zip([dau, month, dau / month]) {
+            series.push((wk.format("%Y-%m-%d").to_string(), v));
+        }
+    }
+    out
+}
+
+/// The weekly users, adoption and success are those of every user, past
+/// the engine's rows (#1184).
+#[tokio::test]
+async fn weekly_users_are_right_past_the_row_limit() {
+    use crate::whole::tests::{engine, event};
+    let now = chrono::Utc::now();
+    let mut all = Vec::new();
+    for u in 0..30_i64 {
+        // Each comes back at their own pace, for as long as they stay.
+        for ago in (u % 5..100 - u).step_by(1 + u as usize % 9) {
+            let mut e = event(&format!("u{u}"), &format!("s{u}-{ago}"), "$pageview");
+            e.timestamp = now - chrono::Duration::days(ago);
+            // Two in three open the export, one of them finishes it.
+            e.feature = (u % 3 > 0).then(|| "export".to_owned());
+            if u % 3 == 1 {
+                e.event = "exported".into();
+            }
+            all.push(e);
+        }
+    }
+    let pairs: Vec<(String, NaiveDate)> = all
+        .iter()
+        .map(|e| (e.distinct_id.clone(), e.timestamp.date_naive()))
+        .collect();
+    let map = openlens_featuremap::parse(
+        "features:\n  - key: export\n    name: Export\n    success: exported\n    entry: { routes: ['/export'] }\n",
+    )
+    .map
+    .unwrap();
+    assert!(all.len() > 200, "more rows than the engine returns here");
+    let (_dir, q) = engine(&all, 200);
+    let w = weekly(&q, "p", Some(&map), &Filters::default())
+        .await
+        .unwrap();
+    let near = |got: &[(String, f64)], want: &[(String, f64)]| {
+        assert_eq!(got.len(), want.len(), "{got:?} {want:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(g.0 == w.0 && (g.1 - w.1).abs() < 1e-9, "{g:?} {w:?}");
+        }
+    };
+    let [dau, mau, stickiness] = by_hand(&pairs, now.date_naive());
+    near(&w.dau, &dau);
+    near(&w.mau, &mau);
+    near(&w.stickiness, &stickiness);
+    // The users of each week, by hand: all, with the export, done with it.
+    let users = |wk: &str, keep: &dyn Fn(i64) -> bool| {
+        let wk = NaiveDate::parse_from_str(wk, "%Y-%m-%d").unwrap();
+        let of: BTreeSet<&str> = pairs
+            .iter()
+            .filter(|(_, d)| monday(*d) == wk)
+            .filter(|(u, _)| keep(u[1..].parse().unwrap()))
+            .map(|(u, _)| u.as_str())
+            .collect();
+        of.len() as f64
+    };
+    for (wk, share) in &w.adoption["export"] {
+        let want = users(wk, &|u| u % 3 > 0) / users(wk, &|_| true);
+        assert!((share - want).abs() < 1e-9, "{wk}: {share} {want}");
+    }
+    let (first, last) = (&w.success["export"][0], w.success["export"].last());
+    assert!(last.is_some_and(|l| l.0 > first.0), "oldest first");
+    for (wk, share) in &w.success["export"][1..] {
+        let want = users(wk, &|u| u % 3 == 1) / users(wk, &|u| u % 3 > 0);
+        assert!((share - want).abs() < 1e-9, "{wk}: {share} {want}");
+    }
+}
+
+/// The keys of the largest map do not fit in a query: the series are read
+/// all the same (#1184).
+#[tokio::test]
+async fn the_largest_map_has_its_weekly_series() {
+    use crate::whole::tests::{engine, event};
+    let key = |i: usize| format!("feature-with-a-long-name-{i:03}");
+    let mut yaml = String::from("features:\n");
+    for i in 0..openlens_featuremap::MAX_FEATURES {
+        yaml.push_str(&format!(
+            "  - key: {}\n    name: F{i}\n    success: done-{i}\n    entry: {{ routes: ['/f{i}'] }}\n",
+            key(i)
+        ));
+    }
+    let map = openlens_featuremap::parse(&yaml).map.unwrap();
+    let (_dir, q) = engine(&[event("u1", "s1", "done-7")], 100);
+    let w = weekly(&q, "p", Some(&map), &Filters::default())
+        .await
+        .unwrap();
+    assert!((w.adoption_now[&key(7)] - 1.0).abs() < 1e-9);
+    assert!((w.success[&key(7)][0].1 - 1.0).abs() < 1e-9);
+}
+
+/// A week under way is averaged over its days so far, and the weeks with
+/// nobody in their four weeks are left out.
 #[test]
 fn weekly_users_fold_into_dau_mau_and_stickiness() {
-    let today = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap_or_default(); // a Wednesday
-    let p = |u: &str, d: &str| (u.to_owned(), d.to_owned());
-    let pairs = vec![
-        p("a", "2026-11-23"),
-        p("b", "2026-11-23"),
-        p("a", "2026-11-24"),
-        p("c", "2026-11-10"),
-    ];
-    let w = fold_users(&pairs, today);
+    let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).unwrap_or_default();
+    let today = day(25); // a Wednesday
+    let of = |daily, users, month| WeekUsers {
+        daily,
+        users,
+        month,
+    };
+    // a and b on Monday, a on Tuesday; c two weeks before.
+    let per_week = BTreeMap::from([
+        (day(9), of(1, 1, 1)),
+        (day(16), of(0, 0, 1)),
+        (day(23), of(3, 2, 3)),
+    ]);
+    let w = fold_users(&per_week, today);
     let empty = (String::new(), 0.0);
     let last = w.dau.last().unwrap_or(&empty);
     assert_eq!(last.0, "2026-11-23");
@@ -185,20 +314,22 @@ fn revenue_in_several_currencies_is_refused_unless_the_rates_convert_it() {
 #[test]
 fn adoption_is_a_share_of_the_same_weeks_active_users() {
     let today = NaiveDate::from_ymd_opt(2026, 11, 25).unwrap_or_default();
-    let p = |u: &str, d: &str| (u.to_owned(), d.to_owned());
-    let pairs = vec![
-        p("a", "2026-11-23"),
-        p("b", "2026-11-23"),
-        p("c", "2026-11-24"),
-        p("a", "2026-11-16"),
-    ];
+    // Three users this week, one of them there the week before.
+    let week = |d: u32, users: i64| {
+        let w = WeekUsers {
+            users,
+            ..WeekUsers::default()
+        };
+        (NaiveDate::from_ymd_opt(2026, 11, d).unwrap_or_default(), w)
+    };
+    let active = BTreeMap::from([week(16, 1), week(23, 3)]);
     let weekly = vec![
         ("2026-11-23".to_owned(), "search".to_owned(), 1),
         ("2026-11-16".to_owned(), "search".to_owned(), 1),
     ];
     let last30 = vec![("search".to_owned(), 2)];
     let features = vec!["search".to_owned(), "invite".to_owned()];
-    let (series, now) = fold_adoption(&pairs, &weekly, &last30, &features, today);
+    let (series, now) = fold_adoption(&active, 3, &weekly, &last30, &features, today);
     let s = series.get("search").cloned().unwrap_or_default();
     assert!(
         s.last().map_or(0.0, |x| x.1) < s.first().map_or(0.0, |x| x.1),

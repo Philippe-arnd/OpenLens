@@ -6,7 +6,8 @@
 //!
 //! Approving and dismissing are a person's decisions: they are dashboard
 //! forms for admins, not API routes. Proposing posts nothing outside
-//! OpenLens, so a `read` token may propose (`crate::scopes`).
+//! OpenLens, so a `read` token may propose (`crate::scopes`); it takes the
+//! place of nothing a `write` token or a person put there (D-255).
 
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -239,7 +240,8 @@ pub(crate) async fn api_propose(
         return r;
     }
     let body = body.map(|b| b.0).unwrap_or_default();
-    if body.prediction.is_some() && !crate::learnings::may_predict(&state, &headers) {
+    let writes = crate::learnings::may_write(&state, &headers);
+    if body.prediction.is_some() && !writes {
         return crate::apierr::json(
             StatusCode::FORBIDDEN,
             "a prediction needs a token with the write scope; propose without it, or use one",
@@ -254,6 +256,7 @@ pub(crate) async fn api_propose(
         recommendation: body.recommendation,
         paths: body.paths,
         host: crate::public_url(&headers),
+        reader: !writes,
     };
     match cmd::Propose::run(&state, &Caller::default(), input).await {
         Ok(a) => {

@@ -253,7 +253,7 @@ impl Client {
     }
 
     pub(crate) fn sql(&self, project: &str, query: &str) -> Result<Vec<Value>, String> {
-        Api::sql(self, project, query)
+        Api::sql(self, &query_value(project), query)
     }
 }
 
@@ -282,7 +282,11 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::DeleteProject { id, confirm } => {
             let (status, v) = client()?.call(
                 "DELETE",
-                &format!("/api/projects/{id}?confirm={confirm}"),
+                &format!(
+                    "/api/projects/{}?confirm={}",
+                    query_value(id),
+                    query_value(confirm)
+                ),
                 None,
             )?;
             out(&v);
@@ -316,7 +320,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             if *live {
                 let (status, h) = client()?.call(
                     "GET",
-                    &format!("/api/projects/{project}/feature-map/health"),
+                    &format!("/api/projects/{}/feature-map/health", query_value(project)),
                     None,
                 )?;
                 if status != 200 {
@@ -351,7 +355,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 .unwrap_or_default();
             let (status, v) = client()?.call(
                 "PUT",
-                &format!("/api/projects/{project}/feature-map{q}"),
+                &format!("/api/projects/{}/feature-map{q}", query_value(project)),
                 Some(Body::Text(text)),
             )?;
             out(&v);
@@ -363,7 +367,8 @@ fn run(cli: Cli) -> Result<bool, String> {
             let (status, v) = client()?.call(
                 "GET",
                 &format!(
-                    "/api/projects/{project}/feature-map/features/{}",
+                    "/api/projects/{}/feature-map/features/{}",
+                    query_value(project),
                     query_value(key)
                 ),
                 None,
@@ -434,7 +439,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             out: path,
         } => export::run(&client()?, project, from, to, path),
         Command::Annotate { project, note, day } => {
-            let path = format!("/api/projects/{project}/timeline");
+            let path = format!("/api/projects/{}/timeline", query_value(project));
             let (status, v) = match note {
                 Some(n) => client()?.call(
                     "POST",
@@ -451,7 +456,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             let (status, v) = match action {
                 EnvCmd::List { project } => c.call(
                     "GET",
-                    &format!("/api/projects/{project}/environments"),
+                    &format!("/api/projects/{}/environments", query_value(project)),
                     None,
                 )?,
                 EnvCmd::Rule {
@@ -461,7 +466,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     project,
                 } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(json!({
                         "environment_rule": { "host": host, "env": env },
                         "relabel": !no_relabel,
@@ -474,7 +479,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     project,
                 } => c.call(
                     "POST",
-                    &format!("/api/projects/{project}/environments"),
+                    &format!("/api/projects/{}/environments", query_value(project)),
                     Some(Body::Json(
                         json!({ "host": host, "days": days, "dry_run": dry_run }),
                     )),
@@ -485,34 +490,34 @@ fn run(cli: Cli) -> Result<bool, String> {
                     project,
                 } => c.call(
                     "POST",
-                    &format!("/api/projects/{project}/environments/allow"),
+                    &format!("/api/projects/{}/environments/allow", query_value(project)),
                     Some(Body::Json(json!({ "hosts": hosts, "confirm": confirm }))),
                 )?,
                 EnvCmd::Unrule { host, project } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(json!({ "remove_environment_rule": host }))),
                 )?,
                 EnvCmd::Alias { from, to, project } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(
                         json!({ "environment_alias": { "from": from, "to": to } }),
                     )),
                 )?,
                 EnvCmd::Unalias { from, project } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(json!({ "remove_environment_alias": from }))),
                 )?,
                 EnvCmd::Hide { env, project } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(json!({ "hide_environment": env }))),
                 )?,
                 EnvCmd::Show { env, project } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(json!({ "show_environment": env }))),
                 )?,
                 EnvCmd::Monitor {
@@ -522,14 +527,14 @@ fn run(cli: Cli) -> Result<bool, String> {
                     project,
                 } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(
                         json!({ "environment_monitor": { "env": env, "url": url, "level": level } }),
                     )),
                 )?,
                 EnvCmd::Unmonitor { env, project } => c.call(
                     "PATCH",
-                    &format!("/api/projects/{project}"),
+                    &format!("/api/projects/{}", query_value(project)),
                     Some(Body::Json(json!({ "remove_environment_monitor": env }))),
                 )?,
             };
@@ -537,8 +542,11 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::Goals { project } => {
-            let (status, v) =
-                client()?.call("GET", &format!("/api/projects/{project}/goals"), None)?;
+            let (status, v) = client()?.call(
+                "GET",
+                &format!("/api/projects/{}/goals", query_value(project)),
+                None,
+            )?;
             out(&v);
             Ok(status == 200)
         }
@@ -591,8 +599,11 @@ fn run(cli: Cli) -> Result<bool, String> {
         ),
         Command::RecurringRevenue(args) => recurring::run(&client()?, args),
         Command::Status { project } => {
-            let (status, v) =
-                client()?.call("GET", &format!("/api/projects/{project}/status"), None)?;
+            let (status, v) = client()?.call(
+                "GET",
+                &format!("/api/projects/{}/status", query_value(project)),
+                None,
+            )?;
             out(&v);
             Ok(status == 200 && v["state"] != "down")
         }
@@ -608,7 +619,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                 .collect();
             let (status, v) = client()?.call(
                 "GET",
-                &format!("/api/projects/{project}/uptime/days?{}", q.join("&")),
+                &format!(
+                    "/api/projects/{}/uptime/days?{}",
+                    query_value(project),
+                    q.join("&")
+                ),
                 None,
             )?;
             out(&v);
@@ -624,7 +639,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                 let body = serde_json::json!({ "environment": env, "target": target });
                 client()?.call(
                     "PUT",
-                    &format!("/api/projects/{project}/uptime/target"),
+                    &format!("/api/projects/{}/uptime/target", query_value(project)),
                     Some(Body::Json(body)),
                 )?
             } else {
@@ -634,7 +649,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     .unwrap_or_default();
                 client()?.call(
                     "GET",
-                    &format!("/api/projects/{project}/uptime/report{q}"),
+                    &format!("/api/projects/{}/uptime/report{q}", query_value(project)),
                     None,
                 )?
             };
@@ -646,7 +661,10 @@ fn run(cli: Cli) -> Result<bool, String> {
             before,
             limit,
         } => {
-            let mut path = format!("/api/projects/{project}/incidents?limit={limit}");
+            let mut path = format!(
+                "/api/projects/{}/incidents?limit={limit}",
+                query_value(project)
+            );
             if let Some(b) = before {
                 path.push_str(&format!("&before={b}"));
             }
@@ -682,7 +700,11 @@ fn run(cli: Cli) -> Result<bool, String> {
             }
             let (status, v) = client()?.call(
                 "GET",
-                &format!("/api/projects/{project}/flows?{}", q.join("&")),
+                &format!(
+                    "/api/projects/{}/flows?{}",
+                    query_value(project),
+                    q.join("&")
+                ),
                 None,
             )?;
             out(&v);
@@ -695,7 +717,11 @@ fn run(cli: Cli) -> Result<bool, String> {
             add,
         } => {
             let c = client()?;
-            let path = format!("/api/projects/{project}/replays/{session}/comments");
+            let path = format!(
+                "/api/projects/{}/replays/{}/comments",
+                query_value(project),
+                query_value(session)
+            );
             let (status, v) = match add {
                 Some(body) => c.call(
                     "POST",
@@ -749,7 +775,7 @@ fn run(cli: Cli) -> Result<bool, String> {
                     }
                     c.call(
                         "PATCH",
-                        &format!("/api/users/{id}"),
+                        &format!("/api/users/{}", query_value(id)),
                         Some(Body::Json(Value::Object(b))),
                     )?
                 }
@@ -757,11 +783,13 @@ fn run(cli: Cli) -> Result<bool, String> {
                     let off = matches!(action, UsersCmd::Disable { .. });
                     c.call(
                         "PATCH",
-                        &format!("/api/users/{id}"),
+                        &format!("/api/users/{}", query_value(id)),
                         Some(Body::Json(json!({ "disabled": off }))),
                     )?
                 }
-                UsersCmd::Delete { id } => c.call("DELETE", &format!("/api/users/{id}"), None)?,
+                UsersCmd::Delete { id } => {
+                    c.call("DELETE", &format!("/api/users/{}", query_value(id)), None)?
+                }
             };
             out(&v);
             Ok(status == 200)
@@ -805,9 +833,11 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Flags { action } => {
             let c = client()?;
             let (status, v) = match action {
-                FlagsCmd::List { project } => {
-                    c.call("GET", &format!("/api/projects/{project}/flags"), None)?
-                }
+                FlagsCmd::List { project } => c.call(
+                    "GET",
+                    &format!("/api/projects/{}/flags", query_value(project)),
+                    None,
+                )?,
                 FlagsCmd::Set {
                     key,
                     project,
@@ -824,7 +854,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                         .collect::<Result<Vec<_>, String>>()?;
                     c.call(
                         "PUT",
-                        &format!("/api/projects/{project}/flags/{key}"),
+                        &format!(
+                            "/api/projects/{}/flags/{}",
+                            query_value(project),
+                            query_value(key)
+                        ),
                         Some(Body::Json(json!({
                             "key": key, "enabled": !off, "rollout": rollout, "roles": roles,
                             "accounts": accounts, "description": description, "rules": rules,
@@ -833,7 +867,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                 }
                 FlagsCmd::Delete { key, project } => c.call(
                     "DELETE",
-                    &format!("/api/projects/{project}/flags/{key}"),
+                    &format!(
+                        "/api/projects/{}/flags/{}",
+                        query_value(project),
+                        query_value(key)
+                    ),
                     None,
                 )?,
             };
@@ -843,9 +881,11 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Surveys { action } => {
             let c = client()?;
             let (status, v) = match action {
-                SurveysCmd::List { project } => {
-                    c.call("GET", &format!("/api/projects/{project}/surveys"), None)?
-                }
+                SurveysCmd::List { project } => c.call(
+                    "GET",
+                    &format!("/api/projects/{}/surveys", query_value(project)),
+                    None,
+                )?,
                 SurveysCmd::Set {
                     key,
                     project,
@@ -858,7 +898,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                     off,
                 } => c.call(
                     "PUT",
-                    &format!("/api/projects/{project}/surveys/{key}"),
+                    &format!(
+                        "/api/projects/{}/surveys/{}",
+                        query_value(project),
+                        query_value(key)
+                    ),
                     Some(Body::Json(json!({
                         "key": key, "question": question, "kind": kind, "choices": choices,
                         "trigger": trigger, "sample": sample, "roles": roles, "enabled": !off,
@@ -866,7 +910,11 @@ fn run(cli: Cli) -> Result<bool, String> {
                 )?,
                 SurveysCmd::Delete { key, project } => c.call(
                     "DELETE",
-                    &format!("/api/projects/{project}/surveys/{key}"),
+                    &format!(
+                        "/api/projects/{}/surveys/{}",
+                        query_value(project),
+                        query_value(key)
+                    ),
                     None,
                 )?,
             };
