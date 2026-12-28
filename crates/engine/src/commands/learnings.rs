@@ -392,7 +392,7 @@ pub(crate) fn decisions(
             })
         })
         .collect();
-    let mut old: Vec<Decided> = actions::load(meta, project)
+    let mut old: Vec<Decided> = actions::read(meta, project)?
         .iter()
         .flat_map(|t| before(t, map))
         .filter(|d| !out.iter().any(|x| x.id == d.id && x.decision == d.decision))

@@ -305,12 +305,21 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
     })
 }
 
+/// The records of the project.
+///
+/// # Errors
+/// They cannot be read: that is not a project without any.
+pub(crate) fn read(meta: &Meta, project: &str) -> Result<Vec<Tracked>, Error> {
+    let json = meta
+        .project_setting(project, "actions")
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    stored(json.as_deref())
+}
+
+/// [`read`], for the *Now* line, which has no way to say that they could not
+/// be read: none then.
 pub(crate) fn load(meta: &Meta, project: &str) -> Vec<Tracked> {
-    meta.project_setting(project, "actions")
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default()
+    read(meta, project).unwrap_or_default()
 }
 
 /// The records in `json`, before a change. What cannot be read is an
@@ -319,11 +328,8 @@ fn stored(json: Option<&str>) -> Result<Vec<Tracked>, Error> {
     json.filter(|j| !j.is_empty()).map_or_else(
         || Ok(Vec::new()),
         |j| {
-            serde_json::from_str(j).map_err(|e| {
-                Error::Storage(format!(
-                    "the stored actions cannot be read, nothing was changed: {e}"
-                ))
-            })
+            serde_json::from_str(j)
+                .map_err(|e| Error::Storage(format!("the stored actions cannot be read: {e}")))
         },
     )
 }
@@ -536,7 +542,10 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Now {
     }
     // Days in UTC: no reader here (D-137).
     match Box::pin(super::goals::evaluate(host, p, "UTC")).await {
-        Ok(ev) => out.extend(ev.rows.iter().filter_map(|r| from_goal(&p.id, r))),
+        Ok(ev) => {
+            out.extend(ev.rows.iter().filter_map(|r| from_goal(&p.id, r)));
+            unavailable.extend(ev.unread.map(|e| format!("goals: {e}")));
+        }
         Err(e) => unavailable.push(format!("goals: {e}")),
     }
     Now {
@@ -566,16 +575,17 @@ struct Everything {
     unavailable: Vec<String>,
 }
 
-async fn everything<H: Host>(host: &H, p: &Project) -> Everything {
+async fn everything<H: Host>(host: &H, p: &Project) -> Result<Everything, Error> {
+    // Unread, an action decided on would show as new.
+    let tracked = read(host.meta(), &p.id)?;
     let now = findings(host, p).await;
-    let tracked = load(host.meta(), &p.id);
     let tickets = tickets::load(host.meta(), &p.id);
-    Everything {
+    Ok(Everything {
         all: assemble(&p.id, now.findings, &tracked, &tickets, today()),
         tracked,
         analysed: now.analysed,
         unavailable: now.unavailable,
-    }
+    })
 }
 
 /// The action `id`, or why there is none.
@@ -679,7 +689,7 @@ impl Command for Next {
             None => None,
         };
         let p = project(host, &input.project).await?;
-        let e = everything(host, &p).await;
+        let e = everything(host, &p).await?;
         let last = e.analysed.last_analysis;
         Ok(list(e.all, state, last, e.unavailable))
     }
@@ -715,7 +725,7 @@ impl Command for Approve {
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ApproveInput) -> Result<Action, Error> {
         let p = project(host, &input.project).await?;
-        let Everything { all, .. } = everything(host, &p).await;
+        let Everything { all, .. } = everything(host, &p).await?;
         let a = find(all, &input.id)?;
         let expected = predictions::ready(
             host.meta(),
@@ -777,7 +787,7 @@ impl Command for Dismiss {
             return Err(Error::Invalid("Say why it is dismissed.".into()));
         }
         let p = project(host, &input.project).await?;
-        let Everything { all, .. } = everything(host, &p).await;
+        let Everything { all, .. } = everything(host, &p).await?;
         let a = find(all, &input.id)?;
         let today = today();
         let (was, t) = change(host, &p.id, &a, |t| {

@@ -334,7 +334,7 @@ impl Command for Record {
                 let mut d = fallback(
                     &fp,
                     &load(host.meta(), &p.id),
-                    &actions::load(host.meta(), &p.id),
+                    &actions::read(host.meta(), &p.id)?,
                 )
                 .ok_or(Error::Invalid(e))?;
                 if let Some(f) = flag {
