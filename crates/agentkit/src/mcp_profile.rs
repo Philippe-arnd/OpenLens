@@ -75,6 +75,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "record_ticket",
     "release_report",
     "releases",
+    "rhythm",
     "routes",
     "runtime",
     "session_digest",

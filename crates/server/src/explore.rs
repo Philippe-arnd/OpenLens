@@ -506,9 +506,14 @@ pub(crate) async fn retention(
             filters: Some(f.clone()),
         };
         let caller = Caller::default();
-        let (b, c) = tokio::join!(
+        let of = openlens_engine::commands::views::FilteredInput {
+            project: p.id.clone(),
+            filters: f.clone(),
+        };
+        let (b, c, rhythm) = tokio::join!(
             crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
-            cmd::Churn::run(&state, &caller, input)
+            cmd::Churn::run(&state, &caller, input),
+            openlens_engine::commands::usage::Rhythm::run(&state, &caller, of)
         );
         let info = openlens_ui::ProjectInfo {
             id: &p.id,
@@ -516,7 +521,10 @@ pub(crate) async fn retention(
             key: &p.api_key,
         };
         match (b, c) {
-            (Ok(b), Ok(c)) => html_page(StatusCode::OK, openlens_ui::retention(&info, &b, &f, &c)),
+            (Ok(b), Ok(c)) => html_page(
+                StatusCode::OK,
+                openlens_ui::retention(&info, &b, &f, &c, rhythm.as_ref().ok()),
+            ),
             (Err(e), _) => cant_show(&e.to_string()),
             (_, Err(e)) => cant_show(&e.to_string()),
         }

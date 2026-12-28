@@ -341,6 +341,10 @@ pub(super) enum Command {
     /// a set of files: who uses it, its health and frictions, what was
     /// tried, and what the release verdict will watch.
     Brief(crate::brief::BriefArgs),
+    /// How often people come back to the app and to each feature (#1098,
+    /// JSON): daily, weekly, monthly or not known, with the range, the
+    /// sample and the windows that fit. It changes nothing by itself.
+    Rhythm(crate::usage::RhythmArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

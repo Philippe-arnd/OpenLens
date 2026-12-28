@@ -105,6 +105,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "rhythm",
+        &[
+            "`median_days` is the median, over the `sample` (people active on 3 days or more, of the `used_by` who came), of the mean number of days between two active days: one vote per person. `low` and `high` are its 95% range. `rhythm` is the nearest of a day, a week and a month, given only when the whole range agrees; otherwise it is null and `why` says why (under 6 people, or a range over two rhythms). Days are UTC days.",
+            "`windows` are the periods that fit the rhythm: `period_days` to compare with the period before, `churn_after_days`, `cohort_days`. `learnt` false means today's windows, because the rhythm is not known. Nothing changes by itself: `churn_in_force` is the churn window the numbers use, and `churn_after_days` in the feature map changes it. Agree with your owner before you change it.",
+            "A feature's `declared` is its `cadence` in the map. `differs` true means people come back at another rhythm: it can be a wrong declaration, or a feature that does not serve as often as it should. `unavailable_days` could not be counted.",
+        ],
+    ),
+    (
         "request_approval",
         &[
             "Nothing runs until a person approves. Your user sees a sentence OpenLens writes from the command, and your `why` below it as quoted text. Tell them to approve it at `approve_at` (the project's Setup progress page, where an instance admin approves it). At most 20 wait per project; a new request for the same command and target replaces the older one; a request is gone after 7 days.",

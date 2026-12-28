@@ -26,6 +26,7 @@ mod release;
 mod session_digest;
 mod status_page;
 mod subtraction;
+mod usage;
 mod verify;
 mod views;
 mod voice;
@@ -379,6 +380,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
+        Command::Rhythm(args) => usage::rhythm(&client()?, args),
         Command::KpiReport {
             project,
             env,

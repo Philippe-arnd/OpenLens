@@ -1,7 +1,7 @@
 //! The agent tools' views are engine commands (#690, rule 10): each MCP
 //! tool answers what its command returns, over the same fixture.
 
-use openlens_engine::commands::{Caller, Command, views};
+use openlens_engine::commands::{Caller, Command, usage, views};
 use openlens_engine::{Filters, Window};
 
 use super::*;
@@ -144,6 +144,15 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         assert_eq!(mcp, engine, "kpi_report by {by:?}");
         assert_eq!(engine["breakdown"].is_null(), by.is_none(), "{engine}");
     }
+
+    // The app's rhythm (#1098): one day of use is not a rhythm.
+    let engine = usage::Rhythm::run(&h.state, &caller, filtered(&map_filters))
+        .await
+        .unwrap();
+    assert!(engine.app.rhythm.is_none() && engine.app.why.is_some());
+    let engine = serde_json::to_value(engine).unwrap();
+    let mcp = over_mcp(&h, &token, "rhythm", serde_json::json!({})).await;
+    assert_eq!(mcp, engine, "rhythm");
 }
 
 /// #961: the `pages` tool reads what the Pages and Heatmap tabs show, the
