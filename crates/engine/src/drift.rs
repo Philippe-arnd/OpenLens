@@ -90,9 +90,12 @@ pub(crate) async fn load(
             Some((text(r, "path")?, int(r, "n"), claimed))
         })
         .collect();
-    let e = e?.rows;
-    let earlier = (e.len() < MAX_EARLIER).then(|| {
-        e.iter()
+    let e = e?;
+    // The engine may cut the read before this limit: a path left out
+    // would be called new.
+    let earlier = (!e.truncated && e.rows.len() < MAX_EARLIER).then(|| {
+        e.rows
+            .iter()
             .filter_map(|r| text(r, "path"))
             .map(|p| route_for(&p))
             .collect()
