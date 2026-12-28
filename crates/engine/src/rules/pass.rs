@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::hours::Hours;
 use super::read::{self, Ask, Got, Slot};
 use super::words::{duration, number};
-use super::{Against, Condition, Measure, Rule, State, incident};
+use super::{Against, Condition, Measure, Rule, State, Subject, incident};
 use crate::commands::Host;
 use crate::commands::alerts::{Seen, notify, track_at};
 
@@ -382,7 +382,7 @@ async fn read_all<H: Host>(
     let mut out = HashMap::new();
     let map = if rules
         .iter()
-        .any(|(_, r, _)| r.measure == Measure::SuccessEvent)
+        .any(|(_, r, _)| r.measure.subject() == Subject::Feature)
     {
         host.feature_map(&p.id).await.map(|(m, _)| m)
     } else {
@@ -603,6 +603,13 @@ async fn announce_new<H: Host>(
 #[must_use]
 pub fn title(meta: &Meta, project: &str, incident: &str) -> Option<String> {
     stored(meta, project, incident).map(|r| r.words())
+}
+
+/// The feature the rule behind an incident watches, by key.
+pub(crate) fn feature(meta: &Meta, project: &str, incident: &str) -> Option<String> {
+    stored(meta, project, incident)
+        .filter(|r| r.measure.subject() == Subject::Feature)
+        .and_then(|r| r.subject)
 }
 
 /// Whether the rule behind an incident is urgent: quiet hours do not hold

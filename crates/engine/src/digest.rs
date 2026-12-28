@@ -80,6 +80,11 @@ pub struct Digest {
     /// Where people struggled this week (#1064): the top friction groups
     /// of the recorded sessions (`frictions.list`; set by the host).
     pub frictions: Vec<crate::digest_week::FrictionLine>,
+    /// The features that missed one of their targets in the map this week
+    /// (#1112, D-205; set by the host). Absent when none did, or when no
+    /// feature has targets.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub below_target: Vec<crate::rules::features::BelowTarget>,
     /// The Web Vitals worse than the week before (#1064).
     pub vitals: Vec<crate::digest_week::VitalChange>,
     /// The accounts (#1064; set by the host). None when the app
@@ -438,7 +443,7 @@ fn trend(d: &Delta) -> String {
 /// A completed task's trend, unless a map push inside the span makes it
 /// meaningless (#1001): an added feature has no trend, a changed one keeps
 /// it with the date of the change.
-fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
+pub(crate) fn task_trend(d: &Digest, key: &str, t: &Delta) -> String {
     match d.map_status.get(key) {
         Some(MapStatus::Added { .. }) => "new in the map".into(),
         Some(MapStatus::Changed { on }) => format!("{}, map changed on {on}", trend(t)),
@@ -535,6 +540,12 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             .filter(|n| *n > 0)
         {
             s.push_str(&format!("- and {more} more\n"));
+        }
+    }
+    if !d.below_target.is_empty() {
+        s.push_str("\n## Below target\n\n");
+        for b in &d.below_target {
+            s.push_str(&format!("- **{}:** {}\n", b.name, b.words()));
         }
     }
     if !d.frictions.is_empty() {

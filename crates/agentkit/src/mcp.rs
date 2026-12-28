@@ -269,7 +269,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "digest",
                 effect: Effect::ReadOnly,
-                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus the top 3 insight cards and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`), and `use_shape` (who came and who left), as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order: what needs attention first) and one Markdown with a section per project.",
+                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus the top 3 insight cards and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`) and, when a feature missed one of its targets, `below_target` (value, target and sample), and `use_shape` (who came and who left), as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order: what needs attention first) and one Markdown with a section per project.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {

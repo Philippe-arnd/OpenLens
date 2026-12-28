@@ -592,7 +592,10 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
                         )
                     })
                     .unwrap_or_default();
-                let body = format!("Since {since} UTC: {cause}{after}\nSee Uptime in OpenLens.");
+                // Who to ask, when it is about a feature (#1113).
+                let owner = crate::owners::line(host, project, rule).await;
+                let body =
+                    format!("Since {since} UTC: {cause}{after}{owner}\nSee Uptime in OpenLens.");
                 notify(host, project, &title, &body, rule, false).await;
             } else if notified
                 && !budget(rule)
@@ -613,7 +616,8 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
                         .trim_start_matches("is ")
                         .trim_start_matches("has ")
                 );
-                let body = format!("Since {since} UTC: {cause}");
+                let owner = crate::owners::line(host, project, rule).await;
+                let body = format!("Since {since} UTC: {cause}{owner}");
                 notify(host, project, &title, &body, rule, false).await;
             }
         }
@@ -627,7 +631,8 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
                     None => format!("✅ {name} is back"),
                 };
                 let what = words.as_deref().unwrap_or_else(|| label(rule));
-                let body = format!("The incident lasted {mins} min ({what}).");
+                let owner = crate::owners::line(host, project, rule).await;
+                let body = format!("The incident lasted {mins} min ({what}).{owner}");
                 notify(host, project, &title, &body, rule, true).await;
             }
         }

@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod drafts;
+pub mod features;
 pub mod hours;
 mod jobs;
 pub mod pass;
@@ -76,6 +77,22 @@ pub enum Measure {
     JobGap,
     /// A job's last run, in percent of its usual duration.
     JobTime,
+    /// Share of the sessions that used a feature and reached its success
+    /// event, in percent.
+    Completion,
+    /// Share of the sessions that used a feature and met no error on its
+    /// pages, in percent.
+    ErrorFreeSessions,
+    /// p75 of the main content time (LCP) on the slowest page of a
+    /// feature.
+    #[serde(rename = "feature_lcp_p75")]
+    FeatureLcp,
+    /// p75 of the response time to an interaction (INP) on the slowest
+    /// page of a feature.
+    #[serde(rename = "feature_inp_p75")]
+    FeatureInp,
+    /// Mean rating of a feature by its users, 1 to 5.
+    Rating,
 }
 
 /// Every measure, in the order lists show them.
@@ -94,6 +111,11 @@ pub const MEASURES: &[Measure] = &[
     Measure::NewError,
     Measure::JobGap,
     Measure::JobTime,
+    Measure::Completion,
+    Measure::ErrorFreeSessions,
+    Measure::FeatureLcp,
+    Measure::FeatureInp,
+    Measure::Rating,
 ];
 
 /// What a measure's subject is.
@@ -133,9 +155,28 @@ impl Measure {
             Self::RouteRequests => Subject::Route,
             Self::DependencyFailures => Subject::AnyHost,
             Self::JobGap | Self::JobTime => Subject::AnyJob,
-            Self::SuccessEvent => Subject::Feature,
+            Self::SuccessEvent
+            | Self::Completion
+            | Self::ErrorFreeSessions
+            | Self::FeatureLcp
+            | Self::FeatureInp
+            | Self::Rating => Subject::Feature,
             Self::WebVital => Subject::Vital,
         }
+    }
+
+    /// It is one of a feature's `targets` in the map, read with the map's
+    /// rules ([`features`]).
+    #[must_use]
+    pub fn by_feature(self) -> bool {
+        matches!(
+            self,
+            Self::Completion
+                | Self::ErrorFreeSessions
+                | Self::FeatureLcp
+                | Self::FeatureInp
+                | Self::Rating
+        )
     }
 
     /// It is a count of things that happen, so it can be nothing.
@@ -152,11 +193,12 @@ impl Measure {
     #[must_use]
     pub fn sample(self) -> Option<&'static str> {
         match self {
-            Self::ErrorSessions => Some("sessions"),
+            Self::ErrorSessions | Self::Completion | Self::ErrorFreeSessions => Some("sessions"),
             Self::FailedRequests => Some("people"),
             Self::Route5xx | Self::RouteP95 => Some("requests"),
             Self::DependencyFailures => Some("calls"),
-            Self::WebVital => Some("measurements"),
+            Self::WebVital | Self::FeatureLcp | Self::FeatureInp => Some("measurements"),
+            Self::Rating => Some("ratings"),
             Self::JobGap | Self::JobTime => Some("check-ins"),
             Self::Events
             | Self::ActiveUsers
@@ -179,7 +221,11 @@ impl Measure {
     pub fn percent(self) -> bool {
         matches!(
             self,
-            Self::ErrorSessions | Self::Route5xx | Self::DependencyFailures
+            Self::ErrorSessions
+                | Self::Route5xx
+                | Self::DependencyFailures
+                | Self::Completion
+                | Self::ErrorFreeSessions
         )
     }
 
@@ -201,6 +247,11 @@ impl Measure {
             Self::NewError => "new_error",
             Self::JobGap => "job_gap",
             Self::JobTime => "job_time",
+            Self::Completion => "completion",
+            Self::ErrorFreeSessions => "error_free_sessions",
+            Self::FeatureLcp => "feature_lcp_p75",
+            Self::FeatureInp => "feature_inp_p75",
+            Self::Rating => "rating",
         }
     }
 }
@@ -548,6 +599,9 @@ impl Rule {
             }
             Some(v) if self.measure.percent() && !self.condition.compares() && v > 100.0 => {
                 return Err(format!("value: {name} is a percentage, 0 to 100"));
+            }
+            Some(v) if self.measure == Measure::Rating && !self.condition.compares() && v > 5.0 => {
+                return Err("value: a mean rating is from 1 to 5".into());
             }
             Some(v) if self.condition == Condition::Falls && v >= 100.0 => {
                 return Err("value: nothing falls by 100 percent or more; use `nothing`".into());
