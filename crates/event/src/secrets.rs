@@ -70,6 +70,8 @@ const NAMES: [&str; 16] = [
 ];
 
 const PEM_BEGIN: &[u8] = b"-----BEGIN ";
+/// Where a value stops: what follows is read as a key of its own.
+const PEM_START: &[u8] = b"-----BEGIN";
 const PEM_END: &[u8] = b"-----END ";
 
 /// Mask the secrets in every string of `props`, at any depth (bounded by
@@ -141,6 +143,23 @@ fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')
 }
 
+/// Whether a PEM block starts at `at`.
+fn starts_pem(b: &[u8], at: usize) -> bool {
+    b.get(at..).is_some_and(|rest| rest.starts_with(PEM_START))
+}
+
+/// The end of the value of `allowed` bytes that starts at `from`, before
+/// any PEM block: a private key spans lines, so it is masked whole when the
+/// pass reaches it. Stopping there also keeps the pass linear: a value is
+/// either masked or not read past what will be read once more.
+fn value_end(b: &[u8], from: usize, allowed: impl Fn(u8) -> bool) -> usize {
+    let mut at = from;
+    while b.get(at).is_some_and(|c| allowed(*c)) && !starts_pem(b, at) {
+        at += 1;
+    }
+    at
+}
+
 /// The end of the run of `allowed` bytes that starts at `from`.
 fn run(b: &[u8], from: usize, allowed: impl Fn(u8) -> bool) -> usize {
     b[from..]
@@ -160,7 +179,7 @@ fn find(b: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
 fn in_word(b: &[u8], start: usize, end: usize) -> Span {
     let word = &b[start..end];
     // The word may begin before the dashes (`\n-----BEGIN` once escaped).
-    if let Some(at) = find(word, 0, &PEM_BEGIN[..PEM_BEGIN.len() - 1]) {
+    if let Some(at) = find(word, 0, PEM_START) {
         return private_key(b, start + at);
     }
     // A dot or a dash that ends a sentence is not part of the token.
@@ -289,7 +308,7 @@ fn named_value(b: &[u8], name: &[u8], end: usize) -> Span {
     if is_quote(b.get(open)) {
         let quote = b[open];
         start = open + 1;
-        let mut stop = run(b, start, |c| c != quote && c != b'\n');
+        let mut stop = value_end(b, start, |c| c != quote && c != b'\n');
         while stop > start && b[stop - 1] == b'\\' {
             stop -= 1;
         }
@@ -298,14 +317,14 @@ fn named_value(b: &[u8], name: &[u8], end: usize) -> Span {
         let prose = colon && !quoted_name && ends_with(name, b"token") && is_prose(value);
         return keep_if(value, prose).then_some((start, stop));
     }
-    let mut stop = run(b, start, is_value);
+    let mut stop = value_end(b, start, is_value);
     if is_authorization(name) && b[start..stop].iter().all(u8::is_ascii_alphabetic) {
         // `Authorization: <scheme> <credentials>`: the scheme stays.
         let next = run(b, stop, |c| c == b' ');
         if b[next..].starts_with(MASK.as_bytes()) {
             return None;
         }
-        let last = run(b, next, is_value);
+        let last = value_end(b, next, is_value);
         if last > next {
             (start, stop) = (next, last);
         }
@@ -367,8 +386,6 @@ fn keep_if(value: &[u8], prose: bool) -> bool {
             value,
             b"" | b"null" | b"undefined" | b"None" | b"nil" | b"true" | b"false"
         )
-        // A private key spans lines: masked whole when the pass reaches it.
-        && find(value, 0, b"-----BEGIN").is_none()
 }
 
 /// `stop`, moved before a `:line:column` that ends `b[start..stop]`: a
