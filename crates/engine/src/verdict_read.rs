@@ -75,6 +75,16 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
     Ok((successes, task))
 }
 
+/// 1 when a feature's events in a session go on in the last 30 minutes
+/// before `now`: its task may not be finished, so the session is not
+/// counted for it, as in `evidence.compare` (D-243).
+fn still(now: DateTime<Utc>) -> String {
+    format!(
+        "max(CASE WHEN timestamp >= {} THEN 1 ELSE 0 END)",
+        crate::before(now, crate::evidence::SESSION_OVER_SECS)
+    )
+}
+
 /// The user of a session, null when it has none (#950, D-150, D-191):
 /// [`crate::USER`] over the rows of one session, so a session that starts
 /// logged out, or that also holds server events, still counts its user.
@@ -153,13 +163,14 @@ async fn sides(
     } else {
         let (skip, rolled) = board_people::split(&rolled_features, now, days, &f, &role);
         let mut rows = format!(
-            "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok \
-             FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL AND feature IS NOT NULL \
-             GROUP BY session_id, release, feature, date"
+            "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, \
+             {still} AS still FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL \
+             AND feature IS NOT NULL GROUP BY session_id, release, feature, date",
+            still = still(now)
         );
         if let Some(rw) = rolled {
             rows.push_str(&format!(
-                " UNION ALL SELECT session_id, release, feature, successes AS ok \
+                " UNION ALL SELECT session_id, release, feature, successes AS ok, 0 AS still \
                  FROM session_feature_day WHERE {rw}"
             ));
         }
@@ -167,7 +178,8 @@ async fn sides(
             "SELECT release, feature, count(*) AS sessions, \
              sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS succeeded \
              FROM (SELECT release, session_id, feature, sum(ok) AS ok FROM ({rows}) r \
-                   WHERE release IS NOT NULL GROUP BY release, session_id, feature) s \
+                   WHERE release IS NOT NULL GROUP BY release, session_id, feature \
+                   HAVING max(still) = 0) s \
              GROUP BY release, feature ORDER BY sessions DESC LIMIT {MAX_ROWS}"
         ))
     };

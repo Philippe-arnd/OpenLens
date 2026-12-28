@@ -24,7 +24,7 @@ pub const MAX_DAYS: i64 = 90;
 pub const OLDEST_DAYS: i64 = 399;
 /// A session is over after 30 minutes without an event: one still open may
 /// not have finished its task yet, so it is not counted.
-const SESSION_OVER_SECS: i64 = 30 * 60;
+pub(crate) const SESSION_OVER_SECS: i64 = 30 * 60;
 
 /// A share OpenLens can compare, chart and budget for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
