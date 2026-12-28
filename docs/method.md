@@ -56,7 +56,7 @@ The finding enters **Next actions**, the inbox of decisions, shown five at a tim
 
 `release_report` compares the release with the days before it. `measure_ticket` measures the change again on request, after three days or three months. **A finding concludes**, and settles the prediction. If the gain fades, the agent revises it.
 
-In between, OpenLens alerts on facts (the app is down, a job failed, a goal's guardrail is breached…) and on the **alert rules** agreed with the owner. An admin may also allow a **standing order**: when a rule fires, OpenLens switches off a flag, a survey or the mood check. `learnings` keeps what was tried, concluded and refused, for the next proposal.
+In between, OpenLens alerts on facts (the app is down, a job failed, a goal's guardrail is breached…) and on the **alert rules** agreed with the owner. An admin may also allow a **standing order**: when a rule fires, OpenLens switches off a flag, a survey or the mood check. The events of an app come in with its public key, so anyone who has it can send some that make the rule fire: allow only what may safely be switched off. `learnings` keeps what was tried, concluded and refused, for the next proposal.
 
 > A month later: 67% of 1,240 sessions, against 58% of 1,180. The difference is 9 points, interval 3 to 15. Finding: *improved*. The owner agrees a rule: warn below 60%. The target is 70%, so the loop starts again.
 
