@@ -550,7 +550,7 @@ async fn a_release_has_the_users_of_its_verdict() {
     let input = ReportInput {
         project: "p".into(),
         release: "v1".into(),
-        environment: None,
+        ..ReportInput::default()
     };
     let report = ReleaseReport::run(&host, &Caller::default(), input)
         .await
@@ -668,7 +668,7 @@ async fn every_surface_counts_the_same_users() {
     let input = ReportInput {
         project: "p".into(),
         release: "v1".into(),
-        environment: None,
+        ..ReportInput::default()
     };
     let verdict = ReleaseReport::run(&host, &Caller::default(), input)
         .await

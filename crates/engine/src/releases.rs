@@ -105,7 +105,7 @@ pub struct Release {
     /// Last event in the window.
     pub last_seen: String,
     /// Distinct users in the window (identified people, else every
-    /// visitor, D-191), as its verdict counts them.
+    /// visitor, D-191).
     pub users: i64,
     /// Everyone in the window, users and anonymous visitors, the team left
     /// out (#1169, D-194).

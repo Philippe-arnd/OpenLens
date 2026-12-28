@@ -366,7 +366,7 @@ pub(crate) async fn concluded<H: Host>(
         f.environment == environment
             && r.releases
                 .iter()
-                .any(|x| x.environment == environment && x.release == f.subject && x.users > 0)
+                .any(|x| x.environment == environment && x.release == f.subject && x.events > 0)
     });
     Ok(all)
 }

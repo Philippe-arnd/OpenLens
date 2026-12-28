@@ -220,7 +220,7 @@ An account has no state: OpenLens does not say which one is at risk (D-216). The
 
 ## Delivery
 
-How a project ships, per environment, over a period (the last 90 days by default, 1 to 90 on request; D-068). Shown on the *Releases* page, and returned by `GET /api/projects/{id}/delivery` and the MCP `delivery` tool. A **change** is a succeeded or failed deploy from the deploy hook (D-053) when the environment has one in the period; otherwise a release that reached live (95 % of a day's visitors, D-049) or was rolled back, shipped on its first day with the majority of the visitors. A release's **share** counts every visitor, logged in or not, since they all run it; the team is left out, unless nobody else came to the environment (staging). Its **users** are the identified people its verdict counts, and are shown beside *All visitors* (#1169, D-194).
+How a project ships, per environment, over a period (the last 90 days by default, 1 to 90 on request; D-068). Shown on the *Releases* page, and returned by `GET /api/projects/{id}/delivery` and the MCP `delivery` tool. A **change** is a succeeded or failed deploy from the deploy hook (D-053) when the environment has one in the period; otherwise a release that reached live (95 % of a day's visitors, D-049) or was rolled back, shipped on its first day with the majority of the visitors. A release's **share** counts every visitor, logged in or not, since they all run it; the team is left out, unless nobody else came to the environment (staging). Its **users** are the identified people, and are shown beside *All visitors* (#1169, D-194).
 
 | KPI | Definition |
 | --- | --- |
