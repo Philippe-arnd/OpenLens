@@ -78,7 +78,7 @@ pub async fn inbox<H: Host>(host: &H, project_id: &str) -> Result<Inbox, Error> 
         analysed,
         unavailable,
         ..
-    } = everything(host, &p).await;
+    } = everything(host, &p).await?;
     let dismissed = all.iter().filter(|a| a.state == State::Dismissed).count();
     let (mut waiting, mut decided) = split(all, !unavailable.is_empty());
     let more = waiting.len().saturating_sub(INBOX);

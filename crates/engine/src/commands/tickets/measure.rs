@@ -142,6 +142,15 @@ fn shipped(t: &Ticket) -> (Option<String>, Option<NaiveDate>) {
     (Some(release.to_owned()), day)
 }
 
+/// `caller` counting in UTC, like the day kept with a release: that day in
+/// another zone would put hours of one side of the change on the other.
+fn in_utc(caller: &Caller) -> Caller {
+    Caller {
+        tz: None,
+        ..caller.clone()
+    }
+}
+
 /// A read that may have nothing to say: what it refuses goes to `missing`.
 fn part<T>(r: Result<T, Error>, what: &str, missing: &mut Vec<String>) -> Result<Option<T>, Error> {
     match r {
@@ -245,6 +254,12 @@ impl Command for Measure {
         let p = project(host, &input.project).await?;
         let t = find(host.meta(), &p.id, &input.ticket)?;
         let (release, day) = shipped(&t);
+        let utc = in_utc(caller);
+        let own_zone = caller.tz.as_deref().is_some_and(|z| z != "UTC");
+        let (caller, shifted) = match from {
+            Some(_) => (caller, false),
+            None => (&utc, own_zone && day.is_some()),
+        };
         let from = from.or(day);
         let mut out = TicketMeasure {
             ticket: t.fp.clone(),
@@ -272,6 +287,13 @@ impl Command for Measure {
             );
             return Ok(out);
         };
+        if shifted {
+            out.notes.push(
+                "The days are UTC days, like the day of the release: give `from` to count them in \
+                 your own time zone."
+                    .into(),
+            );
+        }
         let Some((measure, feature)) = share_of(metric) else {
             let f = Filters {
                 tz: caller.tz.clone().unwrap_or_else(|| "UTC".to_owned()),
@@ -279,9 +301,15 @@ impl Command for Measure {
             };
             let map = host.feature_map(&p.id).await;
             let m = map.as_ref().map(|(m, _)| m);
-            let w = subscriptions::weekly(host, &p.id, m, &f).await;
-            let series = goals::weekly_series(&w, metric);
-            if series.is_empty() {
+            let read = subscriptions::weekly(host, &p.id, m, &f).await;
+            let series = read
+                .as_ref()
+                .map(|w| goals::weekly_series(w, metric))
+                .unwrap_or_default();
+            if let Err(e) = &read {
+                out.missing
+                    .push(format!("the weeks could not be read now: {e}"));
+            } else if series.is_empty() {
                 out.missing
                     .push("this metric has no weekly series: read `kpi_report`".into());
             } else {
@@ -366,7 +394,8 @@ fn number(read: &str, flag: Option<&str>, c: &Comparison) -> Option<Number> {
 
 /// The numbers a finding on the ticket `fp` keeps (#1144): its comparisons
 /// since the release that shipped it, else the metric when it was drafted
-/// and now; none for a ticket without a metric.
+/// and now; none for a ticket without a metric. In UTC, like the release's
+/// day.
 pub(in crate::commands) async fn numbers<H: Host>(
     host: &H,
     caller: &Caller,
@@ -379,6 +408,7 @@ pub(in crate::commands) async fn numbers<H: Host>(
         return Ok(Vec::new());
     };
     if let (Some((measure, feature)), Some(day)) = (share_of(metric), shipped(&t).1) {
+        let utc = in_utc(caller);
         let mut out = Vec::new();
         let flags = t.flag.as_deref().map(Some).into_iter().chain([None]);
         for flag in flags {
@@ -390,7 +420,7 @@ pub(in crate::commands) async fn numbers<H: Host>(
                 from: Some(day.to_string()),
                 ..CompareInput::default()
             };
-            match Box::pin(Compare::run(host, caller, input)).await {
+            match Box::pin(Compare::run(host, &utc, input)).await {
                 Ok(c) => out.extend(number(read, flag, &c)),
                 // Not comparable (nothing before it, a feature gone): the
                 // metric now is still a number.

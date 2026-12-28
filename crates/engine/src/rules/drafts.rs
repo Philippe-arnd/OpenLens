@@ -76,6 +76,32 @@ fn slug(prefix: &str, name: &str) -> String {
     out.trim_end_matches('-').to_owned()
 }
 
+/// Give each plan its own key. Two names may make the same one
+/// (`/a-b` and `/a/b`): the second gets the start of its name's hash, the
+/// same at each read.
+fn distinct(plans: &mut Vec<Plan>) {
+    let mut seen: Vec<(String, Option<String>)> = Vec::new();
+    plans.retain_mut(|p| {
+        let subject = p.rule.subject.clone();
+        let Some((_, first)) = seen.iter().find(|(k, _)| *k == p.key) else {
+            seen.push((p.key.clone(), subject));
+            return true;
+        };
+        if *first == subject {
+            // The same route under two features: one rule.
+            return false;
+        }
+        let hash = crate::commands::short_hash(subject.as_deref().unwrap_or_default());
+        let own = format!("{}-{}", p.key, hash.get(..6).unwrap_or(&hash));
+        if seen.iter().any(|(k, _)| *k == own) {
+            return false;
+        }
+        seen.push((own.clone(), subject));
+        p.key = own;
+        true
+    });
+}
+
 /// `v` rounded up to one decimal: the edge of the history stays under it.
 fn up(v: f64) -> f64 {
     (v * 10.0).ceil() / 10.0
@@ -169,6 +195,7 @@ async fn plans<H: Host>(host: &H, p: &Project, map: Option<&FeatureMap>) -> Vec<
             },
         });
     }
+    distinct(&mut out);
     out
 }
 
@@ -462,7 +489,7 @@ pub async fn propose<H: Host>(
     };
     let past = format!("over the last {history_days} days");
     for Plan { key, mut rule } in plans(host, p, map.as_ref()).await {
-        if only.is_some_and(|k| k != key) || out.drafts.iter().any(|d| d.key == key) {
+        if only.is_some_and(|k| k != key) {
             continue;
         }
         if started.elapsed() > MAX_TIME {
@@ -519,6 +546,35 @@ mod tests {
         );
         let long = slug("route-", &"GET /é/".repeat(40));
         check_key(&long).unwrap();
+    }
+
+    #[test]
+    fn two_routes_that_make_one_key_both_get_a_draft() {
+        let plan = |route: &str| Plan {
+            key: slug("route-", route),
+            rule: Rule {
+                subject: Some(route.into()),
+                ..Rule::default()
+            },
+        };
+        let made = || {
+            let mut all = vec![
+                plan("GET /a-b"),
+                plan("GET /a/b"),
+                plan("GET /a-b"),
+                plan("GET /c"),
+            ];
+            distinct(&mut all);
+            all.into_iter().map(|p| p.key).collect::<Vec<_>>()
+        };
+        let keys = made();
+        assert_eq!(keys.len(), 3, "a route named twice is one: {keys:?}");
+        assert_eq!((&*keys[0], &*keys[2]), ("route-get-a-b", "route-get-c"));
+        assert_ne!(keys[0], keys[1]);
+        for k in &keys {
+            check_key(k).unwrap();
+        }
+        assert_eq!(keys, made(), "the same at each read");
     }
 
     #[test]

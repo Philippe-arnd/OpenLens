@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use openlens_featuremap::FeatureMap;
+use openlens_meta::MetaError;
 use openlens_meta::subscriptions::SubscriptionChange;
 use serde::{Deserialize, Serialize};
 
@@ -160,6 +161,15 @@ fn change(i: &RecordInput, now: DateTime<Utc>) -> Result<SubscriptionChange, Str
     })
 }
 
+/// Why a change was not stored: a project that holds all it can is the
+/// caller's to know, not a fault of the store.
+fn refused(e: MetaError) -> Error {
+    match e {
+        MetaError::Invalid(why) => Error::Invalid(why.to_owned()),
+        e => Error::Storage(e.to_string()),
+    }
+}
+
 /// `subscriptions.record`: store what a subscription became.
 pub struct Record;
 
@@ -187,7 +197,7 @@ impl Command for Record {
         let recorded = host
             .meta()
             .record_subscription(&p.id, &env, &c)
-            .map_err(|e| Error::Storage(e.to_string()))?;
+            .map_err(refused)?;
         let at = DateTime::from_timestamp_millis(c.at)
             .unwrap_or_default()
             .to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -239,7 +249,7 @@ impl Command for Report {
                 .to_owned(),
             ..crate::Filters::default()
         };
-        let stored = |e: openlens_meta::MetaError| Error::Unavailable(e.to_string());
+        let stored = |e: MetaError| Error::Unavailable(e.to_string());
         let rows = host
             .meta()
             .subscriptions(&p.id, &f.environment)
@@ -285,17 +295,20 @@ impl Command for Report {
 }
 
 /// [`goals::weekly`] with recurring revenue: what goals and tickets read.
-/// What cannot be read is left empty, so its KPIs have no value.
+///
+/// # Errors
+/// [`Error::Unavailable`] when the weeks cannot be read: that is not a week
+/// without use.
 pub(crate) async fn weekly<H: Host>(
     host: &H,
     project: &str,
     map: Option<&FeatureMap>,
     f: &crate::Filters,
-) -> Weekly {
+) -> Result<Weekly, Error> {
     let w = goals::weekly(host.query(), project, map, f)
         .await
-        .unwrap_or_default();
-    with_recurring(host, project, map, f, w)
+        .map_err(|e| Error::Unavailable(e.to_string()))?;
+    Ok(with_recurring(host, project, map, f, w))
 }
 
 /// `w` with the recurring revenue of `project`, for a caller that must say
@@ -320,6 +333,13 @@ pub(crate) fn with_recurring<H: Host>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_project_is_the_callers_to_know() {
+        let full = refused(MetaError::Invalid("this project is full"));
+        assert_eq!(full, Error::Invalid("this project is full".into()));
+        assert!(matches!(refused(MetaError::Poisoned), Error::Storage(_)));
+    }
 
     fn input() -> RecordInput {
         RecordInput {

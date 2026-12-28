@@ -59,7 +59,7 @@ pub(super) fn find(
         Reaction::SurveyPause => {
             survey(meta, project, target)?.map_or(Found::Missing, |s| Found::of(s.enabled))
         }
-        Reaction::MoodPause => Found::of(mood::is_on(meta, project)),
+        Reaction::MoodPause => Found::of(mood::read(meta, project)?),
     })
 }
 
@@ -74,7 +74,7 @@ pub(super) fn fingerprint(
     let json = match reaction {
         Reaction::FlagOff => flag(meta, project, target)?.map(|f| serde_json::to_string(&f)),
         Reaction::SurveyPause => survey(meta, project, target)?.map(|s| serde_json::to_string(&s)),
-        Reaction::MoodPause => Some(Ok(format!("mood {}", mood::is_on(meta, project)))),
+        Reaction::MoodPause => Some(Ok(format!("mood {}", mood::read(meta, project)?))),
     };
     json.transpose()
         .map(|j| j.map(|j| short_hash(&j)))
@@ -122,7 +122,7 @@ pub struct Choice {
 /// The store.
 pub fn choices(meta: &Meta, project: &str) -> Result<Vec<Choice>, Error> {
     let of = |reaction: Reaction, target: String| Choice { reaction, target };
-    let mut out: Vec<Choice> = flags::load(meta, project)
+    let mut out: Vec<Choice> = flags::read(meta, project)?
         .into_iter()
         .filter(|f| f.enabled)
         .map(|f| of(Reaction::FlagOff, f.key))
@@ -135,7 +135,7 @@ pub fn choices(meta: &Meta, project: &str) -> Result<Vec<Choice>, Error> {
             .filter(|s| s.enabled)
             .map(|s| of(Reaction::SurveyPause, s.key)),
     );
-    if mood::is_on(meta, project) {
+    if mood::read(meta, project)? {
         out.push(of(Reaction::MoodPause, String::new()));
     }
     Ok(out)
