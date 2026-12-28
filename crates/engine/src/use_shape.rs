@@ -304,6 +304,12 @@ pub async fn read(
     if accounts.is_some() {
         notes.push("An account is new when it was not seen in the periods read before.".to_owned());
     }
+    if ask.feature.is_some() {
+        notes.push(format!(
+            "New to this feature means not seen on it in the days read before: someone who used it longer than {} days ago counts as new, not as back.",
+            n * count
+        ));
+    }
     if period_from == "default" {
         notes.push(format!(
             "The app's rhythm is not known: the usual period of {n} days applies."
