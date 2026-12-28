@@ -725,6 +725,61 @@ async fn a_person_erased_during_a_themes_pass_does_not_stay_in_it() {
     assert!(bodies[1].contains("Export number 4 "), "{}", bodies[1]);
 }
 
+/// Without a model any more, an erasure still takes the theme's name away.
+#[tokio::test]
+async fn a_theme_goes_with_an_erased_text_even_without_a_model() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    capture(
+        &h,
+        (0..12)
+            .map(|i| {
+                serde_json::json!({"event": "$feedback", "distinct_id": format!("person-{i}"),
+                    "properties": {"$text": format!("Export number {i} never finishes"), "$about": "export"}})
+            })
+            .collect(),
+    )
+    .await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let answer = r#"{"themes":[{"id":"new","name":"Exports that never finish","texts":[0,1,2,3,4,5,6,7,8,9,10,11]}]}"#;
+    let base = fake_model(seen.clone(), Arc::new(Mutex::new(answer.to_owned()))).await;
+    let owner = login_cookie(&h).await;
+    let form = format!("action=save&preset=ollama&base_url={base}");
+    let (s, page) = post_form_body(&h, "/settings/ai", &owner, &form).await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    assert_eq!(
+        post_form(&h, "/p/default/feedback/themes", &owner, "on=on").await,
+        StatusCode::SEE_OTHER
+    );
+    openlens_server::feedback_themes_now(&h.state).await;
+    let stored = |h: &Harness| {
+        h.state
+            .meta
+            .project_setting("default", "feedback_themes")
+            .unwrap()
+            .unwrap_or_default()
+    };
+    assert!(stored(&h).contains("Exports that never finish"));
+
+    h.state.meta.set_setting("ai_provider", "").unwrap();
+    let asked = seen.lock().unwrap().len();
+    let s = post_form(
+        &h,
+        "/p/default/people/person-3/forget",
+        &owner,
+        "confirm=person-3",
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    openlens_server::feedback_themes_now(&h.state).await;
+    assert!(!stored(&h).contains("Exports that never finish"));
+    assert_eq!(seen.lock().unwrap().len(), asked, "nothing was sent");
+}
+
 /// A fake model that groups by a word (#1128): the texts with "Dark" in
 /// one theme, the others in another. It reads the user's message only:
 /// the system prompt names `<texts>` too.
