@@ -358,15 +358,16 @@ fn success_sql(map: Option<&FeatureMap>) -> (String, String) {
 /// The column `f` as the feature's current key: an answer shown under a
 /// former key and accepted under the new one is one answer.
 fn current_sql(map: Option<&FeatureMap>) -> String {
+    let Some(m) = map else {
+        return "f".into();
+    };
     let mut arms = String::new();
-    for m in map {
-        for old in m.features.iter().flat_map(|x| &x.renamed_from) {
-            if let Some(now) = m.current_key(old)
-                && now != old
-                && let (Ok(old), Ok(now)) = (lit(old), lit(now))
-            {
-                arms.push_str(&format!(" WHEN f = {old} THEN {now}"));
-            }
+    for old in m.features.iter().flat_map(|x| &x.renamed_from) {
+        if let Some(now) = m.current_key(old)
+            && now != old
+            && let (Ok(old), Ok(now)) = (lit(old), lit(now))
+        {
+            arms.push_str(&format!(" WHEN f = {old} THEN {now}"));
         }
     }
     if arms.is_empty() {
