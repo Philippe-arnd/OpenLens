@@ -160,8 +160,8 @@ impl Scope {
         )
     }
 
-    /// The friction of the last active day, for those who left and those
-    /// who stayed.
+    /// The friction and the errors of the last active day, for those who
+    /// left and those who stayed.
     fn friction(&self) -> String {
         let each = format!(
             "WITH l AS (SELECT distinct_id, max(date) AS ld FROM {src} \
@@ -170,7 +170,8 @@ impl Scope {
                     max(CASE WHEN e.event = '$click' AND e.click_rage THEN 1 ELSE 0 END) AS rage, \
                     max(CASE WHEN e.event = '$request_failed' AND NOT e.intr THEN 1 ELSE 0 END) AS failed, \
                     max(CASE WHEN e.event = '$vital' AND e.vital_rating = 'poor' THEN 1 ELSE 0 END) AS slow, \
-                    max(CASE WHEN e.event = '$request_failed' AND e.intr THEN 1 ELSE 0 END) AS interrupted \
+                    max(CASE WHEN e.event = '$request_failed' AND e.intr THEN 1 ELSE 0 END) AS interrupted, \
+                    max(CASE WHEN e.event = '$error' THEN 1 ELSE 0 END) AS errors \
              FROM (SELECT distinct_id, event, click_rage, vital_rating, {INTERRUPTED} AS intr, date \
                    FROM {src} WHERE {w}) e \
              JOIN l ON e.distinct_id = l.distinct_id AND e.date = l.ld GROUP BY e.distinct_id",
@@ -179,7 +180,8 @@ impl Scope {
         );
         format!(
             "SELECT gone, count(*) AS n, sum(rage) AS rage, sum(failed) AS failed, \
-             sum(slow) AS slow, sum(interrupted) AS interrupted FROM ({}) f GROUP BY gone",
+             sum(slow) AS slow, sum(interrupted) AS interrupted, \
+             sum(errors) AS errors FROM ({}) f GROUP BY gone",
             self.gone(&each)
         )
     }
@@ -205,28 +207,23 @@ impl Scope {
     }
 
     /// Per last place, those who left (`c`) and those who stayed (`k`),
-    /// with the totals over every place and, of them, the users with an
-    /// error on their last active day.
+    /// with the totals over every place.
     fn places(&self) -> String {
         let each = format!(
             "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} \
                WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
              SELECT e.distinct_id, substr(CAST(max(l.t) AS VARCHAR), 1, 10) AS ld, \
-                    max(coalesce(e.feature, e.path)) AS place, \
-                    max(CASE WHEN ev.event = '$error' THEN 1 ELSE 0 END) AS err \
-             FROM (SELECT distinct_id, timestamp, date, feature, path FROM {src} WHERE {w}) e \
+                    max(coalesce(e.feature, e.path)) AS place \
+             FROM (SELECT distinct_id, timestamp, feature, path FROM {src} WHERE {w}) e \
              JOIN l ON e.distinct_id = l.distinct_id AND e.timestamp = l.t \
-             LEFT JOIN (SELECT distinct_id, event, date FROM {src} WHERE {w} AND event = '$error') ev \
-               ON ev.distinct_id = e.distinct_id AND ev.date = e.date \
              GROUP BY e.distinct_id",
             src = self.src,
             w = self.w,
         );
         format!(
-            "SELECT place, c, k, sum(c) OVER () AS all_c, sum(k) OVER () AS all_k, \
-             sum(err_c) OVER () AS err_c, sum(err_k) OVER () AS err_k FROM \
-             (SELECT coalesce(place, '(none)') AS place, sum(gone) AS c, sum(1 - gone) AS k, \
-              sum(err * gone) AS err_c, sum(err * (1 - gone)) AS err_k FROM ({}) p GROUP BY 1) s \
+            "SELECT place, c, k, sum(c) OVER () AS all_c, sum(k) OVER () AS all_k FROM \
+             (SELECT coalesce(place, '(none)') AS place, sum(gone) AS c, sum(1 - gone) AS k \
+              FROM ({}) p GROUP BY 1) s \
              ORDER BY c DESC, place LIMIT {PLACES}",
             self.gone(&each)
         )
@@ -371,7 +368,8 @@ pub async fn churn(
             Some((text(r, "place")?, c, share(c, left), share(k, stayed)))
         })
         .collect();
-    out.errors_at_end = (share(total("err_c"), left), share(total("err_k"), stayed));
+    let errors = |gone: i64| side(gone).map_or(0, |r| int(r, "errors"));
+    out.errors_at_end = (share(errors(1), left), share(errors(0), stayed));
     if left > 0 && stayed > 0 {
         let (c, k) = out.errors_at_end;
         out.friction.insert(0, ("Errors".to_owned(), c, k));
