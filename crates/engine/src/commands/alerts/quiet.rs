@@ -9,6 +9,7 @@ use super::Settings;
 use crate::commands::Host;
 use crate::commands::alert_channels::{Message, Pass};
 use crate::environments::split_incident_rule;
+use crate::rules::upgrade::{Held, still_sent};
 
 /// The longest queue of held messages per project.
 const MAX_QUEUE: usize = 100;
@@ -80,7 +81,8 @@ pub async fn notify<H: Host>(
 }
 
 /// Send what quiet hours held, once they are over, to email and the
-/// channels that respect quiet hours.
+/// channels that respect quiet hours. What an alert stopped by an upgrade
+/// left there is dropped (#1143), even when the upgrade step failed.
 pub async fn flush_queue<H: Host>(host: &H, project: &str, s: &Settings) {
     let meta = host.meta();
     if quiet_now(s) {
@@ -89,8 +91,12 @@ pub async fn flush_queue<H: Host>(host: &H, project: &str, s: &Settings) {
     let Some(j) = meta.project_setting(project, "alert_queue").ok().flatten() else {
         return;
     };
+    let q: Vec<Held> = serde_json::from_str(&j).unwrap_or_default();
+    // Not known now: it stays, and is tried again a minute later.
+    let Ok(q) = still_sent(meta, project, q) else {
+        return;
+    };
     let _ = meta.set_project_setting(project, "alert_queue", "");
-    let q: Vec<(String, String, String, bool)> = serde_json::from_str(&j).unwrap_or_default();
     for (t, b, r, res) in q {
         let title = format!("{t} (held by quiet hours)");
         let msg = Message {

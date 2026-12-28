@@ -22,6 +22,7 @@ use super::config::Config;
 use super::{Message, mask};
 use crate::environments::split_incident_rule;
 use crate::maintenance::PRODUCTION;
+use crate::rules::Measure;
 
 /// The rule groups a channel may be limited to, in the order the forms
 /// list them.
@@ -185,6 +186,11 @@ impl Routing {
     /// the project's and quiet hours'.
     #[must_use]
     pub fn accepts(&self, msg: &Message) -> bool {
+        self.takes(msg, None)
+    }
+
+    /// [`Self::accepts`], for a message that is in the group `also` too.
+    fn takes(&self, msg: &Message, also: Option<&str>) -> bool {
         if !self.serves(&msg.project) {
             return false;
         }
@@ -207,7 +213,10 @@ impl Routing {
             return false;
         }
         if !self.rules.is_empty()
-            && !rule_group(check).is_some_and(|g| self.rules.iter().any(|r| r == g))
+            && !rule_group(check)
+                .into_iter()
+                .chain(also)
+                .any(|g| self.rules.iter().any(|r| r == g))
         {
             return false;
         }
@@ -277,13 +286,24 @@ pub fn of(c: &AlertChannel) -> Routing {
     Config::parse(&c.config).routing
 }
 
+/// The other group of an alert rule, from what it measures (D-204): a rule
+/// on the jobs is also in `jobs`, one on the error budget in `budget`.
+fn measured_group(meta: &Meta, msg: &Message) -> Option<&'static str> {
+    match crate::rules::pass::measure(meta, &msg.project, &msg.rule)? {
+        Measure::JobGap | Measure::JobTime => Some("jobs"),
+        Measure::ErrorBudget => Some("budget"),
+        _ => None,
+    }
+}
+
 /// The channels that take this message: those that serve its project
 /// ([`super::effective`]) and whose routing accepts it.
 #[must_use]
 pub fn routed(meta: &Meta, msg: &Message) -> Vec<AlertChannel> {
+    let also = measured_group(meta, msg);
     super::effective(meta, &msg.project)
         .into_iter()
-        .filter(|c| of(c).accepts(msg))
+        .filter(|c| of(c).takes(msg, also))
         .collect()
 }
 

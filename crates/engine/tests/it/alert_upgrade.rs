@@ -2,9 +2,9 @@
 //! ones that judged, once, without a message, and leaves each one that was
 //! on as a draft; facts keep alerting with no rule.
 
-use openlens_engine::commands::alert_channels::Config;
+use openlens_engine::commands::alert_channels::{Config, Message, routing};
 use openlens_engine::commands::alerts::{self, Seen, Settings, track_at};
-use openlens_engine::commands::rules::{Dismiss, RemoveInput};
+use openlens_engine::commands::rules::{Decline, DeclineInput, Dismiss, RemoveInput};
 use openlens_engine::commands::{Caller, Command, Host, jobs};
 use openlens_engine::rules::{State, upgrade};
 use openlens_meta::Project;
@@ -170,6 +170,7 @@ async fn a_channel_that_took_a_stopped_alert_takes_the_rules() {
     let ops = add("ops", r#"["down","failing","traffic"]"#);
     let only_down = add("down", r#"["down"]"#);
     let every = add("every", "[]");
+    let pager = add("pager", r#"["budget","jobs"]"#);
     upgrade::run(m, 1).unwrap();
     let rules = |id| {
         let c = m.alert_channel(id).unwrap().unwrap();
@@ -178,6 +179,7 @@ async fn a_channel_that_took_a_stopped_alert_takes_the_rules() {
     assert_eq!(rules(ops), ["down", "rules"]);
     assert_eq!(rules(only_down), ["down"]);
     assert!(rules(every).is_empty(), "it takes everything, as before");
+    assert_eq!(rules(pager), ["budget", "jobs"], "not every rule");
 }
 
 #[tokio::test]
@@ -240,4 +242,115 @@ async fn a_silent_app_with_no_rule_is_up_and_says_nothing_while_down_still_alert
     }
     assert_eq!(h.sent().len(), 1, "{:?}", h.sent());
     assert_eq!(alerts::status(m, &p.id).state, "down");
+}
+
+/// A rule on a job reaches the channel of the jobs, one on the budget the
+/// channel of the budget, and neither gets the other rules.
+#[tokio::test]
+async fn a_rule_on_a_job_or_the_budget_is_in_that_group_too() {
+    let (h, p) = before();
+    let m = h.meta();
+    openlens_engine::slo::set_target(m, &p.id, "production", Some(0.999)).unwrap();
+    let input = jobs::CheckInInput {
+        slug: "export".into(),
+        ..jobs::CheckInInput::default()
+    };
+    jobs::record(m, &p.id, &input, 1).unwrap();
+    upgrade::run(m, 2).unwrap();
+    for group in ["jobs", "budget", "rules"] {
+        m.add_alert_channel(&AlertChannel {
+            id: 0,
+            project: p.id.clone(),
+            kind: "ntfy".into(),
+            target: format!("topic-{group}"),
+            label: group.into(),
+            created_at: 1,
+            config: format!(r#"{{"routing":{{"rules":["{group}"]}}}}"#),
+        })
+        .unwrap();
+    }
+    for (key, takes) in [
+        ("was-late-jobs", vec!["jobs", "rules"]),
+        ("was-slower-jobs", vec!["jobs", "rules"]),
+        ("was-budget-burning", vec!["budget", "rules"]),
+        ("was-traffic-stopped", vec!["rules"]),
+    ] {
+        let msg = Message {
+            project: p.id.clone(),
+            rule: format!("rule:{key}"),
+            ..Message::default()
+        };
+        let mut got: Vec<String> = routing::routed(m, &msg)
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        got.sort();
+        assert_eq!(got, takes, "{key}");
+    }
+}
+
+/// The version before was started again for a while: its alerts left
+/// incidents that nothing else would close.
+#[tokio::test]
+async fn what_the_version_before_left_is_cleaned_at_every_start() {
+    let (h, p) = before();
+    let m = h.meta();
+    upgrade::run(m, 1).unwrap();
+    let drafts = keys(&h, &p);
+    let now = Utc::now().timestamp();
+    for rule in ["traffic", "env:staging:budget_burn", "cert"] {
+        m.start_incident(&p.id, rule, now - 60, "why").unwrap();
+    }
+    let held = json!([["t", "b", "traffic", false], ["c", "b", "cert", false]]);
+    m.set_project_setting(&p.id, "alert_queue", &held.to_string())
+        .unwrap();
+    assert_eq!(upgrade::run(m, now).unwrap(), 0);
+    assert_eq!(keys(&h, &p), drafts);
+    assert!(m.open_incident(&p.id, "traffic").unwrap().is_none());
+    assert!(m.open_incident(&p.id, "cert").unwrap().is_some());
+    let queue = m.project_setting(&p.id, "alert_queue").unwrap().unwrap();
+    assert!(queue.contains("cert") && !queue.contains("traffic"));
+    // No draft watches staging: the reason does not promise one.
+    let all = m.incidents(&p.id, 0).unwrap();
+    let staging = all.iter().find(|i| i.0.contains("staging")).unwrap();
+    assert!(staging.2.is_some());
+    assert!(staging.3.contains("production only") && !staging.3.contains("draft"));
+    assert!(h.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a_message_of_a_stopped_alert_is_never_sent_after_quiet_hours() {
+    let (h, p) = before();
+    let m = h.meta();
+    let held = json!([
+        ["shop has stopped", "b", "traffic", false],
+        ["shop has a certificate about to expire", "b", "cert", false]
+    ]);
+    m.set_project_setting(&p.id, "alert_queue", &held.to_string())
+        .unwrap();
+    // The upgrade step has not run.
+    alerts::flush_queue(&h, &p.id, &Settings::load(m, &p.id)).await;
+    let sent = h.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].0.contains("certificate"));
+    assert!(m.project_setting(&p.id, "alert_queue").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_project_that_wants_no_rule_is_not_asked_to_review_the_drafts() {
+    let (h, p) = before();
+    upgrade::run(h.meta(), 1).unwrap();
+    assert!(upgrade::to_review(h.meta(), &p.id) > 0);
+    let mut input = DeclineInput {
+        project: p.id.clone(),
+        reason: "an internal tool".into(),
+        by: "owner".into(),
+        undo: false,
+    };
+    let me = Caller::default();
+    Decline::run(&h, &me, input.clone()).await.unwrap();
+    assert_eq!(alerts::status(h.meta(), &p.id).stopped_alerts, 0);
+    input.undo = true;
+    Decline::run(&h, &me, input).await.unwrap();
+    assert!(upgrade::to_review(h.meta(), &p.id) > 0);
 }

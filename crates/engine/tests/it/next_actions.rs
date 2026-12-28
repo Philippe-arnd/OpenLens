@@ -3,6 +3,7 @@
 //! however many times either clicks. OpenLens posts nothing.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use openlens_engine::commands::actions::{self, ApproveInput, NextInput, ProposeInput, State};
 use openlens_engine::commands::{Caller, Change, Command, Host, alerts, tickets};
@@ -18,6 +19,11 @@ pub(super) struct Shop {
     query: QueryEngine,
     calls: Mutex<Vec<(String, String)>>,
     pub(super) map: Option<FeatureMap>,
+    /// Boards read until now.
+    pub(super) boards: AtomicUsize,
+    /// Actions stored by someone else while the board of this number is
+    /// read.
+    pub(super) meanwhile: Mutex<Option<(usize, String)>>,
 }
 
 impl Shop {
@@ -32,6 +38,8 @@ impl Shop {
             query,
             calls: Mutex::default(),
             map: None,
+            boards: AtomicUsize::new(0),
+            meanwhile: Mutex::default(),
         };
         (host, p)
     }
@@ -57,10 +65,18 @@ impl Host for Shop {
     }
     async fn board(
         &self,
-        _: &str,
+        project: &str,
         _: &Filters,
         _: Option<(&FeatureMap, i64)>,
     ) -> openlens_engine::Result<Board> {
+        let n = self.boards.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some((at, json)) = self.meanwhile.lock().unwrap().as_ref()
+            && *at == n
+        {
+            self.meta
+                .set_project_setting(project, "actions", json)
+                .unwrap();
+        }
         Ok(Board {
             insights: vec![Insight {
                 kind: "friction",

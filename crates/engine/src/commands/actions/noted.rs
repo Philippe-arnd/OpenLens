@@ -17,7 +17,9 @@ const NUMBERS: usize = 5;
 /// What an action or a ticket says of it. An account is not named: the
 /// text stays after the account no longer has enough people (D-117).
 fn said(f: &findings::Finding) -> (String, Vec<String>) {
-    let by = format!("Recorded {}", f.byline());
+    // Never a person's name: the agent files this text as an issue, and the
+    // repository may be public.
+    let by = format!("Recorded {}", f.public_byline());
     if f.kind == Kind::Account {
         return (
             format!("An account: {}", findings::words(&f.latest.said.conclusion)),

@@ -2,11 +2,12 @@
 //! once and for all (#1143, D-204). Each one that was on becomes a draft
 //! with its former values: it sends nothing until someone accepts it.
 //!
-//! [`run`] is called at every start. It works once per instance, project
-//! by project, so a start cut short goes on at the next one and nothing is
-//! done twice. It sends no message: the incidents these alerts left open
-//! are closed with the reason, and what quiet hours held for them is
-//! dropped.
+//! [`run`] is called at every start. The drafts and the channels are made
+//! once per instance, project by project, so a start cut short goes on at
+//! the next one and nothing is done twice. It sends no message: the
+//! incidents these alerts left open are closed with the reason, and what
+//! quiet hours held for them is dropped. That part is done at every start:
+//! someone may have gone back to the version before for a while.
 
 use openlens_meta::alert_rules::{JUDGED_STOPPED, NewChange};
 use openlens_meta::{Meta, MetaError, Project};
@@ -22,10 +23,13 @@ pub const AUTHOR: &str = "OpenLens upgrade";
 pub const ACTION: &str = "upgrade";
 /// Written after the cause of the incidents closed.
 const WHY: &str = "closed by the upgrade: this alert is now a draft rule";
+/// Why, for a monitored environment: no rule can watch one.
+const WHY_ENV: &str =
+    "closed by the upgrade: this alert is stopped, and alert rules watch production only";
 /// The project setting that says it was done.
 const DONE: &str = "judged_alerts_stopped";
 /// The groups of a channel's routing that lost an alert.
-const MOVED: [&str; 5] = ["traffic", "failing", "regressions", "budget", "jobs"];
+const MOVED: [&str; 3] = ["traffic", "failing", "regressions"];
 /// Those that lost all of them.
 const GONE: [&str; 2] = ["traffic", "failing"];
 
@@ -150,17 +154,21 @@ fn stopped(rule: &str, declared: &[String]) -> bool {
             .any(|p| check.starts_with(p))
 }
 
-/// Stop the former alerts of every project, once. Returns how many drafts
-/// were made.
+/// Stop the former alerts of every project: close and drop what they left,
+/// then make the drafts, once. Returns how many drafts were made.
 ///
 /// # Errors
 /// The store: what is left is done at the next call.
 pub fn run(meta: &Meta, now: i64) -> Result<usize, MetaError> {
+    let projects = meta.projects()?;
+    for p in &projects {
+        clean(meta, &p.id, now)?;
+    }
     if meta.setting(JUDGED_STOPPED)?.is_some_and(|v| !v.is_empty()) {
         return Ok(0);
     }
     let mut made = 0;
-    for p in meta.projects()? {
+    for p in projects {
         if meta.project_setting(&p.id, DONE)?.is_none() {
             made += project(meta, &p, now)?;
             meta.set_project_setting(&p.id, DONE, &now.to_string())?;
@@ -171,31 +179,64 @@ pub fn run(meta: &Meta, now: i64) -> Result<usize, MetaError> {
     Ok(made)
 }
 
-/// One project: its incidents closed, its held messages dropped, its
-/// drafts made.
-fn project(meta: &Meta, p: &Project, now: i64) -> Result<usize, MetaError> {
-    let jobs = meta.jobs(&p.id)?;
-    let declared: Vec<String> = jobs
-        .iter()
+/// A message quiet hours hold: title, text, rule, whether it says an end.
+pub(crate) type Held = (String, String, String, bool);
+
+/// The jobs that declared their schedule: missing it is a fact.
+fn declared(meta: &Meta, project: &str) -> Result<Vec<String>, MetaError> {
+    Ok(meta
+        .jobs(project)?
+        .into_iter()
         .filter(|j| j.expect_every.is_some())
-        .map(|j| j.slug.clone())
-        .collect();
-    for (rule, _, open) in meta.incidents_by_rule(&p.id, "")? {
+        .map(|j| j.slug)
+        .collect())
+}
+
+/// `held` without what a stopped alert left there.
+pub(crate) fn still_sent(
+    meta: &Meta,
+    project: &str,
+    mut held: Vec<Held>,
+) -> Result<Vec<Held>, MetaError> {
+    let declared = declared(meta, project)?;
+    held.retain(|(_, _, rule, _)| !stopped(rule, &declared));
+    Ok(held)
+}
+
+/// Close what the stopped alerts left open in a project, and drop what
+/// quiet hours held for them. Without a message.
+fn clean(meta: &Meta, project: &str, now: i64) -> Result<(), MetaError> {
+    let declared = declared(meta, project)?;
+    for (rule, _, open) in meta.incidents_by_rule(project, "")? {
         if open && stopped(&rule, &declared) {
-            meta.close_rule_incidents(&p.id, &rule, now, WHY)?;
+            let why = if split_incident_rule(&rule).is_some() {
+                WHY_ENV
+            } else {
+                WHY
+            };
+            meta.close_rule_incidents(project, &rule, now, why)?;
         }
     }
-    if let Some(held) = meta.project_setting(&p.id, "alert_queue")? {
-        let mut held: Vec<(String, String, String, bool)> =
-            serde_json::from_str(&held).unwrap_or_default();
-        held.retain(|(_, _, rule, _)| !stopped(rule, &declared));
+    let Some(json) = meta.project_setting(project, "alert_queue")? else {
+        return Ok(());
+    };
+    let held: Vec<Held> = serde_json::from_str(&json).unwrap_or_default();
+    let before = held.len();
+    let held = still_sent(meta, project, held)?;
+    if held.len() < before {
         let left = if held.is_empty() {
             String::new()
         } else {
             serde_json::to_string(&held).unwrap_or_default()
         };
-        meta.set_project_setting(&p.id, "alert_queue", &left)?;
+        meta.set_project_setting(project, "alert_queue", &left)?;
     }
+    Ok(())
+}
+
+/// The drafts of one project.
+fn project(meta: &Meta, p: &Project, now: i64) -> Result<usize, MetaError> {
+    let jobs = meta.jobs(&p.id)?;
     // A switch never touched was on.
     let settings: Value = meta
         .project_setting(&p.id, "alerts")?
@@ -250,6 +291,10 @@ fn channels(meta: &Meta) -> Result<(), MetaError> {
 /// changed nor dismissed.
 #[must_use]
 pub fn to_review(meta: &Meta, project: &str) -> usize {
+    // The owner wants no rule: nobody asks again (D-203).
+    if crate::commands::rules::declined(meta, project).is_some() {
+        return 0;
+    }
     let drafts: Vec<String> = meta
         .alert_rules(project)
         .unwrap_or_default()

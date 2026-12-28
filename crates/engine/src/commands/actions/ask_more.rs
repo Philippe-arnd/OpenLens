@@ -41,21 +41,28 @@ impl Command for AskMore {
             return Err(Error::Invalid("Say what you need to decide.".into()));
         }
         let p = project(host, &input.project).await?;
-        let (all, tracked, _) = everything(host, &p).await?;
+        let (all, _, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
-        if !matches!(a.state, State::New | State::Proposed | State::NeedsEvidence) {
-            return Err(Error::Invalid(format!(
+        let undecided = |s: State| {
+            if matches!(s, State::New | State::Proposed | State::NeedsEvidence) {
+                return Ok(());
+            }
+            Err(Error::Invalid(format!(
                 "This action is already {}: there is nothing left to decide.",
-                a.state.word()
-            )));
-        }
-        let mut t = record(&a, &tracked);
-        let was = t.clone();
-        t.finding = a.finding.clone();
-        t.asked = Some(Asked {
-            day: ymd(today()),
-            note: note.clone(),
-        });
+                s.word()
+            )))
+        };
+        undecided(a.state)?;
+        let (was, t) = change(host, &p.id, &a, |t| {
+            // Someone may have decided while the findings were read.
+            undecided(state_of(Some(&*t), None, today()))?;
+            t.finding = a.finding.clone();
+            t.asked = Some(Asked {
+                day: ymd(today()),
+                note: note.clone(),
+            });
+            Ok(())
+        })?;
         let out = action(
             a.id.clone(),
             a.finding.clone(),
@@ -64,7 +71,6 @@ impl Command for AskMore {
             None,
             today(),
         );
-        store(host, &p.id, tracked, t)?;
         learnings::journal(host, &p, &was, &out, Choice::AskedMore, &note).await?;
         Ok(out)
     }

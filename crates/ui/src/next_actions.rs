@@ -160,6 +160,7 @@ fn decision(d: &Decision, pid: &str, admin: bool) -> Markup {
         section.card.wide aria-labelledby={ "decide-" (a.id) } {
             h3 id={ "decide-" (a.id) } { (a.finding.title) }
             p { span.tag.tone-info { (a.finding.kind) } " " span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) } }
+            @if !a.current { p.muted.small { "No longer among the findings: this is how it was last seen." } }
             ul { @for e in &a.finding.evidence { li.small { (e) } } }
             @if !a.finding.app_outcomes.is_empty() {
                 p.small { "Serves " @for (i, o) in a.finding.app_outcomes.iter().enumerate() { @if i > 0 { ", " } strong { (o.name) } } }
