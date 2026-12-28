@@ -183,3 +183,49 @@ async fn a_cached_board_page_keeps_its_last_event() {
     let second = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     assert!(second.contains("no event since"), "no event read again");
 }
+
+/// The pages that need only the filter bar's options read them alone: each
+/// used to compute a whole board for them. The bar still offers the
+/// releases seen, and not a hidden environment.
+#[tokio::test]
+async fn a_report_page_computes_no_board_for_its_filter_bar() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let batch = serde_json::json!({"key": h.key, "batch": [
+        {"event": "$pageview", "distinct_id": "u1",
+         "properties": {"$pathname": "/", "$release": "1.4.2", "$environment": "production"}},
+        {"event": "$pageview", "distinct_id": "u2",
+         "properties": {"$pathname": "/", "$environment": "qa"}}
+    ]});
+    let (status, _) = post(&h, "/capture", batch.to_string().into_bytes(), false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let open = async |page: &str| {
+        let r = get(&h, &format!("/p/default/{page}"), Some(&owner), false).await;
+        assert_eq!(r.status(), StatusCode::OK, "{page}");
+        body_text(r).await
+    };
+    let qa = r#"<option value="qa""#;
+    assert!(open("forms").await.contains(qa), "offered until hidden");
+    let (status, v) = super::environments::api(
+        &h,
+        "PATCH",
+        "/api/projects/default",
+        Some(serde_json::json!({ "hide_environment": "qa" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+
+    let before = h.state.boards.computed();
+    for page in ["breakdown", "acquisition", "forms", "churn", "audience"] {
+        let html = open(page).await;
+        assert!(!html.contains("t show that"), "{page} was computed");
+        assert!(html.contains(r#"<option value="1.4.2""#), "{page}: {html}");
+        assert!(!html.contains(qa), "{page} offers a hidden environment");
+        assert_eq!(
+            h.state.boards.computed(),
+            before,
+            "{page} computed a board for its filter bar"
+        );
+    }
+}

@@ -170,6 +170,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Audience columns in SQL** (#951, D-152): the `events` table of the `sql` tool, `openlens-cli sql` and the SQL page has `country`, `device`, `browser`, `os`, `lang`, `screen_width` and `channel` on page views (NULL on other events), so `SELECT device, os, country, count(*) FROM events GROUP BY 1, 2, 3` works without reading `properties`. Any other property reads with `json_get_str(properties, '$key')`. The agent guide lists the table's columns with example queries.
 
 ### Changed
+- **Breakdown, Acquisition, Forms, Churn and Audience open without computing a board.** They computed a whole one only to fill their filter bar.
 - **An instance admin sets a project's GitHub repository** (D-254): every project shares the GitHub token, so `PUT /api/projects/{id}/tickets/target`, `set_ticket_target` and the form on the Tickets page need an admin of every project. An agent files `tickets.target` with `request_approval`. What is already set keeps working.
 - **A proposal made with a `read` token takes the place of nothing** (D-255): a `write` token replaces it, and only a `write` token answers what a person asked.
 - **Many new errors at once make a few messages**: a rule on new errors tells the 5 that most people met, then one message counts the others.
@@ -269,6 +270,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **A default board that fails is no longer tried again every 10 seconds.** The server waits four times as long as the failed attempt ran, at least a minute. Opening the page still computes it at once (D-072).
+- **The 68 M event benchmark gave failed boards as results.** The default board does not finish at that size: `docs/benchmarks.md` now says so, and why.
 - **Agents see every argument a tool reads** (#1188): the MCP tools `accounts` and `feedback` declare `env`, and `record_release` declares `dry_run`.
 - **An issue closed on the local day of an agent ahead of UTC is recorded** (#1188, D-259) instead of refused.
 - **A malformed body or query under `/api` answers `{code, message}` in JSON** (#1188), with the same status, and no longer quotes the value sent.
