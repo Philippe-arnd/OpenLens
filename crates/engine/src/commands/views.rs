@@ -238,6 +238,21 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
         report["plans"] = b["plans"].clone();
         report["plan_rule"] = json!("plan at event time");
     }
+    // What OpenLens sees (#1099, D-241): the period, without its days and
+    // with its five most served pages (the board has them all).
+    if !b["capture_coverage"].is_null() {
+        let mut c = b["capture_coverage"].clone();
+        if let Some(o) = c.as_object_mut() {
+            o.remove("days");
+        }
+        let listed = c["pages"].as_array().map_or(0, Vec::len);
+        if let Some(pages) = c["pages"].as_array_mut() {
+            pages.truncate(5);
+        }
+        let more = c["pages_more"].as_u64().unwrap_or(0);
+        c["pages_more"] = json!(more + listed.saturating_sub(5) as u64);
+        report["capture_coverage"] = c;
+    }
     // How people feel (#1118, D-178): only when the mood check asked
     // someone or got an answer.
     if !b["mood"].is_null() {

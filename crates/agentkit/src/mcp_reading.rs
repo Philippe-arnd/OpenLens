@@ -10,10 +10,14 @@ const VERDICTS: &str = "Verdict: healthy, regressed or inconclusive; null until 
 /// How sure a rate is (#1097, D-240), for the tools that serve one.
 const RANGES: &str = "A field `<rate>_range` is the 95% range of the rate beside it, `low`..`high` on the same 0 to 1 scale: the fewer people or sessions, the wider; null with nothing counted. It is information, not a verdict: nothing is hidden or judged by it. Two rates whose ranges overlap a lot are not surely different. Counts of sessions from the same few people are a little less sure than their range says.";
 
+/// What the numbers miss (#1099, D-241), for the tools that serve it.
+const SEEN: &str = "`capture_coverage` is what OpenLens sees: of the pages the server served in the period, the `share` a browser reported (blocked scripts, refused consent and robots make up the rest), with `previous`, `change` and its range. `share` null means unknown and `why` says so: it needs a server SDK's route stats. Read it before you read a drop: when `share` fell with a number, part of the fall is what is no longer seen. No number is corrected by it. `older_sdk`: page views from a browser SDK older than the server. `detailed`: sessions that sent their vitals, scrolls and form fields. `left_out`: what it cannot tell.";
+
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[
-    ("board", &[RANGES]),
-    ("kpi_report", &[RANGES]),
+    ("board", &[RANGES, SEEN]),
+    ("kpi_report", &[RANGES, SEEN]),
+    ("verify", &[SEEN]),
     (
         "accounts",
         &[

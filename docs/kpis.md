@@ -39,6 +39,19 @@ Most rates of a small app rest on a few people. Each headline rate therefore car
 - **Information only:** a range hides nothing and judges nothing (D-200). The rates are as measured.
 - **Rankings:** a list ordered by a rate, or by the fall of one, is ordered on the careful end of the range: accounts, and the key actions of the board. 2 out of 2 never comes before 80 out of 100. Lists ordered by a count (features, roles, pages) keep their order.
 
+## What OpenLens sees
+
+A blocked script leaves no trace in the browser's numbers, so a 20% hole can read as a 20% drop. **Capture coverage** (#1099, D-241) is the share of the pages the server served that a browser reported. It is `capture_coverage` in `board`, `kpi_report` and `verify`, and one line under the board's tiles.
+
+- **Served:** the requests of the server SDK's route stats for a GET route answered 2xx or 304. **Reported:** the first page view of each page load, on the same routes. A view made by in-app navigation asks the server for nothing and is left out. Both sides include the team and leave no person behind.
+- **Which routes are pages:** those a page load matched, in the period or the one before. An API route is never read as an unseen page; `other_routes` counts the routes left out.
+- **Per page, per day and overall,** over the board's window and the one before, with the 95% range, the change and its range. Loads are held page by page to what was served, so a cache in front of one page does not hide the hole of another.
+- **Unknown without a server SDK,** and `why` says so.
+- **Older SDKs** (`older_sdk`): the share of page views from a browser SDK older than the server.
+- **Sampling** (`detailed`): the share of sessions that sent their vitals, scrolls and form fields (D-107).
+- **Not told apart:** refused consent (nothing is sent after a refusal, not even a count), robots that run no script, and pages a cache answers. `left_out` says it in every answer.
+- **Nothing is corrected:** the other numbers stay as received, and no limit says which share is low.
+
 ## Users
 
 | KPI | Definition |

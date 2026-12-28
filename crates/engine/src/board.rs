@@ -687,6 +687,7 @@ pub async fn board_reusing(
         retention,
         churn_line,
         server,
+        coverage,
         (plan_moves, conversion),
         audience,
         feature_curves,
@@ -700,6 +701,7 @@ pub async fn board_reusing(
         tasks::retention(q, project, &p90, f),
         crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
+        crate::capture_coverage::read(q, project, f, server_spans, now),
         // Plans (#712, #713, D-113): nothing without `plans:` in the map.
         crate::plans::read(q, project, f, map.map(|(m, _)| m), &card_rows.people90),
         crate::audience::read(q, project, now),
@@ -722,6 +724,7 @@ pub async fn board_reusing(
         cards.sort_by(|a, b| b.score.total_cmp(&a.score));
     }
     b.server = Some(server);
+    b.capture_coverage = Some(coverage);
     b.churn = Some(churn_line);
     b.retention_trend = tasks::retention_trend(&retention);
     b.retention = retention;

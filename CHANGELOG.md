@@ -5,6 +5,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **What OpenLens sees** (#1099, D-241): of the pages the server served, the share a browser reported, overall, per page and per day, with its range and its change. A blocked script no longer reads as a drop.
+  - It is `capture_coverage` in `board`, `kpi_report` and `verify`, and a line under the board's tiles. It needs a server SDK; without one it is unknown and says why.
+  - It also gives the share of page views from an old browser SDK, and the share of sessions that sent their vitals, scrolls and form fields.
+  - Nothing new is sent. Refused consent is not counted on its own, and the output says so. No other number changes.
 - **A range on every headline rate** (#1097, D-240): `board`, `kpi_report`, `accounts` and `map_overview` serve a `<rate>_range` beside each rate, its 95% range (`low`, `high`). The board, the accounts and the feature map show it on hover, and *Trends* draws it as a band and lists it in its table.
   - Accounts and the board's key actions are ordered on the careful end of the range, so a group of two or three people does not lead a list by luck. The rates themselves do not change, and nothing is hidden.
 - **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.

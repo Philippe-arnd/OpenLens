@@ -39,6 +39,8 @@ mod board_window;
 pub mod brief;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
+/// The share of the pages served that a browser reported (#1099, D-241).
+pub mod capture_coverage;
 pub mod churn;
 /// The people a follow-up question asks: a cohort chosen by behaviour
 /// (#1131, D-186).
@@ -666,6 +668,11 @@ pub struct Board {
     /// did not read them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<board_backend::ServerLine>,
+    /// What OpenLens sees (#1099, D-241): of the pages the server served in
+    /// the window, the share a browser reported, against the one before;
+    /// none when the board did not read it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_coverage: Option<capture_coverage::CaptureCoverage>,
     /// Set by the server (#617): goals, tickets and flags in flight, for
     /// the card next to the usage chart.
     #[serde(skip)]

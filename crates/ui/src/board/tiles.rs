@@ -531,6 +531,7 @@ pub(super) fn outcomes(
                     (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", k, false, html! {}))
                 }
             }
+            (super::seen::seen(b))
         }
     }
 }
