@@ -184,6 +184,9 @@ pub struct Row {
     pub goals_missed: usize,
     /// The first goal missed: its line and status.
     pub worst_goal: Option<(String, String)>,
+    /// Why the goals could not be read, when they could not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goals_unavailable: Option<String>,
     /// Open incidents.
     pub open_incidents: usize,
     /// The open finding on production that comes first: the highest
@@ -237,7 +240,10 @@ pub fn row(
     cached: &CachedBoard,
     tz: &str,
 ) -> Row {
-    let (_, goals) = super::goals::snapshot(meta, &p.id);
+    let (goals, goals_unavailable) = match super::goals::snapshot(meta, &p.id) {
+        Ok((_, goals)) => (goals, None),
+        Err(e) => (Vec::new(), Some(e.to_string())),
+    };
     let missed: Vec<&(String, String)> = goals.iter().filter(|g| g.1 == "missed").collect();
     let worst = missed.first().map(|g| (*g).clone());
     let incidents = super::alerts::status(meta, &p.id).open.len();
@@ -259,6 +265,7 @@ pub fn row(
             .map(|l| ReleaseLine::of(&a, l)),
         goals_missed: missed.len(),
         worst_goal: worst,
+        goals_unavailable,
         open_incidents: incidents,
         open_findings: a.findings.len(),
         finding: a.findings.into_iter().next(),
@@ -316,6 +323,7 @@ mod tests {
             latest_release: None,
             goals_missed: 0,
             worst_goal: None,
+            goals_unavailable: None,
             open_incidents: 0,
             open_findings: usize::from(finding.is_some()),
             finding,

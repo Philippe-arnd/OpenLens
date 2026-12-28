@@ -39,6 +39,8 @@ class FakeServer
       @posts << [headers["x-openlens-key"], JSON.parse(body)]
       reply(sock, '{"accepted":1}')
     else
+      return reply(sock, "{}", "503 Service Unavailable") if path.include?("distinct_id=unread")
+
       flags = path.include?("role=admin") ? ["beta"] : []
       reply(sock, JSON.generate("flags" => flags))
     end
@@ -100,6 +102,18 @@ class ClientTest < Minitest::Test
     deadline = Time.now + 5
     sleep 0.05 while srv.posts.empty? && Time.now < deadline
     refute_empty srv.posts, "sent by the background thread, before shutdown"
+    ol.shutdown
+  ensure
+    srv&.stop
+  end
+
+  def test_a_flag_that_cannot_be_checked_is_off_and_reported
+    srv = FakeServer.new
+    errors = []
+    ol = OpenLens::Client.new(host: "http://127.0.0.1:#{srv.port}", key: "pk_t", on_error: ->(e) { errors << e },
+                              flush_interval: 60)
+    refute ol.enabled?("beta", "unread")
+    assert_match(/503/, errors.first.message)
     ol.shutdown
   ensure
     srv&.stop

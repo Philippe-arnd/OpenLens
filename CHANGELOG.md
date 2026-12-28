@@ -266,6 +266,15 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **`/flags` answers 503 when the server cannot read the flags** (#1186), or the project, its surveys or its feature map. It answered an empty list, and browsers then dropped the flags they had stored.
+- **What could not be read is said, not shown as none** (#1186): the goals, tickets and flags in flight, the goals in the digest, the portfolio, Ask and the change brief, the settings page, and the approval requests across projects.
+- **A share link no longer says it expired when the server could not read it** (#1186), and a shared page with an unread part is not kept.
+- **The Node, Go and Ruby SDKs report a flag check that the server refuses** to the error handler (#1186). The flag is still off.
+- **`openlens-cli import` fails when nothing was imported** (#1187): it exits 1 when every line was refused or unreadable, and `rejected` counts all the refused lines. The server no longer remembers such a chunk as already imported. Importing the same file again still succeeds.
+- **`openlens-cli release` always reports the release it recorded** (#1187): `--wait` tries again after a network error or a 5xx until its deadline. A failed wait or unreadable source maps are said in the report, with a non-zero exit.
+- **CLI commands encode the project id in their addresses** (#1187), so a mistyped id cannot change the address.
+- **Ask always reads a feature's health** (#1189): a long feature or Web Vitals result loses whole list items instead of being cut in the middle, and says how many were left out.
+- **Ask runs at most 8 tool calls per question** (#1189): only the rounds were limited before.
 - **The Node SDK gives up on a server that does not answer**: every call fails after 5 seconds, as in the other SDKs, so `isEnabled`, `subscription` and `shutdown` no longer hold the app. The `timeout` option, in milliseconds, changes it.
 - **An import the server could not store is taken again**: a chunk was marked as imported before it was stored, so after a failure `openlens-cli import` skipped it as already done and its events were lost. A refused line is now counted from the start of the file.
 - **`openlens-cli export` writes days of any size**: a day over 16 MB, or 30 seconds, stopped the whole export.

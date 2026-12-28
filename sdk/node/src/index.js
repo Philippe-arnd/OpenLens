@@ -219,7 +219,7 @@ export class OpenLens {
         if (v !== undefined && v !== null && v !== "") q.set(`p.${k.toLowerCase()}`, String(v));
       }
       const r = await this.fetch(`${this.host}/flags?${q}`);
-      if (!r.ok) return false;
+      if (!r.ok) throw new Error(`OpenLens: flags returned ${r.status}`);
       const j = await r.json();
       return Array.isArray(j.flags) && j.flags.includes(flag);
     } catch (e) {

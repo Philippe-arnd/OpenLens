@@ -790,18 +790,29 @@ pub(crate) async fn resolve_frames(
     .unwrap_or_else(|_| vec![None; groups.len()])
 }
 
-/// The project's latest valid feature map, if it has one.
+/// The project's latest valid feature map, if it has one; or why it cannot
+/// be read.
+pub(crate) async fn read_map(
+    state: &AppState,
+    project: &str,
+) -> Result<Option<(openlens_featuremap::FeatureMap, i64)>, String> {
+    let meta = state.meta.clone();
+    let p = project.to_owned();
+    let stored = tokio::task::spawn_blocking(move || meta.feature_map(&p))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    Ok(stored
+        .and_then(|(version, yaml)| openlens_featuremap::parse(&yaml).map.map(|m| (m, version))))
+}
+
+/// [`read_map`], for what has no way to say that it could not be read: no
+/// map then.
 pub(crate) async fn load_map(
     state: &AppState,
     project: &str,
 ) -> Option<(openlens_featuremap::FeatureMap, i64)> {
-    let meta = state.meta.clone();
-    let p = project.to_owned();
-    let (version, yaml) = tokio::task::spawn_blocking(move || meta.feature_map(&p))
-        .await
-        .ok()?
-        .ok()??;
-    openlens_featuremap::parse(&yaml).map.map(|m| (m, version))
+    read_map(state, project).await.ok().flatten()
 }
 
 /// The stored versions of a project's map (the newest 50) with when each
@@ -898,7 +909,7 @@ pub fn freeze_client_rate_limits(state: &AppState) {
 /// A project's flags (tests and tools).
 #[doc(hidden)]
 pub async fn flags_for_tests(state: &AppState, project: &str) -> Vec<openlens_flags::Flag> {
-    flags::load(state, project).await
+    flags::read(state, project).await.unwrap_or_default()
 }
 
 /// A short stable id for a text (alert rule keys).

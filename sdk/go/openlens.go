@@ -308,6 +308,10 @@ func (c *Client) IsEnabled(ctx context.Context, flag, distinctID string, t Trait
 		return false
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		c.cfg.OnError(fmt.Errorf("openlens: flags returned %d", resp.StatusCode))
+		return false
+	}
 	var body struct {
 		Flags []string `json:"flags"`
 	}

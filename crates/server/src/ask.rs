@@ -32,6 +32,7 @@ use crate::web::html_page;
 
 mod findings;
 mod fit;
+mod goals;
 mod map_brief;
 mod screen;
 mod settings;
@@ -232,14 +233,12 @@ async fn brief(state: &AppState, p: &openlens_meta::Project) -> String {
         // The findings change more often than this brief: a tool reads them.
         s.push_str("\nWhat was concluded about this app: the `findings` tool.\n");
     }
-    let ask_cmd::GoalsStatus { missed, goals } = goals_status(state, &p.id).await;
-    if !goals.is_empty() {
-        s.push_str("\n## Goals\n");
-        for (line, st) in goals.iter().take(10) {
-            s.push_str(&format!("- {line}: {st}\n"));
-        }
-        for o in missed {
-            s.push_str(&format!("- objective missed: {o}\n"));
+    match goals::section(state, &p.id).await {
+        Ok(g) => s.push_str(&g),
+        Err(_) => {
+            // Said, and not kept: the next question reads them again.
+            s.push_str("\nThe goals could not be read now.\n");
+            return s;
         }
     }
     state
@@ -256,16 +255,6 @@ fn failed(e: &CommandError) -> String {
         CommandError::Invalid(m) => m.clone(),
         e => format!("error: {e}"),
     }
-}
-
-/// The goals' status (`ask.goals`); none when it cannot be read.
-async fn goals_status(state: &AppState, project: &str) -> ask_cmd::GoalsStatus {
-    let input = ask_cmd::ProjectInput {
-        project: project.to_owned(),
-    };
-    ask_cmd::Goals::run(state, &Caller::default(), input)
-        .await
-        .unwrap_or_default()
 }
 
 /// Run one tool: (result text, evidence). Each tool is an engine command
@@ -445,17 +434,10 @@ async fn run_tool(
             Ok(v) => (fit::vitals(&v), Some(("Web Vitals".into(), base))),
             Err(e) => (failed(&e), None),
         },
-        "goals" => {
-            let ask_cmd::GoalsStatus { missed, goals } = goals_status(state, &p.id).await;
-            let mut t = String::from("goal\tstatus");
-            for (l, s) in goals {
-                t.push_str(&format!("\n{l}\t{s}"));
-            }
-            for o in missed {
-                t.push_str(&format!("\nobjective missed: {o}\t"));
-            }
-            (t, Some(("Goals".into(), format!("{base}/goals"))))
-        }
+        "goals" => match goals::table(state, &p.id).await {
+            Ok(t) => (t, Some(("Goals".into(), format!("{base}/goals")))),
+            Err(e) => (failed(&e), None),
+        },
         "propose_goal" | "propose_flag" => {
             if !admin {
                 return ("refused: only admins can change goals and flags; tell the person to ask an admin".into(), None);
