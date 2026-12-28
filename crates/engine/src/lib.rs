@@ -94,6 +94,8 @@ mod pages;
 mod people;
 pub mod person_story;
 pub mod plans;
+/// The 95% range of a rate or a change, and careful rankings (#1097, D-240).
+pub mod ranges;
 pub mod reach;
 pub mod reads;
 pub mod relations;
