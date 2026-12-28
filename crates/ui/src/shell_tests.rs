@@ -83,6 +83,7 @@ fn the_sidebar_has_distinct_icons_and_every_page_keeps_its_url() {
         "/ask",
         "/live",
         "/uptime",
+        "/rules",
         "/events",
         "/pages",
         "/errors",

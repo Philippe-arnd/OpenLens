@@ -76,6 +76,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - Paths aim to cover 80% of the successful sessions, 10 per event at most, and the export says what they do cover.
   - No personal data: a page keeps only the words the feature map declares, a click only its author's name, and nothing fewer than 3 people did is told.
   - `examples/notes-ssr/e2e` has a spec and its test, which fails when a planted change breaks a journey.
+- **An *Alert rules* page** (#1140, D-201), next to Uptime: each rule in plain words with its state, author, reason, last check and when it last fired. Add, edit, pause, remove or undo a rule there, with the same commands as your agent. *Try it on the last weeks* shows how often it would have fired before you save.
+  - Drafts have their own section, to accept, adjust or dismiss. With no rule, the page says what is still watched. Viewers read it; admins change it. It works without JavaScript.
+- **Alert rules proposed from your own numbers** (#1141, D-202): OpenLens drafts rules from the app's last 28 days: silence on the hours that always have events, errors, key actions, external hosts, success events. Each draft shows the numbers behind it and how many times it would have fired, with the dates.
+  - Try another value and read the replay again: `rules.replay`, `openlens-cli alert-rules replay`, or `alert_rules` with `view: replay`.
+  - An app with less than 14 days of history gets templates with empty values. A draft never sends anything, and a dismissed one is not proposed again.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.
   - Files that belong to no feature are listed. Counts only: no user, account, feedback text or error message.

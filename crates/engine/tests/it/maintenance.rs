@@ -19,6 +19,7 @@ pub(crate) struct TestHost {
     meta: Meta,
     query: QueryEngine,
     sent: Mutex<Vec<(String, String)>>,
+    map: Mutex<Option<FeatureMap>>,
 }
 
 impl TestHost {
@@ -32,8 +33,14 @@ impl TestHost {
             meta,
             query,
             sent: Mutex::default(),
+            map: Mutex::default(),
         };
         (host, p)
+    }
+
+    /// The project's feature map from now on.
+    pub(crate) fn set_map(&self, map: FeatureMap) {
+        *self.map.lock().unwrap() = Some(map);
     }
 
     pub(crate) fn sent(&self) -> Vec<(String, String)> {
@@ -52,7 +59,7 @@ impl Host for TestHost {
         self.meta.project(id).ok().flatten()
     }
     async fn feature_map(&self, _: &str) -> Option<(FeatureMap, i64)> {
-        None
+        self.map.lock().unwrap().clone().map(|m| (m, 1))
     }
     async fn board(
         &self,

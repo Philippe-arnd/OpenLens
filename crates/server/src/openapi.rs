@@ -490,6 +490,24 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/alert-rule-drafts",
+        "read",
+        "Rules to choose from (#1141): the drafts stored, then those the app's last 28 days suggest: `key`, `words`, the fields (`rule`), the numbers behind it (`evidence`) and its `replay` (`times` it would have fired, over `days`, the latest `firings` with their dates; `read` false and a `note` when it says nothing). Under 14 days of history the values are left empty. `?tz=` for the hours and dates, `?dismissed=true` for the refused ones too. `complete` is false when the time ran out. Nothing is stored or sent.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rule-replay",
+        "read",
+        "How often a rule would have fired over the last 28 days: `?fields=` (a JSON object, as the PUT takes it, 4096 bytes at most) over the rule or draft `?key=`, or over a new rule. Answers the rule in `words`, its fields, a sentence (`text`) and the `replay`. `?tz=` for the dates.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/dismiss",
+        "write",
+        "Refuse a draft, stored or proposed (`reason`): it is not proposed again. Sending `state: active` or `draft` brings it back.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/maintenance",
         "read",
         "Planned maintenance windows: planned, running and ended within 30 days (`windows`).",

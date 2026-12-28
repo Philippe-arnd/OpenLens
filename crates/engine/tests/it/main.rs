@@ -12,6 +12,7 @@ use openlens_storage::{FlushPolicy, Writer};
 
 mod agent_visitors;
 mod alert_channels;
+mod alert_drafts;
 mod alert_rules;
 mod announcements;
 mod board_cohorts;

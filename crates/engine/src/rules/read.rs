@@ -10,7 +10,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use openlens_sqlgen::Params;
 
-use super::Measure;
+use super::{Measure, Subject};
 use crate::dependencies::{self, DependencyStat};
 use crate::errors::{FINGERPRINT, INTERRUPTED, SERVER_ID};
 use crate::routes::{self, RouteStat};
@@ -23,7 +23,7 @@ pub(crate) const STATS_LATE: i64 = 600;
 /// Rows a grouped read sums before the ones asked are kept.
 const GROUPS: usize = 100_000;
 /// Rows a read of every route or host keeps.
-const ANY_ROWS: usize = 5_000;
+const ANY_ROWS: usize = 10_000;
 /// Error groups read at most, the most users first.
 const MAX_ERRORS: usize = 200;
 /// How far back an error group was never seen, in days.
@@ -121,6 +121,58 @@ pub(crate) async fn figures(
     }
 }
 
+/// Who and what a counted measure reads. Events are every event, the
+/// team's too: any of them proves the app sends. People and sessions are
+/// counted as on the board.
+fn who(measure: Measure) -> String {
+    match measure {
+        Measure::ActiveUsers => format!(" AND NOT is_internal(distinct_id) AND {}", crate::USER),
+        Measure::ErrorSessions => {
+            " AND NOT is_internal(distinct_id) AND session_id IS NOT NULL AND session_id <> ''"
+                .to_owned()
+        }
+        Measure::FailedRequests => {
+            format!(" AND NOT is_internal(distinct_id) AND {NOT_SERVER}")
+        }
+        Measure::SuccessEvent => " AND NOT is_internal(distinct_id)".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// A request that failed, not by the visitor's doing, or an error.
+fn failed() -> String {
+    format!("(event = '$error' OR (event = '$request_failed' AND NOT {INTERRUPTED}))")
+}
+
+/// The figure of a counted measure: `v` counted, out of `s`.
+fn figure(measure: Measure, v: i64, s: i64) -> Got {
+    match measure {
+        Measure::ErrorSessions => Got {
+            value: (s > 0).then_some(v as f64 * 100.0 / s.max(1) as f64),
+            sample: s,
+            note: None,
+        },
+        Measure::FailedRequests => Got {
+            value: Some(v as f64),
+            sample: s,
+            note: None,
+        },
+        _ => Got {
+            value: Some(v as f64),
+            sample: v,
+            note: None,
+        },
+    }
+}
+
+/// The success event of the feature `key`, when the map gives one.
+pub(crate) fn success<'a>(map: Option<&'a FeatureMap>, key: &str) -> Option<&'a str> {
+    let map = map?;
+    let key = map.current_key(key).unwrap_or(key);
+    let f = map.features.iter().find(|f| f.key == key)?;
+    f.success.as_deref()
+}
+
 /// The measures counted over the events: one column per window.
 async fn counted(
     q: &QueryEngine,
@@ -147,16 +199,13 @@ async fn counted(
                  count(DISTINCT CASE WHEN {s} THEN session_id END) AS s{i}"
             ),
             Measure::FailedRequests => format!(
-                "count(DISTINCT CASE WHEN {s} AND (event = '$error' OR (event = '$request_failed' AND NOT {INTERRUPTED})) \
-                 THEN distinct_id END) AS v{i}, count(DISTINCT CASE WHEN {s} THEN distinct_id END) AS s{i}"
+                "count(DISTINCT CASE WHEN {s} AND {} \
+                 THEN distinct_id END) AS v{i}, count(DISTINCT CASE WHEN {s} THEN distinct_id END) AS s{i}",
+                failed()
             ),
             Measure::SuccessEvent => {
                 let key = a.subject.as_deref().unwrap_or_default();
-                let feature = map.and_then(|m| {
-                    let key = m.current_key(key).unwrap_or(key);
-                    m.features.iter().find(|f| f.key == key)
-                });
-                match feature.and_then(|f| f.success.as_deref()) {
+                match success(map, key) {
                     Some(e) => {
                         let e = bind(&mut params, e)?;
                         format!("count(CASE WHEN {s} AND event = {e} THEN 1 END) AS v{i}")
@@ -172,20 +221,7 @@ async fn counted(
             _ => format!("count(CASE WHEN {s} THEN 1 END) AS v{i}"),
         });
     }
-    // Events are every event, the team's too: any of them proves the app
-    // sends. People and sessions are counted as on the board.
-    let who = match measure {
-        Measure::ActiveUsers => format!(" AND NOT is_internal(distinct_id) AND {}", crate::USER),
-        Measure::ErrorSessions => {
-            " AND NOT is_internal(distinct_id) AND session_id IS NOT NULL AND session_id <> ''"
-                .to_owned()
-        }
-        Measure::FailedRequests => {
-            format!(" AND NOT is_internal(distinct_id) AND {NOT_SERVER}")
-        }
-        Measure::SuccessEvent => " AND NOT is_internal(distinct_id)".to_owned(),
-        _ => String::new(),
-    };
+    let who = who(measure);
     let sql = format!("SELECT {} FROM events WHERE {w}{who}", cols.join(", "));
     let rows = q.with_params(&params).sql(project, &sql).await?.rows;
     let none = serde_json::Map::new();
@@ -200,21 +236,7 @@ async fn counted(
                     note,
                     ..Got::default()
                 },
-                Measure::ErrorSessions => Got {
-                    value: (s > 0).then_some(v as f64 * 100.0 / s.max(1) as f64),
-                    sample: s,
-                    note,
-                },
-                Measure::FailedRequests => Got {
-                    value: Some(v as f64),
-                    sample: s,
-                    note,
-                },
-                _ => Got {
-                    value: Some(v as f64),
-                    sample: v,
-                    note,
-                },
+                m => figure(m, v, s),
             }
         })
         .collect())
@@ -500,10 +522,11 @@ pub(crate) async fn new_errors(
          ORDER BY users DESC, fp LIMIT {MAX_ERRORS}",
         since = before(from, 0),
     );
-    Ok(q.sql(project, &sql)
-        .await?
-        .rows
-        .iter()
+    Ok(rows_of(&q.sql(project, &sql).await?.rows))
+}
+
+fn rows_of(rows: &[serde_json::Map<String, serde_json::Value>]) -> Vec<NewError> {
+    rows.iter()
         .filter_map(|r| {
             Some(NewError {
                 fingerprint: text(r, "fp")?,
@@ -512,7 +535,7 @@ pub(crate) async fn new_errors(
                 users: int(r, "users"),
             })
         })
-        .collect())
+        .collect()
 }
 
 /// A timestamp as the query engine writes it, in Unix seconds.
@@ -521,4 +544,240 @@ pub(crate) fn instant(s: &str) -> Option<i64> {
     chrono::NaiveDateTime::parse_from_str(s.get(..19)?, "%Y-%m-%d %H:%M:%S")
         .ok()
         .map(|t| t.and_utc().timestamp())
+}
+
+/// Windows of the same length, side by side: `n` of them from `origin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Grid {
+    pub origin: DateTime<Utc>,
+    /// Their length, in seconds.
+    pub step: i64,
+    pub n: i64,
+}
+
+impl Grid {
+    /// The start of window `i`.
+    pub fn at(&self, i: i64) -> DateTime<Utc> {
+        self.origin + Duration::seconds(i * self.step)
+    }
+
+    fn all(&self) -> Slot {
+        Slot {
+            from: self.origin,
+            to: self.at(self.n),
+        }
+    }
+
+    /// The window a row is in.
+    fn sql(&self) -> String {
+        format!(
+            "CAST(floor((date_part('epoch', timestamp) - {}.0) / {}.0) AS BIGINT)",
+            self.origin.timestamp(),
+            self.step
+        )
+    }
+}
+
+/// The figure of a rule in each window of `g`, from one grouped read.
+///
+/// # Errors
+/// A failed query, or more rows than one read holds.
+pub(crate) async fn series(
+    q: &QueryEngine,
+    project: &str,
+    map: Option<&FeatureMap>,
+    ask: &Ask,
+    g: &Grid,
+) -> Result<Vec<Got>> {
+    let m = ask.measure;
+    let empty = Got {
+        value: m.counts().then_some(0.0),
+        ..Got::default()
+    };
+    let n = usize::try_from(g.n).unwrap_or(0);
+    let mut out = vec![empty; n];
+    let Some(w) = within(&[g.all()]) else {
+        return Ok(out);
+    };
+    let mut params = Params::new();
+    let part = format!("CAST({} AS VARCHAR)", g.sql());
+    let subject = ask.subject.as_deref();
+    let named: Vec<&str> = subject.into_iter().collect();
+    let sql = match m {
+        Measure::Route5xx | Measure::RouteP95 | Measure::RouteRequests => only(
+            &routes::stats_sql(&w, Some(&part), GROUPS),
+            "concat(method, ' ', route)",
+            &named,
+            &mut params,
+        )?,
+        Measure::DependencyFailures => only(
+            &dependencies::stats_sql(&w, Some(&part), GROUPS),
+            "host",
+            &named,
+            &mut params,
+        )?,
+        _ => {
+            let who = who(q, project, m).await?;
+            let (cols, only) = match m {
+                Measure::ActiveUsers => {
+                    ("count(DISTINCT distinct_id) AS v".to_owned(), String::new())
+                }
+                Measure::ErrorSessions => (
+                    "count(DISTINCT CASE WHEN event = '$error' THEN session_id END) AS v, \
+                     count(DISTINCT session_id) AS s"
+                        .to_owned(),
+                    String::new(),
+                ),
+                Measure::FailedRequests => (
+                    format!(
+                        "count(DISTINCT CASE WHEN {} THEN distinct_id END) AS v, \
+                         count(DISTINCT distinct_id) AS s",
+                        failed()
+                    ),
+                    String::new(),
+                ),
+                Measure::SuccessEvent => {
+                    let Some(e) = success(map, subject.unwrap_or_default()) else {
+                        return Err(EngineError::InvalidFilter(
+                            "the feature has no success event in the map",
+                        ));
+                    };
+                    let e = bind(&mut params, e)?;
+                    ("count(*) AS v".to_owned(), format!(" AND event = {e}"))
+                }
+                Measure::WebVital => {
+                    let name = bind(&mut params, subject.unwrap_or_default())?;
+                    (
+                        "approx_percentile_cont(vital_value, 0.75) AS p75, count(vital_value) AS s"
+                            .to_owned(),
+                        format!(
+                            " AND event = '$vital' AND vital_name = {name} AND {} \
+                             AND NOT is_internal(distinct_id)",
+                            crate::vitals::waited()
+                        ),
+                    )
+                }
+                _ => ("count(*) AS v".to_owned(), String::new()),
+            };
+            format!(
+                "SELECT part, {cols} FROM (SELECT *, {part} AS part FROM events WHERE {w}{who}{only}) AS e \
+                 GROUP BY part"
+            )
+        }
+    };
+    let r = q.with_params(&params).sql(project, &sql).await?;
+    let cut = named.is_empty()
+        && matches!(m.subject(), Subject::AnyRoute | Subject::AnyHost)
+        && r.rows.len() >= ANY_ROWS;
+    if r.truncated || cut {
+        return Err(EngineError::InvalidFilter(
+            "too much to read at once: name one route or host, or take a longer window",
+        ));
+    }
+    let keys = HashMap::new();
+    let mut routes: HashMap<usize, Vec<(usize, RouteStat)>> = HashMap::new();
+    let mut hosts: HashMap<usize, Vec<(usize, DependencyStat)>> = HashMap::new();
+    for row in &r.rows {
+        let Some(i) = text(row, "part")
+            .and_then(|p| p.parse::<usize>().ok())
+            .filter(|i| *i < n)
+        else {
+            continue;
+        };
+        match m {
+            Measure::Route5xx | Measure::RouteP95 | Measure::RouteRequests => {
+                if let Some(s) = routes::row_stat(row, &keys) {
+                    routes.entry(i).or_default().push((0, s));
+                }
+            }
+            Measure::DependencyFailures => {
+                if let Some(s) = dependencies::row_stat(row) {
+                    hosts.entry(i).or_default().push((0, s));
+                }
+            }
+            Measure::WebVital => {
+                let s = int(row, "s");
+                if let Some(g) = out.get_mut(i) {
+                    g.sample = s;
+                    g.value = (s > 0).then_some(float(row, "p75"));
+                }
+            }
+            _ => {
+                if let Some(g) = out.get_mut(i) {
+                    *g = figure(m, int(row, "v"), int(row, "s"));
+                }
+            }
+        }
+    }
+    // Each window is one part of its own.
+    let one = Parts {
+        cuts: vec![ask.slot.late().from],
+    };
+    for (i, rows) in routes {
+        if let Some(g) = out.get_mut(i) {
+            *g = pick(ask, &one, &rows);
+        }
+    }
+    for (i, rows) in hosts {
+        if let Some(g) = out.get_mut(i) {
+            *g = pick(ask, &one, &rows);
+        }
+    }
+    Ok(out)
+}
+
+/// When the project's production events start, looking back a month
+/// before `from`: whether an app was there then, even a quiet one.
+///
+/// # Errors
+/// A failed query.
+pub(crate) async fn first_event(
+    q: &QueryEngine,
+    project: &str,
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>> {
+    let from = from - Duration::days(NEW_DAYS);
+    let Some(w) = within(&[Slot { from, to: now }]) else {
+        return Ok(None);
+    };
+    let sql = format!("SELECT CAST(min(timestamp) AS VARCHAR) AS first_seen FROM events WHERE {w}");
+    Ok(q.sql(project, &sql)
+        .await?
+        .rows
+        .first()
+        .and_then(|r| instant(&text(r, "first_seen")?))
+        .and_then(|t| DateTime::from_timestamp(t, 0)))
+}
+
+/// The error groups first seen from `from` on, and never in the
+/// [`NEW_DAYS`] days before, with the people who met each within `window`
+/// seconds of its first time.
+///
+/// # Errors
+/// A failed query.
+pub(crate) async fn first_errors(
+    q: &QueryEngine,
+    project: &str,
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+    window: i64,
+) -> Result<Vec<NewError>> {
+    let read = Slot {
+        from: from - Duration::days(NEW_DAYS),
+        to: now,
+    };
+    let w = within(&[read]).ok_or(EngineError::InvalidFilter("window"))?;
+    let sql = format!(
+        "WITH e AS (SELECT nullif(distinct_id, '{SERVER_ID}') AS uid, timestamp, error_message AS msg, \
+           error_source AS source FROM events WHERE {w} AND event = '$error' AND NOT is_internal(distinct_id)), \
+         g AS (SELECT uid, timestamp, msg, {FINGERPRINT} AS fp FROM e), \
+         f AS (SELECT fp, min(timestamp) AS first, min(msg) AS sample FROM g GROUP BY fp \
+           HAVING min(timestamp) >= {since}) \
+         SELECT f.fp AS fp, f.sample AS sample, CAST(f.first AS VARCHAR) AS first_seen, \
+         count(DISTINCT CASE WHEN g.timestamp < f.first + INTERVAL '{window} seconds' THEN g.uid END) AS users \
+         FROM g JOIN f ON g.fp = f.fp GROUP BY f.fp, f.sample, f.first ORDER BY users DESC LIMIT 1000",
+        since = before(from, 0),
+    );
+    Ok(rows_of(&q.sql(project, &sql).await?.rows))
 }

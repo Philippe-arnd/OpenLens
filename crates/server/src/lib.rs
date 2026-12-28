@@ -9,6 +9,7 @@ mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
 mod alert_rules;
+mod alert_rules_page;
 mod alert_send;
 mod alerts;
 mod allowlist;
@@ -222,6 +223,7 @@ pub fn router(state: AppState) -> Router {
         .merge(alert_channels::routes())
         .merge(alert_rules::routes())
         .merge(orders::routes())
+        .merge(alert_rules_page::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())

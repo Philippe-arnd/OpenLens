@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::{Access, Caller, Command, Error, Host};
+use crate::rules::drafts::{Draft, Drafts, propose};
 use crate::rules::pass::Check;
+use crate::rules::replay::{Replay, replay};
 use crate::rules::{MAX_RULES, PREFIX, Rule, State, check_key, incident, key_of};
 
 /// Rules stored per project at most, dismissed drafts included.
@@ -348,7 +350,11 @@ impl Command for Set {
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
         let key = input.key.trim();
         check_key(key).map_err(Error::Invalid)?;
-        if input.fields.contains_key("paused_until") {
+        if input
+            .fields
+            .get("paused_until")
+            .is_some_and(|v| !v.is_null())
+        {
             return Err(Error::Invalid(
                 "paused_until: pause the rule instead (rules.pause)".into(),
             ));
@@ -648,5 +654,193 @@ impl Command for Restore {
             return Ok(None);
         }
         view(host, &p.id, &input.key, now).map(Some)
+    }
+}
+
+/// The zone asked, else the caller's, else UTC.
+fn zone(c: &Caller, asked: Option<&str>) -> Result<chrono_tz::Tz, Error> {
+    match asked.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => t
+            .parse()
+            .map_err(|_| Error::Invalid("tz: an IANA time zone, as in Europe/Paris".into())),
+        None => Ok(c
+            .tz
+            .as_deref()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(chrono_tz::UTC)),
+    }
+}
+
+/// The input of `rules.drafts`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DraftsInput {
+    /// Project id.
+    pub project: String,
+    /// Dismissed drafts too.
+    pub dismissed: bool,
+    /// Time zone of the hours proposed and of the dates; the caller's
+    /// without it.
+    pub tz: Option<String>,
+}
+
+/// `rules.drafts` (#1141, D-202): the drafts stored, then the rules the
+/// app's own history suggests, each with its numbers and how often it
+/// would have fired. It stores and sends nothing.
+pub struct GetDrafts;
+
+impl Command for GetDrafts {
+    const NAME: &'static str = "rules.drafts";
+    const ACCESS: Access = Access::Read;
+    type Input = DraftsInput;
+    type Output = Drafts;
+
+    async fn run<H: Host>(host: &H, c: &Caller, input: DraftsInput) -> Result<Drafts, Error> {
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let tz = zone(c, input.tz.as_deref())?;
+        let now = chrono::Utc::now();
+        let started = std::time::Instant::now();
+        let all = list(host, &p.id, now.timestamp())?;
+        let mut out = Box::pin(propose(host, &p, None, tz, now)).await;
+        // A key that is taken was decided on, or is shown from the store.
+        out.drafts.retain(|d| all.iter().all(|r| r.key != d.key));
+        let mut kept = Vec::new();
+        for r in all {
+            let wanted =
+                r.state == State::Draft || (input.dismissed && r.state == State::Dismissed);
+            if !wanted {
+                continue;
+            }
+            let late = started.elapsed() > 2 * crate::rules::drafts::MAX_TIME;
+            let replay = if late {
+                out.complete = false;
+                Replay {
+                    note: Some("Not replayed: out of time, ask for this one alone".into()),
+                    ..Replay::default()
+                }
+            } else {
+                Box::pin(replay(host, &p, &r.rule, tz, now)).await
+            };
+            kept.push(Draft {
+                key: r.key,
+                words: r.words,
+                rule: r.rule,
+                evidence: r.reason,
+                replay,
+                stored: true,
+            });
+        }
+        kept.append(&mut out.drafts);
+        out.drafts = kept;
+        Ok(out)
+    }
+}
+
+/// The input of `rules.replay`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReplayInput {
+    /// Project id.
+    pub project: String,
+    /// A stored rule or a proposed draft to start from; none: a new rule.
+    pub key: Option<String>,
+    /// The fields to try over it, as `rules.set` takes them.
+    pub fields: Map<String, Value>,
+    /// Time zone of the dates; the caller's without it.
+    pub tz: Option<String>,
+}
+
+/// What `rules.replay` answers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Replayed {
+    /// The rule replayed, in plain words.
+    pub words: String,
+    /// Its fields.
+    pub rule: Rule,
+    /// The same as a sentence.
+    pub text: String,
+    /// How often it would have fired.
+    pub replay: Replay,
+}
+
+/// `rules.replay` (#1141, D-202): how often a rule, with the values tried,
+/// would have fired over the last four weeks. It stores and sends nothing.
+pub struct GetReplay;
+
+impl Command for GetReplay {
+    const NAME: &'static str = "rules.replay";
+    const ACCESS: Access = Access::Read;
+    type Input = ReplayInput;
+    type Output = Replayed;
+
+    async fn run<H: Host>(host: &H, c: &Caller, input: ReplayInput) -> Result<Replayed, Error> {
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let tz = zone(c, input.tz.as_deref())?;
+        let now = chrono::Utc::now();
+        let base = match input.key.as_deref().filter(|k| !k.is_empty()) {
+            None => Rule::default(),
+            Some(key) => match stored(host, &p.id, key)? {
+                Some((r, _)) => r,
+                None => Box::pin(propose(host, &p, Some(key), tz, now))
+                    .await
+                    .drafts
+                    .into_iter()
+                    .next()
+                    .map(|d| d.rule)
+                    .ok_or_else(|| unknown(key))?,
+            },
+        };
+        // Its state changes nothing to the replay, and a draft may miss
+        // its value.
+        let mut rule = overlay(&base, &input.fields)?;
+        rule.state = State::Draft;
+        rule.paused_until = None;
+        rule.validate().map_err(Error::Invalid)?;
+        let replay = Box::pin(replay(host, &p, &rule, tz, now)).await;
+        Ok(Replayed {
+            words: rule.words(),
+            text: replay.words(),
+            rule,
+            replay,
+        })
+    }
+}
+
+/// `rules.dismiss` (#1141, D-202): refuse a draft, stored or proposed. It
+/// is not proposed again until someone asks for the dismissed ones.
+pub struct Dismiss;
+
+impl Command for Dismiss {
+    const NAME: &'static str = "rules.dismiss";
+    const ACCESS: Access = Access::Write;
+    type Input = RemoveInput;
+    type Output = RuleView;
+
+    async fn run<H: Host>(host: &H, c: &Caller, input: RemoveInput) -> Result<RuleView, Error> {
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let act = Act::new(&input.by, &input.reason, "dismiss")?;
+        let now = chrono::Utc::now();
+        let key = input.key.as_str();
+        let before = stored(host, &p.id, key)?;
+        let rule = match &before {
+            Some((r, _)) if r.state == State::Draft => r.clone(),
+            Some(_) => return Err(Error::Invalid("only a draft is dismissed".into())),
+            None => {
+                let tz = zone(c, None)?;
+                Box::pin(propose(host, &p, Some(key), tz, now))
+                    .await
+                    .drafts
+                    .into_iter()
+                    .next()
+                    .map(|d| d.rule)
+                    .ok_or_else(|| unknown(key))?
+            }
+        };
+        let rule = Rule {
+            state: State::Dismissed,
+            ..rule
+        };
+        change(host, &p.id, key, before.as_ref(), Some(&rule), &act)?;
+        view(host, &p.id, key, now.timestamp())
     }
 }

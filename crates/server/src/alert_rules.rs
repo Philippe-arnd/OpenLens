@@ -9,13 +9,17 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use openlens_engine::commands::rules::{
-    self as cmd, HistoryInput, ListInput, PauseInput, RemoveInput, RestoreInput, SetInput,
+    self as cmd, DraftsInput, HistoryInput, ListInput, PauseInput, RemoveInput, ReplayInput,
+    RestoreInput, SetInput,
 };
 use openlens_engine::commands::{Command, Error};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
+
+/// The longest `fields` of a replay, in bytes.
+pub(crate) const MAX_FIELDS: usize = 4096;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -33,13 +37,25 @@ pub(crate) fn routes() -> Router<AppState> {
             post(api_restore),
         )
         .route(
+            "/api/projects/{project}/alert-rules/{key}/dismiss",
+            post(api_dismiss),
+        )
+        .route(
             "/api/projects/{project}/alert-rule-history",
             get(api_history),
         )
+        .route("/api/projects/{project}/alert-rule-drafts", get(api_drafts))
+        .route("/api/projects/{project}/alert-rule-replay", get(api_replay))
 }
 
 /// The audit entry of a change.
-fn audit(state: &AppState, headers: &HeaderMap, project: &str, action: &str, detail: &str) {
+pub(crate) fn audit(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+    action: &str,
+    detail: &str,
+) {
     crate::privacy::audit(state, headers, Some(project), action, detail);
 }
 
@@ -244,4 +260,104 @@ async fn api_history(
         Ok(v) => Json(json!({ "changes": v })).into_response(),
         Err(e) => api_failed(e),
     }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct ReasonBody {
+    reason: String,
+}
+
+/// `POST /api/projects/{id}/alert-rules/{key}/dismiss`: `rules.dismiss`.
+async fn api_dismiss(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((id, key)): Path<(String, String)>,
+    Json(b): Json<ReasonBody>,
+) -> Response {
+    let project = match api_open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = RemoveInput {
+        project: project.clone(),
+        key: key.clone(),
+        reason: b.reason,
+        by: crate::privacy::actor(&state, &headers),
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    let r = cmd::Dismiss::run(&state, &caller, input).await;
+    if r.is_ok() {
+        audit(&state, &headers, &project, "rules.dismiss", &key);
+    }
+    answer(r)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct DraftsQuery {
+    dismissed: bool,
+    tz: Option<String>,
+}
+
+/// `GET /api/projects/{id}/alert-rule-drafts`: `rules.drafts`.
+async fn api_drafts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<DraftsQuery>,
+) -> Response {
+    let project = match api_open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = DraftsInput {
+        project,
+        dismissed: q.dismissed,
+        tz: q.tz,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    answer(cmd::GetDrafts::run(&state, &caller, input).await)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ReplayQuery {
+    key: Option<String>,
+    fields: String,
+    tz: Option<String>,
+}
+
+/// `GET /api/projects/{id}/alert-rule-replay`: `rules.replay`; `fields` is
+/// a JSON object, as `PUT …/alert-rules/{key}` takes it.
+async fn api_replay(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<ReplayQuery>,
+) -> Response {
+    let project = match api_open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let fields: Map<String, Value> = if q.fields.is_empty() {
+        Map::new()
+    } else if q.fields.len() > MAX_FIELDS {
+        return api_failed(Error::Invalid(format!(
+            "fields: at most {MAX_FIELDS} bytes"
+        )));
+    } else {
+        match serde_json::from_str(&q.fields) {
+            Ok(m) => m,
+            Err(_) => return api_failed(Error::Invalid("fields: a JSON object".into())),
+        }
+    };
+    let input = ReplayInput {
+        project,
+        key: q.key,
+        fields,
+        tz: q.tz,
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    answer(cmd::GetReplay::run(&state, &caller, input).await)
 }

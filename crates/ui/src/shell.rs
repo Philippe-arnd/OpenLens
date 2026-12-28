@@ -49,6 +49,7 @@ pub(crate) const NAV: &[NavGroup] = &[
         tabs: &[
             ("/live", "Live", &["Live"]),
             ("/uptime", "Uptime", &["Uptime"]),
+            ("/rules", "Alert rules", &["Alert rules"]),
         ],
     },
     NavGroup {

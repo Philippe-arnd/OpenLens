@@ -8,6 +8,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 1. Take the next free number: one more than the highest in the index (today D-201). Never reuse a gap.
 1. Take the next free number: one more than the highest in the index (today D-245). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-202). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -226,3 +227,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-217](D-217.md) | 2026-12-28 | The caller says who is about to leave (`idle_days`, `min_drop`), churn gives comparisons with their intervals in place of reasons, and a follow-up question for accounts at risk takes its author's limits (#1147); amends D-186 | accepted |
 | [D-251](D-251.md) | 2026-12-28 | Recurring revenue: subscriptions recorded by the app's server with a write token, never the public key, kept in the metadata store; monthly movements, quick ratio, net and gross retention, per account and per feature; the goal KPI `recurring_revenue` (#1102) | accepted |
 | [D-245](D-245.md) | 2026-12-28 | The evidence budget (`evidence.budget`): per way to measure a change, the smallest one the traffic shows in the days given and the days it needs, or *not measurable by a test*; a flag's difference also comes less what people already did in the 28 days before (CUPED); a drafted ticket states its method and its time (#1100) | accepted |
+| [D-202](D-202.md) | 2026-12-28 | Rule drafts: proposed from the app's own history, at the edge of what it holds, empty under 14 days; the replay says how often a rule would have fired over 28 days; nothing runs before someone accepts | accepted |
