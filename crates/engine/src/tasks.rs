@@ -92,7 +92,8 @@ pub(crate) async fn task_times(
 }
 
 /// Users active in the last 30 days whose previous active day was more than
-/// `churn` days earlier: they had churned and came back. `rows` is a table
+/// `churn` days earlier: they had churned and came back. Visitors who come
+/// back are not users ([`USER`], #1166). `rows` is a table
 /// of the last 90 days with `distinct_id`, `first_ts` and `last_ts`, one row
 /// per person and UTC day at most (the board's people rows, D-040, or
 /// [`event_rows`]): a UTC day spans at most two days of the reader's zone,
@@ -109,7 +110,7 @@ pub(crate) async fn resurrected(
     let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
     let today = f.local("now()")?;
     let sql = format!(
-        "WITH r AS (SELECT distinct_id, first_ts, last_ts FROM {rows}), \
+        "WITH r AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
          d AS (SELECT DISTINCT distinct_id, day FROM \
                (SELECT distinct_id, CAST({first} AS DATE) AS day FROM r \
                 UNION ALL SELECT distinct_id, CAST({last} AS DATE) AS day FROM r) x), \

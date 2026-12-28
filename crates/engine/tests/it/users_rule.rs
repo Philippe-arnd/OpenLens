@@ -208,3 +208,31 @@ async fn an_app_without_login_keeps_its_visitors_in_adoption() {
     assert_eq!(b.users.mau, 6);
     assert_eq!((search.users, search.completed_users), (3, 1), "{search:?}");
 }
+
+/// #1166: users back after a gap are users, on the board and on the Churn
+/// page: a visitor who comes back counts only while nobody was identified.
+#[tokio::test]
+async fn a_visitor_who_comes_back_is_not_a_user_back_after_a_gap() {
+    let back = |who: &str| {
+        let day = 24 * 60;
+        [
+            ev(who, "$pageview", &format!("old-{who}"), 40 * day, "/", "{}"),
+            ev(who, "$pageview", &format!("new-{who}"), 60, "/", "{}"),
+        ]
+    };
+    let counts = |evs: Vec<Event>| async move {
+        let (_dir, q) = store(&evs);
+        let f = Filters::default();
+        let b = board(&q, "p", &f, None).await.unwrap();
+        let c = openlens_engine::churn(&q, "p", None, &f).await.unwrap();
+        (b.users.resurrected, c.resurrected)
+    };
+    let mut evs: Vec<Event> = ["anon-1", "anon-2", "anon-3"]
+        .into_iter()
+        .flat_map(back)
+        .collect();
+    assert_eq!(counts(evs.clone()).await, (3, 3), "nobody identified");
+    evs.extend(back("alice"));
+    evs.push(ev("alice", "$identify", "new-alice", 59, "/", "{}"));
+    assert_eq!(counts(evs).await, (1, 1), "alice only");
+}
