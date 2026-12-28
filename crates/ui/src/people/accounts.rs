@@ -196,7 +196,7 @@ mod tests {
         let x = Accounts {
             accounts: vec![
                 account("acme", GroupMood::of(&answers([2, 3, 7]), 4)),
-                account("duo", GroupMood::of(&answers([1, 1, 1]), 3)),
+                account("duo", GroupMood::of(&answers([3, 0, 0]), 3)),
                 account("solo", GroupMood::of(&answers([0, 0, 2]), 2)),
             ],
             listed: 3,

@@ -138,6 +138,8 @@ fn the_survey_editor_posts_the_same_fields_with_one_answer_type_checked() {
             "cohort",
             "target_feature",
             "target_step",
+            "target_idle_days",
+            "target_min_drop",
             "enabled"
         ])
     );
