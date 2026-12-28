@@ -506,7 +506,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/jobs",
         "read",
-        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed, slower), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when it counts as missed, and its usual duration; and whether jobs count in availability.",
+        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed, slower), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when it counts as missed, and its usual duration; and whether jobs count in availability. Alerts by itself: a failed run, and one missed on a declared schedule.",
     ),
     (
         "POST",
@@ -596,7 +596,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/alerts",
         "read",
-        "Alert settings: what raises an alert, quiet hours, the probe's path, email. Webhooks and ntfy topics are alert channels (`/alert-channels`).",
+        "Alert settings: the alerts that need no rule, quiet hours, the probe's path, email. Webhooks and ntfy topics are alert channels (`/alert-channels`).",
     ),
     (
         "PUT",
@@ -620,7 +620,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/alert-channels",
         "admin",
-        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key), `routing` (which alerts it takes, every field optional: `rules` among `down`, `cert`, `traffic`, `failing`, `regressions`, `budget`, `jobs`, `status`, empty for every rule; `environments`, empty for production and every monitored one; `projects`, ids, instance channels only, empty for every project; `min_severity` `info` (default), `warning` or `critical`; `resolutions` (default true); `quiet_hours`, false to get non-urgent alerts during quiet hours at once (default true)). At most 10. Answers the channel, masked: header values and the key are never shown again.",
+        "Add an instance alert channel, which every project inheriting it uses: `target` (an https:// webhook URL, an ntfy topic or topic URL), `kind` (detected when absent), `label`, `format` (`slack`, `discord`, `teams`, `google_chat`, `mattermost`, `telegram`, `ntfy`, `generic`, `pagerduty`, `opsgenie`; detected when absent), `chat_id` (Telegram), `headers` (`[{name, value}]`, at most 5), `key` (the HMAC key of `generic`, Telegram's bot token, ntfy's access token, PagerDuty's routing key, Opsgenie's API key), `routing` (which alerts it takes, every field optional: `rules` among `down`, `cert`, `regressions` (goal guardrails), `budget`, `jobs`, `status`, `rules` (alert rules), empty for every rule; `environments`, empty for production and every monitored one; `projects`, ids, instance channels only, empty for every project; `min_severity` `info` (default), `warning` or `critical`; `resolutions` (default true); `quiet_hours`, false to get non-urgent alerts during quiet hours at once (default true)). At most 10. Answers the channel, masked: header values and the key are never shown again.",
     ),
     (
         "PATCH",

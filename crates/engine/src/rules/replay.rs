@@ -11,6 +11,7 @@
 use chrono::{DateTime, Duration, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_meta::Project;
+use openlens_meta::jobs::Job;
 use serde::Serialize;
 
 use super::hours::Hours;
@@ -18,6 +19,7 @@ use super::pass::{budget, holds, judge, watching};
 use super::read::{self, Ask, Got, Grid, Slot};
 use super::{Against, Condition, Measure, Rule};
 use crate::commands::Host;
+use crate::commands::jobs::state_of;
 
 /// Days replayed at most: four whole weeks.
 pub const DAYS: i64 = 28;
@@ -349,6 +351,52 @@ pub(crate) fn over(rule: &Rule, h: &History, tz: chrono_tz::Tz, now: DateTime<Ut
     told(rule, tz, h.from, now, run(rule, h, now))
 }
 
+/// The replay of a rule on jobs, over the check-ins kept: each one is
+/// judged until the next.
+fn jobs(
+    rule: &Rule,
+    all: &[Job],
+    tz: chrono_tz::Tz,
+    since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Replay {
+    let limit = rule.value.unwrap_or(f64::NAN);
+    let at = |t: i64| DateTime::from_timestamp(t, 0).unwrap_or(now);
+    let mut f = Fired::new(rule);
+    let mut first = now;
+    for job in super::jobs::watched(rule, all) {
+        for n in 1..=job.runs.len() {
+            let so_far = Job {
+                runs: job.runs.get(..n).unwrap_or_default().to_vec(),
+                ..job.clone()
+            };
+            let Some(last) = so_far.runs.last().map(|r| r.at) else {
+                continue;
+            };
+            let next = job.runs.get(n).map(|r| r.at);
+            let end = next.unwrap_or_else(|| now.timestamp());
+            if end < since.timestamp() {
+                continue;
+            }
+            let s = state_of(&so_far, end);
+            let Some(v) = super::jobs::share(rule.measure, &s, end) else {
+                continue;
+            };
+            first = first.min(at(last).max(since));
+            f.checked += 1;
+            if v > limit {
+                let late = match rule.measure {
+                    Measure::JobGap => (s.every.unwrap_or(0) as f64 * limit / 100.0).round() as i64,
+                    _ => 0,
+                };
+                f.spans.push((at(last + late), next.map(at)));
+            }
+        }
+    }
+    f.spans.sort();
+    told(rule, tz, first, now, f)
+}
+
 /// The replay of `rule` over the last [`DAYS`] days before `now`; its
 /// dates in the rule's zone, else in `tz`.
 pub async fn replay<H: Host>(
@@ -371,6 +419,12 @@ pub async fn replay<H: Host>(
                 f.see(t, holds(rule, &c));
             }
             told(rule, tz, since, now, f)
+        }
+        Measure::JobGap | Measure::JobTime => {
+            let Ok(all) = host.meta().jobs(&p.id) else {
+                return Replay::unread("The history could not be read");
+            };
+            jobs(rule, &all, tz, since, now)
         }
         Measure::NewError => {
             let window = i64::from(rule.window_minutes) * 60;

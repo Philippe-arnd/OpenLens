@@ -205,13 +205,11 @@ async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
     );
 }
 
-/// Requests the visitor or the OS interrupted (#958) do not raise the
-/// failing-requests alert; the same number of real failures does.
+/// Requests the visitor or the OS interrupted (#958) do not fire a rule on
+/// failed requests; the same number of real failures does.
 #[tokio::test]
-async fn interrupted_requests_do_not_raise_the_failing_alert() {
+async fn interrupted_requests_do_not_fire_a_rule_on_failed_requests() {
     let spike = |props: &'static str| async move {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
         let evs: Vec<_> = (0..6)
             .map(|i| {
                 let user = format!("u{i}");
@@ -230,13 +228,10 @@ async fn interrupted_requests_do_not_raise_the_failing_alert() {
                 )
             })
             .collect();
-        w.append(&evs).unwrap();
-        w.flush().unwrap();
-        let q = QueryEngine::new(dir.path(), Limits::default());
-        openlens_engine::commands::alerts::failing_spike(&q, "p")
-            .await
-            .unwrap()
-            .0
+        let rule =
+            serde_json::json!({"measure": "failed_requests", "value": 4, "window_minutes": 15});
+        let c = crate::alert_rules::check_of(evs, rule, Utc::now()).await;
+        c.outcome == openlens_engine::rules::pass::Outcome::Firing
     };
     let failed =
         r#"{"$method":"GET","$path":"/api/tasks","$status":0,"$hidden":false,"$aborted":false}"#;

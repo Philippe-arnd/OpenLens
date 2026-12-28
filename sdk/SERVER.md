@@ -212,7 +212,7 @@ $ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'curr
 
 ## Job check-ins
 
-A cron job, a queue worker or a nightly export that stops running sends no request and raises no error. Make it check in at the end of each run, and OpenLens alerts on the project's channels when a run is **missed** (no check-in for 1.5 times its usual gap), **failed** (the check-in said `error`) or **slower** (twice its usual duration or more). Each alert is sent once and closes with the next check-in that clears it. The jobs are listed on the Uptime page.
+A cron job, a queue worker or a nightly export that stops running sends no request and raises no error. Make it check in at the end of each run, and OpenLens alerts on the project's channels when a run **failed** (the check-in said `error`) or is **missed**: the job declared its schedule with `expectEvery`, and 1.5 times that gap went by with no check-in. Each alert is sent once and closes with the next check-in that clears it. The jobs are listed on the Uptime page. To be told when a job is late on the schedule OpenLens learned, or slower than usual, add an alert rule (`job_gap`, `job_time`) with your own value.
 
 From a shell script or a crontab line:
 
@@ -244,7 +244,7 @@ OL.check_in("nightly-export", status: "ok", ms: elapsed_ms)
 $ol->checkIn('nightly-export', ['status' => 'ok', 'ms' => $elapsedMs]);
 ```
 
-- **Schedule:** learned, no cron expression to type: the median gap between the last check-ins, once there are four. One long pause or a manual rerun does not move it. To give it instead, add `expectEvery` (seconds, 10 to 31 days) to a check-in (`expect_every` in Python and Ruby, `ExpectEvery` in Go); `expectEvery=0` goes back to learning.
+- **Schedule:** learned, no cron expression to type: the median gap between the last check-ins, once there are four. One long pause or a manual rerun does not move it. A learned schedule is shown and alerts nobody by itself. To declare it, add `expectEvery` (seconds, 10 to 31 days) to a check-in (`expect_every` in Python and Ruby, `ExpectEvery` in Go); `expectEvery=0` goes back to learning.
 - **Slug:** 1 to 64 lowercase letters, digits, `_` or `-`. One check-in per job every 10 seconds (a 429 with `Retry-After` beyond); at most 200 jobs per project (remove one on the Uptime page).
 - **Never in the way:** the SDK call is sent at once, returns false on any error and never throws. The `curl` line's `-f` makes a refused check-in fail the cron line, so the cron's own mail shows it.
 - **Key in the path:** the `curl` form puts the project key in the URL. OpenLens never logs it, but a reverse proxy in front may: prefer the header form (`curl -H "X-OpenLens-Key: $OPENLENS_KEY" -X POST https://lens.example.com/check-in/nightly-export`) when your proxy logs paths.

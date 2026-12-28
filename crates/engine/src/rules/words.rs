@@ -40,7 +40,11 @@ impl Measure {
     pub fn show(self, v: f64, subject: Option<&str>) -> String {
         let n = number(v);
         match self {
-            Self::ErrorSessions | Self::Route5xx | Self::DependencyFailures => format!("{n}%"),
+            Self::ErrorSessions
+            | Self::Route5xx
+            | Self::DependencyFailures
+            | Self::JobGap
+            | Self::JobTime => format!("{n}%"),
             Self::RouteP95 => format!("{n} ms"),
             Self::WebVital if subject != Some("CLS") => format!("{n} ms"),
             Self::ErrorBudget if n == "1" => "1 day".into(),
@@ -75,6 +79,11 @@ impl Measure {
             Self::WebVital => format!("{s} at p75"),
             Self::ErrorBudget => "Error budget left at the last day's rate".into(),
             Self::NewError => "People who meet a new error".into(),
+            Self::JobGap => format!(
+                "Time since the last check-in of {}",
+                subject.unwrap_or("any job")
+            ),
+            Self::JobTime => format!("Last run of {}", subject.unwrap_or("any job")),
         }
     }
 
@@ -138,6 +147,8 @@ impl Rule {
         let mut out = match (self.measure, self.condition) {
             (Measure::ErrorBudget, _) => format!("{what} below {}", value()),
             (Measure::NewError, _) => format!("{what}: more than {}", value()),
+            (Measure::JobGap, _) => format!("{what} above {} of its usual gap", value()),
+            (Measure::JobTime, _) => format!("{what} above {} of its usual time", value()),
             (m, Condition::Nothing) => format!("{} for {over}", m.nothing(subject)),
             (_, Condition::Above) => format!("{what} above {} over {over}", value()),
             (_, Condition::Below) => format!("{what} below {} over {over}", value()),

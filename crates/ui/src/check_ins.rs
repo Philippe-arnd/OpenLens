@@ -70,12 +70,12 @@ pub fn check_ins_card(p: &ProjectInfo<'_>, v: &CheckInsView) -> Markup {
             h2 { (icon("task")) "Jobs" }
             @if v.rows.is_empty() {
                 div.pad {
-                    p.muted { "No job has checked in yet. A cron job, a queue worker or a nightly export that stops sends no request and raises no error, so nothing else here would notice. Make it check in at the end of each run: after four check-ins OpenLens knows how often it runs, and alerts when a run is missed (no check-in for one and a half times the usual gap), fails, or takes twice its usual time." }
+                    p.muted { "No job has checked in yet. A cron job, a queue worker or a nightly export that stops sends no request and raises no error, so nothing else here would notice. Make it check in at the end of each run: OpenLens alerts when a run says it failed, or when a job misses the schedule it declared (no check-in for one and a half times that gap). After four check-ins it also knows how often the job runs and how long it takes, and an alert rule can watch that." }
                     p.small { "From a shell script or a crontab line, after the job:" }
                     pre.snippet { code { (curl) } }
                     p.small { "From a server SDK (Node shown; Python, Go, Ruby and PHP have the same call):" }
                     pre.snippet { code { "ol.checkIn(\"nightly-export\", { status: \"ok\", ms: 1234 });" } }
-                    p.small.muted { "Add " code { "?status=error" } " when the run failed, " code { "&ms=" } " for its duration, and " code { "expectEvery" } " (seconds) to give its schedule instead of letting it learn." }
+                    p.small.muted { "Add " code { "?status=error" } " when the run failed, " code { "&ms=" } " for its duration, and " code { "expectEvery" } " (seconds) to declare its schedule, which is then watched from the first run." }
                 }
             } @else {
                 div.table-scroll { table {

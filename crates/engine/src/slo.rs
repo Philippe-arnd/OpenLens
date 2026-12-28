@@ -17,9 +17,10 @@
 //! [`SLO_DAYS`] days, stored as project data and changed only through
 //! `uptime.set_target`. The error budget is `(1 − target) × 30 days`; the
 //! burn rate over a period is its share of measured time down divided by
-//! `1 − target` (1 spends the budget in exactly 30 days). Two alert rules
-//! read it: *budget spent* and *budget burning fast* (at the last day's
-//! rate, what is left is gone within [`FAST_BURN_SECS`]).
+//! `1 − target` (1 spends the budget in exactly 30 days). An alert goes
+//! out once the budget is spent: the owner set the target, so it is a fact.
+//! How many days ahead to be told is a rule of the project (measure
+//! `error_budget`, #1143).
 //!
 //! **One definition (D-145).** The Uptime page's tiles, its day bars and
 //! its Availability block all read this time-based figure. A window's
@@ -50,9 +51,6 @@ pub const SLO_DAYS: i64 = 30;
 pub const MIN_TARGET: f64 = 0.5;
 /// The highest target `uptime.set_target` takes.
 pub const MAX_TARGET: f64 = 0.99999;
-/// *Budget burning fast*: what is left goes within this many seconds at
-/// the last day's rate.
-pub const FAST_BURN_SECS: i64 = 2 * DAY;
 /// Most environments with a target in one project.
 pub const MAX_TARGETS: usize = 20;
 /// The project setting that keeps the targets.
@@ -143,12 +141,12 @@ impl Slo {
         self.burn_1d.unwrap_or(0.0) * (1.0 - self.target) * DAY as f64
     }
 
-    /// At the last day's rate, what is left goes within
-    /// [`FAST_BURN_SECS`] (already gone counts while it still burns).
+    /// Days before what is left is gone, at the last day's rate; none when
+    /// nothing went down in the last day.
     #[must_use]
-    pub fn burning_fast(&self) -> bool {
+    pub fn days_left(&self) -> Option<f64> {
         let per_day = self.down_per_day();
-        per_day > 0.0 && per_day * (FAST_BURN_SECS as f64 / DAY as f64) >= self.left_seconds as f64
+        (per_day > 0.0).then_some(self.left_seconds as f64 / per_day)
     }
 }
 
@@ -619,61 +617,40 @@ fn minutes(secs: i64) -> String {
     crate::maintenance::length(secs)
 }
 
-/// The SLO rules of every environment with a target, at `now`: *budget
-/// spent* and *budget burning fast*, each an incident announced once
-/// through the alert channels (quiet hours apply, no hourly reminder),
-/// with one message when it ends. Each can be switched off in the alert
-/// settings. The server runs it every five minutes.
+/// *Budget spent*, for every environment with a target, at `now`: an
+/// incident announced once through the alert channels (quiet hours apply,
+/// no hourly reminder), with one message when it ends. It can be switched
+/// off in the alert settings. The server runs it every five minutes.
 pub async fn alert_pass<H: Host>(host: &H, p: &Project, s: &Settings, now: DateTime<Utc>) {
-    if !s.budget_spent && !s.budget_burn {
+    if !s.budget_spent {
         return;
     }
     for (env, target) in targets(host.meta(), &p.id) {
         let Ok(slo) = slo(host.meta(), &p.id, &env, target, now) else {
             continue;
         };
-        let rule = |check: &str| {
-            if env == PRODUCTION {
-                check.to_owned()
-            } else {
-                incident_rule(&env, check)
-            }
-        };
         let goal = format!("{:.3}%", target * 100.0);
         let avail = slo.availability.map_or_else(
             || "not measured".to_owned(),
             |a| format!("{:.3}%", a * 100.0),
         );
-        if s.budget_spent {
-            let cause = format!(
-                "{env}: {} down over 30 days, the {goal} target allows {}; availability {avail}",
-                minutes(slo.spent_seconds),
-                minutes(slo.budget_seconds)
-            );
-            let r = rule("budget_spent");
-            let seen = Seen {
-                rule: &r,
-                failing: slo.spent(),
-                cause: &cause,
-                wait: 0,
-            };
-            Box::pin(track_at(host, &p.id, &p.name, &seen, now.timestamp())).await;
-        }
-        if s.budget_burn {
-            let cause = format!(
-                "{env}: about {} down a day at the last day's rate, {} of the {goal} error budget left",
-                minutes(slo.down_per_day().round() as i64),
-                minutes(slo.left_seconds)
-            );
-            let r = rule("budget_burn");
-            let seen = Seen {
-                rule: &r,
-                failing: slo.burning_fast(),
-                cause: &cause,
-                wait: 0,
-            };
-            Box::pin(track_at(host, &p.id, &p.name, &seen, now.timestamp())).await;
-        }
+        let cause = format!(
+            "{env}: {} down over 30 days, the {goal} target allows {}; availability {avail}",
+            minutes(slo.spent_seconds),
+            minutes(slo.budget_seconds)
+        );
+        let r = if env == PRODUCTION {
+            "budget_spent".to_owned()
+        } else {
+            incident_rule(&env, "budget_spent")
+        };
+        let seen = Seen {
+            rule: &r,
+            failing: slo.spent(),
+            cause: &cause,
+            wait: 0,
+        };
+        Box::pin(track_at(host, &p.id, &p.name, &seen, now.timestamp())).await;
     }
 }
 
@@ -695,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn burning_fast_means_the_budget_left_goes_within_two_days() {
+    fn the_days_left_are_what_is_left_at_the_last_days_rate() {
         let s = |burn: f64, left: i64| Slo {
             target: 0.999,
             availability: None,
@@ -706,9 +683,9 @@ mod tests {
             burn_1d: Some(burn),
         };
         // Burn 10: 864 s a day.
-        assert!(s(10.0, 1000).burning_fast());
-        assert!(!s(10.0, 2000).burning_fast());
-        assert!(!s(0.0, 0).burning_fast(), "spent, not burning");
+        let days = s(10.0, 1728).days_left().unwrap_or_default();
+        assert!((days - 2.0).abs() < 1e-9, "{days}");
+        assert!(s(0.0, 1000).days_left().is_none(), "nothing went down");
     }
 
     #[test]

@@ -399,12 +399,9 @@ async fn page_at(
                     openlens_ui::AlertsView {
                         down: a.down,
                         down_wait: a.down_wait,
-                        traffic: a.traffic,
-                        regressions: a.regressions,
                         cert: a.cert,
-                        failing: a.failing,
                         budget_spent: a.budget_spent,
-                        budget_burn: a.budget_burn,
+                        stopped: openlens_engine::rules::upgrade::to_review(&state.meta, &p.id),
                         quiet: a.quiet,
                         health_detected: alerts::health::is_unset(&a.health_path)
                             .then(|| alerts::health::probe_path(&state.meta, &p.id, &a))
@@ -698,17 +695,9 @@ pub(crate) struct AlertsForm {
     #[serde(default)]
     down_wait: Option<u32>,
     #[serde(default)]
-    traffic: Option<String>,
-    #[serde(default)]
-    regressions: Option<String>,
-    #[serde(default)]
     cert: Option<String>,
     #[serde(default)]
-    failing: Option<String>,
-    #[serde(default)]
     budget_spent: Option<String>,
-    #[serde(default)]
-    budget_burn: Option<String>,
     #[serde(default)]
     quiet_start: String,
     #[serde(default)]
@@ -717,6 +706,9 @@ pub(crate) struct AlertsForm {
     health_path: String,
     #[serde(default)]
     email: Option<String>,
+    /// What a page opened before the upgrade also sends.
+    #[serde(flatten)]
+    other: std::collections::HashMap<String, String>,
 }
 
 /// `POST /p/{id}/settings/alerts` (#256).
@@ -731,12 +723,8 @@ pub(crate) async fn alerts(
     let a = alerts::Settings {
         down: f.down.as_deref() == Some("on"),
         down_wait: f.down_wait.unwrap_or(2),
-        traffic: f.traffic.as_deref() == Some("on"),
-        regressions: f.regressions.as_deref() == Some("on"),
         cert: f.cert.as_deref() == Some("on"),
-        failing: f.failing.as_deref() == Some("on"),
         budget_spent: f.budget_spent.as_deref() == Some("on"),
-        budget_burn: f.budget_burn.as_deref() == Some("on"),
         quiet: match (
             f.quiet_start.trim().parse::<u8>(),
             f.quiet_end.trim().parse::<u8>(),
@@ -755,7 +743,11 @@ pub(crate) async fn alerts(
         project: id.clone(),
         settings: a,
     };
-    match alerts::SetSettings::run(&state, &Caller::default(), input).await {
+    let done = match f.other.keys().find_map(|k| alerts::replaced(k)) {
+        Some(why) => Err(Error::Invalid(why)),
+        None => alerts::SetSettings::run(&state, &Caller::default(), input).await,
+    };
+    match done {
         Ok(()) => {
             crate::privacy::audit(&state, &headers, Some(&id), "alerts.update", "");
             Redirect::to(&format!("/p/{id}/settings/alerts?done=alerts")).into_response()
@@ -769,12 +761,8 @@ pub(crate) async fn alerts(
             let errors = openlens_ui::FormErrors::form(&e.to_string())
                 .keep("alerts-down", on(&f.down))
                 .keep("alerts-down_wait", &wait)
-                .keep("alerts-traffic", on(&f.traffic))
-                .keep("alerts-regressions", on(&f.regressions))
                 .keep("alerts-cert", on(&f.cert))
-                .keep("alerts-failing", on(&f.failing))
                 .keep("alerts-budget_spent", on(&f.budget_spent))
-                .keep("alerts-budget_burn", on(&f.budget_burn))
                 .keep("alerts-quiet_start", f.quiet_start.trim())
                 .keep("alerts-quiet_end", f.quiet_end.trim())
                 .keep("alerts-health_path", path)
@@ -902,6 +890,7 @@ pub(crate) async fn uptime(
     let view = openlens_ui::UptimeView {
         state: u.status.state,
         since: u.status.since.map(|t| when(t, &tz)),
+        last_event: u.status.last_event.map(|t| when(t, &tz)),
         url: u.url,
         windows: u.windows,
         left_out: (
