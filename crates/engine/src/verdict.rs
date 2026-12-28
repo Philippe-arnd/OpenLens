@@ -106,7 +106,10 @@ pub struct Side {
     pub bounced: i64,
     /// Sessions with an error.
     pub error_sessions: i64,
-    /// Sessions with a completed task.
+    /// Sessions quiet for 30 minutes: those the share with a completed
+    /// task is taken of (D-252).
+    pub ended_sessions: i64,
+    /// Of those, sessions with a completed task.
     pub task_sessions: i64,
     /// Completed tasks.
     pub tasks: i64,
@@ -169,10 +172,10 @@ impl Side {
     pub fn bounce_rate(&self) -> f64 {
         share(self.bounced, self.sessions)
     }
-    /// Share of sessions with a completed task.
+    /// Share of the sessions that are over with a completed task.
     #[must_use]
     pub fn task_rate(&self) -> f64 {
-        share(self.task_sessions, self.sessions)
+        share(self.task_sessions, self.ended_sessions)
     }
     /// Completed tasks per session.
     #[must_use]
@@ -190,7 +193,7 @@ impl Side {
                 true,
             )
         } else {
-            crate::TaskValue::new(self.sessions, self.task_sessions, false)
+            crate::TaskValue::new(self.ended_sessions, self.task_sessions, false)
         }
     }
     fn vital(&self, name: &str) -> Option<&VitalP75> {

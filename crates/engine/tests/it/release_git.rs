@@ -345,6 +345,7 @@ fn release_side(release: &str, touched: Vec<String>) -> Side {
         sessions: 500,
         bounced: 100,
         error_sessions: 10,
+        ended_sessions: 500,
         task_sessions: 250,
         tasks: 500,
         avg_secs: 60.0,

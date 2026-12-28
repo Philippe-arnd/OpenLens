@@ -257,7 +257,7 @@ pub(crate) async fn read(
                 users: u.get(i).copied().flatten().map_or(0, |r| int(r, "n")),
                 sessions: n,
                 errored: s.map_or(0, |r| int(r, "errored")),
-                value: s.map_or_else(TaskValue::default, |r| board::value_of(r, n)),
+                value: s.map_or_else(TaskValue::default, board::value_of),
                 lcp_p75: l
                     .get(i)
                     .copied()

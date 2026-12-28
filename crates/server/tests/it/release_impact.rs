@@ -13,7 +13,8 @@ const PEOPLE: usize = 10;
 const DONE: usize = 8;
 
 async fn events(h: &Harness, release: &str, people: usize) {
-    let at = (chrono::Utc::now() - chrono::Duration::minutes(10)).to_rfc3339();
+    // Their sessions are over (D-252).
+    let at = (chrono::Utc::now() - chrono::Duration::minutes(40)).to_rfc3339();
     let ev = |name: &str, i: usize, path: &str| {
         serde_json::json!({"event": name, "distinct_id": format!("secret-user-{i}"),
             "session_id": format!("s-{release}-{i}"), "timestamp": at,

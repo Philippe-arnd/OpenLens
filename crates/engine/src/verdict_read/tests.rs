@@ -368,4 +368,13 @@ async fn a_task_still_open_is_not_counted_as_not_completed() {
         let pay = side.features.iter().find(|f| f.feature == "pay").unwrap();
         assert_eq!((pay.sessions, pay.succeeded), (3, 3), "{side:?}");
     }
+    // Without a success event, the share with a completed task leaves the
+    // open sessions out too, and only that share (D-252).
+    let of_release = sides(&q, "p", "production", None, now, 2).await.unwrap();
+    let of_days = period::read(&q, "p", "production", None, now, days)
+        .await
+        .unwrap();
+    for side in [of_release.get("v2").unwrap(), &of_days] {
+        assert_eq!((side.sessions, side.value().started), (5, 3), "{side:?}");
+    }
 }

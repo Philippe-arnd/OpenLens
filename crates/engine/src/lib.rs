@@ -152,6 +152,7 @@ pub mod runtime;
 pub mod searches;
 /// One recorded session as a short list of moments (#961, D-154).
 pub mod session_digest;
+mod session_over;
 mod sim;
 pub mod slo;
 pub mod stats;
@@ -511,11 +512,11 @@ pub struct Sessions {
 /// (one per session and feature), and completed when that session reaches
 /// the feature's success event. Without success events, it is the **share
 /// of sessions with a completed task** (any feature use), the release
-/// verdict's unit. Both are proportions, judged with the two-proportion
-/// test.
+/// verdict's unit. Both leave out a session still open (D-252), and both
+/// are proportions, judged with the two-proportion test.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
 pub struct TaskValue {
-    /// Tasks started, or sessions without success events.
+    /// Tasks started, or sessions that are over without success events.
     pub started: i64,
     /// Of those, completed (sessions with a completed task without success
     /// events).
