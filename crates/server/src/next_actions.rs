@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use openlens_engine::commands::actions::{
     self as cmd, ApproveInput, DismissInput, NextInput, ProposeInput,
 };
+use openlens_engine::commands::learnings::predictions::Prediction;
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use serde::Deserialize;
 
@@ -74,11 +75,22 @@ pub(crate) async fn approve(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, action)): Path<(String, String)>,
+    Form(f): Form<crate::learnings::ExpectForm>,
 ) -> Response {
+    let prediction = match f.prediction() {
+        Ok(p) => p,
+        Err(e) => {
+            return html_page(
+                StatusCode::BAD_REQUEST,
+                openlens_ui::message("Can't approve it", &e.to_string()),
+            );
+        }
+    };
     let input = ApproveInput {
         project: id.clone(),
         id: action,
         host: crate::public_url(&headers),
+        prediction,
     };
     match cmd::Approve::run(&state, &Caller::default(), input).await {
         Ok(a) => {
@@ -174,6 +186,8 @@ pub(crate) async fn api_list(
 pub(crate) struct ProposeBody {
     #[serde(default)]
     note: Option<String>,
+    #[serde(default)]
+    prediction: Option<Prediction>,
 }
 
 /// `POST /api/projects/{id}/next-actions/{action}/propose`:
@@ -187,11 +201,18 @@ pub(crate) async fn api_propose(
     if let Some(r) = crate::api::guard(&state, &headers) {
         return r;
     }
-    let note = body.and_then(|b| b.0.note);
+    let (note, prediction) = body.map_or((None, None), |b| (b.0.note, b.0.prediction));
+    if prediction.is_some() && !crate::learnings::may_predict(&state, &headers) {
+        return crate::apierr::json(
+            StatusCode::FORBIDDEN,
+            "a prediction needs a token with the write scope; propose without it, or use one",
+        );
+    }
     let input = ProposeInput {
         project: id.clone(),
         id: action,
         note,
+        prediction,
         host: crate::public_url(&headers),
     };
     match cmd::Propose::run(&state, &Caller::default(), input).await {

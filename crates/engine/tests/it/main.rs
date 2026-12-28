@@ -28,6 +28,7 @@ mod evidence;
 mod instance_status_page;
 mod jobs;
 mod journeys;
+mod learnings;
 mod lifecycle;
 mod maintenance;
 mod map_lookups;

@@ -67,6 +67,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("rules.restore", "set_alert_rule"),
     // Standing orders (#1090): read here, proposed with `request_approval`.
     ("orders.list", "standing_orders"),
+    // Product memory (#1092).
+    ("learnings.list", "learnings"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),

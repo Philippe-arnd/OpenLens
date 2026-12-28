@@ -128,11 +128,19 @@ pub(crate) async fn list(
     let Ok(out) = cmd::List::run(&state, &Caller::default(), input).await else {
         return not_found();
     };
+    // What was predicted and concluded (#1092); the page shows without it
+    // when it cannot be read.
+    let (memory, calibration) =
+        openlens_engine::commands::learnings::on_tickets(&state.meta, &p.id).unwrap_or_default();
     let rows: Vec<openlens_ui::TicketRow> = out
         .tickets
         .into_iter()
         .rev()
         .map(|t| openlens_ui::TicketRow {
+            memory: memory
+                .iter()
+                .find(|m| m.id == t.fp && m.created == t.created)
+                .cloned(),
             title: t.title,
             kind: t.kind,
             created: t.created,
@@ -146,7 +154,13 @@ pub(crate) async fn list(
         .collect();
     html_page(
         StatusCode::OK,
-        openlens_ui::tickets(&info(&p), &rows, &out.repo, out.github, v.admin),
+        openlens_ui::tickets(
+            &info(&p),
+            &rows,
+            &calibration,
+            (&out.repo, out.github),
+            v.admin,
+        ),
     )
 }
 
@@ -268,6 +282,8 @@ pub(crate) struct ApiRecord {
     flag: Option<String>,
     #[serde(default)]
     closed: Option<String>,
+    #[serde(default)]
+    prediction: Option<openlens_engine::commands::learnings::predictions::Prediction>,
 }
 
 /// `POST /api/projects/{id}/tickets` (bearer, write): `tickets.record`, the
@@ -290,6 +306,7 @@ pub(crate) async fn api_record(
         number: b.number,
         flag: b.flag,
         closed: b.closed,
+        prediction: b.prediction,
         host: host(&headers),
     };
     match cmd::Record::run(&state, &Caller::default(), input).await {

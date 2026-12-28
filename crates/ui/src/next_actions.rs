@@ -73,6 +73,7 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
                 td.small {
                     @if matches!(a.state, State::New | State::Proposed) {
                         form method="post" action={ (base) "/approve" } {
+                            (crate::product_memory::expect_fields())
                             button.btn.primary type="submit" { "Approve" }
                         }
                     }

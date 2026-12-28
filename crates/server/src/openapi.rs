@@ -198,7 +198,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens measures its effect. OpenLens opens no issue.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`, `prediction`), so OpenLens measures its effect. OpenLens opens no issue.",
     ),
     (
         "GET",
@@ -234,7 +234,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
-        "Propose to work on a next action (`note`): its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
+        "Propose to work on a next action (`note`, and a `prediction` with a `write` token): its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
     ),
     (
         "GET",

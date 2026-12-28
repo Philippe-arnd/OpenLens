@@ -26,6 +26,7 @@ What OpenLens stores, for how long, where, and what it never stores. Everything 
 - **Subscriptions** (#1102, D-251), only when the app's server records them: an account's id, its plan, amount, currency, interval, status, seats and the date of each change, kept for the life of the project. No card, no billing address and no other field: the call is refused, and so is a value that holds an email address or a card number. When an account is one person, erasing them erases its subscriptions. Every member who can open the project sees the amounts; accounts under 3 known users are never named.
 - **Dashboard users:** email, name, role, time zone, last sign-in, and when they last viewed each project's board with hashes of what it showed, for *Since your visit* (D-168; removed with the user). Login links and sessions are signed; secrets (S3) are sealed.
 - **Audit log** of admin actions (who, when, what), kept for the life of the install.
+- **Product memory** (#1092, D-235): the decisions on Next actions with the reason typed, and the predictions made on a change (by *an agent* or *a person*, never a name). The last 5,000 of each per project, removed with it.
 
 ## Uptime checks and your server's network
 

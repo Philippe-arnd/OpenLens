@@ -18,6 +18,12 @@ pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/learnings",
+        "read",
+        "Product memory (#1092), newest first, 20 of each at most: `tried` (the recorded tickets, each with its `conclusion`, the finding someone recorded on it, and its `predictions` with `happened`), `dismissed` and `decided` (what a person decided on the next actions, with the `reason`), `retired` (the features whose `retire` ticket shipped) and `calibration` per author group (`brier`, null under `needed` judged predictions). Optional `feature`, `outcome` (the features serving it) and `search` (100 characters at most).",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/evidence/compare",
         "read",
         "A comparison readable at any time (#1095): a share before and after a change, with the range of the true difference. Read as often as wanted, the range excludes the true difference in a share `false_alarm` of comparisons at most (0.05 by default). `measure`: `errors`, `task_completion`, `not_great`, `lcp`, `inp` or `cls`; `feature` keeps what happens on it. Give `release` (against the days before it), `flag` with `from` (with it on against the others), or `from` alone (against the days before); `to`, `base_from` and `base_to` choose the days, 90 at most a side. `effect` is the size of change that matters (0.05). Answers both sides, `spread`, `read` (`difference`, `low`, `high`, `excludes_zero`, `evidence`, `p_value`, `size`), `first_excluded`, one entry of `looks` per day and, for a flag, `adjusted`: the same difference less what people already did in the 28 days before (CUPED). Numbers, never a verdict. Counts only.",

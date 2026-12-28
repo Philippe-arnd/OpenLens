@@ -41,6 +41,7 @@ mod handbook;
 mod hooks;
 mod ingest;
 mod instance_status_page;
+mod learnings;
 mod links;
 mod maintainers;
 mod manage;

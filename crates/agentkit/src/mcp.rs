@@ -240,7 +240,7 @@ impl<A: Api> OpenLensTools<A> {
                 name: "record_ticket",
                 effect: Effect::Additive,
                 description: "Record the issue you filed for a finding (same kind and subject as `ticket_draft`), so OpenLens measures its effect once the fix ships. An issue on the project's GitHub repository is read to know when it is closed and gets the outcome as a comment; for another tracker, record it again with closed. Recording the same finding again updates the ticket still followed.",
-                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire"]},"subject":{"description":"Which one, as `ticket_draft` takes it","type":"string"},"url":{"description":"The issue's https:// address","type":"string"},"number":{"description":"The issue's number (default: the address's last segment when it is a number)","type":"integer","minimum":0},"flag":{"type":"string","description":"The flag the change ships behind"},"closed":{"description":"The day the issue was closed (YYYY-MM-DD), for a tracker OpenLens does not read","type":"string"}})),"required":["kind","subject","url"]}),
+                input_schema: json!({"type":"object","properties":with(json!({"kind":{"description":"What the finding is","type":"string","enum":["insight","release","error","goal","map","route","retire"]},"subject":{"description":"Which one, as `ticket_draft` takes it","type":"string"},"url":{"description":"The issue's https:// address","type":"string"},"number":{"description":"The issue's number (default: the address's last segment when it is a number)","type":"integer","minimum":0},"flag":{"type":"string","description":"The flag the change ships behind"},"closed":{"description":"The day the issue was closed (YYYY-MM-DD), for a tracker OpenLens does not read","type":"string"},"prediction":crate::mcp_learnings::prediction()})),"required":["kind","subject","url"]}),
             },
             ToolSpec {
                 name: "tickets",
@@ -383,6 +383,8 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_alert_rules::specs());
         // Standing orders (#1090).
         tools.extend(crate::mcp_orders::specs());
+        // Product memory (#1092).
+        tools.extend(crate::mcp_learnings::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -904,6 +906,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
                 .or_else(|| crate::mcp_alert_rules::call(c, name, args))
                 .or_else(|| crate::mcp_orders::call(c, name, args))
+                .or_else(|| crate::mcp_learnings::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

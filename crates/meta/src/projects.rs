@@ -184,6 +184,8 @@ impl Meta {
                 "standing_order_runs",
                 "findings",
                 "finding_versions",
+                "decisions",
+                "predictions",
                 "setup_notes",
                 "board_visits",
                 "subscriptions",

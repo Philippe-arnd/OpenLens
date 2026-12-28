@@ -126,7 +126,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             name: "propose_action",
             effect: Effect::ReadOnly,
             description: "Propose to work on a next action (its id from next_actions), with an optional note on what you plan. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing. A dismissed action cannot be proposed until its dismissal ends.",
-            input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500}})),"required":["id"]}),
+            input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500},"prediction":crate::mcp_learnings::prediction()})),"required":["id"]}),
         },
         ToolSpec {
             name: "routes",
@@ -730,7 +730,8 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "next_actions" => get(c, &query(args, "/next-actions", &["state"])),
         "propose_action" => required(args, "id").and_then(|id| {
             let path = at(args, &format!("/next-actions/{}/propose", enc(&id)));
-            send(c, "POST", &path, Some(json!({ "note": s(args, "note") })))
+            let body = json!({ "note": s(args, "note"), "prediction": args.get("prediction") });
+            send(c, "POST", &path, Some(body))
         }),
         "routes" => routes(c, args),
         "runtime" => get(c, &query(args, "/runtime", &["env"])),

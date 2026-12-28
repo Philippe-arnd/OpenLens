@@ -29,6 +29,7 @@ use chrono::NaiveDate;
 use openlens_meta::{Meta, Project};
 use serde::{Deserialize, Serialize};
 
+use super::learnings::{self, Choice, predictions};
 use super::tickets::{self, Draft, Ticket};
 use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::board_verdict::Lead;
@@ -772,6 +773,9 @@ pub struct ProposeInput {
     /// What the agent plans to do.
     #[serde(default)]
     pub note: Option<String>,
+    /// What the agent expects of the change (#1092, D-235).
+    #[serde(default)]
+    pub prediction: Option<predictions::Prediction>,
     /// The app's public address, for the links of the drafted ticket.
     #[serde(default)]
     pub host: String,
@@ -793,14 +797,21 @@ impl Command for Propose {
         let p = project(host, &input.project).await?;
         let (all, tracked, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
-        match a.state {
-            State::New => {}
-            State::Dismissed => {
-                return Err(Error::Invalid(
-                    "A person dismissed this action; it comes back when the dismissal ends.".into(),
-                ));
-            }
-            _ => return Ok(a),
+        if a.state == State::Dismissed {
+            return Err(Error::Invalid(
+                "A person dismissed this action; it comes back when the dismissal ends.".into(),
+            ));
+        }
+        let expected = predictions::ready(
+            host.meta(),
+            &p.id,
+            &a.id,
+            predictions::Author::Agent,
+            input.prediction.as_ref(),
+        )?;
+        if a.state != State::New {
+            predictions::keep(host.meta(), &p.id, expected.as_ref())?;
+            return Ok(a);
         }
         let draft = tickets::draft(
             host,
@@ -827,6 +838,7 @@ impl Command for Propose {
             None,
             today(),
         );
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
         store(host, &p.id, tracked, t)?;
         Ok(out)
     }
@@ -843,6 +855,9 @@ pub struct ApproveInput {
     /// OpenLens filed); kept so older callers still work.
     #[serde(default)]
     pub host: String,
+    /// What the person expects of the change (#1092, D-235).
+    #[serde(default)]
+    pub prediction: Option<predictions::Prediction>,
 }
 
 /// `actions.approve`: a person approves an action, so the agent may file
@@ -861,10 +876,19 @@ impl Command for Approve {
         let p = project(host, &input.project).await?;
         let (all, tracked, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
+        let expected = predictions::ready(
+            host.meta(),
+            &p.id,
+            &a.id,
+            predictions::Author::Person,
+            input.prediction.as_ref(),
+        )?;
         if !matches!(a.state, State::New | State::Proposed | State::Dismissed) {
+            predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
         let mut t = record(&a, &tracked);
+        let was = t.clone();
         t.approved = Some(ymd(today()));
         t.dismissed = None;
         let k = tickets::load(host.meta(), &p.id);
@@ -877,7 +901,9 @@ impl Command for Approve {
             recorded,
             today(),
         );
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
         store(host, &p.id, tracked, t)?;
+        learnings::journal(host, &p, &was, &out, Choice::Approved, "").await?;
         Ok(out)
     }
 }
@@ -912,10 +938,11 @@ impl Command for Dismiss {
         let (all, tracked, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
         let mut t = record(&a, &tracked);
+        let was = t.clone();
         let today = today();
         t.dismissed = Some(Dismissal {
             until: ymd(today + chrono::Duration::days(DISMISS_DAYS)),
-            reason,
+            reason: reason.clone(),
         });
         let k = tickets::load(host.meta(), &p.id);
         let ticket = tickets_by_fp(&k).get(a.id.as_str()).copied().cloned();
@@ -928,6 +955,7 @@ impl Command for Dismiss {
             today,
         );
         store(host, &p.id, tracked, t)?;
+        learnings::journal(host, &p, &was, &out, Choice::Dismissed, &reason).await?;
         Ok(out)
     }
 }

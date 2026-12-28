@@ -1,0 +1,171 @@
+use openlens_meta::findings::{FindingSubject, FindingVersion};
+use openlens_meta::product_memory::PredictionRow;
+
+use super::predictions::{Author, MIN_JUDGED, Prediction, brier, ready};
+use super::*;
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+/// A project with one recorded ticket per name.
+fn project(fps: &[String]) -> (Meta, String) {
+    let meta = Meta::in_memory().unwrap();
+    let p = meta.create_project("shop", None).unwrap().id;
+    let all: Vec<serde_json::Value> = fps
+        .iter()
+        .map(|fp| {
+            // As a ticket was stored before this memory existed.
+            serde_json::json!({"fp": fp, "kind": "insight", "subject": "friction:checkout",
+                "title": format!("Fix {fp}"), "created": "2026-01-01", "metric": "success:checkout"})
+        })
+        .collect();
+    let json = serde_json::to_string(&all).unwrap();
+    meta.set_project_setting(&p, "tickets", &json).unwrap();
+    (meta, p)
+}
+
+fn predict(meta: &Meta, p: &str, fp: &str, author: &str, at: i64, confidence: f64) {
+    let row = PredictionRow {
+        fp: fp.into(),
+        author: author.into(),
+        attempt: 0,
+        at,
+        direction: "improve".into(),
+        size: None,
+        confidence,
+    };
+    assert!(meta.add_prediction(p, &row).unwrap());
+}
+
+fn conclude(meta: &Meta, p: &str, fp: &str, at: i64, conclusion: &str) {
+    let json = serde_json::json!({"conclusion": conclusion, "reason": "from the numbers"});
+    meta.record_finding(
+        p,
+        FindingSubject {
+            kind: "ticket",
+            subject: fp,
+            environment: "production",
+            alone: true,
+        },
+        &FindingVersion {
+            at,
+            author: "weekly review".into(),
+            json: json.to_string(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_sure_miss_scores_worse_than_a_sure_hit() {
+    assert!(close(brier(&[(0.9, true)]), 0.01));
+    assert!(close(brier(&[(0.9, false)]), 0.81));
+    assert!(close(brier(&[(0.5, true), (0.5, false)]), 0.25));
+}
+
+#[test]
+fn calibration_shows_only_from_enough_judged_predictions() {
+    let fps: Vec<String> = (0..=MIN_JUDGED).map(|i| format!("t{i}")).collect();
+    let (meta, p) = project(&fps);
+    let now = chrono::Utc::now().timestamp();
+    for (i, fp) in fps.iter().enumerate() {
+        predict(&meta, &p, fp, "agent", now - 100, 1.0);
+        // The first is concluded without enough evidence: never counted.
+        let said = match i {
+            0 => "not_enough_evidence",
+            1 => "worse",
+            _ => "improved",
+        };
+        if i + 1 < fps.len() {
+            conclude(&meta, &p, fp, now, said);
+        }
+    }
+    let (_, all) = on_tickets(&meta, &p).unwrap();
+    let agents = |all: &[Calibration]| {
+        all.iter()
+            .find(|c| c.author == Author::Agent)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(agents(&all).judged, MIN_JUDGED - 1);
+    assert_eq!(agents(&all).brier, None, "one too few");
+    let last = fps.last().unwrap();
+    conclude(&meta, &p, last, now, "improved");
+    let (tried, all) = on_tickets(&meta, &p).unwrap();
+    assert_eq!(agents(&all).judged, MIN_JUDGED);
+    assert!(close(agents(&all).brier.unwrap(), 1.0 / MIN_JUDGED as f64));
+    assert!(
+        all.iter()
+            .any(|c| c.author == Author::Person && c.judged == 0)
+    );
+    // The ticket holds its prediction next to its conclusion.
+    let t = tried.iter().find(|t| t.id == "t1").unwrap();
+    assert_eq!(t.conclusion.as_ref().unwrap().conclusion, "worse");
+    assert_eq!(t.predictions.first().unwrap().happened, Some(false));
+    assert!(t.predictions.first().unwrap().line().contains("(wrong)"));
+}
+
+#[test]
+fn a_conclusion_older_than_the_prediction_does_not_judge_it() {
+    let (meta, p) = project(&["t".into()]);
+    let now = chrono::Utc::now().timestamp();
+    conclude(&meta, &p, "t", now - 1_000, "improved");
+    predict(&meta, &p, "t", "agent", now, 0.9);
+    let (_, all) = on_tickets(&meta, &p).unwrap();
+    assert!(all.iter().all(|c| c.judged == 0));
+}
+
+#[test]
+fn a_prediction_is_bounded_and_refused_once_the_change_shipped() {
+    let (meta, p) = project(&["t".into()]);
+    let said = |confidence: f64, size: Option<f64>| Prediction {
+        direction: predictions::Direction::Improve,
+        size,
+        confidence,
+    };
+    let try_it = |x: Prediction| ready(&meta, &p, "t", Author::Agent, Some(&x));
+    for bad in [
+        said(1.1, None),
+        said(-0.1, None),
+        said(f64::NAN, None),
+        said(0.5, Some(f64::INFINITY)),
+        said(0.5, Some(-1.0)),
+    ] {
+        assert!(try_it(bad).is_err(), "{bad:?}");
+    }
+    assert!(try_it(said(0.7, Some(0.05))).unwrap().is_some());
+    // An unknown field is refused, not dropped.
+    let odd = r#"{"direction":"improve","confidence":0.5,"author":"person"}"#;
+    assert!(serde_json::from_str::<Prediction>(odd).is_err());
+
+    let shipped = r#"[{"fp":"t","kind":"error","subject":"x","title":"Fix","created":"2026-01-01","closed":"2026-01-02","shipped_in":"1.2|2026-01-03"}]"#;
+    meta.set_project_setting(&p, "tickets", shipped).unwrap();
+    assert!(try_it(said(0.7, None)).is_err(), "it already shipped");
+}
+
+#[test]
+fn the_feature_comes_from_the_finding_then_from_its_metric() {
+    let map = openlens_featuremap::parse(
+        "features:\n  - key: checkout\n    name: Checkout\n    renamed_from: [cart]\n",
+    )
+    .map
+    .unwrap();
+    let of = |kind: &str, subject: &str, metric: Option<&str>| {
+        feature_of(Some(&map), kind, subject, metric)
+    };
+    assert_eq!(
+        of("insight", "churn_point:checkout", None).as_deref(),
+        Some("checkout")
+    );
+    assert_eq!(
+        of("map", "dead:cart", None).as_deref(),
+        Some("checkout"),
+        "a former key"
+    );
+    assert_eq!(
+        of("goal", "g1", Some("success:checkout")).as_deref(),
+        Some("checkout")
+    );
+    assert_eq!(of("error", "abc", Some("error_rate")), None);
+}

@@ -75,6 +75,8 @@ mod config;
 pub mod findings;
 mod forget;
 mod identity;
+/// Decisions and predictions kept as product memory (#1092, D-235).
+pub mod product_memory;
 /// Standing orders and their runs (#1090, D-234).
 pub mod standing_orders;
 pub use identity::{Identified, IdentityTables, PersonIdentity};
@@ -793,6 +795,7 @@ impl Meta {
         conn.execute_batch(alert_rules::SCHEMA)?;
         conn.execute_batch(standing_orders::SCHEMA)?;
         conn.execute_batch(findings::SCHEMA)?;
+        conn.execute_batch(product_memory::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
@@ -846,6 +849,7 @@ impl Meta {
         conn.execute_batch(alert_rules::SCHEMA)?;
         conn.execute_batch(standing_orders::SCHEMA)?;
         conn.execute_batch(findings::SCHEMA)?;
+        conn.execute_batch(product_memory::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
