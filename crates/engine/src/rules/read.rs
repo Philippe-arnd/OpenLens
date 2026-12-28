@@ -175,10 +175,7 @@ async fn counted(
     // Events are every event, the team's too: any of them proves the app
     // sends. People and sessions are counted as on the board.
     let who = match measure {
-        Measure::ActiveUsers => format!(
-            " AND NOT is_internal(distinct_id) AND {}",
-            crate::identified(crate::any_person(q, project).await?)
-        ),
+        Measure::ActiveUsers => format!(" AND NOT is_internal(distinct_id) AND {}", crate::USER),
         Measure::ErrorSessions => {
             " AND NOT is_internal(distinct_id) AND session_id IS NOT NULL AND session_id <> ''"
                 .to_owned()

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::feature_health::{FeatureHealth, targets};
 use crate::handbook::one_line;
-use crate::{Filters, Result, int, text};
+use crate::{Filters, Result, USER, int, text};
 
 /// Days read. The app's own rhythm (#1098) replaces it once it exists.
 pub const DAYS: i64 = 30;
@@ -309,12 +309,12 @@ pub async fn reach(
         "SELECT count(DISTINCT distinct_id) AS active, \
          count(DISTINCT CASE WHEN feature IN ({list}) THEN distinct_id END) AS users, \
          count(DISTINCT CASE WHEN feature IN ({list}) THEN account END) AS accounts \
-         FROM {src} WHERE {w}"
+         FROM {src} WHERE {w} AND {USER}"
     );
     let each = format!(
         "SELECT feature, count(DISTINCT distinct_id) AS users, \
          count(DISTINCT account) AS accounts \
-         FROM {src} WHERE {w} AND feature IN ({list}) GROUP BY feature"
+         FROM {src} WHERE {w} AND {USER} AND feature IN ({list}) GROUP BY feature"
     );
     // Only the success events of the features touched.
     let mut paid = map.clone();
