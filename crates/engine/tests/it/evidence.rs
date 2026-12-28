@@ -1,7 +1,10 @@
-//! The evidence reads (#1095) on stored events: what each side counts,
-//! and which way the range falls on planted changes.
+//! The evidence reads (#1095, #1096) on stored events: what each side
+//! counts, which way the range falls on planted changes, and the periods of
+//! a chart.
 
 use chrono::{Duration, NaiveDate, Utc};
+use openlens_engine::control_chart::Rules;
+use openlens_engine::evidence::chart::{self, Series};
 use openlens_engine::evidence::compare::{Basis, Comparison, Request, read};
 use openlens_engine::evidence::{Measure, Scope};
 use openlens_engine::{EngineError, Filters};
@@ -250,4 +253,60 @@ async fn answers_and_web_vitals_count_what_they_say() {
         assert_eq!((c.before.of, c.before.count), (10, 1), "{measure:?}");
         assert_eq!((c.after.of, c.after.count), (10, 6), "{measure:?}");
     }
+}
+
+/// #1096: the periods of a chart hold what happened in them, the limits
+/// come from the baseline alone, and a lasting shift leaves them.
+#[tokio::test]
+async fn a_chart_counts_whole_periods_and_shows_a_planted_shift() {
+    let mut evs = Vec::new();
+    for d in 1..=16 {
+        // More sessions some days; one in ten fails, then one in two.
+        let n = if d % 2 == 0 { 40 } else { 20 };
+        let every = if d <= 4 { 2 } else { 10 };
+        evs.extend(sessions(&format!("d{d}"), n, d * DAY, "$error", every));
+    }
+    let (_dir, q) = store(&evs);
+    let m = map();
+    let f = Filters::default();
+    let scope = |measure| Scope {
+        q: &q,
+        project: "p",
+        map: Some(&m),
+        f: &f,
+        measure,
+        feature: None,
+    };
+    let ask = |series| chart::Request {
+        series,
+        period_days: 1,
+        from: Some(day(4)),
+        to: None,
+        baseline: Some(12),
+        rules: Rules::default(),
+    };
+    let c = chart::read(
+        &scope(Measure::Errors),
+        &ask(Series::Share(Measure::Errors)),
+    )
+    .await
+    .unwrap();
+    assert_eq!((c.points.len(), c.baseline_periods), (16, 12), "{c:?}");
+    let first = &c.points[0];
+    assert_eq!((first.days.from, first.of), (day(16), Some(40)));
+    assert!(first.baseline && (first.value - 0.1).abs() < 1e-9);
+    assert_eq!(c.outside, 4, "{c:?}");
+    assert!(c.points.iter().all(|p| p.outside != p.baseline), "{c:?}");
+    let quiet = c.points.iter().find(|p| p.of == Some(20)).unwrap();
+    assert!(quiet.high > first.high, "wider for a quiet day: {c:?}");
+    assert!(c.false_alarms.unwrap().any < 0.5, "{c:?}");
+
+    // Users: one number per day, on an individuals chart.
+    let c = chart::read(&scope(Measure::Errors), &ask(Series::ActiveUsers))
+        .await
+        .unwrap();
+    let values: Vec<f64> = c.points.iter().rev().map(|p| p.value).collect();
+    assert_eq!(values[..3], [20.0, 40.0, 20.0], "{c:?}");
+    assert!(c.points.iter().all(|p| p.of.is_none()));
+    assert_eq!(c.outside, 0, "{c:?}");
 }

@@ -1,4 +1,4 @@
-//! The evidence reads over REST and MCP (#1095): a read token gets the
+//! The evidence reads over REST and MCP (#1095, #1096): a read token gets the
 //! numbers, a bad question is refused with why, and no person is named.
 
 use super::agent_views::over_mcp;
@@ -91,5 +91,38 @@ async fn a_comparison_answers_numbers_on_rest_and_mcp_alike() {
         let (status, v) = read(&h, &bad).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
         assert!(v["message"].is_string(), "{bad}: {v}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chart_takes_the_apps_rhythm_when_no_period_is_given() {
+    let (h, token) = seeded().await;
+    let args = "chart?measure=active_users&period_days=1&baseline=4";
+    let (status, v) = read(&h, args).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["chart"], "individuals", "{v}");
+    assert_eq!(v["rules"]["run"], 8, "{v}");
+    let mcp = over_mcp(
+        &h,
+        &token,
+        "evidence_chart",
+        serde_json::json!({"measure": "active_users", "period_days": 1, "baseline": 4}),
+    )
+    .await;
+    assert_eq!(mcp, v);
+    // Too young for a rhythm: weeks, and no limits yet, with why.
+    let (status, v) = read(&h, "chart?measure=errors").await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["period_days"], 7, "{v}");
+    assert!(v["centre"].is_null() && v["why"].is_string(), "{v}");
+    for bad in [
+        "chart?measure=happiness",
+        "chart?measure=errors&period_days=90",
+        "chart?measure=errors&run=1",
+        "chart?measure=errors&sigmas=0",
+        "chart?measure=errors&baseline=2",
+    ] {
+        let (status, v) = read(&h, bad).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad}: {v}");
     }
 }

@@ -19,11 +19,12 @@ const MEASURES: [&str; 6] = [
 
 /// The tools of this module.
 pub(crate) fn specs() -> Vec<ToolSpec> {
-    vec![ToolSpec {
-        name: "evidence_compare",
-        effect: Effect::ReadOnly,
-        description: "Compare a share before and after a change, as often as you like: the range of the true difference holds at every look, so checking each hour does not raise the false alarm rate. Give `release` (its sessions against the days before it), `flag` with `from` (sessions with it on against the others), or `from` alone (a period against the days before; name `base_from` and `base_to` to choose them, for example to see whether a gain faded). It gives numbers, never a verdict: you conclude.",
-        input_schema: json!({"type":"object","properties":with(json!({
+    vec![
+        ToolSpec {
+            name: "evidence_compare",
+            effect: Effect::ReadOnly,
+            description: "Compare a share before and after a change, as often as you like: the range of the true difference holds at every look, so checking each hour does not raise the false alarm rate. Give `release` (its sessions against the days before it), `flag` with `from` (sessions with it on against the others), or `from` alone (a period against the days before; name `base_from` and `base_to` to choose them, for example to see whether a gain faded). It gives numbers, never a verdict: you conclude.",
+            input_schema: json!({"type":"object","properties":with(json!({
             "measure":{"description":"What is counted: sessions with an error, tasks completed (needs a success event in the map), Not great answers, or measurements over the good limit of a Web Vital","type":"string","enum":MEASURES},
             "feature":{"description":"A feature's key: only what happens on it (default: the whole app)","type":"string"},
             "release":{"description":"A release name, as `releases` lists them, compared with the days before it","type":"string"},
@@ -36,7 +37,25 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             "false_alarm":{"description":"The share of comparisons without any real difference you accept to see flagged (default: 0.05)","type":"number","minimum":0.001,"maximum":0.5},
             "env":{"type":"string"}
         })),"required":["measure"]}),
-    }]
+        },
+        ToolSpec {
+            name: "evidence_chart",
+            effect: Effect::ReadOnly,
+            description: "A control chart: a measure period by period, with the limits of its normal variation learnt from the periods before `from`. For a share the limits follow each period's size, so a quiet week is not mistaken for a change. Use it to tell noise from a change, and to catch a small lasting shift. You choose the period, the baseline and the rules; the answer lists the points outside, the runs and the trends, with the false alarms those rules cost. It gives facts, never a verdict.",
+            input_schema: json!({"type":"object","properties":with(json!({
+            "measure":{"description":"What is charted: sessions with an error, tasks completed (needs a success event in the map), Not great answers, measurements over the good limit of a Web Vital, or the users active in each period","type":"string","enum":["errors","task_completion","not_great","lcp","inp","cls","active_users"]},
+            "feature":{"description":"A feature's key: only what happens on it (default: the whole app)","type":"string"},
+            "period_days":{"description":"Days in a period, counted from a Monday (default: what fits the app's `rhythm`, 7 or 28). Days on their own differ by weekday: prefer weeks","type":"integer","minimum":1,"maximum":28},
+            "from":{"description":"First day watched, YYYY-MM-DD, such as a release's; the baseline is the periods before it (default: the last 4 periods are watched)","type":"string"},
+            "to":{"description":"Last day read (default: yesterday); only whole periods count","type":"string"},
+            "baseline":{"description":"Periods in the baseline (default: 12, or fewer when the events do not go back that far)","type":"integer","minimum":4},
+            "sigmas":{"description":"Distance of the limits from the centre, in standard deviations (default: 3)","type":"number","minimum":1,"maximum":6},
+            "run":{"description":"Also look for this many points in a row on one side of the centre (default: 8; 0: do not)","type":"integer","minimum":0,"maximum":30},
+            "trend":{"description":"Also look for this many points in a row that keep rising or falling, such as 6 (default: 0, do not)","type":"integer","minimum":0,"maximum":30},
+            "env":{"type":"string"}
+        })),"required":["measure"]}),
+        },
+    ]
 }
 
 /// `GET /api/projects/{project}/evidence/{read}` with the arguments
@@ -88,6 +107,23 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 "base_to",
                 "effect",
                 "false_alarm",
+                "env",
+            ],
+        ),
+        "evidence_chart" => get(
+            c,
+            args,
+            "chart",
+            &[
+                "measure",
+                "feature",
+                "period_days",
+                "from",
+                "to",
+                "baseline",
+                "sigmas",
+                "run",
+                "trend",
                 "env",
             ],
         ),

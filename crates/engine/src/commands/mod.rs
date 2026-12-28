@@ -266,6 +266,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Brief>(),
     // What the data allow to say (#1095).
     spec::<evidence::Compare>(),
+    spec::<evidence::Chart>(),
     // The app's rhythm (#1098).
     spec::<usage::Rhythm>(),
 ];

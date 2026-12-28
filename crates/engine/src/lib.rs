@@ -48,6 +48,8 @@ pub mod clusters;
 /// (#1131, D-186).
 pub mod cohorts;
 pub mod commands;
+/// Control charts for small and uneven samples (#1096, D-244).
+pub mod control_chart;
 pub mod delivery;
 /// Outgoing dependencies per external host (#608, D-090).
 pub mod dependencies;

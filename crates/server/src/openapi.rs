@@ -787,6 +787,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/evidence/chart",
+        "read",
+        "A control chart (#1096): a measure per period, with the limits of its normal variation learnt from a baseline. `measure` is one of `evidence/compare`'s, or `active_users`; `feature` keeps what happens on it. `period_days` is 1 to 28 (what fits the app's rhythm by default), counted from a Monday; `from` is the first day watched, `to` the last read, `baseline` the periods before `from` (12, 4 at least). Rules: `sigmas` (3), `run` (8 points on one side; 0 for none), `trend` (0). A share gets a p′ chart, whose limits follow each period's size; a number gets an individuals chart. Answers `points` with their limits, `outside`, `runs`, `trends`, and `false_alarms`, the chance that these rules show something when nothing changed, rule by rule. Numbers, never a verdict. Counts only.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/rhythm",
         "read",
         "The app's rhythm (#1098): how often people come back, over the last 90 days (UTC days), for the app (`app`) and per feature of use (`features`, the most used first, 100 at most). `median_days` is the median, over the people active on 3 days or more (`sample`, of `used_by`), of the mean days between two active days, with its 95% range (`low`, `high`); `rhythm` is `daily`, `weekly` or `monthly` when the whole range gives the same one, else null and `why`. A feature has its `declared` cadence and whether the learnt one `differs`. `windows` are the periods that fit (`period_days`, `churn_after_days`, `cohort_days`; `learnt` false: today's windows). A measure: no number changes by itself, and `churn_in_force` is the churn window in use. `env`, `role`, `release` and `internal` filter.",

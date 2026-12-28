@@ -1,4 +1,4 @@
-//! `openlens-cli evidence` (#1095, D-243): what the data allow to say,
+//! `openlens-cli evidence` (#1095, #1096): what the data allow to say,
 //! through the REST API, as the MCP `evidence_*` tools read it. It prints
 //! numbers and never a verdict.
 
@@ -12,6 +12,9 @@ pub(crate) enum EvidenceCmd {
     /// A share before and after a change, with the range of the true
     /// difference: it holds however often you look.
     Compare(CompareArgs),
+    /// A control chart (#1096): a measure per period, the limits of its
+    /// normal variation, and what the rules cost in false alarms.
+    Chart(ChartArgs),
 }
 
 /// The arguments of `openlens-cli evidence compare`.
@@ -51,6 +54,44 @@ pub(crate) struct CompareArgs {
     /// The rate of false alarms you accept (default: 0.05).
     #[arg(long)]
     false_alarm: Option<f64>,
+    /// The environment (production when absent).
+    #[arg(long)]
+    env: Option<String>,
+}
+
+/// The arguments of `openlens-cli evidence chart`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct ChartArgs {
+    /// Project id.
+    #[arg(long, default_value = "default")]
+    project: String,
+    /// errors, task_completion, not_great, lcp, inp, cls or active_users.
+    #[arg(long)]
+    measure: String,
+    /// A feature's key: only what happens on it.
+    #[arg(long)]
+    feature: Option<String>,
+    /// Days in a period, 1 to 28 (default: what fits the app's rhythm).
+    #[arg(long)]
+    period_days: Option<i64>,
+    /// First day watched (YYYY-MM-DD); the baseline comes before it.
+    #[arg(long)]
+    from: Option<String>,
+    /// Last day read (default: yesterday).
+    #[arg(long)]
+    to: Option<String>,
+    /// Periods in the baseline (default: 12).
+    #[arg(long)]
+    baseline: Option<i64>,
+    /// Distance of the limits, in standard deviations (default: 3).
+    #[arg(long)]
+    sigmas: Option<f64>,
+    /// Points in a row on one side of the centre (default: 8; 0: none).
+    #[arg(long)]
+    run: Option<i64>,
+    /// Points in a row rising or falling (default: 0, none).
+    #[arg(long)]
+    trend: Option<i64>,
     /// The environment (production when absent).
     #[arg(long)]
     env: Option<String>,
@@ -97,6 +138,24 @@ pub(crate) fn run(c: &Client, action: &EvidenceCmd) -> Result<bool, String> {
                 ("env", a.env.as_deref()),
             ];
             get(c, &a.project, "compare", &q)
+        }
+        EvidenceCmd::Chart(a) => {
+            let whole = |v: Option<i64>| v.map(|v| v.to_string());
+            let (period, baseline) = (whole(a.period_days), whole(a.baseline));
+            let (sigmas, row, trend) = (number(a.sigmas), whole(a.run), whole(a.trend));
+            let q = [
+                ("measure", Some(a.measure.as_str())),
+                ("feature", a.feature.as_deref()),
+                ("period_days", period.as_deref()),
+                ("from", a.from.as_deref()),
+                ("to", a.to.as_deref()),
+                ("baseline", baseline.as_deref()),
+                ("sigmas", sigmas.as_deref()),
+                ("run", row.as_deref()),
+                ("trend", trend.as_deref()),
+                ("env", a.env.as_deref()),
+            ];
+            get(c, &a.project, "chart", &q)
         }
     }
 }

@@ -5,6 +5,9 @@
 //! - `evidence.compare` (#1095, D-243): two shares and the range of their
 //!   true difference, valid at whatever moment it is read. Written in
 //!   [`crate::evidence::compare`].
+//! - `evidence.chart` (#1096, D-244): a measure period by period, with the
+//!   limits of its normal variation and what the rules asked for cost in
+//!   false alarms. Written in [`crate::evidence::chart`].
 
 use chrono::{Datelike, NaiveDate};
 use openlens_featuremap::FeatureMap;
@@ -12,6 +15,8 @@ use openlens_meta::Project;
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
+use crate::control_chart::Rules;
+use crate::evidence::chart::{self, Series};
 use crate::evidence::compare::{Basis, Comparison, Request};
 use crate::evidence::{Measure, Scope};
 use crate::{EngineError, Filters, anytime};
@@ -70,7 +75,7 @@ fn failed(e: EngineError) -> Error {
 /// What every read here starts from.
 struct Open {
     project: Project,
-    map: Option<FeatureMap>,
+    map: Option<(FeatureMap, i64)>,
     f: Filters,
     feature: Option<String>,
 }
@@ -88,13 +93,13 @@ impl Open {
             .to_owned();
         let feature = given(feature)?;
         let project = host.project(project).await.ok_or(Error::NotFound)?;
-        let map = host.feature_map(&project.id).await.map(|(m, _)| m);
+        let map = host.feature_map(&project.id).await;
         // A former key counts as the feature renamed from it.
         let feature = match feature {
             None => None,
             Some(k) => Some(
                 map.as_ref()
-                    .and_then(|m| {
+                    .and_then(|(m, _)| {
                         m.features
                             .iter()
                             .find(|x| x.key == k)
@@ -125,7 +130,7 @@ impl Open {
         Scope {
             q: host.query(),
             project: &self.project.id,
-            map: self.map.as_ref(),
+            map: self.map.as_ref().map(|(m, _)| m),
             f: &self.f,
             measure,
             feature: self.feature.as_deref(),
@@ -225,6 +230,129 @@ impl Command for Compare {
         )
         .await?;
         crate::evidence::compare::read(&open.scope(host, measure), &request)
+            .await
+            .map_err(failed)
+    }
+}
+
+/// The input of `evidence.chart`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChartInput {
+    /// Project id.
+    pub project: String,
+    /// What is charted: a [`Measure`]'s key, or `active_users`.
+    pub measure: String,
+    /// A feature's key: only what happens on it.
+    #[serde(default)]
+    pub feature: Option<String>,
+    /// Days in a period (the app's rhythm's when absent, #1098).
+    #[serde(default)]
+    pub period_days: Option<i64>,
+    /// First day watched; the baseline is the periods before it.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// Last day read (yesterday).
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Periods of the baseline.
+    #[serde(default)]
+    pub baseline: Option<i64>,
+    /// The distance of the limits, in standard deviations.
+    #[serde(default)]
+    pub sigmas: Option<f64>,
+    /// Points in a row on one side of the centre (0: not looked for).
+    #[serde(default)]
+    pub run: Option<i64>,
+    /// Points in a row rising, or falling (0: not looked for).
+    #[serde(default)]
+    pub trend: Option<i64>,
+    /// The environment (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+}
+
+/// A rule's number of points: 0, or 2 to 30.
+fn in_a_row(name: &str, v: Option<i64>, default: usize) -> Result<usize, Error> {
+    match v {
+        None => Ok(default),
+        Some(v) => usize::try_from(v)
+            .ok()
+            .filter(|v| *v == 0 || (2..=30).contains(v))
+            .ok_or_else(|| Error::Invalid(format!("`{name}` is 0 (not looked for), or 2 to 30"))),
+    }
+}
+
+/// `evidence.chart`: a control chart (#1096, D-244).
+pub struct Chart;
+
+impl Command for Chart {
+    const NAME: &'static str = "evidence.chart";
+    const ACCESS: Access = Access::Read;
+    type Input = ChartInput;
+    type Output = chart::Chart;
+
+    async fn run<H: Host>(
+        host: &H,
+        caller: &Caller,
+        input: ChartInput,
+    ) -> Result<chart::Chart, Error> {
+        let series = Series::of(input.measure.trim());
+        // The measure of a scope that reads no share is not used.
+        let (series, of) = match series {
+            Some(s @ Series::Share(m)) => (s, m),
+            Some(s @ Series::ActiveUsers) => (s, Measure::Errors),
+            None => {
+                return Err(Error::Invalid(format!(
+                    "{}, or {}",
+                    measure(&input.measure)
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_default(),
+                    Series::ACTIVE_USERS
+                )));
+            }
+        };
+        let usual = Rules::default();
+        let rules = Rules {
+            sigmas: number("sigmas", input.sigmas, usual.sigmas, 1.0, 6.0)?,
+            run: in_a_row("run", input.run, usual.run)?,
+            trend: in_a_row("trend", input.trend, usual.trend)?,
+        };
+        let (from, to) = (
+            day("from", input.from.as_deref())?,
+            day("to", input.to.as_deref())?,
+        );
+        let open = Open::new(
+            host,
+            caller,
+            &input.project,
+            input.environment.as_deref(),
+            input.feature.as_deref(),
+        )
+        .await?;
+        let period_days = match input.period_days {
+            Some(n) => n,
+            // The period that fits the app's rhythm (#1098, D-226), kept
+            // short enough for a baseline within the events kept.
+            None => {
+                let map = open.map.as_ref().map(|(m, v)| (m, *v));
+                crate::rhythm::read(host.query(), &open.project.id, map, &open.f, false)
+                    .await
+                    .map_err(failed)?
+                    .windows
+                    .period_days
+                    .min(chart::MAX_PERIOD_DAYS)
+            }
+        };
+        let request = chart::Request {
+            series,
+            period_days,
+            from,
+            to,
+            baseline: input.baseline,
+            rules,
+        };
+        chart::read(&open.scope(host, of), &request)
             .await
             .map_err(failed)
     }

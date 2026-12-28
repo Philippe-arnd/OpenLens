@@ -1,5 +1,6 @@
 //! What the data allow to say, for an agent that concludes itself (D-200):
-//! a comparison readable at any time (#1095, D-243).
+//! a comparison readable at any time (#1095, D-243), and a control chart
+//! (#1096, D-244).
 //!
 //! A [`Measure`] is a share: *k* of *n* units, each unit tied to one
 //! person. Only sums leave the queries, never a person's id.
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::clusters::Sums;
 use crate::{EngineError, Filters, Result, float, text};
 
+pub mod chart;
 pub mod compare;
 
 /// The longest side of a comparison, in days.

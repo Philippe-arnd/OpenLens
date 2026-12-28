@@ -113,6 +113,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "evidence_chart",
+        &[
+            "`chart` is `p_prime` for a share (limits that follow each period's size, widened by the variation the baseline shows beyond chance) or `individuals` for a number. `centre` and `variation` come from the baseline alone: for a share, `variation` is how many times wider than chance the periods vary; for a number, its standard deviation. Without limits, `why` says why. `points` are the periods with data, oldest first: `value`, `of` (units), `low`, `high`, `outside`, `baseline`. A watched period with no unit has no point.",
+            "`outside` counts the watched points outside their limits. `runs` are stretches on one side of the centre (`above`, `below`), `trends` stretches that keep `rising` or `falling`, watched periods only; a period with no data does not break them. `false_alarms` is the chance that these rules show something over the periods watched although nothing changed, simulated on a steady app of the same sizes and baseline: `limits` alone, what `run_adds` and `trend_adds` add, and `any` of them. Many charts read together raise it further.",
+            "`higher_is_better` says which way is good. A point outside says the change is larger than the usual ups and downs, not why. Choose the rules before you look, and read a small baseline with care: its `false_alarms` are higher.",
+        ],
+    ),
+    (
         "rhythm",
         &[
             "`median_days` is the median, over the `sample` (people active on 3 days or more, of the `used_by` who came), of the mean number of days between two active days: one vote per person. `low` and `high` are its 95% range. `rhythm` is the nearest of a day, a week and a month, given only when the whole range agrees; otherwise it is null and `why` says why (under 6 people, or a range over two rhythms). Days are UTC days.",
