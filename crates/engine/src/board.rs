@@ -638,6 +638,10 @@ pub async fn board_reusing(
         .collect();
     let stored = stored?;
     b.environments = stored.environments;
+    let agents_seen = b
+        .environments
+        .iter()
+        .any(|e| e == crate::agent_visitors::AGENT_ENVIRONMENT);
     let churn = map.map_or(14, |(m, _)| i64::from(m.churn_days()));
     let successes: Vec<(String, String)> = map
         .map(|(m, _)| {
@@ -719,9 +723,10 @@ pub async fn board_reusing(
             &top_features,
         ),
         // The sessions by agents (#1094): their own environment, so the
-        // blocks above never count them.
+        // blocks above never count them. No read when no stored event is
+        // in it.
         async {
-            if f.environment != openlens_event::DEFAULT_ENVIRONMENT {
+            if f.environment != openlens_event::DEFAULT_ENVIRONMENT || !agents_seen {
                 return Ok::<_, EngineError>(None);
             }
             let m = map.map(|(m, _)| m);
