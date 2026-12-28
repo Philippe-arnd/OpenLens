@@ -92,6 +92,8 @@ pub(crate) fn component(c: &PublicComponent) -> Markup {
             div.uptime-days role="img" aria-label=(format!("{}: daily availability over {} days, {} over 90 days", c.name, c.days.len(), pct(figure("90d")))) {
                 @for d in &c.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
             }
+            h3 { "Last 24 hours" }
+            (crate::uptime_views::last_day(&c.last_24h, "UTC"))
             dl.status-figures {
                 div { dt { "24 hours" } dd { (pct(figure("24h"))) } }
                 div { dt { "30 days" } dd { (pct(figure("30d"))) } }

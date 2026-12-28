@@ -33,6 +33,7 @@ use super::instance_status_page::app_address;
 use super::{Access, Caller, Command, Error, Host, announcements, uptime};
 use crate::environments::{MAX_MONITORS, Rules, split_incident_rule};
 use crate::maintenance::{PRODUCTION, Window, covers, running_at, state_at};
+use crate::slo::views::{self, Slot};
 
 /// Shortest slug.
 pub const SLUG_MIN: usize = 3;
@@ -456,6 +457,8 @@ pub struct PublicComponent {
     pub availability: Vec<Figure>,
     /// The last [`DAYS`] days, oldest first.
     pub days: Vec<PublicDay>,
+    /// The last 24 hours in slots of 15 minutes, oldest first (#1153).
+    pub last_24h: Vec<Slot>,
     /// p95 response time over 24 hours, ms, when the admin shows it.
     pub response_p95_ms: Option<i64>,
     /// The SLO, when a target is set.
@@ -697,6 +700,7 @@ fn component(
                 availability: d.availability,
             })
             .collect(),
+        last_24h: views::last_day(meta, project, env, now)?,
         response_p95_ms,
         slo: report.and_then(|r| r.slo).map(|s| PublicSlo {
             target: s.target,

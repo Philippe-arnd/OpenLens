@@ -11,6 +11,7 @@ use serde::Deserialize;
 use openlens_engine::commands::alerts::{self, ProjectInput};
 use openlens_engine::commands::uptime;
 use openlens_engine::commands::{Caller, Command, Error};
+use openlens_engine::slo::views;
 
 use crate::AppState;
 use crate::web::html_page;
@@ -856,6 +857,12 @@ pub(crate) async fn uptime(
         Ok(d) => d,
         Err(e) => return oops(&e.to_string()),
     };
+    let clock = chrono::Utc::now();
+    let production = openlens_engine::maintenance::PRODUCTION;
+    let slots = match views::last_day(&state.meta, &p.id, production, clock) {
+        Ok(s) => s,
+        Err(e) => return oops(&e.to_string()),
+    };
     let page_input = uptime::IncidentsInput {
         project: p.id.clone(),
         before: q.before,
@@ -912,6 +919,8 @@ pub(crate) async fn uptime(
             .into_iter()
             .map(|c| (when(c.0, &tz), c.1, c.2, c.3, c.4))
             .collect(),
+        slots,
+        tz: tz.clone(),
         days_avail: days.availability,
         days_measured: days.measured_seconds,
         days: days.days,

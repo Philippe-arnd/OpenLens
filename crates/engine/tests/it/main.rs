@@ -45,6 +45,7 @@ mod traffic;
 mod typed_facts;
 mod uptime_days;
 mod uptime_one_definition;
+mod uptime_views;
 mod visitors;
 mod vitals;
 

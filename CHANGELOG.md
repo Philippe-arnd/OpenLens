@@ -5,6 +5,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **The last 24 hours, in detail** (#1153, D-199): the status pages and the Uptime page show the last day in slots of 15 minutes, with the time and the length of each outage in words. Time without a check stays grey, and planned maintenance is not drawn as down time.
 - **Open the app from its status page** (#1152, D-197): one link holds the app's icon and its name, on `/status` and now on `/status/<app>` too. The project's page has its own *Link to the app* box in Settings → Sharing, off by default, since it makes the app's address public on the page and in its JSON. Also `link` in the API and the MCP tool `set_status_page`, and `openlens-cli status-page set --link` or `--no-link`. Without an app address, the settings say that no link will show and lead to the place where it is set.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.

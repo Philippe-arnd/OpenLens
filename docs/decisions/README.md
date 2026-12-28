@@ -195,3 +195,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-196](D-196.md) | 2026-12-28 | Missing traffic never shows an app as down: only the probe does; *traffic stopped* stays an internal alert, needs 3 regular weeks of 4 and closes with no message once the hour has no usual level (#1151) | accepted |
 | [D-197](D-197.md) | 2026-12-28 | A project's status page links its icon and name to the app only when the admin chooses to, off by default (#1152) | accepted |
 | [D-198](D-198.md) | 2026-12-28 | The instance status page's banner counts the apps down, degraded or not checked and names them; `down` only when all are (#1160) | accepted |
+| [D-199](D-199.md) | 2026-12-28 | The uptime views of the status pages and the Uptime page: what each shows, where, with the definitions of D-145 (#1159) | accepted |

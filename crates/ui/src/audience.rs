@@ -232,6 +232,10 @@ pub struct UptimeView<'a> {
     pub last: Vec<CheckRow>,
     /// The last 90 UTC days, oldest first (#559).
     pub days: Vec<openlens_engine::commands::uptime::Day>,
+    /// The last 24 hours in slots of 15 minutes (#1153).
+    pub slots: Vec<openlens_engine::slo::views::Slot>,
+    /// The reader's time zone.
+    pub tz: String,
     /// Availability over the days checked: time up over time measured,
     /// `None` until half of them is measured (D-145).
     pub days_avail: Option<f64>,
@@ -312,6 +316,12 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
                     (tile("mint", "task", "Last 24 hours", &day_value, &day_foot))
                     (tile("sky", "clock", "Last 7 days", &week_value, &week_foot))
                     (tile("violet", "bolt", "Response time", &v.ms.0.map_or_else(|| "—".into(), |m| format!("{m} ms")), &v.ms.1.map_or_else(|| "p50, last 24 hours".into(), |m| format!("p50 · p95 {m} ms"))))
+                }
+            }
+            @if v.url.is_some() && !v.slots.is_empty() {
+                section.card.wide {
+                    h2 { (icon("clock")) "Last 24 hours" }
+                    (crate::uptime_views::last_day(&v.slots, &v.tz))
                 }
             }
             @if !v.days.is_empty() {
