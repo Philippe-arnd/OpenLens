@@ -20,8 +20,6 @@
 //! [`EXPIRY_DAYS`] days. Nothing is approved automatically, and there is
 //! no "approve all".
 
-use std::sync::Mutex;
-
 use openlens_meta::Meta;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,10 +41,6 @@ const MAX_INPUT: usize = 8 * 1024;
 const MAX_WAITING: usize = 50;
 /// The project setting holding the pending requests.
 const SETTING: &str = "approvals";
-
-/// One read-modify-write of a project's requests at a time, so that two
-/// approvals of the same request cannot both run it.
-static WRITE: Mutex<()> = Mutex::new(());
 
 /// A pending request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,65 +68,77 @@ pub struct Request {
     pub expires_at: i64,
 }
 
-/// The requests stored for `project`, expired ones included.
-fn stored(meta: &Meta, project: &str) -> Vec<Request> {
-    meta.project_setting(project, SETTING)
-        .ok()
-        .flatten()
-        .and_then(|j| serde_json::from_str(&j).ok())
-        .unwrap_or_default()
-}
-
-fn save(meta: &Meta, project: &str, list: &[Request]) -> Result<(), Error> {
-    let j = serde_json::to_string(list).map_err(|e| Error::Storage(e.to_string()))?;
-    meta.set_project_setting(project, SETTING, &j)
-        .map_err(|e| Error::Storage(e.to_string()))
+/// The requests of the stored `json` still waiting at `now`, oldest first.
+fn waiting_in(json: Option<&str>, now: i64) -> Result<Vec<Request>, Error> {
+    let mut list: Vec<Request> = match json.filter(|j| !j.is_empty()) {
+        Some(j) => serde_json::from_str(j).map_err(|e| {
+            Error::Storage(format!("the stored approval requests cannot be read: {e}"))
+        })?,
+        None => Vec::new(),
+    };
+    list.retain(|r| r.expires_at > now);
+    list.sort_by_key(|r| r.requested_at);
+    Ok(list)
 }
 
 /// The pending requests of `project` at `now`, oldest first.
-#[must_use]
-pub fn pending(meta: &Meta, project: &str, now: i64) -> Vec<Request> {
-    let mut list: Vec<Request> = stored(meta, project)
-        .into_iter()
-        .filter(|r| r.expires_at > now)
-        .collect();
-    list.sort_by_key(|r| r.requested_at);
-    list
+///
+/// # Errors
+/// They cannot be read: that is not a project without any.
+pub fn pending(meta: &Meta, project: &str, now: i64) -> Result<Vec<Request>, Error> {
+    let json = meta
+        .project_setting(project, SETTING)
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    waiting_in(json.as_deref(), now)
+}
+
+/// Change the pending requests as they are now and store them, with no
+/// other write in between: two approvals of the same request cannot both
+/// run it. A list that cannot be read is left as it is.
+fn edit<T>(
+    meta: &Meta,
+    project: &str,
+    now: i64,
+    change: impl FnOnce(&mut Vec<Request>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let edited = |json: Option<String>| -> Result<(String, T), Error> {
+        let mut list = waiting_in(json.as_deref(), now)?;
+        let out = change(&mut list)?;
+        let json = serde_json::to_string(&list).map_err(|e| Error::Storage(e.to_string()))?;
+        Ok((json, out))
+    };
+    meta.edit_project_setting(project, SETTING, edited)
+        .map_err(|e| Error::Storage(e.to_string()))?
 }
 
 /// Store `r`, replacing a pending request for the same command and
 /// target. Whether one was replaced.
 fn file(meta: &Meta, project: &str, r: Request, now: i64) -> Result<bool, Error> {
-    let _guard = WRITE
-        .lock()
-        .map_err(|_| Error::Storage("approval requests are locked".into()))?;
-    let mut list = pending(meta, project, now);
-    let before = list.len();
-    list.retain(|x| !(x.command == r.command && x.target == r.target));
-    let replaced = list.len() < before;
-    if list.len() >= MAX_PENDING {
-        return Err(Error::Invalid(format!(
-            "{MAX_PENDING} requests already wait for a person in this project: ask them to approve or decline those first"
-        )));
-    }
-    list.push(r);
-    save(meta, project, &list)?;
-    Ok(replaced)
+    edit(meta, project, now, |list| {
+        let before = list.len();
+        list.retain(|x| !(x.command == r.command && x.target == r.target));
+        let replaced = list.len() < before;
+        if list.len() >= MAX_PENDING {
+            return Err(Error::Invalid(format!(
+                "{MAX_PENDING} requests already wait for a person in this project: ask them to approve or decline those first"
+            )));
+        }
+        list.push(r);
+        Ok(replaced)
+    })
 }
 
 /// Remove the request `id` of `project`: only the caller that removes it
 /// may run it.
 fn take(meta: &Meta, project: &str, id: &str, now: i64) -> Result<(), Error> {
-    let _guard = WRITE
-        .lock()
-        .map_err(|_| Error::Storage("approval requests are locked".into()))?;
-    let mut list = pending(meta, project, now);
-    let before = list.len();
-    list.retain(|r| r.id != id);
-    if list.len() == before {
-        return Err(Error::Invalid("this request was already decided".into()));
-    }
-    save(meta, project, &list)
+    edit(meta, project, now, |list| {
+        let before = list.len();
+        list.retain(|r| r.id != id);
+        if list.len() == before {
+            return Err(Error::Invalid("this request was already decided".into()));
+        }
+        Ok(())
+    })
 }
 
 /// The agent's reason, checked: plain text on one line, at most
@@ -277,7 +283,7 @@ impl Command for List {
     async fn run<H: Host>(host: &H, _: &Caller, i: ListInput) -> Result<Listing, Error> {
         let p = host.project(&i.project).await.ok_or(Error::NotFound)?;
         Ok(Listing {
-            requests: pending(host.meta(), &p.id, chrono::Utc::now().timestamp()),
+            requests: pending(host.meta(), &p.id, chrono::Utc::now().timestamp())?,
             approve_at: approve_at(&p.id),
         })
     }
@@ -330,7 +336,7 @@ impl Command for Decide {
         let p = host.project(&i.project).await.ok_or(Error::NotFound)?;
         let meta = host.meta();
         let now = chrono::Utc::now().timestamp();
-        let request = pending(meta, &p.id, now)
+        let request = pending(meta, &p.id, now)?
             .into_iter()
             .find(|r| r.id == i.id)
             .ok_or_else(|| {
@@ -385,20 +391,24 @@ pub struct Waiting {
 }
 
 /// The pending requests of `projects` at `now`, oldest first per project,
-/// at most 50 in all.
+/// at most 50 in all. A project whose requests cannot be read is left out:
+/// `approvals.list` says why.
 #[must_use]
 pub fn waiting(meta: &Meta, projects: &[&str], now: i64) -> Vec<Waiting> {
     projects
         .iter()
         .flat_map(|p| {
-            pending(meta, p, now).into_iter().map(move |r| Waiting {
-                project: (*p).to_owned(),
-                id: r.id,
-                command: r.command,
-                description: r.description,
-                expires_at: r.expires_at,
-                approve_at: approve_at(p),
-            })
+            pending(meta, p, now)
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |r| Waiting {
+                    project: (*p).to_owned(),
+                    id: r.id,
+                    command: r.command,
+                    description: r.description,
+                    expires_at: r.expires_at,
+                    approve_at: approve_at(p),
+                })
         })
         .take(MAX_WAITING)
         .collect()
@@ -407,6 +417,40 @@ pub fn waiting(meta: &Meta, projects: &[&str], now: i64) -> Vec<Waiting> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(id: &str) -> Request {
+        Request {
+            id: id.into(),
+            command: "mood.set".into(),
+            target: id.into(),
+            input: Value::Null,
+            description: String::new(),
+            why: String::new(),
+            requested_by: "an agent".into(),
+            requested_at: 1,
+            expires_at: 100,
+        }
+    }
+
+    /// A list that cannot be read is not an empty one: a new request does
+    /// not replace those waiting.
+    #[test]
+    fn unreadable_requests_are_not_replaced() {
+        let meta = Meta::in_memory().unwrap();
+        let p = meta.create_project("shop", None).unwrap().id;
+        file(&meta, &p, request("a"), 10).unwrap();
+        file(&meta, &p, request("b"), 10).unwrap();
+        take(&meta, &p, "a", 10).unwrap();
+        assert!(matches!(take(&meta, &p, "a", 10), Err(Error::Invalid(_))));
+        assert_eq!(pending(&meta, &p, 10).unwrap().len(), 1);
+
+        meta.set_project_setting(&p, SETTING, "[{").unwrap();
+        let refused = file(&meta, &p, request("c"), 10);
+        assert!(matches!(refused, Err(Error::Storage(_))));
+        assert!(pending(&meta, &p, 10).is_err());
+        let left = meta.project_setting(&p, SETTING).unwrap();
+        assert_eq!(left.as_deref(), Some("[{"));
+    }
 
     #[test]
     fn the_reason_is_one_bounded_line() {
