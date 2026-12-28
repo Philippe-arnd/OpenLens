@@ -50,6 +50,7 @@ mod pages;
 mod portfolio;
 mod privacy;
 mod reach;
+mod real_journeys;
 mod release_impact;
 mod releases;
 mod replay_csp;

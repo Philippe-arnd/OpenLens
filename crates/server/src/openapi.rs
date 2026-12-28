@@ -793,6 +793,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/journeys",
+        "read",
+        "The journeys people really take, as a spec for end-to-end tests (#1093; `openlens-cli journeys`). Per success event of the map, over the 5,000 most recent sessions of 30 days: the most frequent paths into it (10 at most), each with its pages, the names of the clicks on them, how often it is taken and how often it succeeds; `covered` is the share of the successful sessions the paths account for. Anything fewer than 3 people did is left out; no typed value, id, element id or query string. `env`: production unless given.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/mood",
         "read",
         "The mood check (#1083): `on` (the browser SDK asks the app's users \"How's it going today?\" with three answers), `every_days` (30: at most one prompt per browser in that time), `languages` (the page languages it speaks, English otherwise), `after` (the map's success events it may follow; with none, only quiet moments) and `how` to change it. Off by default.",

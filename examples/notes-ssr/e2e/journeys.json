@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "project": "notes",
+  "environment": "production",
+  "days": 30,
+  "sessions": 13,
+  "sampled": false,
+  "cover": 0.8,
+  "successes": [
+    {
+      "event": "note_saved",
+      "features": [
+        "write-note"
+      ],
+      "sessions": 6,
+      "without_session": 0,
+      "covered": 1.0,
+      "paths": [
+        {
+          "id": "24218ce82cb4",
+          "sessions": 6,
+          "share": 1.0,
+          "followed": 8,
+          "succeeded": 6,
+          "success_rate": 0.75,
+          "interval": [
+            0.40926987910258916,
+            0.9285223111419724
+          ],
+          "steps": [
+            {
+              "page": "/",
+              "clicks": [
+                {
+                  "feature": "write-note",
+                  "sessions": 6
+                }
+              ],
+              "unnamed_clicks": 0
+            },
+            {
+              "page": "/notes/new",
+              "feature": "write-note",
+              "clicks": [
+                {
+                  "feature": "write-note",
+                  "sessions": 6
+                }
+              ],
+              "unnamed_clicks": 0
+            },
+            {
+              "page": "/",
+              "clicks": [],
+              "unnamed_clicks": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "event": "search_done",
+      "features": [
+        "search"
+      ],
+      "sessions": 5,
+      "without_session": 0,
+      "covered": 1.0,
+      "paths": [
+        {
+          "id": "18bc4272a05d",
+          "sessions": 5,
+          "share": 1.0,
+          "followed": 5,
+          "succeeded": 5,
+          "success_rate": 1.0,
+          "interval": [
+            0.565508505247919,
+            1
+          ],
+          "steps": [
+            {
+              "page": "/",
+              "clicks": [
+                {
+                  "feature": "search",
+                  "sessions": 5
+                }
+              ],
+              "unnamed_clicks": 0
+            },
+            {
+              "page": "/search",
+              "feature": "search",
+              "clicks": [
+                {
+                  "feature": "search",
+                  "sessions": 5
+                }
+              ],
+              "unnamed_clicks": 0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": []
+}

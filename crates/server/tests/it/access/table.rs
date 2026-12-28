@@ -141,6 +141,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/api/projects/{project}/uptime", Api),
     ("GET", "/api/projects/{project}/uptime/days", Api),
     ("GET", "/api/projects/{project}/incidents", Api),
+    ("GET", "/api/projects/{project}/journeys", Api),
     ("GET", "/api/projects/{project}/uptime/report", Api),
     ("PUT", "/api/projects/{project}/uptime/target", Api),
     // Job check-ins (#609): the endpoint takes the project key.

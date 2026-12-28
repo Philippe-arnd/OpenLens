@@ -40,6 +40,7 @@ pub mod impact;
 pub mod in_flight;
 pub mod instance_status_page;
 pub mod jobs;
+pub mod journeys;
 pub mod maintenance;
 pub mod mood;
 pub mod pages;
@@ -267,6 +268,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // The journeys people really take, as a test spec (#1093).
+    spec::<journeys::Export>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

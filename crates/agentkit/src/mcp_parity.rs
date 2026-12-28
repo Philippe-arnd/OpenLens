@@ -160,6 +160,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     // The impact of a change (#1089).
     ("releases.impact", "change_impact"),
     ("releases.arm", "arm_release"),
+    // The journeys people really take (#1093).
+    ("journeys.export", "real_journeys"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

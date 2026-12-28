@@ -21,6 +21,7 @@ mod commands;
 mod frictions;
 mod handbook;
 mod impact;
+mod journeys;
 mod maintenance;
 mod pages;
 mod release;
@@ -381,6 +382,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::Impact(args) => impact::run(&client()?, args),
+        Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {
             project,
             env,
