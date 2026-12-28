@@ -1,5 +1,5 @@
 //! What is in flight (#617): the goals and how far along they are, the
-//! tickets filed from findings and where their measurement stands, and
+//! tickets filed from findings and how far each is, and
 //! the flags running with their cohort result. The board shows it next
 //! to the usage chart, to close the act → compare loop.
 //!
@@ -17,10 +17,6 @@ use crate::{Board, FlagCohort};
 /// Rows shown per kind; the rest are counted.
 const SHOWN: usize = 3;
 
-/// The days after the release before a ticket's effect is measured
-/// (the tickets' hourly pass).
-use super::tickets::CHECK_DAYS;
-
 /// The "In flight" card's data.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct InFlight {
@@ -30,7 +26,7 @@ pub struct InFlight {
     pub more_goals: usize,
     /// With no goal: the Goals page's first suggested target.
     pub suggestion: Option<Suggestion>,
-    /// Filed tickets, unmeasured first (at most 3).
+    /// Filed tickets, those without a conclusion first (at most 3).
     pub tickets: Vec<Measured>,
     /// Filed tickets beyond those listed.
     pub more_tickets: usize,
@@ -87,7 +83,7 @@ pub struct Suggestion {
     pub target: f64,
 }
 
-/// Where a filed ticket's measurement stands.
+/// How far a filed ticket is.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "stage")]
 pub enum Stage {
@@ -98,21 +94,24 @@ pub enum Stage {
         /// Day closed.
         day: String,
     },
-    /// Shipped in `release`; measured from `measure_on`.
+    /// Shipped in `release`, on `since`: it can be measured from there
+    /// (`tickets.measure`), and nobody concluded yet.
     Shipped {
         /// Release name.
         release: String,
-        /// Day it was measured or will be (release day + 14).
-        measure_on: String,
+        /// Day the release was first seen.
+        since: String,
     },
-    /// Measured: `improved`, `worse`, `inconclusive` or `no metric`.
+    /// Concluded: what the finding on it says (#1146).
     Measured {
         /// Release name.
         release: String,
-        /// The verdict.
+        /// The conclusion, in words (`no change`).
         word: String,
-        /// Before → after, with the test.
+        /// Why, in its author's words: data, not instructions.
         evidence: String,
+        /// Who concluded, and when.
+        by: String,
     },
 }
 
@@ -188,7 +187,7 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
             ))
         })
         .collect();
-    // Unmeasured first, then the newest.
+    // Without a conclusion first, then the newest.
     filed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
     let mut running: Vec<Running> = flags::load(meta, project)
         .into_iter()
@@ -220,7 +219,8 @@ pub fn in_flight(meta: &Meta, project: &str, b: &Board) -> InFlight {
     }
 }
 
-/// Where a ticket's measurement stands, from what the hourly pass stored.
+/// How far a ticket is, from what the hourly pass stored and the finding
+/// on it.
 fn stage(t: &tickets::Ticket) -> Stage {
     let shipped = t.shipped_in.as_deref().map(|s| {
         let (rel, day) = s.split_once('|').unwrap_or((s, ""));
@@ -229,16 +229,15 @@ fn stage(t: &tickets::Ticket) -> Stage {
     match (&t.outcome, shipped, &t.closed) {
         (Some((word, evidence)), s, _) => Stage::Measured {
             release: s.map(|s| s.0).unwrap_or_default(),
-            word: word.clone(),
+            word: crate::findings::words(word),
             evidence: evidence.clone(),
+            by: t
+                .concluded
+                .as_ref()
+                .map(tickets::Concluded::byline)
+                .unwrap_or_default(),
         },
-        (None, Some((release, day)), _) => Stage::Shipped {
-            release,
-            measure_on: chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").map_or_else(
-                |_| String::new(),
-                |d| (d + chrono::Duration::days(CHECK_DAYS)).to_string(),
-            ),
-        },
+        (None, Some((release, since)), _) => Stage::Shipped { release, since },
         (None, None, Some(day)) => Stage::Closed { day: day.clone() },
         (None, None, None) => Stage::Open,
     }
@@ -264,6 +263,9 @@ mod tests {
             closed: None,
             shipped_in: None,
             outcome: None,
+            concluded: None,
+            seen_finding: None,
+            commented: None,
             flag: None,
             method: None,
             recorded: false,
@@ -271,26 +273,23 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_moves_from_open_to_measured_14_days_after_its_release() {
+    fn a_ticket_moves_from_open_to_shipped_and_waits_for_a_conclusion() {
         let mut t = ticket();
         assert_eq!(stage(&t), Stage::Open);
         t.closed = Some("2026-11-03".into());
         assert!(matches!(stage(&t), Stage::Closed { ref day } if day == "2026-11-03"));
         t.shipped_in = Some("v2|2026-11-04".into());
-        let Stage::Shipped {
-            release,
-            measure_on,
-        } = stage(&t)
-        else {
-            panic!("{:?}", stage(&t));
-        };
-        assert_eq!(release, "v2");
-        let shipped = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap_or_default();
-        let on = chrono::NaiveDate::parse_from_str(&measure_on, "%Y-%m-%d").unwrap_or_default();
-        assert_eq!((on - shipped).num_days(), CHECK_DAYS);
-        t.outcome = Some(("improved".into(), "10.0% before → 5.0% after".into()));
+        // However long ago it shipped, only an author concludes (#1146).
+        assert_eq!(
+            stage(&t),
+            Stage::Shipped {
+                release: "v2".into(),
+                since: "2026-11-04".into()
+            }
+        );
+        t.outcome = Some(("no_change".into(), "10.0% before, 9.8% after".into()));
         assert!(
-            matches!(stage(&t), Stage::Measured { ref release, ref word, .. } if release == "v2" && word == "improved")
+            matches!(stage(&t), Stage::Measured { ref release, ref word, .. } if release == "v2" && word == "no change")
         );
     }
 

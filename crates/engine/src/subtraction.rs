@@ -22,9 +22,9 @@
 //!
 //! Retiring is a measured change: `stage: retiring` in the map, and the
 //! flag `retire-<key>` (on: hidden) rolled out to a share of users. A
-//! ticket naming the flag gets the flag cohorts' verdict, with the
-//! retiring feature left out of task completion on both sides
-//! ([`crate::insights::flag_cohort`]). No commit author is read or shown.
+//! ticket naming the flag is read on the flag's sessions against the
+//! others ([`crate::commands::tickets::Measure`]), with the retiring
+//! feature left out of task completion on both sides. No commit author is read or shown.
 
 use std::collections::{HashMap, HashSet};
 
@@ -233,7 +233,7 @@ impl Subtraction {
                 e.files, x.prev_uses
             ),
             next_step: format!(
-                "Retire it as a measured change: `stage: retiring` and the flag `{}` on for a share of users. Your agent drafts the ticket (`ticket_draft`, kind `retire`) and OpenLens judges it.",
+                "Retire it as a measured change: `stage: retiring` and the flag `{}` on for a share of users. Your agent drafts the ticket (`ticket_draft`, kind `retire`) and OpenLens measures it.",
                 retire_flag(&x.key)
             ),
             score: 0.0,

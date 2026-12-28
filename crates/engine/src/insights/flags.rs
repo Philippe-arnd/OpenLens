@@ -1,5 +1,5 @@
 //! Flag cohorts: the sessions of each flag against the rest, for the flag
-//! cards and for tickets shipped behind a flag (#704). Moved out of
+//! cards (#704). Moved out of
 //! `insights.rs` as is (file length, #307).
 
 use super::*;
@@ -37,26 +37,6 @@ pub(crate) async fn flag_cohorts(
         .iter()
         .map(|key| cohort_of(q, project, src, &w, key, map));
     futures::future::join_all(runs).await.into_iter().collect()
-}
-
-/// One flag's sessions against the rest over the last `days` days (1 to
-/// 112), for a ticket shipped behind it (#704): `None` when the key is not
-/// a flag key.
-pub(crate) async fn flag_cohort(
-    q: &QueryEngine,
-    project: &str,
-    src: &str,
-    map: Option<&FeatureMap>,
-    f: &Filters,
-    key: &str,
-    days: i64,
-) -> Result<Option<FlagCohort>> {
-    if !valid_flag(key) {
-        return Ok(None);
-    }
-    let q = &q.with_params(&f.params()?);
-    let w = f.clause(days.clamp(1, 112))?;
-    cohort_of(q, project, src, &w, key, map).await.map(Some)
 }
 
 /// The sessions with `key` on against the others, within `w`: all

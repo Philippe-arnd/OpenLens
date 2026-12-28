@@ -56,6 +56,21 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         })),"required":["measure"]}),
         },
         ToolSpec {
+            name: "measure_ticket",
+            effect: Effect::ReadOnly,
+            description: "What a recorded ticket's metric did, whenever you want to know: 3 days or 3 months after its release. The days since the release against the days before, its flag's sessions against the others when it has one, and the metric per period. You choose the days. It gives numbers, never a verdict: when they are enough for you, conclude with `record_finding` (kind `ticket`), and revise it if the gain fades.",
+            input_schema: json!({"type":"object","properties":with(json!({
+            "ticket":{"description":"The ticket's `fp`, as `tickets` gives it","type":"string"},
+            "from":{"description":"First day after the change, YYYY-MM-DD (default: the first day of the release that shipped it)","type":"string"},
+            "to":{"description":"Last day read (default: today, 90 days at most)","type":"string"},
+            "base_from":{"description":"First day compared with (default: 28 days before `base_to`)","type":"string"},
+            "base_to":{"description":"Last day compared with (default: the day before `from`)","type":"string"},
+            "period_days":{"description":"Days in a period of the chart; 1 for a daily series (default: 7)","type":"integer","minimum":1,"maximum":28},
+            "effect":{"description":"The size of change that matters to you, as a share (default: 0.05)","type":"number","minimum":0.001,"maximum":1},
+            "false_alarm":{"description":"The share of false alarms you accept (default: 0.05)","type":"number","minimum":0.001,"maximum":0.5}
+        })),"required":["ticket"]}),
+        },
+        ToolSpec {
             name: "evidence_budget",
             effect: Effect::ReadOnly,
             description: "Before you ship a change: what this app's traffic can teach about it. Give the measure it should move, the feature it touches, the size of change you expect and the days you have. For each way to measure it (a flag, with or without people's earlier behaviour taken out, a release, the mood check's answers, reading sessions), the smallest change it would show in those days and the days it needs for yours. Some changes are not measurable by a test here: that is a valid answer.",
@@ -73,8 +88,8 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     ]
 }
 
-/// `GET /api/projects/{project}/evidence/{read}` with the arguments
-/// `keys`, texts and numbers alike.
+/// `GET /api/projects/{project}/{read}` with the arguments `keys`, texts
+/// and numbers alike.
 fn get(c: &dyn Api, args: &Value, read: &str, keys: &[&str]) -> Result<Value, String> {
     let project = args
         .get("project")
@@ -92,7 +107,7 @@ fn get(c: &dyn Api, args: &Value, read: &str, keys: &[&str]) -> Result<Value, St
         })
         .collect();
     let path = format!(
-        "/api/projects/{}/evidence/{read}?{}",
+        "/api/projects/{}/{read}?{}",
         query_value(project),
         q.join("&")
     );
@@ -110,7 +125,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "evidence_compare" => get(
             c,
             args,
-            "compare",
+            "evidence/compare",
             &[
                 "measure",
                 "feature",
@@ -128,7 +143,7 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "evidence_chart" => get(
             c,
             args,
-            "chart",
+            "evidence/chart",
             &[
                 "measure",
                 "feature",
@@ -142,10 +157,29 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
                 "env",
             ],
         ),
+        "measure_ticket" => {
+            let Some(ticket) = args.get("ticket").and_then(Value::as_str) else {
+                return Some(Err("ticket is needed: the `fp` that `tickets` gives".into()));
+            };
+            get(
+                c,
+                args,
+                &format!("tickets/{}/measure", query_value(ticket)),
+                &[
+                    "from",
+                    "to",
+                    "base_from",
+                    "base_to",
+                    "period_days",
+                    "effect",
+                    "false_alarm",
+                ],
+            )
+        }
         "evidence_budget" => get(
             c,
             args,
-            "budget",
+            "evidence/budget",
             &[
                 "measure",
                 "feature",

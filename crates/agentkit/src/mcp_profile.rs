@@ -80,6 +80,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "live",
     "create_login_link",
     "map_health",
+    "measure_ticket",
     "map_overview",
     "next_actions",
     "pages",

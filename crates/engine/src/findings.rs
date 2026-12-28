@@ -159,6 +159,13 @@ pub struct Number {
     /// The values are shares (0 to 1).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub share: bool,
+    /// The days the value covers (`2026-12-10 to 2026-12-28`), when the
+    /// read compares two periods.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<String>,
+    /// The days the value before covers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days_before: Option<String>,
 }
 
 impl Number {
@@ -173,6 +180,8 @@ impl Number {
             n: None,
             n_before: None,
             share: false,
+            days: None,
+            days_before: None,
         }
     }
 
@@ -200,7 +209,11 @@ impl Number {
             (None, Some(a)) => format!(" (n = {a})"),
             (None, None) => String::new(),
         };
-        format!("{}: {value}{sample}", self.label)
+        let days = self
+            .days
+            .as_ref()
+            .map_or_else(String::new, |d| format!(", {d}"));
+        format!("{}: {value}{sample}{days}", self.label)
     }
 }
 
@@ -380,7 +393,7 @@ impl Version {
 
 /// Each ticket's fingerprint and title: a ticket finding is named by it.
 fn titles(meta: &Meta, project: &str) -> Vec<(String, String)> {
-    crate::commands::tickets::load(meta, project)
+    crate::commands::tickets::stored(meta, project)
         .into_iter()
         .map(|t| (t.fp, t.title))
         .collect()
@@ -450,6 +463,21 @@ pub fn load(
         .collect();
     name(meta, project, &mut all);
     Ok(all)
+}
+
+/// The findings on tickets, the closed ones too, the latest written first
+/// and named by their fingerprint: what the learning log reads (#1146).
+///
+/// # Errors
+/// As [`load`].
+pub(crate) fn on_tickets(meta: &Meta, project: &str) -> Result<Vec<Finding>, String> {
+    Ok(meta
+        .findings(project, true, i64::MAX)
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter(|s| s.kind == Kind::Ticket.word())
+        .filter_map(Finding::read)
+        .collect())
 }
 
 /// Every open finding of a project, the latest written first.

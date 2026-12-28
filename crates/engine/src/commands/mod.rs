@@ -165,6 +165,7 @@ pub const REGISTRY: &[Spec] = &[
     spec::<tickets::List>(),
     spec::<tickets::DraftTicket>(),
     spec::<tickets::Record>(),
+    spec::<tickets::Measure>(),
     spec::<tickets::SetTarget>(),
     // Findings: what the agent and the owner conclude (#1144, D-209).
     spec::<findings::List>(),

@@ -10,10 +10,8 @@
 //!
 //! The state comes from the data that already exists: a finding with a
 //! recorded ticket is `approved`, its issue closed and seen in a release is
-//! `shipped`, and its outcome recorded by the hourly pass is `learned`.
-//! Measuring and writing the outcome in the learning log are one step of
-//! that pass, so `measured` and `learned` are one state, `learned`. What
-//! this module stores is what no other data says: an agent's proposal (a
+//! `shipped`, and once a finding on its ticket says what it did it is
+//! `learned` (#1146, D-211). What this module stores is what no other data says: an agent's proposal (a
 //! ticket drafted, never posted), a person's approval, and a person's
 //! dismissal (hidden for [`DISMISS_DAYS`] days). A finding that leaves the
 //! board while `new` leaves the list; one that went further stays until
@@ -74,8 +72,8 @@ pub enum State {
     Approved,
     /// Its issue is closed and a release shipped it.
     Shipped,
-    /// The hourly pass measured it and wrote the outcome in the learning
-    /// log (one step, D-114).
+    /// A finding on its ticket says what it did (#1146, D-211): the
+    /// learning log has it.
     Learned,
     /// A person hid it for [`DISMISS_DAYS`] days.
     Dismissed,

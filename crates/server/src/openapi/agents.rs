@@ -36,6 +36,12 @@ pub(super) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/tickets/{ticket}/measure",
+        "read",
+        "What a recorded ticket's metric did (#1146), whenever asked. `ticket` is its `fp`. `from` is the first day after the change (the day of the release that shipped it), `to` the last (today), `base_from` and `base_to` the days compared with (the 28 before), `period_days` the periods of the chart (7; 1 for a daily series), `effect` and `false_alarm` as in `evidence/compare`. Answers the ticket (`metric`, `baseline`, `target`, `flag`, `release`), `before_after` and, for a ticket behind a flag, `with_flag` (each as `evidence/compare`), `chart` (as `evidence/chart`), or `weeks` for a metric that is no share, `missing` (what cannot be measured, with why), and what the finding on it says. Numbers, never a verdict: conclude with a finding on the ticket.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/evidence/budget",
         "read",
         "What the traffic can teach about a change before it ships (#1100). `measure` is one of `evidence/compare`'s; `feature` the one the change touches; `effect` the size expected (0.05), `days` the days available (28, 365 at most), `false_alarm` (0.05), `power` the chance to see a real change of that size (0.8), `rollout` the share of people given the flag (0.5). Answers `traffic`, and `ways` to measure it, the quickest first (`flag`, `flag_adjusted` with CUPED, `flag_everyone`, `release`, `answers`, `read_sessions`), each with `detectable`, the smallest change it shows in `days`, and `days_needed` for `effect`. `measurable` is false when no test of the measure sees `effect` in `days`, and `summary` says so. Counts only.",
