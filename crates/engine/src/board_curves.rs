@@ -175,15 +175,6 @@ impl Plan {
         }))
     }
 
-    /// Whether the rollups' UTC days are the reader's days over the plan.
-    fn utc(&self, tz: &str, now: DateTime<Utc>) -> bool {
-        board_people::utc_days(
-            tz,
-            (now - Duration::seconds(self.both.start)).date_naive(),
-            now.date_naive(),
-        )
-    }
-
     /// Each day's row of `rows` (by its `date` column), in the plan's order.
     fn by_day<'r>(&self, rows: &'r [Map<String, Value>]) -> Vec<Option<&'r Map<String, Value>>> {
         self.days
@@ -213,18 +204,10 @@ pub(crate) async fn read(
     let w = f.clause_span(plan.both, r.now)?;
     let day = f.day()?;
     let sessions_sql = r.sessions.daily_sql(f, plan.both)?;
-    let users_sql = if plan.utc(&f.tz, r.now) {
-        format!(
-            "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {} GROUP BY 1",
-            r.people.rows_in(f, plan.both)?,
-            USER
-        )
-    } else {
-        format!(
-            "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {w} AND {} GROUP BY 1",
-            r.src, USER
-        )
-    };
+    let users_sql = format!(
+        "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1",
+        r.people.days_in(f, plan.both, false)?
+    );
     let lcp_sql = format!(
         "SELECT {day} AS date, approx_percentile_cont(vital_value, 0.75) AS p75 FROM {} \
          WHERE {w} AND event = '$vital' AND vital_name = 'LCP' AND vital_value IS NOT NULL \
@@ -297,21 +280,11 @@ pub(crate) async fn features(
         .map(|k| lit(k))
         .collect::<Result<Vec<_>>>()?
         .join(", ");
-    let daily_sql = if plan.utc(&f.tz, r.now) {
-        format!(
-            "SELECT feature AS key, day AS date, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE feature IN ({list}) AND {USER} GROUP BY 1, 2",
-            r.people.rows_in(f, plan.both)?
-        )
-    } else {
-        format!(
-            "SELECT feature AS key, {} AS date, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE {} AND feature IN ({list}) AND {USER} GROUP BY 1, 2",
-            f.day()?,
-            r.src,
-            f.clause_span(plan.both, r.now)?
-        )
-    };
+    let daily_sql = format!(
+        "SELECT feature AS key, day AS date, count(DISTINCT distinct_id) AS n FROM {} \
+         WHERE feature IN ({list}) AND {USER} GROUP BY 1, 2",
+        r.people.days_in(f, plan.both, true)?
+    );
     let users = |span: Span| -> Result<String> {
         Ok(format!(
             "SELECT feature AS key, count(DISTINCT distinct_id) AS n FROM {} \
