@@ -326,7 +326,7 @@ pub(crate) fn conversion_cards(
             ),
             score: (ra - rb) * (with.min(without) as f64).sqrt() * 2.0,
             subject: feat.clone(),
-            figure: (rb > 0.0).then(|| ra / rb),
+            figure: (rb > 0.0).then_some(ra / rb),
             app_outcomes: Vec::new(),
             sessions: Vec::new(),
         });
