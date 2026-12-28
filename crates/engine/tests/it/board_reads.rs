@@ -1,0 +1,198 @@
+//! What a board reads of the days that are over (#1205): their daily
+//! tables, never their events, but for the queries named in [`ALLOWED`].
+//!
+//! It is what makes a board cost the same at 7 and at 90 days, and no time
+//! measured on a shared runner would show that it stopped being true.
+
+use chrono::NaiveDate;
+use openlens_engine::{Window, rollups::day_features};
+use openlens_featuremap::FeatureMap;
+use openlens_query::{QueryReads, Reads};
+use openlens_storage::rollup;
+
+use super::*;
+
+/// The queries that still read the events of closed days: a piece of their
+/// SQL, and why. Take a line away when its query is served from the daily
+/// tables. A new block never adds one: it reads the daily tables, or goes on
+/// its own page (AGENTS.md, rule 18).
+///
+/// Reads of a few named events are not concerned (`openlens_query::Reads`).
+const ALLOWED: &[(&str, &str)] = &[
+    (
+        "first_value(distinct_id ORDER BY timestamp",
+        "anonymous traffic: until `session_day` says how a session started (#1207)",
+    ),
+    (
+        "count(DISTINCT distinct_id) AS everyone",
+        "release states outside UTC: until they read `person_day` (#1207)",
+    ),
+    (
+        "near AS (SELECT x.* FROM events x",
+        "task times: until they leave the home page (#1198)",
+    ),
+    (
+        "SELECT DISTINCT distinct_id FROM raw_events",
+        "linked visits: held to the ids of `person_aliases`, sessions or not",
+    ),
+    (
+        "is_user(distinct_id) LIMIT 3",
+        "who uses the app: stops at the third user",
+    ),
+    ("SELECT DISTINCT flags FROM", "flags: in no daily table"),
+    (
+        "last_value(plan ORDER BY timestamp)",
+        "each person's plan: in no daily table",
+    ),
+    (
+        "SELECT plan, count(DISTINCT distinct_id)",
+        "people per plan: in no daily table",
+    ),
+    ("'\"$sw\":'", "capture coverage: page views per route"),
+    (
+        "$lib_version",
+        "capture coverage: page views per SDK version",
+    ),
+];
+
+/// Every optional part of a board has something to compute.
+fn map() -> FeatureMap {
+    parse(
+        "roles:\n  - key: member\n    match: [member]\n\
+         plans:\n  - key: free\n    match: [free]\n    paid: false\n  - key: pro\n    match: [pro]\n\
+         features:\n  - key: write\n    name: Write\n    entry: { routes: ['/write'] }\n\
+         \x20   steps: [open_editor, fill_section]\n    success: entry_saved\n\
+         \x20 - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n    success: search_done\n",
+    )
+    .map
+    .unwrap()
+}
+
+/// The days that hold events: today, and four closed ones over a month.
+fn days() -> [NaiveDate; 5] {
+    let now = Utc::now();
+    let last = rollup::last_closed(now);
+    [0, 2, 9, 24]
+        .map(|n| last - Duration::days(n))
+        .into_iter()
+        .chain([now.date_naive()])
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
+}
+
+/// On each day, two users and a visitor who go through the whole app.
+fn seed() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let mut evs = Vec::new();
+    for day in days() {
+        for (user, plan) in [("ann", "free"), ("bob", "pro"), ("visitor", "free")] {
+            let events = [
+                ("$identify", "/", "{}"),
+                ("$pageview", "/write", "{}"),
+                ("open_editor", "/write", "{}"),
+                ("fill_section", "/write", "{}"),
+                ("entry_saved", "/write", "{}"),
+                ("$pageview", "/search", "{}"),
+                ("search_done", "/search", "{}"),
+                ("$error", "/search", r#"{"$message":"x"}"#),
+                (
+                    "$vital",
+                    "/search",
+                    r#"{"$name":"LCP","$value":5200,"$rating":"poor"}"#,
+                ),
+            ];
+            for (n, (event, path, props)) in events.into_iter().enumerate() {
+                if user == "visitor" && event == "$identify" {
+                    continue;
+                }
+                let e = E {
+                    user,
+                    role: "member",
+                    session: "",
+                    event,
+                    mins_ago: 0,
+                    feature: None,
+                    release: "v1",
+                    props,
+                };
+                // Just after midnight: today's are in the past.
+                let ts = day.and_hms_opt(0, 0, n as u32).unwrap().and_utc();
+                evs.push(Event {
+                    uuid: format!("{user}-{day}-{n}"),
+                    session_id: Some(format!("{user}-{day}")),
+                    timestamp: ts,
+                    received_at: ts,
+                    path: Some(path.into()),
+                    plan: Some(plan.into()),
+                    ..mk(&e, n)
+                });
+            }
+        }
+    }
+    w.append(&evs).unwrap();
+    w.flush().unwrap();
+    dir
+}
+
+/// Roll up every closed day, as the server's background pass does.
+async fn roll_up(root: &std::path::Path, map: &FeatureMap) {
+    let q = QueryEngine::new(root, Limits::default());
+    let features = day_features(Some((map, 1)));
+    let closed = rollup::missing(root, "p", Utc::now()).unwrap();
+    assert_eq!(closed.len(), 4, "{closed:?}");
+    for d in closed {
+        let tables = q
+            .rollup_day("p", &d.to_string(), None, &features)
+            .await
+            .unwrap();
+        assert!(rollup::write(root, "p", d, rollup::generation(), &tables).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn a_board_reads_closed_days_from_the_daily_tables() {
+    let dir = seed();
+    let map = map();
+    roll_up(dir.path(), &map).await;
+    let reads = Reads::default();
+    let q = QueryEngine::new(dir.path(), Limits::default()).noting(&reads);
+    // The board page as most readers open it, then the fixed windows of the
+    // alerts, the goals and the digest.
+    for (window, tz) in [(Window::Rolling, "Europe/Paris"), (Window::Fixed, "UTC")] {
+        let f = Filters {
+            tz: tz.into(),
+            window,
+            ..Filters::default()
+        };
+        board(&q, "p", &f, Some((&map, 1))).await.unwrap();
+    }
+    let last = rollup::last_closed(Utc::now()).to_string();
+    let mut left: Vec<QueryReads> = reads.take();
+    left.retain(|r| r.event_days.iter().any(|d| *d <= last));
+
+    let unused: Vec<_> = ALLOWED
+        .iter()
+        .filter(|(sql, _)| !left.iter().any(|r| r.sql.contains(sql)))
+        .collect();
+    left.retain(|r| !ALLOWED.iter().any(|(sql, _)| r.sql.contains(sql)));
+    // The end of a query holds its own tables and filters: the start is
+    // often the list of the columns of the feature map's projection.
+    let named: Vec<String> = left
+        .iter()
+        .map(|r| {
+            let n = r.sql.chars().count();
+            let start: String = r.sql.chars().take(300).collect();
+            let end: String = r.sql.chars().skip(n.saturating_sub(500).max(300)).collect();
+            format!("{:?}\n  {start} [...] {end}", r.event_days)
+        })
+        .collect();
+    assert!(
+        named.is_empty() && unused.is_empty(),
+        "{} queries of the board read the events of days that are over, instead of \
+         their daily tables:\n{}\nIn the list, and read nothing any more: {unused:?}",
+        named.len(),
+        named.join("\n")
+    );
+}
