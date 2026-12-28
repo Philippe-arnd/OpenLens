@@ -50,14 +50,14 @@ impl KeyAction {
     /// Share of its requests not answered 5xx; none without a request.
     #[must_use]
     pub fn success_rate(&self) -> Option<f64> {
-        (self.requests > 0).then(|| 1.0 - self.errors as f64 / self.requests as f64)
+        (self.requests > 0).then_some(1.0 - self.errors as f64 / self.requests as f64)
     }
 
     /// The same, the length before.
     #[must_use]
     pub fn previous_success_rate(&self) -> Option<f64> {
         (self.previous_requests > 0)
-            .then(|| 1.0 - self.previous_errors as f64 / self.previous_requests as f64)
+            .then_some(1.0 - self.previous_errors as f64 / self.previous_requests as f64)
     }
 }
 
@@ -84,7 +84,7 @@ impl ServerLine {
     /// request (no server stats: nothing to say, never a zero).
     #[must_use]
     pub fn error_rate(&self) -> Option<f64> {
-        (self.requests > 0).then(|| self.errors as f64 / self.requests as f64)
+        (self.requests > 0).then_some(self.errors as f64 / self.requests as f64)
     }
 
     /// The key action to show: the worst, when one had a request in the

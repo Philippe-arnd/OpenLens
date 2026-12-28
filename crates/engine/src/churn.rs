@@ -326,7 +326,8 @@ impl ChurnLine {
     /// when nobody was active at the start.
     #[must_use]
     pub fn rate(&self) -> Option<f64> {
-        (self.active_at_start > 0).then(|| self.churned_recent as f64 / self.active_at_start as f64)
+        (self.active_at_start > 0)
+            .then_some(self.churned_recent as f64 / self.active_at_start as f64)
     }
 }
 

@@ -473,7 +473,7 @@ impl Data {
         let (f30, spent) = self.figure("30d", now - SLO_DAYS * DAY, now);
         let burn = |secs: i64| {
             let (measured, down, _) = self.tally(now - secs, now);
-            (measured > 0).then(|| down as f64 / measured as f64 / (1.0 - target))
+            (measured > 0).then_some(down as f64 / measured as f64 / (1.0 - target))
         };
         let budget = ((1.0 - target) * (SLO_DAYS * DAY) as f64).round() as i64;
         Slo {

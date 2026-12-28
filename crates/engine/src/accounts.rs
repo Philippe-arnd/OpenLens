@@ -223,7 +223,7 @@ pub fn assemble(
             active,
             active_share: share(a.active),
             previous_share: share(a.before),
-            retention: (a.week_before > 0).then(|| a.returned as f64 / a.week_before as f64),
+            retention: (a.week_before > 0).then_some(a.returned as f64 / a.week_before as f64),
             churned: a.churned.min(users),
             churned_share: share(a.churned),
             plan,

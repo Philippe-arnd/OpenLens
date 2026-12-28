@@ -475,7 +475,7 @@ impl TaskValue {
             started,
             completed,
             completion,
-            rate: (started > 0).then(|| completed as f64 / started as f64),
+            rate: (started > 0).then_some(completed as f64 / started as f64),
         }
     }
 
