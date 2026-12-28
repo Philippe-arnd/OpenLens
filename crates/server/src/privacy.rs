@@ -129,8 +129,9 @@ pub(crate) fn forget_blocking(
         replays +=
             openlens_replay::erase(&state.data_dir, project, id).map_err(|e| e.to_string())?;
     }
-    state.boards.bump(project);
+    state.boards.forget(project);
     state.boards.closed().project_changed(project);
+    state.caches.board_jobs.forget(project);
     crate::feedback_themes::forgotten(state, project);
     // Out of every follow-up question's cohort at once (#1131).
     crate::cohorts::forgotten(state, project, &ids);

@@ -445,7 +445,7 @@ pub(crate) fn relabel(
     let done = env::Relabelled::new(pattern, days, req.dry_run, moves);
     if !req.dry_run && done.events > 0 {
         state.caches.env_unknown.remove(&project.to_owned());
-        state.boards.bump(project);
+        state.boards.forget(project);
         state
             .boards
             .closed()

@@ -183,6 +183,21 @@ fn the_last_7_days_count_and_mark_their_releases() {
     assert!(head.contains("No release in this period."), "{head}");
 }
 
+/// D-264: a board behind its data says when its numbers are from, in the
+/// reader's zone. A live one says nothing.
+#[test]
+fn a_board_behind_its_data_says_when_it_was_computed() {
+    let mut b = full();
+    assert!(!page(&b).contains("Numbers from"));
+    let at = chrono::DateTime::parse_from_rfc3339("2026-12-28T13:05:00Z").unwrap();
+    let at = at.with_timezone(&chrono::Utc);
+    b.computed_at = Some(at);
+    assert!(page(&b).contains("Numbers from"));
+    let line = |tz: &str| computed_line(at, tz).into_string();
+    assert!(line("UTC").contains(">13:05<"), "{}", line("UTC"));
+    assert!(line("Europe/Paris").contains(">14:05<"));
+}
+
 #[test]
 fn the_page_head_says_the_window_once() {
     let html = page(&full());
