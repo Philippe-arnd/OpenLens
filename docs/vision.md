@@ -22,8 +22,9 @@ Everything OpenLens builds serves one of three promises. Each milestone and each
 
 OpenLens sends nothing home. These measures are read on our own dogfooding instances and published in the dogfooding report (#472).
 
-Two rules come with the promises:
+Three rules come with the promises:
 
+- **OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). OpenLens carries Define and Measure, and runs the rules it is given. Analyze, and the judgement in Control, belong to the agent and the owner. The limits that still judge in the code, and the issue that removes each one, are listed in the decision.
 - **No arbitrary calendar windows.** Windows follow each app's rhythm and traffic, and a verdict comes as soon as the evidence is clear. The fixed windows in use today stay until M15 replaces each one with its own decision:
   - the board's 7 days (D-161);
   - the control charts' 8 weeks and the tickets' 14 days (D-108);
@@ -53,13 +54,13 @@ OpenLens already measures most of what happens and judges every release. Here is
 
 Read through DMAIC, the loop keeps its shape, and each phase gains:
 
-| Phase | Today | Planned |
-| --- | --- | --- |
-| **Define** | The feature map: features, success events, roles, plans, code paths | What the app is for (outcomes), the quality bar of each feature, its events, rhythm and stage, and what users call it (M12) |
-| **Measure** | Behaviour, quality, speed, backend, releases, feedback | How people feel in one tap (M13); what OpenLens cannot see (M15); AI features, recurring revenue, teams and searches (M16) |
-| **Analyze** | Ranked cards, frictions, feature health, churn, accounts | What unhappy sessions have in common, feedback themes (M13); a range on every rate (M15) |
-| **Improve** | Next actions, then a ticket the agent files, flags with a test | A brief before coding, the impact before merging, a decisions inbox (M14); the evidence budget (M15) |
-| **Control** | Release verdicts, control charts, goals, alerts, the learning log | Standing orders and product memory (M14); verdicts as soon as the evidence is clear, charts for small apps (M15) |
+| Phase | Carried by | Today | Planned |
+| --- | --- | --- | --- |
+| **Define** | The app's agents, in the feature map | The feature map: features, success events, roles, plans, code paths | What the app is for (outcomes), the quality bar of each feature, its events, rhythm and stage, and what users call it (M12) |
+| **Measure** | OpenLens | Behaviour, quality, speed, backend, releases, feedback | How people feel in one tap (M13); what OpenLens cannot see (M15); AI features, recurring revenue, teams and searches (M16) |
+| **Analyze** | The agent and the owner, on OpenLens's numbers | Ranked cards, frictions, feature health, churn, accounts | What unhappy sessions have in common, feedback themes (M13); a range on every rate (M15) |
+| **Improve** | The app's agents | Next actions, then a ticket the agent files, flags with a test | A brief before coding, the impact before merging, a decisions inbox (M14); the evidence budget (M15) |
+| **Control** | OpenLens runs the rules; the agent and the owner judge | Release verdicts, control charts, goals, alerts, the learning log | Standing orders and product memory (M14); verdicts as soon as the evidence is clear, charts for small apps (M15) |
 
 ## Bet 1: the feature map becomes the product's model ([M12](https://github.com/Philippe-arnd/OpenLens/milestone/18))
 

@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-141). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-200). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -28,7 +28,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-011](D-011.md) | 2026-11-21 | UI is server-rendered HTML (maud), not Leptos/WASM | amended by [D-136](D-136.md) |
 | [D-012](D-012.md) | 2026-11-21 | Environment and release are first-class dimensions | amended by [D-034](D-034.md) |
 | [D-013](D-013.md) | 2026-11-21 | Coherence pass: the method first, less machinery | accepted |
-| [D-014](D-014.md) | 2026-11-21 | Almost no configuration: a methodology, not a toolbox | accepted |
+| [D-014](D-014.md) | 2026-11-21 | Almost no configuration: a methodology, not a toolbox | amended by [D-200](D-200.md) |
 | [D-015](D-015.md) | 2026-11-22 | Fixed retention, one volume, no OIDC yet | amended by [D-016](D-016.md) |
 | [D-016](D-016.md) | 2026-11-22 | The Later list is built, as defaults or optional add-ons | amended by [D-031](D-031.md) and [D-032](D-032.md) |
 | [D-017](D-017.md) | 2026-11-22 | A time zone per project | superseded by [D-018](D-018.md) (display) and [D-137](D-137.md) |
@@ -78,7 +78,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-064](D-064.md) | 2026-11-27 | A date range before today keeps its period blocks until a day it read is written | accepted |
 | [D-065](D-065.md) | 2026-11-27 | Metadata write transactions begin IMMEDIATE; a batch's identifies are one write | accepted |
 | [D-066](D-066.md) | 2026-11-27 | A release recorded by the deploy step is a succeeded deploy that keeps the start of its commit range | accepted |
-| [D-067](D-067.md) | 2026-11-27 | A release is judged against the release before it, once it has 30 sessions and 8 users or a day; one comparison for the verdict and the regression alert | amended by D-162 |
+| [D-067](D-067.md) | 2026-11-27 | A release is judged against the release before it, once it has 30 sessions and 8 users or a day; one comparison for the verdict and the regression alert | amended by D-162 and [D-200](D-200.md) |
 | [D-068](D-068.md) | 2026-11-27 | Delivery metrics from the deploy hook when it reports, else from releases reaching live; lead time unknown until a commit range is recorded | accepted |
 | [D-069](D-069.md) | 2026-11-26 | The release agent kit reads through the API: release layers are reported apart from `ok`, map entries come from map health, and a flag is ready to remove once settled for 14 days | amended by [D-092](D-092.md) |
 | [D-070](D-070.md) | 2026-11-27 | A release's map version is recorded once; drift reads the current release; days that count nobody are named | accepted |
@@ -109,13 +109,13 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-096](D-096.md) | 2026-11-27 | Git host link, write side: a production release's final verdict written back to GitHub, once, from the hourly pass | amended by [D-166](D-166.md) |
 | [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md) |
 | [D-107](D-107.md) | 2026-11-28 | A daily event budget: distribution-only events from a sample of sessions, errors and identify sent once | accepted |
-| [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md) |
-| [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | accepted |
+| [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md) and [D-200](D-200.md) |
+| [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | amended by [D-200](D-200.md) |
 | [D-110](D-110.md) | 2026-11-28 | Health checks are not route stats; runtime stats every 10 minutes | accepted |
 | [D-111](D-111.md) | 2026-11-28 | Signup date, the lifecycle and the Visitors block | amended by [D-159](D-159.md) |
 | [D-112](D-112.md) | 2026-11-28 | One visitor across the project's own hosts: the anonymous id in a link, own hosts are internal | accepted |
 | [D-113](D-113.md) | 2026-11-28 | Plans in the feature map: dated plan history, upgrades and downgrades, and conversion drivers, shown only for apps that declare plans | accepted |
-| [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md) |
+| [D-114](D-114.md) | 2026-11-28 | Next actions: one ranked queue of findings with a state, proposed by agents, approved by a person | amended by [D-166](D-166.md) and [D-200](D-200.md) |
 | [D-115](D-115.md) | 2026-11-28 | MCP profiles: product tools by default, operations tools behind `--profile ops`, operations scope frozen | accepted |
 | [D-116](D-116.md) | 2026-11-28 | What users say: a `$feedback` event, its text kept 90 days and read by admins only | accepted |
 | [D-117](D-117.md) | 2026-11-28 | Account health: fixed windows and thresholds, small accounts grouped, shown on People › Audience | accepted |
@@ -152,7 +152,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
 | [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | accepted |
-| [D-151](D-151.md) | 2026-12-11 | Small releases get a low-confidence verdict, not their own thresholds | accepted |
+| [D-151](D-151.md) | 2026-12-11 | Small releases get a low-confidence verdict, not their own thresholds | amended by [D-200](D-200.md) |
 | [D-152](D-152.md) | 2026-12-11 | The `events` table names the page views' audience as columns, and SQL gets `json_get_str` | accepted |
 | [D-153](D-153.md) | 2026-12-11 | TTFB's parts, the visitor's network and interrupted requests are typed columns, under `facts_version` 3 | accepted |
 | [D-154](D-154.md) | 2026-12-11 | The session digest is computed on read from the recording and the session's events, with fixed thresholds and recording-only dead clicks | accepted |
@@ -166,12 +166,12 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-163](D-163.md) | 2026-12-21 | The dashboard's icons are a vendored subset of Lucide, not drawn by us | accepted |
 | [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | accepted |
-| [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | amended by [D-166](D-166.md) |
+| [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | amended by [D-166](D-166.md) and [D-200](D-200.md) |
 | [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | accepted |
 | [D-167](D-167.md) | 2026-12-22 | The stylesheet's budget rises to 28 kB gzipped for the v3 data views | accepted |
 | [D-168](D-168.md) | 2026-12-22 | *Since your visit* keeps each dashboard user's last board view per project and environment, as hashes of what the board showed | accepted |
-| [D-169](D-169.md) | 2026-12-22 | A feature's health is one verdict in words (Healthy, Used but painful, Unused, Broken, Not enough data) from five signals with fixed rules; a feature's frictions include every moment on its pages, and frictions take an environment | accepted |
-| [D-170](D-170.md) | 2026-12-22 | The North Star: see everything, know what's next, keep it yours, for the 99% of web apps; three promises, no arbitrary calendar windows, product knowledge in the feature map | accepted |
+| [D-169](D-169.md) | 2026-12-22 | A feature's health is one verdict in words (Healthy, Used but painful, Unused, Broken, Not enough data) from five signals with fixed rules; a feature's frictions include every moment on its pages, and frictions take an environment | amended by [D-200](D-200.md) |
+| [D-170](D-170.md) | 2026-12-22 | The North Star: see everything, know what's next, keep it yours, for the 99% of web apps; three promises, no arbitrary calendar windows, product knowledge in the feature map | amended by [D-200](D-200.md) |
 | [D-171](D-171.md) | 2026-12-22 | App outcomes in the feature map: `outcomes:` (key, name, measure) and each feature's `serves`, named by cards, next actions (first at equal rank), ticket drafts, release reports, a feature's context, the map's overview and goals; lint gains an `info` level | accepted |
 | [D-172](D-172.md) | 2026-12-22 | Cadence, stage and the users' words per feature: an unused feature is read against its `cadence` and `stage` (`quiet`, `info`), a retiring feature's success is shown, not judged, a beta's drop alone gives a low-confidence verdict, task completion is judged again without them, and Ask's brief lists the words within a budget | accepted |
 | [D-173](D-173.md) | 2026-12-22 | Quality targets per feature (`targets:` completion, error-free sessions, LCP and INP p75 per page, rating): a target replaces only the fixed rule it matches, a miss makes the feature used but painful, a small sample is not checked, and drafts from the last 30 days only tighten a bar; amends D-169 | accepted |
@@ -192,3 +192,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-188](D-188.md) | 2026-12-28 | The change brief (`features.brief`, MCP `change_brief`, `GET …/brief`): for a feature, the files of a change or both, what its users meet in one bounded read (5 features in full), found through the map's `paths`; counts only, no error message (#1088) | accepted |
 | [D-189](D-189.md) | 2026-12-28 | Secrets in captured errors are masked at ingestion, by shape and by name (#1161) | accepted |
 | [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | accepted |
+| [D-200](D-200.md) | 2026-12-28 | OpenLens measures, the agent judges: no judgement constant and no automatic verdict; only facts alert without a rule; rules belong to the project, with author, reason, history and undo; the list of every judgement constant with the issue that removes it (#1138) | accepted |

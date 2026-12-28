@@ -28,7 +28,9 @@ These rules apply to every human and every coding agent working in this reposito
 14. CI changes go in their own PR. A feature or fix PR does not touch `.github/workflows/`.
 15. The stdio MCP entry point (`openlens-cli mcp`) refuses to start without `--automation-read-root` and `--automation-write-root`, and it refuses any file access outside them. The HTTP MCP endpoint (`/mcp`, served by the server) has no file access at all: a tool that needs a file takes its content as an argument.
 16. Keep secrets and personal data out of code, logs, fixtures and requests. Report vulnerabilities through the private security advisory (see `SECURITY.md`).
-17. **No new configuration.** OpenLens is a methodology carried out by a tool, not a toolbox (D-014). Pick a sound fixed default. A new setting, env var or option needs a decision entry in `docs/decisions/`.
+17. **No new configuration, and no judgement in the code.** OpenLens is a methodology carried out by a tool, not a toolbox (D-014). Before you write a number in the code, say which kind it is (D-200):
+    - a **protection** (a size, a rate, a retention, a privacy floor) or a **definition** (what a word means for every app, such as the 30-minute session) is a fixed constant. Pick a sound default. A new setting, env var or option for one needs a decision entry in `docs/decisions/`;
+    - a **judgement** (is this good, bad, abnormal, important or enough?) never goes in a constant. It belongs to the project: an alert rule, a target, a goal, or a filter the caller passes. OpenLens gives the number, its sample and its uncertainty.
 18. **Security and performance before features.** Every endpoint authenticates, bounds its input and its work, and fails closed. Prefer the simpler and faster design over the deeper one.
 19. User-visible feature names are our own words, never another company's product or feature names. Record new names in `docs/feature-names.md`.
 
