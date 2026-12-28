@@ -1,9 +1,10 @@
-//! The evidence reads (#1095, #1096) on stored events: what each side
+//! The evidence reads (#1095, #1096, #1100) on stored events: what each side
 //! counts, which way the range falls on planted changes, and the periods of
 //! a chart.
 
 use chrono::{Duration, NaiveDate, Utc};
 use openlens_engine::control_chart::Rules;
+use openlens_engine::evidence::budget;
 use openlens_engine::evidence::chart::{self, Series};
 use openlens_engine::evidence::compare::{Basis, Comparison, Request, read};
 use openlens_engine::evidence::{Measure, Scope};
@@ -309,4 +310,102 @@ async fn a_chart_counts_whole_periods_and_shows_a_planted_shift() {
     assert_eq!(values[..3], [20.0, 40.0, 20.0], "{c:?}");
     assert!(c.points.iter().all(|p| p.of.is_none()));
     assert_eq!(c.outside, 0, "{c:?}");
+}
+
+/// Sixty people whose sessions mostly fail or mostly work, `days` ago:
+/// person `i` fails as often as `rate(i)` of 10 says. The even ones carry
+/// `flag`.
+fn regulars(days: &[i64], flag: Option<&str>, rate: impl Fn(usize) -> usize) -> Vec<Event> {
+    let mut out = Vec::new();
+    for d in days {
+        for i in 0..60 {
+            let (who, s) = (format!("r{i}"), format!("s-r{i}-{d}"));
+            let mut session = vec![ev(&who, "$pageview", &s, d * DAY, "/search", "{}")];
+            if (i * 7 + *d as usize * 3) % 10 < rate(i) {
+                session.push(ev(&who, "$error", &s, d * DAY, "/search", "{}"));
+            }
+            let on = flag.filter(|_| i % 2 == 0);
+            for e in &mut session {
+                e.flags = on.map(Into::into);
+            }
+            out.extend(session);
+        }
+    }
+    out
+}
+
+/// #1100: what people did before the flag takes variance out of its
+/// difference; days that already had the flag are not used.
+#[tokio::test]
+async fn a_flag_is_adjusted_for_what_people_did_before_it() {
+    let rate = |i: usize| if (i / 2) % 3 == 0 { 9 } else { 1 };
+    let mut evs = regulars(&[14, 13, 12, 11, 10, 9, 8, 7], None, rate);
+    evs.extend(regulars(&[6, 5, 4, 3, 2, 1], Some("new-nav"), rate));
+    let (_dir, q) = store(&evs);
+    let m = map();
+    let flag = |from| ask(Basis::Flag("new-nav".into()), Some(from));
+    let c = compare(&q, &m, Measure::Errors, None, &flag(6))
+        .await
+        .unwrap();
+    assert_eq!((c.before.of, c.after.of), (180, 180), "{c:?}");
+    let a = c.adjusted.unwrap();
+    assert_eq!(a.people_before, 60, "{a:?}");
+    let (plain, adjusted) = (c.read.unwrap(), a.read.unwrap());
+    assert!(a.explained > 0.2, "{plain:?} {adjusted:?}");
+    assert!(
+        adjusted.high - adjusted.low < plain.high - plain.low,
+        "{plain:?} {adjusted:?}"
+    );
+    let late = compare(&q, &m, Measure::Errors, None, &flag(3))
+        .await
+        .unwrap();
+    let a = late.adjusted.unwrap();
+    assert!(a.read.is_none() && a.why.unwrap().contains("already on"));
+    // Only a flag splits people of the same days.
+    let periods = compare(&q, &m, Measure::Errors, None, &ask(Basis::Periods, Some(6)))
+        .await
+        .unwrap();
+    assert!(periods.adjusted.is_none());
+}
+
+/// #1100: the budget reads the traffic of the days there are, and says
+/// what a rare measure cannot teach.
+#[tokio::test]
+async fn a_budget_reads_the_traffic_and_says_when_no_test_can_tell() {
+    let mut evs = Vec::new();
+    for d in 1..=10 {
+        evs.extend(sessions(&format!("d{d}"), 40, d * DAY, "$error", 10));
+    }
+    evs.push(ev("d1-0", "$click", "s-d1-0", DAY, "/export", "{}"));
+    let (_dir, q) = store(&evs);
+    let (m, f) = (map(), Filters::default());
+    let read = |feature, effect| {
+        let scope = Scope {
+            q: &q,
+            project: "p",
+            map: Some(&m),
+            f: &f,
+            measure: Measure::Errors,
+            feature,
+        };
+        let r = budget::Request {
+            effect,
+            days: 28,
+            false_alarm: 0.05,
+            power: 0.8,
+            rollout: 0.5,
+        };
+        async move { budget::read(&scope, &r).await.unwrap() }
+    };
+    let b = read(None, 0.2).await;
+    assert_eq!((b.traffic.days, b.traffic.people), (10, 400), "{b:?}");
+    assert!((b.traffic.per_day - 40.0).abs() < 1e-9, "{b:?}");
+    assert!((b.traffic.rate.unwrap() - 0.1).abs() < 1e-9, "{b:?}");
+    assert!(b.measurable, "{}", b.summary);
+    assert!(b.ways.iter().any(|w| w.method == "release"));
+    // One session reached the export.
+    let rare = read(Some("export"), 0.05).await;
+    assert!(!rare.measurable, "{}", rare.summary);
+    assert!(rare.summary.starts_with("Not measurable by a test"));
+    assert!(rare.ways.iter().any(|w| w.method == "flag_everyone"));
 }

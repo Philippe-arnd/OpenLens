@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 /// Account health, when the app sends `account` (#719, D-117).
 pub mod accounts;
 mod acquisition;
+/// A flag's difference less what people already did before (#1100, D-245).
+pub mod adjust;
 /// The sessions browsing agents made, apart from people (#1094, D-233).
 pub mod agent_visitors;
 /// What becomes of the AI features' answers (#1101, D-221).

@@ -301,6 +301,7 @@ pub const REGISTRY: &[Spec] = &[
     // What the data allow to say (#1095).
     spec::<evidence::Compare>(),
     spec::<evidence::Chart>(),
+    spec::<evidence::Budget>(),
     // The app's rhythm (#1098).
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).

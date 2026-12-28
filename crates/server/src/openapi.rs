@@ -886,13 +886,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/evidence/compare",
         "read",
-        "A comparison readable at any time (#1095): a share before and after a change, with the range of the true difference. Read as often as wanted, the range excludes the true difference in a share `false_alarm` of comparisons at most (0.05 by default). `measure`: `errors`, `task_completion`, `not_great`, `lcp`, `inp` or `cls`; `feature` keeps what happens on it. Give `release` (against the days before it), `flag` with `from` (with it on against the others), or `from` alone (against the days before); `to`, `base_from` and `base_to` choose the days, 90 at most a side. `effect` is the size of change that matters (0.05). Answers both sides, `spread`, `read` (`difference`, `low`, `high`, `excludes_zero`, `evidence`, `p_value`, `size`), `first_excluded` and one entry of `looks` per day. Numbers, never a verdict. Counts only.",
+        "A comparison readable at any time (#1095): a share before and after a change, with the range of the true difference. Read as often as wanted, the range excludes the true difference in a share `false_alarm` of comparisons at most (0.05 by default). `measure`: `errors`, `task_completion`, `not_great`, `lcp`, `inp` or `cls`; `feature` keeps what happens on it. Give `release` (against the days before it), `flag` with `from` (with it on against the others), or `from` alone (against the days before); `to`, `base_from` and `base_to` choose the days, 90 at most a side. `effect` is the size of change that matters (0.05). Answers both sides, `spread`, `read` (`difference`, `low`, `high`, `excludes_zero`, `evidence`, `p_value`, `size`), `first_excluded`, one entry of `looks` per day and, for a flag, `adjusted`: the same difference less what people already did in the 28 days before (CUPED). Numbers, never a verdict. Counts only.",
     ),
     (
         "GET",
         "/api/projects/{project}/evidence/chart",
         "read",
         "A control chart (#1096): a measure per period, with the limits of its normal variation learnt from a baseline. `measure` is one of `evidence/compare`'s, or `active_users`; `feature` keeps what happens on it. `period_days` is 1 to 28 (what fits the app's rhythm by default), counted from a Monday; `from` is the first day watched, `to` the last read, `baseline` the periods before `from` (12, 4 at least). Rules: `sigmas` (3), `run` (8 points on one side; 0 for none), `trend` (0). A share gets a p′ chart, whose limits follow each period's size; a number gets an individuals chart. Answers `points` with their limits, `outside`, `runs`, `trends`, and `false_alarms`, the chance that these rules show something when nothing changed, rule by rule. Numbers, never a verdict. Counts only.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/evidence/budget",
+        "read",
+        "What the traffic can teach about a change before it ships (#1100). `measure` is one of `evidence/compare`'s; `feature` the one the change touches; `effect` the size expected (0.05), `days` the days available (28, 365 at most), `false_alarm` (0.05), `power` the chance to see a real change of that size (0.8), `rollout` the share of people given the flag (0.5). Answers `traffic`, and `ways` to measure it, the quickest first (`flag`, `flag_adjusted` with CUPED, `flag_everyone`, `release`, `answers`, `read_sessions`), each with `detectable`, the smallest change it shows in `days`, and `days_needed` for `effect`. `measurable` is false when no test of the measure sees `effect` in `days`, and `summary` says so. Counts only.",
     ),
     (
         "GET",

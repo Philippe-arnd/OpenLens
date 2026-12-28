@@ -28,6 +28,7 @@ use crate::Filters;
 use crate::goals;
 
 mod measure;
+mod plan;
 mod record;
 mod verdict;
 pub(super) use self::measure::numbers;
@@ -576,6 +577,8 @@ pub async fn draft<H: Host>(
             None => "- Judged against the metric's normal weekly range before the release (mean ± 3σ of 8 weeks) when it has a weekly series, else before against after with a significance test for shares. A change within normal variation is inconclusive.\n".to_owned(),
         });
     }
+    let about = (metric.as_deref(), flag.is_some());
+    md += &plan::section(host.query(), &p.id, &map, &f, about, current.zip(target)).await;
     md.push_str("\n## Acceptance criteria\n\n- [ ] This issue's link is recorded in OpenLens (`record_ticket`), so it measures the change.\n");
     md.push_str(if kind == "retire" {
         "- [ ] `stage: retiring` is set on the feature in the map.\n- [ ] The feature is hidden while its flag is on, and the flag is on for a share of users first.\n- [ ] The release that ships it is tagged (`release` in the SDK), so OpenLens can measure it.\n- [ ] Once the verdict is in and nothing got worse, the feature, its code and the flag are removed.\n"

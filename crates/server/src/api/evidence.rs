@@ -7,7 +7,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use openlens_engine::commands::evidence::{Chart, ChartInput, Compare, CompareInput};
+use openlens_engine::commands::evidence::{
+    Budget, BudgetInput, Chart, ChartInput, Compare, CompareInput,
+};
 use openlens_engine::commands::{Command, Error};
 use serde::Deserialize;
 
@@ -18,6 +20,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{project}/evidence/compare", get(compare))
         .route("/api/projects/{project}/evidence/chart", get(chart))
+        .route("/api/projects/{project}/evidence/budget", get(budget))
 }
 
 /// Check the token, then run `C` on `input`, given the project's id.
@@ -119,6 +122,41 @@ async fn chart(
         sigmas: q.sigmas,
         run: q.run,
         trend: q.trend,
+        environment: q.env,
+    })
+    .await
+}
+
+/// The query of `GET …/evidence/budget`.
+#[derive(Debug, Deserialize)]
+struct BudgetQuery {
+    measure: String,
+    feature: Option<String>,
+    effect: Option<f64>,
+    days: Option<i64>,
+    false_alarm: Option<f64>,
+    power: Option<f64>,
+    rollout: Option<f64>,
+    env: Option<String>,
+}
+
+/// `GET /api/projects/{id}/evidence/budget`: `evidence.budget` (#1100,
+/// D-245).
+async fn budget(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<BudgetQuery>,
+) -> Response {
+    run::<Budget>(&state, &headers, &id, |project| BudgetInput {
+        project,
+        measure: q.measure,
+        feature: q.feature,
+        effect: q.effect,
+        days: q.days,
+        false_alarm: q.false_alarm,
+        power: q.power,
+        rollout: q.rollout,
         environment: q.env,
     })
     .await

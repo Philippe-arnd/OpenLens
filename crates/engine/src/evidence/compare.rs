@@ -6,12 +6,14 @@
 use chrono::{Duration, NaiveDate};
 use serde::Serialize;
 
+use super::budget::{BEFORE, before_sums, people};
 use super::{
-    DayCount, Days, MAX_DAYS, OLDEST_DAYS, SUMS, Scope, ending, per_day, sums, today, units,
+    DayCount, Days, MAX_DAYS, OLDEST_DAYS, SUMS, Scope, day_of, ending, per_day, sums, today, units,
 };
+use crate::adjust::{Before, learn};
 use crate::anytime::{Counts, Estimate, difference};
 use crate::clusters::{Sums, spread};
-use crate::{EngineError, Result, text};
+use crate::{EngineError, Result, int};
 
 /// The days before a release or a period it is compared with when the
 /// caller names none: four whole weeks, so every weekday weighs the same.
@@ -212,6 +214,53 @@ impl Read {
     }
 }
 
+/// The difference with each person's earlier behaviour taken out (CUPED,
+/// #1100, D-245), for a flag.
+#[derive(Debug, Clone, Serialize)]
+pub struct Adjusted {
+    /// The days before the flag that were read.
+    pub days_before: Days,
+    /// People of both sides seen in those days.
+    pub people_before: i64,
+    /// The share of the variance those days explain.
+    pub explained: f64,
+    /// The difference; none when it could not be adjusted.
+    pub read: Option<Read>,
+    /// Why not.
+    pub why: Option<&'static str>,
+}
+
+/// Adjust the difference `e` of a flag's `sides` (pure). `marked`: the flag
+/// was already on in the days before, which then hold its effect.
+#[must_use]
+pub fn adjusted(
+    e: Option<&Estimate>,
+    sides: &[(Sums, Before); 2],
+    days_before: Days,
+    marked: bool,
+    r: &Request,
+) -> Adjusted {
+    let learnt = learn(sides).filter(|_| !marked);
+    let read = learnt
+        .zip(e)
+        .map(|(a, e)| Read::new(&a.apply(e, sides), r.effect, r.false_alarm));
+    let people = sides[0].1.people + sides[1].1.people;
+    Adjusted {
+        days_before,
+        people_before: people as i64,
+        explained: learnt.map_or(0.0, |a| a.explained),
+        why: match read {
+            Some(_) => None,
+            None if marked => Some(
+                "the flag was already on in the days before `from`: give its first day as `from`",
+            ),
+            None if people < 1.0 => Some("nobody compared was seen in the days before `from`"),
+            None => Some("the days before say nothing about what people do now"),
+        },
+        read,
+    }
+}
+
 /// The comparison.
 #[derive(Debug, Clone, Serialize)]
 pub struct Comparison {
@@ -242,6 +291,8 @@ pub struct Comparison {
     pub spread: f64,
     /// The difference; none while a side is empty.
     pub read: Option<Read>,
+    /// For a flag, the difference less what people already did before.
+    pub adjusted: Option<Adjusted>,
     /// The first day whose range excluded zero.
     pub first_excluded: Option<NaiveDate>,
     /// The difference at the end of each day, oldest first.
@@ -289,10 +340,7 @@ async fn first_day(s: &Scope<'_>, name: &str) -> Result<Option<NaiveDate>> {
         s.f.clause(RELEASE_DAYS)?
     );
     let rows = s.q.with_params(&p).sql(s.project, &sql).await?.rows;
-    Ok(rows
-        .first()
-        .and_then(|r| text(r, "d"))
-        .and_then(|d| NaiveDate::parse_from_str(d.get(..10).unwrap_or(&d), "%Y-%m-%d").ok()))
+    Ok(rows.first().and_then(|r| day_of(r, "d")))
 }
 
 /// Read the comparison `r` of the scope `s`: two queries, three for a
@@ -335,22 +383,42 @@ pub async fn read(s: &Scope<'_>, r: &Request) -> Result<Comparison> {
             before.holds("d")
         ),
     };
-    let units = units(s, before.from, &mark, skip)?;
+    // The four weeks before a flag tell how its people already behaved.
+    let earlier = ending(before.from - Duration::days(1), BASE_DAYS);
+    let flag = matches!(r.basis, Basis::Flag(_));
+    let start = if flag { earlier.from } else { before.from };
+    let units = units(s, start, &mark, skip)?;
     let q = s.q.with_params(&p);
-    let totals = format!(
-        "SELECT side, {SUMS} FROM (SELECT side, uid, sum(k) AS k, sum(n) AS n FROM \
-         (SELECT {side} AS side, uid, k, n FROM ({units}) u) s \
-         WHERE side IS NOT NULL GROUP BY side, uid) x GROUP BY side"
-    );
+    let totals = if flag {
+        format!(
+            "WITH u AS ({units}) SELECT side, {SUMS}, {BEFORE}, max(m0) AS marked \
+             FROM ({}) x GROUP BY side",
+            people(&side, &after.holds("d"), &earlier)
+        )
+    } else {
+        format!(
+            "SELECT side, {SUMS} FROM (SELECT side, uid, sum(k) AS k, sum(n) AS n FROM \
+             (SELECT {side} AS side, uid, k, n FROM ({units}) u) s \
+             WHERE side IS NOT NULL GROUP BY side, uid) x GROUP BY side"
+        )
+    };
     let (totals, days) = futures::try_join!(
         async { q.sql(s.project, &totals).await.map_err(EngineError::from) },
         per_day(&q, s.project, &units, &side)
     )?;
-    let mut sides = [Sums::default(); 2];
+    let (mut sides, mut earlier_sides) = ([Sums::default(); 2], [Before::default(); 2]);
+    let mut marked = false;
     for row in &totals.rows {
-        sides[usize::from(crate::int(row, "side") == 1)] = sums(row);
+        let i = usize::from(int(row, "side") == 1);
+        sides[i] = sums(row);
+        if flag {
+            earlier_sides[i] = before_sums(row);
+            marked |= int(row, "marked") > 0;
+        }
     }
     let spread = spread(&sides);
+    let estimate = difference(sides[0].counts(), sides[1].counts(), spread);
+    let both = [(sides[0], earlier_sides[0]), (sides[1], earlier_sides[1])];
     let looks = looks(&days, after, spread, r);
     Ok(Comparison {
         project: s.project.to_owned(),
@@ -365,8 +433,8 @@ pub async fn read(s: &Scope<'_>, r: &Request) -> Result<Comparison> {
         before: Side::new(before, &sides[0]),
         after: Side::new(after, &sides[1]),
         spread,
-        read: difference(sides[0].counts(), sides[1].counts(), spread)
-            .map(|e| Read::new(&e, r.effect, r.false_alarm)),
+        read: estimate.map(|e| Read::new(&e, r.effect, r.false_alarm)),
+        adjusted: flag.then(|| adjusted(estimate.as_ref(), &both, earlier, marked, r)),
         first_excluded: looks
             .iter()
             .find(|l| l.low > 0.0 || l.high < 0.0)
