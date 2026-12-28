@@ -19,7 +19,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
 use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
-use crate::whole::{ASK, MAX_KEYS, cut};
+use crate::whole::MAX_KEYS;
 use crate::{Filters, Result, USER, USERS, board_people, int, lit, lookups, source, text};
 
 /// The closed days the map's numbers can read from the rollups.
@@ -113,14 +113,14 @@ impl MapDays {
              FROM {people} WHERE {USER} AND feature IN ({}) GROUP BY feature, cur",
             with_success.join(", ")
         );
-        let both = |(to, from): (String, String)| {
+        let both = |pairs: String| {
             format!(
                 "WITH p AS (SELECT DISTINCT distinct_id, feature FROM {people} \
                  WHERE cur AND {USER} AND feature IS NOT NULL) \
-                 SELECT a.feature AS f, b.feature AS r, count(*) AS n \
-                 FROM p a JOIN p b ON a.distinct_id = b.distinct_id \
-                 WHERE a.feature IN ({to}) AND b.feature IN ({from}) \
-                 GROUP BY a.feature, b.feature ORDER BY n DESC, f, r LIMIT {ASK}"
+                 SELECT e.f, e.r, count(*) AS n FROM (VALUES {pairs}) AS e(f, r) \
+                 JOIN p a ON a.feature = e.f \
+                 JOIN p b ON b.feature = e.r AND b.distinct_id = a.distinct_id \
+                 GROUP BY e.f, e.r ORDER BY e.f, e.r"
             )
         };
         let both: Vec<String> = rungs(m)?.into_iter().map(both).collect();
@@ -128,8 +128,8 @@ impl MapDays {
         // A query left out (no feature to ask about) has no rows.
         let run = |sql: Option<String>| async move {
             match sql {
-                Some(s) => q.sql(project, &s).await.map(|r| (cut(&r), r.rows)),
-                None => Ok((false, Vec::new())),
+                Some(s) => q.sql(project, &s).await.map(|r| r.rows),
+                None => Ok(Vec::new()),
             }
         };
         let (a, b, c, d) = futures::join!(
@@ -143,28 +143,21 @@ impl MapDays {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false)
         };
-        for r in &a?.1 {
+        for r in &a? {
             u.by_feature
                 .push((text(r, "feature"), cur(r), int(r, "n"), int(r, "u")));
         }
-        for r in &b?.1 {
+        for r in &b? {
             if let Some(k) = text(r, "feature") {
                 u.success.push((k, cur(r), int(r, "u")));
             }
         }
-        let c = c?;
-        for r in c.iter().flat_map(|(_, rows)| rows) {
+        for r in c?.iter().flatten() {
             if let (Some(k), Some(r_key)) = (text(r, "f"), text(r, "r")) {
                 u.both.push((k, r_key, int(r, "n")));
             }
         }
-        if c.iter().any(|(cut, _)| *cut) {
-            u.partial.push(
-                "`ladder` is measured on the most used pairs of features only: the map has too many `requires` for one read"
-                    .to_owned(),
-            );
-        }
-        for r in &d?.1 {
+        for r in &d? {
             if let Some(k) = text(r, "area") {
                 u.areas.insert(k, int(r, "n"));
             }
@@ -313,30 +306,27 @@ fn areas_sql(m: &FeatureMap, people: &str) -> Result<Option<String>> {
     )))
 }
 
-/// The features that require others and those they require, as two SQL
-/// lists: one pair of lists, or on a large map several, each of which fits
-/// in a query.
-fn rungs(m: &FeatureMap) -> Result<Vec<(String, String)>> {
-    let mut parts: Vec<(Vec<&str>, Vec<&str>)> = Vec::new();
-    let mut size = 0;
-    for x in m.features.iter().filter(|x| !x.requires.is_empty()) {
-        // Two quotes, a comma and a space around each.
-        let more = x.key.len() + 4 + x.requires.iter().map(|r| r.len() + 4).sum::<usize>();
-        if parts.is_empty() || size + more > MAX_KEYS {
-            parts.push((Vec::new(), Vec::new()));
-            size = 0;
-        }
-        size += more;
-        if let Some((to, from)) = parts.last_mut() {
-            to.push(&x.key);
-            from.extend(x.requires.iter().map(String::as_str));
+/// The map's (feature, one it `requires`) pairs as rows of SQL `VALUES`:
+/// one list, or on a large map several, each of which fits in a query. Far
+/// fewer pairs fit than the rows one read returns.
+fn rungs(m: &FeatureMap) -> Result<Vec<String>> {
+    let pairs: std::collections::BTreeSet<(&str, &str)> = m
+        .features
+        .iter()
+        .flat_map(|x| x.requires.iter().map(|r| (x.key.as_str(), r.as_str())))
+        .collect();
+    let mut lists: Vec<String> = Vec::new();
+    for (to, from) in pairs {
+        let row = format!("({}, {})", lit(to)?, lit(from)?);
+        match lists.last_mut() {
+            Some(l) if l.len() + row.len() + 2 <= MAX_KEYS => {
+                l.push_str(", ");
+                l.push_str(&row);
+            }
+            _ => lists.push(row),
         }
     }
-    let list = |keys: Vec<&str>| -> Result<String> { Ok(keys_of(keys.into_iter())?.join(", ")) };
-    parts
-        .into_iter()
-        .map(|(to, from)| Ok((list(to)?, list(from)?)))
-        .collect()
+    Ok(lists)
 }
 
 /// The keys of the map's features that pass `keep`, as SQL literals.
