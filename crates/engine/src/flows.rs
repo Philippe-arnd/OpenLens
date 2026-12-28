@@ -10,6 +10,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::whole::{ASK, whole};
 use crate::{Filters, Result, lit, source, text};
 
 /// Most steps shown.
@@ -47,6 +48,9 @@ pub struct Flow {
     pub sessions: i64,
     /// Of which reached a success event.
     pub succeeded: i64,
+    /// Only part of the 30 days' sessions were read, each of them whole:
+    /// one read does not return more (#1184).
+    pub partial: bool,
 }
 
 /// Which sessions and where they start.
@@ -159,11 +163,12 @@ pub fn fold(sessions: &[(Vec<String>, bool)], q: &FlowQuery) -> Flow {
         links: out_links,
         sessions: paths.len() as i64,
         succeeded,
+        partial: false,
     }
 }
 
-/// The flow of the last 30 days (sessions with at least one feature; at
-/// most 300 000 events read).
+/// The flow of the last 30 days (sessions with at least one feature; past
+/// what one read returns, part of them, whole: [`Flow::partial`]).
 pub async fn flows(
     q: &QueryEngine,
     project: &str,
@@ -197,9 +202,9 @@ pub async fn flows(
     let sql = format!(
         "SELECT session_id, feature, CASE WHEN {ok} THEN 1 ELSE 0 END AS ok FROM {src} \
          WHERE {w} AND session_id IS NOT NULL AND (feature IS NOT NULL OR {ok}) \
-         ORDER BY session_id, timestamp LIMIT 300000"
+         ORDER BY session_id, timestamp LIMIT {ASK}"
     );
-    let rows = q.sql(project, &sql).await?.rows;
+    let (rows, partial) = whole(q.sql(project, &sql).await?, "session_id");
     let mut sessions: Vec<(Vec<String>, bool)> = Vec::new();
     let mut current: Option<String> = None;
     for r in &rows {
@@ -218,7 +223,10 @@ pub async fn flows(
             last.0.push(feat);
         }
     }
-    Ok(fold(&sessions, fq))
+    Ok(Flow {
+        partial,
+        ..fold(&sessions, fq)
+    })
 }
 
 #[cfg(test)]
@@ -296,5 +304,32 @@ mod tests {
         assert_eq!(f.steps[0].len(), WIDTH + 1, "8 kept + Other");
         assert!(f.steps[0].iter().any(|(n, _)| n == OTHER));
         assert_eq!(f.steps.len(), DEPTH + 1, "5 steps + the end");
+    }
+
+    /// Past the engine's rows, the last session read is not shown as one
+    /// that stopped half-way (#1184).
+    #[tokio::test]
+    async fn a_cut_read_leaves_out_the_session_read_in_part_and_says_so() {
+        use crate::whole::tests::{engine, event};
+        let all: Vec<_> = (0..4)
+            .flat_map(|i| {
+                [("cart", 0), ("pay", 1)].map(|(key, after)| {
+                    let mut e = event(&format!("u{i}"), &format!("s{i}"), key);
+                    e.feature = Some(key.into());
+                    e.timestamp += chrono::Duration::seconds(after);
+                    e
+                })
+            })
+            .collect();
+        for (max_rows, sessions, partial) in [(100, 4, false), (5, 2, true)] {
+            let (_dir, q) = engine(&all, max_rows);
+            let f = Filters::default();
+            let flow = flows(&q, "p", None, &f, &FlowQuery::default())
+                .await
+                .unwrap();
+            assert_eq!((flow.sessions, flow.partial), (sessions, partial));
+            // Every session read went on from the cart to the payment.
+            assert_eq!(flow.steps[1], vec![("pay".to_owned(), sessions)]);
+        }
     }
 }

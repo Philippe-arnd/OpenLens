@@ -285,6 +285,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
             per_active_user: 4.0,
         }],
         by_feature: vec![("checkout".into(), "EUR".into(), 120.0)],
+        partial: true,
         ..Default::default()
     };
     let rows = [goal_row(4.0)];

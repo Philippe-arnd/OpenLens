@@ -140,6 +140,7 @@ pub fn releases(
             div.heading { div {
                 h1 { "Releases" }
                 p.muted { "Last " (r.days) " days, times in " (r.timezone) ". The newest release is compared with the 7 days before it in its environment: production, unless one is picked. What a release did is a finding, written by you or your agent." }
+                @if let Some(day) = &r.read_from { p.muted.small { "The days before " (day) " were not read: there are more releases and days than one read returns. States and shares rest on the days since." } }
             } }
             @if r.releases.is_empty() {
                 (empty_state("release", "No release seen yet: pass one to the SDK or let the browser SDK name builds, and deploys from the hook below show up too.", None))
@@ -326,6 +327,7 @@ mod tests {
             notes: Default::default(),
             armed: Vec::new(),
             latest: None,
+            read_from: Some("2026-11-02".into()),
         };
         let hook = HookView {
             admin: true,
@@ -333,6 +335,7 @@ mod tests {
             confirm: None,
         };
         let html = releases(&p, &r, None, &hook).into_string();
+        assert!(html.contains("The days before 2026-11-02 were not read"));
         assert!(
             html.contains("/p/demo?env=production&amp;release=v2%20%3Cb%3E"),
             "{html}"
@@ -397,6 +400,7 @@ mod tests {
             notes: Default::default(),
             armed: Vec::new(),
             latest: None,
+            read_from: Some("2026-11-02".into()),
         };
         let hook = HookView {
             admin: false,
@@ -487,6 +491,7 @@ mod tests {
                 deploy_hook: None,
                 notes: Default::default(),
                 armed: Vec::new(),
+                read_from: None,
                 latest: Some(LatestCompared {
                     release: "v2".into(),
                     environment: "production".into(),

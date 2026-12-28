@@ -27,7 +27,8 @@ Start from the summaries. Go into detail where something matters to the owner or
 - **Count what you compared.** Among many comparisons, some look large by chance. Write down how many you read before you keep one. `insights` gives the count and the false discovery cutoff per kind. `release_report` compares many measures and corrects none. A surprise found by searching is a question: check it on other days before you conclude.
 - **Choose before you look.** Set the measure, the days and the size of change that matters first, and keep them. Changing them after a look raises the false alarms again. `evidence_budget` says beforehand what the traffic can show.
 - **Look for another explanation.** A drop can be fewer people seen (`capture_coverage`), days that count nobody (`unavailable_days`), a holiday, a campaign (`acquisition`), another release, or one large account (`accounts`). Then look at what people did: `frictions` and `session_digest`, `errors`, `feedback`.
-- **Missing is not fine.** `unchecked`, `unavailable`, `why` and null mean unknown.
+- **Missing is not fine.** `unchecked`, `unavailable`, `why` and null mean unknown. So does an empty list or a 0 next to a field that ends in `_unread` or `_unavailable`: that part could not be read now, ask again later.
+- **Part is not all.** `partial` says that a report was measured on part of the sessions, or leaves out some rows, because there are more of them than one read returns: its shares hold better than its counts. `read_from` is the first day that was read: compare no day before it.
 
 ## Concluding
 

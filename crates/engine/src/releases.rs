@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::deploys::{self, DeployRow, Seen, Status};
+use crate::whole::{ASK, whole};
 use crate::{EngineError, Filters, Result, USER, float, int, text};
 
 /// Days read.
@@ -48,8 +49,6 @@ pub const STAGING: &str = "staging";
 pub const PRODUCTION: &str = openlens_event::DEFAULT_ENVIRONMENT;
 /// Releases returned at most (newest last events first).
 const MAX_RELEASES: usize = 500;
-/// (environment, release, day) rows read at most (latest days first).
-const MAX_DAILY: usize = 20_000;
 
 /// Where a release stands in an environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +167,11 @@ pub struct Releases {
     /// its routes (#623): set by `releases.list`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest: Option<crate::verdict_backend::LatestCompared>,
+    /// The first day whose visitors were read, when the oldest days are
+    /// missing: more releases and days than one read returns (#1184). The
+    /// states and shares rest on the days from it on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_from: Option<String>,
 }
 
 /// Visitors of one release on one day of one environment.
@@ -442,19 +446,24 @@ pub async fn releases(
              (SELECT environment, release, date AS day, distinct_id FROM events WHERE {w}{skip} \
               UNION ALL SELECT environment, release, date AS day, person AS distinct_id \
               FROM person_day WHERE {r}) AS d \
-             GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
+             GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {ASK}"
         ),
         _ => format!(
             "SELECT environment, release, {day} AS day, {VISITORS}, count(DISTINCT distinct_id) AS everyone \
-             FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
+             FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {ASK}"
         ),
     };
     let (totals, daily) = futures::join!(q.sql(project, &totals), q.sql(project, &daily));
     let (totals, daily) = (totals?, daily?);
+    // The latest days first: a cut read lacks the oldest ones.
+    let (daily, cut) = whole(daily, "day");
+    let read_from = cut
+        .then(|| daily.last().and_then(|r| text(r, "day")))
+        .flatten();
 
-    let visited = visited(&daily.rows);
+    let visited = visited(&daily);
     let mut per_env: HashMap<String, Vec<Daily>> = HashMap::new();
-    for row in &daily.rows {
+    for row in &daily {
         let env = text(row, "environment").unwrap_or_default();
         let visitors = visitors_of(row, &env, &visited);
         per_env.entry(env).or_default().push(Daily {
@@ -498,7 +507,14 @@ pub async fn releases(
         o.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         let o: Vec<String> = o.into_iter().map(|x| x.1).collect();
         let d = per_env.get(env).map(Vec::as_slice).unwrap_or_default();
-        state.insert(env, states(d, &o));
+        let mut s = states(d, &o);
+        if cut && let Some((_, older)) = o.split_last() {
+            // Seen only on the missing days, with newer releases since.
+            for r in older {
+                s.entry(r.clone()).or_insert((State::Superseded, 0.0));
+            }
+        }
+        state.insert(env, s);
     }
     let prod: Vec<(String, i64)> = totals
         .iter()
@@ -570,6 +586,7 @@ pub async fn releases(
         notes: crate::release_git::ListedNotes::default(),
         armed: Vec::new(),
         latest: None,
+        read_from,
     })
 }
 

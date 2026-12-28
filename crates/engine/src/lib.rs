@@ -177,6 +177,7 @@ mod verdict_read;
 pub mod visitors;
 pub mod vital_parts;
 pub mod vitals;
+mod whole;
 pub use acquisition::{AcquisitionRow, Touch, acquisition};
 pub use board::{board, board_reusing, filter_options};
 pub use board_cost::{Estimate, estimate};

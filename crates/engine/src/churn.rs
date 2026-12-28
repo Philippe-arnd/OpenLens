@@ -13,19 +13,17 @@
 //! what differs between those who left and those who stayed, each with
 //! both sizes, the difference and its interval.
 
-use std::collections::{HashMap, HashSet};
-
-use chrono::{NaiveDate, Utc};
-use openlens_featuremap::FeatureMap;
-use openlens_query::QueryEngine;
+use chrono::{Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::candidates::{self, Candidate};
-use crate::{Filters, INTERACTION, Result, USER, int, source, text};
+use crate::{INTERACTION, text};
 
 mod line;
+mod people;
 pub(crate) use line::{Reads, line};
+pub use people::churn;
 
 /// Quiet users listed at most.
 pub const MAX_QUIET: usize = 100;
@@ -59,12 +57,17 @@ impl Quiet {
         Ok(())
     }
 
-    /// A user idle for `idle` days, active on `recent` days of the last
-    /// window and `before` of the one before, passes.
-    #[must_use]
-    pub fn keeps(&self, idle: i64, recent: i64, before: i64) -> bool {
-        self.idle_days.is_none_or(|d| idle >= d)
-            && self.min_drop.is_none_or(|d| before - recent >= d)
+    /// The users who pass, in SQL, on rows with `ld` (their last active
+    /// day), `recent` and `before` (their active days in the last window
+    /// and in the one before).
+    fn sql(&self, today: NaiveDate) -> String {
+        let idle = self
+            .idle_days
+            .map(|d| format!(" AND ld <= '{}'", today - Duration::days(d)));
+        let drop = self
+            .min_drop
+            .map(|d| format!(" AND before - recent >= {d}"));
+        [idle, drop].into_iter().flatten().collect()
     }
 }
 
@@ -190,47 +193,19 @@ const EARLY_DAYS: i64 = 14;
 pub const INTERRUPTED_KIND: &str = "Requests interrupted by the visitor";
 
 /// Per feature, the churn of its early adopters and of the others (pure).
-/// `first`: user → first day; `gone`: user → churned; `adopted`: (user,
-/// feature, first use day). Only users first seen 14 days ago or more.
+/// `adopters`: (feature, its early adopters, of them churned); `eligible`:
+/// the users first seen 14 days ago or more, and of them the churned.
 #[must_use]
-pub fn lift(
-    first: &HashMap<String, NaiveDate>,
-    gone: &HashMap<String, bool>,
-    adopted: &[(String, String, NaiveDate)],
-    today: NaiveDate,
-) -> Vec<Lift> {
-    let eligible: Vec<&String> = first
+pub fn lift(adopters: &[(String, i64, i64)], eligible: (i64, i64)) -> Vec<Lift> {
+    let mut out: Vec<Lift> = adopters
         .iter()
-        .filter(|(_, d)| (today - **d).num_days() >= EARLY_DAYS)
-        .map(|(u, _)| u)
-        .collect();
-    let mut early: HashMap<&str, std::collections::HashSet<&str>> = HashMap::new();
-    for (u, f, d) in adopted {
-        if let Some(f0) = first.get(u)
-            && (*d - *f0).num_days() < EARLY_DAYS
-        {
-            early.entry(f.as_str()).or_default().insert(u.as_str());
-        }
-    }
-    let mut out: Vec<Lift> = early
-        .into_iter()
-        .filter_map(|(feat, users)| {
-            let (mut a, mut ac, mut n, mut nc) = (0i64, 0i64, 0i64, 0i64);
-            for u in &eligible {
-                let g = gone.get(*u).copied().unwrap_or(false);
-                if users.contains(u.as_str()) {
-                    a += 1;
-                    ac += i64::from(g);
-                } else {
-                    n += 1;
-                    nc += i64::from(g);
-                }
-            }
-            (a > 0 && n > 0).then(|| Lift {
-                feature: feat.to_owned(),
-                adopters: a,
+        .filter_map(|(feature, a, ac)| {
+            let (n, nc) = (eligible.0 - a, eligible.1 - ac);
+            (*a > 0 && n > 0).then(|| Lift {
+                feature: feature.clone(),
+                adopters: *a,
                 non_adopters: n,
-                churn_adopters: ac as f64 / a as f64,
+                churn_adopters: *ac as f64 / *a as f64,
                 churn_non: nc as f64 / n as f64,
             })
         })
@@ -375,7 +350,7 @@ impl ChurnLine {
     }
 }
 
-/// One row per person of `ident` (the condition on `distinct_id`: [`USER`],
+/// One row per person of `ident` (the condition on `distinct_id`: [`crate::USER`],
 /// or `true` for one known person) over the window `w`: `distinct_id`,
 /// `role`, `first` and `last` (interactions only), and the active days in
 /// the last churn window `c` (`recent`) and in the one before (`before`).
@@ -391,68 +366,34 @@ pub(crate) fn users_sql(src: &str, w: &str, ident: &str, c: i64) -> String {
     )
 }
 
-/// The users who sent the map's `churn_event` over the window `w`.
-async fn cancelled(
-    q: &QueryEngine,
-    project: &str,
-    src: &str,
-    w: &str,
-    map: Option<&FeatureMap>,
-) -> Result<HashSet<String>> {
-    let Some(ev) = map.and_then(|m| m.churn_event.as_deref()) else {
-        return Ok(HashSet::new());
-    };
-    let sql = format!(
-        "SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND event = {}",
-        crate::lit(ev)?
-    );
-    Ok(q.sql(project, &sql)
-        .await?
-        .rows
-        .iter()
-        .filter_map(|r| text(r, "distinct_id"))
-        .collect())
-}
-
-/// A user of [`users_sql`]: their first and last active days, the days
-/// since, whether they cancelled, and whether they churned.
+/// How long a user of [`users_sql`] has been quiet, and whether they
+/// churned.
 pub(crate) struct Life {
-    pub id: String,
-    pub first: NaiveDate,
-    pub last: NaiveDate,
     pub idle: i64,
-    pub explicit: bool,
     pub gone: bool,
 }
 
-/// The user of a [`users_sql`] row, `today`, with the churn window `c`.
+/// The user of a [`users_sql`] row, `today`, with the churn window `c`:
+/// gone after more days than it without activity, or at once when they
+/// `cancelled`.
 pub(crate) fn life(
     r: &Map<String, Value>,
     today: NaiveDate,
     c: i64,
-    cancelled: &HashSet<String>,
+    cancelled: bool,
 ) -> Option<Life> {
-    let (id, first, last) = (
-        text(r, "distinct_id")?,
-        text(r, "first").as_deref().and_then(day)?,
-        text(r, "last").as_deref().and_then(day)?,
-    );
+    let last = text(r, "last").as_deref().and_then(day)?;
     let idle = (today - last).num_days();
-    let explicit = cancelled.contains(&id);
     Some(Life {
-        id,
-        first,
-        last,
         idle,
-        explicit,
-        gone: idle > c || explicit,
+        gone: idle > c || cancelled,
     })
 }
 
 /// Active in the window before the last one, which starts at `start`:
 /// counted at its start.
 fn at_start(first: NaiveDate, last: NaiveDate, start: NaiveDate, c: i64) -> bool {
-    first < start && last >= start - chrono::Duration::days(c)
+    first < start && last >= start - Duration::days(c)
 }
 
 /// The first day the Kaplan–Meier curve of `lives` falls under one half.
@@ -464,347 +405,6 @@ fn median_days(lives: &[(i64, bool)]) -> Option<i64> {
         .map(|(d, _)| d)
 }
 
-/// The churn report of a project.
-pub async fn churn(
-    q: &QueryEngine,
-    project: &str,
-    map: Option<&FeatureMap>,
-    f: &Filters,
-    quiet: Quiet,
-) -> Result<ChurnReport> {
-    let q = &q.with_params(&f.params()?);
-    let src = source(map);
-    let w = f.clause(90)?;
-    let c = map.map_or(14, |m| i64::from(m.churn_days()));
-    let users_sql = users_sql(&src, &w, USER, c);
-    let days_sql = format!(
-        "SELECT distinct_id, date, max(release) AS rel, min(feature) AS feat FROM {src} WHERE {w} AND {USER} AND {INTERACTION} \
-         GROUP BY distinct_id, date ORDER BY distinct_id, date LIMIT 500000"
-    );
-    let adopt_sql = format!(
-        "SELECT distinct_id, feature, CAST(min(timestamp) AS VARCHAR) AS t FROM {src} \
-         WHERE {w} AND {USER} AND feature IS NOT NULL GROUP BY distinct_id, feature LIMIT 500000"
-    );
-    let friction_sql = format!(
-        "WITH l AS (SELECT distinct_id, max(date) AS d FROM {src} WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
-         SELECT e.distinct_id, \
-                max(CASE WHEN e.event = '$click' AND e.click_rage THEN 1 ELSE 0 END) AS rage, \
-                max(CASE WHEN e.event = '$request_failed' AND NOT e.intr THEN 1 ELSE 0 END) AS failed, \
-                max(CASE WHEN e.event = '$vital' AND e.vital_rating = 'poor' THEN 1 ELSE 0 END) AS slow, \
-                max(CASE WHEN e.event = '$request_failed' AND e.intr THEN 1 ELSE 0 END) AS interrupted \
-         FROM (SELECT distinct_id, event, click_rage, vital_rating, {interrupted} AS intr, date FROM {src} WHERE {w}) e \
-         JOIN l ON e.distinct_id = l.distinct_id AND e.date = l.d GROUP BY e.distinct_id",
-        interrupted = crate::errors::INTERRUPTED
-    );
-    let release_sql = format!(
-        "SELECT distinct_id, first_value(release ORDER BY timestamp) AS rel FROM {src} \
-         WHERE {w} AND {USER} AND release IS NOT NULL GROUP BY distinct_id"
-    );
-    let active_rows = crate::tasks::event_rows(&src, f)?;
-    let last_sql = format!(
-        "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
-         SELECT e.distinct_id, max(coalesce(e.feature, e.path)) AS place, \
-                max(CASE WHEN ev.event = '$error' THEN 1 ELSE 0 END) AS err \
-         FROM (SELECT distinct_id, timestamp, date, feature, path FROM {src} WHERE {w}) e \
-         JOIN l ON e.distinct_id = l.distinct_id AND e.timestamp = l.t \
-         LEFT JOIN (SELECT distinct_id, event, date FROM {src} WHERE {w} AND event = '$error') ev \
-           ON ev.distinct_id = e.distinct_id AND ev.date = e.date \
-         GROUP BY e.distinct_id"
-    );
-    let (u, d, l, resurrected) = futures::join!(
-        q.sql(project, &users_sql),
-        q.sql(project, &days_sql),
-        q.sql(project, &last_sql),
-        crate::tasks::resurrected(q, project, &active_rows, f, c),
-    );
-    let (adopt, fr, rel) = futures::join!(
-        q.sql(project, &adopt_sql),
-        q.sql(project, &friction_sql),
-        q.sql(project, &release_sql),
-    );
-    let cancelled = cancelled(q, project, &src, &w, map).await?;
-    let today = Utc::now().date_naive();
-    let mut out = ChurnReport {
-        window: c,
-        resurrected: resurrected.unwrap_or(0),
-        quiet_filter: quiet,
-        ..ChurnReport::default()
-    };
-    let mut churned: HashMap<String, bool> = HashMap::new();
-    let mut firsts: HashMap<String, NaiveDate> = HashMap::new();
-    let mut roles: HashMap<String, Vec<(i64, bool)>> = HashMap::new();
-    let mut lives: Vec<(i64, bool)> = Vec::new();
-    let mut weeks: HashMap<String, i64> = HashMap::new();
-    let mut leave: HashMap<i64, i64> = HashMap::new();
-    let start = today - chrono::Duration::days(c);
-    for r in &u?.rows {
-        let Some(Life {
-            id,
-            first,
-            last,
-            idle,
-            explicit,
-            gone,
-        }) = life(r, today, c, &cancelled)
-        else {
-            continue;
-        };
-        out.users += 1;
-        out.cancelled += i64::from(explicit);
-        churned.insert(id.clone(), gone);
-        firsts.insert(id.clone(), first);
-        let life = (last - first).num_days();
-        lives.push((life, gone));
-        roles
-            .entry(text(r, "role").unwrap_or_else(|| "(none)".into()))
-            .or_default()
-            .push((life, gone));
-        if first >= start {
-            out.new_recent += 1;
-        }
-        if at_start(first, last, start, c) {
-            out.active_at_start += 1;
-            if gone {
-                out.churned_recent += 1;
-            }
-        }
-        if gone {
-            let monday = last
-                - chrono::Duration::days(i64::from(
-                    chrono::Datelike::weekday(&last).num_days_from_monday(),
-                ));
-            *weeks
-                .entry(monday.format("%Y-%m-%d").to_string())
-                .or_default() += 1;
-            *leave.entry((life / 7).min(12)).or_default() += 1;
-        } else {
-            let recent = int(r, "recent");
-            let before = int(r, "before");
-            if quiet.keeps(idle, recent, before) {
-                out.quiet.push(QuietUser {
-                    distinct_id: id,
-                    role: text(r, "role"),
-                    last_day: last.format("%Y-%m-%d").to_string(),
-                    idle_days: idle,
-                    recent_days: recent,
-                    before_days: before,
-                });
-            }
-        }
-    }
-    out.quiet_matched = out.quiet.len() as i64;
-    out.quiet.sort_by(|a, b| {
-        b.idle_days
-            .cmp(&a.idle_days)
-            .then(a.distinct_id.cmp(&b.distinct_id))
-    });
-    out.quiet.truncate(MAX_QUIET);
-    let mut by_week: Vec<(String, i64)> = weeks.into_iter().collect();
-    by_week.sort();
-    out.by_week = by_week;
-    let mut lw: Vec<(i64, i64)> = leave.into_iter().collect();
-    lw.sort_unstable();
-    out.leave_week = lw;
-    let points: Vec<i64> = [0, 1, 2, 3, 7, 14, 21, 30, 45, 60, 75, 90].to_vec();
-    out.survival = survival(&lives, &points);
-    out.median_days = median_days(&lives);
-    // Gaps between active days → a suggested window; returns after a gap
-    // longer than the window in the last 30 days → win-back.
-    let mut gaps: Vec<i64> = Vec::new();
-    let mut prev: Option<(String, NaiveDate)> = None;
-    let mut back: HashMap<String, (NaiveDate, Option<String>, Option<String>)> = HashMap::new();
-    let mut active_after: HashMap<String, i64> = HashMap::new();
-    let recent = today - chrono::Duration::days(30);
-    for r in &d?.rows {
-        let (Some(id), Some(dt)) = (
-            text(r, "distinct_id"),
-            text(r, "date").as_deref().and_then(day),
-        ) else {
-            continue;
-        };
-        if let Some((pid, pd)) = &prev
-            && *pid == id
-        {
-            let gap = (dt - *pd).num_days();
-            gaps.push(gap);
-            if gap > c && dt >= recent {
-                back.insert(id.clone(), (dt, text(r, "rel"), text(r, "feat")));
-                active_after.insert(id.clone(), 0);
-            }
-        }
-        if let Some(n) = active_after.get_mut(&id) {
-            *n += 1;
-        }
-        prev = Some((id, dt));
-    }
-    out.winback.users = back.len() as i64;
-    let mut wr: HashMap<String, i64> = HashMap::new();
-    let mut wf: HashMap<String, i64> = HashMap::new();
-    for (rel, feat) in back.values().map(|(_, r, f)| (r, f)) {
-        *wr.entry(rel.clone().unwrap_or_else(|| "(none)".into()))
-            .or_default() += 1;
-        *wf.entry(feat.clone().unwrap_or_else(|| "(page)".into()))
-            .or_default() += 1;
-    }
-    let top = |m: HashMap<String, i64>| {
-        let mut v: Vec<(String, i64)> = m.into_iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        v.truncate(8);
-        v
-    };
-    out.winback.by_release = top(wr);
-    out.winback.by_feature = top(wf);
-    out.winback.mean_active_days = if active_after.is_empty() {
-        0.0
-    } else {
-        active_after.values().sum::<i64>() as f64 / active_after.len() as f64
-    };
-    // Why: early adoption, friction, arrival release, roles.
-    let adopted: Vec<(String, String, NaiveDate)> = adopt?
-        .rows
-        .iter()
-        .filter_map(|r| {
-            Some((
-                text(r, "distinct_id")?,
-                text(r, "feature")?,
-                text(r, "t").as_deref().and_then(day)?,
-            ))
-        })
-        .collect();
-    out.lift = lift(&firsts, &churned, &adopted, today);
-    let mut fc = [0i64; 4];
-    let mut fk = [0i64; 4];
-    let (mut nc, mut nk) = (0i64, 0i64);
-    for r in &fr?.rows {
-        let Some(g) = text(r, "distinct_id").and_then(|id| churned.get(&id).copied()) else {
-            continue;
-        };
-        let hits = [
-            int(r, "rage"),
-            int(r, "failed"),
-            int(r, "slow"),
-            int(r, "interrupted"),
-        ];
-        let (cnt, n) = if g {
-            (&mut fc, &mut nc)
-        } else {
-            (&mut fk, &mut nk)
-        };
-        *n += 1;
-        for (i, h) in hits.iter().enumerate() {
-            cnt[i] += i64::from(*h > 0);
-        }
-    }
-    if nc > 0 && nk > 0 {
-        for (i, kind) in [
-            "Rage clicks",
-            "Failed requests",
-            "Slow pages (poor Web Vitals)",
-            INTERRUPTED_KIND,
-        ]
-        .iter()
-        .enumerate()
-        {
-            out.friction.push((
-                (*kind).to_owned(),
-                fc[i] as f64 / nc as f64,
-                fk[i] as f64 / nk as f64,
-            ));
-        }
-    }
-    let mut rels: HashMap<String, (i64, i64)> = HashMap::new();
-    for r in &rel?.rows {
-        if let (Some(id), Some(rl)) = (text(r, "distinct_id"), text(r, "rel"))
-            && let Some(g) = churned.get(&id)
-        {
-            let e = rels.entry(rl).or_default();
-            e.0 += 1;
-            e.1 += i64::from(*g);
-        }
-    }
-    let arrived = rels
-        .values()
-        .fold((0i64, 0i64), |(n, g), (x, y)| (n + x, g + y));
-    let mut br: Vec<(String, i64, f64)> = rels
-        .into_iter()
-        .map(|(k, (n, g))| (k, n, g as f64 / n.max(1) as f64))
-        .collect();
-    br.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    br.truncate(12);
-    out.by_release = br;
-    let mut rr: Vec<(String, i64, f64)> = roles
-        .into_iter()
-        .map(|(k, v)| {
-            let s30 = survival(&v, &[30]).first().map_or(1.0, |x| x.1);
-            (k, v.len() as i64, s30)
-        })
-        .collect();
-    rr.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    rr.truncate(12);
-    out.by_role = rr;
-    out.suggested_from = gaps.len() as i64;
-    if !gaps.is_empty() {
-        gaps.sort_unstable();
-        let p90 = gaps[(gaps.len() - 1) * 9 / 10];
-        out.suggested = [7, 14, 21, 30, 45, 60]
-            .into_iter()
-            .find(|&s| s >= p90)
-            .or(Some(60));
-    }
-    // Last place and errors at the end, churned vs retained.
-    let mut place_c: HashMap<String, i64> = HashMap::new();
-    let mut place_r: HashMap<String, i64> = HashMap::new();
-    let (mut n_c, mut n_r, mut err_c, mut err_r) = (0i64, 0i64, 0i64, 0i64);
-    for r in &l?.rows {
-        let Some(id) = text(r, "distinct_id") else {
-            continue;
-        };
-        let Some(&gone) = churned.get(&id) else {
-            continue;
-        };
-        let place = text(r, "place").unwrap_or_else(|| "(none)".into());
-        let err = int(r, "err") > 0;
-        if gone {
-            n_c += 1;
-            err_c += i64::from(err);
-            *place_c.entry(place).or_default() += 1;
-        } else {
-            n_r += 1;
-            err_r += i64::from(err);
-            *place_r.entry(place).or_default() += 1;
-        }
-    }
-    let mut lp: Vec<(String, i64, f64, f64)> = place_c
-        .into_iter()
-        .map(|(p, n)| {
-            let base = place_r.get(&p).copied().unwrap_or(0) as f64 / n_r.max(1) as f64;
-            (p, n, n as f64 / n_c.max(1) as f64, base)
-        })
-        .collect();
-    lp.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    lp.truncate(10);
-    out.last_place = lp;
-    out.errors_at_end = (
-        err_c as f64 / n_c.max(1) as f64,
-        err_r as f64 / n_r.max(1) as f64,
-    );
-    if n_c > 0 && n_r > 0 {
-        out.friction.insert(
-            0,
-            (
-                "Errors".to_owned(),
-                out.errors_at_end.0,
-                out.errors_at_end.1,
-            ),
-        );
-    }
-    let mut all = comparisons(&out, (nc, nk), (n_c, n_r), arrived);
-    out.compared = all.len();
-    all.truncate(MAX_COMPARISONS);
-    out.comparisons = all;
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used)]
@@ -812,34 +412,17 @@ mod tests {
 
     #[test]
     fn early_adopters_who_stay_rank_their_feature_first() {
-        let today = NaiveDate::from_ymd_opt(2026, 11, 23).unwrap_or_default();
-        let start = today - chrono::Duration::days(60);
-        let mut first = HashMap::new();
-        let mut gone = HashMap::new();
-        let mut adopted = Vec::new();
-        for i in 0..40 {
-            let u = format!("u{i}");
-            first.insert(u.clone(), start);
-            // Half adopt `share` in week 1 and stay; the rest leave.
-            let keeps = i < 20;
-            gone.insert(u.clone(), !keeps);
-            if keeps {
-                adopted.push((
-                    u.clone(),
-                    "share".to_owned(),
-                    start + chrono::Duration::days(3),
-                ));
-            }
-            // Everyone uses `edit`, but late adoption does not count.
-            adopted.push((
-                u.clone(),
-                "edit".to_owned(),
-                start + chrono::Duration::days(if i % 2 == 0 { 2 } else { 30 }),
-            ));
-        }
-        // A user too young to judge is left out.
-        first.insert("new".into(), today - chrono::Duration::days(3));
-        let l = lift(&first, &gone, &adopted, today);
+        // 40 users seen for long enough, half of them gone. Those who took
+        // `share` early stayed; half of the others took `edit` early.
+        let l = lift(
+            &[
+                ("edit".into(), 20, 10),
+                ("share".into(), 20, 0),
+                ("home".into(), 40, 20),
+            ],
+            (40, 20),
+        );
+        assert!(l.iter().all(|x| x.feature != "home"), "nobody to compare");
         assert_eq!(l[0].feature, "share");
         assert_eq!((l[0].adopters, l[0].non_adopters), (20, 20));
         assert!((l[0].churn_non - 1.0).abs() < 1e-9 && l[0].churn_adopters < 1e-9);
@@ -877,27 +460,13 @@ mod tests {
         assert!(v2.interval.is_some_and(|(lo, hi)| lo < 0.0 && hi > 0.5));
     }
 
-    /// The caller's limits, both when both are given; none lists everyone
-    /// who has not churned.
     #[test]
-    fn quiet_users_are_those_the_caller_asks_for() {
-        assert!(Quiet::default().keeps(0, 10, 0));
-        let q = Quiet {
-            idle_days: Some(8),
-            min_drop: Some(1),
+    fn a_limit_nobody_can_meet_is_refused() {
+        let idle = |d| Quiet {
+            idle_days: Some(d),
+            min_drop: None,
         };
-        assert!(q.keeps(9, 2, 10));
-        assert!(!q.keeps(3, 2, 10), "seen too recently");
-        assert!(!q.keeps(9, 10, 10), "as active as before");
-        assert!(q.check().is_ok());
-        assert!(
-            Quiet {
-                idle_days: Some(-1),
-                min_drop: None
-            }
-            .check()
-            .is_err()
-        );
+        assert!(idle(8).check().is_ok() && idle(-1).check().is_err());
     }
 
     #[test]

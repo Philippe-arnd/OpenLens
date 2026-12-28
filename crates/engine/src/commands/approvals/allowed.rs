@@ -2,8 +2,8 @@
 //! commands, as small as possible: only what makes something public,
 //! sends data outside or changes what the app's users see (the mood
 //! check, #1083, D-177; a standing order, #1090, D-234; the project's
-//! GitHub repository, D-254). Each request is checked by the target command's
-//! own parser and checks when it is filed and again when a person
+//! GitHub repository, D-254). Each request is checked by the target
+//! command's own parser and checks when it is filed and again when a person
 //! approves it, described in one plain sentence written here (never the
 //! agent's words), and run as the approving person.
 //!

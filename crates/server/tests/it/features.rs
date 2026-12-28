@@ -727,6 +727,29 @@ async fn goals_part_two_guardrails_objectives_and_the_api() {
     assert!(digest.contains("## Goals"), "{digest}");
 }
 
+/// #1188: who came back is counted under the roles the map names, as the
+/// churn report counts them.
+#[tokio::test]
+async fn win_back_flags_follow_the_roles_of_the_map() {
+    let h = harness();
+    let meta = &h.state.meta;
+    let map = "roles:\n  - key: staff\n    match: [owner]\nfeatures:\n  - key: notes\n    name: Notes\n    entry: { routes: ['/notes'] }\n";
+    meta.save_feature_map("default", map).unwrap();
+    let back = r#"{"key":"back","enabled":true,"rollout":100,"users":["u1"]}"#;
+    meta.save_flag("default", "back", back).unwrap();
+    let body = serde_json::json!({ "key": h.key, "batch": [
+        {"event": "$pageview", "distinct_id": "u1", "properties": {"$pathname": "/notes", "$role": "owner"}}
+    ]});
+    post(&h, "/capture", body.to_string().into_bytes(), false).await;
+    openlens_server::flush_now(&h.state).unwrap();
+    for (role, active) in [("staff", 1), ("owner", 0)] {
+        let uri = format!("/api/projects/default/churn/flags?role={role}");
+        let text = body_text(get(&h, &uri, None, true).await).await;
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["flags"][0]["treated_active"], active, "{role}: {text}");
+    }
+}
+
 #[tokio::test]
 async fn churn_part_two_cancels_exports_and_win_back_flags() {
     let h = harness();
@@ -750,7 +773,7 @@ async fn churn_part_two_cancels_exports_and_win_back_flags() {
     let mut batch = Vec::new();
     // "=evil": quiet for 10 of 14 days and slowing down.
     for d in [27, 26, 25, 20, 18, 10] {
-        batch.push(serde_json::json!({"event": "$pageview", "distinct_id": "=evil,\"x\"", "timestamp": ts(d), "properties": {"$pathname": "/notes"}}));
+        batch.push(serde_json::json!({"event": "$pageview", "distinct_id": "=evil,\"x\"", "timestamp": ts(d), "properties": {"$pathname": "/notes", "$role": "owner"}}));
     }
     batch.push(serde_json::json!({"event": "$identify", "distinct_id": "=evil,\"x\"", "timestamp": ts(27), "properties": {"$role": "owner"}}));
     // "quitter" cancels explicitly, yesterday.

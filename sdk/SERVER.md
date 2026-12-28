@@ -67,6 +67,8 @@ $ol->capture((string) $user->id, 'invoice_sent'); // sent at the end of the requ
 
 PHP has no background thread: events are sent when 50 are queued and at the end of the request. Under PHP-FPM, that happens after the response if the app calls `fastcgi_finish_request()`.
 
+**When OpenLens does not answer,** a call gives up after 5 seconds. The `timeout` option changes it: milliseconds in Node, seconds in Python, Ruby and PHP, a duration (`Timeout`) in Go. The error goes to `onError` (`on_error` in Python and Ruby, `OnError` in Go), and a flag that could not be checked is off.
+
 ## Server errors, route stats and runtime health (Node)
 
 ```js
@@ -177,7 +179,7 @@ In a web framework, call it from the framework's own error-reporting hook (one p
 
 ## Subscriptions
 
-For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server.
+For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token does not follow a redirect to another host.
 
 ```js
 const ol = new OpenLens({ host, key, token: process.env.OPENLENS_BILLING_TOKEN, project: "shop" });
