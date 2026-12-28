@@ -299,7 +299,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "vitals",
                 effect: Effect::ReadOnly,
-                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating and thresholds, the worst pages, the p75 per device class, the elements most often behind slow measurements, the dominant cause and what to do. For TTFB, where the time went: the visitor's network, the connection, redirects, the proxy or the app.",
+                description: "Web Vitals explained (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating and thresholds, the pages with the most slow measurements, the p75 per device class, the elements most often behind them, the part that takes the most time with its share and sample, and what is known to help. For TTFB, the slow measurements by their largest part (connection, redirects, server), the visitors' networks and the p95 of the app's own routes, to compare.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"}}))}),
             },
             ToolSpec {

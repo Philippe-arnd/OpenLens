@@ -170,11 +170,29 @@ fn speed(p: &PageHealth) -> (String, &'static str, String) {
             },
             p.cause
                 .as_ref()
-                .map_or_else(|| "Slow".to_owned(), |c| c.sentence.clone()),
+                .map_or_else(|| "Slow".to_owned(), slow_in_numbers),
         ),
         "not measured" => ("—".to_owned(), "", "Not measured".to_owned()),
         NOT_READ => ("—".to_owned(), "", "Could not be read right now".to_owned()),
         _ => (v, "", String::new()),
+    }
+}
+
+/// Why a page is slow, with the share of that part and its sample.
+fn slow_in_numbers(c: &openlens_engine::feature_health::SlowCause) -> String {
+    match c.share {
+        Some(share) if c.samples > 0 => format!(
+            "{} ({:.0}% of the load in {} slow {})",
+            c.sentence,
+            share * 100.0,
+            c.samples,
+            if c.samples == 1 {
+                "measurement"
+            } else {
+                "measurements"
+            }
+        ),
+        _ => c.sentence.clone(),
     }
 }
 

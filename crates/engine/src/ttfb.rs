@@ -1,23 +1,19 @@
 //! Where a slow first byte went (#958). The browser SDK breaks TTFB down
 //! (`$wait`, `$dns`, `$connect`, `$tls`, `$server`) and says how the
 //! visitor's network looked (`$network`, `$rtt`) when the browser tells.
-//! Each slow TTFB measurement is put down to one cause with fixed rules,
-//! in this order:
+//! Each slow TTFB measurement is counted under its largest part:
 //!
-//! 1. the visitor's network is slow (`$network` 2g or 3g, or `$rtt` at
-//!    least [`SLOW_RTT_MS`]): **network**;
-//! 2. `$server` (request sent to first byte: the proxy and the app) is at
-//!    least [`SERVER_SHARE`] of TTFB: **server**. When the server SDK
-//!    sends route stats, a `$server` [`PROXY_RATIO`] times the p95 of the
-//!    app's own GET routes or more is the **proxy** or the infrastructure
-//!    in front of the app, else the app;
-//! 3. `$dns + $connect` is at least [`SETUP_SHARE`] of TTFB:
-//!    **connection** setup (a cold connection, DNS, TLS);
-//! 4. else the largest part: `$wait` is **redirects** (and service worker
-//!    or HTTP cache), the others as above.
+//! - `$wait` is **redirects** (and service worker or HTTP cache);
+//! - `$dns + $connect` is the **connection** (TLS included);
+//! - `$server` (request sent to first byte: the proxy and the app) is the
+//!   **server** side.
 //!
 //! A measurement without the parts (an older SDK) is **unknown**: never
-//! guessed. The keys are those of TTFB's causes in [`crate::vitals`].
+//! guessed. No limit says that a network is slow or that the proxy is to
+//! blame (D-200, D-253): the network types, the round trip and, next to the
+//! median server time, the p95 of the app's own GET routes are given, and
+//! the reader compares them. The keys of the parts are those of TTFB's
+//! possible causes in [`crate::vitals`].
 //!
 //! The same is given per page ([`pages`], #971): the pages with the most
 //! slow first bytes, each with its share per cause and median parts, its
@@ -39,22 +35,9 @@ pub mod pages;
 
 pub use pages::PageTtfb;
 
-/// From this share of TTFB spent between the request leaving and the
-/// first byte, the server side (proxy and app) is the cause.
-pub const SERVER_SHARE: f64 = 0.6;
-/// From this share of TTFB spent on DNS and the connection (TLS included),
-/// setting up the connection is the cause.
-pub const SETUP_SHARE: f64 = 0.5;
-/// A round trip this long or longer is a slow visitor network.
-pub const SLOW_RTT_MS: f64 = 300.0;
-/// The effective connection types of a slow visitor network.
-pub const SLOW_NETWORKS: [&str; 3] = ["slow-2g", "2g", "3g"];
-/// A `$server` this many times the app's GET p95 or more is time spent in
-/// front of the app (proxy, load balancer), not in it.
-pub const PROXY_RATIO: f64 = 4.0;
 /// Slow measurements read at most.
 pub const MAX_SAMPLES: usize = 5000;
-/// The cause of a measurement without the parts.
+/// The part of a measurement sent without the parts.
 pub const UNKNOWN: &str = "unknown";
 
 /// One slow TTFB measurement and its parts, in ms.
@@ -78,77 +61,63 @@ pub struct Sample {
     pub path: Option<String>,
 }
 
-impl Sample {
-    fn slow_network(&self) -> bool {
-        self.network
-            .as_deref()
-            .is_some_and(|n| SLOW_NETWORKS.contains(&n))
-            || self.rtt.is_some_and(|r| r >= SLOW_RTT_MS)
-    }
-}
-
-/// The cause of one measurement (the rules of the module), before the
-/// server side is split into proxy and app.
-pub fn classify(s: &Sample) -> &'static str {
+/// The largest part of one measurement: `redirects`, `connection`,
+/// `server`, or [`UNKNOWN`] without the parts.
+pub fn largest(s: &Sample) -> &'static str {
     let (Some(wait), Some(dns), Some(connect), Some(server)) = (s.wait, s.dns, s.connect, s.server)
     else {
         return UNKNOWN;
     };
-    if s.slow_network() {
-        return "network";
-    }
     let setup = dns + connect;
-    let total = s.ttfb.max(wait + setup + server).max(1.0);
-    if server / total >= SERVER_SHARE {
+    if server >= setup && server >= wait {
         "server"
-    } else if setup / total >= SETUP_SHARE {
-        "connection"
-    } else if wait >= setup && wait >= server {
-        "redirects"
-    } else if setup >= server {
+    } else if setup >= wait {
         "connection"
     } else {
-        "server"
+        "redirects"
     }
 }
 
-/// In plain words, for a cause key.
-pub fn label(cause: &str) -> &'static str {
-    match cause {
-        "network" => "the visitor's slow network",
-        "connection" => "setting up the connection (DNS, TCP, TLS on a cold connection)",
+/// In plain words, for a part's key.
+pub fn label(part: &str) -> &'static str {
+    match part {
+        "connection" => "connection setup (DNS, TCP and TLS on a cold connection)",
         "server" => "the server side (the proxy and the app)",
-        "proxy" => {
-            "the proxy or infrastructure in front of the app (the app's own routes answer fast)"
+        "redirects" => {
+            "the wait before the request (redirects, a service worker or the HTTP cache)"
         }
-        "app" => "the app's own server work",
-        "redirects" => "redirects, a service worker or the HTTP cache before the request",
         _ => "unknown (sent by a browser SDK that does not break TTFB down)",
     }
 }
 
-/// In a few words, for a cause key: a table cell.
-pub fn short(cause: &str) -> &'static str {
-    match cause {
-        "network" => "visitor's network",
+/// In a few words, for a part's key: a table cell.
+pub fn short(part: &str) -> &'static str {
+    match part {
         "connection" => "connection setup",
         "server" => "server side",
-        "proxy" => "proxy",
-        "app" => "app",
         "redirects" => "redirects",
         _ => "unknown",
     }
 }
 
-/// Share of the slow measurements put down to one cause.
+/// The slow measurements one part is the largest of.
 #[derive(Debug, Clone, Serialize)]
-pub struct CauseShare {
-    /// `network`, `connection`, `server`, `redirects` or `unknown`.
-    pub cause: &'static str,
+pub struct LargestPart {
+    /// `connection`, `server`, `redirects` or `unknown`.
+    pub part: &'static str,
     /// In plain words.
     pub label: &'static str,
     /// Share of the slow measurements, 0-1.
     pub share: f64,
+    /// Slow measurements.
+    pub samples: i64,
+}
+
+/// The slow measurements on one type of network.
+#[derive(Debug, Clone, Serialize)]
+pub struct NetworkCount {
+    /// `effectiveType`, as the browser says it: `4g`, `3g`…
+    pub network: String,
     /// Slow measurements.
     pub samples: i64,
 }
@@ -173,15 +142,19 @@ pub struct TtfbBreakdown {
     pub slow_samples: i64,
     /// Those that carry the parts.
     pub with_parts: i64,
-    /// Per cause, most first (`unknown` included).
-    pub causes: Vec<CauseShare>,
+    /// Per largest part, most first (`unknown` included).
+    pub parts: Vec<LargestPart>,
     /// Median parts of the slow measurements that carry them.
     pub median_ms: Option<MedianParts>,
-    /// When the server side leads and the server SDK sends route stats:
-    /// `proxy` or `app`. `None`: no route stats to tell them apart.
-    pub server_side: Option<&'static str>,
+    /// The visitors' networks, when the browser says, most first.
+    pub networks: Vec<NetworkCount>,
+    /// The median round trip the browser estimated, ms, when it says.
+    pub median_rtt_ms: Option<f64>,
     /// The p95 of the app's GET routes over the same days, ms, when known:
-    /// of the page's own route when [`TtfbBreakdown::route`] is set.
+    /// of the page's own route when [`TtfbBreakdown::route`] is set. Read
+    /// when the server side is the largest part most often, to compare with
+    /// the median server time: far below it, the time goes in front of the
+    /// app.
     pub app_get_p95_ms: Option<f64>,
     /// The GET route template the server side was compared with (a
     /// page's, #971); `None`: every GET route of the app pooled.
@@ -191,9 +164,6 @@ pub struct TtfbBreakdown {
     /// [`pages::MAX_PAGES`]; empty inside a page's own breakdown.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<PageTtfb>,
-    /// The leading cause is the connection or the visitor's network: not
-    /// the app's code, so no release caused it.
-    pub not_the_app: bool,
 }
 
 impl TtfbBreakdown {
@@ -204,118 +174,91 @@ impl TtfbBreakdown {
         }
         let mut counts: HashMap<&'static str, i64> = HashMap::new();
         for s in samples {
-            *counts.entry(classify(s)).or_default() += 1;
+            *counts.entry(largest(s)).or_default() += 1;
         }
         let n = samples.len() as i64;
-        let mut causes: Vec<CauseShare> = counts
+        let mut parts: Vec<LargestPart> = counts
             .into_iter()
-            .map(|(cause, k)| CauseShare {
-                cause,
-                label: label(cause),
+            .map(|(part, k)| LargestPart {
+                part,
+                label: label(part),
                 share: k as f64 / n as f64,
                 samples: k,
             })
             .collect();
-        causes.sort_by(|a, b| b.samples.cmp(&a.samples).then_with(|| a.cause.cmp(b.cause)));
-        let timed: Vec<&Sample> = samples.iter().filter(|s| classify(s) != UNKNOWN).collect();
+        parts.sort_by(|a, b| b.samples.cmp(&a.samples).then_with(|| a.part.cmp(b.part)));
+        let timed: Vec<&Sample> = samples.iter().filter(|s| largest(s) != UNKNOWN).collect();
         let median_ms = (!timed.is_empty()).then(|| MedianParts {
             wait: median(timed.iter().filter_map(|s| s.wait).collect()),
             dns: median(timed.iter().filter_map(|s| s.dns).collect()),
             connect: median(timed.iter().filter_map(|s| s.connect).collect()),
             server: median(timed.iter().filter_map(|s| s.server).collect()),
         });
-        let mut out = Self {
+        let mut seen: HashMap<&str, i64> = HashMap::new();
+        for t in samples.iter().filter_map(|s| s.network.as_deref()) {
+            *seen.entry(t).or_default() += 1;
+        }
+        let mut networks: Vec<NetworkCount> = seen
+            .into_iter()
+            .map(|(network, samples)| NetworkCount {
+                network: network.to_owned(),
+                samples,
+            })
+            .collect();
+        networks.sort_by(|a, b| {
+            b.samples
+                .cmp(&a.samples)
+                .then_with(|| a.network.cmp(&b.network))
+        });
+        let rtt: Vec<f64> = samples.iter().filter_map(|s| s.rtt).collect();
+        Some(Self {
             slow_samples: n,
             with_parts: timed.len() as i64,
-            causes,
+            parts,
             median_ms,
-            server_side: None,
+            networks,
+            median_rtt_ms: (!rtt.is_empty()).then(|| median(rtt)),
             app_get_p95_ms: None,
             route: None,
             pages: Vec::new(),
-            not_the_app: false,
-        };
-        out.not_the_app = matches!(out.leading(), Some("connection" | "network"));
-        Some(out)
+        })
     }
 
-    /// The cause of most slow measurements, once enough of them carry the
-    /// parts to say ([`crate::insights::MIN_GROUP`]).
+    /// The part that is the largest most often, over the measurements that
+    /// carry the parts, however few ([`TtfbBreakdown::with_parts`]).
+    pub fn heaviest(&self) -> Option<&LargestPart> {
+        self.parts.iter().find(|p| p.part != UNKNOWN)
+    }
+
+    /// The key of [`TtfbBreakdown::heaviest`].
     pub fn leading(&self) -> Option<&'static str> {
-        if self.with_parts < crate::insights::MIN_GROUP {
-            return None;
-        }
-        self.causes
-            .iter()
-            .find(|c| c.cause != UNKNOWN)
-            .map(|c| c.cause)
+        self.heaviest().map(|p| p.part)
     }
 
-    /// The key of the leading cause in TTFB's causes: the server side
-    /// split into `proxy` when the route stats say so.
-    pub fn cause_key(&self) -> Option<&'static str> {
-        match (self.leading()?, self.server_side) {
-            ("server", Some("proxy")) => Some("proxy"),
-            (c, _) => Some(c),
-        }
-    }
-
-    /// The leading cause, the server side split into `proxy` or `app`
-    /// when the route stats say which: what a page's cell shows.
-    pub fn side(&self) -> Option<&'static str> {
-        match (self.leading()?, self.server_side) {
-            ("server", Some(side)) => Some(side),
-            (c, _) => Some(c),
-        }
-    }
-
-    /// Split the server side with the p95 of the app's GET routes.
-    pub fn with_routes(self, app_get_p95: Option<f64>) -> Self {
-        self.compared_with(app_get_p95, None)
-    }
-
-    /// Split the server side with the p95 of `route` (a GET route
+    /// Put next to the server time the p95 of `route` (a GET route
     /// template), or of every GET route pooled when `route` is `None`.
     pub fn compared_with(mut self, app_get_p95: Option<f64>, route: Option<String>) -> Self {
         self.app_get_p95_ms = app_get_p95;
         self.route = route;
-        if let (Some("server"), Some(p95), Some(m)) =
-            (self.leading(), app_get_p95, self.median_ms.as_ref())
-        {
-            self.server_side = Some(if m.server >= PROXY_RATIO * p95.max(1.0) {
-                "proxy"
-            } else {
-                "app"
-            });
-        }
         self
     }
 
-    /// One sentence: where the time went, or that it is unknown.
+    /// In words: the part that is the largest most often, the medians, the
+    /// app's own routes and the networks; or that it is unknown.
     pub fn sentence(&self) -> String {
-        let Some(lead) = self.leading() else {
-            return if self.with_parts == 0 {
-                format!(
-                    "Where the time of the {} slow first bytes went is unknown: they were sent by a browser SDK older than the breakdown (OpenLens 0.14). A `/c.js` install gets it with the server upgrade, an npm install with @openlens-obs/web 0.14 or later; the measurements sent since carry it.",
-                    self.slow_samples
-                )
-            } else {
-                format!(
-                    "Too few slow first bytes carry the breakdown to say where the time went ({} of {}).",
-                    self.with_parts, self.slow_samples
-                )
-            };
+        let Some(lead) = self.heaviest() else {
+            return format!(
+                "Where the time of the {} slow first bytes went is unknown: they were sent by a browser SDK older than the breakdown (OpenLens 0.14). A `/c.js` install gets it with the server upgrade, an npm install with @openlens-obs/web 0.14 or later; the measurements sent since carry it.",
+                self.slow_samples
+            );
         };
-        let share = self
-            .causes
-            .iter()
-            .find(|c| c.cause == lead)
-            .map_or(0.0, |c| c.share);
-        let who = match (lead, self.server_side) {
-            ("server", Some(side)) => label(side),
-            _ => label(lead),
-        };
-        let mut s = format!("{:.0}% of the slow first bytes: {who}.", share * 100.0);
+        let mut s = format!(
+            "In {} of the {} slow first bytes ({:.0}%), the largest part is {}.",
+            lead.samples,
+            self.slow_samples,
+            lead.share * 100.0,
+            lead.label
+        );
         if let Some(m) = &self.median_ms {
             s.push_str(&format!(
                 " Median of their parts: connection setup {:.0} ms, server {:.0} ms, waiting before the request {:.0} ms.",
@@ -324,7 +267,7 @@ impl TtfbBreakdown {
                 m.wait
             ));
         }
-        if let (Some(p95), Some(_)) = (self.app_get_p95_ms, self.server_side) {
+        if let Some(p95) = self.app_get_p95_ms {
             match &self.route {
                 Some(r) => s.push_str(&format!(
                     " Its route GET {r} answers in {p95:.0} ms at p95."
@@ -334,8 +277,17 @@ impl TtfbBreakdown {
                 )),
             }
         }
-        if self.not_the_app {
-            s.push_str(" This is not the app's code: no release caused it.");
+        if !self.networks.is_empty() {
+            let of: Vec<String> = self
+                .networks
+                .iter()
+                .map(|n| format!("{} {}", n.network, n.samples))
+                .collect();
+            s.push_str(&format!(" Visitors' networks: {}", of.join(", ")));
+            if let Some(rtt) = self.median_rtt_ms {
+                s.push_str(&format!(", median round trip {rtt:.0} ms"));
+            }
+            s.push('.');
         }
         s
     }
@@ -447,7 +399,11 @@ pub(crate) async fn breakdown(
         Vec::new()
     };
     let pooled = pooled_p95(&gets);
-    let mut b = b.with_routes(pooled);
+    let mut b = if server_led(&b) {
+        b.compared_with(pooled, None)
+    } else {
+        b
+    };
     b.pages = by_page
         .into_iter()
         .map(|(path, page)| pages::compare(path, page, &gets, pooled))
@@ -472,25 +428,19 @@ mod tests {
     }
 
     #[test]
-    fn each_part_points_to_its_cause() {
+    fn each_measurement_counts_under_its_largest_part() {
         assert_eq!(
-            classify(&timed(1500.0, 5.0, 300.0, 1100.0, 20.0)),
+            largest(&timed(1500.0, 5.0, 300.0, 1100.0, 20.0)),
             "connection"
         );
-        assert_eq!(classify(&timed(1500.0, 5.0, 10.0, 30.0, 1400.0)), "server");
+        // The largest, however small its lead (D-253).
+        assert_eq!(largest(&timed(1500.0, 5.0, 100.0, 640.0, 755.0)), "server");
         assert_eq!(
-            classify(&timed(1500.0, 900.0, 10.0, 100.0, 300.0)),
+            largest(&timed(1500.0, 900.0, 10.0, 100.0, 300.0)),
             "redirects"
         );
-        let mut slow = timed(1500.0, 5.0, 10.0, 30.0, 1400.0);
-        slow.network = Some("3g".into());
         assert_eq!(
-            classify(&slow),
-            "network",
-            "a slow network explains the rest"
-        );
-        assert_eq!(
-            classify(&Sample {
+            largest(&Sample {
                 ttfb: 1500.0,
                 ..Sample::default()
             }),
@@ -499,32 +449,59 @@ mod tests {
         );
     }
 
+    /// A 3g visitor is counted, and hides nothing: the part stays the one
+    /// measured.
     #[test]
-    fn cold_connections_are_not_the_app() {
+    fn the_networks_are_counted_next_to_the_parts() {
+        let on = |network: &str, rtt: f64| Sample {
+            network: Some(network.into()),
+            rtt: Some(rtt),
+            ..timed(1500.0, 5.0, 10.0, 30.0, 1400.0)
+        };
+        let v = [on("3g", 400.0), on("4g", 50.0), on("4g", 60.0)];
+        let b = TtfbBreakdown::of(&v).unwrap();
+        assert_eq!(b.leading(), Some("server"));
+        let seen: Vec<(&str, i64)> = b
+            .networks
+            .iter()
+            .map(|n| (n.network.as_str(), n.samples))
+            .collect();
+        assert_eq!(seen, [("4g", 2), ("3g", 1)]);
+        assert_eq!(b.median_rtt_ms, Some(60.0));
+        assert!(b.sentence().contains("4g 2, 3g 1"), "{}", b.sentence());
+    }
+
+    #[test]
+    fn cold_connections_lead_with_their_share_and_sample() {
         let mut v: Vec<Sample> = (0..10)
             .map(|_| timed(1500.0, 5.0, 300.0, 1100.0, 20.0))
             .collect();
         v.push(timed(1500.0, 5.0, 10.0, 30.0, 1400.0));
-        let b = TtfbBreakdown::of(&v).unwrap().with_routes(None);
-        assert_eq!(b.cause_key(), Some("connection"));
-        assert!(b.not_the_app);
-        assert!(b.causes[0].share > b.causes[1].share);
-        assert!(b.sentence().contains("not the app"), "{}", b.sentence());
+        let b = TtfbBreakdown::of(&v).unwrap();
+        let lead = b.heaviest().unwrap();
+        assert_eq!((lead.part, lead.samples), ("connection", 10));
+        assert!(b.parts[0].share > b.parts[1].share);
+        assert!(b.sentence().contains("10 of the 11"), "{}", b.sentence());
+        // One measurement is enough to say what it is made of.
+        let one = TtfbBreakdown::of(&v[..1]).unwrap();
+        assert_eq!((one.leading(), one.with_parts), (Some("connection"), 1));
     }
 
     #[test]
-    fn a_slow_server_is_split_by_the_routes_when_they_are_known() {
+    fn a_slow_server_is_put_next_to_the_apps_own_routes() {
         let v: Vec<Sample> = (0..10)
             .map(|_| timed(1500.0, 5.0, 10.0, 30.0, 1400.0))
             .collect();
         let b = TtfbBreakdown::of(&v).unwrap();
-        assert!(!b.not_the_app);
-        assert_eq!(b.clone().with_routes(None).cause_key(), Some("server"));
-        assert_eq!(b.clone().with_routes(Some(25.0)).cause_key(), Some("proxy"));
-        let app = b.with_routes(Some(1300.0));
-        assert_eq!(
-            (app.cause_key(), app.server_side),
-            (Some("server"), Some("app"))
+        assert!(!b.sentence().contains("p95"));
+        // Neither the proxy nor the app is named: both times are given.
+        let fast = b.compared_with(Some(25.0), None);
+        assert_eq!(fast.leading(), Some("server"));
+        assert_eq!(fast.app_get_p95_ms, Some(25.0));
+        let said = fast.sentence();
+        assert!(
+            said.contains("server 1400 ms") && said.contains("25 ms at p95"),
+            "{said}"
         );
     }
 
@@ -537,7 +514,7 @@ mod tests {
             })
             .collect();
         let b = TtfbBreakdown::of(&v).unwrap();
-        assert!(b.leading().is_none() && b.median_ms.is_none() && !b.not_the_app);
+        assert!(b.leading().is_none() && b.median_ms.is_none() && b.networks.is_empty());
         assert!(b.sentence().contains("unknown"));
         assert!(TtfbBreakdown::of(&[]).is_none());
     }

@@ -3,7 +3,7 @@
 use super::{Insight, MIN_GROUP};
 
 /// Slow pages, from the vitals already on the board. The next step is the
-/// vital's first action (#408), after its dominant cause when known.
+/// vital's first action (#408), that of its heaviest part when known.
 pub(crate) fn slow_pages(vitals: &[crate::Vital], why: &[crate::VitalReport]) -> Option<Insight> {
     let v = vitals
         .iter()
@@ -25,11 +25,10 @@ pub(crate) fn slow_pages(vitals: &[crate::Vital], why: &[crate::VitalReport]) ->
             .and_then(|r| r.worst_pages.first())
             .map_or_else(String::new, |p| format!(" Start with {}.", p.path)),
     };
-    // A slow first byte spent on the connection or the visitor's network is
-    // not the app's code (#958): said so, and ranked lower.
-    let ttfb = report.and_then(|r| r.ttfb.as_ref());
-    let where_ = ttfb.map_or_else(String::new, |t| format!(". {}", t.sentence()));
-    let not_app = ttfb.is_some_and(|t| t.not_the_app);
+    // Where the slow first bytes went (#958), in numbers.
+    let where_ = report
+        .and_then(|r| r.ttfb.as_ref())
+        .map_or_else(String::new, |t| format!(". {}", t.sentence()));
     Some(Insight {
         kind: "slow_pages",
         title: format!(
@@ -42,7 +41,7 @@ pub(crate) fn slow_pages(vitals: &[crate::Vital], why: &[crate::VitalReport]) ->
             v.samples
         ),
         next_step: format!("{first}{worst}"),
-        score: (v.samples as f64).sqrt() * if not_app { 0.2 } else { 0.5 },
+        score: (v.samples as f64).sqrt() * 0.5,
         subject: v.name.clone(),
         figure: None,
         app_outcomes: Vec::new(),

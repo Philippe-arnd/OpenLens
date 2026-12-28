@@ -109,9 +109,9 @@ Generated from `crates/engine/src/vitals.rs`; a test fails when this section and
 | **FCP** (First Contentful Paint) | How long until anything at all (text, an image, a background) appears: the time the visitor stares at a blank screen. | ≤ 1.8 s | > 3.0 s |
 | **TTFB** (Time to First Byte) | How long until the server starts answering the page request: everything else on the page waits for it. | ≤ 800 ms | > 1.8 s |
 
-A vital that is not good opens *Why and what to do* on the board: for LCP, INP and CLS, the worst pages at p75 (pages with at least 8 measurements in the last 7 days), then the causes and actions below, most likely first. For LCP, when TTFB is measured on the same pages and is more than half of LCP, the cause TTFB's breakdown names (the connection, redirects, the server side…) comes first, else that the first byte is slow, with no cause named. A vital measured fewer than 8 times is too few to rate: no cause and no action.
+A vital that is not good opens *Why and what to do* on the board: for LCP, INP and CLS, the pages with the most measurements beyond the good limit in the last 7 days, with their p75 and their count, then the causes and actions below, those of the part that weighs most first. The rating is the published one whatever the sample: read the number of measurements next to it. For LCP without its parts, the first byte is compared with the rest on the pages where TTFB is measured too: when it is the larger, what leads TTFB's breakdown (the connection, redirects, the server side) comes first, else that the first byte is slow, with no cause named.
 
-The SDK also says where each vital comes from (raw facts, no text): the element (a short CSS selector), LCP's resource path and four parts, INP's interaction type and three parts, the element that moved most for CLS, and the device class. When at least 8 slow measurements of the worst pages carry the parts, the part that weighs most picks the cause, and the elements most often behind them are listed:
+The SDK also says where each vital comes from (raw facts, no text): the element (a short CSS selector), LCP's resource path and four parts, INP's interaction type and three parts, the element that moved most for CLS, and the device class. When slow measurements of the worst pages carry the parts, the one that weighs most is given with its share and its count (`heaviest_part`), what is known to make it long comes first, and the elements most often behind them are listed:
 
 - LCP waiting for the first byte: The server is slow to send the first byte of the page.
 - LCP load delay (the element's resource starts downloading late): The main image is found late: added by a script, lazy-loaded, or queued behind other downloads.
@@ -121,33 +121,33 @@ The SDK also says where each vital comes from (raw facts, no text): the element 
 - INP processing (the event handlers run): The code that answers a click or key press does too much at once.
 - INP presentation (drawing the next frame): Drawing the next frame takes long.
 
-**LCP: likely causes and what to do**
+**LCP: possible causes and what to do**
 
 1. The main image is found late: added by a script, lazy-loaded, or queued behind other downloads. Preload the main image (or put it in the HTML itself, not added by a script), do not lazy-load it, and give it fetchpriority="high".
 2. The main image takes long to download. Make the main image lighter: a modern format, sized for the screen, served from a CDN with long caching.
 3. Styles and scripts keep the browser from drawing the page. Inline the styles the first screen needs and defer the scripts it does not need. Render the first screen on the server instead of in the browser.
 4. The server is slow to send the first byte of the page. Cache the page's HTML (or put a CDN in front of it), remove redirects, and speed up the server work behind the page.
 
-**INP: likely causes and what to do**
+**INP: possible causes and what to do**
 
 1. The page is busy running scripts when the visitor acts. Split long scripts into small tasks that hand control back to the browser, and load third-party scripts later.
 2. The code that answers a click or key press does too much at once. Make the visible change first and move the rest of the work after the next paint (or to a worker).
 3. Drawing the next frame takes long. Keep the page's DOM small, do not read layout right after changing styles, and skip rendering off-screen content (content-visibility).
 
-**CLS: likely causes and what to do**
+**CLS: possible causes and what to do**
 
 1. Images, videos, ads or embeds arrive without space kept for them. Give every image, video and iframe a width and height (or a CSS aspect-ratio), and keep space for ads and embeds.
 2. Content is inserted above what the visitor is reading (banners, late results). Keep the space before the content arrives, or insert it below the visible part or only after a visitor action.
 3. Web fonts swap in and re-flow the text. Preload the main fonts and pick a fallback font of the same size (or font-display: optional).
 4. Animations move elements by changing their position or size. Animate with transform and opacity only.
 
-**FCP: likely causes and what to do**
+**FCP: possible causes and what to do**
 
 1. Styles and scripts in the page head block the first paint. Inline the critical styles, defer or async the scripts, and drop the CSS the page does not use.
 2. The first byte of the page arrives late. Speed up the server response first (see TTFB).
 3. Text stays invisible until the web fonts load. Preload the main fonts and show a fallback font meanwhile (font-display: swap).
 
-**TTFB: likely causes and what to do**
+**TTFB: possible causes and what to do**
 
 1. The server does slow work (database, rendering) before it answers. Cache the page's HTML or the slow queries behind it, and measure where the server time goes.
 2. Visitors are far from the server. Serve the pages from a CDN or a region closer to the visitors.
@@ -156,9 +156,9 @@ The SDK also says where each vital comes from (raw facts, no text): the element 
 5. The visitors' own network is slow (a mobile or weak connection). Nothing in the app to fix: make the first screen lighter so it shows fast on slow networks.
 6. The time goes in front of the app (proxy, load balancer), while the app's own routes answer fast. Check the proxy's buffering, its TLS termination and its connection to the app (a cold upstream connection or a sleeping container).
 
-**Where a slow first byte went** (#958): the browser SDK breaks TTFB down into the wait before the request (redirects, service worker, cache), DNS, the connection (TLS included) and the server side (request sent to first byte: the proxy and the app), and sends the visitor's network type and round trip when the browser knows them. Each slow TTFB measurement is put down to one cause, in this order: a slow visitor network (2g/3g or a round trip of 300 ms or more); the server side when it is at least 60% of TTFB (the proxy in front of the app when that time is 4 times the p95 of the app's own GET routes or more, else the app, when the server SDK sends route stats); connection setup when DNS and the connection are at least 50%; else the largest part. `vitals`, the Pages page and the *Pages feel slow* card show the share per cause and the median parts; a cause on the connection or the visitor's network says it is not the app's code and ranks the card lower. Measurements from an older SDK, without the parts, are "unknown": no cause is guessed.
+**Where a slow first byte went** (#958): the browser SDK breaks TTFB down into the wait before the request (redirects, service worker, cache), DNS, the connection (TLS included) and the server side (request sent to first byte: the proxy and the app), and sends the visitor's network type and round trip when the browser knows them. Each slow TTFB measurement counts under its largest part: the wait before the request (`redirects`), DNS and the connection (`connection`) or the server side (`server`). `vitals`, the Pages page and the *Pages feel slow* card show, per part, the share and the number of slow measurements it is the largest of, the median parts, the visitors' network types with the median round trip and, when the server side leads and the server SDK sends route stats, the p95 of the app's own GET routes. Nothing names the visitor's network, the proxy or the app (D-253): a server median of 1,400 ms next to routes that answer in 25 ms says that the time goes in front of the app, and the reader says so. Measurements from an older SDK, without the parts, are "unknown": no part is guessed.
 
-**Per page** (#971): the same share per cause and median parts for each of the 10 pages with the most slow first bytes (8 at least), in `vitals` (`ttfb.pages`), under *Why and what to do* and in the Pages table's Web Vitals column. A page whose server side leads is compared with the app's GET route that serves it: the route template matching its path (`/products/:id`, `/products/{id}`, a `*` catch-all last), the most specific first. When no route matches, it is compared with every GET route pooled, and the page says so. The parts are read from typed columns written at ingestion (D-153).
+**Per page** (#971): the same for each of the 10 pages with the most slow first bytes, in `vitals` (`ttfb.pages`), under *Why and what to do* and in the Pages table's Web Vitals column. A page whose server side leads is put next to the app's GET route that serves it: the route template matching its path (`/products/:id`, `/products/{id}`, a `*` catch-all last), the most specific first. When no route matches, it is put next to every GET route pooled, and the page says so. The parts are read from typed columns written at ingestion (D-153).
 
 ## Lifecycle
 

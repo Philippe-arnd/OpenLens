@@ -55,7 +55,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/vitals",
         "read",
-        "Web Vitals at p75 with thresholds, worst pages, likely cause and ranked actions.",
+        "Web Vitals at p75 with the published thresholds, the pages with the most slow measurements, the part that takes the most time (`heaviest_part`, with its share and sample) and the actions known to help.",
     ),
     (
         "DELETE",

@@ -369,7 +369,7 @@ pub fn pages(
         Some(p),
         context_bar(p.id, b, f, "/pages", false),
         html! {
-            div.heading { div { h1 { "Pages" } p.muted { "How far people scroll, what they click, where they get frustrated. Last 30 days; Web Vitals: p75 over 7 days, on the slowest pages." } } }
+            div.heading { div { h1 { "Pages" } p.muted { "How far people scroll, what they click, where they get frustrated. Last 30 days; Web Vitals: p75 over 7 days, on the pages with the most slow measurements." } } }
             (crate::vitals::web_vitals(p.id, f, vitals))
             (crate::struggle::section(
                 p.id,
@@ -417,9 +417,9 @@ pub fn pages(
                                     }
                                     " "
                                 }
-                                @if let Some((t, side)) = slow_ttfb.and_then(|t| Some((t, t.breakdown.side()?))) {
+                                @if let Some((t, part)) = slow_ttfb.and_then(|t| Some((t, t.breakdown.leading()?))) {
                                     span.small.muted title=(t.sentence()) {
-                                        "Slow first byte: " (openlens_engine::ttfb::short(side))
+                                        "Slow first byte: " (openlens_engine::ttfb::short(part))
                                     }
                                 }
                             }
