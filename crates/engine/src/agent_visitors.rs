@@ -109,18 +109,20 @@ pub(crate) async fn sessions(
     let q = &q.with_params(&f.params()?);
     let w = f.clause_span(span, now)?;
     let success = crate::board_sessions::success_features(map, None)?;
-    // One task per session and feature with a success event, as people's.
+    // One task per session and feature with a success event, as people's:
+    // a session still open counts for none (D-252).
+    let still = crate::session_over::still("timestamp", now);
     let tasks = match &success {
         Some((keys, done)) => format!(
             "(SELECT session_id, count(*) AS started, sum(CASE WHEN ok > 0 THEN 1 ELSE 0 END) AS completed \
               FROM (SELECT session_id, feature, sum(CASE WHEN {done} THEN 1 ELSE 0 END) AS ok FROM {src} \
                     WHERE {w} AND session_id IS NOT NULL AND feature IN ({keys}) \
-                    GROUP BY session_id, feature) x GROUP BY session_id)"
+                    GROUP BY session_id, feature HAVING {still} = 0) x GROUP BY session_id)"
         ),
         None => format!(
             "(SELECT session_id, 1 AS started, \
               max(CASE WHEN feature IS NOT NULL THEN 1 ELSE 0 END) AS completed FROM {src} \
-              WHERE {w} AND session_id IS NOT NULL GROUP BY session_id)"
+              WHERE {w} AND session_id IS NOT NULL GROUP BY session_id HAVING {still} = 0)"
         ),
     };
     let sql = format!(
