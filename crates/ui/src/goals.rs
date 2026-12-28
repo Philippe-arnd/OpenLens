@@ -421,7 +421,7 @@ pub fn forms(
                 h1 { "Forms" }
                 p.muted { "Last 30 days, " strong { (f.environment) } ". A form starts when someone leaves one of its fields, and is abandoned when the session ends without sending it. Field values are never sent; passwords and masked fields send nothing." }
             } }
-            @if list.iter().any(|x| x.partial) { p.muted.small { "Counted on part of the sessions, each of them whole: there are more than one read returns. The shares hold better than the counts." } }
+            @if list.iter().any(|x| x.partial) { p.muted.small { "Counted on part of the sessions, each of them whole: there are more of them than one read returns. The shares hold better than the counts." } }
             @if list.is_empty() { (empty_state("edit", "No form filled yet: SDK builds from 2026-11-23 on send field events.", None)) }
             @for fm in list {
                 // One table per form (#548): each field's funnel bar is the

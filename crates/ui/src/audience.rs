@@ -90,7 +90,7 @@ pub fn flows(
                 h1 { "Feature flow" }
                 p.muted { "How sessions move between features, last 30 days, " strong { (f.environment) } ": "
                     (compact(flow.sessions)) " sessions, " (compact(flow.succeeded)) " reached a success event. Repeats are merged; 5 steps at most; the 8 widest per step, the rest is Other." }
-                @if flow.partial { p.muted.small { "Measured on part of the sessions, each of them whole: there are more than one read returns. The shares hold better than the counts." } }
+                @if flow.partial { p.muted.small { "Measured on part of the sessions, each of them whole: there are more of them than one read returns. The shares hold better than the counts." } }
             } }
             nav.section-tabs aria-label="View" {
                 a href=(detail_url(p.id, "/flows", f)) aria-current=[(from.is_none() && !to_success).then_some("page")] { "From the start" }
