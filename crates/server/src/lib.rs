@@ -233,6 +233,9 @@ pub fn router(state: AppState) -> Router {
         .merge(findings::routes())
         .merge(accounts::routes())
         .merge(subscriptions::routes())
+        // What the framework refuses under /api answers JSON too (#1188),
+        // before it is compressed.
+        .layer(axum::middleware::from_fn(errpages::refusals))
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are
         // merged after this layer, so their responses stay as they were.

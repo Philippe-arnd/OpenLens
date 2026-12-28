@@ -269,6 +269,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **Agents see every argument a tool reads** (#1188): the MCP tools `accounts` and `feedback` declare `env`, and `record_release` declares `dry_run`.
+- **An issue closed on the local day of an agent ahead of UTC is recorded** (#1188, D-259) instead of refused.
+- **A malformed body or query under `/api` answers `{code, message}` in JSON** (#1188), with the same status, and no longer quotes the value sent.
+- **A win-back flag lists the users the report shows** (#1188): the API and the MCP tools `churn` and `create_winback_flag` follow `env`, `role` and `release`.
 - **`/flags` answers 503 when the server cannot read the flags** (#1186), or the project, its surveys or its feature map. It answered an empty list, and browsers then dropped the flags they had stored.
 - **What could not be read is said, not shown as none** (#1186): the goals, tickets and flags in flight, the goals in the digest, the portfolio, Ask and the change brief, the settings page, and the approval requests across projects.
 - **A share link no longer says it expired when the server could not read it** (#1186), and a shared page with an unread part is not kept.

@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-255). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-259). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -167,7 +167,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-164](D-164.md) | 2026-12-21 | First-party enhancement scripts: 4 kB per file and 20 kB in all | accepted |
 | [D-165](D-165.md) | 2026-12-21 | The value number is task completion (completed ÷ started tasks), else the share of sessions with a completed task; tasks per session is shown, not judged | amended by [D-252](D-252.md) |
 | [D-162](D-162.md) | 2026-12-21 | Short releases are judged together, against the 7 days before | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-210](D-210.md) |
-| [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | amended by [D-211](D-211.md) and [D-254](D-254.md) |
+| [D-166](D-166.md) | 2026-12-21 | OpenLens stops creating tickets: the agent files the issue, OpenLens records its link (`tickets.record`) and measures | amended by [D-211](D-211.md), [D-254](D-254.md) and [D-259](D-259.md) |
 | [D-167](D-167.md) | 2026-12-22 | The stylesheet's budget rises to 28 kB gzipped for the v3 data views | accepted |
 | [D-168](D-168.md) | 2026-12-22 | *Since your visit* keeps each dashboard user's last board view per project and environment, as hashes of what the board showed | amended by [D-212](D-212.md) |
 | [D-169](D-169.md) | 2026-12-22 | A feature's health is one verdict in words (Healthy, Used but painful, Unused, Broken, Not enough data) from five signals with fixed rules; a feature's frictions include every moment on its pages, and frictions take an environment | amended by [D-200](D-200.md), [D-215](D-215.md) |
@@ -238,3 +238,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-253](D-253.md) | 2026-12-28 | The last limits that judged are gone: feedback themes, map health (no score), slow pages, routes over weeks, flags and variants, jobs and the board's colours give values, difference, interval and sample; the constants that stay are listed with their reason (#1149); amends D-086, D-109, D-121, D-153, D-158, D-175, D-185, D-195, D-200, D-218, D-235 | accepted |
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
+| [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |

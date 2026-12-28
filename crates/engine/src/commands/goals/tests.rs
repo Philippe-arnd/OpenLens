@@ -112,7 +112,7 @@ fn unreadable_goals_are_refused_and_kept() {
     };
     push().unwrap();
     push().unwrap();
-    assert_eq!(load(&meta, &p).len(), 2, "added to the list as it is");
+    assert_eq!(stored(&meta, &p).unwrap().len(), 2, "added to the list as it is");
     meta.set_project_setting(&p, GOALS, "[{").unwrap();
     assert!(matches!(push(), Err(Error::Storage(_))));
     assert!(read::<Goal>(&meta, &p, GOALS).is_err());
