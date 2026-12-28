@@ -137,19 +137,6 @@ pub struct Running {
     pub cohort: Option<FlagCohort>,
 }
 
-impl Running {
-    /// The smaller p-value of the cohort's two tests (errors, and the
-    /// value number, D-165).
-    #[must_use]
-    pub fn p(&self) -> Option<f64> {
-        let c = self.cohort.as_ref()?;
-        match (c.p_errors, c.p_value) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
-    }
-}
-
 /// What is in flight for `project`, next to the board `b` (whose flag
 /// cohorts it reuses).
 #[must_use]
@@ -365,7 +352,8 @@ mod tests {
         let keys: Vec<&str> = d.flags.iter().map(|f| f.key.as_str()).collect();
         assert_eq!(keys, ["seen", "quiet"]);
         assert!(d.flags[0].cohort.is_some() && d.flags[1].cohort.is_none());
-        assert!(d.flags[0].p() < Some(crate::stats::ALPHA));
+        let seen = d.flags[0].cohort.as_ref().unwrap();
+        assert_eq!(seen.p_errors, Some(0.01));
     }
 
     #[test]

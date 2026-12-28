@@ -96,7 +96,7 @@ impl Candidate {
             },
             difference: Some(a - b),
             interval: stats::difference(ka, na, kb, nb),
-            p: stats::two_proportions_from(1, a, na, b, nb),
+            p: stats::two_proportions(a, na, b, nb),
             sessions: Vec::new(),
         })
     }

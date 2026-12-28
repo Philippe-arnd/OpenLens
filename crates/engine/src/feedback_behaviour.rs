@@ -83,7 +83,7 @@ impl Compared {
             others,
             difference: a - b,
             interval: stats::difference(theme.0, theme.1, others.0, others.1),
-            p: stats::two_proportions_from(1, a, theme.1, b, others.1),
+            p: stats::two_proportions(a, theme.1, b, others.1),
         }
     }
 }

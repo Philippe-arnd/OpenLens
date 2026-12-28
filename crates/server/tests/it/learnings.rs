@@ -49,7 +49,9 @@ async fn a_ticket_shows_its_prediction_next_to_its_conclusion() {
     let page = body_text(get(&h, "/p/default/tickets", Some(&admin), false).await).await;
     assert!(page.contains("An agent predicted, 70% sure"), "{page}");
     assert!(page.contains("(wrong)") && page.contains("Carts stay empty."));
-    assert!(page.contains("not enough judged predictions"));
+    // (0.7 − 0)² over the only judged one; no person predicted.
+    assert!(page.contains("0.49") && page.contains("over 1 judged prediction"));
+    assert!(page.contains("no judged prediction yet"), "{page}");
 
     let (_, token) = h
         .state

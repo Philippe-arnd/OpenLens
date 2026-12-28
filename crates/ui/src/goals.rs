@@ -413,9 +413,8 @@ pub fn forms(
                         h2 { (icon("task")) span.mono { (fm.form) } span.muted.small { " · " (fm.path) } }
                         p.form-sum {
                             strong { (compact(fm.starts)) } " started · " strong { (compact(fm.submits)) } " sent · "
-                            span class={ "status " (if fm.abandonment() > 0.5 { "bad" } else if fm.abandonment() > 0.25 { "warn" } else { "good" }) } { (pct(fm.abandonment())) " abandoned" }
+                            strong { (pct(fm.abandonment())) } " abandoned"
                             @if fm.submits > 0 { " · " (duration(fm.median_secs)) " to fill (median)" }
-                            @if fm.starts < 20 { " " span.chip title="Under 20 starts: the rates move a lot" { "low sample" } }
                         }
                     },
                     cols: &[

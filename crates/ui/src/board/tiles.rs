@@ -14,12 +14,15 @@ use crate::*;
 
 /// How a number moved.
 pub(crate) struct Delta {
-    /// `good`, `bad` or `flat`.
+    /// `good` or `bad` when the range of the change leaves out zero, else
+    /// `flat` (D-253).
     pub(crate) tone: &'static str,
-    /// `up`, `down` or `right` (flat).
+    /// `up`, `down` or `right` (the same).
     pub(crate) glyph: &'static str,
     /// The signed change: "+12%", "−0.4 pts".
     pub(crate) text: String,
+    /// The 95% range of the change, in words, when it is known.
+    pub(crate) range: Option<String>,
 }
 
 /// `d` with its sign, a real minus.
@@ -27,49 +30,81 @@ fn signed(d: f64, decimals: usize) -> String {
     format!("{d:+.decimals$}").replacen('-', "−", 1)
 }
 
-/// `now` against `before`. `points`: shares compared in percentage
-/// points, else the relative change. `higher_good`: up is better. None
-/// when there is nothing to compare with.
-pub(crate) fn delta(now: f64, before: f64, higher_good: bool, points: bool) -> Option<Delta> {
-    if !now.is_finite() || !before.is_finite() {
+/// A count or an amount against the one before, as a relative change. It has
+/// no range, so an arrow and no colour. None when there is nothing to
+/// compare with.
+pub(crate) fn delta(now: f64, before: f64) -> Option<Delta> {
+    if !now.is_finite() || !before.is_finite() || before <= 0.0 {
         return None;
     }
-    let (text, flat) = if points {
-        let d = (now - before) * 100.0;
-        let decimals = if d.abs() < 10.0 { 1 } else { 0 };
-        (format!("{} pts", signed(d, decimals)), d.abs() < 0.5)
-    } else {
-        if before <= 0.0 {
-            return None;
-        }
-        let d = (now - before) / before * 100.0;
-        (format!("{}%", signed(d, 0)), d.abs() < 5.0)
-    };
-    if flat {
-        return Some(Delta {
-            tone: "flat",
-            glyph: "right",
-            text,
-        });
-    }
-    let up = now > before;
+    let d = (now - before) / before * 100.0;
     Some(Delta {
-        tone: if up == higher_good { "good" } else { "bad" },
-        glyph: if up { "up" } else { "down" },
-        text,
+        tone: "flat",
+        glyph: arrow(d, d.abs() < 0.5),
+        text: format!("{}%", signed(d, 0)),
+        range: None,
     })
 }
 
-/// A delta: icon, signed change, and the verdict in words for screen
-/// readers (the colour says it to the eye).
+/// The arrow of a change; `same` when it is shown as 0.
+fn arrow(d: f64, same: bool) -> &'static str {
+    if same {
+        "right"
+    } else if d > 0.0 {
+        "up"
+    } else {
+        "down"
+    }
+}
+
+/// `k` of `n` against `was_k` of `was_n`, in points, with the 95% range of
+/// the change. It is better or worse only when that range leaves out zero.
+/// `higher_good`: up is better.
+fn share_delta(now: (i64, i64), was: (i64, i64), higher_good: bool) -> Option<Delta> {
+    let (low, high) = openlens_engine::stats::difference(now.0, now.1, was.0, was.1)?;
+    let d = (now.0 as f64 / now.1 as f64 - was.0 as f64 / was.1 as f64) * 100.0;
+    let decimals = if d.abs() < 10.0 { 1 } else { 0 };
+    Some(Delta {
+        tone: if low <= 0.0 && high >= 0.0 {
+            "flat"
+        } else if (d > 0.0) == higher_good {
+            "good"
+        } else {
+            "bad"
+        },
+        glyph: arrow(d, d.abs() < 0.05),
+        text: format!("{} pts", signed(d, decimals)),
+        range: Some(format!(
+            "95% range of the change: {} to {} points",
+            signed(low * 100.0, 1),
+            signed(high * 100.0, 1)
+        )),
+    })
+}
+
+/// The sessions with an error, of all.
+fn failed(s: &openlens_engine::Sessions) -> (i64, i64) {
+    ((s.error_rate * s.count as f64).round() as i64, s.count)
+}
+
+/// A delta: icon, signed change, and in words, for screen readers and on
+/// hover, what the colour or the arrow says, with the range.
 pub(crate) fn delta_mark(d: &Delta) -> Markup {
     let word = match d.tone {
         "good" => "better",
         "bad" => "worse",
-        _ => "about the same",
+        _ => match d.glyph {
+            "up" => "up",
+            "down" => "down",
+            _ => "the same",
+        },
     };
+    let title = d
+        .range
+        .as_ref()
+        .map_or_else(|| word.to_owned(), |r| format!("{word}. {r}"));
     html! {
-        span class={ "delta " (d.tone) } title=(word) {
+        span class={ "delta " (d.tone) } title=(title) {
             (icon(d.glyph)) (d.text) span.sr-only { " (" (word) ")" }
         }
     }
@@ -255,6 +290,7 @@ fn mood_tile(m: &openlens_engine::mood_score::MoodScore, period: &str) -> Kpi {
             tone: "flat",
             glyph,
             text: format!("{} pts", signed(d.score, 0)),
+            range: None,
         };
         let was = format!(
             "was {}; the difference is {} to {}",
@@ -292,16 +328,13 @@ pub(super) fn outcomes(
     let against = compared.map(|w| format!("vs the {} before", super::days_before(w)));
     let now = &b.sessions;
     let period = |fixed: &str| super::period(b, fixed);
-    let moved = |now: f64, then: f64, up_good: bool| {
-        Some((delta(now, then, up_good, false)?, against.clone()?))
-    };
+    let moved = |now: f64, then: f64| Some((delta(now, then)?, against.clone()?));
     // Reach: the window's users (#613), else the last 30 days' (MAU).
     let reach = match &b.window {
         Some(w) => Kpi {
             value: html! { (compact(w.current.users)) },
             sub: reach_sub(b, f, &period("")),
-            moved: compared
-                .and_then(|p| moved(w.current.users as f64, p.previous.users as f64, true)),
+            moved: compared.and_then(|p| moved(w.current.users as f64, p.previous.users as f64)),
             graded: None,
             more: None,
         },
@@ -345,15 +378,25 @@ pub(super) fn outcomes(
                     .filter(|_| r.value.completion == v.completion)
                     .and_then(|then| {
                         Some((
-                            delta(rate, then, true, true)?,
+                            share_delta(
+                                (v.completed, v.started),
+                                (r.value.completed, r.value.started),
+                                true,
+                            )?,
                             format!("{}: {}", r.release, pct(then)),
                         ))
                     }),
                 None => compared.and_then(|p| {
                     let then = p.previous.sessions.value;
-                    then.rate
-                        .filter(|_| then.completion == v.completion)
-                        .and_then(|then| Some((delta(rate, then, true, true)?, against.clone()?)))
+                    if then.completion != v.completion {
+                        return None;
+                    }
+                    let d = share_delta(
+                        (v.completed, v.started),
+                        (then.completed, then.started),
+                        true,
+                    )?;
+                    Some((d, against.clone()?))
                 }),
             };
             let sub = if v.completion {
@@ -422,7 +465,7 @@ pub(super) fn outcomes(
         moved: compared.and_then(|p| {
             let was = p.previous.sessions.error_rate;
             Some((
-                delta(now.error_rate, was, false, true)?,
+                share_delta(failed(now), failed(&p.previous.sessions), false)?,
                 format!("was {}", pct(was)),
             ))
         }),
@@ -480,7 +523,7 @@ pub(super) fn outcomes(
         Kpi {
             value: html! { (compact(p.upgrades)) },
             sub,
-            moved: delta(p.upgrades as f64, p.prev_upgrades as f64, true, false).map(|d| {
+            moved: delta(p.upgrades as f64, p.prev_upgrades as f64).map(|d| {
                 (
                     d,
                     format!("was {} the 30 days before", compact(p.prev_upgrades)),

@@ -506,7 +506,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/jobs",
         "read",
-        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed, slower), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when it counts as missed, and its usual duration; and whether jobs count in availability. Alerts by itself: a failed run, and one missed on a declared schedule.",
+        "Jobs that check in (`jobs.list`): per job its state (learning, ok, missed, failed), last check-in, status and duration, the gap expected between runs (declared with `expectEvery` or learned: the median gap, after 3 gaps), when a declared run counts as missed, and its usual duration, with no word on a run that is late or slow; and whether jobs count in availability. Alerts by itself: a failed run, and one missed on a declared schedule.",
     ),
     (
         "POST",

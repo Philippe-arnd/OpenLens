@@ -8,6 +8,7 @@
 //! are empty, one row says it for the three. On a share link
 //! the actions and the issue links, which need a login, are left out.
 
+use crate::features::difference_words;
 use crate::*;
 use openlens_engine::commands::in_flight::{GoalProgress, InFlight, Measured, Running, Stage};
 
@@ -192,12 +193,14 @@ fn flag(r: &Running) -> Markup {
             span.small {
                 @match &r.cohort {
                     Some(c) => {
-                        "Sessions with errors " (pct(c.with.error_rate)) " with it, " (pct(c.without.error_rate)) " without; "
+                        "Sessions with errors " (pct(c.with.error_rate)) " with it, " (pct(c.without.error_rate)) " without: "
+                        (difference_words(c.with.error_rate - c.without.error_rate, c.errors_interval(), c.p_errors))
                         @if let (Some(w), Some(o)) = (c.with.value.rate, c.without.value.rate) {
-                            (if c.with.value.completion { "task completion " } else { "sessions with a completed task " })
-                            (pct(w)) " vs " (pct(o)) " · "
+                            "; " (if c.with.value.completion { "task completion " } else { "sessions with a completed task " })
+                            (pct(w)) " vs " (pct(o)) ": "
+                            (difference_words(w - o, c.value_interval(), c.p_value))
                         }
-                        (confidence(r.p()))
+                        "."
                     }
                     None => { span.muted { "No session carried it in the last 30 days yet." } }
                 }
@@ -223,21 +226,6 @@ fn flags(pid: &str, d: &InFlight) -> Markup {
         (more(d.more_flags))
     };
     row("release", &title, body, Some((href, "Flags")))
-}
-
-/// A p-value in words: whether the difference can be trusted yet.
-fn confidence(p: Option<f64>) -> Markup {
-    match p {
-        None => {
-            html! { span.muted title="Fewer than 30 sessions on one side" { "too few sessions" } }
-        }
-        Some(p) if p < openlens_engine::stats::ALPHA => {
-            html! { strong title=(format!("p = {p:.3}")) { "significant" } }
-        }
-        Some(p) => {
-            html! { span.muted title=(format!("p = {p:.3}")) { "not yet (p = " (format!("{p:.2}")) ")" } }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -323,15 +311,16 @@ mod tests {
             issue: (12, "https://github.com/o/r/issues/12".into()),
             stage,
         };
-        let stats = |error_rate: f64, tasks: f64| CohortStats {
+        let stats = |error_rate: f64, tasks: f64, sessions: i64| CohortStats {
+            sessions,
             error_rate,
             tasks_per_session: tasks,
             ..CohortStats::default()
         };
-        let cohort = |flag: &str, p: f64| FlagCohort {
+        let cohort = |flag: &str, n: i64, p: f64| FlagCohort {
             flag: flag.into(),
-            with: stats(0.021, 2.6),
-            without: stats(0.034, 2.4),
+            with: stats(0.021, 2.6, n),
+            without: stats(0.034, 2.4, n),
             p_errors: Some(p),
             p_tasks: None,
             p_value: None,
@@ -356,12 +345,12 @@ mod tests {
                     Running {
                         key: "new-cart".into(),
                         rollout: 20,
-                        cohort: Some(cohort("new-cart", 0.001)),
+                        cohort: Some(cohort("new-cart", 10_000, 0.004)),
                     },
                     Running {
                         key: "dark-nav".into(),
                         rollout: 50,
-                        cohort: Some(cohort("dark-nav", 0.4)),
+                        cohort: Some(cohort("dark-nav", 40, 0.4)),
                     },
                 ],
                 ..InFlight::default()
@@ -404,7 +393,8 @@ mod tests {
             t.contains(r#"href="https://github.com/o/r/issues/12""#),
             "{t}"
         );
-        // Flags: both sides of each cohort and whether it can be trusted.
+        // Flags: both sides of each cohort, the difference, its interval
+        // and its p, with no word on them.
         let f = &rs[2];
         let (first, second) = f.split_at(f.find("dark-nav").unwrap());
         assert!(
@@ -412,10 +402,18 @@ mod tests {
             "{first}"
         );
         assert!(
-            first.contains("significant") && !first.contains("not yet"),
+            first.contains("−1.3 points (−") && first.contains("p = 0.004"),
             "{first}"
         );
-        assert!(second.contains("not yet"), "{second}");
+        // A few sessions: the interval holds zero, and it is still given.
+        assert!(
+            second.contains("−1.3 points (−") && second.contains(" to +"),
+            "{second}"
+        );
+        assert!(!first.contains(" to +"), "{first}");
+        for word in ["significant", "not yet", "too few"] {
+            assert!(!rs[2].contains(word), "{word}: {}", rs[2]);
+        }
         // Populated rows keep their sentences out: no empty-state titles.
         assert!(
             !html.contains("No goal yet") && !html.contains("No flag running"),

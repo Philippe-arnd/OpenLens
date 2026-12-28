@@ -33,8 +33,8 @@ pub(crate) fn calibration(all: &[Calibration], predicted: bool) -> Markup {
                     li {
                         (c.author.group()) ": "
                         @match c.brier {
-                            Some(b) => { strong { (format!("{b:.2}")) } ", over " (c.judged) " judged predictions" }
-                            None => { "not enough judged predictions (" (c.judged) " of the " (c.needed) " needed)" }
+                            Some(b) => { strong { (format!("{b:.2}")) } ", over " (c.judged) " judged prediction" @if c.judged != 1 { "s" } }
+                            None => { "no judged prediction yet" }
                         }
                     }
                 } }

@@ -414,15 +414,30 @@ pub(crate) fn role_matrix(
     }
 }
 
+/// A difference of two shares with its 95% interval and its p-value:
+/// "+3.1 points (−0.4 to +6.6), p = 0.041". Numbers, and no word on them
+/// (D-253).
+pub(crate) fn difference_words(d: f64, interval: Option<(f64, f64)>, p: Option<f64>) -> String {
+    let n = |v: f64| format!("{:+.1}", v * 100.0).replacen('-', "−", 1);
+    let mut out = format!("{} points", n(d));
+    if let Some((low, high)) = interval {
+        out.push_str(&format!(" ({} to {})", n(low), n(high)));
+    }
+    match p {
+        Some(p) if p < 0.001 => out.push_str(", p < 0.001"),
+        Some(p) => out.push_str(&format!(", p = {p:.3}")),
+        None => {}
+    }
+    out
+}
+
 /// One "vs baseline" cell of the variant readout.
-pub(crate) fn versus(baseline: bool, p: Option<f64>, significant: bool) -> Markup {
+pub(crate) fn versus(against: Option<&openlens_engine::ArmDifference>) -> Markup {
     html! {
-        @if baseline { span.muted { "—" } }
-        @else { @match p {
-            None => span.muted { "too few" },
-            Some(p) if significant => { span.status.good { "differs" } " p=" (format!("{p:.3}")) },
-            Some(p) => { span.muted { "no clear difference" } " p=" (format!("{p:.3}")) },
-        } }
+        @match against {
+            None => span.muted { "—" },
+            Some(a) => (difference_words(a.difference, Some(a.interval), a.p)),
+        }
     }
 }
 

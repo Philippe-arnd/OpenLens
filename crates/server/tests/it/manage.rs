@@ -716,7 +716,7 @@ async fn landings_get_a_channel_and_only_the_referrer_host_is_kept() {
     assert!(
         page.contains("search")
             && page.contains("email")
-            && page.contains("low sample")
+            && !page.contains("low sample")
             && !page.contains(" style=")
     );
     assert_eq!(

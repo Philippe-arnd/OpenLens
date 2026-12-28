@@ -2,18 +2,16 @@
 //!
 //! Large-sample tests on sessions: a two-proportion z-test for rates (share
 //! of sessions with an error) and Welch's test with the normal approximation
-//! for means (tasks per session). Both are two-sided. With fewer than 30
-//! sessions on a side the result is `None`: too small to say.
+//! for means (tasks per session). Both are two-sided, and given whatever the
+//! sample (D-253): next to a p-value the caller shows both sizes and the
+//! interval of the difference ([`difference`]), which says how little a few
+//! sessions tell.
 //!
 //! A family that tests many candidates at once (every feature, every
-//! role, every flag) holds its p-values to a Benjamini–Hochberg cutoff at
-//! a [`FDR`] false discovery rate rather than to [`ALPHA`] each
-//! ([`fdr_cutoff`], D-109), so a big app does not get findings by chance.
+//! role, every flag) comes with its Benjamini–Hochberg cutoff at a [`FDR`]
+//! false discovery rate ([`fdr_cutoff`], D-109). It is information: it hides
+//! and names nothing (D-218).
 
-/// Fewest sessions per side before a test is run.
-pub const MIN_SESSIONS: i64 = 30;
-/// Threshold under which a difference is called significant.
-pub const ALPHA: f64 = 0.05;
 /// False discovery rate a family is held to (Benjamini–Hochberg, D-109).
 pub const FDR: f64 = 0.05;
 
@@ -35,15 +33,9 @@ pub fn p_from_z(z: f64) -> f64 {
 }
 
 /// Two-proportion z-test: rates `p1` over `n1` sessions vs `p2` over `n2`.
+/// None without one on each side, or when both rates are 0 or 1.
 pub fn two_proportions(p1: f64, n1: i64, p2: f64, n2: i64) -> Option<f64> {
-    two_proportions_from(MIN_SESSIONS, p1, n1, p2, n2)
-}
-
-/// The same test with `min` per side instead of [`MIN_SESSIONS`]: the
-/// board's user cohorts, which already need
-/// [`crate::insights::MIN_GROUP`] users on each side (D-109).
-pub fn two_proportions_from(min: i64, p1: f64, n1: i64, p2: f64, n2: i64) -> Option<f64> {
-    if n1 < min.max(1) || n2 < min.max(1) {
+    if n1 < 1 || n2 < 1 {
         return None;
     }
     let (n1f, n2f) = (n1 as f64, n2 as f64);
@@ -55,9 +47,10 @@ pub fn two_proportions_from(min: i64, p1: f64, n1: i64, p2: f64, n2: i64) -> Opt
     Some(p_from_z((p1 - p2) / se))
 }
 
-/// Welch's test for two means with standard deviations `s1`, `s2`.
+/// Welch's test for two means with standard deviations `s1`, `s2`. None
+/// under 2 on a side: one value has no spread.
 pub fn two_means(m1: f64, s1: f64, n1: i64, m2: f64, s2: f64, n2: i64) -> Option<f64> {
-    if n1 < MIN_SESSIONS || n2 < MIN_SESSIONS {
+    if n1 < 2 || n2 < 2 {
         return None;
     }
     let se = (s1 * s1 / n1 as f64 + s2 * s2 / n2 as f64).sqrt();
@@ -135,6 +128,9 @@ pub fn wilson(k: i64, n: i64) -> Option<(f64, f64)> {
 mod tests {
     use super::*;
 
+    /// The usual level of one test alone.
+    const ALPHA: f64 = 0.05;
+
     /// Which of `ps` are discoveries at false discovery rate `q`.
     fn benjamini_hochberg(ps: &[f64], q: f64) -> Vec<bool> {
         let cut = fdr_cutoff(ps, q);
@@ -190,8 +186,17 @@ mod tests {
         assert!(two_proportions(0.10, 1000, 0.05, 1000).unwrap() < 0.001);
         // 6% vs 5% over 100 each: could be chance.
         assert!(two_proportions(0.06, 100, 0.05, 100).unwrap() > 0.5);
-        // Too small to say.
-        assert!(two_proportions(0.5, 10, 0.1, 1000).is_none());
+        // A few sessions give a p-value too, and an interval that says how
+        // wide the doubt is; nobody on a side gives none.
+        assert!(two_proportions(0.5, 10, 0.1, 1000).is_some());
+        let wide = |n: i64| {
+            let (lo, hi) = difference(n / 2, n, 100, 1000).unwrap();
+            hi - lo
+        };
+        assert!(wide(10) > 2.0 * wide(100));
+        assert!(two_proportions(0.5, 0, 0.1, 1000).is_none());
+        // One value has no spread.
+        assert!(two_means(2.0, 0.0, 1, 1.5, 1.0, 400).is_none());
         // 2.0 vs 1.5 tasks, sd 1, 400 sessions each: significant.
         assert!(two_means(2.0, 1.0, 400, 1.5, 1.0, 400).unwrap() < 0.001);
         assert!(two_means(1.55, 1.0, 50, 1.5, 1.0, 50).unwrap() > 0.5);

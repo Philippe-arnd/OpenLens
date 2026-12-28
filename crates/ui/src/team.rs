@@ -299,44 +299,34 @@ pub fn heatmap_overlay(p: &ProjectInfo<'_>, path: &str, session: &str) -> Markup
     )
 }
 
-/// A week's change as the board's delta (#551): an icon, the signed
-/// change, the verdict in words for screen readers. `higher_good`: up is
-/// better (users, sessions), down is better (errors).
-fn digest_delta(x: &openlens_engine::Delta, higher_good: bool) -> Markup {
+/// A week's change as the board's delta (#551): an icon and the signed
+/// change. Counts have no range, so an arrow and no colour (D-253).
+fn digest_delta(x: &openlens_engine::Delta) -> Markup {
     match x.change() {
         None => html! { span.delta.flat title="nothing last week to compare with" { "—" } },
         Some(c) => {
-            let flat = c.abs() < 0.005;
-            let (tone, glyph, word) = if flat {
-                ("flat", "right", "about the same")
-            } else if (c > 0.0) == higher_good {
-                ("good", if c > 0.0 { "up" } else { "down" }, "better")
+            let (glyph, text) = if c.abs() < 0.005 {
+                ("right", "same".to_owned())
             } else {
-                ("bad", if c > 0.0 { "up" } else { "down" }, "worse")
+                (
+                    if c > 0.0 { "up" } else { "down" },
+                    format!("{:+.0}%", c * 100.0).replacen('-', "−", 1),
+                )
             };
-            let text = if flat {
-                "same".to_owned()
-            } else {
-                format!("{:+.0}%", c * 100.0).replacen('-', "−", 1)
-            };
-            html! {
-                span class={ "delta " (tone) } title=(word) {
-                    (icon(glyph)) (text) span.sr-only { " (" (word) ")" }
-                }
-            }
+            html! { span.delta.flat { (icon(glyph)) (text) } }
         }
     }
 }
 
 /// One read-only KPI tile of the digest: this week, and the change
 /// against last week.
-fn digest_tile(label: &str, x: &openlens_engine::Delta, higher_good: bool) -> Markup {
+fn digest_tile(label: &str, x: &openlens_engine::Delta) -> Markup {
     html! {
         div.kpi-slot {
             div.card.kpi {
                 div.kpi-head { span { (label) } }
                 div.kpi-mid { div.kpi-value { (compact(x.now)) } }
-                div.kpi-foot { (digest_delta(x, higher_good)) span { "vs " (compact(x.before)) " last week" } }
+                div.kpi-foot { (digest_delta(x)) span { "vs " (compact(x.before)) " last week" } }
             }
         }
     }
@@ -368,7 +358,7 @@ fn task_row(
                 @if added {
                     span.delta.flat title="not in the map last week" { "—" }
                 } @else {
-                    (digest_delta(x, true))
+                    (digest_delta(x))
                 }
             }
         }
@@ -399,10 +389,10 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                 (crate::digest_story::decisions(p.id, d))
                 (crate::digest_story::story(d))
                 section.kpis aria-label="Key numbers" {
-                    (digest_tile("Active users", &d.users, true))
-                    (digest_tile("All visitors", &d.visitors, true))
-                    (digest_tile("Sessions", &d.sessions, true))
-                    (digest_tile("Errors", &d.errors, false))
+                    (digest_tile("Active users", &d.users))
+                    (digest_tile("All visitors", &d.visitors))
+                    (digest_tile("Sessions", &d.sessions))
+                    (digest_tile("Errors", &d.errors))
                 }
                 @if !d.tasks.is_empty() {
                     (crate::features::table_card(

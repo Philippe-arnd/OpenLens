@@ -173,7 +173,7 @@ Every tool is available as an MCP tool (`openlens-cli mcp`) and over the HTTP AP
 | An upgrade stopped our alerts: which do we want back? | `alert_rules { view: drafts }`: the `was-…` drafts hold the former values; `status` counts those left in `stopped_alerts` | per draft, with the owner: `set_alert_rule` with `state: active`, or `action: dismiss` |
 | Promise an availability (SLO) (*ops*) | `set_availability_target { target: 0.999 }`, then `availability`: budget spent and left, burn rate; an alert when it is spent | `set_alerts { budget_spent }`; to be told days ahead, a rule on `error_budget` |
 | A deploy or migration will take the app down (*ops*) | `set_maintenance { action: schedule, minutes, text }` right before, `{ action: end, id }` after: no alert during it, not counted against availability | `maintenance` |
-| Did the cron and background jobs run? (*ops*) | `jobs`: per job its state (learning, ok, missed, failed, slower), last check-in, schedule (declared or learned) and usual time. A failure and a missed declared schedule alert | `check_in { slug, expect_every }`, `set_jobs { remove }`; for a late or slow run, a rule on `job_gap` or `job_time` |
+| Did the cron and background jobs run? (*ops*) | `jobs`: per job its state (learning, ok, missed on a declared schedule, failed), last check-in and duration, schedule (declared or learned) and usual time. A failure and a missed declared schedule alert | `check_in { slug, expect_every }`, `set_jobs { remove }`; for a late or slow run, a rule on `job_gap` or `job_time` |
 | Anything else | `sql` (read-only DataFusion on `events`) | prune with `date >= 'YYYY-MM-DD'` |
 | Deep, offline analysis | `openlens-cli export --from --to --out events.jsonl` (raw events, day by day) | your own tools |
 

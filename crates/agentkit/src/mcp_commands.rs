@@ -237,7 +237,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "jobs",
             effect: Effect::ReadOnly,
-            description: "Cron and background jobs that check in (POST /check-in/<key>/<slug>, or checkIn in a server SDK): per job its state (learning, ok, missed: no check-in for 1.5 times its usual gap, failed: its last check-in said error, slower: its last run took twice its usual time or more), last check-in, status and duration, the gap expected (declared with expectEvery, or learned: the median gap once there are 3), when it counts as missed, and its usual duration; and whether jobs count in availability. An alert by itself: a failed run, and a run missed on a declared schedule (job:<slug>:failed|missed, announced once). Late on a learned schedule, or slower: only with an alert rule (measures job_gap and job_time).",
+            description: "Cron and background jobs that check in (POST /check-in/<key>/<slug>, or checkIn in a server SDK): per job its state (learning, ok, missed: no check-in for 1.5 times the gap it declared, failed: its last check-in said error), last check-in, status and duration, the gap expected (declared with expectEvery, or learned: the median gap once there are 3), when a declared run counts as missed, and its usual duration; and whether jobs count in availability. An alert by itself: a failed run, and a run missed on a declared schedule (job:<slug>:failed|missed, announced once). Late on a learned schedule, or slower: only with an alert rule (measures job_gap and job_time).",
             input_schema: json!({"type":"object","properties":proj()}),
         },
         ToolSpec {
@@ -300,7 +300,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "churn",
             effect: Effect::ReadOnly,
-            description: "Who leaves and why (report): churn rate, net change, churned per week, survival and median lifetime, the last feature or page before leaving, errors on the last day, what differs between those who left and those who stayed (`comparisons`, each with both sizes, the difference and its range), a suggested churn_after_days, and the quiet users your `idle_days` and `min_drop` keep (everyone who has not churned without them, 100 at most, `quiet_matched` counts them); and the win-back flags made from such a list, with how many treated and held-out users were active in the last 7 days (winback_flags).",
+            description: "Who leaves and why (report): churn rate, net change, churned per week, survival and median lifetime, the last feature or page before leaving, errors on the last day, what differs between those who left and those who stayed (`comparisons`, each with both sizes, the difference and its range), a suggested churn_after_days with the number of gaps between active days it rests on (`suggested_from`), and the quiet users your `idle_days` and `min_drop` keep (everyone who has not churned without them, 100 at most, `quiet_matched` counts them); and the win-back flags made from such a list, with how many treated and held-out users were active in the last 7 days (winback_flags).",
             input_schema: json!({"type":"object","properties":with(json!({
                 "idle_days":{"description":"Quiet users: without activity for this many days or more, 0 to 90","type":"integer","minimum":0,"maximum":90},
                 "min_drop":{"description":"Quiet users: active on this many fewer days or more in the last churn window than in the one before, 0 to 90","type":"integer","minimum":0,"maximum":90}

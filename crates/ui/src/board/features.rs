@@ -29,32 +29,28 @@ fn always_finding(pid: &str, key: &str) -> String {
 }
 
 /// A feature's users in the window against the days before: "↑ 6%",
-/// "Steady" within 5 %, "2× more", "New"; nothing to compare with
-/// without a window.
+/// "Same", "2× more", "New"; nothing to compare with without a window. A
+/// count has no range, so it has an arrow and no colour (D-253).
 fn change(users: Option<(i64, i64)>) -> Markup {
     let Some((now, before)) = users else {
         return html! { span.muted { "—" } };
     };
-    let (tone, text) = if before <= 0 {
-        if now > 0 {
-            ("good", "New".to_owned())
-        } else {
-            ("flat", "—".to_owned())
-        }
+    let text = if before <= 0 {
+        if now > 0 { "New" } else { "—" }.to_owned()
     } else {
         let r = now as f64 / before as f64;
         let d = (r - 1.0) * 100.0;
         if r >= 2.0 {
-            ("good", format!("{r:.0}× more"))
-        } else if d.abs() < 5.0 {
-            ("flat", "Steady".to_owned())
+            format!("{r:.0}× more")
+        } else if d.abs() < 0.5 {
+            "Same".to_owned()
         } else if d > 0.0 {
-            ("good", format!("↑ {d:.0}%"))
+            format!("↑ {d:.0}%")
         } else {
-            ("bad", format!("↓ {:.0}%", -d))
+            format!("↓ {:.0}%", -d)
         }
     };
-    html! { span class={ "delta " (tone) } { (text) } }
+    html! { span.delta.flat { (text) } }
 }
 
 /// "Used by this week" for the default window, else "Used by".
