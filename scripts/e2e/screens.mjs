@@ -281,6 +281,8 @@ for (const [p, title] of noJsPages) {
 await nj.goto(`${server}/me/appearance`);
 const before = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
 const next = before === "dark" ? "light" : "dark";
+// The form opens behind the card's Edit button, a native popover (#1049).
+await nj.click("button[popovertarget='look-edit']:not([popovertargetaction=hide])");
 // Click the option's label, as a person does: its swatch covers the radio.
 await nj.click(`form[action='/me/appearance'] label:has(input[name=theme][value=${next}])`);
 await Promise.all([nj.waitForNavigation(), nj.click("form[action='/me/appearance'] button[type=submit]")]);
