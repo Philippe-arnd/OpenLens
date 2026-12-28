@@ -219,7 +219,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_availability_target",
             effect: Effect::Destructive,
-            description: "Set or remove an environment's availability target over a rolling 30 days: target a share from 0.5 to 0.99999 (0.999 for 99.9%), or null to remove it; env defaults to production. Alerts go out when its error budget is spent or burning fast.",
+            description: "Set or remove an environment's availability target over a rolling 30 days: target a share from 0.5 to 0.99999 (0.999 for 99.9%), or null to remove it; env defaults to production. An alert goes out when its error budget is spent; to be told days ahead, add an alert rule on error_budget (`set_alert_rule`).",
             input_schema: json!({"type":"object","properties":with(json!({
                 "env":{"type":"string"},
                 "target":{"description":"The share of time up to aim for, 0.5 to 0.99999 (0.999 for 99.9%), or null to remove it","type":["number","null"],"minimum":0.5,"maximum":0.99999}

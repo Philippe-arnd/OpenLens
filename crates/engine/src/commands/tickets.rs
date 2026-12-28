@@ -1,8 +1,8 @@
 //! Tickets as commands (#245, #503): close the DMAIC loop. A finding
 //! (insight card, error group, goal, map health finding, regressed
 //! release, slowing route) is drafted as a ticket for a coding agent
-//! (problem, evidence, links, hypothesis, success metric with its check
-//! date, acceptance criteria): `tickets.draft`.
+//! (problem, evidence, links, hypothesis, success metric, acceptance
+//! criteria): `tickets.draft`.
 //!
 //! OpenLens files no issue (D-166). The agent connected through MCP files
 //! it with its own tools, then records its link here (`tickets.record`):
