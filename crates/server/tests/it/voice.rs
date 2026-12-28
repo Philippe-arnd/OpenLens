@@ -632,6 +632,99 @@ async fn the_model_groups_a_features_texts_into_themes_for_admins_only() {
     assert!(!sent.contains("Export number"), "{sent}");
 }
 
+/// A person erased while the model answers: what was sent is not kept, and
+/// the next pass groups the day's texts again, without theirs.
+#[tokio::test]
+async fn a_person_erased_during_a_themes_pass_does_not_stay_in_it() {
+    let h = harness();
+    put_map(
+        &h,
+        "features:\n  - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n",
+    )
+    .await;
+    capture(
+        &h,
+        (0..12)
+            .map(|i| {
+                serde_json::json!({"event": "$feedback", "distinct_id": format!("person-{i}"),
+                    "properties": {"$text": format!("Export number {i} never finishes"), "$about": "export"}})
+            })
+            .collect(),
+    )
+    .await;
+    // A model that answers once told to.
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let answer = Arc::new(tokio::sync::Notify::new());
+    let (s, a, b) = (seen.clone(), asked.clone(), answer.clone());
+    let app = axum::Router::new()
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(move |body: String| {
+                let (seen, asked, answer) = (s.clone(), a.clone(), b.clone());
+                async move {
+                    if body.contains("Export number") {
+                        seen.lock().unwrap().push(body);
+                        asked.notify_one();
+                        answer.notified().await;
+                    }
+                    axum::Json(serde_json::json!({
+                        "choices": [{"message": {"content":
+                            r#"{"themes":[{"id":"new","name":"Exports that never finish","texts":[0,1,2,3,4,5,6,7,8,9,10]}]}"#}}],
+                        "usage": {"prompt_tokens": 100, "completion_tokens": 10}
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/models",
+            axum::routing::get(|| async {
+                axum::Json(serde_json::json!({"data": [{"id": "qwen3"}]}))
+            }),
+        );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    let owner = login_cookie(&h).await;
+    let (s, page) = post_form_body(
+        &h,
+        "/settings/ai",
+        &owner,
+        &format!("action=save&preset=ollama&base_url={base}"),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    assert_eq!(
+        post_form(&h, "/p/default/feedback/themes", &owner, "on=on").await,
+        StatusCode::SEE_OTHER
+    );
+
+    let erase = async {
+        asked.notified().await;
+        let s = post_form(
+            &h,
+            "/p/default/people/person-3/forget",
+            &owner,
+            "confirm=person-3",
+        )
+        .await;
+        answer.notify_one();
+        s
+    };
+    let ((), s) = tokio::join!(openlens_server::feedback_themes_now(&h.state), erase);
+    assert_eq!(s, StatusCode::OK);
+    let sent = body_text(get(&h, "/p/default/feedback/sent", Some(&owner), false).await).await;
+    assert!(!sent.contains("Export number"), "{sent}");
+
+    answer.notify_one();
+    openlens_server::feedback_themes_now(&h.state).await;
+    let bodies = seen.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 2, "the texts are grouped again today");
+    assert!(bodies[0].contains("Export number 3 "), "{}", bodies[0]);
+    assert!(!bodies[1].contains("Export number 3 "), "{}", bodies[1]);
+    assert!(bodies[1].contains("Export number 4 "), "{}", bodies[1]);
+}
+
 /// A fake model that groups by a word (#1128): the texts with "Dark" in
 /// one theme, the others in another. It reads the user's message only:
 /// the system prompt names `<texts>` too.
