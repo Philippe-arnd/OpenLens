@@ -33,7 +33,7 @@
   <img class="logo" src="img/logo.svg" alt="" width="120" height="120">
   <h1><span class="grad">See</span> everything. <span class="grad">Know</span> what's next.<br><span class="grad">Keep</span> it yours.</h1>
   <p class="lead"><strong>The product manager's best assistant, for the 99% of web apps, on your own server.</strong> Self-hosted product analytics and monitoring in one Rust binary, made for the vibecoding world: <strong>your agents wire it in</strong>.</p>
-  <p class="lead">OpenLens sees everything that happens in your app, from every click and error to every release and what users say. It ranks what to do next, drafts the tickets your coding agents ship, and judges every release. An agent deploys and configures it in <strong>one conversation</strong>.</p>
+  <p class="lead">OpenLens sees everything that happens in your app, from every click and error to every release and what users say. It compares every release, shows what your agent concluded and what to do next, and drafts the tickets your coding agents ship. An agent deploys and configures it in <strong>one conversation</strong>.</p>
   <p class="cta">
     <a class="button" href="https://philippe-arnd.github.io/OpenLens/demo/">See the demo</a>
     <a class="button ghost" href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/deploy/README.md">Self-host it</a>
@@ -50,8 +50,8 @@
     <article class="agent"><span class="k">D · Define</span><h3>What is value here?</h3><p>The <b>feature map</b>: features, success moments, roles. Your agents draft it from the code and keep it current.</p></article>
     <article class="core"><span class="k">M · Measure</span><h3>What really happens?</h3><p>One script, a backfill from your database, and every event tagged with its <b>release</b> and <b>environment</b>. Fixed KPI definitions.</p></article>
     <article class="lens"><span class="k">A · Analyze</span><h3>Why, and where first?</h3><p>Every <b>comparison</b> with its sizes and its uncertainty. Your agent concludes, and the board shows its findings.</p></article>
-    <article class="agent"><span class="k">I · Improve</span><h3>What do we change?</h3><p>A card becomes a drafted ticket, a human approves, your agent ships it as a release, optionally behind a flag.</p></article>
-    <article class="core"><span class="k">C · Control</span><h3>Did it work? Does it hold?</h3><p>A <b>verdict on every release</b> written back to GitHub, <b>control charts</b> (mean ± 3σ) on each ticket's metric, goals with projection, alerts.</p></article>
+    <article class="agent"><span class="k">I · Improve</span><h3>What do we change?</h3><p>A finding becomes a drafted ticket, a human approves, your agent ships it as a release, optionally behind a flag.</p></article>
+    <article class="core"><span class="k">C · Control</span><h3>Did it work? Does it hold?</h3><p><b>Every release compared</b>, your agent's finding on it written back to GitHub, <b>control charts</b> (mean ± 3σ) on each ticket's metric, goals with projection, alerts.</p></article>
   </div>
   <p class="note">The loop never ends, by design: what Control measures on this release is what the next cycle defines.</p>
 </section>
@@ -86,7 +86,7 @@
     <article><span class="k">Roles</span><p>“<b>Admins</b> almost never use <b>reports</b>.”</p></article>
     <article><span class="k">Release</span><p>“Release <b>v2</b>: sessions with errors went from <b>3%</b> to <b>33%</b>.”</p></article>
   </div>
-  <p class="note">Every card comes with its evidence, its cohort size and a next step. KPIs have fixed definitions, by role and by release.</p>
+  <p class="note">Every number comes with its sample, every comparison with its range. KPIs have fixed definitions, by role and by release.</p>
 </section>
 
 <section id="agents" class="steps">
@@ -96,7 +96,7 @@
     <li><b>Deploy</b> one binary or one container. No setting required: the admin token and keys generate themselves, and every optional feature is off until you set it.</li>
     <li><b>Your agent wires the app:</b> one script, <code>identify(user, {role})</code>, and a small feature map of features, success moments and roles.</li>
     <li><b>History on day one:</b> it backfills from the app's own database, then checks the wiring.</li>
-    <li><b>The PM gets a login link</b> and opens a board that already ranks what matters.</li>
+    <li><b>The PM gets a login link</b> and opens a board that already holds the numbers.</li>
     <li><b>Agents stay in the loop</b> over MCP: insights, KPI reports, user timelines, errors, flags, surveys and read-only SQL.</li>
   </ol>
 </section>
@@ -106,7 +106,7 @@
   <div class="grid">
     <article><h3>Focus board</h3><p>The measures, then what you or your agent concluded, by the priority you gave, with its date.</p></article>
     <article><h3>KPIs by role and release</h3><p>Active users, stickiness, retention, resurrection, sessions, tasks, errors and Web Vitals, compared release to release.</p></article>
-    <article><h3>Features table</h3><p>Adoption, completion and uses for every feature, a bar per role, and tags for what the insights found about it.</p></article>
+    <article><h3>Features table</h3><p>Adoption, completion and uses for every feature, a bar per role, and which ones nobody uses.</p></article>
     <article><h3>Journeys and funnels</h3><p>The paths into each success event and the step where people drop off.</p></article>
     <article><h3>Flags and experiments</h3><p>Rollouts by percentage, role or account. Each flag is a cohort with a significance test.</p></article>
     <article><h3>Micro-surveys</h3><p>One question right after a success, with results by role.</p></article>
@@ -146,12 +146,12 @@
 
 <section id="vision" class="features">
   <h2>Where it's going</h2>
-  <p class="sub">The plan behind the North Star, in five milestones. They are planned, not available yet. Follow them on <a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/vision.md">the vision page</a>.</p>
+  <p class="sub">The plan behind the North Star, in five milestones. Their first version ships in v0.19.0. Follow them on <a href="https://github.com/Philippe-arnd/OpenLens/blob/main/docs/vision.md">the vision page</a>.</p>
   <div class="grid">
     <article><h3>The feature map, the product's model</h3><p>What each feature is for, its quality bar, its events and what users call it, kept current by your agents. A handbook that writes itself.</p></article>
     <article><h3>How's it going?</h3><p>One optional question with three answers, tied to the session and the release. Know how people feel, and why.</p></article>
     <article><h3>Agents on both sides</h3><p>A brief before your agent codes, the impact before it merges, standing orders and a product memory. Agents that visit your app are told apart from people.</p></article>
-    <article><h3>Fast and honest at small scale</h3><p>Verdicts as soon as the evidence is clear, a range on every rate, and windows that follow your app's rhythm.</p></article>
+    <article><h3>Fast and honest at small scale</h3><p>Comparisons you may read at any time, a range on every rate, and windows that follow your app's rhythm.</p></article>
     <article><h3>Everything that happens</h3><p>The outcomes of AI features, recurring revenue, teams that grow, and searches with no result.</p></article>
   </div>
 </section>

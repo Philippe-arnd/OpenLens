@@ -8,7 +8,7 @@
 
 This page sets out the North Star ([D-170](decisions/D-170.md), 2026-12-22) and the plan that follows from it.
 
-**It is a plan.** Nothing here is available unless it says so. What has shipped is listed in [ROADMAP.md](../ROADMAP.md), the [CHANGELOG](../CHANGELOG.md) and each issue. Names on this page are working names: each is settled in its issue, and recorded in [feature-names.md](feature-names.md) when it ships.
+**It was written as a plan.** The first version of M12 to M16 ships in v0.19.0, and OpenLens gives no verdict of its own (D-200): where this page says *verdict*, read the finding the owner or their agent records. What has shipped is listed in [ROADMAP.md](../ROADMAP.md), the [CHANGELOG](../CHANGELOG.md) and each issue. Names on this page are working names: each is settled in its issue, and recorded in [feature-names.md](feature-names.md) when it ships.
 
 ## Three promises
 
@@ -24,7 +24,7 @@ OpenLens sends nothing home. These measures are read on our own dogfooding insta
 
 Three rules come with the promises:
 
-- **OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). OpenLens carries Define and Measure, and runs the rules it is given. Analyze, and the judgement in Control, belong to the agent and the owner. The limits that still judge in the code, and the issue that removes each one, are listed in the decision.
+- **OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). OpenLens carries Define and Measure, and runs the rules it is given. Analyze, and the judgement in Control, belong to the agent and the owner. The limits that judged in the code, and the issue that removed each one, are listed in the decision.
 - **No arbitrary calendar windows.** Windows follow each app's rhythm and traffic, and a verdict comes as soon as the evidence is clear. The fixed windows in use today stay until M15 replaces each one with its own decision:
   - the board's 7 days (D-161);
   - `churn_after_days`;
@@ -43,7 +43,7 @@ Most web apps are not the ones analytics case studies are written about. They ha
 
 ## Where we stand
 
-OpenLens already measures most of what happens and judges every release. Here is what is still missing, promise by promise.
+This is where OpenLens stood when the plan was written, before v0.19.0: what it had and what was missing, promise by promise.
 
 | Promise | Already there | Missing |
 | --- | --- | --- |
