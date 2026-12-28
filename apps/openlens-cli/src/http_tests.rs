@@ -64,6 +64,38 @@ fn template(path: &str) -> String {
         .join("/")
 }
 
+/// An id or a key typed with a `/` or a `?` cannot change the address: no
+/// path segment of `main.rs` is a name put in as it is, they go through
+/// `query_value`.
+#[test]
+fn no_path_segment_is_put_in_unencoded() {
+    for lit in include_str!("main.rs")
+        .split('"')
+        .filter(|l| l.starts_with("/api/"))
+    {
+        let path = lit.split('?').next().unwrap_or("");
+        assert!(
+            path.split('/')
+                .all(|seg| !seg.starts_with('{') || seg == "{}"),
+            "{lit}"
+        );
+    }
+}
+
+#[test]
+fn sql_and_verify_encode_the_project_id() {
+    let refused = || Some((404, "{}".to_owned()));
+    let (c, seen) = scripted(vec![refused(), refused()]);
+    assert!(c.sql("a/b?c", "SELECT 1").is_err());
+    assert!(super::verify(&c, "a/b?c").is_err());
+    for first in seen.lock().unwrap().iter() {
+        assert!(
+            first.starts_with("POST /api/projects/a%2Fb%3Fc/sql "),
+            "{first}"
+        );
+    }
+}
+
 /// Every API path the CLI and its MCP tools call is in the server's
 /// OpenAPI document (#312), so a renamed route fails here, not in use.
 #[test]

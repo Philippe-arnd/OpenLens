@@ -28,7 +28,7 @@ fn usage() -> Usage {
     let mut u = Usage::default();
     u.by_feature = vec![
         (Some("docs".into()), true, 500, 40),
-        (Some("edit".into()), true, 300, 30),
+        (Some("edit".into()), true, 300, 5),
         (Some("share".into()), true, 100, 25),
         (Some("old".into()), false, 12, 3),
         (None, true, 200, 20),
@@ -42,12 +42,8 @@ fn usage() -> Usage {
         ("/share".into(), 150, true),
     ];
     u.tagged = vec![("export".into(), 30), ("edit".into(), 10)];
-    for i in 0..25 {
-        u.pairs.push((format!("u{i}"), "share".into()));
-        if i < 5 {
-            u.pairs.push((format!("u{i}"), "edit".into()));
-        }
-    }
+    u.both = vec![("share".into(), "edit".into(), 5)];
+    u.areas = HashMap::from([("Reading".to_owned(), 40), ("Writing".to_owned(), 25)]);
     u
 }
 
@@ -114,11 +110,7 @@ fn a_small_app_gets_the_same_findings_as_a_busy_one() {
         ("/docs/1".into(), 999, true),
         ("/billing/42".into(), 1, false),
     ];
-    u.pairs = vec![
-        ("u1".into(), "share".into()),
-        ("u2".into(), "share".into()),
-        ("u1".into(), "edit".into()),
-    ];
+    u.both = vec![("share".into(), "edit".into(), 1)];
     let h = assess(&m, &u);
     let found = |kind: &str| h.findings.iter().find(|f| f.kind == kind).cloned();
     let unclaimed = found("coverage").unwrap();

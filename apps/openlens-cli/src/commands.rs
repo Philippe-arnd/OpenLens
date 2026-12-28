@@ -235,7 +235,8 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// Backfill history from the app's own data (JSONL: persons and past events).
+    /// Backfill history from the app's own data (JSONL: persons and past
+    /// events). Exits non-zero when every line was refused or unreadable.
     Import {
         /// Project id.
         #[arg(long, default_value = "default")]
@@ -649,8 +650,8 @@ pub(super) enum Command {
         #[arg(long)]
         sourcemaps: Option<PathBuf>,
         /// Wait for the finding a person or an agent records on the
-        /// release; exits non-zero when it says regressed or none comes in
-        /// time.
+        /// release; exits non-zero when it says regressed, or when none
+        /// could be read in time.
         #[arg(long)]
         wait: bool,
     },

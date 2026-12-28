@@ -368,6 +368,7 @@ pub fn revenue(
                         }))
                         @if r.totals.len() > 1 { p.muted.small { "Currencies are not summed. Set " code { "revenue: { currency: EUR, rates: { USD: 0.92 } }" } " in the feature map to show one total." } }
                         @if r.converted { p.muted.small { "Converted into the display currency with the fixed rates of the feature map." } }
+                        @if r.partial { p.muted.small { "Some roles or releases are missing from the tables below: there are more of them than one read returns. The totals and the features count every payment." } }
                         div.people-grid {
                             (table("rev-feature", "By feature", &r.by_feature, r))
                             (table("rev-role", "By role", &r.by_role, r))

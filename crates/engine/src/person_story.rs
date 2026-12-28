@@ -16,7 +16,7 @@
 //! from recordings, so only a session of the last
 //! [`crate::frictions::MAX_DAYS`] days is read (docs/privacy.md).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use chrono::{Duration, Utc};
 use openlens_featuremap::FeatureMap;
@@ -293,15 +293,10 @@ pub async fn read(
         last_seen: row.and_then(|r| text(r, "last_seen")),
         ..Facts::default()
     };
-    let gone_ids: HashSet<String> = if cancelled {
-        HashSet::from([who.to_owned()])
-    } else {
-        HashSet::new()
-    };
     let today = Utc::now().date_naive();
     let life = life?;
     if let Some(r) = life.rows.first()
-        && let Some(l) = crate::churn::life(r, today, c, &gone_ids)
+        && let Some(l) = crate::churn::life(r, today, c, cancelled)
     {
         out.idle = Some(l.idle);
         out.gone = l.gone;

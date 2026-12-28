@@ -19,6 +19,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
 use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
+use crate::whole::MAX_KEYS;
 use crate::{Filters, Result, USER, USERS, board_people, int, lit, lookups, source, text};
 
 /// The closed days the map's numbers can read from the rollups.
@@ -89,15 +90,16 @@ impl MapDays {
     }
 
     /// The numbers [`crate::maphealth::assess`] takes per feature: uses (on
-    /// all traffic) and users ([`USER`], #1167) (`by_feature`), users who succeeded (`success`), and the
-    /// (user, feature) pairs of the features in `pair_keys` (SQL literals).
+    /// all traffic) and users ([`USER`], #1167) (`by_feature`), users who succeeded (`success`), the
+    /// users of a feature and of one it `requires` (`both`), and the users
+    /// per area (`areas`). Every count is made in SQL: the rows follow the
+    /// map, not the people (#1184).
     pub(crate) async fn usage(
         &self,
         q: &QueryEngine,
         project: &str,
         m: &FeatureMap,
         f: &Filters,
-        pair_keys: &[String],
         u: &mut crate::maphealth::Usage,
     ) -> Result<()> {
         let people = self.people(m, f)?;
@@ -111,10 +113,18 @@ impl MapDays {
              FROM {people} WHERE {USER} AND feature IN ({}) GROUP BY feature, cur",
             with_success.join(", ")
         );
-        let pairs = format!(
-            "SELECT DISTINCT distinct_id, feature FROM {people} WHERE cur AND {USER} AND feature IN ({}) LIMIT 200000",
-            pair_keys.join(", ")
-        );
+        let both = |pairs: String| {
+            format!(
+                "WITH p AS (SELECT DISTINCT distinct_id, feature FROM {people} \
+                 WHERE cur AND {USER} AND feature IS NOT NULL) \
+                 SELECT e.f, e.r, count(*) AS n FROM (VALUES {pairs}) AS e(f, r) \
+                 JOIN p a ON a.feature = e.f \
+                 JOIN p b ON b.feature = e.r AND b.distinct_id = a.distinct_id \
+                 GROUP BY e.f, e.r ORDER BY e.f, e.r"
+            )
+        };
+        let both: Vec<String> = rungs(m)?.into_iter().map(both).collect();
+        let areas = areas_sql(m, &people)?;
         // A query left out (no feature to ask about) has no rows.
         let run = |sql: Option<String>| async move {
             match sql {
@@ -122,10 +132,11 @@ impl MapDays {
                 None => Ok(Vec::new()),
             }
         };
-        let (a, b, c) = futures::join!(
+        let (a, b, c, d) = futures::join!(
             run(Some(by_feature)),
             run((!with_success.is_empty()).then_some(success)),
-            run((!pair_keys.is_empty()).then_some(pairs)),
+            futures::future::try_join_all(both.into_iter().map(|sql| run(Some(sql)))),
+            run(areas),
         );
         let cur = |r: &serde_json::Map<String, serde_json::Value>| {
             r.get("cur")
@@ -141,9 +152,14 @@ impl MapDays {
                 u.success.push((k, cur(r), int(r, "u")));
             }
         }
-        for r in &c? {
-            if let (Some(d), Some(k)) = (text(r, "distinct_id"), text(r, "feature")) {
-                u.pairs.push((d, k));
+        for r in c?.iter().flatten() {
+            if let (Some(k), Some(r_key)) = (text(r, "f"), text(r, "r")) {
+                u.both.push((k, r_key, int(r, "n")));
+            }
+        }
+        for r in &d? {
+            if let Some(k) = text(r, "area") {
+                u.areas.insert(k, int(r, "n"));
             }
         }
         Ok(())
@@ -269,6 +285,50 @@ fn task(m: &FeatureMap) -> Result<String> {
     })
 }
 
+/// The distinct users per area of the map over the last 30 days of
+/// `people`, `(none)` for the features without one; none when no feature
+/// has an area.
+fn areas_sql(m: &FeatureMap, people: &str) -> Result<Option<String>> {
+    if m.features.iter().all(|x| x.area.is_none()) {
+        return Ok(None);
+    }
+    let area = |x: &openlens_featuremap::Feature| x.area.clone().unwrap_or_else(|| "(none)".into());
+    let names: std::collections::BTreeSet<String> = m.features.iter().map(area).collect();
+    let mut when = String::new();
+    for name in &names {
+        let of = keys(m, |x| area(x) == *name)?.join(", ");
+        when.push_str(&format!(" WHEN feature IN ({of}) THEN {}", lit(name)?));
+    }
+    Ok(Some(format!(
+        "SELECT area, count(DISTINCT distinct_id) AS n FROM \
+         (SELECT distinct_id, CASE{when} END AS area FROM {people} WHERE cur AND {USER}) a \
+         WHERE area IS NOT NULL GROUP BY area"
+    )))
+}
+
+/// The map's (feature, one it `requires`) pairs as rows of SQL `VALUES`:
+/// one list, or on a large map several, each of which fits in a query. Far
+/// fewer pairs fit than the rows one read returns.
+fn rungs(m: &FeatureMap) -> Result<Vec<String>> {
+    let pairs: std::collections::BTreeSet<(&str, &str)> = m
+        .features
+        .iter()
+        .flat_map(|x| x.requires.iter().map(|r| (x.key.as_str(), r.as_str())))
+        .collect();
+    let mut lists: Vec<String> = Vec::new();
+    for (to, from) in pairs {
+        let row = format!("({}, {})", lit(to)?, lit(from)?);
+        match lists.last_mut() {
+            Some(l) if l.len() + row.len() + 2 <= MAX_KEYS => {
+                l.push_str(", ");
+                l.push_str(&row);
+            }
+            _ => lists.push(row),
+        }
+    }
+    Ok(lists)
+}
+
 /// The keys of the map's features that pass `keep`, as SQL literals.
 fn keys(
     m: &FeatureMap,
@@ -306,4 +366,45 @@ pub async fn feature_relations(
     let days = MapDays::load(q, project, version).await?;
     let c = days.relations(q, project, m, f).await?;
     Ok(crate::relations::from_counts(m, &c))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::whole::tests::{engine, event};
+
+    /// The queries on the `requires` fit in what one query may be, on the
+    /// largest map, where each feature requires the one before.
+    #[tokio::test]
+    async fn a_large_map_has_its_ladder() {
+        let key = |i: usize| format!("feature-with-a-long-name-{i:03}");
+        let mut yaml = String::from("features:\n");
+        for i in 0..openlens_featuremap::MAX_FEATURES {
+            yaml.push_str(&format!(
+                "  - key: {}\n    name: F{i}\n    entry: {{ routes: ['/f{i}'] }}\n",
+                key(i)
+            ));
+            if i > 0 {
+                yaml.push_str(&format!("    requires: [{}]\n", key(i - 1)));
+            }
+        }
+        let map = openlens_featuremap::parse(&yaml).map.unwrap();
+        // Two people use the second feature, one of them the first too.
+        let all: Vec<_> = [("u1", "/f0"), ("u1", "/f1"), ("u2", "/f1")]
+            .into_iter()
+            .map(|(user, path)| {
+                let mut e = event(user, &format!("s{path}"), "$pageview");
+                e.path = Some(path.into());
+                e
+            })
+            .collect();
+        let (_dir, q) = engine(&all, 100);
+        let f = Filters::default();
+        let q = q.with_params(&f.params().unwrap());
+        let days = MapDays::load(&q, "p", None).await.unwrap();
+        let mut u = crate::maphealth::Usage::default();
+        days.usage(&q, "p", &map, &f, &mut u).await.unwrap();
+        assert_eq!(u.both, [(key(1), key(0), 1)]);
+    }
 }

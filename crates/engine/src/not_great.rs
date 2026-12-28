@@ -14,6 +14,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::whole::{ASK, cut, whole};
 use crate::{Filters, Result, int, text};
 
 /// The KPI's key for the whole app; `not_great:<feature>` per feature.
@@ -160,15 +161,16 @@ pub async fn weeks(
     let counts = "sum(CASE WHEN level = 1 THEN 1 ELSE 0 END) AS bad, count(level) AS n";
     let weekly = format!(
         "SELECT wk, feature, {counts} FROM (SELECT {wk} AS wk, feature, {level} AS level \
-         FROM {src} WHERE {w} AND event = '{MOOD}') m WHERE level IS NOT NULL GROUP BY 1, 2 LIMIT 100000"
+         FROM {src} WHERE {w} AND event = '{MOOD}') m WHERE level IS NOT NULL GROUP BY 1, 2 ORDER BY wk DESC LIMIT {ASK}"
     );
     let now = format!(
         "SELECT feature, {counts} FROM (SELECT feature, {level} AS level \
-         FROM {src} WHERE {w_now} AND event = '{MOOD}') m WHERE level IS NOT NULL GROUP BY 1 LIMIT 100000"
+         FROM {src} WHERE {w_now} AND event = '{MOOD}') m WHERE level IS NOT NULL GROUP BY 1"
     );
     let (a, b) = futures::try_join!(q.sql(project, &weekly), q.sql(project, &now))?;
+    // The latest weeks first: a cut read has whole weeks, fewer of them.
+    let (a, _) = whole(a, "wk");
     let weekly: Vec<(String, Option<String>, i64, i64)> = a
-        .rows
         .iter()
         .filter_map(|r| {
             Some((
@@ -179,8 +181,9 @@ pub async fn weeks(
             ))
         })
         .collect();
-    let now: Vec<(Option<String>, i64, i64)> = b
-        .rows
+    // Read in part, the app's total would be wrong: the last week stands.
+    let recent = if cut(&b) { Vec::new() } else { b.rows };
+    let now: Vec<(Option<String>, i64, i64)> = recent
         .iter()
         .map(|r| (text(r, "feature"), int(r, "bad"), int(r, "n")))
         .collect();

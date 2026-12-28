@@ -211,6 +211,10 @@ pub struct MapHealth {
     pub candidates: Vec<crate::mapshape::Shape>,
     /// Candidates not listed ([`crate::mapshape::MAX_PER_KIND`] per kind).
     pub candidates_left_out: usize,
+    /// What was measured on part of the 30 days only, in words (#1184):
+    /// more sessions than one read returns.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub partial: Vec<String>,
     /// Days of the 60 read that count nobody (#489, D-070), oldest first.
     pub unavailable_days: Vec<String>,
     /// The events the map declares, with what arrived in 30 days (#1079,
@@ -268,8 +272,12 @@ pub struct Usage {
     pub paths: Vec<(String, i64, bool)>,
     /// Raw `feature` values sent by the app (`data-feature`), with events.
     pub tagged: Vec<(String, i64)>,
-    /// (user, feature) pairs, last 30 days, for features in a `requires`.
-    pub pairs: Vec<(String, String)>,
+    /// (feature, one it `requires`, users of both), last 30 days.
+    pub both: Vec<(String, String, i64)>,
+    /// Users per area, last 30 days.
+    pub areas: HashMap<String, i64>,
+    /// What was read in part, in words (#1184).
+    pub partial: Vec<String>,
     /// What each session did with the features (#283).
     pub sessions: crate::mapsessions::Sessions,
     /// The relations' counts (#483); `None`: taken from `sessions`.
@@ -545,6 +553,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         None => crate::relations::infer(m, &u.sessions),
     };
     (out.audience, out.audience_note) = (u.audience, u.audience.note());
+    out.partial.clone_from(&u.partial);
     crate::audience::hide(u.audience, &mut out.relations);
     // One or two people are not a way to cut a feature (#1002, D-160).
     if !u.audience.is_solo() {
@@ -683,27 +692,28 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         ));
     }
     // Ladder and `requires` contradicted by usage.
-    let mut users_of: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for (user, f) in &u.pairs {
-        users_of
-            .entry(f.as_str())
-            .or_default()
-            .insert(user.as_str());
-    }
-    let empty = HashSet::new();
+    let users_of = |k: &str| pos.get(k).map_or(0, |i| rows[*i].users);
+    let both: HashMap<(&str, &str), i64> = u
+        .both
+        .iter()
+        .map(|(f, r, n)| ((f.as_str(), r.as_str()), *n))
+        .collect();
     for f in &m.features {
-        let to = users_of.get(f.key.as_str()).unwrap_or(&empty);
+        let to = users_of(&f.key);
         for r in &f.requires {
-            let from = users_of.get(r.as_str()).unwrap_or(&empty);
-            let reached = from.intersection(to).count() as i64;
-            let skipped = to.difference(from).count() as i64;
+            let from = users_of(r);
+            let reached = both
+                .get(&(f.key.as_str(), r.as_str()))
+                .copied()
+                .unwrap_or(0);
+            let skipped = (to - reached).max(0);
             let rung = Rung {
                 from: r.clone(),
                 to: f.key.clone(),
-                from_users: from.len() as i64,
+                from_users: from,
                 reached,
-                reached_rate: (!from.is_empty()).then_some(reached as f64 / from.len() as f64),
-                reached_rate_range: Range::of(reached, from.len() as i64),
+                reached_rate: (from > 0).then_some(reached as f64 / from as f64),
+                reached_rate_range: Range::of(reached, from),
                 skipped,
             };
             if skipped > 0 {
@@ -715,11 +725,10 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                         f.key
                     ),
                     format!(
-                        "{skipped} of {} users of `{}` did not use `{r}` in the same 30 days",
-                        to.len(),
+                        "{skipped} of {to} users of `{}` did not use `{r}` in the same 30 days",
                         f.key
                     ),
-                    Numbers::share(skipped, to.len() as i64),
+                    Numbers::share(skipped, to),
                     Some(format!(
                         "# If `{r}` is not a step before `{}`:\n- key: {}\n  requires: []   # drop `{r}`",
                         f.key, f.key
@@ -732,28 +741,25 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     }
     // Areas.
     if m.features.iter().any(|f| f.area.is_some()) {
-        let mut areas: BTreeMap<String, (usize, i64, HashSet<&str>)> = BTreeMap::new();
+        let mut areas: BTreeMap<String, (usize, i64)> = BTreeMap::new();
         for (f, r) in m.features.iter().zip(&rows) {
             let a = areas
                 .entry(f.area.clone().unwrap_or_else(|| "(none)".into()))
                 .or_default();
             a.0 += 1;
             a.1 += r.uses;
-            if let Some(us) = users_of.get(f.key.as_str()) {
-                a.2.extend(us.iter().copied());
-            }
         }
         out.areas = areas
             .into_iter()
-            .map(|(area, (features, uses, us))| AreaHealth {
+            .map(|(area, (features, uses))| AreaHealth {
+                users: u.areas.get(&area).copied().unwrap_or(0),
                 area,
                 features,
                 uses,
-                users: us.len() as i64,
             })
             .collect();
-        // Without pairs (no `requires`), distinct users fall back to the
-        // largest feature of the area (a lower bound).
+        // An area with no count falls back to its largest feature's users (a
+        // lower bound).
         for a in &mut out.areas {
             if a.users == 0 {
                 a.users = m
@@ -840,30 +846,12 @@ async fn measure(
          GROUP BY feature, label ORDER BY n DESC LIMIT 500",
         crate::pages::AUTHOR_LABEL
     );
-    let laddered: HashSet<&str> = m
-        .features
-        .iter()
-        .filter(|x| !x.requires.is_empty())
-        .flat_map(|x| {
-            x.requires
-                .iter()
-                .map(String::as_str)
-                .chain([x.key.as_str()])
-        })
-        .collect();
-    let with_area = m.features.iter().any(|x| x.area.is_some());
-    let pair_keys: Vec<String> = m
-        .features
-        .iter()
-        .filter(|x| with_area || laddered.contains(x.key.as_str()))
-        .filter_map(|x| crate::lit(&x.key).ok())
-        .collect();
     let mut u = Usage::default();
     let (b, c, fb, people) = futures::join!(
         q.sql(project, &paths),
         q.sql(project, &tagged),
         q.sql(project, &fallback),
-        days.usage(q, project, m, f, &pair_keys, &mut u)
+        days.usage(q, project, m, f, &mut u)
     );
     people?;
     for r in &fb?.rows {
@@ -904,7 +892,14 @@ async fn measure(
         days.unavailable(q, project),
         crate::audience::read(q, project, chrono::Utc::now())
     );
-    (u.sessions, u.drift, u.relations, u.audience) = (s?, d?, Some(rel?), who?);
+    let (sessions, partial) = s?;
+    if partial {
+        u.partial.push(format!(
+            "`candidates` are measured on {} sessions of the last 30 days, not all of them: one read does not return more",
+            sessions.len()
+        ));
+    }
+    (u.sessions, u.drift, u.relations, u.audience) = (sessions, d?, Some(rel?), who?);
     let release = u.drift.release.clone().zip(u.drift.since);
     u.tracking = crate::tracking::load(q, project, m, f, release).await?;
     let mut h = assess(m, &u);

@@ -92,7 +92,7 @@ pub fn build(c: &AlertChannel, msg: &Message, now: DateTime<Utc>) -> Result<Outg
         TEAMS => teams(target, &chat),
         GOOGLE_CHAT => Outgoing::json(target.to_owned(), &json!({ "text": plain(&chat) })),
         MATTERMOST => Outgoing::json(target.to_owned(), &json!({ "text": plain(&chat) })),
-        TELEGRAM => telegram(target, msg, &cfg)?,
+        TELEGRAM => telegram(target, &chat, &cfg)?,
         NTFY_FORMAT => incidents::ntfy(target, msg, &cfg),
         PAGERDUTY => incidents::pagerduty(target, msg, &cfg)?,
         OPSGENIE => incidents::opsgenie(target, msg, &cfg)?,
@@ -282,6 +282,15 @@ pub(crate) mod tests {
         assert!(o.url.ends_with("/bot123:SECRET/sendMessage"), "{}", o.url);
         assert!(!o.url.contains("ignored"));
         assert_eq!(body(&o)["chat_id"], "-100");
+        // Telegram reads `@name` as a mention in plain text too.
+        let m = Message {
+            body: "hello @somebody".into(),
+            ..message(false)
+        };
+        let o = build(&channel("https://api.telegram.org", &cfg), &m, Utc::now()).unwrap();
+        let text = body(&o)["text"].to_string();
+        assert!(!text.contains("@somebody"), "{text}");
+        assert!(text.contains("somebody"), "{text}");
     }
 
     #[test]
