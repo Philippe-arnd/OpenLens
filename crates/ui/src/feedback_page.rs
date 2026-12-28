@@ -8,6 +8,7 @@
 
 use crate::*;
 use openlens_engine::feedback::{FeedbackGroup, FeedbackItem, FeedbackReport, Found, Source};
+use openlens_engine::feedback_behaviour::{Behaviour, Measure};
 use openlens_engine::feedback_themes::{MIN_TEXTS, Status, ThemeView};
 
 /// The feedback page. `names` gives each feature key its name from the
@@ -128,22 +129,52 @@ fn switch(p: &ProjectInfo<'_>, s: &Status) -> Markup {
 }
 
 /// A feature's themes, the most first: how many texts each holds over the
-/// period, in its first half then its second, and its latest texts.
+/// period, in its first half then its second, its latest texts and how its
+/// people behaved against the feature's other users (#1128).
 fn themes_of(list: &[ThemeView]) -> Markup {
     html! {
         h3 { "Themes" }
         table.plain {
-            thead { tr { th { "Theme" } th.num { "Texts" } th.num { "First half, then second" } th { "Latest" } } }
+            thead { tr { th { "Theme" } th.num { "Texts" } th.num { "First half, then second" } th { "Latest" } th { "Its people, against the feature's other users" } } }
             tbody { @for t in list {
                 tr {
                     td { (t.name) }
                     td.num { (compact(t.count)) }
                     td.num { (compact(t.halves.0)) " → " (compact(t.halves.1)) }
                     td { @for e in &t.examples { div { "“" (e.text) "”" } } }
+                    td { @if let Some(b) = &t.behaviour { (behaviour(b)) } }
                 }
             } }
         }
-        p.muted.small { "Grouped by the AI model, which can be wrong: read the texts before acting on a theme." }
+        p.muted.small { "Grouped by the AI model, which can be wrong: read the texts before acting on a theme. A gap is called clear only with 8 people on each side, after the false discovery control." }
+    }
+}
+
+/// How a theme's people behaved: each measure's two rates, the clear gaps
+/// marked, both group sizes, and why nothing is called.
+fn behaviour(b: &Behaviour) -> Markup {
+    let rate = |(hit, n): (i64, i64)| pct(hit as f64 / n.max(1) as f64);
+    html! {
+        @for c in &b.measures {
+            div {
+                (measure(c.measure, b.left_after_days)) ": " (rate(c.theme)) " against " (rate(c.others))
+                @if c.clear { " · " strong { "clear gap" } }
+            }
+        }
+        @if !b.measures.is_empty() {
+            div.muted.small { (compact(b.users)) " of its people against " (compact(b.others)) " other users" }
+        }
+        @if let Some(w) = &b.why { div.muted.small { (w) } }
+    }
+}
+
+/// A measure in words; `left_after`, the churn window it is read over.
+fn measure(m: Measure, left_after: Option<i64>) -> String {
+    match m {
+        Measure::Succeeded => "Completed the task".into(),
+        Measure::Errors => "Met an error".into(),
+        Measure::RageClicks => "Rage-clicked".into(),
+        Measure::Left => format!("Not seen for {} days", left_after.unwrap_or_default()),
     }
 }
 
@@ -297,11 +328,32 @@ mod tests {
             count: 3,
             halves: (1, 2),
             examples: vec![item(Source::MoodCheck, None, "Saving lost my day")],
+            behaviour: Some(Behaviour {
+                people: 12,
+                users: 12,
+                others: 20,
+                left_after_days: None,
+                measures: vec![openlens_engine::feedback_behaviour::Compared {
+                    measure: Measure::Succeeded,
+                    theme: (3, 12),
+                    others: (18, 20),
+                    clear: true,
+                }],
+                why: None,
+            }),
         }];
         let off = Status::default();
         let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&off)).into_string();
         assert!(page.contains("Turn on") && page.contains("No AI model is set yet"));
         assert!(page.contains("Saving loses work") && page.contains("1 → 2"));
+        // #1128: both rates, the clear gap and both sizes.
+        assert!(
+            page.contains("Completed the task: 25.0% against 90.0%"),
+            "{page}"
+        );
+        assert!(
+            page.contains("clear gap") && page.contains("12 of its people against 20 other users")
+        );
         let on = Status {
             on: true,
             model: Some("qwen3".into()),

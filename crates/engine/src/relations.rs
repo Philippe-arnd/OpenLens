@@ -224,7 +224,7 @@ pub fn from_counts(m: &FeatureMap, c: &Counts) -> Vec<Relation> {
 /// (`None` when it cannot be tested). Whether it leads to value is
 /// decided over all the relations ([`from_counts`]).
 fn value(r: &mut Relation, after: (i64, i64), without: (i64, i64)) -> Option<f64> {
-    let rate = |(n, ok): (i64, i64)| (n > 0).then(|| ok as f64 / n as f64);
+    let rate = |(n, ok): (i64, i64)| (n > 0).then_some(ok as f64 / n as f64);
     r.success_after = rate(after);
     r.success_without = rate(without);
     let (a, w) = (r.success_after?, r.success_without?);

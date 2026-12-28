@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use crate::{Board, Filters, Result, float, int, source, text};
 
 /// KPIs a goal can target: (key, label, higher is better, is a share).
-/// Besides these, `success:<feature>` and `feature_adoption:<feature>`
-/// for the features of the map. The business ones (from `revenue` on,
+/// Besides these, `success:<feature>`, `feature_adoption:<feature>` and
+/// `not_great:<feature>` (#1124) for the features of the map. The business ones (from `revenue` on,
 /// #714) are offered only when their data exists ([`why_not`]).
 pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("error_rate", "Sessions with errors", false, true),
@@ -37,6 +37,7 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("paid_conversion", "Free → paid conversion", true, true),
     ("signup_rate", "Visitor → account rate", true, true),
     ("weekly_retention", "Week-1 retention", true, true),
+    ("not_great", "Not great answers", false, true),
 ];
 
 /// KPIs kept for the goals set on them before, never offered for a new
@@ -326,6 +327,8 @@ pub struct Weekly {
     /// Per feature of the map: share of the last 30 days' active users
     /// who used it.
     pub adoption_now: BTreeMap<String, f64>,
+    /// The share of *Not great* answers, for the app and per feature (#1124).
+    pub not_great: crate::not_great::Weeks,
 }
 
 /// Revenue for goals (#714): the 30 days ending today and ending each
@@ -577,12 +580,13 @@ pub async fn weekly(
             None => Ok(None),
         }
     };
-    let (u, v, rev, aw, a30) = futures::join!(
+    let (u, v, rev, aw, a30, ng) = futures::join!(
         q.sql(project, &users),
         q.sql(project, &vitals),
         opt(revenue),
         opt(adopt_weeks),
         opt(adopt_30),
+        crate::not_great::weeks(q, project, map, f),
     );
     let pairs: Vec<(String, String)> = u?
         .rows
@@ -591,6 +595,7 @@ pub async fn weekly(
         .collect();
     let today = chrono::Utc::now().date_naive();
     let mut out = fold_users(&pairs, today);
+    out.not_great = ng?;
     if let Some(rows) = rev? {
         let rows: Vec<(String, Option<String>, f64)> = rows
             .rows
@@ -663,6 +668,9 @@ pub async fn weekly(
 /// [`kpi_values`], with weekly series where releases give none.
 #[must_use]
 pub fn kpi_values_with(b: &Board, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(String, f64)>) {
+    if let Some(v) = crate::not_great::values(&w.not_great, kpi) {
+        return v;
+    }
     let (current, series) = kpi_values(b, kpi);
     if !series.is_empty() {
         return (current, series);
@@ -707,6 +715,9 @@ pub fn kpi_values_with(b: &Board, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(S
 /// per-release ones, and those read from the board).
 #[must_use]
 pub fn weekly_series(w: &Weekly, kpi: &str) -> Vec<(String, f64)> {
+    if let Some(s) = crate::not_great::series(&w.not_great, kpi) {
+        return s;
+    }
     match kpi {
         "dau" => w.dau.clone(),
         "mau" => w.mau.clone(),
@@ -731,8 +742,8 @@ pub fn weekly_series(w: &Weekly, kpi: &str) -> Vec<(String, f64)> {
 pub struct Goal {
     /// Id (stable).
     pub id: String,
-    /// KPI key: one of [`KPIS`], `success:<feature>` or
-    /// `feature_adoption:<feature>`.
+    /// KPI key: one of [`KPIS`], `success:<feature>`,
+    /// `feature_adoption:<feature>` or `not_great:<feature>`.
     pub kpi: String,
     /// Target value (a share as 0–1).
     pub target: f64,
@@ -787,6 +798,9 @@ impl Status {
 /// Label, direction and share-ness of a KPI key.
 #[must_use]
 pub fn kpi_info(kpi: &str) -> (String, bool, bool) {
+    if let Some(i) = crate::not_great::info(kpi) {
+        return i;
+    }
     if let Some(f) = kpi.strip_prefix("success:") {
         return (format!("Success rate of {f}"), true, true);
     }

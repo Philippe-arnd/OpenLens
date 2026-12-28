@@ -314,7 +314,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feedback",
         "read",
-        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127). Texts are removed after 90 days; the ratings stay.",
+        "What users said (`$feedback`, and the mood check's texts after Not great) over `days` (1 to 90, default 30) in one environment (`env`, production by default), for one `feature` key or all: the count, feedbacks per rating 1 to 5, without a rating, the mean rating, per feature, `not_great`, the latest texts (newest first, `limit` 1 to 200, default 20) with their rating, date, feature, how it was found (`found`: `named`, `page` or `words`), `source` and who sent them, `recorded` (what agents recorded, second-hand: in no other count or mean), and `groups`: every feature's counts and latest texts, the texts without a feature last, with its `themes` while a project admin has them on (#1127), each with its people's `behaviour` against the feature's other users (#1128). Texts are removed after 90 days; the ratings stay.",
     ),
     (
         "POST",
@@ -687,7 +687,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "PUT",
         "/api/projects/{project}/surveys/{key}",
         "write",
-        "Create or change a survey.",
+        "Create or change a survey. One with a `target` (a follow-up question) is saved switched off: an admin switches it on from the Surveys page.",
     ),
     (
         "DELETE",
@@ -772,6 +772,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/subtraction",
         "read",
         "The subtraction review (#1082): what each feature costs against what it gives. Effort: per feature, the releases of the environment deployed in the last 60 days that changed its code and the files they changed (matched through its `paths`, following `renamed_from`), or `effort_unknown` with why (no GitHub link, no release, none matched, no `paths`). Value: map health's uses, users and success over 30 days (and the 30 before), the share of the active users, accounts, the revenue of its success event and whether the board calls it a stick driver. `verdict`: `retire` (unused when its cadence and stage say it should be used), `simplify` (among the third most changed by 2 releases or more, used by under 10% of the active users, no stick driver, no revenue), `retiring`, `keep` or `not_judged` (beta, added in the last 30 days, a solo audience), with `why`; candidates first, with `retire` (the flag `retire-<key>`, the map change and the steps). Counts only, no commit author. `env` picks the environment (production by default).",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/brief",
+        "read",
+        "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` judges it in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release verdict and the goals will check once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
     ),
     (
         "GET",

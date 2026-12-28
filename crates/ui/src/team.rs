@@ -740,11 +740,30 @@ pub fn about() -> Markup {
     )
 }
 
-/// Micro-surveys and their answers.
+/// Who a follow-up question asks (#1131), in words.
+fn asks(t: &openlens_flags::survey::Target) -> Markup {
+    let feature = t.feature.as_deref().unwrap_or("");
+    html! {
+        @match (t.cohort.as_str(), t.step.as_deref()) {
+            ("abandoned", Some(step)) => { "people who stopped after " code { (step) } " in " code { (feature) } " without finishing" }
+            ("abandoned", None) => { "people who left " code { (feature) } " unfinished" }
+            ("at_risk", _) => { "the users of accounts at risk" }
+            ("churned", _) => { "people who sent the churn event" }
+            ("not_great", _) => { "people whose last mood answer was Not great" }
+            (other, _) => { (other) }
+        }
+    }
+}
+
+/// Micro-surveys and their answers. A follow-up question (#1131, D-186)
+/// says who it asks and how many people that is now (`sizes`); only an
+/// admin switches one on.
 pub fn surveys(
     p: &ProjectInfo<'_>,
     list: &[openlens_flags::survey::Survey],
     results: &[openlens_engine::SurveyResults],
+    sizes: &std::collections::BTreeMap<String, openlens_engine::cohorts::Size>,
+    admin: bool,
 ) -> Markup {
     layout(
         "Surveys",
@@ -786,8 +805,22 @@ pub fn surveys(
                             " · " (compact(answered)) " answers"
                             @if let Some(r) = r { " · " (compact(r.dismissed)) " dismissed" } }
                     }
+                    @if let Some(t) = &s.target {
+                        @let size = sizes.get(&s.key);
+                        p.small {
+                            span.tag.tone-info { "follow-up" } " Asks only " (asks(t))
+                            @if let Some(z) = size {
+                                " · " strong { (compact(z.people as i64)) } " people now"
+                                @if z.capped { " (the first " (compact(openlens_engine::cohorts::MAX_MEMBERS as i64)) ")" }
+                            }
+                            "."
+                        }
+                        @if let Some(note) = size.and_then(|z| z.note.as_deref()) { p.small.muted { (note) } }
+                        @if !admin && !s.enabled { p.small.muted { "Only an admin switches a follow-up question on." } }
+                    }
+                    @let locked = s.target.is_some() && !s.enabled && !admin;
                     form.inline method="post" action={ "/p/" (p.id) "/surveys/" (s.key) } {
-                        label { input type="checkbox" role="switch" name="enabled" checked[s.enabled]; " on" }
+                        label { input type="checkbox" role="switch" name="enabled" checked[s.enabled] disabled[locked]; " on" }
                         label { "sample " input type="number" name="sample" min="0" max="100" value=(s.sample); "%" }
                         button.soft type="submit" { "Save" }
                     }

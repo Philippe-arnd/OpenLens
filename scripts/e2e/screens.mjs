@@ -119,8 +119,9 @@ for (const theme of ["light", "dark"]) {
 }
 // Phones, one line at the top (#801): at 375 × 667 the sticky header is a
 // single row of at most 56 px on the board, a feature page, the settings
-// and the setup, with no sidebar; the logo opens the menu (Esc closes it),
-// and the environment changes from the filters sheet.
+// and the setup, with no sidebar; the logo leads home and the Menu button
+// opens the menu (Esc closes it, #1028), and the environment changes from
+// the filters sheet.
 const se = await phone.newPage();
 await se.setViewportSize({ width: 375, height: 667 });
 await se.goto(`${server}/theme/light`);
@@ -139,12 +140,14 @@ for (const p of phonePages) {
   await se.screenshot({ path: `${out}/se${p.replace(/[\/?=]/g, "-")}.png` });
 }
 await se.goto(`${server}/p/default`);
-await se.click(".logo-btn");
+const home = await se.getAttribute(".logo-btn", "href");
+if (home !== "/") problems.push(`375 px: the logo leads to ${home}, not home`);
+await se.click(".bar-btn[popovertarget=nav-drawer]");
 const menuOpen = await se.evaluate(() => document.querySelector("#nav-drawer")?.matches(":popover-open") ?? false);
-if (!menuOpen) problems.push("375 px: the logo did not open the menu");
+if (!menuOpen) problems.push("375 px: the Menu button did not open the menu");
 await se.keyboard.press("Tab");
 const inMenu = await se.evaluate(() => !!document.activeElement?.closest("#nav-drawer"));
-if (!inMenu) problems.push("375 px: Tab after the logo does not go into the menu");
+if (!inMenu) problems.push("375 px: Tab after the Menu button does not go into the menu");
 await se.screenshot({ path: `${out}/se-menu.png` });
 await se.keyboard.press("Escape");
 const menuClosed = await se.evaluate(() => !document.querySelector("#nav-drawer")?.matches(":popover-open"));
@@ -281,6 +284,8 @@ for (const [p, title] of noJsPages) {
 await nj.goto(`${server}/me/appearance`);
 const before = await nj.locator("form[action='/me/appearance'] input[name=theme]:checked").getAttribute("value").catch(() => null);
 const next = before === "dark" ? "light" : "dark";
+// The form opens behind the card's Edit button, a native popover (#1049).
+await nj.click("button[popovertarget='look-edit']:not([popovertargetaction=hide])");
 // Click the option's label, as a person does: its swatch covers the radio.
 await nj.click(`form[action='/me/appearance'] label:has(input[name=theme][value=${next}])`);
 await Promise.all([nj.waitForNavigation(), nj.click("form[action='/me/appearance'] button[type=submit]")]);

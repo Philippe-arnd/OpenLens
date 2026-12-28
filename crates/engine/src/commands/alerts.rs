@@ -903,7 +903,15 @@ pub async fn failing_spike_at(
 /// Has the traffic stopped for much longer than usual at this hour and
 /// weekday? None when there is not enough history (4 weeks, 12 events an
 /// hour at this time) to know.
-pub async fn traffic_stopped(query: &QueryEngine, project: &str) -> Option<(bool, String)> {
+///
+/// `offline` is when the server itself was last without a network (Unix
+/// seconds, #1162): no event could arrive before, so the silence starts
+/// there.
+pub async fn traffic_stopped(
+    query: &QueryEngine,
+    project: &str,
+    offline: Option<i64>,
+) -> Option<(bool, String)> {
     use chrono::{Datelike, Timelike};
     let now = chrono::Utc::now();
     let since = (now - chrono::Duration::days(29)).format("%Y-%m-%d");
@@ -940,6 +948,9 @@ pub async fn traffic_stopped(query: &QueryEngine, project: &str) -> Option<(bool
         "%Y-%m-%d %H:%M:%S",
     )
     .ok()?;
+    let last = offline
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .map_or(last, |back| last.max(back.naive_utc()));
     let idle = (now.naive_utc() - last).num_seconds() as f64 / 60.0;
     Some((
         idle > window,

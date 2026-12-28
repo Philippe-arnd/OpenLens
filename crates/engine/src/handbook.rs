@@ -218,7 +218,7 @@ fn names(t: &Ticket, keys: &[&str]) -> bool {
 }
 
 /// The latest tickets naming `f` (or a former key), newest first.
-fn tickets_of(f: &Feature, tickets: &[Ticket]) -> Vec<TicketLine> {
+pub(crate) fn tickets_of(f: &Feature, tickets: &[Ticket]) -> Vec<TicketLine> {
     let keys: Vec<&str> = std::iter::once(f.key.as_str())
         .chain(f.renamed_from.iter().map(String::as_str))
         .collect();
@@ -241,7 +241,7 @@ fn tickets_of(f: &Feature, tickets: &[Ticket]) -> Vec<TicketLine> {
 }
 
 /// `s` on one line, at most `max` characters.
-fn one_line(s: &str, max: usize) -> String {
+pub(crate) fn one_line(s: &str, max: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() > max {
         let mut cut: String = s.chars().take(max - 1).collect();

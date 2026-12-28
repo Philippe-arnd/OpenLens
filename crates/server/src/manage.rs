@@ -6,7 +6,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use openlens_flags::Flag;
-use openlens_flags::survey::Survey;
+use openlens_flags::survey::{Survey, Target};
 use serde::Deserialize;
 
 use crate::AppState;
@@ -299,9 +299,19 @@ pub(crate) struct SurveyForm {
     sample: Option<u8>,
     #[serde(default)]
     roles: String,
+    /// Who a follow-up question asks (#1131): a cohort, or empty.
+    #[serde(default)]
+    cohort: String,
+    #[serde(default)]
+    target_feature: String,
+    #[serde(default)]
+    target_step: String,
 }
 
-/// `POST /p/{id}/surveys-edit`.
+/// `POST /p/{id}/surveys-edit`. A follow-up question (one with a target)
+/// is never switched on here, and changing its question or target
+/// switches it off (#1131, D-186): an admin switches it on from the
+/// Surveys page.
 pub(crate) async fn survey_save(
     _: crate::access::ProjectWire,
     State(state): State<AppState>,
@@ -325,8 +335,19 @@ pub(crate) async fn survey_save(
         enabled: f.enabled.as_deref() == Some("on"),
         sample: f.sample.unwrap_or(0).min(100),
         roles: list(&f.roles),
+        target: (!f.cohort.trim().is_empty()).then(|| Target {
+            cohort: f.cohort.trim().to_owned(),
+            feature: Some(f.target_feature.trim().to_owned()).filter(|x| !x.is_empty()),
+            step: Some(f.target_step.trim().to_owned()).filter(|x| !x.is_empty()),
+        }),
     };
     let existing = crate::surveys::load(&state, &p.id).await;
+    let was = if f.original.is_empty() {
+        s.key.clone()
+    } else {
+        f.original.clone()
+    };
+    let s = s.held_off(existing.iter().find(|x| x.key == was));
     let renamed = !f.original.is_empty() && f.original != s.key;
     let err = if (f.original.is_empty() || renamed) && existing.iter().any(|x| x.key == s.key) {
         Some(format!("A survey `{}` already exists.", s.key))

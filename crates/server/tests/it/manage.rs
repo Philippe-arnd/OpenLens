@@ -590,6 +590,43 @@ async fn a_failing_probe_opens_one_incident_and_alerts_are_configurable() {
     );
 }
 
+/// A server that lost its own network does not call the app down (#1162,
+/// D-190): nothing is recorded until it is back, then failures count again.
+#[tokio::test]
+async fn an_outage_of_the_server_itself_is_not_the_apps() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ONLINE: AtomicBool = AtomicBool::new(true);
+    let mut h = harness();
+    openlens_server::network_for_tests(&mut h.state, || ONLINE.load(Ordering::SeqCst));
+    let owner = login_cookie(&h).await;
+    assert_eq!(
+        post_form(
+            &h,
+            "/p/default/settings/alerts",
+            &owner,
+            "down=on&down_wait=2&health_path=%2F"
+        )
+        .await,
+        StatusCode::SEE_OTHER
+    );
+    let meta = h.state.meta.clone();
+    // No answer, ever: a private address is never probed.
+    meta.set_project_setting("default", "app_url", "http://127.0.0.1:9")
+        .unwrap();
+    let checks = || meta.checks("default", 0).unwrap().len();
+    let down = || meta.open_incident("default", "down").unwrap().is_some();
+    openlens_server::alert_tick(&h.state, 7).await;
+    assert_eq!(checks(), 1, "online: the failure is the app's");
+    ONLINE.store(false, Ordering::SeqCst);
+    openlens_server::alert_tick(&h.state, 8).await;
+    openlens_server::alert_tick(&h.state, 9).await;
+    assert_eq!(checks(), 1, "offline: nothing measured");
+    assert!(!down());
+    ONLINE.store(true, Ordering::SeqCst);
+    openlens_server::alert_tick(&h.state, 13).await;
+    assert!(checks() > 1 && down(), "back: the app does not answer");
+}
+
 #[tokio::test]
 async fn a_new_error_hitting_two_users_is_announced_once() {
     let h = harness();

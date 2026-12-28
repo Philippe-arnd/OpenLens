@@ -652,7 +652,7 @@
   /* Phone: two cells a row, so the strip stays about one screen tall. */
   @media (max-width: 760px) { .now { grid-template-columns: repeat(2, minmax(0, 1fr)); } .now > * { padding: 10px 12px; } .now > * + * { border-left: 0; } .now > :nth-child(even) { border-left: 1px solid var(--line-2); } .now > :nth-child(n+3) { border-top: 1px solid var(--line-2); } }
 
-  /* Phones (#801, B3): a 56 px bar; the menu is a drawer, Filters a sheet. */
+  /* Phones (#801, B3): a 56 px bar with its border; the menu is a drawer, Filters a sheet. */
   .logo-btn, .bar-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; background: none; color: var(--ink); }
   .bar-btn .icon { width: 20px; height: 20px; }
   .logo-btn .blob { width: 26px; height: 26px; }
@@ -668,7 +668,7 @@
   @media (min-width: 641px) { .topbar .bar > :is(.logo-btn, .short-title, .env-badge, .filters-btn, .bar-btn), .topbar.is-empty { display: none; } }
   @media (max-width: 640px) {
     .side { display: none; }
-    .topbar .bar { flex-wrap: nowrap; gap: 4px; min-height: 56px; padding-block: 0; }
+    .topbar .bar { flex-wrap: nowrap; gap: 4px; min-height: 55px; padding-block: 0; }
     .topbar .crumbs, .topbar .context { display: none; }
     .topbar .signal { flex: none; white-space: nowrap; }
     .topbar .bar, .subnav .section-tabs { width: calc(100% - 20px); }

@@ -60,6 +60,7 @@ pub(super) fn routes() -> Router<AppState> {
         )
         .route("/api/projects/{project}/handbook", get(handbook))
         .route("/api/projects/{project}/subtraction", get(subtraction))
+        .route("/api/projects/{project}/brief", get(brief))
         .route(
             "/api/projects/{project}/mood",
             get(mood_state).put(mood_set),
@@ -734,6 +735,38 @@ async fn subtraction(
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(features::Subtraction::run(&state, &caller, input).await)
+}
+
+/// `GET /api/projects/{id}/brief?feature=&path=&path=[&env=]`:
+/// `features.brief` (#1088, D-188), the change brief. `path` repeats,
+/// one file of the change each, so a read token can ask it.
+async fn brief(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
+) -> Response {
+    let p = match open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let Ok(pairs) = serde_urlencoded::from_str::<Vec<(String, String)>>(&raw.unwrap_or_default())
+    else {
+        return crate::apierr::json(StatusCode::BAD_REQUEST, "the query cannot be read");
+    };
+    let one = |k: &str| pairs.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
+    let input = features::BriefInput {
+        project: p.id,
+        feature: one("feature"),
+        paths: pairs
+            .iter()
+            .filter(|(k, _)| k == "path")
+            .map(|(_, v)| v.clone())
+            .collect(),
+        environment: one("env"),
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    answer(features::Brief::run(&state, &caller, input).await)
 }
 
 /// `GET /api/projects/{id}/mood`: `mood.get` (#1083, D-177), whether

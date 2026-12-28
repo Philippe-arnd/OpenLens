@@ -9,6 +9,9 @@
 //! Environments) gets its own probe and certificate check, as incidents
 //! `env:<env>:down|cert|cert_expired`, announced only at the `notify`
 //! level; at `log` they are recorded on Uptime and never sent.
+//!
+//! A probe without an answer while the server itself has no network is not
+//! recorded (#1162, [`crate::network`]): the app may be fine.
 
 use openlens_engine::commands::alert_channels::{Message, Pass};
 use openlens_engine::commands::alerts::{self as cmd, Settings, health};
@@ -136,6 +139,22 @@ pub(crate) async fn deliver(state: &AppState, msg: &Message) -> Vec<cmd::Deliver
     sent
 }
 
+/// Whether a probe without an answer (`code`) says nothing about the app,
+/// because the server itself has no network (#1162).
+async fn unmeasured(state: &AppState, ok: bool, code: Option<u16>) -> bool {
+    let answered = ok || code.is_some();
+    let caches = state.caches.clone();
+    tokio::task::spawn_blocking(move || {
+        if answered {
+            caches.network.works();
+            return false;
+        }
+        caches.network.offline()
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Every minute (background loop): probe each project with an address,
 /// and every five minutes check whether its traffic stopped.
 pub(crate) async fn tick(state: &AppState, minute: u64) {
@@ -160,7 +179,9 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
             let (ok, code, ms, err) = tokio::task::spawn_blocking(move || probe(&url))
                 .await
                 .unwrap_or((false, None, None, Some("probe crashed".into())));
-            let failing = cmd::record_probe(&state.meta, &p.id, ok, code, ms, err.as_deref());
+            let measured = !unmeasured(state, ok, code).await;
+            let failing =
+                measured && cmd::record_probe(&state.meta, &p.id, ok, code, ms, err.as_deref());
             let cause = err.unwrap_or_else(|| "the probe failed".into());
             if failing || ok {
                 cmd::track(
@@ -245,7 +266,14 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
         if s.traffic
             && minute.is_multiple_of(5)
             && let Some((stopped, cause)) =
-                Box::pin(cmd::traffic_stopped(&state.query, &p.id)).await
+                Box::pin(cmd::traffic_stopped(
+                    &state.query,
+                    &p.id,
+                    state.caches.network.last_offline(),
+                ))
+                .await
+            // No event can arrive without a network (#1162).
+            && !(stopped && unmeasured(state, false, None).await)
         {
             Box::pin(cmd::track(
                 state, &p.id, &p.name, "traffic", stopped, &cause, 0,
@@ -276,6 +304,9 @@ async fn environments(state: &AppState, p: &openlens_meta::Project, s: &Settings
             let (ok, code, ms, err) = tokio::task::spawn_blocking(move || probe(&target))
                 .await
                 .unwrap_or((false, None, None, Some("probe crashed".into())));
+            if unmeasured(state, ok, code).await {
+                continue;
+            }
             let found = openlens_meta::Probe {
                 ok,
                 status: code,

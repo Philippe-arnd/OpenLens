@@ -486,3 +486,120 @@ fn a_recorded_feedback_is_built_by_openlens_and_refused_from_capture() {
         assert!(recorded(&bad, Utc::now()).is_err(), "{bad:?}");
     }
 }
+
+/// The stored properties of one `$error`.
+fn stored_error(props: serde_json::Value) -> serde_json::Value {
+    let batch = CaptureBatch {
+        batch: vec![raw("$error", props)],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    serde_json::from_str(&out.events[0].properties).unwrap()
+}
+
+/// A secret quoted by an error is never stored (#1161, D-189), and the
+/// words around it stay. The tokens are put together here so that no
+/// scanner takes this file for a leak.
+#[test]
+fn secrets_in_an_error_are_masked() {
+    let body = "a1B2c3D4e5F6g7H8i9J0k1L2";
+    let jwt = format!("eyJ{body}.eyJ{body}.{body}");
+    let pem = |label: &str| format!("-----{label} RSA PRIVATE KEY-----");
+    let cases: [(&str, String, &str); 16] = [
+        ("401 for Bearer ", body.into(), " on /me"),
+        ("sent Basic ", "YTpi".into(), ""),
+        ("bad session ", jwt, "."),
+        ("push refused: ", format!("ghp_{body}"), " expired"),
+        ("charge: ", format!("sk_live_{body}"), ""),
+        ("role ", format!("AKIA{}", "ABCDEFGH12345678"), " denied"),
+        (
+            "cannot reach postgres://app:",
+            "p@ss:w0rd".into(),
+            "@db:5432/app",
+        ),
+        ("login password=", "hunter2".into(), "&next=/home"),
+        ("DB_PASSWORD: ", "Hunter2!".into(), ", retrying"),
+        ("body {\"apiKey\":\"", "secretvalue".into(), "\",\"n\":1}"),
+        (
+            "body {\\\"client_secret\\\":\\\"",
+            "x y z 1".into(),
+            "\\\"}",
+        ),
+        ("X-Api-Key: ", "99ab-cd".into(), "\nHost: a"),
+        ("Authorization: Token ", "abc123".into(), "\nHost: a"),
+        ("card ", format!("4242{}", " 4242".repeat(3)), " declined"),
+        (
+            "key:\n",
+            format!("{}\nMIIE\n{}", pem("BEGIN"), pem("END")),
+            "\ndone",
+        ),
+        // Cut before its end by the SDK's length limit.
+        ("private_key=", format!("{}\nMIIE", pem("BEGIN")), ""),
+    ];
+    for (before, secret, after) in cases {
+        let text = format!("{before}{secret}{after}");
+        let props = stored_error(json!({
+            "$message": text,
+            "$stack": text,
+            "context": { "calls": [text] },
+        }));
+        let expected = format!("{before}{}{after}", openlens_event::secrets::MASK);
+        for got in [
+            &props["$message"],
+            &props["$stack"],
+            &props["context"]["calls"][0],
+        ] {
+            assert_eq!(got, &expected);
+        }
+        // An export imported again is stored as it was.
+        assert_eq!(openlens_event::secrets::mask(&expected), expected);
+    }
+    let named = stored_error(json!({"$message": "x", "ctx": {"db_password": "plain", "port": 1}}));
+    assert_eq!(named["ctx"]["db_password"], openlens_event::secrets::MASK);
+    assert_eq!(named["ctx"]["port"], 1);
+}
+
+/// What helps to read, group and resolve an error stays as sent, and other
+/// events are not touched (#1161).
+#[test]
+fn ordinary_error_text_is_not_masked() {
+    for text in [
+        "TypeError: Cannot read properties of undefined (reading 'token')",
+        "Unexpected token: 'else' at line 3",
+        "SyntaxError: Unexpected token: }",
+        "Invalid token: expected 3 parts",
+        "password: undefined",
+        "if (token === null)",
+        "basic authentication is off, bearer credentials missing",
+        "used input_tokens=1234 of max_tokens: 4096",
+        "at getToken (https://app.test/assets/token.js:12:4567)\n    at token:12:5",
+        "f@https://app.test:8443/a.js?v=2:3:10",
+        "user 4f9c2d1e-8b7a-4c6d-9e0f-1a2b3c4d5e6f at 1798476444123",
+        "-----BEGIN PUBLIC KEY----- é\u{1F600}",
+        "-----BEGIN",
+        "Bearer ",
+        "Bearer JWT expected",
+        "WWW-Authenticate: Bearer realm=\"api\"",
+        "token:",
+    ] {
+        let props = stored_error(json!({"$message": text, "$stack": text}));
+        assert_eq!(props["$message"], text);
+        assert_eq!(props["$stack"], text);
+    }
+    // Sixteen digits that are no card: the check digit is wrong.
+    let order = format!("order 4242{} 4241 not found", " 4242".repeat(2));
+    assert_eq!(openlens_event::secrets::mask(&order), order);
+    // A frame whose address carries a token keeps its position.
+    let frame = openlens_event::secrets::mask("at f (https://a.test/b.js?token=a1b2c3d4:12:345)");
+    assert!(
+        frame.ends_with(":12:345)") && !frame.contains("a1b2c3d4"),
+        "{frame}"
+    );
+
+    let batch = CaptureBatch {
+        batch: vec![raw("signup", json!({"note": "password=hunter2"}))],
+        ..Default::default()
+    };
+    let out = normalize_batch("p", batch, Utc::now()).unwrap();
+    assert!(out.events[0].properties.contains("hunter2"));
+}

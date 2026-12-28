@@ -260,6 +260,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Health>(),
     spec::<features::Handbook>(),
     spec::<features::Subtraction>(),
+    // The change brief (#1088).
+    spec::<features::Brief>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).

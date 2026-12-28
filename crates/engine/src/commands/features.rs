@@ -15,6 +15,10 @@
 //! `features.subtraction` (#1082, D-176) is the subtraction review: what
 //! each feature costs against what it gives, the features to retire or
 //! simplify first. Written in [`crate::subtraction`].
+//!
+//! `features.brief` (#1088, D-188) is the change brief: what a coding
+//! agent reads before it touches a feature or a set of files. Written in
+//! [`crate::brief`].
 
 use serde::{Deserialize, Serialize};
 
@@ -315,5 +319,148 @@ impl Command for Subtraction {
                 crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
                 crate::EngineError::Query(_) => Error::Unavailable(e.to_string()),
             })
+    }
+}
+
+/// The input of `features.brief`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BriefInput {
+    /// Project id.
+    pub project: String,
+    /// A feature's key (an old key counts as the feature renamed from it).
+    #[serde(default)]
+    pub feature: Option<String>,
+    /// The files the change touches, from the repository root.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// The environment (production when absent).
+    #[serde(default)]
+    pub environment: Option<String>,
+}
+
+/// `features.brief`: the change brief (#1088, D-188). A feature, a list
+/// of files, or both.
+pub struct Brief;
+
+impl Command for Brief {
+    const NAME: &'static str = "features.brief";
+    const ACCESS: Access = Access::Read;
+    type Input = BriefInput;
+    type Output = crate::brief::Brief;
+
+    async fn run<H: Host>(
+        host: &H,
+        _: &Caller,
+        input: BriefInput,
+    ) -> Result<crate::brief::Brief, Error> {
+        use crate::brief::{self, MAX_FEATURES, MAX_UNMATCHED};
+        let asked = input
+            .feature
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty());
+        if asked.is_some_and(|k| k.len() > MAX_TEXT) {
+            return Err(Error::Invalid(format!(
+                "feature must be a feature key of 1 to {MAX_TEXT} bytes"
+            )));
+        }
+        let files: Vec<String> = input
+            .paths
+            .iter()
+            .map(|f| f.trim().to_owned())
+            .filter(|f| !f.is_empty())
+            .collect();
+        if asked.is_none() && files.is_empty() {
+            return Err(Error::Invalid(
+                "give a feature, the files the change touches, or both".to_owned(),
+            ));
+        }
+        if let Some(f) = files
+            .iter()
+            .find(|f| f.len() > openlens_featuremap::MAX_FILE_PATH_LEN)
+        {
+            return Err(Error::Invalid(format!(
+                "a file path is {} bytes at most: `{}…`",
+                openlens_featuremap::MAX_FILE_PATH_LEN,
+                f.chars().take(40).collect::<String>()
+            )));
+        }
+        let env = environment(input.environment.as_deref())?;
+        let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
+        let Some((map, _)) = host.feature_map(&p.id).await else {
+            return Err(no_map());
+        };
+        let r = brief::resolve(&map, asked, &files).map_err(Error::Invalid)?;
+        let full: Vec<(&openlens_featuremap::Feature, usize)> = r
+            .features
+            .iter()
+            .take(MAX_FEATURES)
+            .filter_map(|(k, n)| Some((map.features.iter().find(|f| &f.key == k)?, *n)))
+            .collect();
+        // Each feature's health and flags, two features at a time, as the
+        // handbook reads them.
+        let f = crate::Filters {
+            environment: env.clone(),
+            ..crate::Filters::default()
+        };
+        let caller = Caller::default();
+        let mut read = Vec::new();
+        for chunk in full.chunks(crate::handbook::READ_AT_ONCE) {
+            let runs = chunk.iter().map(|(feat, _)| {
+                let input = HealthInput {
+                    project: p.id.clone(),
+                    key: feat.key.clone(),
+                    environment: Some(env.clone()),
+                };
+                let (caller, f, map, pid) = (&caller, &f, &map, p.id.as_str());
+                async move {
+                    futures::join!(
+                        Health::run(host, caller, input),
+                        brief::flags(host.query(), pid, map, f, &feat.key)
+                    )
+                }
+            });
+            read.extend(futures::future::join_all(runs).await);
+        }
+        let tickets = super::tickets::load(host.meta(), &p.id);
+        let history = crate::inforce::History::load(host.meta(), &p.id, &env);
+        let goals = super::goals::load(host.meta(), &p.id);
+        let users = host.meta().users().unwrap_or_default();
+        let shared = brief::Shared {
+            project: &p.id,
+            map: &map,
+            tickets: &tickets,
+            history: &history,
+            goals: &goals,
+            users: &users,
+        };
+        let mut unread = Vec::new();
+        let mut features = Vec::new();
+        for ((feat, n), (health, flags)) in full.iter().zip(read) {
+            let health = match health {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    unread.push((feat.key.clone(), e.to_string()));
+                    None
+                }
+            };
+            let parts = brief::Parts {
+                feature: feat,
+                files: *n,
+                health: health.as_ref(),
+                flags: flags.unwrap_or_default(),
+            };
+            features.push(brief::feature(&shared, parts));
+        }
+        let notes = brief::notes(&r, files.len(), &unread);
+        Ok(brief::Brief {
+            project: p.id.clone(),
+            environment: env,
+            features,
+            also: r.features.iter().skip(MAX_FEATURES).cloned().collect(),
+            unmatched: r.unmatched.iter().take(MAX_UNMATCHED).cloned().collect(),
+            unmatched_more: r.unmatched.len().saturating_sub(MAX_UNMATCHED),
+            notes,
+        })
     }
 }

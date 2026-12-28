@@ -15,6 +15,26 @@ pub fn hostile_capture_bodies() -> Vec<Vec<u8>> {
         "{{\"batch\":[{}]}}",
         vec!["{\"event\":\"x\",\"distinct_id\":\"u\"}"; 1_001].join(",")
     );
+    // Each as spelled in a JSON string.
+    let cut_secrets = [
+        "-----BEGIN",
+        "-----BEGIN ",
+        "-----BEGIN RSA PRIVATE KEY",
+        "Bearer ",
+        "token=",
+        r#"token:\\\""#,
+        "password='é",
+        "\u{1F600}://é:é@",
+        "://:@",
+        "eyJ...",
+        "4242 4242 4242 ",
+    ]
+    .iter()
+    .flat_map(|s| [(*s).to_owned(), s.repeat(2_000)])
+    .map(|s| format!(r#"{{"event":"$error","distinct_id":"u","properties":{{"$message":"{s}"}}}}"#))
+    .collect::<Vec<_>>()
+    .join(",");
+    let cut_secrets = format!("{{\"batch\":[{cut_secrets}]}}");
     vec![
         Vec::new(),
         b"null".to_vec(),
@@ -42,6 +62,9 @@ pub fn hostile_capture_bodies() -> Vec<Vec<u8>> {
         )
         .into_bytes(),
         br#"{"batch":[{"event":"$click","distinct_id":"u","properties":{"$x":"\"$rage\":true","a":{"$rage":true}}}]}"#.to_vec(),
+        // Secrets cut short, unclosed or repeated, next to multi-byte
+        // characters (#1161).
+        cut_secrets.into_bytes(),
         vec![0xff, 0xfe, 0x00, 0x7b],
     ]
 }

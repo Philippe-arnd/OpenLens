@@ -131,6 +131,10 @@ pub struct Caches {
     /// Feedback themes (#1127): the last request body sent to the model,
     /// per project (a day; dropped when a person is erased).
     pub(crate) themes_last_sent: Bounded<String, serde_json::Value>,
+    /// Follow-up questions (#1131): each project's targeted surveys that
+    /// are on and their members, from the background pass (30 minutes,
+    /// so a stalled pass asks nobody; a person erased is removed at once).
+    pub(crate) cohorts: Bounded<String, crate::cohorts::Cohorts>,
     /// Ingestion: request tokens per client address.
     pub(crate) ip_buckets: Mutex<crate::capture::Buckets>,
     /// Ingestion: event tokens per project key.
@@ -155,6 +159,8 @@ pub struct Caches {
         (),
         std::sync::Arc<openlens_engine::commands::instance_status_page::InstancePublic>,
     >,
+    /// Whether the server itself has a network (#1162).
+    pub(crate) network: crate::network::Network,
     /// When "disk almost full" was last logged.
     pub(crate) disk_logged: Mutex<Option<Instant>>,
     /// Cookieless mode: visitor → (session id, last seen, Unix s).
@@ -233,6 +239,7 @@ impl Default for Caches {
             ask_briefs: Bounded::new(1_000, 24 * 60 * MIN),
             ask_last_sent: Bounded::new(1_000, 7 * 24 * 60 * MIN),
             themes_last_sent: Bounded::new(1_000, 24 * 60 * MIN),
+            cohorts: Bounded::new(1_000, 30 * MIN),
             ip_buckets: Mutex::default(),
             key_buckets: Mutex::default(),
             hook_buckets: Mutex::default(),
@@ -240,6 +247,7 @@ impl Default for Caches {
             check_in_buckets: Mutex::default(),
             status_pages: Bounded::new(crate::status_page::CACHED, crate::status_page::TTL),
             instance_status: Bounded::new(1, crate::status_page::TTL),
+            network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),
             icons_in_flight: Bounded::new(10_000, 5 * MIN),
@@ -283,6 +291,7 @@ impl Caches {
             ("ask_briefs", n(self.ask_briefs.len())),
             ("ask_last_sent", n(self.ask_last_sent.len())),
             ("themes_last_sent", n(self.themes_last_sent.len())),
+            ("cohorts", n(self.cohorts.len())),
             ("ip_buckets", n(buckets(&self.ip_buckets))),
             ("key_buckets", n(buckets(&self.key_buckets))),
             ("hook_buckets", n(buckets(&self.hook_buckets))),

@@ -245,6 +245,36 @@ fn without_history_shares_keep_the_test_and_other_metrics_are_inconclusive() {
     assert_eq!((v.word.as_str(), v.method.as_str()), (INCONCLUSIVE, "none"));
 }
 
+/// A ticket on the share of *Not great* counts answers (#1124, D-187):
+/// under 3 on a side it is not judged; the test needs 30 on each side.
+#[test]
+fn a_not_great_ticket_counts_answers_with_the_mood_floors() {
+    let mut tk = t(0.4, 40, false);
+    tk.metric = Some("not_great:export".into());
+    let v = verdict(&tk, &on(&[], 0.1, 40, true));
+    assert_eq!(
+        (v.word.as_str(), v.method.as_str()),
+        (IMPROVED, "before_after")
+    );
+    assert!(v.evidence.contains("40 answers") && !v.evidence.contains("sessions"));
+    tk.baseline_n = 2;
+    let v = verdict(&tk, &on(&[], 0.1, 40, true));
+    assert_eq!(v.word, INCONCLUSIVE);
+    assert!(
+        v.evidence.contains("under 3 answers on a side, not judged"),
+        "{}",
+        v.evidence
+    );
+    tk.baseline_n = 12;
+    let v = verdict(&tk, &on(&[], 0.0, 12, true));
+    assert_eq!(v.word, INCONCLUSIVE);
+    assert!(
+        v.evidence.contains("under 30 answers on a side, no test"),
+        "{}",
+        v.evidence
+    );
+}
+
 #[test]
 fn the_learning_log_counts_the_new_words_and_reads_the_old_one() {
     let with = |w: &str| Ticket {

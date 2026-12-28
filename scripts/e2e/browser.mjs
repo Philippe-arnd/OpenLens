@@ -133,15 +133,18 @@ if (admin) {
     await p.fill("input[name=token]", admin);
     await Promise.all([p.waitForNavigation(), p.click("button[type=submit]")]);
     // Events become queryable after the server's flush (~10 s).
+    // A dead click read from the recording marks the bar before that, so
+    // wait for the event list, not for the first marker (#1061).
     let marks = 0;
-    for (let i = 0; i < 8 && marks === 0; i++) {
+    let rows = 0;
+    for (let i = 0; i < 8 && rows === 0; i++) {
       await p.goto(`${server}/p/default/replays/${sid}`);
       await p.waitForSelector("#ol-player .ol-controls", { timeout: 15000 });
       await p.waitForTimeout(800);
       marks = await p.locator("#ol-player .ol-mark").count();
-      if (marks === 0) await p.waitForTimeout(2000);
+      rows = await p.locator("#ol-player .ol-log li").count();
+      if (rows === 0) await p.waitForTimeout(2000);
     }
-    const rows = await p.locator("#ol-player .ol-log li").count();
     const legend = await p.locator("#ol-player .ol-legend li").count();
     if (!marks || !rows || !legend) {
       console.error(`player (${name}): markers ${marks}, events ${rows}, legend ${legend}`);

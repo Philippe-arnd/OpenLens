@@ -11,8 +11,9 @@ pub const MAX_OUTCOMES: usize = 20;
 
 /// The KPIs an app outcome can be measured by (#1077, D-171): the keys a
 /// goal can target (the engine's goal KPIs, retired ones left out; a test
-/// there keeps both lists equal), besides `success:<feature>` and
-/// `feature_adoption:<feature>` for the features of the map.
+/// there keeps both lists equal), besides `success:<feature>`,
+/// `feature_adoption:<feature>` and `not_great:<feature>` (#1124) for the
+/// features of the map.
 pub const MEASURES: &[&str] = &[
     "error_rate",
     "bounce_rate",
@@ -28,6 +29,7 @@ pub const MEASURES: &[&str] = &[
     "paid_conversion",
     "signup_rate",
     "weekly_retention",
+    "not_great",
 ];
 
 /// An app outcome (#1077, D-171): a change the app exists to make in its
@@ -40,7 +42,8 @@ pub struct Outcome {
     /// In the users' terms: `People reflect on their day, most days`.
     pub name: String,
     /// The KPI that measures it, as a goal names it: one of [`MEASURES`],
-    /// `success:<feature>` or `feature_adoption:<feature>`.
+    /// `success:<feature>`, `feature_adoption:<feature>` or
+    /// `not_great:<feature>`.
     pub measure: String,
 }
 
@@ -146,7 +149,8 @@ pub(crate) fn validate(m: &FeatureMap, v: &mut Vec<Issue>) {
 
 /// Whether `measure` is a KPI OpenLens computes for map `m` (#1077,
 /// D-171): one of [`MEASURES`], `success:<feature>` for a feature with a
-/// success event, or `feature_adoption:<feature>`. Why not, in words that
+/// success event, `feature_adoption:<feature>` or `not_great:<feature>`
+/// (the share of *Not great* answers on its pages, #1124). Why not, in words that
 /// list the valid ones. Only the key is checked: a KPI may still have no
 /// value yet (revenue before any amount, for one), which readers say.
 ///
@@ -166,7 +170,10 @@ pub fn check_measure(m: &FeatureMap, measure: &str) -> Result<(), String> {
             None => Err(format!("there is no feature `{k}` in this map")),
         };
     }
-    if let Some(k) = measure.strip_prefix("feature_adoption:") {
+    if let Some(k) = measure
+        .strip_prefix("feature_adoption:")
+        .or_else(|| measure.strip_prefix("not_great:"))
+    {
         return match feature(k) {
             Some(_) => Ok(()),
             None => Err(format!("there is no feature `{k}` in this map")),
@@ -179,7 +186,7 @@ pub fn check_measure(m: &FeatureMap, measure: &str) -> Result<(), String> {
         );
     }
     Err(format!(
-        "`{measure}` is not a KPI OpenLens computes; use one of {}, `success:<feature>` or `feature_adoption:<feature>`",
+        "`{measure}` is not a KPI OpenLens computes; use one of {}, `success:<feature>`, `feature_adoption:<feature>` or `not_great:<feature>`",
         MEASURES
             .iter()
             .map(|k| format!("`{k}`"))

@@ -273,6 +273,9 @@ pub fn verdict(t: &Ticket, m: &Measures<'_>) -> Verdict {
             format!("{note}No test: no baseline, and {history}"),
         );
     };
+    // The share of *Not great* counts answers, not sessions (#1124, D-187).
+    let answers = t.metric.as_deref().is_some_and(crate::not_great::is_kpi);
+    let unit = if answers { "answers" } else { "sessions" };
     let delta = m.after - b;
     let rel = if b.abs() > 1e-12 {
         delta / b.abs()
@@ -280,7 +283,7 @@ pub fn verdict(t: &Ticket, m: &Measures<'_>) -> Verdict {
         0.0
     };
     let moved = format!(
-        "{} before ({} sessions) → {} after ({} sessions) ({:+.1}%)",
+        "{} before ({} {unit}) → {} after ({} {unit}) ({:+.1}%)",
         fmt(b, m.share),
         t.baseline_n,
         fmt(m.after, m.share),
@@ -295,13 +298,23 @@ pub fn verdict(t: &Ticket, m: &Measures<'_>) -> Verdict {
         );
     }
     let p = crate::stats::two_proportions(m.after, m.after_n, b, t.baseline_n);
+    // D-179's floors for answers: under 3 on a side, not judged; the test
+    // needs 30 on each side, as for sessions.
+    let few = answers && m.after_n.min(t.baseline_n) < crate::not_great::MIN_ANSWERS;
     let ev = format!(
         "{note}Before/after test ({history}): {moved} · {}",
         p.map_or_else(
-            || format!(
-                "under {} sessions on a side, no test",
-                crate::stats::MIN_SESSIONS
-            ),
+            || if few {
+                format!(
+                    "under {} answers on a side, not judged (D-179)",
+                    crate::not_great::MIN_ANSWERS
+                )
+            } else {
+                format!(
+                    "under {} {unit} on a side, no test",
+                    crate::stats::MIN_SESSIONS
+                )
+            },
             |p| format!("p = {p:.3}")
         )
     );

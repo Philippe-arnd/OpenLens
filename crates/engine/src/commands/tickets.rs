@@ -79,7 +79,7 @@ pub struct Ticket {
     /// The metric when the ticket was drafted.
     #[serde(default)]
     pub baseline: Option<f64>,
-    /// Sessions behind the baseline.
+    /// Sessions behind the baseline (answers for `not_great`, #1124).
     #[serde(default)]
     pub baseline_n: i64,
     /// The metric the change aims for.
@@ -270,17 +270,26 @@ pub async fn draft<H: Host>(
                     .ok_or("This card is not among the insights any more.")?,
                 None => return Err("This card is not on the board any more.".into()),
             };
-            // An `unhappy` card measures its feature's success when it has
-            // one: the feature used, or the page of the friction or the
-            // poor vital.
+            // An `unhappy` card measures the share of *Not great* answers
+            // (#1124, D-187) on its feature's pages when it has one (the
+            // feature used, or the page of the friction or the poor
+            // vital), else in the whole app.
             let about = match (c.kind, &map) {
                 ("unhappy", Some((m, _))) => crate::outcomes::card_feature(m, c.kind, &c.subject)
                     .unwrap_or_default()
                     .to_owned(),
                 _ => c.subject.clone(),
             };
-            let metric = feature_of(&about)
-                .map_or_else(|| "error_rate".to_owned(), |f| format!("success:{f}"));
+            let known = |f: &str| {
+                map.as_ref()
+                    .is_some_and(|(m, _)| m.features.iter().any(|x| x.key == f))
+            };
+            let metric = match (c.kind, feature_of(&about)) {
+                ("unhappy", _) if known(&about) => format!("not_great:{about}"),
+                ("unhappy", _) => crate::not_great::KPI.to_owned(),
+                (_, Some(f)) => format!("success:{f}"),
+                (_, None) => "error_rate".to_owned(),
+            };
             let mut links = vec![
                 format!("Focus board: {base}"),
                 format!("Replays: {base}/replays"),
@@ -510,7 +519,11 @@ pub async fn draft<H: Host>(
             let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), &f)
                 .await
                 .unwrap_or_default();
-            (goals::kpi_values_with(&b, &w, k).0, b.sessions.count)
+            let n = crate::not_great::answers(&w.not_great, k);
+            (
+                goals::kpi_values_with(&b, &w, k).0,
+                n.unwrap_or(b.sessions.count),
+            )
         }
         None => (None, 0),
     };
@@ -733,7 +746,8 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
             t,
             &Measures {
                 after,
-                after_n: b.sessions.count,
+                after_n: crate::not_great::answers(&w.not_great, &metric)
+                    .unwrap_or(b.sessions.count),
                 share,
                 weekly: &series,
                 shipped: Some(shipped_on),

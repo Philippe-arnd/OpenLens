@@ -34,9 +34,15 @@ pub mod board_verdict;
 /// *Since your visit* on the board (#1060, D-168).
 pub mod board_visit;
 mod board_window;
+/// The change brief: what a coding agent reads before it touches a
+/// feature or a set of files (#1088, D-188).
+pub mod brief;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
 pub mod churn;
+/// The people a follow-up question asks: a cohort chosen by behaviour
+/// (#1131, D-186).
+pub mod cohorts;
 pub mod commands;
 pub mod delivery;
 /// Outgoing dependencies per external host (#608, D-090).
@@ -55,6 +61,9 @@ mod feature_paths;
 mod feature_signals;
 /// What users say: `$feedback` per rating and feature (#718, D-116).
 pub mod feedback;
+/// How each feedback theme's people behave against the feature's other
+/// users (#1128, D-185).
+pub mod feedback_behaviour;
 /// Feedback themes: what the configured model grouped each feature's
 /// texts into, while a project admin has it on (#1127, D-184).
 pub mod feedback_themes;
@@ -77,6 +86,9 @@ pub mod mapsessions;
 pub mod mapshape;
 /// How people feel: the mood check's net score with its range (#1118, D-178).
 pub mod mood_score;
+/// The share of *Not great* answers as a KPI, a goal and a ticket measure
+/// (#1124, D-187).
+pub mod not_great;
 pub mod outcomes;
 mod pages;
 mod people;
@@ -475,7 +487,7 @@ impl TaskValue {
             started,
             completed,
             completion,
-            rate: (started > 0).then(|| completed as f64 / started as f64),
+            rate: (started > 0).then_some(completed as f64 / started as f64),
         }
     }
 

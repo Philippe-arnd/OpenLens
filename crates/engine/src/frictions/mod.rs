@@ -512,7 +512,7 @@ pub(crate) fn rank(now: &Counted, before: &Counted, replays: &str) -> (Vec<Group
             let key = (*kind, page.clone(), element.clone());
             let then = before.groups.get(&key).map_or(0, |b| b.sessions.len());
             let then_base = before.base(page.as_ref());
-            let then_share = (then_base > 0).then(|| then as f64 / then_base as f64);
+            let then_share = (then_base > 0).then_some(then as f64 / then_base as f64);
             Group {
                 kind: *kind,
                 page: page.clone(),
