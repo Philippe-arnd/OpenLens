@@ -398,7 +398,7 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
     .into_string();
     let card = part(&html, r#"id="wv-h""#, "</section>");
     assert!(
-        card.contains("1 samples") && card.contains("Why and what to do"),
+        card.contains("1 sample<") && card.contains("Why and what to do"),
         "{card}"
     );
     assert!(card.contains("72%") && card.contains("load time"), "{card}");

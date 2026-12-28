@@ -27,7 +27,7 @@ pub(crate) fn web_vitals(
                                 th scope="row" { (v.name) " " (vital_info(v.name)) }
                                 td.num { @if let Some(p) = v.p75 { (openlens_engine::vitals::show(v.name, p)) } }
                                 td { (status(v.rating)) }
-                                td.num.muted { (compact(v.samples)) " samples" }
+                                td.num.muted { (compact(v.samples)) (if v.samples == 1 { " sample" } else { " samples" }) }
                             }
                             @if !matches!(v.rating, "good" | "not measured") {
                                 tr { td colspan="4" { (vital_why(pid, f, v)) } }
