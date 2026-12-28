@@ -473,9 +473,9 @@ fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
 
 /// The verbs a tool that changes something starts with (#689).
 const VERBS: &[&str] = &[
-    "announce", "check", "close", "create", "delete", "edit", "init", "list", "lint", "manage",
-    "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set", "suggest",
-    "update", "verify",
+    "announce", "arm", "check", "close", "create", "delete", "edit", "init", "list", "lint",
+    "manage", "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set",
+    "suggest", "update", "verify",
 ];
 
 /// #689: one naming style in `tools/list`. A tool that changes something

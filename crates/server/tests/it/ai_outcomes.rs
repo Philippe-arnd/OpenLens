@@ -133,7 +133,7 @@ async fn a_drop_after_a_prompt_change_shows_with_its_range_and_no_content_is_sto
     let signals = health["signals"].as_array().unwrap();
     let ai = signals.iter().find(|s| s["label"] == "AI answers").unwrap();
     assert_eq!(ai["value"], "60%", "{ai}");
-    assert_eq!(ai["counts"], false, "{ai}");
+    assert_eq!(ai["tone"], "muted", "{ai}");
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/features/summary", Some(&owner), false).await).await;
     assert!(page.contains("What becomes of its AI answers"), "{page}");

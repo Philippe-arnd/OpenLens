@@ -231,7 +231,9 @@ async fn a_visitor_who_comes_back_is_not_a_user_back_after_a_gap() {
         let (_dir, q) = store(&evs);
         let f = Filters::default();
         let b = board(&q, "p", &f, None).await.unwrap();
-        let c = openlens_engine::churn(&q, "p", None, &f).await.unwrap();
+        let c = openlens_engine::churn(&q, "p", None, &f, openlens_engine::churn::Quiet::default())
+            .await
+            .unwrap();
         (b.users.resurrected, c.resurrected)
     };
     let mut evs: Vec<Event> = ["anon-1", "anon-2", "anon-3"]
