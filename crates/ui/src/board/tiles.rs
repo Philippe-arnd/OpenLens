@@ -531,7 +531,7 @@ pub(super) fn outcomes(
                     (kpi_to(&detail_url(pid, "/revenue", f), "Revenue", k, html! {}))
                 }
                 @if let Some(k) = plans_tile {
-                    (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", k, false, html! {}))
+                    (kpi_to(&detail_url(pid, "/audience", f), "Upgrades", k, html! {}))
                 }
             }
             (super::seen::seen(b))

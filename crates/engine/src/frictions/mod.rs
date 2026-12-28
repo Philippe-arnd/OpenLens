@@ -816,7 +816,7 @@ pub fn word(k: Kind) -> &'static str {
 #[must_use]
 pub fn card_groups(groups: &[Group]) -> Vec<&Group> {
     let mut ranked: Vec<&Group> = groups.iter().collect();
-    ranked.sort_by(|a, b| b.sessions.cmp(&a.sessions));
+    ranked.sort_by_key(|g| std::cmp::Reverse(g.sessions));
     let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
     ranked.retain(|g| match (&g.page, &g.element) {
         (Some(page), Some(element)) => seen.insert((page, element)),
