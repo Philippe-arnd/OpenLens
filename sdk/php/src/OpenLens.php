@@ -445,6 +445,9 @@ final class OpenLens
             'content' => $body ?? '',
             'timeout' => $this->timeout,
             'ignore_errors' => true,
+            // PHP sends every header to where a redirect leads: the token
+            // goes to the host it was given for, nowhere else.
+            'follow_location' => $auth === null ? 1 : 0,
         ]]);
         $err = null;
         set_error_handler(static function (int $no, string $msg) use (&$err): bool {

@@ -124,7 +124,7 @@ export function detectRelease(env) {
 export class OpenLens {
   /**
    * @param {{ host: string, key: string, release?: string, environment?: string,
-   *   flushAt?: number, flushInterval?: number, onError?: (e: unknown) => void,
+   *   flushAt?: number, flushInterval?: number, timeout?: number, onError?: (e: unknown) => void,
    *   fetch?: typeof fetch, statsWindowSeconds?: number,
    *   token?: string, project?: string }} opts
    */
@@ -141,7 +141,11 @@ export class OpenLens {
     this.environment = opts.environment ?? process.env.NODE_ENV ?? "production";
     this.flushAt = opts.flushAt ?? 50;
     this.onError = opts.onError ?? (() => {});
-    this.fetch = opts.fetch ?? globalThis.fetch;
+    // Every call gives up after `timeout` ms: a server that does not answer
+    // must not hold what the app awaits.
+    const send = opts.fetch ?? globalThis.fetch;
+    const timeout = opts.timeout ?? 5000;
+    this.fetch = (url, init) => send(url, { ...init, signal: AbortSignal.timeout(timeout) });
     // The stats window (#628, D-091): an explicit `statsWindowSeconds`
     // (60, 300 or 600) wins; else the one the server advertises; else 10 minutes.
     this.statsWindowOverride = windowMs(opts.statsWindowSeconds);

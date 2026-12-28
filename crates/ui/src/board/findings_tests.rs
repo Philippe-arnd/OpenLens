@@ -5,6 +5,7 @@ use super::tests::{between, compared, found, full, page, shared_page, three};
 use super::*;
 use openlens_engine::analysed::Analysed;
 use openlens_engine::board_focus::AccountsTile;
+use openlens_engine::commands::in_flight::{Measured, Stage};
 use openlens_engine::frictions::{Before, Example, Group};
 use openlens_engine::session_digest::Kind;
 
@@ -231,4 +232,37 @@ fn active_accounts_take_the_churn_rates_place_and_name_the_falls() {
     let none = page(&b);
     let t = tile(&none, "Active accounts").unwrap_or_else(|| panic!("{none}"));
     assert!(t.contains("none lost active users"), "{t}");
+}
+
+/// On a share link a ticket in flight keeps what the finding on it
+/// concludes: not why, nor who wrote it (D-212). An account is counted,
+/// never named, as in a shared digest.
+#[test]
+fn a_shared_board_gives_no_reason_on_a_ticket_and_names_no_account() {
+    let mut b = full();
+    b.in_flight.tickets = vec![Measured {
+        title: "Checkout stalls".into(),
+        issue: (7, "https://github.com/o/r/issues/7".into()),
+        stage: Stage::Measured {
+            release: "v2".into(),
+            word: "improved".into(),
+            evidence: "Fewer people give up".into(),
+            by: "by Ana Doe, 27 Dec 2026".into(),
+        },
+    }];
+    b.accounts = Some(AccountsTile {
+        active: 25,
+        listed: 28,
+        falls: vec![("Globex".into(), -0.5)],
+        truncated: false,
+    });
+    let html = page(&b);
+    let shared = shared_page(&b);
+    for private in ["Fewer people give up", "Ana Doe", "Globex"] {
+        assert!(html.contains(private), "{private}: {html}");
+        assert!(!shared.contains(private), "{private}: {shared}");
+    }
+    assert!(shared.contains("Checkout stalls") && shared.contains(">improved<"));
+    let t = tile(&shared, "Active accounts").unwrap_or_else(|| panic!("{shared}"));
+    assert!(t.contains("of 28") && !t.contains("none lost"), "{t}");
 }

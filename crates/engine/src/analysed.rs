@@ -15,6 +15,7 @@ use openlens_meta::Meta;
 use serde::Serialize;
 
 use crate::board_verdict::LatestRelease;
+use crate::commands::in_flight::Stage;
 use crate::findings::{self, Finding, Kind, Priority};
 use crate::releases::PRODUCTION;
 use crate::{Board, ReleaseRow};
@@ -272,9 +273,20 @@ impl Board {
     }
 
     /// What a share link shows of the findings ([`Analysed::for_share`]),
-    /// the one on the newest release included.
+    /// the one on the newest release and those on the tickets in flight
+    /// included; and the accounts counted, never named, as in a shared
+    /// digest.
     pub fn share_findings(&mut self) {
         self.analysed.for_share();
+        for t in &mut self.in_flight.tickets {
+            if let Stage::Measured { evidence, by, .. } = &mut t.stage {
+                evidence.clear();
+                by.clear();
+            }
+        }
+        if let Some(a) = &mut self.accounts {
+            a.falls.clear();
+        }
         if let Some(LatestRelease::Compared(r)) = &mut self.latest_release
             && let Some(mut f) = r.finding.clone()
         {

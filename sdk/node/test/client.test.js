@@ -392,6 +392,20 @@ test("subscription posts with the token, without other fields, and never throws"
   assert.equal(errors.length, 2);
 });
 
+test("a server that never answers does not hold the app", async () => {
+  const s = await server(() => {});
+  const errors = [];
+  const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", token: "olt_t", timeout: 100, flushInterval: 60000, onError: (e) => errors.push(e.name) });
+  assert.equal(await ol.isEnabled("beta", "u1"), false);
+  assert.equal(await ol.checkIn("nightly-export"), false);
+  assert.equal(await ol.subscription({ account: "acme", amount: 1, currency: "EUR", status: "active" }), false);
+  ol.capture("u1", "invoice_sent");
+  await ol.shutdown();
+  s.closeAllConnections();
+  s.close();
+  assert.deepEqual(errors, Array(4).fill("TimeoutError"));
+});
+
 test("checkIn posts the slug with the key in a header, and never throws", async () => {
   const got = [];
   const s = await server((req, res) => {

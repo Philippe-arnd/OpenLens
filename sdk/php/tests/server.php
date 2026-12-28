@@ -11,9 +11,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string) $path, '/c
     return true;
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with((string) $path, '/api/projects/')) {
-    // Subscriptions: recorded with what authorises them; the project `closed` refuses.
+    // Subscriptions: recorded with what authorises them; the project `closed`
+    // refuses, `moved` answers with a redirect.
     file_put_contents($log, json_encode(['subscription' => $path, 'auth' => $_SERVER['HTTP_AUTHORIZATION'] ?? '', 'key' => $_SERVER['HTTP_X_OPENLENS_KEY'] ?? '', 'change' => json_decode(file_get_contents('php://input'), true)]) . "\n", FILE_APPEND);
     http_response_code(str_contains((string) $path, '/closed/') ? 422 : 200);
+    if (str_contains((string) $path, '/moved/')) {
+        header('location: /elsewhere', true, 302);
+    }
+    echo '{}';
+    return true;
+}
+if ($path === '/elsewhere') {
+    file_put_contents($log, json_encode(['elsewhere' => $_SERVER['HTTP_AUTHORIZATION'] ?? '']) . "\n", FILE_APPEND);
     echo '{}';
     return true;
 }

@@ -559,6 +559,22 @@ fn secrets_in_an_error_are_masked() {
     assert_eq!(named["ctx"]["port"], 1);
 }
 
+/// Masking reads a long text about once, whatever it holds: a value ends
+/// where a PEM block starts, and what comes before the block is masked.
+#[test]
+fn masking_takes_a_time_that_follows_the_length() {
+    let before = "token:-----BEGIN:token:Ab1-----BEGIN:";
+    let after = "token:-----BEGIN:token:[masked]-----BEGIN:";
+    let n = 12_000;
+    let started = std::time::Instant::now();
+    let masked = openlens_event::secrets::mask(&before.repeat(n)).into_owned();
+    let took = started.elapsed();
+    assert!(masked == after.repeat(n), "{}", &masked[..200]);
+    assert!(took.as_secs() < 5, "{took:?}");
+    let quoted = openlens_event::secrets::mask("pwd=\"Ab1-----BEGIN\"");
+    assert_eq!(quoted, "pwd=\"[masked]-----BEGIN\"");
+}
+
 /// What helps to read, group and resolve an error stays as sent, and other
 /// events are not touched (#1161).
 #[test]

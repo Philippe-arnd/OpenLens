@@ -105,6 +105,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib sends every header to where a redirect leads: the token goes to
+    the host it was given for, nowhere else. A redirect is then an error."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 class OpenLens:
     def __init__(
         self,
@@ -311,7 +319,7 @@ class OpenLens:
             url = f"{self.host}/api/projects/{urllib.parse.quote(self.project, safe='')}/subscriptions"
             headers = {"content-type": "application/json", "authorization": f"Bearer {self.token}"}
             req = urllib.request.Request(url, data=data, method="POST", headers=headers)
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with urllib.request.build_opener(_NoRedirect).open(req, timeout=self.timeout) as r:
                 r.read()
             return True
         except Exception as e:  # noqa: BLE001 - never raise into the app

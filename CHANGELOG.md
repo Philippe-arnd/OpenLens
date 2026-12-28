@@ -266,6 +266,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Free-form queries wait their turn** (#677, D-138): an `sql` call from an agent, Ask, the SQL page or the API that arrives while another runs now waits for it (up to its time limit) instead of being refused at once; it still fails `busy` if its turn does not come in time. The capture path does its parsing in one step and the dedup window takes about a quarter of the memory.
 
 ### Fixed
+- **The Node SDK gives up on a server that does not answer**: every call fails after 5 seconds, as in the other SDKs, so `isEnabled`, `subscription` and `shutdown` no longer hold the app. The `timeout` option, in milliseconds, changes it.
 - **An import the server could not store is taken again**: a chunk was marked as imported before it was stored, so after a failure `openlens-cli import` skipped it as already done and its events were lost. A refused line is now counted from the start of the file.
 - **`openlens-cli export` writes days of any size**: a day over 16 MB, or 30 seconds, stopped the whole export.
 - **Ask no longer tells the model which person's page you came from**: only the name of the screen is sent, never the person's id nor the page's search. A feature's errors go without their session id, and a question that fails counts the tokens it used.
@@ -317,6 +318,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
+- The icon fetcher, uptime probe and alert webhooks also refuse the addresses a network translates to IPv4 itself (64:ff9b:1::/48).
+- **The PHP and Python SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to `onError` / `on_error`. Give the server's final address as the host.
+- **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too (D-189).
+- **A shared board no longer gives the reason or the author of a finding on a ticket in flight**, only what it concludes, and *Active accounts* counts the accounts without naming any, as a shared digest already did (D-212).
 - **Secrets in captured errors are masked before they are stored** (#1161, D-189): private keys, signed tokens, tokens with a known prefix, `Bearer` and `Basic` credentials, passwords in an address, card numbers and the value after a name such as `password` or `api_key` become `[masked]` in an `$error`, whichever SDK sent it. The rest of the message and the stack positions stay. Errors already stored are not rewritten.
 - `serde_json` 1.0.157 and `lettre` 0.11.26 (RUSTSEC-2026-0649, -0650, -0659, -0665 to -0669): among them, a deeply nested JSON body could overflow the stack while parsing, and line breaks in SMTP arguments or header names could inject commands or headers into the emails OpenLens sends (#957).
 - **Signing out ends the session on the server** (GHSA-g7hr-cfgw-5c9w, low; D-142): *Sign out* now ends every session of that person, on every device, so a copied cookie no longer works after its owner signs out. Other people stay signed in. Sessions still last 30 days.

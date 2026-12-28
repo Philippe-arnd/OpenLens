@@ -79,6 +79,9 @@ $closed = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 
 check(!$closed->subscription($change) && count($subErrors) === 1, 'a refused subscription is false and reaches onError');
 $bare = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts);
 check(!$bare->subscription($change) && count($subErrors) === 2, 'no token, nothing sent');
+$moved = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'moved']);
+check(!$moved->subscription($change) && count($subErrors) === 3, 'a redirected subscription is false and reaches onError');
+check(!str_contains((string) file_get_contents($log), '"elsewhere"'), 'the token follows no redirect');
 
 $errors = [];
 $down = new OpenLens('http://127.0.0.1:9', 'pk_t', ['timeout' => 1.0, 'onError' => function (\Throwable $e) use (&$errors): void {
