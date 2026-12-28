@@ -186,6 +186,48 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
 }
 
+/// #1154: the response time chart shows only when the admin chose it, its
+/// periods are plain links, and an unknown period is the default.
+#[tokio::test]
+async fn the_response_time_chart_needs_the_admins_choice_and_takes_a_period() {
+    let h = harness();
+    seed(&h);
+    put(&h, turn_on()).await;
+    let page = async |query: &str| {
+        body_text(anonymous(&h, &format!("/status/acme{query}"), None).await).await
+    };
+    let current = |html: &str| {
+        html.split("aria-current=\"page\">")
+            .nth(1)
+            .and_then(|rest| rest.split('<').next())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let html = page("").await;
+    assert!(html.contains("Measured from the OpenLens server"), "{html}");
+    let first = current(&html);
+    let week = page("?range=7d").await;
+    assert_ne!(current(&week), first);
+    assert!(week.contains("href=\"/status/acme?range=30d\""), "{week}");
+    for odd in [
+        "?range=1y",
+        "?range=%3Cscript%3E",
+        "?range=7d&range=",
+        "?range",
+    ] {
+        let html = page(odd).await;
+        assert_eq!(current(&html), first, "{odd}");
+        assert!(!html.contains("<script"), "{odd}");
+    }
+    let hide = serde_json::json!({"components":
+        [{"environment": "production", "name": "Web app", "response_time": false}]});
+    put(&h, hide).await;
+    assert!(!page("").await.contains("Response time"));
+    let json = page(".json").await;
+    assert!(!json.contains("response_times"), "{json}");
+    assert!(!json.contains("p50_ms"), "{json}");
+}
+
 /// #1152, D-197: off, neither the page nor its JSON holds the address; on,
 /// one link holds the icon and the name, at once, and the change is
 /// audited.

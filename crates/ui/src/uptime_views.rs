@@ -5,7 +5,7 @@
 
 use maud::{Markup, html};
 use openlens_engine::maintenance::length;
-use openlens_engine::slo::views::{SLOT_SECS, Slot};
+use openlens_engine::slo::views::{RANGES, ResponsePoint, ResponseTimes, SLOT_SECS, Slot};
 
 /// A whole day, in seconds.
 const DAY_SECS: i64 = 86_400;
@@ -141,6 +141,96 @@ pub(crate) fn last_day(slots: &[Slot], tz: &str) -> Markup {
     }
 }
 
+/// `27 Nov` in `tz` (an unknown zone reads as UTC).
+fn day_month(t: i64, tz: &str) -> String {
+    let tz: chrono_tz::Tz = tz.parse().unwrap_or(chrono_tz::UTC);
+    chrono::DateTime::from_timestamp(t, 0).map_or_else(String::new, |d| {
+        d.with_timezone(&tz).format("%-d %b").to_string()
+    })
+}
+
+/// A period as its link says it.
+fn range_words(range: &str) -> &'static str {
+    match range {
+        "7d" => "7 days",
+        "30d" => "30 days",
+        "90d" => "90 days",
+        _ => "24 hours",
+    }
+}
+
+/// The chart's box; it stretches to the card's width.
+const CHART: (f64, f64) = (600.0, 120.0);
+
+/// One line of the chart. A step that does not follow the one before
+/// starts anew, as a dot until a step joins it.
+fn line(r: &ResponseTimes, max: i64, of: fn(&ResponsePoint) -> i64) -> String {
+    let (w, h) = CHART;
+    let span = (r.to - r.from).max(1) as f64;
+    r.points
+        .iter()
+        .map(|p| {
+            let x = (p.at - r.from) as f64 / span * w;
+            let y = h - 3.0 - of(p) as f64 / max.max(1) as f64 * (h - 6.0);
+            if p.joined {
+                format!("L{x:.1} {y:.1}")
+            } else {
+                format!("M{x:.1} {y:.1}h0")
+            }
+        })
+        .collect()
+}
+
+/// `Median: 85 to 120 ms, latest 90 ms.`
+fn line_words(name: &str, r: &ResponseTimes, of: fn(&ResponsePoint) -> i64) -> String {
+    let all = || r.points.iter().map(of);
+    match (all().min(), all().max(), all().next_back()) {
+        (Some(low), Some(high), Some(last)) => {
+            format!("{name}: {low} to {high} ms, latest {last} ms.")
+        }
+        _ => String::new(),
+    }
+}
+
+/// Response times over one period (#1154), times in `tz`, under the
+/// caller's heading: the periods as plain links (`href` of each), the
+/// median as a full line and p95 as a dashed one, and both in words.
+pub(crate) fn response_times(r: &ResponseTimes, tz: &str, href: &dyn Fn(&str) -> String) -> Markup {
+    let periods: Vec<(String, &str, bool)> = RANGES
+        .iter()
+        .map(|&k| (href(k), range_words(k), k == r.range))
+        .collect();
+    let max = r.points.iter().map(|p| p.p95_ms.max(p.p50_ms)).max();
+    // A stored day is a UTC day, whatever the reader's zone.
+    let (from, to) = match r.range {
+        "24h" => (format!("Yesterday {}", clock(r.from, tz)), clock(r.to, tz)),
+        "7d" => (day_month(r.from, tz), day_month(r.to, tz)),
+        _ => (day_month(r.from, "UTC"), day_month(r.to - 1, "UTC")),
+    };
+    let says = format!(
+        "{} {}",
+        line_words("Median", r, |p| p.p50_ms),
+        line_words("p95", r, |p| p.p95_ms)
+    );
+    let (w, h) = CHART;
+    html! {
+        div.uptime-view {
+            (crate::components::tabs("Response time period", &periods))
+            @if let Some(max) = max {
+                p.bar-ends { span { (max) " ms" } span { svg.times.key viewBox="0 0 24 4" aria-hidden="true" { path d="M2 2h20" {} } " Median " svg.times.key viewBox="0 0 24 4" aria-hidden="true" { path.p95 d="M2 2h20" {} } " p95" } }
+                svg.times viewBox=(format!("0 0 {w} {h}")) preserveAspectRatio="none" role="img" aria-label=(format!("Response time over {}. {says}", range_words(r.range))) {
+                    path d=(line(r, max, |p| p.p50_ms)) {}
+                    path.p95 d=(line(r, max, |p| p.p95_ms)) {}
+                }
+                p.bar-ends { span { (from) } span { (to) } }
+                p.muted.small { (says) " Measured from the OpenLens server, not from visitors' browsers. A gap in the line is time without an answer." }
+            } @else {
+                p.muted.small { "No answer measured over this period." }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +258,46 @@ mod tests {
                 unmeasured_seconds: if *state == "none" { SLOT_SECS } else { 0 },
             })
             .collect()
+    }
+
+    /// #1154: the line starts anew after a gap, p95 is not told by colour
+    /// alone, and each period is a plain link.
+    #[test]
+    fn a_gap_breaks_the_response_line_and_both_lines_are_in_words() {
+        let point = |k: i64, joined: bool| ResponsePoint {
+            at: 450 + 900 * k,
+            p50_ms: 80 + k,
+            p95_ms: 200 + k,
+            joined,
+        };
+        let r = ResponseTimes {
+            range: "24h",
+            from: 0,
+            to: 86_400,
+            step_seconds: 900,
+            points: vec![point(0, false), point(1, true), point(9, false)],
+        };
+        let p50: fn(&ResponsePoint) -> i64 = |p| p.p50_ms;
+        let p95: fn(&ResponsePoint) -> i64 = |p| p.p95_ms;
+        for of in [p50, p95] {
+            let d = line(&r, 209, of);
+            assert_eq!((d.matches('M').count(), d.matches('L').count()), (2, 1));
+        }
+        let html = response_times(&r, "UTC", &|k| format!("/status/a?range={k}")).into_string();
+        assert!(
+            html.contains("Median: 80 to 89 ms, latest 89 ms."),
+            "{html}"
+        );
+        assert!(
+            html.contains("p95: 200 to 209 ms, latest 209 ms."),
+            "{html}"
+        );
+        assert!(html.contains("class=\"p95\""), "its own dashes: {html}");
+        for k in RANGES {
+            assert!(html.contains(&format!("href=\"/status/a?range={k}\"")));
+        }
+        assert_eq!(html.matches("aria-current").count(), 1);
+        assert!(!html.contains(" style=") && !html.contains("<script"));
     }
 
     #[test]

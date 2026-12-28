@@ -26,6 +26,7 @@ use openlens_engine::commands::status_page::{
     SetInput, View, valid_slug,
 };
 use openlens_engine::commands::{Caller, Command, Error};
+use openlens_engine::slo::views;
 use serde::Deserialize;
 
 use crate::AppState;
@@ -133,6 +134,7 @@ pub(crate) async fn page(
     peer: Peer,
     headers: HeaderMap,
     Path(raw): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     if limited(&state, &peer, &headers) {
         return too_many();
@@ -155,9 +157,11 @@ pub(crate) async fn page(
         );
         return r;
     }
+    // The period of the response time charts; an unknown one is the default.
+    let range = views::range(q.get("range").map(String::as_str));
     let mut r = (
         StatusCode::OK,
-        axum::response::Html(openlens_ui::status_page(&v, slug).into_string()),
+        axum::response::Html(openlens_ui::status_page(&v, slug, range).into_string()),
     )
         .into_response();
     public_headers(&mut r, "public, max-age=30");

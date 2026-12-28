@@ -226,14 +226,16 @@ pub struct UptimeView<'a> {
     pub incidents: Vec<(String, String, Option<String>, i64, String)>,
     /// The `before` of the next page of incidents, when there may be one.
     pub older: Option<i64>,
-    /// Whether this page of incidents is not the first.
-    pub paged: bool,
+    /// The `before` of this page of incidents, when it is not the first.
+    pub before: Option<i64>,
     /// The last checks, newest first: (time, ok, status, ms, error).
     pub last: Vec<CheckRow>,
     /// The last 90 UTC days, oldest first (#559).
     pub days: Vec<openlens_engine::commands::uptime::Day>,
     /// The last 24 hours in slots of 15 minutes (#1153).
     pub slots: Vec<openlens_engine::slo::views::Slot>,
+    /// Response times over the period asked for (#1154).
+    pub response: Option<openlens_engine::slo::views::ResponseTimes>,
     /// The reader's time zone.
     pub tz: String,
     /// Availability over the days checked: time up over time measured,
@@ -324,6 +326,12 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
                     (crate::uptime_views::last_day(&v.slots, &v.tz))
                 }
             }
+            @if let Some(r) = v.response.as_ref().filter(|_| v.url.is_some()) {
+                section.card.wide {
+                    h2 { (icon("bolt")) "Response time" }
+                    (crate::uptime_views::response_times(r, &v.tz, &|k| format!("/p/{}/uptime?range={k}{}", p.id, v.before.map_or_else(String::new, |b| format!("&before={b}")))))
+                }
+            }
             @if !v.days.is_empty() {
                 section.card.wide {
                     h2 { (icon("pulse")) "Last 90 days" }
@@ -341,7 +349,7 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             @if let Some(a) = &v.availability { (a) }
             (crate::maintenance::maintenance_card(p.id, &v.maintenance))
             @if let Some(n) = &v.notices { (n) }
-            (crate::live_screens::incidents_table(p.id, &v.incidents, v.older, v.paged))
+            (crate::live_screens::incidents_table(p.id, &v.incidents, v.older, v.before.is_some()))
             @if !v.last.is_empty() {
                 section.card.wide {
                     h2 { (icon("clock")) "Latest checks" }

@@ -527,7 +527,7 @@ pub fn public(
     let mut maintenance = Vec::new();
     let mut incidents = Vec::new();
     for s in shown.iter().take(MAX_PROJECTS) {
-        let p = status_page::public(meta, &s.project, &s.name, &s.components, now)?;
+        let p = status_page::public(meta, &s.project, &s.name, &s.components, false, now)?;
         announcements.extend(tagged(&s.label, p.announcements));
         maintenance.extend(tagged(&s.label, p.maintenance));
         incidents.extend(tagged(&s.label, p.incidents));

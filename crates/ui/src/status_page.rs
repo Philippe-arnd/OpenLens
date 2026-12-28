@@ -76,7 +76,8 @@ fn day_title(d: &PublicDay) -> String {
     }
 }
 
-pub(crate) fn component(c: &PublicComponent) -> Markup {
+/// One component's card; `detail` is what only the app's own page adds.
+pub(crate) fn component(c: &PublicComponent, detail: &Markup) -> Markup {
     let figure = |w: &str| {
         c.availability
             .iter()
@@ -104,6 +105,7 @@ pub(crate) fn component(c: &PublicComponent) -> Markup {
                     div { dt { "Error budget left" } dd { (openlens_engine::maintenance::length(s.left_seconds.max(0))) " of " (openlens_engine::maintenance::length(s.budget_seconds.max(0))) } }
                 }
             }
+            (detail)
         }
     }
 }
@@ -158,10 +160,19 @@ pub(crate) fn no_address(project: &str) -> Markup {
     }
 }
 
-/// The public page of `v`, served at `/status/<slug>`.
+/// The public page of `v`, served at `/status/<slug>`; `range` is the
+/// period of its response time charts.
 #[must_use]
-pub fn status_page(v: &Public, slug: &str) -> Markup {
+pub fn status_page(v: &Public, slug: &str, range: &str) -> Markup {
     let base = format!("/status/{slug}");
+    let detail = |c: &PublicComponent| {
+        html! {
+            @if let Some(r) = c.response_times.iter().find(|r| r.range == range) {
+                h3 { "Response time" }
+                (crate::uptime_views::response_times(r, "UTC", &|k| format!("{base}?range={k}")))
+            }
+        }
+    };
     let (current, past): (Vec<&PublicAnnouncement>, Vec<&PublicAnnouncement>) = v
         .announcements
         .iter()
@@ -220,7 +231,7 @@ pub fn status_page(v: &Public, slug: &str) -> Markup {
                             ul { @for a in &current { (announcement(a, None)) } }
                         }
                     }
-                    @for c in &v.components { (component(c)) }
+                    @for c in &v.components { (component(c, &detail(c))) }
                     p.muted.small.status-legend { "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC." }
                     @if !past.is_empty() {
                         section.card.status-list {

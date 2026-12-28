@@ -114,6 +114,13 @@ async fn the_page_shows_incidents_and_bars_and_nothing_from_inside() {
     assert_ne!(v.state, "operational", "a component is down");
     assert!(v.components[0].response_p95_ms.is_some(), "opted in");
     assert!(v.components[1].response_p95_ms.is_none(), "not opted in");
+    assert!(
+        !v.components[0].response_times.is_empty(),
+        "opted in (#1154)"
+    );
+    let hidden = serde_json::to_value(&v.components[1]).unwrap();
+    assert!(hidden.get("response_times").is_none(), "{hidden}");
+    assert!(hidden["response_p95_ms"].is_null(), "{hidden}");
     let json = serde_json::to_string(&v).unwrap();
     for inside in [
         id.as_str(),

@@ -104,3 +104,58 @@ async fn an_app_never_checked_has_no_slot_up() {
     let slots = views::last_day(h.meta(), &p.id, "production", at(now())).unwrap();
     assert!(!slots.is_empty() && slots.iter().all(|s| s.state == "none"));
 }
+
+/// #1154: a gap in the checks breaks the line, in the raw checks and in
+/// the stored days, and an unknown period is the default.
+#[tokio::test]
+async fn a_gap_breaks_the_response_times_and_an_unknown_period_is_the_default() {
+    let (h, p) = TestHost::new();
+    let m = h.meta();
+    let now = now();
+    let gap = now - 10 * 3600..now - 9 * 3600;
+    probe(m, &p.id, now - DAY, now, gap.clone());
+    let times =
+        |range: &str| views::response_times(m, &p.id, "production", range, at(now)).unwrap();
+    let day = times("24h");
+    let half = day.step_seconds / 2;
+    assert!(
+        day.points
+            .iter()
+            .all(|p| p.at + half <= gap.start || p.at - half >= gap.end),
+        "nothing where nothing was checked: {day:?}"
+    );
+    // The first point, and the one after the gap, start a line.
+    let starts: Vec<i64> = day
+        .points
+        .iter()
+        .filter(|p| !p.joined)
+        .map(|p| p.at - half)
+        .collect();
+    assert_eq!(starts, [now - DAY, gap.end]);
+    let week = times("7d");
+    assert!(week.points.iter().filter(|p| !p.joined).count() > 1);
+    for unknown in ["", "1y", "24H", "<script>"] {
+        assert_eq!(views::range(Some(unknown)), day.range);
+        assert_eq!(times(unknown), day);
+    }
+    assert_eq!(views::range(None), day.range);
+
+    // Stored days: three days, one not checked, two days.
+    let (h, p) = TestHost::new();
+    let m = h.meta();
+    let today = now - now.rem_euclid(DAY);
+    probe(
+        m,
+        &p.id,
+        today - 6 * DAY,
+        today,
+        today - 3 * DAY..today - 2 * DAY,
+    );
+    openlens_engine::commands::uptime::rebuild_recent(m, &p.id, at(now));
+    for (range, days) in [("30d", 30), ("90d", 90)] {
+        let r = views::response_times(m, &p.id, "production", range, at(now)).unwrap();
+        assert_eq!(r.to - r.from, days * DAY);
+        let joined: Vec<bool> = r.points.iter().map(|p| p.joined).collect();
+        assert_eq!(joined, [false, true, true, false, true], "{range}");
+    }
+}

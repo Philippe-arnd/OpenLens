@@ -501,6 +501,10 @@
   .uptime-view { margin: 6px 0 14px; }
   .status-component h3 { margin: 0; font-size: 13px; }
   .uptime-view p { margin: 4px 0 0; }
+  svg.times { display: block; width: 100%; height: 120px; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .times path { stroke: var(--accent); vector-effect: non-scaling-stroke; }
+  .times .p95 { stroke: var(--ink-2); stroke-dasharray: 5 5; }
+  svg.times.key { display: inline-block; width: 24px; height: 4px; vertical-align: middle; }
   .bar-ends { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
 }
 

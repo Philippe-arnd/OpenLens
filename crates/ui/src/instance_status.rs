@@ -87,7 +87,7 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                                 p.muted { "Since " (at(t)) "." }
                             }
                         }
-                        @for c in &s.components { (component(c)) }
+                        @for c in &s.components { (component(c, &html! {})) }
                     }
                     p.muted.small.status-legend { "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC." }
                     @if !past.is_empty() {

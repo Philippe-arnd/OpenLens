@@ -99,7 +99,7 @@ fn page(h: &TestHost, project: &str) -> status_page::Public {
         name: "App".into(),
         response_time: false,
     };
-    status_page::public(h.meta(), project, "Shop", &[app], Utc::now()).unwrap()
+    status_page::public(h.meta(), project, "Shop", &[app], true, Utc::now()).unwrap()
 }
 
 #[tokio::test]

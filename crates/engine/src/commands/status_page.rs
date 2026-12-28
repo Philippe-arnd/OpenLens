@@ -33,7 +33,7 @@ use super::instance_status_page::app_address;
 use super::{Access, Caller, Command, Error, Host, announcements, uptime};
 use crate::environments::{MAX_MONITORS, Rules, split_incident_rule};
 use crate::maintenance::{PRODUCTION, Window, covers, running_at, state_at};
-use crate::slo::views::{self, Slot};
+use crate::slo::views::{self, ResponseTimes, Slot};
 
 /// Shortest slug.
 pub const SLUG_MIN: usize = 3;
@@ -461,6 +461,10 @@ pub struct PublicComponent {
     pub last_24h: Vec<Slot>,
     /// p95 response time over 24 hours, ms, when the admin shows it.
     pub response_p95_ms: Option<i64>,
+    /// Response times over each of [`views::RANGES`] (#1154): only on the
+    /// app's own page, and only when the admin shows them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub response_times: Vec<ResponseTimes>,
     /// The SLO, when a target is set.
     pub slo: Option<PublicSlo>,
 }
@@ -625,6 +629,7 @@ fn component(
     c: &Component,
     open: &[(&str, &'static str, i64)],
     windows: &[Window],
+    detail: bool,
     now: DateTime<Utc>,
 ) -> Result<PublicComponent, Error> {
     let t = now.timestamp();
@@ -671,6 +676,14 @@ fn component(
     } else {
         None
     };
+    let response_times = if c.response_time && detail {
+        views::RANGES
+            .iter()
+            .map(|r| views::response_times(meta, project, env, r, now))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
     // State: maintenance, then what the open incidents say, then whether
     // it was checked lately.
     let (state, since) = if let Some(w) = running_at(windows, env, t) {
@@ -702,6 +715,7 @@ fn component(
             .collect(),
         last_24h: views::last_day(meta, project, env, now)?,
         response_p95_ms,
+        response_times,
         slo: report.and_then(|r| r.slo).map(|s| PublicSlo {
             target: s.target,
             availability: s.availability,
@@ -713,7 +727,9 @@ fn component(
 
 /// What the page of `project` (named `name`) shows for `components`, as
 /// of `now`: only public fields. Its `url` is left empty: linking the app
-/// is each page's own choice.
+/// is each page's own choice. `detail` adds what only the app's own page
+/// shows ([`PublicComponent::response_times`]): the instance page, with up
+/// to 20 apps, stays light without it.
 ///
 /// # Errors
 /// When the store cannot be read.
@@ -722,6 +738,7 @@ pub fn public(
     project: &str,
     name: &str,
     components: &[Component],
+    detail: bool,
     now: DateTime<Utc>,
 ) -> Result<Public, Error> {
     let t = now.timestamp();
@@ -744,7 +761,7 @@ pub fn public(
         .map_err(storage)?;
     let lines = components
         .iter()
-        .map(|c| component(meta, project, c, &open, &windows, now))
+        .map(|c| component(meta, project, c, &open, &windows, detail, now))
         .collect::<Result<Vec<_>, _>>()?;
 
     // Announcements about a shown component, with public names only.
@@ -920,7 +937,7 @@ impl Command for GetPublic {
             .ok_or(Error::NotFound)?;
         let p = project(host, &row.project).await?;
         let s = settings_of(&row, &monitored(meta, &p.id));
-        let mut v = public(meta, &p.id, &p.name, &s.components, Utc::now())?;
+        let mut v = public(meta, &p.id, &p.name, &s.components, true, Utc::now())?;
         if s.link {
             v.url = app_address(meta, &p.id);
         }
