@@ -111,6 +111,19 @@ pub(crate) struct Job {
 }
 
 impl Job {
+    /// Abort it while it is queued or running, which stops its queries. A
+    /// finished job stays as it was.
+    fn stop(&mut self) {
+        if !self.state.active() {
+            return;
+        }
+        if let Some(a) = self.abort.take() {
+            a.abort();
+        }
+        self.state = JobState::Cancelled;
+        self.ended = Some(Instant::now());
+    }
+
     /// Seconds spent computing (0 while queued).
     pub(crate) fn elapsed_secs(&self) -> f64 {
         self.started.map_or(0.0, |s| {
@@ -191,14 +204,20 @@ impl BoardJobs {
     pub(crate) fn cancel(&self, owner: &str, id: &str) -> Option<JobState> {
         let mut m = self.jobs.lock().ok()?;
         let j = m.get_mut(id).filter(|j| j.owner == owner)?;
-        if j.state.active() {
-            if let Some(a) = j.abort.take() {
-                a.abort();
-            }
-            j.state = JobState::Cancelled;
-            j.ended = Some(Instant::now());
-        }
+        j.stop();
         Some(j.state)
+    }
+
+    /// Events of `project` were erased (D-264): its finished boards go, and
+    /// those being computed stop, since they may have read them.
+    pub(crate) fn forget(&self, project: &str) {
+        let Ok(mut m) = self.jobs.lock() else {
+            return;
+        };
+        m.retain(|_, j| j.project != project || j.state.active());
+        for j in m.values_mut().filter(|j| j.project == project) {
+            j.stop();
+        }
     }
 
     fn update(&self, id: &str, f: impl FnOnce(&mut Job)) {
@@ -378,6 +397,29 @@ mod tests {
         }
         purge(&mut m, now);
         assert!(m.len() < CAPACITY);
+    }
+
+    /// D-264: an erasure leaves no board of its project behind, finished or
+    /// about to be.
+    #[test]
+    fn an_erasure_drops_the_boards_of_its_project() {
+        let jobs = BoardJobs::default();
+        {
+            let mut m = jobs.jobs.lock().unwrap();
+            let mut other = job("other", JobState::Done, Some(Instant::now()));
+            other.project = "q".into();
+            for j in [
+                job("done", JobState::Done, Some(Instant::now())),
+                job("run", JobState::Running, None),
+                other,
+            ] {
+                m.insert(j.id.clone(), j);
+            }
+        }
+        jobs.forget("p");
+        assert!(jobs.get("u", "done").is_none());
+        assert_eq!(jobs.get("u", "run").unwrap().state, JobState::Cancelled);
+        assert_eq!(jobs.get("u", "other").unwrap().state, JobState::Done);
     }
 
     #[test]

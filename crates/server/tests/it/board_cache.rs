@@ -43,8 +43,9 @@ async fn the_board_is_computed_once_and_follows_new_data() {
     openlens_server::flush_now(&h.state).unwrap();
     let r = get(&h, "/api/projects/default/board", None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
-    // Up to 20 s, as below: the recompute runs in the background.
-    for _ in 0..400 {
+    // Up to a minute, as below: the recompute runs in the background, and
+    // a board that was slow to compute rests before it (D-264).
+    for _ in 0..1200 {
         if boards.computed() > before + 1 {
             break;
         }
@@ -86,12 +87,12 @@ async fn the_release_window_board_page_is_computed_once() {
         "the second page is served from the cache"
     );
     // A real data change still invalidates it (recomputed behind a stale
-    // page, up to 20 s on a loaded runner).
+    // page, up to a minute on a loaded runner).
     let (status, _) = post(&h, "/capture", batch.to_string().into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
     let _ = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
-    for _ in 0..400 {
+    for _ in 0..1200 {
         if boards.computed() > before + 1 {
             break;
         }
@@ -143,8 +144,8 @@ async fn a_cached_board_page_runs_no_query_again() {
     // New data: board and revenue follow it together.
     h.state.boards.bump("default");
     let _stale = get(&h, "/p/default", Some(&owner), false).await;
-    // Up to 20 s: the recompute runs in the background, slow on a loaded runner.
-    for _ in 0..400 {
+    // Up to a minute: the recompute runs in the background, slow on a loaded runner.
+    for _ in 0..1200 {
         if h.state.boards.computed() > computed {
             break;
         }
