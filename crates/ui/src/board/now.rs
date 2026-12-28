@@ -1,15 +1,16 @@
 //! "Production right now" (#614): the status strip at the top of the
-//! board, one cell per question (is the app up, how is the latest release
-//! judged, how are the key actions doing (#623), what incident is open,
-//! what setup is left). Each cell has a
-//! dot, a word (the colour is never the only cue), one line of detail and
-//! a link; it shows all green when everything is fine. On a share link
+//! board, one cell per question (is the app up, what was concluded on the
+//! latest release (#1145), how are the key actions doing (#623), what
+//! incident is open, what setup is left). Each cell has a dot, a word or a
+//! number (the colour is never the only cue), one line of detail and a
+//! link. A release and the key actions are green only when a finding says
+//! so: a number alone has no colour. On a share link
 //! the cells are not links and Setup is left out.
 
 use crate::*;
 use openlens_engine::board_backend::ServerLine;
 use openlens_engine::board_verdict::LatestRelease;
-use openlens_engine::verdict::Verdict;
+use openlens_engine::verdict::Report;
 
 /// One cell: tone (`good`, `warn`, `bad`, `muted`), what it is about,
 /// the state in a word or two, one line of detail and where to act.
@@ -59,70 +60,86 @@ fn app(pid: &str, s: &openlens_engine::commands::alerts::Status, tz: &str) -> Ce
     }
 }
 
-/// The newest release of the environment and its verdict.
+/// The error share of a release, before and now, with its samples: what
+/// the cell gives while nobody has concluded.
+fn error_share(r: &Report) -> String {
+    let Some(c) = r.checks.iter().find(|c| c.key == "error_rate") else {
+        return "Not analysed yet; no session to compare".to_owned();
+    };
+    match c.previous {
+        Some(p) => format!(
+            "Sessions with errors {} → {} (n {} → {})",
+            pct(p),
+            pct(c.current),
+            c.n_previous.unwrap_or(0),
+            c.n.unwrap_or(0)
+        ),
+        None => format!(
+            "Sessions with errors {} (n {})",
+            pct(c.current),
+            c.n.unwrap_or(0)
+        ),
+    }
+}
+
+/// The newest release of the environment, and what its finding concludes.
 fn release(pid: &str, env: &str, l: &LatestRelease) -> Cell {
     let href = format!("/p/{pid}/releases?env={}", url_enc(env));
     let (tone, key, word, detail) = match l {
         LatestRelease::NoRelease => (
             "muted",
             "Latest release".to_owned(),
-            "None yet",
+            "None yet".to_owned(),
             format!("No release with traffic in {env} lately"),
         ),
         LatestRelease::Unavailable { .. } => (
             "muted",
             "Latest release".to_owned(),
-            "Not judged",
-            "Its verdict could not be computed now".to_owned(),
+            "Not compared".to_owned(),
+            "It could not be compared now".to_owned(),
         ),
-        LatestRelease::Judged(r) => {
-            let first = r.reasons.first().cloned().unwrap_or_default();
-            let (tone, word, detail) = match r.verdict {
-                Some(Verdict::Regressed) => {
-                    let more = r.reasons.len().saturating_sub(1);
-                    let detail = if more > 0 {
-                        format!("{first} (and {more} more)")
-                    } else {
-                        first
+        LatestRelease::Compared(r) => {
+            let key = format!("Release {}", r.release);
+            match &r.finding {
+                Some(f) => {
+                    let said = &f.latest.said;
+                    let tone = match said.conclusion.as_str() {
+                        "regressed" => "bad",
+                        "healthy" => "good",
+                        _ => "muted",
                     };
-                    ("bad", "Regressed", detail)
+                    let mut word = said.conclusion.replace('_', " ");
+                    if let Some(c) = word.get_mut(..1) {
+                        c.make_ascii_uppercase();
+                    }
+                    (tone, key, word, format!("{} ({})", said.reason, f.byline()))
                 }
-                Some(Verdict::Healthy) => (
-                    "good",
-                    "Healthy",
-                    r.previous_release
-                        .as_ref()
-                        .map_or(first, |p| format!("Nothing got worse than {p}")),
+                None => (
+                    "muted",
+                    key,
+                    openlens_engine::verdict::NOT_ANALYSED.to_owned(),
+                    error_share(r),
                 ),
-                Some(Verdict::Inconclusive) => ("muted", "Inconclusive", first),
-                // Too few sessions to test (#952, D-151).
-                Some(Verdict::RegressedLowConfidence) => {
-                    ("warn", "Regressed (low confidence)", first)
-                }
-                Some(Verdict::NoRegressionSeenLowConfidence) => {
-                    ("muted", "No regression seen (low confidence)", first)
-                }
-                None => ("muted", "Measuring", first),
-            };
-            (tone, format!("Release {}", r.release), word, detail)
+            }
         }
     };
     Cell {
         tone,
         key,
-        word: word.into(),
+        word,
         detail,
         href,
     }
 }
 
-/// The key actions (#594 B, #623): the worst one and its success rate
-/// against the length before, all fine, or none declared (a link to the
-/// feature map where they are declared).
+/// The key actions (#594 B, #623): the lowest success rate against the
+/// length before, with its requests, or none declared (a link to the
+/// feature map where they are declared). Numbers, and no word on them
+/// (#1145).
 fn key_actions(pid: &str, s: &ServerLine) -> Cell {
     let routes = format!("/p/{pid}/routes");
     let seen = s.key_actions.iter().filter(|k| k.requests > 0).count();
-    let (tone, word, detail, href) = match s.worst() {
+    let (tone, word, detail, href) = match s.lowest() {
         _ if s.declared == 0 => (
             "muted",
             "None declared".to_owned(),
@@ -139,37 +156,29 @@ fn key_actions(pid: &str, s: &ServerLine) -> Cell {
             let now = pct(k.success_rate().unwrap_or(1.0));
             let was = k
                 .previous_success_rate()
-                .map(|p| format!(", was {}", pct(p)))
+                .map(|p| format!(", was {} of {}", pct(p), compact(k.previous_requests)))
                 .unwrap_or_default();
-            if k.degraded {
-                // A shared route counts once; its other features are named
-                // (#999).
-                let shared = if k.shared_with.is_empty() {
-                    String::new()
-                } else {
-                    format!("; shared with {}", k.shared_with.join(", "))
-                };
-                (
-                    "warn",
-                    format!("{} degraded", k.name),
-                    format!("{now} succeed{was}{shared}"),
-                    routes,
-                )
-            } else if seen == 1 {
-                (
-                    "good",
-                    "All fine".to_owned(),
-                    format!("{}: {now} succeed{was}", k.name),
-                    routes,
-                )
+            // A shared route counts once; its other features are named
+            // (#999).
+            let shared = if k.shared_with.is_empty() {
+                String::new()
             } else {
-                (
-                    "good",
-                    "All fine".to_owned(),
-                    format!("{seen} key actions; the lowest, {}, {now} succeed", k.name),
-                    routes,
-                )
-            }
+                format!("; shared with {}", k.shared_with.join(", "))
+            };
+            let lowest = if seen > 1 {
+                format!("The lowest of {seen}: ")
+            } else {
+                String::new()
+            };
+            (
+                "muted",
+                format!("{} {now}", k.name),
+                format!(
+                    "{lowest}{now} of {} requests succeed{was}{shared}",
+                    compact(k.requests)
+                ),
+                routes,
+            )
         }
     };
     Cell {
@@ -329,11 +338,11 @@ pub(super) fn strip(pid: &str, f: &Filters, b: &Board) -> Markup {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{between, full, judged, page};
+    use super::super::tests::{between, compared, full, page};
     use super::*;
     use openlens_engine::board_backend::KeyAction;
 
-    fn sign_in(errors: i64, before: i64, degraded: bool) -> KeyAction {
+    fn sign_in(errors: i64, before: i64) -> KeyAction {
         KeyAction {
             feature: "sign-in".into(),
             name: "Sign-in".into(),
@@ -341,7 +350,6 @@ mod tests {
             errors,
             previous_requests: 1_000,
             previous_errors: before,
-            degraded,
             shared_with: Vec::new(),
         }
     }
@@ -349,7 +357,7 @@ mod tests {
     /// The Key actions cell of a board with this server side.
     fn cell(s: ServerLine) -> String {
         let b = Board {
-            latest_release: Some(judged(8)),
+            latest_release: Some(compared(8)),
             server: Some(s),
             ..full()
         };
@@ -363,25 +371,22 @@ mod tests {
     }
 
     #[test]
-    fn the_key_actions_cell_names_the_degraded_one_says_all_fine_or_links_to_the_map() {
-        // Degraded: its name, its success rate now and before, in words.
+    fn the_key_actions_cell_gives_the_lowest_with_its_numbers_or_links_to_the_map() {
+        // Its name, its success rate now and before, with the requests, and
+        // no word on whether that is bad.
         let c = cell(ServerLine {
             declared: 1,
-            key_actions: vec![sign_in(84, 1, true)],
+            key_actions: vec![sign_in(84, 1)],
             ..ServerLine::default()
         });
-        assert!(!c.starts_with("good"), "{c}");
-        assert!(c.contains("Sign-in degraded"), "{c}");
+        assert!(c.starts_with("muted"), "{c}");
         let (now, was) = (pct(1.0 - 84.0 / 1_000.0), pct(1.0 - 1.0 / 1_000.0));
-        assert!(c.contains(&format!("{now} succeed, was {was}")), "{c}");
+        assert!(c.contains(&format!("Sign-in {now}")), "{c}");
+        assert!(
+            c.contains(&format!("was {was} of {}", compact(1_000))),
+            "{c}"
+        );
         assert!(c.contains("/p/p1/routes"), "{c}");
-        // Fine: green, and the key action still named.
-        let c = cell(ServerLine {
-            declared: 1,
-            key_actions: vec![sign_in(1, 1, false)],
-            ..ServerLine::default()
-        });
-        assert!(c.starts_with("good") && c.contains("All fine"), "{c}");
         // None declared: says so and leads to the feature map.
         let c = cell(ServerLine::default());
         assert!(
@@ -397,28 +402,24 @@ mod tests {
         assert!(c.contains("No requests") && !c.contains('%'), "{c}");
     }
 
-    /// #999: a degraded key action on a shared route names the features
-    /// sharing it.
+    /// #999: a key action on a shared route names the features sharing it.
     #[test]
-    fn a_degraded_shared_key_action_names_the_features_sharing_it() {
+    fn a_shared_key_action_names_the_features_sharing_it() {
         let c = cell(ServerLine {
             declared: 2,
             key_actions: vec![KeyAction {
                 shared_with: vec!["reopen-task".into()],
-                ..sign_in(84, 1, true)
+                ..sign_in(84, 1)
             }],
             ..ServerLine::default()
         });
-        assert!(
-            c.contains("Sign-in degraded") && c.contains("reopen-task"),
-            "{c}"
-        );
+        assert!(c.contains("Sign-in") && c.contains("reopen-task"), "{c}");
     }
 
     #[test]
     fn a_board_that_did_not_read_the_server_side_has_no_key_actions_cell() {
         let b = Board {
-            latest_release: Some(judged(8)),
+            latest_release: Some(compared(8)),
             ..full()
         };
         let html = page(&b);

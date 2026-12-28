@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::{Access, Caller, Command, Error, Host};
 use crate::Board;
 use crate::board_verdict::LatestRelease;
-use crate::verdict::Verdict;
+use crate::findings;
 
 /// The default board of a project as the host keeps it (#717): kept or
 /// not, and how long it took to compute last time.
@@ -122,22 +122,24 @@ impl Outcomes {
     }
 }
 
-/// The newest production release and its verdict.
+/// The newest production release and what its finding concludes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReleaseLine {
     /// Release name; none when there is no release with traffic lately.
     pub release: Option<String>,
-    /// `healthy`, `regressed`, `inconclusive`, `regressed_low_confidence`,
-    /// `no_regression_seen_low_confidence` (too few sessions to test,
-    /// #952), `measuring` (no verdict yet), `none` (no release) or `not
-    /// judged` (it could not be judged).
+    /// The finding's conclusion (`healthy`, `regressed`, `mixed`,
+    /// `not_enough_evidence`), `not_analysed` (nobody concluded yet,
+    /// #1145), `none` (no release) or `not_compared` (it could not be read
+    /// now).
     pub verdict: String,
-    /// The first reason, when there is one.
+    /// The finding's reason, who wrote it and when.
     pub reason: Option<String>,
 }
 
 impl ReleaseLine {
-    fn of(l: &LatestRelease) -> Self {
+    /// The release `l` of `project`, with its open finding: the kept board
+    /// was computed before it may have been recorded.
+    fn of(meta: &openlens_meta::Meta, project: &str, l: &LatestRelease) -> Self {
         match l {
             LatestRelease::NoRelease => Self {
                 release: None,
@@ -146,21 +148,27 @@ impl ReleaseLine {
             },
             LatestRelease::Unavailable { .. } => Self {
                 release: None,
-                verdict: "not judged".into(),
+                verdict: "not_compared".into(),
                 reason: None,
             },
-            LatestRelease::Judged(r) => Self {
-                release: Some(r.release.clone()),
-                verdict: r.verdict.map_or("measuring", Verdict::label).into(),
-                reason: r.reasons.first().cloned(),
-            },
+            LatestRelease::Compared(r) => {
+                let open = findings::open(meta, project).unwrap_or_default();
+                let found =
+                    findings::on(&open, findings::Kind::Release, &r.release, &r.environment);
+                let (conclusion, mut why) = crate::verdict::concluded(found);
+                Self {
+                    release: Some(r.release.clone()),
+                    reason: found.and_then(|_| why.pop()),
+                    verdict: conclusion.unwrap_or_else(|| "not_analysed".to_owned()),
+                }
+            }
         }
     }
 
-    /// Whether the release regressed.
+    /// Whether its finding says the release regressed.
     #[must_use]
     pub fn regressed(&self) -> bool {
-        self.verdict == Verdict::Regressed.label()
+        self.verdict == "regressed"
     }
 }
 
@@ -250,7 +258,7 @@ pub fn row(
         outcomes: board.map(|(b, _)| Outcomes::of(b)),
         latest_release: board
             .and_then(|(b, _)| b.latest_release.as_ref())
-            .map(ReleaseLine::of),
+            .map(|l| ReleaseLine::of(meta, &p.id, l)),
         goals_missed: missed.len(),
         worst_goal: worst,
         open_incidents: incidents,

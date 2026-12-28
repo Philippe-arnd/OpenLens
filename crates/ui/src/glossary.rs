@@ -74,7 +74,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Change failure rate",
-        "Changes that failed ÷ changes: failed deploys, deploys or releases rolled back, and releases whose verdict is regressed.",
+        "Changes that failed ÷ changes: failed deploys, deploys or releases rolled back, and releases whose finding is regressed.",
     ),
     (
         "Time to restore",

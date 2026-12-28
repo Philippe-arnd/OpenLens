@@ -14,6 +14,12 @@ A minor release (0.x.0) may change behaviour, and each change is listed under **
 - **The HTTP API.** `/api/...` is not versioned yet. It moves to `/api/v1` with #312, which becomes the contract. From then on, a field or an endpoint is removed only after it has been marked deprecated in the CHANGELOG for **at least one minor release**.
 - **Settings.** An environment variable is never renamed without the old name working for at least one minor release (there are few of them: D-016).
 
+## Deprecated
+
+| Since | What | Use instead | Removed in |
+|---|---|---|---|
+| 0.19.0 | `verdict` and `reasons` of a release (`releases`, `release_report`, the board's `latest_release`, whose `state` is still named `judged`): they repeat the finding on it | `finding` (#1144, D-210) | 0.20.0 |
+
 ## Upgrade path
 
 1. Back up the data dir (the server also makes a copy before each upgrade).

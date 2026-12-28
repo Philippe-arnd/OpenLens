@@ -137,7 +137,7 @@ async fn measurements_without_a_device_class_get_an_unknown_row() {
 
 /// A tab opened in the background and painted only when shown, 14 minutes
 /// later (#956), sent by an SDK from before the fix: its FCP and LCP do not
-/// move the p75 of either, nor the release verdict's or the worst pages'.
+/// move the p75 of either, nor the release report's or the worst pages'.
 #[tokio::test]
 async fn a_page_painted_only_when_shown_does_not_move_the_p75() {
     let lcp = r#","$el":"h1.title","$el_type":"text","$ttfb":300,"$load_delay":0,"$load_time":0,"$render_delay":900"#;

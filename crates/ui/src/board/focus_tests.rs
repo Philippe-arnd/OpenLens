@@ -42,7 +42,7 @@ fn friction() -> Group {
 #[test]
 fn a_friction_that_outscores_the_insights_leads_with_an_example_to_watch() {
     let mut b = full();
-    // No release verdict leads: the top card does.
+    // No release leads: the top card does.
     b.latest_release = None;
     b.frictions = Some(vec![friction()]);
     let html = page(&b);

@@ -41,9 +41,10 @@
 
 - The deploy step runs `openlens-cli release` (or the `openlens-release` GitHub Action) after the
   build, with the same release name the SDK sends. Do not remove it.
-- After each deploy, read `release_report` through the OpenLens MCP server. When the verdict is
-  `regressed`, read its evidence, fix the cause or roll back, and say so in the change that follows.
-  Do not ship further features on top of a regressed release.
+- After each deploy, read `release_report` through the OpenLens MCP server. OpenLens gives numbers and
+  no verdict: say what they mean with `record_finding` (`kind: release`; `not_enough_evidence` is an
+  answer). When it regressed, fix the cause or roll back, and say so in the change that follows. Do
+  not ship further features on top of a regressed release.
 - Remove the flags that the MCP tool `stale_flags` reports in `ready_to_remove`: the flag in OpenLens
   (`openlens-cli flags delete <key>`) and its `isEnabled` branch in the code, keeping the path users
   now get (on for everyone) or dropping it (off).

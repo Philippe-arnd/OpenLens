@@ -80,9 +80,9 @@ pub fn keep_it_running<A: Api + ?Sized>(c: &A, created: &Value) -> Value {
 
 /// Which release layers are active, as a checklist: a build fingerprint
 /// seen (7 days), the deploy hook made, deploys recorded and releases
-/// judged (90 days). Reported by `verify`, never required for its `ok`.
-/// The deploy hook and recorded deploys are `optional` (#864): verdicts
-/// come from the SDK's release tag, so their `fix` says what they add.
+/// with a finding (90 days). Reported by `verify`, never required for its `ok`.
+/// The deploy hook and recorded deploys are `optional` (#864): releases
+/// are compared from the SDK's release tag, so their `fix` says what they add.
 pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
     let builds = first_int(
         &c.sql(
@@ -97,19 +97,17 @@ pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Va
     let releases = r["releases"].as_array().cloned().unwrap_or_default();
     let deploys = r["deploys"].as_array().map_or(0, Vec::len);
     let hook = r["deploy_hook"].as_str();
-    let judged = releases
+    let analysed = releases
         .iter()
-        .filter(|x| x.get("verdict").is_some_and(|v| !v.is_null()))
+        .filter(|x| x.get("finding").is_some_and(|v| !v.is_null()))
         .count();
     let or_error = |ok: Value| unreadable.as_ref().map_or(ok, |e| json!(e));
-    let verdicts = or_error(if judged > 0 {
-        json!(judged)
+    let findings = or_error(if analysed > 0 {
+        json!(analysed)
     } else if releases.is_empty() {
         json!("no release in the last 90 days")
-    } else if releases.iter().all(|x| x.get("verdict").is_none()) {
-        json!("this server does not judge releases yet")
     } else {
-        json!("no release judged yet")
+        json!("no release analysed yet")
     });
     Ok(json!([
         {
@@ -130,13 +128,13 @@ pub(crate) fn release_layers<A: Api + ?Sized>(c: &A, project: &str) -> Result<Va
             "active": deploys > 0,
             "optional": true,
             "detail": or_error(json!(deploys)),
-            "fix": "optional: adds the deploy time and the commit range, for release notes and the verdict written back to GitHub; verdicts work without it. Run `openlens-cli release` in the deploy step, or let the deploy hook report each deploy (the `openlens-release` GitHub Action never runs behind a merge pushed with GITHUB_TOKEN)",
+            "fix": "optional: adds the deploy time and the commit range, for release notes and the finding written back to GitHub; releases are compared without it. Run `openlens-cli release` in the deploy step, or let the deploy hook report each deploy (the `openlens-release` GitHub Action never runs behind a merge pushed with GITHUB_TOKEN)",
         },
         {
-            "layer": "verdicts present",
-            "active": judged > 0,
-            "detail": verdicts,
-            "fix": "pass the app's release to the SDK: each release is judged once enough users have used it; read it with `release_report` through MCP",
+            "layer": "releases analysed",
+            "active": analysed > 0,
+            "detail": findings,
+            "fix": "pass the app's release to the SDK, read each one with `release_report` through MCP, and record what it says with `record_finding`",
         },
     ]))
 }

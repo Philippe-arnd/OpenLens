@@ -26,6 +26,19 @@ fn from(m: &Metrics, days: i64) -> String {
     }
 }
 
+/// What the failure rate counts, in words (#1145).
+fn failures(m: &Metrics) -> String {
+    let by = if m.failures_from_findings > 0 {
+        format!("; {} from a finding", m.failures_from_findings)
+    } else {
+        String::new()
+    };
+    format!(
+        "{} of {} changes: failed deploys and rollbacks{by}",
+        m.failures, m.changes
+    )
+}
+
 fn tiles(m: &Metrics, days: i64) -> Markup {
     let lead = m.lead_time_secs.map_or_else(|| "unknown".to_owned(), span);
     let lead_hint = match (&m.lead_time_note, m.lead_time_samples) {
@@ -48,7 +61,7 @@ fn tiles(m: &Metrics, days: i64) -> Markup {
         section.tiles aria-label={ "Delivery, " (m.environment) } {
             (tile("violet", "release", "Deploy frequency", &format!("{:.1} / week", m.per_week), &from(m, days)))
             (tile("sky", "clock", "Lead time", &lead, &lead_hint))
-            (tile("coral", "alert", "Change failure rate", &cfr, &format!("{} of {} changes", m.failures, m.changes)))
+            (tile("coral", "alert", "Change failure rate", &cfr, &failures(m)))
             (tile("mint", "pulse", "Time to restore", &restore, &restore_hint))
         }
     }
@@ -93,6 +106,7 @@ mod tests {
             changes: 7,
             failures: 2,
             change_failure_rate: Some(2.0 / 7.0),
+            failures_from_findings: 1,
             restore_secs: Some(5_400),
             restored: 1,
             unrestored: 1,
@@ -128,6 +142,10 @@ mod tests {
             "{foot}"
         );
         assert!(html.contains("1 not restored yet"));
+        assert!(
+            html.contains("failed deploys and rollbacks; 1 from a finding"),
+            "{html}"
+        );
         let none = Delivery {
             environments: Vec::new(),
             ..d

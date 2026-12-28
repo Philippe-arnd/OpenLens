@@ -343,7 +343,7 @@ pub(super) enum Command {
     Signals(signals::SignalsCmd),
     /// The change brief (#1088, JSON), to read before changing a feature or
     /// a set of files: who uses it, its health and frictions, what was
-    /// tried, and what the release verdict will watch.
+    /// tried, and what a release report will compare.
     Brief(crate::brief::BriefArgs),
     /// What the data allow to say (JSON): a comparison you may read at any
     /// time (#1095), a control chart (#1096), and what the traffic can teach
@@ -621,7 +621,7 @@ pub(super) enum Command {
     /// Record a release from the deploy step, after the deploy: its
     /// commit range (from `--from`, else the environment's previous
     /// deployed commit, to `--commit`), its source maps with
-    /// `--sourcemaps`, and with `--wait` its verdict (polled for 30
+    /// `--sourcemaps`, and with `--wait` the finding on it (polled for 30
     /// minutes). The release shows on the Releases page like a succeeded
     /// deploy.
     Release {
@@ -643,8 +643,9 @@ pub(super) enum Command {
         /// uploaded for this release.
         #[arg(long)]
         sourcemaps: Option<PathBuf>,
-        /// Wait for the release's verdict; exits non-zero when it is
-        /// regressed or does not come in time.
+        /// Wait for the finding a person or an agent records on the
+        /// release; exits non-zero when it says regressed or none comes in
+        /// time.
         #[arg(long)]
         wait: bool,
     },

@@ -1,7 +1,7 @@
-//! The git host link, write side (#575, D-096): a release's final verdict
-//! is written back to GitHub once (commit status, the GitHub release's
-//! notes, one comment per pull request; no issue since D-166), a changed
-//! verdict edits what is there, a refusing token is recorded and given up
+//! The git host link, write side (#575, D-096, #1145): the finding on a
+//! release is written back to GitHub once (commit status, the GitHub
+//! release's notes, one comment per pull request; no issue since D-166), a
+//! revision edits what is there, a refusing token is recorded and given up
 //! on, and outside text is escaped.
 
 use std::sync::Mutex;
@@ -11,8 +11,7 @@ use openlens_engine::commands::deploys::{RecordRelease, RecordReleaseInput};
 use openlens_engine::commands::release_notes::{Notes, NotesInput};
 use openlens_engine::commands::{Caller, Change, Command, Host, tickets};
 use openlens_engine::release_git;
-use openlens_engine::release_write::{self, CONTEXT, Judged, MAX_ATTEMPTS, WriteState};
-use openlens_engine::verdict::Verdict;
+use openlens_engine::release_write::{self, CONTEXT, Found, MAX_ATTEMPTS, WriteState};
 use openlens_engine::{Board, EngineError, Filters};
 use openlens_featuremap::FeatureMap;
 use openlens_meta::{Meta, Project};
@@ -205,21 +204,19 @@ async fn read_release(deny_writes: bool) -> (WriteHost, Project) {
     (h, p)
 }
 
-fn judged(verdict: Verdict) -> Judged {
-    Judged {
+/// The finding on v1.4, in its `version`th version.
+fn found(conclusion: &str, version: i64) -> Found {
+    Found {
         release: "v1.4".into(),
-        previous: Some("v1.3".into()),
-        verdict,
-        audience: openlens_engine::audience::Audience::Normal,
-        reasons: vec![match verdict {
-            Verdict::Regressed => "Sessions with errors: 2.0% → 9.0% `<script>` @admin".into(),
-            _ => "Nothing got worse than v1.3.".into(),
-        }],
-        new_errors: 0,
-        age_hours: 30,
-        sessions: 500,
-        batch: Vec::new(),
-        candidates: Vec::new(),
+        conclusion: conclusion.into(),
+        reason: match conclusion {
+            "regressed" => "Sessions with errors: 2.0% → 9.0% `<script>` @admin".into(),
+            _ => "Nothing moved.".into(),
+        },
+        next_step: None,
+        byline: "by agent \"wiring\", 27 Dec 2026".into(),
+        at: chrono::Utc::now().timestamp(),
+        version: (12, version),
     }
 }
 
@@ -245,12 +242,12 @@ fn comment_posts(w: &[Call]) -> usize {
 }
 
 #[tokio::test]
-async fn a_healthy_verdict_is_written_once_and_a_second_pass_writes_nothing() {
+async fn a_finding_is_written_once_and_a_second_pass_writes_nothing() {
     let (h, p) = read_release(false).await;
     assert_eq!(write_back(&h, &p).await.state, WriteState::Waiting);
     assert!(h.writes().is_empty(), "reading writes nothing");
 
-    let failures = release_write::write(&h, &p.id, &[judged(Verdict::Healthy)]).await;
+    let failures = release_write::write(&h, &p.id, &[found("healthy", 1)]).await;
     assert!(failures.is_empty(), "{failures:?}");
     let w = h.writes();
     let status = w
@@ -278,7 +275,10 @@ async fn a_healthy_verdict_is_written_once_and_a_second_pass_writes_nothing() {
         text.contains("CSV export"),
         "the release's own text is kept"
     );
-    assert!(text.contains("healthy"));
+    assert!(
+        text.contains("healthy") && text.contains("wiring"),
+        "with its author: {text}"
+    );
     assert_eq!(comment_posts(&w), 2, "one comment per shipped pull request");
     assert!(
         !w.iter().any(|c| c.url.ends_with("/repos/o/r/issues")),
@@ -296,24 +296,24 @@ async fn a_healthy_verdict_is_written_once_and_a_second_pass_writes_nothing() {
     // A restart or a second pass: nothing new.
     let before = h.calls();
     assert!(
-        release_write::write(&h, &p.id, &[judged(Verdict::Healthy)])
+        release_write::write(&h, &p.id, &[found("healthy", 1)])
             .await
             .is_empty()
     );
     assert_eq!(h.calls(), before, "nothing written twice");
-    // No final verdict: nothing written either.
+    // No finding: nothing written either, whatever the numbers.
     assert!(release_write::write(&h, &p.id, &[]).await.is_empty());
     assert_eq!(h.calls(), before);
 }
 
 #[tokio::test]
-async fn a_changed_verdict_edits_the_comments_and_opens_no_issue() {
+async fn a_revised_finding_edits_the_comments_and_opens_no_issue() {
     let (h, p) = read_release(false).await;
-    release_write::write(&h, &p.id, &[judged(Verdict::Healthy)]).await;
+    release_write::write(&h, &p.id, &[found("healthy", 1)]).await;
     let first = h.writes().len();
     let posted = comment_posts(&h.writes());
 
-    let failures = release_write::write(&h, &p.id, &[judged(Verdict::Regressed)]).await;
+    let failures = release_write::write(&h, &p.id, &[found("regressed", 2)]).await;
     assert!(failures.is_empty(), "{failures:?}");
     let w: Vec<Call> = h.writes().into_iter().skip(first).collect();
     let status = w.iter().find(|c| c.url.contains("/statuses/")).unwrap();
@@ -343,9 +343,9 @@ async fn a_changed_verdict_edits_the_comments_and_opens_no_issue() {
     assert_eq!(shown.state, WriteState::Written);
     assert!(shown.issue_url.is_none());
 
-    // The same verdict again: nothing more.
+    // The same version again: nothing more.
     let before = h.calls();
-    release_write::write(&h, &p.id, &[judged(Verdict::Regressed)]).await;
+    release_write::write(&h, &p.id, &[found("regressed", 2)]).await;
     assert_eq!(h.calls(), before);
     assert_eq!(issues(&h.writes()), 0);
 }
@@ -353,7 +353,7 @@ async fn a_changed_verdict_edits_the_comments_and_opens_no_issue() {
 #[tokio::test]
 async fn a_token_without_write_access_is_recorded_and_given_up_on() {
     let (h, p) = read_release(true).await;
-    let failures = release_write::write(&h, &p.id, &[judged(Verdict::Healthy)]).await;
+    let failures = release_write::write(&h, &p.id, &[found("healthy", 1)]).await;
     assert!(failures.iter().any(|f| f.contains("403")), "{failures:?}");
     assert!(
         failures.iter().all(|f| !f.contains("secret-token")),
@@ -363,10 +363,10 @@ async fn a_token_without_write_access_is_recorded_and_given_up_on() {
     assert_eq!(shown.state, WriteState::Denied);
     assert!(shown.reason.contains("403"));
     for _ in 1..MAX_ATTEMPTS {
-        release_write::write(&h, &p.id, &[judged(Verdict::Healthy)]).await;
+        release_write::write(&h, &p.id, &[found("healthy", 1)]).await;
     }
     let before = h.calls();
-    release_write::write(&h, &p.id, &[judged(Verdict::Healthy)]).await;
+    release_write::write(&h, &p.id, &[found("healthy", 1)]).await;
     assert_eq!(h.calls(), before, "given up: no call every hour forever");
     assert!(write_back(&h, &p).await.reason.contains("Gave up"));
 }
@@ -374,10 +374,10 @@ async fn a_token_without_write_access_is_recorded_and_given_up_on() {
 #[tokio::test]
 async fn outside_text_sent_to_github_is_escaped() {
     let (h, p) = read_release(false).await;
-    release_write::write(&h, &p.id, &[judged(Verdict::Regressed)]).await;
+    release_write::write(&h, &p.id, &[found("regressed", 2)]).await;
     let w = h.writes();
     // The pull request comments and the GitHub release's note are
-    // Markdown: the verdict's reasons in them are escaped.
+    // Markdown: the author's words in them are escaped.
     let markdown: Vec<String> = w
         .iter()
         .filter(|c| !c.url.contains("/statuses/"))

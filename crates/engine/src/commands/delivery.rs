@@ -1,7 +1,7 @@
 //! Delivery metrics as a command (#523, D-068): deploy frequency, lead
 //! time, change failure rate and time to restore per environment. The
-//! rules are in [`crate::delivery`]. A change fails when its release is
-//! judged *regressed* by `releases.list` (#611).
+//! rules are in [`crate::delivery`]. A change also fails when a
+//! finding says its release regressed (#611, #1145).
 
 use serde::{Deserialize, Serialize};
 
@@ -38,8 +38,7 @@ impl Command for GetDelivery {
         input: DeliveryInput,
     ) -> Result<Delivery, Error> {
         check_days(&input)?;
-        // The verdicts are those `releases.list` gives for the same
-        // environment (production when none is asked for).
+        // The findings are those `releases.list` gives.
         let listed = List::run(
             host,
             caller,
@@ -65,9 +64,9 @@ fn check_days(input: &DeliveryInput) -> Result<i64, Error> {
 }
 
 /// `releases.delivery` from `listed`, what `releases.list` returned for the
-/// same project and environment: its *regressed* verdicts fail their
-/// changes (#611). The Releases page lists first and passes its list here,
-/// so the verdicts are read once.
+/// same project and environment: the findings that say *regressed*
+/// fail their changes (#611). The Releases page lists first and passes its
+/// list here.
 ///
 /// # Errors
 /// As `releases.delivery`.
@@ -102,7 +101,6 @@ pub async fn with_releases<H: Host>(
     let known = Known {
         first_commit,
         regressed: delivery::regressed(&listed.releases),
-        batches: delivery::regressed_batches(&listed.releases),
     };
     delivery::delivery(host.query(), &p.id, &tz, env, days, &deploys, &known)
         .await

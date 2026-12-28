@@ -2,7 +2,8 @@
 //! tag, evidence, a before/after comparison when the board holds both
 //! values, the next step, one primary action), the others as a ranked
 //! list (rank, title, tag and evidence, links; #588: no next step there).
-//! A regressed latest release leads instead, as its verdict (#615, `lead`),
+//! A latest release its finding says regressed leads instead (#615, #1145,
+//! `lead`),
 //! and the list shows four rows, the rest behind "Show all". Friction
 //! groups across recorded sessions rank among the insights (#1060,
 //! `friction`). On a share link, the actions that need a login are left
@@ -347,8 +348,8 @@ fn card_row(
 }
 
 /// The section: an eyebrow with the count, the lead and the ranked list;
-/// an explained card while there is nothing to rank. A regressed latest
-/// release leads as its verdict (#615), and its regression card is then
+/// an explained card while there is nothing to rank. A latest release found
+/// regressed leads (#615, #1145), and its regression card is then
 /// not repeated; otherwise the top card leads.
 pub(super) fn focus(pid: &str, f: &Filters, b: &Board, plain: &[(String, String)]) -> Markup {
     let verdict = b.release_lead();
@@ -367,7 +368,7 @@ pub(super) fn focus(pid: &str, f: &Filters, b: &Board, plain: &[(String, String)
             @if count == 0 {
                 div.card.pad.focus-empty {
                     @if b.audience.is_solo() {
-                        p { strong { "Not enough people to tell." } " This app has had 2 identified users at most over 30 days: insights compare people, so they wait for more. Release verdicts are judged on your sessions." }
+                        p { strong { "Not enough people to tell." } " This app has had 2 identified users at most over 30 days: insights compare people, so they wait for more. Releases are compared on your sessions." }
                     } @else if b.readiness.judged_users < b.readiness.needed {
                         p { strong { "Insights need a little history." } " They compare users who stayed with users who left, so they wait until "
                             (b.readiness.needed) " users are older than the churn window (now " (b.readiness.judged_users) ")." }

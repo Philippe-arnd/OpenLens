@@ -161,13 +161,29 @@ async fn the_releases_page_and_api_list_releases_with_their_state() {
     assert!(html.contains("/p/default?env=production&amp;release=v1.0.0"));
 }
 
-/// A release's verdict (#522, D-067): an error group first seen in it,
-/// hitting several users, makes it regressed against the days before it
-/// (#1031, D-162), in its report and in the list; the first release has
-/// nothing before it to be compared with. Each says its batch and its
-/// baseline, over the API and MCP alike.
+/// Record what an agent concludes on `release` over MCP (#1144).
+async fn conclude(h: &Harness, release: &str, conclusion: &str, reason: &str) {
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("write", None, "release check", openlens_meta::OWNER)
+        .unwrap();
+    let f = super::agent_views::over_mcp(
+        h,
+        &token,
+        "record_finding",
+        serde_json::json!({"kind": "release", "subject": release,
+            "conclusion": conclusion, "reason": reason}),
+    )
+    .await;
+    assert_eq!(f["conclusion"], conclusion, "{f}");
+}
+
+/// #1145: a release report gives the numbers at once and no verdict, over
+/// the API and MCP alike; once an agent has concluded, the report and the
+/// list carry its finding with its author.
 #[tokio::test]
-async fn a_new_error_in_a_release_makes_its_verdict_regressed() {
+async fn a_release_is_numbers_until_a_finding_concludes_on_it() {
     let h = harness();
     let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
     let mut events = Vec::new();
@@ -188,11 +204,18 @@ async fn a_new_error_in_a_release_makes_its_verdict_regressed() {
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
     let against = v["previous_release"].as_str().unwrap_or_default();
     assert!(against.contains("days before"), "{v}");
-    assert_eq!(v["verdict"], "regressed", "{v}");
+    assert!(v["verdict"].is_null() && v["finding"].is_null(), "{v}");
+    assert_eq!(v["reasons"], serde_json::json!(["Not analysed yet"]), "{v}");
     assert!(!v["current"]["new_errors"].as_array().unwrap().is_empty());
-    // A day apart, v2 is due on its own: a batch of one, compared with
-    // the days before it, which hold v1's sessions.
-    assert_eq!(v["batch"]["releases"], serde_json::json!(["v2"]), "{v}");
+    let errors = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == "error_rate")
+        .unwrap();
+    assert_eq!(errors["n"], 4, "{errors}");
+    assert_eq!(errors["n_previous"], 4, "{errors}");
+    assert!(errors["interval"].is_array(), "{errors}");
     assert!(v["baseline"]["sessions"].as_i64().unwrap_or(0) > 0, "{v}");
     let (_, token) = h
         .state
@@ -206,8 +229,30 @@ async fn a_new_error_in_a_release_makes_its_verdict_regressed() {
         serde_json::json!({"release": "v2"}),
     )
     .await;
-    assert_eq!(mcp["batch"], v["batch"], "{mcp}");
     assert_eq!(mcp["baseline"], v["baseline"], "{mcp}");
+    assert_eq!(mcp["checks"], v["checks"], "{mcp}");
+    // Compared with another release, or refused when the ask is not clear.
+    let r = get(
+        &h,
+        "/api/projects/default/releases/v2/report?with=v1",
+        None,
+        true,
+    )
+    .await;
+    let with: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
+    assert_eq!(with["baseline"]["release"], "v1", "{with}");
+    for q in [
+        "before_days=0",
+        "before_days=29",
+        "before_days=7&with=v1",
+        "with=v2",
+    ] {
+        let path = format!("/api/projects/default/releases/v2/report?{q}");
+        let r = get(&h, &path, None, true).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{q}");
+    }
+
+    conclude(&h, "v2", "regressed", "A new error on every session.").await;
 
     let r = get(&h, "/api/projects/default/releases", None, true).await;
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
@@ -219,17 +264,21 @@ async fn a_new_error_in_a_release_makes_its_verdict_regressed() {
             .unwrap()
     };
     assert_eq!(verdict("v2"), "regressed");
-    assert_eq!(verdict("v1"), "inconclusive", "no earlier release");
+    assert!(verdict("v1").is_null(), "nobody analysed it");
+    let v2 = rows.iter().find(|x| x["release"] == "v2").unwrap();
+    let author = v2["finding"]["author"].as_str().unwrap_or_default();
+    assert!(author.contains("release check"), "{v2}");
 
     let none = get(&h, "/api/projects/default/releases/v9/report", None, true).await;
     assert_eq!(none.status(), StatusCode::BAD_REQUEST);
 }
 
-/// A regression planted in release N+1 (#614, #615): the board's status
-/// strip says it, and its verdict is the lead of what to focus on, in
-/// plain words, with the actions to take.
+/// A release an agent found regressed (#614, #615, #1145): before the
+/// finding the board says it is not analysed yet, with its numbers; after
+/// it, the kept board shows it at once, and it leads what to focus on,
+/// with the actions to take.
 #[tokio::test]
-async fn a_regressed_release_leads_the_board_as_its_verdict() {
+async fn a_release_found_regressed_leads_the_board() {
     let h = harness();
     let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
     let mut events = Vec::new();
@@ -244,6 +293,11 @@ async fn a_regressed_release_leads_the_board_as_its_verdict() {
     capture(&h, events).await;
     openlens_server::flush_now(&h.state).unwrap();
     let owner = login_cookie(&h).await;
+    let before = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    let strip = &before[before.find(r#"aria-label="Production right now""#).unwrap()..];
+    assert!(strip.contains(r#"<strong class="v">Not analysed yet</strong>"#));
+    assert!(!before.contains("Release regressed"), "{before}");
+    conclude(&h, "v2", "regressed", "A new error on every session.").await;
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
     assert!(
@@ -253,10 +307,10 @@ async fn a_regressed_release_leads_the_board_as_its_verdict() {
     let lead = &board[board.find(r#"class="card lead""#).unwrap()..];
     let lead = &lead[..lead.find("</article>").unwrap()];
     assert!(
-        lead.contains("Release regressed") && lead.contains("Since v2"),
+        lead.contains("Release regressed") && lead.contains("A new error on every session."),
         "{lead}"
     );
-    for action in ["Errors on v2", "Full verdict"] {
+    for action in ["Errors on v2", "Full comparison"] {
         assert!(lead.contains(action), "{action}: {lead}");
     }
     // OpenLens creates no ticket (D-166): the lead offers no button that
@@ -264,7 +318,7 @@ async fn a_regressed_release_leads_the_board_as_its_verdict() {
     assert!(!lead.contains("/tickets/new"), "{lead}");
     // No server stats (#594 A, #623): no Backend group, no empty number.
     assert!(!lead.contains("Backend") && !lead.contains("5xx"), "{lead}");
-    // The agent reads the ticket drafted from the verdict.
+    // The agent reads the ticket drafted from the finding.
     let r = get(
         &h,
         "/api/projects/default/tickets/draft?kind=release&subject=production%3Av2",
@@ -278,11 +332,10 @@ async fn a_regressed_release_leads_the_board_as_its_verdict() {
 
 /// #594's scenario on the board (#623): release v2 breaks the sign-in
 /// route, a key action (5xx 0% → 100%), while the browser sees nothing
-/// new. The board judges v2 regressed and names the route in its lead's
-/// Backend group; the Releases page shows the route among those that got
-/// worse.
+/// new. Once found regressed, its lead names the route in the Backend
+/// group; the Releases page lists it first among the routes.
 #[tokio::test]
-async fn a_release_that_breaks_a_key_route_leads_the_board_with_the_route_named() {
+async fn a_release_that_breaks_a_key_route_names_it_on_the_board_and_the_releases_page() {
     let h = harness();
     h.state
         .meta
@@ -318,6 +371,7 @@ async fn a_release_that_breaks_a_key_route_leads_the_board_with_the_route_named(
     }
     capture(&h, events).await;
     openlens_server::flush_now(&h.state).unwrap();
+    conclude(&h, "v2", "regressed", "Nobody can sign in.").await;
     let owner = login_cookie(&h).await;
     let board = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     let strip = &board[board.find(r#"aria-label="Production right now""#).unwrap()..];
@@ -335,19 +389,21 @@ async fn a_release_that_breaks_a_key_route_leads_the_board_with_the_route_named(
     assert!(backend.contains(">Key<"), "tagged a key action: {lead}");
 
     let page = body_text(get(&h, "/p/default/releases", Some(&owner), false).await).await;
-    let verdict = &page[page.find("Verdict of").expect("the latest verdict")..];
-    assert!(verdict.contains("Backend"), "{verdict}");
-    let worse = &page[page
-        .find("Routes that got worse")
+    let latest = &page[page.find("ver-h").expect("the newest release")..];
+    assert!(
+        latest.contains("Backend") && latest.contains("Nobody can sign in."),
+        "{latest}"
+    );
+    let routes = &page[page
+        .find("Routes of the release")
         .expect("the routes table")..];
-    assert!(worse.contains("/api/auth/sign-in"), "{worse}");
+    assert!(routes.contains("/api/auth/sign-in"), "{routes}");
 }
 
-/// The board judges the newest release alone (#748), on the days since
-/// the release before it started, and says what the releases list says
-/// for it. An error group seen in the release before is not new.
+/// The board compares the newest release (#748) with the days before it,
+/// as the releases list does. An error group seen in the release before is not new.
 #[tokio::test]
-async fn the_board_judges_the_newest_release_as_the_releases_list_does() {
+async fn the_board_compares_the_newest_release_as_the_releases_list_does() {
     let h = harness();
     let ago = |hours: i64| (chrono::Utc::now() - chrono::Duration::hours(hours)).to_rfc3339();
     let mut events = Vec::new();
@@ -366,13 +422,8 @@ async fn the_board_judges_the_newest_release_as_the_releases_list_does() {
 
     let r = get(&h, "/api/projects/default/releases", None, true).await;
     let v: serde_json::Value = serde_json::from_str(&body_text(r).await).unwrap();
-    let listed = v["releases"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|x| x["release"] == "v3")
-        .map(|x| x["verdict"].clone())
-        .unwrap();
+    let listed = v["latest"].clone();
+    assert_eq!(listed["release"], "v3", "{listed}");
 
     let r = get(&h, "/api/projects/default/board", None, true).await;
     assert_eq!(r.status(), StatusCode::OK);
@@ -380,14 +431,13 @@ async fn the_board_judges_the_newest_release_as_the_releases_list_does() {
     let latest = &b["latest_release"];
     assert_eq!(latest["state"], "judged", "{latest}");
     assert_eq!(latest["release"], "v3", "{latest}");
-    assert_eq!(
-        latest["batch"]["releases"],
-        serde_json::json!(["v3"]),
-        "{latest}"
-    );
     let against = latest["previous_release"].as_str().unwrap_or_default();
     assert!(against.contains("days before"), "{latest}");
-    assert_eq!(latest["verdict"], listed, "{latest}");
+    assert_eq!(
+        latest["previous_release"], listed["previous_release"],
+        "{latest}"
+    );
+    assert!(latest["verdict"].is_null(), "{latest}");
     assert!(
         latest["current"]["new_errors"]
             .as_array()

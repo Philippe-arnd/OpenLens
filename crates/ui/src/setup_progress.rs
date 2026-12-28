@@ -107,13 +107,13 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
             )),
         ),
         "release" => (
-            "The SDK tags every event with the app's release (its version or commit), so each release gets a verdict: healthy or regressed.",
+            "The SDK tags every event with the app's release (its version or commit), so each release is compared with the days before it.",
             prompt(format!(
                 "In {name} (OpenLens project `{id}`), pass the build's release (git SHA or version) to the OpenLens SDK as `release` (step 2 of `guide`), deploy, load a page, then run the MCP tool `verify`."
             )),
         ),
         "deploys" => (
-            "Optional: each deploy recorded with its time and commit range adds release notes and the verdict written back to GitHub. Verdicts work without it.",
+            "Optional: each deploy recorded with its time and commit range adds release notes and the finding written back to GitHub. Releases are compared without it.",
             prompt(format!(
                 "Optional: record each deploy of {name} (OpenLens project `{id}`): the deploy hook (MCP tool `rotate_deploy_hook`), or `openlens-cli release <version> --project {id} --commit <sha>` in the deploy step, with the same release the SDK sends. A push made with GITHUB_TOKEN (an auto-merge bot) starts no `on: push` workflow, so the GitHub Action would never run behind one: use the deploy hook or a `workflow_dispatch` call then."
             )),

@@ -6,7 +6,7 @@
 
 <p align="center"><i>The product manager's best assistant, for the 99% of web apps, on your own server.</i></p>
 
-<p align="center"><a href="#-what-the-board-answers"><b>See everything</b></a> that happens in your app: visits, clicks, tasks, errors, slow pages, releases, and what users say.<br><a href="#-dmaic-closed-by-software"><b>Know what's next</b></a>: ranked findings, tickets drafted for your coding agents, and a verdict on every release.<br><a href="#-configured-by-an-agent-not-a-console"><b>Keep it yours</b></a>: one binary on your own server, set up by your agents in one conversation, with nothing to configure.</p>
+<p align="center"><a href="#-what-the-board-answers"><b>See everything</b></a> that happens in your app: visits, clicks, tasks, errors, slow pages, releases, and what users say.<br><a href="#-dmaic-closed-by-software"><b>Know what's next</b></a>: ranked findings, tickets drafted for your coding agents, and every release compared with the days before it.<br><a href="#-configured-by-an-agent-not-a-console"><b>Keep it yours</b></a>: one binary on your own server, set up by your agents in one conversation, with nothing to configure.</p>
 
 <p align="center">
   <a href="https://philippe-arnd.github.io/OpenLens/demo/"><b>See the demo</b></a> (read-only, nothing to install) ·
@@ -48,7 +48,7 @@ DMAIC (**D**efine, **M**easure, **A**nalyze, **I**mprove, **C**ontrol) is the Si
 | **Measure** | What really happens? | **OpenLens** | One script, `identify(user, { role })`, and a backfill from the app's database: usage, sessions, errors, Web Vitals and server routes, each event tagged with its **release** and **environment**. Fixed [KPI definitions](docs/kpis.md). |
 | **Analyze** | Why, and where to look first? | **OpenLens** | 3 to 7 **ranked insight cards**, each with its evidence and cohort size, corrected for multiple comparisons: what makes users stick, where they churn, which journeys lead to value. Replays of the sessions behind them. |
 | **Improve** | What do we change? | your agents | `propose_action` turns a card into a drafted ticket; a human approves; the agent files the issue with its own tools, records its link (`record_ticket`) and ships it as a release, optionally behind a flag. |
-| **Control** | Did it work, and does it hold? | **OpenLens** | A **verdict on every release** (healthy or regressed, written back to GitHub as the `openlens/release` commit status), **control charts** that judge each ticket on its metric's weekly series (outside mean ± 3σ, or *inconclusive*), **goals** with trend and projection, **alerts**, and a learning log of what past changes did. |
+| **Control** | Did it work, and does it hold? | **OpenLens** | **Every release compared** with the days before it, with its interval and samples, and the finding your agent records on it written back to GitHub as the `openlens/release` commit status, **control charts** that judge each ticket on its metric's weekly series (outside mean ± 3σ, or *inconclusive*), **goals** with trend and projection, **alerts**, and a learning log of what past changes did. |
 
 The loop never ends, by design: what Control measures on this release is what the next cycle defines. That is the whole product, and every screen belongs to one of the five phases.
 

@@ -277,7 +277,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/releases/{release}/report",
         "read",
-        "One release (`env`: its environment, production by default) compared with the release before it: the verdict (healthy, regressed, inconclusive, regressed_low_confidence or no_regression_seen_low_confidence; none until 30 sessions and 8 identified users or 24 h, unless a low-confidence regression shows first; with a `solo` audience, 30 sessions per side and no user minimum) and its reasons, both releases' numbers, and every check (sessions with errors, bounce, tasks, new error groups, Web Vitals, features with a success event, goals and guardrails).",
+        "One release (`env`: its environment, production by default) compared with the days before it (`before_days`, 1 to 28, default 7) or with another release (`with`): numbers, no verdict (#1145). Every check has its value before and after, the difference, its 95% interval and p-value for a share, and both samples (sessions with errors, bounce, tasks, Web Vitals, features with a success event, goals and guardrails, server routes, restarts); then the new error groups, the releases that touched each feature, and the `finding` recorded on it. `verdict` and `reasons` are deprecated: they repeat the finding.",
     ),
     (
         "POST",
@@ -301,25 +301,25 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/delivery",
         "read",
-        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and regressed verdicts) and time to restore, as medians in seconds.",
+        "Delivery metrics per environment over `days` (1 to 90, default 90; `env` for one): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (unknown until a commit range is recorded), change failure rate (failed or rolled-back deploys and releases, and releases a finding says regressed) and time to restore, as medians in seconds.",
     ),
     (
         "GET",
         "/api/projects/{project}/routes",
         "read",
-        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one, and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). Key actions come first, then the routes that got worse, then the largest change; the totals and the counts of worse routes and key actions come with the list.",
+        "Server routes of one environment (`env`, production by default) over `days` (1 to 90, default 7), from the server SDKs' route stats: per method and route template, requests, 5xx count and share, p50 and p95 in ms (upper bounds of the duration histogram), the largest duration, the feature whose key action the route is (`server:` in the feature map), the p95 of each of the last ten days (from that day's merged histograms), how the route moved from the release before to the latest one (both numbers, with the interval of the 5xx difference), and its exemplars (`slowest`: the slowest request of the period; `first_5xx`: the first answered 5xx; each with ms, time, status, and when known trace id and session id, with `replay` true when that session's recording is kept). Key actions come first, then the most requested; the totals come with the list.",
     ),
     (
         "GET",
         "/api/projects/{project}/runtime",
         "read",
-        "Runtime health per release of one environment (`env`, production by default), from the Node SDK's runtime stats, newest first: process starts and restarts, restarts per day, the largest RSS and heap used (bytes), event-loop delay p50 and p99 (ms), and next to the release before the RSS growth and the restarts check (the only one judged in the verdict).",
+        "Runtime health per release of one environment (`env`, production by default), from the Node SDK's runtime stats, newest first: process starts and restarts, restarts per day, the largest RSS and heap used (bytes), event-loop delay p50 and p99 (ms), and next to the release before the RSS growth and the restarts check.",
     ),
     (
         "GET",
         "/api/projects/{project}/dependencies",
         "read",
-        "Outgoing dependencies of one environment (`env`, production by default) over `days` (1 to 90, default 7), from `http.client.request.duration` (the Node SDK's `captureOutgoing()` or OTLP): per external host (`server.address`, never a path), calls, failed calls (5xx or no response) and their share, calls without a response, p95 in ms (upper bound of the duration histogram), the largest duration, and how the host moved from the release before to the latest one (fails more, slower). Shown, never judged: a dependency never changes a release verdict. The hosts that fail more come first, then those that got slower, each by the largest change, then the most called.",
+        "Outgoing dependencies of one environment (`env`, production by default) over `days` (1 to 90, default 7), from `http.client.request.duration` (the Node SDK's `captureOutgoing()` or OTLP): per external host (`server.address`, never a path), calls, failed calls (5xx or no response) and their share, calls without a response, p95 in ms (upper bound of the duration histogram), the largest duration, and how the host moved from the release before to the latest one (both numbers, with the interval of the failed share's difference). The most called come first.",
     ),
     (
         "GET",
@@ -788,7 +788,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/portfolio",
         "read",
-        "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a regressed release, missed goals, open incidents, then activity), with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null with fewer than 5 sessions, `not_enough_data` says why), the latest production release and verdict, missed goals, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
+        "`portfolio.get` (#717): one row per project the token may see, the ones needing attention first (a release a finding says regressed, missed goals, open incidents, then activity), with the board's Outcomes over the last 7 days (rolling, the default board's window too; `value` and `quality` null with fewer than 5 sessions, `not_enough_data` says why), the latest production release and the finding on it, missed goals, open incidents and the top insight. Read from each board as last computed: a project whose board is not kept yet has `computing: true` and no numbers.",
     ),
     (
         "GET",
@@ -836,7 +836,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/brief",
         "read",
-        "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` measures it, in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release verdict and the goals will check once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
+        "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` measures it, in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release report and the goals will compare once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
     ),
     (
         "GET",

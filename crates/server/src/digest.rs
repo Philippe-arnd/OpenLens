@@ -54,7 +54,7 @@ pub(crate) async fn compute(
     let (missed, goals) = crate::goals::snapshot(state, &project.id);
     d.goals = goals;
     d.objectives_missed = missed;
-    // The week's production releases with their verdicts (#522, D-067);
+    // The week's production releases with the findings on them (#522, #1145);
     // the digest still goes out when they cannot be read.
     let input = ListInput {
         project: project.id.clone(),

@@ -9,16 +9,12 @@
 //! - **Restarts per day:** the process starts of a release after its
 //!   rollout ([`ROLLOUT_MINUTES`] after its first runtime event: the
 //!   deploy's own starts are not restarts), over the hours it ran.
-//! - **Shown, not judged:** the largest RSS (and its growth against the
-//!   release before) and the typical event-loop delay p99 (the median of
-//!   the windows' p99). Memory follows uptime and load, so a single
-//!   threshold would be noise.
-//! - **In the verdict** ([`check`]): a release is worse only when its
-//!   restarts per day go up significantly (a crash loop): at least
-//!   [`MIN_HOURS`] on both releases, [`MIN_RESTARTS`] restarts on one of
-//!   them, [`RESTARTS_RATIO`] times the rate before **and**
-//!   [`RESTARTS_MIN_MOVE`] more per day, at [`stats::ALPHA`]. A release with
-//!   no runtime stats keeps the verdict it had, and has no runtime fields.
+//! - **Memory and event loop:** the largest RSS (and its growth against
+//!   what ran before) and the typical event-loop delay p99 (the median of
+//!   the windows' p99). Memory follows uptime and load.
+//! - **Against what ran before** ([`check`]): restarts per day on both
+//!   sides, with the p-value of the two rates: numbers, never a verdict
+//!   (#1145, D-210). A release with no runtime stats has no runtime fields.
 //!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
@@ -27,21 +23,12 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::verdict::{Check, Outcome};
+use crate::verdict::{self, Check};
 use crate::{EngineError, Result, float, int, stats, text};
 
 /// Starts in the first minutes of a release are its deploy (one per
 /// instance), not restarts.
 pub const ROLLOUT_MINUTES: i64 = 30;
-/// Hours a release must have run, after its rollout, on both sides to be
-/// judged on restarts.
-pub const MIN_HOURS: f64 = 6.0;
-/// Restarts one of the two releases needs before the rates are compared.
-pub const MIN_RESTARTS: i64 = 10;
-/// Ratio of restarts per day from which a release counts as worse…
-pub const RESTARTS_RATIO: f64 = 2.0;
-/// …when it also restarts this many more times per day.
-pub const RESTARTS_MIN_MOVE: f64 = 5.0;
 /// Releases read at most.
 pub const MAX_RELEASES: usize = 500;
 
@@ -100,10 +87,10 @@ pub struct RuntimeShown {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_rss_max_bytes: Option<i64>,
     /// Growth of the largest RSS against the release before (0.25 = 25 %
-    /// more). Shown, never judged.
+    /// more).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rss_growth: Option<f64>,
-    /// Typical event-loop delay p99, ms. Shown, never judged.
+    /// Typical event-loop delay p99, ms.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loop_delay_p99_ms: Option<f64>,
     /// The same, on the release before.
@@ -147,49 +134,26 @@ fn two_rates(n1: i64, t1: f64, n2: i64, t2: f64) -> Option<f64> {
     Some(stats::p_from_z((n1 as f64 - n * share) / se))
 }
 
-/// The verdict's runtime check: restarts per day against the release
-/// before. The only runtime number judged.
+/// Process restarts per day against what ran before, with the p-value of
+/// the two rates (#1145): numbers, and no word on what they mean.
 #[must_use]
-pub fn check(current: &RuntimeStat, previous: &RuntimeStat) -> Check {
-    let (hc, hp) = (current.settled_hours(), previous.settled_hours());
-    let (rc, rp) = (
-        current.restarts_per_day().unwrap_or(0.0),
-        previous.restarts_per_day().unwrap_or(0.0),
+pub fn check(current: &RuntimeStat, previous: Option<&RuntimeStat>) -> Check {
+    let per_day =
+        |r: &RuntimeStat| verdict::Value::number(r.restarts_per_day().unwrap_or(0.0), None);
+    let mut c = Check::of(
+        "runtime",
+        "restarts_per_day",
+        "Process restarts per day",
+        per_day(current),
+        previous.map(per_day),
+        &|v| format!("{v:.1}"),
     );
-    let outcome = if hc < MIN_HOURS || hp < MIN_HOURS {
-        Outcome::TooFew
-    } else if current.restarts < MIN_RESTARTS && previous.restarts < MIN_RESTARTS {
-        Outcome::Same
-    } else {
-        match two_rates(current.restarts, hc, previous.restarts, hp) {
-            Some(pv) if pv < stats::ALPHA => {
-                if rc >= rp * RESTARTS_RATIO && rc - rp >= RESTARTS_MIN_MOVE {
-                    Outcome::Worse
-                } else if rp >= rc * RESTARTS_RATIO && rp - rc >= RESTARTS_MIN_MOVE {
-                    Outcome::Better
-                } else {
-                    Outcome::Same
-                }
-            }
-            Some(_) => Outcome::Same,
-            None => Outcome::TooFew,
-        }
-    };
-    Check {
-        exemplar: None,
-        candidates: Vec::new(),
-        kind: "runtime",
-        key: "restarts_per_day".into(),
-        label: "Process restarts per day".into(),
-        previous: Some(rp),
-        current: rc,
-        outcome,
-        judged: true,
-        note: format!(
-            "Process restarts per day: {rp:.1} → {rc:.1} ({} restarts in {hc:.0} h)",
-            current.restarts
-        ),
-    }
+    let hours = current.settled_hours();
+    c.note
+        .push_str(&format!(" ({} restarts in {hours:.0} h)", current.restarts));
+    c.p_value =
+        previous.and_then(|p| two_rates(current.restarts, hours, p.restarts, p.settled_hours()));
+    c
 }
 
 /// One release's runtime, with when it first reported.
@@ -306,35 +270,21 @@ mod tests {
     }
 
     #[test]
-    fn a_crash_loop_is_worse_and_memory_growth_alone_never_is() {
+    fn a_crash_loop_shows_in_its_numbers_and_memory_in_its_growth() {
         let before = stat(2, 72.0, 200 << 20);
-        let looping = stat(120, 48.0, 200 << 20);
-        let c = check(&looping, &before);
-        assert_eq!(c.outcome, Outcome::Worse, "{}", c.note);
-        assert!(c.judged && c.current > c.previous.unwrap_or(f64::MAX));
-        // Four times the memory, the same restarts: shown, not worse.
+        let c = check(&stat(120, 48.0, 200 << 20), Some(&before));
+        assert!(c.current > c.previous.unwrap_or(f64::MAX), "{}", c.note);
+        assert!(c.p_value.is_some_and(|p| p < 0.001), "{c:?}");
+        assert!(c.note.contains("120 restarts"), "{}", c.note);
+        // The same restarts: nothing in the test, the growth is shown.
         let leaking = stat(2, 72.0, 800 << 20);
-        assert_ne!(check(&leaking, &before).outcome, Outcome::Worse);
+        let same = check(&leaking, Some(&before));
+        assert!(same.p_value.is_some_and(|p| p > 0.5), "{same:?}");
         let s = shown(&leaking, Some(&before));
         assert!(s.rss_growth.is_some_and(|g| g > 1.0));
-        // The previous release looping and this one not: better.
-        assert_eq!(check(&before, &looping).outcome, Outcome::Better);
-    }
-
-    #[test]
-    fn a_young_release_or_a_few_restarts_are_not_judged_worse() {
-        let before = stat(1, 72.0, 1);
-        // Two hours old: too early, however many restarts.
-        assert_eq!(check(&stat(40, 2.0, 1), &before).outcome, Outcome::TooFew);
-        // A handful of restarts on both: nothing to see.
-        assert_eq!(check(&stat(6, 24.0, 1), &before).outcome, Outcome::Same);
-        // More restarts but not significantly so many more per day.
-        let busy = stat(30, 72.0, 1);
-        assert_ne!(
-            check(&stat(36, 72.0, 1), &busy).outcome,
-            Outcome::Worse,
-            "a small rise is noise"
-        );
+        // Nothing before: the number alone.
+        let alone = check(&leaking, None);
+        assert!(alone.previous.is_none() && alone.p_value.is_none());
     }
 
     #[test]

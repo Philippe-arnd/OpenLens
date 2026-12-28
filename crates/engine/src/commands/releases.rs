@@ -3,18 +3,17 @@
 //! seen, users and time in staging, and the deploys the deploy hook
 //! recorded (#504). The rules are in [`crate::releases`].
 //!
-//! Each release of the environment judged also has its verdict (#522,
-//! D-067): `releases.list` carries it with its reasons, `releases.report`
-//! the whole comparison of one release ([`crate::verdict`]). A release
-//! too short to judge alone carries the verdict of its batch, the
-//! releases judged together, against the days before them (#1031, D-162):
-//! both carry the `batch` and the `baseline`.
+//! `releases.report` compares one release with what the caller names (#522,
+//! #1145, D-210): numbers, their samples and their intervals
+//! ([`crate::verdict`]), and no verdict. `releases.list` carries the newest
+//! release's comparison, and each release's open finding (#1144): what the
+//! owner or their agent concluded.
 //!
 //! Both carry the release notes the git host gave (#574, D-093):
 //! `releases.list` those of the newest releases recorded with a range,
 //! `releases.report` the release's own, or why they are not there. The
 //! notes carry the features each release touched (#576), which the
-//! verdict judges and lists first.
+//! comparison lists first.
 
 use std::collections::HashMap;
 
@@ -22,9 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 use crate::board_verdict::LatestRelease;
+use crate::findings::{self, Finding, Kind};
 use crate::releases::{self, Releases};
-use crate::verdict::Report;
-use crate::verdict_read::{self, Scope};
+use crate::verdict::{self, Report};
+use crate::verdict_read::{self, Against, MAX_BASELINE_DAYS, Scope};
 
 /// The input of `releases.list`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -46,7 +46,7 @@ fn engine_err(e: crate::EngineError) -> Error {
     }
 }
 
-/// The releases of `input`, without verdicts, and the time zone of their
+/// The releases of `input`, without findings, and the time zone of their
 /// times.
 async fn list<H: Host>(
     host: &H,
@@ -104,24 +104,16 @@ pub(crate) async fn names<H: Host>(
         .collect())
 }
 
-/// The verdicts of the releases of `environment` in `r`.
-async fn judge<H: Host>(
+/// `release` of `environment` in `r` compared with `against`; without one,
+/// the newest release with the days before it, as the board reads it
+/// (kept a few minutes, #748).
+async fn compare<H: Host>(
     host: &H,
     project: &str,
     environment: &str,
     r: &Releases,
-) -> Result<Vec<Report>, Error> {
-    judge_some(host, project, environment, r, false).await
-}
-
-/// [`judge`], or only the newest release when `latest_only` (#748).
-async fn judge_some<H: Host>(
-    host: &H,
-    project: &str,
-    environment: &str,
-    r: &Releases,
-    latest_only: bool,
-) -> Result<Vec<Report>, Error> {
+    release: Option<(&str, &Against)>,
+) -> Result<Option<Report>, Error> {
     let map = host.feature_map(project).await;
     let goals = super::goals::load(host.meta(), project);
     // Keys as the current map names them (a feature renamed since keeps
@@ -150,15 +142,33 @@ async fn judge_some<H: Host>(
         touched: &touched,
     };
     let now = chrono::Utc::now();
-    if latest_only {
-        return verdict_read::judge_latest(host.query(), project, scope, &r.releases, now)
-            .await
-            .map(|r| r.into_iter().collect())
-            .map_err(engine_err);
+    let q = host.query();
+    match release {
+        Some((name, against)) => {
+            verdict_read::compare_release(q, project, scope, &r.releases, name, against, now).await
+        }
+        None => verdict_read::compare_latest(q, project, scope, &r.releases, now).await,
     }
-    verdict_read::judge(host.query(), project, scope, &r.releases, now)
-        .await
-        .map_err(engine_err)
+    .map_err(engine_err)
+}
+
+/// The project's open findings on releases, each saying the newer release
+/// that came out since, when `r` holds one.
+fn on_releases<H: Host>(host: &H, project: &str, r: &Releases) -> Result<Vec<Finding>, Error> {
+    let mut all = findings::open(host.meta(), project).map_err(Error::Unavailable)?;
+    all.retain(|f| f.kind == Kind::Release);
+    let environments: std::collections::BTreeSet<String> =
+        all.iter().map(|f| f.environment.clone()).collect();
+    for e in environments {
+        let seen: Vec<(String, String)> = r
+            .releases
+            .iter()
+            .filter(|x| x.environment == e && !x.first_seen.is_empty())
+            .map(|x| (x.release.clone(), x.first_seen.clone()))
+            .collect();
+        findings::set_changed(&mut all, &e, &seen, &r.timezone);
+    }
+    Ok(all)
 }
 
 impl Command for List {
@@ -170,48 +180,45 @@ impl Command for List {
     async fn run<H: Host>(host: &H, caller: &Caller, input: ListInput) -> Result<Releases, Error> {
         let (mut r, p) = list(host, caller, &input).await?;
         r.notes = crate::release_git::listed(host, &p.id);
-        // One environment is judged: the one asked for, or production.
-        let judged = input
+        // One environment's newest release is compared: the one asked for,
+        // or production.
+        let environment = input
             .environment
             .as_deref()
             .map(str::trim)
             .filter(|e| !e.is_empty())
             .unwrap_or(releases::PRODUCTION)
             .to_owned();
-        r.armed = crate::impact::armed(host.meta(), &p.id, &judged);
-        let reports = judge(host, &p.id, &judged, &r).await?;
-        r.audience = reports.first().map(|x| x.audience);
-        // The newest judged release by layer, with its routes that got
-        // worse, their top server error and sessions (#623).
-        if let Some(newest) = reports.last() {
+        r.armed = crate::impact::armed(host.meta(), &p.id, &environment);
+        let found = on_releases(host, &p.id, &r)?;
+        if let Some(mut newest) = compare(host, &p.id, &environment, &r, None).await? {
+            newest.set_finding(
+                findings::on(&found, Kind::Release, &newest.release, &environment).cloned(),
+            );
+            r.audience = Some(newest.audience);
+            if let Some(x) = r
+                .releases
+                .iter_mut()
+                .find(|x| x.environment == environment && x.release == newest.release)
+            {
+                x.runtime.clone_from(&newest.runtime);
+            }
+            // By layer, with its routes, their top server error and
+            // sessions (#623).
             r.latest = Some(
                 crate::verdict_backend::latest(
                     host.query(),
                     host.data_dir(),
                     &p.id,
-                    &judged,
-                    newest,
+                    &environment,
+                    &newest,
                 )
                 .await,
             );
         }
-        for x in &mut r.releases {
-            if x.environment != judged {
-                if x.events > 0 {
-                    x.reasons = vec![format!(
-                        "Judged in one environment at a time: list {} alone for its verdicts.",
-                        x.environment
-                    )];
-                }
-                continue;
-            }
-            if let Some(rep) = reports.iter().find(|y| y.release == x.release) {
-                x.verdict = rep.verdict;
-                x.reasons = rep.reasons.clone();
-                x.runtime = rep.runtime.clone();
-                x.batch = rep.batch.clone();
-                x.baseline = rep.baseline.clone();
-            }
+        for x in r.releases.iter_mut().filter(|x| x.events > 0) {
+            x.finding = findings::on(&found, Kind::Release, &x.release, &x.environment).cloned();
+            (x.verdict, x.reasons) = verdict::concluded(x.finding.as_ref());
         }
         Ok(r)
     }
@@ -227,11 +234,47 @@ pub struct ReportInput {
     /// Environment (production when absent).
     #[serde(default)]
     pub environment: Option<String>,
+    /// Compare it with this many days before its first event: 1 to
+    /// [`MAX_BASELINE_DAYS`], [`verdict::BASELINE_DAYS`] when absent.
+    #[serde(default)]
+    pub before_days: Option<i64>,
+    /// Compare it with this other release instead.
+    #[serde(default)]
+    pub with: Option<String>,
 }
 
-/// `releases.report`: one release's batch compared with the days before
-/// it in its environment (#1031, D-162): the verdict, its reasons and
-/// every number compared.
+impl ReportInput {
+    /// What the release is compared with, checked.
+    fn against(&self) -> Result<Against, Error> {
+        let with = self
+            .with
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty());
+        match (with, self.before_days) {
+            (Some(_), Some(_)) => Err(Error::Invalid(
+                "Name either before_days or with, not both.".into(),
+            )),
+            (Some(w), None) if w.len() > 200 => Err(Error::Invalid(
+                "Name a release (200 characters at most).".into(),
+            )),
+            (Some(w), None) if w == self.release.trim() => Err(Error::Invalid(
+                "Name another release than itself in with.".into(),
+            )),
+            (Some(w), None) => Ok(Against::Release(w.to_owned())),
+            (None, Some(d)) if !(1..=MAX_BASELINE_DAYS).contains(&d) => Err(Error::Invalid(
+                format!("before_days is 1 to {MAX_BASELINE_DAYS}."),
+            )),
+            (None, Some(d)) => Ok(Against::Days(d)),
+            (None, None) => Ok(Against::default()),
+        }
+    }
+}
+
+/// `releases.report`: one release compared with the days before it, or
+/// with another release, in its environment (#1145, D-210): every number
+/// before and after, the difference, its interval and both samples, with
+/// the release's open finding. No verdict.
 pub struct ReleaseReport;
 
 impl Command for ReleaseReport {
@@ -254,30 +297,38 @@ impl Command for ReleaseReport {
                 "Name a release (200 characters at most).".into(),
             ));
         }
+        let against = input.against()?;
         let list_input = ListInput {
             project: input.project,
             environment: Some(env.clone()),
         };
         let (r, p) = list(host, caller, &list_input).await?;
-        if !r
-            .releases
-            .iter()
-            .any(|x| x.release == release && x.environment == env && x.events > 0)
-        {
-            return Err(Error::Invalid(format!(
-                "No release {release} with traffic in {env} over the last {} days.",
-                releases::WINDOW_DAYS
-            )));
+        let known = |name: &str| {
+            r.releases
+                .iter()
+                .any(|x| x.release == name && x.environment == env && x.events > 0)
+        };
+        let named = match &against {
+            Against::Release(w) => Some(w.as_str()),
+            Against::Days(_) => None,
+        };
+        for name in std::iter::once(release.as_str()).chain(named) {
+            if !known(name) {
+                return Err(Error::Invalid(format!(
+                    "No release {name} with traffic in {env} over the last {} days.",
+                    releases::WINDOW_DAYS
+                )));
+            }
         }
-        let reports = judge(host, &p.id, &env, &r).await?;
-        let mut report = reports
-            .into_iter()
-            .find(|x| x.release == release)
+        let mut report = compare(host, &p.id, &env, &r, Some((release.as_str(), &against)))
+            .await?
             .ok_or_else(|| Error::Invalid(format!("No release {release} in {env}.")))?;
         report.armed = crate::impact::armed(host.meta(), &p.id, &env)
             .into_iter()
             .find(|x| x.release == release)
             .map(|x| x.armed);
+        let found = on_releases(host, &p.id, &r)?;
+        report.set_finding(findings::on(&found, Kind::Release, &release, &env).cloned());
         report.notes = Some(crate::release_git::notes(host, &p.id, &env, &release));
         // The app outcomes behind the features it touched (#1077, D-171).
         let touched: Vec<String> = report
@@ -295,28 +346,36 @@ impl Command for ReleaseReport {
     }
 }
 
-/// The verdicts of the releases of `environment` with traffic, oldest
-/// first: what the write-back pass (#575) sends to the git host.
+/// The open findings on the releases of `environment` with traffic, for
+/// the write-back pass (#575).
 ///
 /// # Errors
-/// The project is unknown, or the releases could not be read or judged.
-pub(crate) async fn judged<H: Host>(
+/// The project is unknown, or its releases or findings could not be read.
+pub(crate) async fn concluded<H: Host>(
     host: &H,
     project: &str,
     environment: &str,
-) -> Result<Vec<Report>, Error> {
+) -> Result<Vec<Finding>, Error> {
     let input = ListInput {
         project: project.to_owned(),
         environment: Some(environment.to_owned()),
     };
     let (r, p) = list(host, &Caller::default(), &input).await?;
-    judge(host, &p.id, environment, &r).await
+    let mut all = on_releases(host, &p.id, &r)?;
+    all.retain(|f| {
+        f.environment == environment
+            && r.releases
+                .iter()
+                .any(|x| x.environment == environment && x.release == f.subject && x.users > 0)
+    });
+    Ok(all)
 }
 
-/// The verdict of the newest release of `environment` with traffic
-/// (#614): what the board's status strip and lead read. The server judges
-/// it next to the board and caches it with it; a failure is said, not
-/// hidden.
+/// The newest release of `environment` with traffic compared with the days
+/// before it (#614): what the board's status strip and lead read. The
+/// server reads it next to the board and caches it with it; its finding is
+/// put on when the board is served ([`attach_finding`]). A failure is
+/// said, not hidden.
 pub async fn latest<H: Host>(host: &H, project: &str, environment: &str) -> LatestRelease {
     let env = Some(environment.trim())
         .filter(|e| !e.is_empty())
@@ -326,19 +385,26 @@ pub async fn latest<H: Host>(host: &H, project: &str, environment: &str) -> Late
         project: project.to_owned(),
         environment: Some(env.clone()),
     };
-    let judged = async {
+    let compared = async {
         let (r, p) = list(host, &Caller::default(), &input).await?;
-        // Oldest first: the last one is the newest.
-        // The board shows the newest release only: judge it alone, on the
-        // days since the release before it started (#748).
-        Ok::<_, Error>(judge_some(host, &p.id, &env, &r, true).await?.pop())
+        compare(host, &p.id, &env, &r, None).await
     }
     .await;
-    match judged {
-        Ok(Some(r)) => LatestRelease::Judged(Box::new(r)),
+    match compared {
+        Ok(Some(r)) => LatestRelease::Compared(Box::new(r)),
         Ok(None) => LatestRelease::NoRelease,
         Err(e) => LatestRelease::Unavailable {
             reason: e.to_string(),
         },
+    }
+}
+
+/// Put the open finding on the board's newest release, or none: read at
+/// each serving, so a finding shows without waiting for the next board.
+pub fn attach_finding(meta: &openlens_meta::Meta, project: &str, latest: &mut LatestRelease) {
+    if let LatestRelease::Compared(r) = latest {
+        let found = findings::open(meta, project).unwrap_or_default();
+        let on = findings::on(&found, Kind::Release, &r.release, &r.environment).cloned();
+        r.set_finding(on);
     }
 }

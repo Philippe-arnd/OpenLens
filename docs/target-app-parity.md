@@ -39,7 +39,7 @@ Last updated: 2026-11-28, against v0.7.0 (latest stable) and the closed issues o
 | Insights | Automatic regression alerts and a timeline of changes | M11 | ● (#227, #267) |
 | Insights | Goals on KPIs with guardrails and objectives | M11 | ● (#235, #272) |
 | Insights | Churn: how many, after how long, where and why; at-risk and win-back | M11 | ● (#247, #269) |
-| Insights | ★ Releases detected with no setup, a verdict per release, notes read from GitHub and the verdict written back | M10 | ◐ (#495, #522, #574, #575 shipped; #237 still open) |
+| Insights | ★ Releases detected with no setup, each compared with the days before it, notes read from GitHub and the finding on it written back | M10 | ◐ (#495, #522, #574, #575 shipped; #237 still open) |
 | Insights | Live view | M11 | ● (#228) |
 | Insights | Revenue on success events; form analytics | M11 | ● (#231, #232) |
 | Platform | Read-only share links and embeds | M11 | ● (#229) |

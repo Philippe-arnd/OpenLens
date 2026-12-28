@@ -331,17 +331,11 @@ pub async fn draft<H: Host>(
             let l = on
                 .release_lead()
                 .filter(|l| l.release == rel)
-                .ok_or("This release is not judged regressed any more.")?;
-            let reasons = on
-                .latest_release
-                .as_ref()
-                .and_then(crate::board_verdict::LatestRelease::report)
-                .map(|r| r.reasons.clone())
-                .unwrap_or_default();
+                .ok_or("No open finding says this release regressed.")?;
             (
-                format!("Fix the regression of {rel}: {}", l.headline),
+                format!("Fix the regression of {rel}"),
                 l.headline.clone(),
-                std::iter::once(l.evidence.clone()).chain(reasons).collect(),
+                vec![l.evidence.clone()],
                 vec![
                     format!("Releases: {base}/releases?env={env}"),
                     format!("Focus board: {base}"),
@@ -959,7 +953,7 @@ pub struct TargetInput {
 
 /// `tickets.target`: the project's GitHub repository (and the token): the
 /// recorded issues on it are read and get their outcome as a comment, and
-/// release verdicts are written back to it (D-096). Gives the repository as stored. A malformed repository
+/// release findings are written back to it (D-096). Gives the repository as stored. A malformed repository
 /// is [`Error::Invalid`]; a token that cannot be sealed is
 /// [`Error::Storage`].
 pub struct SetTarget;

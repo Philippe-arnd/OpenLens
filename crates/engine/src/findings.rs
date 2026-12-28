@@ -597,8 +597,19 @@ pub fn text(what: &str, s: &str, max: usize) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A finding of `agent` on production's release `release`, for the
+    /// tests of what reads one.
+    pub(crate) fn on_release(release: &str, conclusion: &str, next: Option<&str>) -> Finding {
+        let mut f = finding(7, "2026-12-27T10:00:00Z", None);
+        f.subject = release.to_owned();
+        f.name = release.to_owned();
+        f.latest.said.conclusion = conclusion.to_owned();
+        f.latest.said.next_step = next.map(str::to_owned);
+        f
+    }
 
     fn finding(id: i64, at: &str, priority: Option<Priority>) -> Finding {
         Finding {

@@ -10,7 +10,6 @@ use crate::tables::Col;
 use openlens_engine::delivery::Delivery;
 use openlens_engine::deploys::Status;
 use openlens_engine::releases::{Release, Releases, State};
-use openlens_engine::verdict::Verdict;
 
 /// The deploy hook part of the Releases page.
 pub struct HookView<'a> {
@@ -44,18 +43,6 @@ fn state_tag(s: State) -> Markup {
         State::Superseded => ("tag", None),
     };
     html! { span class=(class) { @if let Some(g) = glyph { (icon(g)) } (s.label()) } }
-}
-
-/// A verdict as a tag: the word, a tone, and an icon so that the colour
-/// is never the only signal (down for regressed, a tick for healthy).
-fn verdict_tag(v: Verdict) -> Markup {
-    let (class, glyph) = match v {
-        Verdict::Healthy => ("tag tone-good", Some("task")),
-        Verdict::Regressed => ("tag tone-bad", Some("down")),
-        Verdict::Inconclusive | Verdict::NoRegressionSeenLowConfidence => ("tag", None),
-        Verdict::RegressedLowConfidence => ("tag tone-warn", Some("down")),
-    };
-    html! { span class=(class) { @if let Some(g) = glyph { (icon(g)) } (v.shown()) } }
 }
 
 fn deploy_label(s: Status) -> &'static str {
@@ -115,33 +102,9 @@ fn hook_card(p: &ProjectInfo<'_>, r: &Releases, h: &HookView<'_>) -> Markup {
     }
 }
 
-/// The batch a release was judged in and what it was compared with
-/// (#1031, D-162): one line, nothing when it was not judged.
-fn batch_line(x: &Release) -> Markup {
-    html! {
-        @if let Some(b) = x.batch.as_ref().filter(|b| b.releases.len() > 1) {
-            p.muted.small {
-                "Judged with " (b.releases.len()) " releases: " code { (b.first) } " to " code { (b.last) }
-                @if !b.candidates.is_empty() {
-                    "; candidates: "
-                    @for (i, c) in b.candidates.iter().enumerate() {
-                        @if i > 0 { ", " }
-                        code { (c) }
-                    }
-                }
-            }
-        }
-        @if let Some(base) = &x.baseline {
-            p.muted.small {
-                "Against the " (base.days) " days before (" (base.from) " to " (base.to) "): " (base.sessions) " sessions"
-            }
-        }
-    }
-}
-
 /// Releases (#500, #549): `releases.list`, one row per release with its
 /// users compared with the release before it in the environment (as on
-/// the board: arrow, sign and colour) and its verdict as a tag, the
+/// the board: arrow, sign and colour) and the finding on it (#1145), the
 /// delivery metrics (`releases.delivery`, #523) when they could be
 /// computed, and the deploy hook.
 pub fn releases(
@@ -165,7 +128,7 @@ pub fn releases(
         html! {
             div.heading { div {
                 h1 { "Releases" }
-                p.muted { "Last " (r.days) " days, times in " (r.timezone) ". Each release is compared with the 7 days before it in its environment (28 when those are quiet); releases too short to judge alone are judged together, in a batch. Production is judged unless one environment is picked." }
+                p.muted { "Last " (r.days) " days, times in " (r.timezone) ". The newest release is compared with the 7 days before it in its environment: production, unless one is picked. What a release did is a finding, written by you or your agent." }
             } }
             @if r.releases.is_empty() {
                 (empty_state("release", "No release seen yet: pass one to the SDK or let the browser SDK name builds, and deploys from the hook below show up too.", None))
@@ -175,7 +138,7 @@ pub fn releases(
                     head: html! {},
                     cols: &[
                         Col::Shown("Release"), Col::Shown("Environment"), Col::Shown("State"), Col::Num("Share"),
-                        Col::Num("Users"), Col::Num("All visitors"), Col::Signal("Verdict"), Col::Shown("First seen"), Col::Shown("Last seen"),
+                        Col::Num("Users"), Col::Num("All visitors"), Col::Signal("Finding"), Col::Shown("First seen"), Col::Shown("Last seen"),
                         Col::Shown("Deployed"), Col::Shown("Time in staging"), Col::Shown("Board"),
                     ],
                     body: html! { @for (i, x) in r.releases.iter().enumerate() {
@@ -194,15 +157,7 @@ pub fn releases(
                             }
                             td.num { (x.all_visitors) }
                             td.small {
-                                @match x.verdict {
-                                    Some(v) => (verdict_tag(v)),
-                                    None if x.reasons.iter().any(|r| r.starts_with("Waiting")) => span.muted { "waiting" },
-                                    None => span.muted { "—" },
-                                }
-                                @if !x.reasons.is_empty() {
-                                    ul.reasons { @for reason in x.reasons.iter().take(3) { li { (reason) } } }
-                                }
-                                (batch_line(x))
+                                (crate::release_verdict::concluded(x.finding.as_ref()))
                                 (crate::release_runtime::compact_line(x.runtime.as_ref()))
                             }
                             td.when.muted { (x.first_seen) }
@@ -244,9 +199,9 @@ pub fn releases(
             }
             (crate::release_impact::card(&r.armed))
             details.card.disclose {
-                summary { h2 { "How releases are judged" } (icon("chev")) }
+                summary { h2 { "How releases are compared" } (icon("chev")) }
                 div.body {
-                    p.muted.small { "A release's share is its part of the environment's distinct visitors per day, logged in or not, without the team (unless nobody else came, as in staging). Users are the people its verdict counts. "
+                    p.muted.small { "A release's share is its part of the environment's distinct visitors per day, logged in or not, without the team (unless nobody else came, as in staging). Users are the people its numbers count. "
                         strong { "Live" } ": at least 95 % on the latest day. "
                         strong { "Rolling out" } ": below that, not overtaken. "
                         strong { "Superseded" } ": a newer release took the majority. "
@@ -254,10 +209,8 @@ pub fn releases(
                         strong { "Failed" } " and " strong { "deploying" } ": a deploy the hook reported, with no traffic. "
                         "With deploy records, the release of the latest succeeded deploy is " strong { "live" } " and every release before it " strong { "superseded" } ", with traffic or not: an old release still seen is open tabs, shown in its share. "
                         "Time in staging runs from the build's first event in staging to its first in production. " }
-                    p.muted.small { strong { "Verdict" } ": once a release has 30 sessions and 8 users, or a day before the next one, it is compared with the 7 days before it in the environment (28 when those hold under 30 sessions); a release that does not is judged together with the next ones until they do, as a batch, and a check that got worse names the releases it can come from (errors, new error groups, bounce, tasks, Web Vitals, features with a success event, guardrails, the 5xx share and p95 of each server route with enough requests on both, and process restarts per day, where a sharp rise is a crash loop; memory and event-loop delay are shown, not judged): "
-                        strong { "healthy" } " when nothing got worse, " strong { "regressed" } " when something did, " strong { "inconclusive" } " with too little before it to compare with. Below 30 sessions and 8 users, a release is judged with "
-                        strong { "low confidence" } ": " strong { "regressed (low confidence)" } " when it has a new error group, a Web Vital rated worse or fewer sessions with a completed task than the release before (on at least 3 sessions or samples each), else "
-                        strong { "no regression seen (low confidence)" } " once it is a day old. Production is judged unless one environment is picked. Users are compared with the release before it in the same environment." }
+                    p.muted.small { strong { "Numbers" } ": the newest release is compared with the 7 days before it as soon as it has a session. Each measure gives its value before and now, the difference with its 95% interval, and both samples: a wide interval says how little a few sessions tell. A release report can compare any release with another period or another release. "
+                        strong { "Finding" } ": OpenLens writes no verdict. You or your agent read the numbers and record a conclusion, shown with its author and date; until then a release is not analysed yet. Users are compared with the release before it in the same environment." }
                 }
             }
             @if let Some(d) = delivery {
@@ -272,52 +225,7 @@ pub fn releases(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A release judged in a batch (#1031, D-162) says so, with the
-    /// releases it can come from and the days it was compared with; one
-    /// judged alone shows only the days.
-    #[test]
-    fn a_release_judged_in_a_batch_names_the_batch_and_its_baseline() {
-        let base = openlens_engine::verdict::Baseline {
-            from: "2026-11-13 10:00".into(),
-            to: "2026-11-20 10:00".into(),
-            days: 7,
-            sessions: 420,
-        };
-        let names = ["v1", "v2", "v3"];
-        let row = |name: &str, n: usize| Release {
-            release: name.into(),
-            environment: "production".into(),
-            state: State::Superseded,
-            share: 0.0,
-            first_seen: "2026-11-20 10:00".into(),
-            last_seen: "2026-11-20 10:20".into(),
-            users: 4,
-            all_visitors: 6,
-            events: 40,
-            staging_secs: None,
-            staged_as: None,
-            deployed_at: None,
-            deploy: None,
-            verdict: Some(Verdict::Regressed),
-            reasons: vec!["New error: TypeError (3 users, 5 times) (in v2)".into()],
-            runtime: None,
-            batch: Some(openlens_engine::verdict::Batch {
-                first: "v1".into(),
-                last: names.get(n - 1).copied().unwrap_or("v1").into(),
-                releases: names.iter().take(n).map(|x| (*x).to_owned()).collect(),
-                candidates: if n > 1 { vec!["v2".into()] } else { Vec::new() },
-            }),
-            baseline: Some(base.clone()),
-        };
-        let batched = batch_line(&row("v2", 3)).into_string();
-        assert!(batched.contains("Judged with 3 releases"), "{batched}");
-        assert!(batched.contains("candidates"), "{batched}");
-        assert!(batched.contains("Against the 7 days before"), "{batched}");
-        let alone = batch_line(&row("v1", 1)).into_string();
-        assert!(!alone.contains("Judged with"), "{alone}");
-        assert!(alone.contains("Against the 7 days before"), "{alone}");
-    }
+    use crate::release_verdict::finding;
 
     #[test]
     fn each_release_links_to_the_board_filtered_on_it() {
@@ -340,11 +248,10 @@ mod tests {
             staged_as: Some("2026-11-19.1".into()),
             deployed_at: Some("2026-11-20 09:58".into()),
             deploy: Some(Status::Succeeded),
-            verdict: Some(Verdict::Regressed),
-            reasons: vec!["New error: TypeError <x> (3 users, 5 times)".into()],
+            verdict: None,
+            reasons: Vec::new(),
+            finding: Some(finding("v2", "regressed", "New error: TypeError <x>")),
             runtime: None,
-            batch: None,
-            baseline: None,
         };
         let failed = Release {
             release: "v3".into(),
@@ -387,7 +294,7 @@ mod tests {
             "no board link for a deploy with no traffic"
         );
         assert!(html.contains("Make the URL"));
-        assert!(html.contains("regressed"), "the verdict");
+        assert!(html.contains("regressed"), "the finding");
         assert!(html.contains("TypeError &lt;x&gt;"), "its reason, escaped");
     }
 
@@ -412,19 +319,17 @@ mod tests {
             staged_as: None,
             deployed_at: None,
             deploy: None,
-            verdict: Some(Verdict::Healthy),
+            verdict: None,
             reasons: Vec::new(),
+            finding: None,
             runtime: None,
-            batch: None,
-            baseline: None,
         };
         let new = Release {
             release: "v2".into(),
             state: State::Live,
             share: 1.0,
             users: 20,
-            verdict: Some(Verdict::Regressed),
-            reasons: vec!["Bounce went up".into()],
+            finding: Some(finding("v2", "regressed", "Bounce went up")),
             ..old.clone()
         };
         let r = Releases {
@@ -452,11 +357,15 @@ mod tests {
                 .to_owned()
         };
         let (v2, v1) = (row("v2"), row("v1"));
-        // Without colour, the regressed verdict still shows: an icon and the word.
-        let regressed = verdict_tag(Verdict::Regressed).into_string();
+        // Without colour, the finding still shows: an icon and the word.
+        let regressed = crate::release_verdict::conclusion_tag("regressed").into_string();
         assert!(v2.contains(&regressed), "{v2}");
         assert!(regressed.contains("<svg") && regressed.contains("regressed"));
-        assert!(!v1.contains(&regressed), "{v1}");
+        assert!(v2.contains("by claude"), "its author: {v2}");
+        assert!(
+            !v1.contains(&regressed) && v1.contains("Not analysed yet"),
+            "{v1}"
+        );
         // The newer release is compared with the one before in its
         // environment; the oldest has nothing to compare with.
         assert!(
@@ -473,7 +382,7 @@ mod tests {
     #[test]
     fn without_runtime_stats_no_runtime_line_and_one_explanation_on_the_release_page_only() {
         use openlens_engine::runtime::RuntimeShown;
-        use openlens_engine::verdict_backend::LatestVerdict;
+        use openlens_engine::verdict_backend::LatestCompared;
         let p = ProjectInfo {
             id: "demo",
             name: "Demo",
@@ -493,11 +402,10 @@ mod tests {
             staged_as: None,
             deployed_at: None,
             deploy: None,
-            verdict: Some(Verdict::Healthy),
+            verdict: None,
             reasons: Vec::new(),
+            finding: None,
             runtime: None,
-            batch: None,
-            baseline: None,
         };
         let rt = RuntimeShown {
             restarts_per_day: Some(70.0),
@@ -511,7 +419,6 @@ mod tests {
         let new = Release {
             release: "v2".into(),
             state: State::Live,
-            verdict: Some(Verdict::Regressed),
             runtime: Some(rt.clone()),
             ..old.clone()
         };
@@ -526,11 +433,12 @@ mod tests {
                 deploy_hook: None,
                 notes: Default::default(),
                 armed: Vec::new(),
-                latest: Some(LatestVerdict {
+                latest: Some(LatestCompared {
                     release: "v2".into(),
                     environment: "production".into(),
                     previous_release: Some("v1".into()),
-                    verdict: Some(Verdict::Regressed),
+                    verdict: None,
+                    finding: None,
                     layers: Vec::new(),
                     backend: false,
                     routes: Vec::new(),

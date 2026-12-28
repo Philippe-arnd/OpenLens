@@ -17,7 +17,6 @@ use crate::feedback::FeedbackReport;
 use crate::frictions::Group;
 use crate::mood_score::{MoodScore, show};
 use crate::session_digest::Kind;
-use crate::verdict::Verdict;
 use crate::{Vital, vitals};
 
 /// The longest text sent by the app (a page, an element, an account) the
@@ -87,22 +86,17 @@ pub struct FeedbackWeek {
     pub top: Option<(String, i64)>,
 }
 
-/// The week's production releases by verdict, all of them (the digest
-/// lists only the newest few).
+/// The week's production releases, all of them (the digest lists only the
+/// newest few), with what the findings on them conclude (#1144).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ReleasesWeek {
     /// Releases shipped.
     pub shipped: usize,
-    /// Those that regressed, newest first. Data from the app, cleaned and
-    /// shortened.
+    /// Those a finding says regressed, newest first. Data from the app,
+    /// cleaned and shortened.
     pub regressed: Vec<String>,
-    /// Those that regressed with low confidence (too little traffic for
-    /// the tests, D-151), newest first, cleaned and shortened.
-    pub regressed_low_confidence: Vec<String>,
-    /// Those judged inconclusive.
-    pub inconclusive: usize,
-    /// Those with no verdict yet.
-    pub waiting: usize,
+    /// Those with a finding.
+    pub analysed: usize,
 }
 
 /// `s` on one line, without control characters, at most [`TEXT`]
@@ -123,23 +117,18 @@ pub fn clean(s: &str) -> String {
     }
 }
 
-/// The week's releases, `(name, verdict)` newest first, counted by
-/// verdict; none when none shipped.
+/// The week's releases, `(name, the conclusion of its finding)` newest
+/// first; none when none shipped.
 #[must_use]
 pub fn releases_week<'a>(
-    releases: impl IntoIterator<Item = (&'a str, Option<Verdict>)>,
+    releases: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
 ) -> Option<ReleasesWeek> {
     let mut w = ReleasesWeek::default();
-    for (name, verdict) in releases {
+    for (name, conclusion) in releases {
         w.shipped += 1;
-        match verdict {
-            Some(Verdict::Regressed) => w.regressed.push(clean(name)),
-            Some(Verdict::RegressedLowConfidence) => {
-                w.regressed_low_confidence.push(clean(name));
-            }
-            Some(Verdict::Inconclusive) => w.inconclusive += 1,
-            Some(Verdict::Healthy | Verdict::NoRegressionSeenLowConfidence) => {}
-            None => w.waiting += 1,
+        w.analysed += usize::from(conclusion.is_some());
+        if conclusion == Some("regressed") {
+            w.regressed.push(clean(name));
         }
     }
     (w.shipped > 0).then_some(w)
@@ -306,40 +295,21 @@ fn users_sentence(d: &Digest) -> String {
     }
 }
 
-/// "1 regressed" or "v2 regressed": a single release is named.
-fn named(names: &[String], what: &str) -> Option<String> {
-    match names {
-        [] => None,
-        [one] => Some(format!("{one} {what}")),
-        many => Some(format!("{} {what}", many.len())),
-    }
-}
-
-/// The releases sentence: "none regressed" only when every release has a
-/// verdict; a low-confidence regression is said so, and the releases
-/// still waiting are counted.
+/// The releases sentence: how many shipped and what the findings on them
+/// say; a release nobody analysed is said so, never counted as fine.
 fn releases_sentence(r: &ReleasesWeek) -> String {
     let shipped = count(r.shipped as i64, "release", "releases");
-    let mut parts: Vec<String> = [
-        named(&r.regressed, "regressed"),
-        named(&r.regressed_low_confidence, "regressed (low confidence)"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    if parts.is_empty() && r.inconclusive + r.waiting == 0 {
-        return format!("{shipped} shipped, none regressed.");
+    let mut parts: Vec<String> = Vec::new();
+    match r.regressed.as_slice() {
+        [] => {}
+        [one] => parts.push(format!("{one} regressed")),
+        many => parts.push(format!("{} regressed", many.len())),
     }
-    // No regression here: the others were judged without one.
-    let judged = r.shipped.saturating_sub(r.inconclusive + r.waiting);
-    if parts.is_empty() && judged > 0 {
-        parts.push(format!("no regression in the {judged} judged"));
-    }
-    if r.inconclusive > 0 {
-        parts.push(format!("{} inconclusive", r.inconclusive));
-    }
-    if r.waiting > 0 {
-        parts.push(format!("{} still waiting for a verdict", r.waiting));
+    let left = r.shipped.saturating_sub(r.analysed);
+    if left > 0 {
+        parts.push(format!("{left} not analysed yet"));
+    } else if parts.is_empty() {
+        parts.push("no finding says one regressed".to_owned());
     }
     format!("{shipped} shipped; {}.", parts.join(", "))
 }
@@ -621,7 +591,7 @@ mod tests {
         assert!(!story(&d).join(" ").contains("mood"), "{d:?}");
     }
 
-    fn releases_said(rs: &[(&str, Option<Verdict>)]) -> String {
+    fn releases_said(rs: &[(&str, Option<&str>)]) -> String {
         let d = Digest {
             release_week: releases_week(rs.iter().copied()),
             ..Digest::default()
@@ -630,61 +600,35 @@ mod tests {
     }
 
     #[test]
-    fn every_release_of_the_week_is_counted_and_judged_not_only_the_listed() {
+    fn every_release_of_the_week_is_counted_not_only_the_listed() {
         // More releases than the digest lists; the regressed one is old.
         let names: Vec<String> = (0..crate::digest::RELEASE_LINES + 3)
             .map(|i| format!("v{i}"))
             .collect();
-        let mut rs: Vec<(&str, Option<Verdict>)> = names
+        let mut rs: Vec<(&str, Option<&str>)> = names
             .iter()
-            .map(|n| (n.as_str(), Some(Verdict::Healthy)))
+            .map(|n| (n.as_str(), Some("healthy")))
             .collect();
         if let Some(last) = rs.last_mut() {
-            last.1 = Some(Verdict::Regressed);
+            last.1 = Some("regressed");
         }
         let w = releases_week(rs.iter().copied()).unwrap_or_default();
         assert!(w.shipped > crate::digest::RELEASE_LINES, "{w:?}");
         let said = releases_said(&rs);
         assert!(said.contains(&format!("{} releases", rs.len())), "{said}");
-        assert!(
-            said.contains(names.last().map_or("", String::as_str)),
-            "{said}"
-        );
-        assert!(!said.contains("none regressed"), "{said}");
+        let last = names.last().map_or("", String::as_str);
+        assert!(said.contains(&format!("{last} regressed")), "{said}");
+        assert!(!said.contains("not analysed"), "{said}");
     }
 
+    /// #1145: a release without a finding is not called fine.
     #[test]
-    fn none_regressed_only_when_every_release_has_a_verdict() {
-        let judged = releases_said(&[
-            ("v1", Some(Verdict::Healthy)),
-            ("v2", Some(Verdict::NoRegressionSeenLowConfidence)),
-        ]);
-        assert!(judged.contains("none regressed"), "{judged}");
-        let pending = releases_said(&[
-            ("v1", Some(Verdict::Healthy)),
-            ("v2", None),
-            ("v3", Some(Verdict::Inconclusive)),
-        ]);
-        assert!(!pending.contains("none regressed"), "{pending}");
-        assert!(pending.contains("waiting"), "{pending}");
-        assert!(pending.contains("inconclusive"), "{pending}");
-    }
-
-    #[test]
-    fn a_low_confidence_regression_is_said_so_and_kept_apart() {
-        let w = releases_week([
-            ("v1", Some(Verdict::RegressedLowConfidence)),
-            ("v2", Some(Verdict::Healthy)),
-        ])
-        .unwrap_or_default();
-        assert!(w.regressed.is_empty(), "{w:?}");
-        assert!(!w.regressed_low_confidence.is_empty(), "{w:?}");
-        let said = releases_said(&[
-            ("v1", Some(Verdict::RegressedLowConfidence)),
-            ("v2", Some(Verdict::Healthy)),
-        ]);
-        assert!(said.contains("v1 regressed (low confidence)"), "{said}");
-        assert!(!said.contains("none regressed"), "{said}");
+    fn a_release_nobody_analysed_is_said_so() {
+        let said = releases_said(&[("v1", Some("healthy")), ("v2", None)]);
+        assert!(said.contains("1 not analysed yet"), "{said}");
+        assert!(!said.contains("regressed"), "{said}");
+        let said = releases_said(&[("v1", Some("healthy")), ("v2", Some("mixed"))]);
+        assert!(said.contains("no finding says one regressed"), "{said}");
         // No release this week: nothing to say about releases.
         assert!(releases_week(std::iter::empty()).is_none());
     }

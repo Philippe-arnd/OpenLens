@@ -112,8 +112,7 @@ fn deploys_give_the_deploy_time_and_list_failed_deploys_with_no_traffic() {
         verdict: None,
         reasons: Vec::new(),
         runtime: None,
-        batch: None,
-        baseline: None,
+        finding: None,
     };
     let dep = |release: Option<&str>, status: Status, at: i64| Deploy {
         environment: PRODUCTION.into(),
@@ -177,8 +176,7 @@ fn with_deploy_records_the_latest_succeeded_deploy_is_the_only_live_release() {
         verdict: None,
         reasons: Vec::new(),
         runtime: None,
-        batch: None,
-        baseline: None,
+        finding: None,
     };
     let dep = |release: &str, at: i64| Deploy {
         environment: PRODUCTION.into(),

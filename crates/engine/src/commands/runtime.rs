@@ -31,8 +31,8 @@ pub struct ReleaseRuntime {
     pub stats: RuntimeStat,
     /// What is shown next to the release before.
     pub shown: RuntimeShown,
-    /// Restarts per day against the release before (`worse` is what makes
-    /// a verdict regressed); none for the first release.
+    /// Restarts per day against the release before, with the p-value of the two
+    /// rates; none for the first release.
     pub restarts: Option<Check>,
 }
 
@@ -89,7 +89,7 @@ impl Command for List {
                 previous_release: previous.map(|x| x.release.clone()),
                 stats: r.stat.clone(),
                 shown: runtime::shown(&r.stat, before),
-                restarts: before.map(|b| runtime::check(&r.stat, b)),
+                restarts: before.map(|b| runtime::check(&r.stat, Some(b))),
             });
             previous = Some(r);
         }

@@ -196,8 +196,7 @@ pub struct Feature {
     pub renamed_from: Vec<String>,
     /// The feature's key actions on the server (#594): `METHOD /route`
     /// as the server SDK reports it (`POST /api/auth/sign-in`). A
-    /// regression of one is named in the release verdict, and its alert is
-    /// urgent.
+    /// release's comparison lists it first, and its alert is urgent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server: Vec<String>,
     /// The feature's code paths (#576, D-092): globs relative to the

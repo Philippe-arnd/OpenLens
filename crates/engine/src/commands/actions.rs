@@ -255,7 +255,7 @@ pub fn from_lead(pid: &str, env: &str, l: &Lead) -> Finding {
     Finding {
         kind: "release".into(),
         subject: format!("{env}:{}", l.release),
-        title: format!("{} regressed: {}", l.release, l.headline),
+        title: l.headline.clone(),
         evidence: vec![l.evidence.clone(), format!("Next step: {}", l.next_step)],
         links: vec![format!("/p/{pid}/releases?env={env}"), format!("/p/{pid}")],
         impact: 1.0,
