@@ -36,8 +36,9 @@ use crate::{Filters, Result, int, text};
 /// The fewest people on a side for a comparison: what fewer did is not
 /// told (D-178, D-253).
 pub const MIN_PEOPLE: i64 = crate::accounts::MIN_USERS;
-/// Most users of a feature read: a feature with more is not compared.
-pub const MAX_USERS: usize = 50_000;
+/// Most users of a feature read, the rows the query engine returns: a
+/// feature with more is not compared, never read in part.
+pub const MAX_USERS: usize = 10_000;
 
 /// What is compared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -172,8 +173,9 @@ async fn did(
         server = crate::NOT_SERVER,
         limit = MAX_USERS + 1,
     );
-    let rows = q.with_params(&params).sql(project, &sql).await?.rows;
-    if rows.len() > MAX_USERS {
+    let read = q.with_params(&params).sql(project, &sql).await?;
+    let rows = read.rows;
+    if read.truncated || rows.len() > MAX_USERS {
         return Ok(None);
     }
     Ok(Some(
