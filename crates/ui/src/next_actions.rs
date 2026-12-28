@@ -191,7 +191,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &Inbox, admin: bool, orders: &Markup
         html! {
             div.heading { div {
                 h1 { "Next actions" }
-                p.muted { "The decisions that wait for you, a few at a time, what an agent proposes first. Approving files nothing: your agent files the issue with its own tools and records its link, and OpenLens follows it to the release that ships it, and measures its effect when your agent asks." }
+                p.muted { "The decisions that wait for you, a few at a time, what an agent proposes first. Approving files nothing: your agent files the issue with its own tools and records its link, and OpenLens follows it to the release that ships it, and measures its effect when the agent asks." }
             } }
             @if !v.unavailable.is_empty() {
                 p.muted.small { "Not read now, so missing from the list: " (v.unavailable.join("; ")) }

@@ -29,13 +29,27 @@ fn since(t: i64, tz: &str) -> String {
     })
 }
 
+/// ` No event since …`, once the last event is an hour old: a figure next
+/// to the state, which only the probe decides (#1143).
+fn quiet(s: &openlens_engine::commands::alerts::Status, tz: &str) -> String {
+    s.last_event
+        .filter(|t| chrono::Utc::now().timestamp() - t >= 3600)
+        .map(|t| format!(" · no event since {}", since(t, tz)))
+        .unwrap_or_default()
+}
+
 /// The app: up, down, under maintenance, or not watched. Missing traffic
 /// is an open incident, not an outage (#1151, D-196).
 fn app(pid: &str, s: &openlens_engine::commands::alerts::Status, tz: &str) -> Cell {
     let at = s.since.map(|t| since(t, tz)).unwrap_or_default();
     let uptime = format!("/p/{pid}/uptime");
     let (tone, word, detail, href) = match s.state {
-        "up" => ("good", "Up", "Its checks pass".to_owned(), uptime),
+        "up" => (
+            "good",
+            "Up",
+            format!("Its checks pass{}", quiet(s, tz)),
+            uptime,
+        ),
         "down" => ("bad", "Down", format!("Down since {at}"), uptime),
         "maintenance" => (
             "info",
@@ -46,7 +60,7 @@ fn app(pid: &str, s: &openlens_engine::commands::alerts::Status, tz: &str) -> Ce
         "off" => (
             "muted",
             "Not watched",
-            "No app address to check".to_owned(),
+            format!("No app address to check{}", quiet(s, tz)),
             format!("/p/{pid}/settings#project"),
         ),
         _ => ("muted", "Waiting", "No check yet".to_owned(), uptime),

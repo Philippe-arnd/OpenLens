@@ -10,12 +10,8 @@ use crate::mcp_commands::{at, get, send};
 const ALERT_FIELDS: &[&str] = &[
     "down",
     "down_wait",
-    "traffic",
-    "regressions",
     "cert",
-    "failing",
     "budget_spent",
-    "budget_burn",
     "quiet",
     "health_path",
     "email",
@@ -112,6 +108,13 @@ pub(crate) fn set_alerts(c: &dyn Api, args: &Value) -> Result<Value, String> {
         if args.get(k).is_some() {
             return Err(format!(
                 "{k} is an alert channel now (#800): give add_channel {{ target }}"
+            ));
+        }
+    }
+    for k in ["traffic", "regressions", "failing", "budget_burn"] {
+        if args.get(k).is_some() {
+            return Err(format!(
+                "{k} is no longer a setting (#1143): alert rules replace it, see set_alert_rule"
             ));
         }
     }

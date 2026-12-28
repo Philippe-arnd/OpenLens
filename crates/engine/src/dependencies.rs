@@ -14,11 +14,8 @@
 //!   trouble is often not the release's.
 //! - **Slowing down over weeks** ([`crate::routes::drift`]): the hosts that
 //!   fail more or got slower, by [`changes`]' rule.
-//! - **Alert** ([`failing_hosts`]): a host whose share of failed calls in
-//!   the latest closed windows (those that started in the last
-//!   [`LATEST_MINUTES`]) is at least [`FAILING_SHARE`] and well above
-//!   its previous seven days, on [`MIN_WINDOW_CALLS`] calls; announced
-//!   once it has lasted [`FAILING_WAIT_SECS`].
+//! - **Alerts:** the share of failed calls in an alert rule of the project
+//!   ([`crate::rules`]); no limit of our own (#1143).
 //!
 //! The stats are read from `raw_events`: the `events` view leaves them
 //! out, so no user KPI ever counts them.
@@ -37,18 +34,6 @@ pub const MIN_CALLS: i64 = 50;
 pub const MAX_HOSTS: usize = 200;
 /// Days `dependencies.list` reads at most.
 pub const MAX_DAYS: i64 = 90;
-/// Calls a host needs in the latest window to raise an alert.
-pub const MIN_WINDOW_CALLS: i64 = 10;
-/// Smallest share of failed calls in the latest window that alerts…
-pub const FAILING_SHARE: f64 = 0.25;
-/// Seconds a host must keep failing before its incident is announced.
-pub const FAILING_WAIT_SECS: i64 = 15 * 60;
-/// The alert reads the windows that started in the last this many
-/// minutes: a window is stamped with its start and sent when it ends, so
-/// that is the latest closed 10-minute window, or the closed 5-minute or
-/// 1-minute ones of the same span (#628).
-pub const LATEST_MINUTES: i64 = 20;
-
 /// One external host's numbers.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct DependencyStat {
@@ -412,81 +397,6 @@ pub fn shown(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<Dep
         .collect()
 }
 
-/// One host failing in the latest closed window.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Failing {
-    /// The host.
-    pub host: String,
-    /// In plain words.
-    pub cause: String,
-}
-
-/// Is a host failing now? Its share of failed calls in the latest window
-/// is at least [`FAILING_SHARE`] and three times its previous seven days
-/// plus 5 points, on [`MIN_WINDOW_CALLS`] calls or more.
-#[must_use]
-pub fn failing(window: &DependencyStat, week: Option<&DependencyStat>) -> Option<Failing> {
-    if window.calls < MIN_WINDOW_CALLS {
-        return None;
-    }
-    let now = window.error_rate();
-    let before = week.map_or(0.0, DependencyStat::error_rate);
-    (now >= FAILING_SHARE && now >= 3.0 * before + 0.05).then(|| Failing {
-        host: window.host.clone(),
-        cause: format!(
-            "{} failed {:.0}% of {} calls in the last {LATEST_MINUTES} minutes ({} without a response; usually {:.1}%)",
-            window.host,
-            now * 100.0,
-            window.calls,
-            window.no_response,
-            before * 100.0
-        ),
-    })
-}
-
-/// The incident rule of a failing host: `dep:<host>`.
-#[must_use]
-pub fn rule(host: &str) -> String {
-    format!("dep:{host}")
-}
-
-/// The hosts of production failing in the latest closed windows (those
-/// that started in the last [`LATEST_MINUTES`], whatever their length),
-/// against the seven days before.
-///
-/// # Errors
-/// A failed query.
-pub async fn failing_hosts(q: &QueryEngine, project: &str) -> Result<Vec<Failing>> {
-    let now = chrono::Utc::now();
-    let since = (now - chrono::Duration::days(8)).format("%Y-%m-%d");
-    let w = format!("date >= '{since}' AND environment = 'production'");
-    // A window is stamped with its start and sent when it ends: the
-    // windows that started in the last 20 minutes are the latest closed
-    // ones (the open one is not sent yet).
-    let part = format!(
-        "CASE WHEN timestamp >= now() - INTERVAL '{LATEST_MINUTES} minutes' THEN 'window' ELSE 'week' END"
-    );
-    let r = q
-        .sql(project, &stats_sql(&w, Some(part.as_str()), MAX_HOSTS * 2))
-        .await?;
-    let mut window = Vec::new();
-    let mut week = Vec::new();
-    for x in &r.rows {
-        let Some(s) = row_stat(x) else {
-            continue;
-        };
-        if text(x, "part").as_deref() == Some("window") {
-            window.push(s);
-        } else {
-            week.push(s);
-        }
-    }
-    Ok(window
-        .iter()
-        .filter_map(|h| failing(h, week.iter().find(|w| w.host == h.host)))
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,13 +444,5 @@ mod tests {
         assert!((c.error_rate - 0.1).abs() < 1e-9 && c.previous_error_rate == 0.0);
         // Ten calls: a wide interval says how little they show.
         assert!(c.interval.is_some_and(|(lo, hi)| hi - lo > 0.2), "{c:?}");
-    }
-
-    #[test]
-    fn a_failing_window_alerts_only_well_above_the_usual_share() {
-        let week = stat("api.openai.com", 10_000, 100, 5);
-        assert!(failing(&stat("api.openai.com", 40, 30, 5), Some(&week)).is_some());
-        assert!(failing(&stat("api.openai.com", 40, 1, 5), Some(&week)).is_none());
-        assert!(failing(&stat("api.openai.com", 3, 3, 5), Some(&week)).is_none());
     }
 }

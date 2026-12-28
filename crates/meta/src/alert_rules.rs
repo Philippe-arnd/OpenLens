@@ -30,6 +30,22 @@ CREATE TABLE IF NOT EXISTS alert_rule_changes (
 CREATE INDEX IF NOT EXISTS alert_rule_changes_key ON alert_rule_changes (project, key, id);
 ";
 
+/// The setting that says the alerts of before the rules were stopped and
+/// turned into drafts (#1143): when (Unix seconds), or `new` on an instance
+/// that never had them.
+pub const JUDGED_STOPPED: &str = "judged_alerts_stopped";
+
+/// An instance with no project yet never ran the alerts of before the
+/// rules: there is nothing to turn into drafts, now or later.
+pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    c.execute(
+        "INSERT OR IGNORE INTO settings (key, value) \
+         SELECT ?1, 'new' WHERE NOT EXISTS (SELECT 1 FROM projects)",
+        [JUDGED_STOPPED],
+    )?;
+    Ok(())
+}
+
 /// Changes kept per rule.
 pub const KEEP_CHANGES: i64 = 50;
 /// Changes kept per project, removed rules included.

@@ -1,66 +1,97 @@
-//! Outgoing dependencies (#608, D-090): a host failing for 15 minutes is
-//! announced once under `dep:<host>`, and closes when it recovers; only
-//! hosts are ever read back, never a path or a query (#630).
+//! Outgoing dependencies (#608, D-090): a rule on a host's failures with
+//! a wait of 15 minutes is announced once, and closes when the host
+//! recovers; only hosts are ever read back, never a path or a query
+//! (#630).
 
+use chrono::{DateTime, Duration, Utc};
 use openlens_engine::commands::Host;
-use openlens_engine::commands::alerts::track_dependencies_at;
-use openlens_engine::dependencies::{FAILING_WAIT_SECS, Failing, rule};
+use openlens_event::Event;
+use openlens_meta::Project;
 
+use crate::alert_rules::{ev, set, store, tick};
 use crate::maintenance::TestHost;
 
-fn stripe() -> Vec<Failing> {
-    vec![Failing {
-        host: "api.stripe.com".into(),
-        cause: "api.stripe.com failed 80% of 40 calls in the last 20 minutes".into(),
-    }]
+const RULE: &str = "rule:pay";
+
+fn open(h: &TestHost, p: &Project) -> bool {
+    h.meta().open_incident(&p.id, RULE).unwrap().is_some()
 }
 
-fn open(h: &TestHost, project: &str) -> bool {
-    h.meta()
-        .open_incident(project, &rule("api.stripe.com"))
-        .unwrap()
-        .is_some()
+/// Twelve 10-minute windows from `t0`, of 400 calls each: the first `bad`
+/// fail four times out of five.
+fn calls(t0: DateTime<Utc>, bad: usize) -> Vec<Event> {
+    let mut out = Vec::new();
+    for k in 0..12 {
+        let failed = if k < bad { 320 } else { 0 };
+        for (status, count) in [(200, 400 - failed), (503, failed)] {
+            let mut buckets = vec![0; openlens_engine::routes::BUCKETS];
+            buckets[3] = count;
+            let props = serde_json::json!({
+                "http.request.method": "GET", "http.response.status_code": status,
+                "server.address": "api.stripe.com", "count": count, "sum": 2.4,
+                "max": 0.05, "bucket_counts": buckets, "$window_s": 600,
+            });
+            let at = t0 + Duration::minutes(10 * k as i64);
+            let mut e = ev(
+                1000 * k + status,
+                "$client_stats",
+                "$server",
+                at,
+                &props.to_string(),
+            );
+            e.session_id = None;
+            if count > 0 {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
+async fn watch(h: &TestHost, p: &Project) {
+    let rule = serde_json::json!({"measure": "dependency_failures", "value": 25,
+        "window_minutes": 20, "min_sample": 10, "wait_minutes": 15});
+    set(h, p, "pay", rule).await.unwrap();
 }
 
 #[tokio::test]
 async fn a_dependency_failing_for_15_minutes_alerts_once_and_closes_on_recovery() {
     let (h, p) = TestHost::new();
-    let t0 = chrono::Utc::now().timestamp() - 3600;
-    // Failing, checked every five minutes: nothing said before 15 minutes.
-    let mut t = t0;
-    while t - t0 < FAILING_WAIT_SECS {
-        track_dependencies_at(&h, &p, &stripe(), t).await;
-        t += 300;
+    let t0 = Utc::now() - Duration::hours(3);
+    store(&h, &calls(t0, 6));
+    watch(&h, &p).await;
+    // A window is read ten minutes late, once it is closed.
+    for m in [15, 20, 25] {
+        tick(&h, &p, t0 + Duration::minutes(m)).await;
     }
-    assert!(
-        open(&h, &p.id),
-        "the incident is open from the first failure"
-    );
+    assert!(open(&h, &p), "the incident is open from the first failure");
     assert!(h.sent().is_empty(), "not announced before 15 minutes");
-    // Still failing at 15 minutes and after: announced once.
-    for _ in 0..3 {
-        track_dependencies_at(&h, &p, &stripe(), t).await;
-        t += 300;
+    for m in [30, 35, 40, 45] {
+        tick(&h, &p, t0 + Duration::minutes(m)).await;
     }
     let sent = h.sent();
     assert_eq!(sent.len(), 1, "announced once: {sent:?}");
-    assert!(sent[0].0.contains("dependency") && sent[0].1.contains("api.stripe.com"));
+    assert!(sent[0].1.contains("api.stripe.com"), "{sent:?}");
     // Recovered: closed, and said once.
-    track_dependencies_at(&h, &p, &[], t).await;
-    assert!(!open(&h, &p.id));
-    assert_eq!(h.sent().len(), 2);
-    track_dependencies_at(&h, &p, &[], t + 300).await;
+    for m in [85, 90, 95] {
+        tick(&h, &p, t0 + Duration::minutes(m)).await;
+    }
+    assert!(!open(&h, &p));
     assert_eq!(h.sent().len(), 2, "nothing more once closed");
 }
 
 #[tokio::test]
 async fn a_short_failure_is_recorded_but_never_announced() {
     let (h, p) = TestHost::new();
-    let t0 = chrono::Utc::now().timestamp() - 3600;
-    track_dependencies_at(&h, &p, &stripe(), t0).await;
-    track_dependencies_at(&h, &p, &stripe(), t0 + 300).await;
-    track_dependencies_at(&h, &p, &[], t0 + 600).await;
-    assert!(!open(&h, &p.id));
+    let t0 = Utc::now() - Duration::hours(3);
+    store(&h, &calls(t0, 1));
+    watch(&h, &p).await;
+    tick(&h, &p, t0 + Duration::minutes(15)).await;
+    assert!(open(&h, &p));
+    for m in [35, 40] {
+        tick(&h, &p, t0 + Duration::minutes(m)).await;
+    }
+    assert!(!open(&h, &p));
     assert!(h.sent().is_empty(), "ten minutes of failures say nothing");
 }
 

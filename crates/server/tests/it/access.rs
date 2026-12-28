@@ -612,18 +612,14 @@ async fn the_settings_forms_post_the_fields_their_handlers_read() {
     assert_eq!(
         names(&alerts),
         [
-            "budget_burn",
             "budget_spent",
             "cert",
             "down",
             "down_wait",
             "email",
-            "failing",
             "health_path",
             "quiet_end",
             "quiet_start",
-            "regressions",
-            "traffic",
         ]
         .map(String::from)
         .into(),

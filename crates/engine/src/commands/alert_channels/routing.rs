@@ -1,7 +1,7 @@
 //! Routing per channel (#800 PR 3, D-128 "Routing"): which messages a
 //! channel takes. Per channel: the rules (grouped as the alert settings
-//! are: down, cert, traffic, failing, regressions, budget, jobs, status, and
-//! `rules` for the alert rules the project wrote, #1139),
+//! are: down, cert, regressions (a goal's guardrail), budget, jobs, status,
+//! and `rules` for the alert rules the project wrote, #1139),
 //! the environments, the projects (an instance channel only), a minimum
 //! severity, the resolutions, and whether quiet hours hold its messages.
 //!
@@ -9,8 +9,8 @@
 //! existed: every rule, production and the monitored environments at their
 //! `notify` level (#410, decided before the channel is asked), every
 //! project, every severity, the resolutions, and quiet hours respected.
-//! *Down*, an expired certificate and a failing key action are never held
-//! by quiet hours, whatever the channel says (they never were).
+//! *Down*, an expired certificate and an urgent rule are never held by
+//! quiet hours, whatever the channel says.
 //!
 //! The filter ([`Routing::accepts`]) is a pure function of the routing and
 //! the message; the host sends to [`routed`]'s channels only.
@@ -25,11 +25,9 @@ use crate::maintenance::PRODUCTION;
 
 /// The rule groups a channel may be limited to, in the order the forms
 /// list them.
-pub const RULE_GROUPS: [&str; 9] = [
+pub const RULE_GROUPS: [&str; 7] = [
     "down",
     "cert",
-    "traffic",
-    "failing",
     "regressions",
     "budget",
     "jobs",
@@ -52,8 +50,8 @@ const MAX_PROJECTS: usize = 100;
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
-    /// A test, a regression the board found, a slower job, a status page
-    /// announcement or planned maintenance.
+    /// A test, a goal's guardrail, a status page announcement or planned
+    /// maintenance.
     #[default]
     Info,
     /// Anything else.
@@ -90,8 +88,7 @@ impl Severity {
         match check {
             "down" | "cert_expired" => Self::Critical,
             "test" | "maintenance" | "announcement" => Self::Info,
-            c if c.starts_with("insight:") || c.starts_with("guardrail:") => Self::Info,
-            c if c.starts_with("job:") && c.ends_with(":slower") => Self::Info,
+            c if c.starts_with("guardrail:") => Self::Info,
             _ => Self::Warning,
         }
     }
@@ -105,11 +102,8 @@ pub fn rule_group(check: &str) -> Option<&'static str> {
     Some(match check {
         "down" => "down",
         "cert" | "cert_expired" => "cert",
-        "traffic" => "traffic",
-        "failing" => "failing",
         "maintenance" | "announcement" => "status",
-        _ if starts("key:") || starts("route:") || starts("dep:") => "failing",
-        _ if starts("insight:") || starts("guardrail:") || starts("error:") => "regressions",
+        _ if starts("guardrail:") => "regressions",
         _ if starts("budget_") => "budget",
         _ if starts("job:") => "jobs",
         _ if starts(crate::rules::PREFIX) || starts(crate::commands::orders::PREFIX) => "rules",

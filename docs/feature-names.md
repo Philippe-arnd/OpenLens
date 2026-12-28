@@ -23,7 +23,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Server routes | Quality › Routes (#622) and `routes`: requests, 5xx share and response times per server route template, from the server SDK, with a ten-day p95 line and the move since the release before; the Errors page keeps one line and a link |
 | Dependencies | Errors › Dependencies (#630) and `dependencies`: the external hosts the backend calls (host only), with calls, failed share and p95 and the move since the release before; in the comparison's Backend group |
 | Runtime health | In `runtime` and `release_report`: process restarts per day, memory (RSS) and event-loop delay per release, from the Node SDK |
-| Key action | A server route a feature of the map declares under `server:`; it comes first in a release's comparison and its alert is urgent |
+| Key action | A server route a feature of the map declares under `server:`; it comes first in a release's comparison |
 | Deploy hook | The project's secret URL that platforms post their deploy notifications to |
 | Release notes | On the Releases page and in `release_report`: a release's merged pull requests, read from GitHub and grouped Added, Fixed, Changed |
 | Features touched | In a release's notes and `release_report`: the features whose code paths the release's changed files are in; a feature page lists the releases that changed it |
@@ -66,9 +66,10 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Standing orders | What an admin allowed OpenLens to switch off by itself (a flag, a survey, the mood check) when an alert rule fires, with an end date, a number of runs and an undo; on the Next actions page (`orders.*`, D-234) |
 | Alert rules page | The page next to Uptime that lists the rules in words, with their author, reason and history; admins add, edit, pause, remove and undo there |
 | Rules step (of the setup) | *Alert rules agreed with your agent*: an optional step, done with a rule or with the recorded answer that none is wanted (`rules.decline`, D-203) |
+| Stopped alerts notice | *N alerts stopped with the upgrade*, on the board, the alert settings and the Alert rules page, until each former alert, now a draft, is accepted, changed or dismissed (#1143, D-204) |
 | Rule drafts | Rules proposed from the app's last 28 days, each with the numbers behind it (`rules.drafts`, D-202) |
 | Replay (of a rule) | How often a rule would have fired over the last 28 days, with the dates (`rules.replay`, D-202) |
-| Job check-ins | On Uptime: cron and background jobs that report each run; OpenLens learns how often they run and alerts when one is missed, fails or gets slower |
+| Job check-ins | On Uptime: cron and background jobs that report each run; OpenLens learns how often they run, and alerts when one fails or misses the schedule it declared; an alert rule watches the rest |
 | What users say | On a feature's page and in `feedback`: the `$feedback` users send (a text, the feature it is about, a rating 1 to 5) and the mood check's texts after *Not great*, counted per rating, the texts for admins; "N feedback this week" on the feature's insight cards |
 | Recorded conversations | `record_feedback` in MCP, `feedback.record`, `POST /api/projects/{id}/feedback` (#1130, D-183): what someone heard in a conversation, an email or a support thread, recorded by an agent; listed with *heard in a conversation*, *from an email* or *from support*, counted under *Recorded* |
 | Feedback | The tab under Product and `feedback.groups` (#1126, D-182): every feedback and every text after *Not great*, grouped by feature and by rating. Each text is placed by the feature it names (*Named in it*), else its page's (*Its page*), else the users' words (*Users' words*); the rest are under *No feature found* |

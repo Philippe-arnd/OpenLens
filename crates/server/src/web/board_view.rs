@@ -198,10 +198,7 @@ pub(crate) fn render_board(
             .filter(|s| !s.complete())
             .map(|s| (s.done, s.total));
         }
-        b.alerts = Some(openlens_engine::commands::alerts::status(
-            &state.meta,
-            &p.id,
-        ));
+        b.alerts = Some(openlens_engine::commands::alerts::status_now(state, &p.id).await);
         // The subtraction review's card (#1082, D-176), on a board of the
         // whole app: read in the background, appended last with a score
         // of 0, so it never outranks another card.

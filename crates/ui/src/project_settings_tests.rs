@@ -285,16 +285,7 @@ fn every_alert_type_is_a_switch_in_the_form_that_posts_the_alerts() {
     let html = project_settings(&P, &view(SettingsTab::Alerts)).into_string();
     let at = html.find(r#"action="/p/p1/settings/alerts""#).unwrap();
     let form = &html[at..at + html[at..].find("</form>").unwrap()];
-    for name in [
-        "down",
-        "traffic",
-        "regressions",
-        "failing",
-        "cert",
-        "budget_spent",
-        "budget_burn",
-        "email",
-    ] {
+    for name in ["down", "cert", "budget_spent", "email"] {
         let tag = inputs(form)
             .into_iter()
             .find(|t| t.contains(&format!(r#"name="{name}""#)))
@@ -303,6 +294,9 @@ fn every_alert_type_is_a_switch_in_the_form_that_posts_the_alerts() {
             tag.contains(r#"type="checkbox""#) && tag.contains(r#"role="switch""#),
             "{name}: {tag}"
         );
+    }
+    for gone in ["traffic", "regressions", "failing", "budget_burn"] {
+        assert!(!form.contains(&format!(r#"name="{gone}""#)), "{gone}");
     }
     // A threshold sits in the row of its alert type.
     let down = form

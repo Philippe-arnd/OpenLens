@@ -149,9 +149,7 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
             &h,
             "/p/default/settings/alerts",
             &owner,
-            &format!(
-                "down=on&down_wait=2&health_path=%2F&regressions=on&quiet_start={a}&quiet_end={b}"
-            )
+            &format!("down=on&down_wait=2&health_path=%2F&quiet_start={a}&quiet_end={b}")
         )
         .await,
         StatusCode::SEE_OTHER
@@ -167,7 +165,17 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
     let (status, _) = post(&h, "/capture", body.into_bytes(), false).await;
     assert_eq!(status, StatusCode::OK);
     openlens_server::flush_now(&h.state).unwrap();
-    openlens_server::alert_tick(&h.state, 1).await;
+    // The rule that watches new errors (#1143).
+    let (s, v) = crate::alert_rules::call(
+        &h,
+        "PUT",
+        "/api/projects/default/alert-rules/new-errors",
+        "adm_test",
+        serde_json::json!({"measure": "new_error", "value": 1, "reason": "two people is a lot here"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    openlens_server::alert_tick(&h.state, 3).await;
     let queue = h
         .state
         .meta
@@ -183,7 +191,7 @@ async fn quiet_hours_hold_non_urgent_alerts_and_down_shows_on_the_board() {
         &h,
         "/p/default/settings/alerts",
         &owner,
-        "down=on&down_wait=2&health_path=%2F&regressions=on",
+        "down=on&down_wait=2&health_path=%2F",
     )
     .await;
     openlens_server::alert_tick(&h.state, 3).await;

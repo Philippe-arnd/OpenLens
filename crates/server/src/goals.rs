@@ -20,17 +20,15 @@ use crate::web::html_page;
 /// Hourly (#272): breached guardrails become incidents (and close when
 /// they recover), objectives past their period are archived with the
 /// final values, and a snapshot feeds the board banner and the digest.
-pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project, alert: bool) {
+pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project) {
     let Ok(ev) = Box::pin(cmd::evaluate(state, p, "UTC")).await else {
         return;
     };
-    if alert {
-        for c in cmd::guard_checks(&ev) {
-            Box::pin(openlens_engine::commands::alerts::track(
-                state, &p.id, &p.name, &c.rule, c.breached, &c.text, 0,
-            ))
-            .await;
-        }
+    for c in cmd::guard_checks(&ev) {
+        Box::pin(openlens_engine::commands::alerts::track(
+            state, &p.id, &p.name, &c.rule, c.breached, &c.text, 0,
+        ))
+        .await;
     }
     cmd::close_periods(&state.meta, &p.id, &ev);
 }

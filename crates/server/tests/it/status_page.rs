@@ -355,9 +355,9 @@ async fn the_icon_and_the_name_open_the_app_only_when_chosen() {
     assert!(settings.contains("/p/default/settings#project"));
 }
 
-/// Missing traffic is an internal alert (#1151, D-196): the page, its
-/// JSON, its badge and the project's status all say the app works, and the
-/// incident closes by itself once the hour has no usual level.
+/// Missing traffic says nothing about the app (#1151, D-196): the page, its
+/// JSON, its badge and the project's status all say the app works, even
+/// with an incident of the former traffic alert still open.
 #[tokio::test]
 async fn an_open_traffic_incident_does_not_take_the_app_down() {
     let h = harness();
@@ -381,8 +381,10 @@ async fn an_open_traffic_incident_does_not_take_the_app_down() {
     assert!(badge.contains("operational"), "{badge}");
     let inside = body_text(get(&h, "/api/projects/default/status", None, true).await).await;
     assert!(inside.contains(r#""state":"up""#), "{inside}");
-    // Every fifth minute the traffic is read: no history, no usual level.
-    openlens_server::alert_tick(&h.state, 10).await;
+    // The upgrade that stopped this alert closes what it left open (#1143).
+    let done = openlens_meta::alert_rules::JUDGED_STOPPED;
+    m.set_setting(done, "").unwrap();
+    assert!(openlens_server::stop_judged_alerts(&h.state).await);
     assert!(m.open_incident("default", "traffic").unwrap().is_none());
 }
 

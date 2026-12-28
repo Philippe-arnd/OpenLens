@@ -210,6 +210,9 @@ pub struct UptimeView<'a> {
     pub state: &'a str,
     /// Since when (a time, in the reader's zone).
     pub since: Option<String>,
+    /// When production's last event arrived (a time, in the reader's
+    /// zone).
+    pub last_event: Option<String>,
     /// The probed URL, when the probe is on.
     pub url: Option<String>,
     /// The figures of the last 24 h and 7 days (`24h`, `7d`): the
@@ -308,6 +311,7 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
             div.heading { div {
                 h1 { "Uptime" }
                 (crate::live_screens::uptime_status(v.state, v.since.as_deref()))
+                @if let Some(t) = &v.last_event { p.muted.small { "Last event received: " (t) "." } }
                 @if let Some(u) = &v.url {
                     p.muted.small { "Checking " span.mono { (u) } " every minute. Down after two failed checks in a row (no answer, or HTTP 5xx)." }
                 }

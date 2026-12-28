@@ -77,7 +77,7 @@ async fn a_month_with_50_minutes_down_spends_a_999_budget_and_alerts_once() {
     assert!(o.spent_seconds > o.budget_seconds);
     assert_eq!(o.left_seconds, 0);
     assert!(o.availability.unwrap() < o.target);
-    assert!(!o.burning_fast(), "nothing went down in the last day");
+    assert!(o.days_left().is_none(), "nothing went down in the last day");
     let d30 = window(&r, "30d");
     assert_eq!(
         d30.availability, o.availability,

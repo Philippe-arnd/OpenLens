@@ -18,7 +18,6 @@ const MAX_QUEUE: usize = 100;
 fn urgent(rule: &str) -> bool {
     let rule = split_incident_rule(rule).map_or(rule, |(_, c)| c);
     matches!(rule, "down" | "cert_expired" | "test")
-        || rule.starts_with("key:")
         || rule.starts_with(crate::commands::orders::PREFIX)
 }
 

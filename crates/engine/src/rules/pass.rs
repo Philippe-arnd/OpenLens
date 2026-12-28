@@ -107,7 +107,8 @@ pub(crate) fn watching(rule: &Rule, now: DateTime<Utc>) -> bool {
         return false;
     };
     rule.condition == Condition::Nothing
-        || matches!(rule.measure, Measure::NewError | Measure::ErrorBudget)
+        || rule.measure == Measure::NewError
+        || rule.measure.at_once()
         || rule.window_minutes >= 1440
         || now - Duration::minutes(i64::from(rule.window_minutes)) >= start
 }
@@ -336,6 +337,7 @@ pub async fn run<H: Host>(
                 None => not_read(),
             },
             Measure::ErrorBudget => budget(meta, &p.id, r, now),
+            Measure::JobGap | Measure::JobTime => super::jobs::check(meta, &p.id, r, now),
             _ => match figures.get(*key) {
                 Some((got, base)) => judge(r, got, base.as_ref()),
                 None => not_read(),
@@ -361,7 +363,7 @@ pub async fn run<H: Host>(
     let _ = meta.record_rule_checks(&p.id, &stored);
 }
 
-fn not_read() -> Check {
+pub(crate) fn not_read() -> Check {
     Check {
         outcome: Outcome::NotRead,
         text: "the figures could not be read".into(),
@@ -387,7 +389,7 @@ async fn read_all<H: Host>(
         None
     };
     for &m in super::MEASURES {
-        if matches!(m, Measure::NewError | Measure::ErrorBudget) {
+        if m == Measure::NewError || m.at_once() {
             continue;
         }
         // Each rule's asks, with where they start in the list.
@@ -463,16 +465,15 @@ pub(crate) fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>
     else {
         return not_read();
     };
-    let per_day = slo.down_per_day();
-    if per_day <= 0.0 {
+    let Some(days) = slo.days_left() else {
         return Check {
             outcome: Outcome::Ok,
             text: "no down time in the last day".into(),
             ..Check::default()
         };
-    }
+    };
     let got = Got {
-        value: Some(slo.left_seconds as f64 / per_day),
+        value: Some(days),
         ..Got::default()
     };
     judge(rule, &got, None)

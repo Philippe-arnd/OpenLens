@@ -18,12 +18,9 @@ fn the_default_routing_takes_every_message_it_took_before() {
         "down",
         "env:staging:down",
         "cert",
-        "traffic",
-        "failing",
-        "route:GET /a",
-        "insight:slow_pages:/a",
-        "error:abc",
-        "budget_burn",
+        "guardrail:g1",
+        "budget_spent",
+        "rule:silence",
         "job:nightly:missed",
         "announcement",
         "something_new",
@@ -63,7 +60,7 @@ fn each_dimension_filters_on_its_own() {
         only_down.accepts(&msg("env:staging:down")),
         "an environment's down is a down"
     );
-    assert!(!only_down.accepts(&msg("traffic")));
+    assert!(!only_down.accepts(&msg("rule:silence")));
     assert!(
         !only_down.accepts(&msg("something_new")),
         "an unknown rule is in no group"
@@ -93,13 +90,13 @@ fn each_dimension_filters_on_its_own() {
     };
     assert!(critical.accepts(&msg("down")));
     assert!(critical.accepts(&msg("env:staging:cert_expired")));
-    assert!(!critical.accepts(&msg("traffic")));
+    assert!(!critical.accepts(&msg("rule:silence")));
     let warning = Routing {
         min_severity: Severity::Warning,
         ..Routing::default()
     };
-    assert!(warning.accepts(&msg("traffic")));
-    assert!(!warning.accepts(&msg("insight:slow_pages:/a")));
+    assert!(warning.accepts(&msg("rule:silence")));
+    assert!(!warning.accepts(&msg("guardrail:g1")));
 
     let no_resolutions = Routing {
         resolutions: false,
@@ -122,7 +119,7 @@ fn a_channel_that_ignores_quiet_hours_gets_a_held_message_once() {
     let respects = Routing::default();
     let at = |pass| Message {
         pass,
-        ..msg("traffic")
+        ..msg("cert")
     };
     // Raised during quiet hours: the channel that ignores them gets it
     // now, the other when they end; neither gets it twice.

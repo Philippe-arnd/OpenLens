@@ -41,10 +41,10 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     let with = crate::mcp_schema::with;
     let mut fields = json!({
             "state":{"description":"active (the default of a new rule) or draft, which never sends","type":"string","enum":["active","draft"]},
-            "measure":{"description":"What is measured, in production","type":"string","enum":["events","active_users","error_sessions","failed_requests","route_5xx","route_p95","route_requests","dependency_failures","success_event","web_vital","error_budget","new_error"]},
-            "subject":{"description":"A route (`POST /api/orders`), a host, a feature key (success_event) or LCP, INP, CLS, FCP, TTFB (web_vital); none on route_5xx, route_p95 and dependency_failures: the worst of all","type":["string","null"]},
+            "measure":{"description":"What is measured, in production","type":"string","enum":["events","active_users","error_sessions","failed_requests","route_5xx","route_p95","route_requests","dependency_failures","success_event","web_vital","error_budget","new_error","job_gap","job_time"]},
+            "subject":{"description":"A route (`POST /api/orders`), a host, a feature key (success_event) or LCP, INP, CLS, FCP, TTFB (web_vital), or a job; none on route_5xx, route_p95, dependency_failures and the job measures: the worst of all","type":["string","null"]},
             "condition":{"description":"above or below value; nothing during the window; rises or falls by more than value percent","type":"string","enum":["above","below","nothing","rises","falls"]},
-            "value":{"description":"Percent for shares, ms for times, days for error_budget, else a count","type":["number","null"]},
+            "value":{"description":"Percent for shares, ms for times, days for error_budget; for job_gap, percent of the usual gap since the last check-in; for job_time, percent of the usual run time; else a count","type":["number","null"]},
             "against":{"description":"What rises and falls compare with (default: week)","type":"string","enum":["previous","day","week"]},
             "window_minutes":{"description":"The window measured, or how long nothing lasts (default: 60)","type":"integer","minimum":5,"maximum":10080}
     });
