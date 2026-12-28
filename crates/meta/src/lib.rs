@@ -772,7 +772,7 @@ impl Meta {
         conn.execute_batch(maintenance::SCHEMA)?;
         migrate(&conn)?;
         conn.execute_batch(announcements::SCHEMA)?;
-        conn.execute_batch(status_page::SCHEMA)?;
+        status_page::migrate(&conn)?;
         conn.execute_batch(jobs::SCHEMA)?;
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;
@@ -820,7 +820,7 @@ impl Meta {
         conn.execute_batch(maintenance::SCHEMA)?;
         migrate(&conn)?;
         conn.execute_batch(announcements::SCHEMA)?;
-        conn.execute_batch(status_page::SCHEMA)?;
+        status_page::migrate(&conn)?;
         conn.execute_batch(jobs::SCHEMA)?;
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;

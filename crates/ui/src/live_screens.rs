@@ -12,7 +12,7 @@ pub(crate) fn uptime_status(state: &str, since: Option<&str>) -> Markup {
     let (tone, word) = match state {
         "up" => ("good", "Up"),
         "down" => ("bad", "Down"),
-        "maintenance" => ("warn", "Under maintenance"),
+        "maintenance" => ("info", "Under maintenance"),
         "off" => ("muted", "Not checked"),
         _ => ("muted", "Waiting for the first check"),
     };
@@ -38,7 +38,7 @@ pub(crate) fn app_address_step(pid: &str) -> Markup {
                     span.state { "1" }
                     div {
                         b { "Set the app address" }
-                        p { "OpenLens then checks it every minute. Without it, only the traffic tells (after four weeks of history)." }
+                        p { "OpenLens then checks it every minute. Without it, OpenLens cannot tell whether the app is up." }
                     }
                     a.btn.primary.sm href={ "/p/" (pid) "/settings#project" } { "Set it" }
                 }

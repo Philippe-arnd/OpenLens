@@ -7,15 +7,29 @@
 use super::*;
 
 /// The table, created next to the main schema.
-pub(crate) const SCHEMA: &str = "
+const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS status_pages (
   project TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
   enabled INTEGER NOT NULL DEFAULT 0,
   components TEXT NOT NULL DEFAULT '[]',
+  link INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );
 ";
+
+/// The table, with the columns added since: a store from before `link`
+/// (#1152) gets it off, so an upgrade publishes no address.
+pub(crate) fn migrate(c: &Connection) -> rusqlite::Result<()> {
+    c.execute_batch(SCHEMA)?;
+    let has: bool = c
+        .prepare("SELECT 1 FROM pragma_table_info('status_pages') WHERE name = 'link'")?
+        .exists([])?;
+    if !has {
+        c.execute_batch("ALTER TABLE status_pages ADD COLUMN link INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
+}
 
 /// A project's status page, as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +42,9 @@ pub struct StatusPageRow {
     pub enabled: bool,
     /// The components, as the engine wrote them (JSON).
     pub components: String,
+    /// The app's name links to its address (#1152): off unless an admin
+    /// chose it.
+    pub link: bool,
     /// Last changed (Unix seconds).
     pub updated_at: i64,
 }
@@ -38,11 +55,12 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StatusPageRow> {
         slug: r.get(1)?,
         enabled: r.get::<_, i64>(2)? != 0,
         components: r.get(3)?,
-        updated_at: r.get(4)?,
+        link: r.get::<_, i64>(4)? != 0,
+        updated_at: r.get(5)?,
     })
 }
 
-const COLS: &str = "project, slug, enabled, components, updated_at";
+const COLS: &str = "project, slug, enabled, components, link, updated_at";
 
 impl Meta {
     /// The project's status page, if it ever chose a slug.
@@ -78,6 +96,7 @@ impl Meta {
         slug: &str,
         enabled: bool,
         components: &str,
+        link: bool,
         now: i64,
     ) -> Result<StatusPageRow> {
         self.with(|c| {
@@ -91,10 +110,10 @@ impl Meta {
                 ));
             }
             tx.execute(
-                "INSERT INTO status_pages (project, slug, enabled, components, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5) \
-                 ON CONFLICT(project) DO UPDATE SET slug = ?2, enabled = ?3, components = ?4, updated_at = ?5",
-                params![project, slug, i64::from(enabled), components, now],
+                "INSERT INTO status_pages (project, slug, enabled, components, link, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(project) DO UPDATE SET slug = ?2, enabled = ?3, components = ?4, link = ?5, updated_at = ?6",
+                params![project, slug, i64::from(enabled), components, i64::from(link), now],
             )?;
             let row = tx
                 .query_row(

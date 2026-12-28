@@ -513,19 +513,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/status-page",
         "read",
-        "The public status page's settings (#561): `enabled`, `slug`, `components` (production first, then monitored environments, each with its public `name` and `response_time`), `path` (`/status/<slug>`) and the `monitored` environments that can be shown. The page itself is `/status/<slug>` (also `.json`, `/badge.svg?window=state|24h|7d|30d|90d` and `/feed.atom`), public, without a token.",
+        "The public status page's settings (#561): `enabled`, `slug`, `components` (production first, then monitored environments, each with its public `name` and `response_time`), `link` (the page's icon and name open the app, D-197) and the app `address` it would publish, `path` (`/status/<slug>`) and the `monitored` environments that can be shown. The page itself is `/status/<slug>` (also `.json`, `/badge.svg?window=state|24h|7d|30d|90d` and `/feed.atom`), public, without a token.",
     ),
     (
         "PUT",
         "/api/projects/{project}/status-page",
         "write",
-        "Change the public status page: only the fields given change. `enabled` (needs a slug), `slug` (3 to 40 of a-z, 0-9 and -, unique across projects), `components` (`[{environment, name, response_time}]`; production is always first).",
+        "Change the public status page: only the fields given change. `enabled` (needs a slug), `slug` (3 to 40 of a-z, 0-9 and -, unique across projects), `components` (`[{environment, name, response_time}]`; production is always first), `link` (`true` publishes the project's app address as the link of the page's icon and name; off by default).",
     ),
     (
         "GET",
         "/api/status-page",
         "admin",
-        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name, link}]` in the page's order; an empty `name` is the project's name; `link`: the section's name links to the app, D-147), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name`, `slug` and their app `address`) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg`, `/status/feed.atom` and `/status/app.icon?n=<place>`), public, without a token.",
+        "The instance status page's settings (#803, D-129): `enabled`, `title`, `projects` (`[{project, name, link}]` in the page's order; an empty `name` is the project's name; `link`: the section's icon and name link to the app, D-147), `path` (`/status`), the `candidates` that may be listed (projects whose own status page is on, with `name`, `slug` and their app `address`) and the selected projects `hidden` now because their own page is off. The page itself is `/status` (also `/status.json`, `/status/badge.svg`, `/status/feed.atom` and `/status/app.icon?n=<place>`), public, without a token.",
     ),
     (
         "PUT",

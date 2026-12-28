@@ -750,13 +750,13 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     assert!(all[1].contains("Release v2") && all[1].contains("Healthy"));
     // Trouble: each cell says it in words, not only in red.
     let bad = Board {
-        alerts: Some(status("down", &["traffic", "job:backup:failed"])),
+        alerts: Some(status("down", &["down", "job:backup:failed"])),
         latest_release: Some(judged(80)),
         setup: Some((1, 3)),
         ..fine.clone()
     };
     let all = cells(&page(&bad));
-    let words = ["Traffic stopped", "Regressed", "2 open", "1 of 3 done"];
+    let words = ["Down", "Regressed", "2 open", "1 of 3 done"];
     for (c, w) in all.iter().zip(words) {
         assert!(!c.starts_with("good"), "{c}");
         assert!(
@@ -784,6 +784,24 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
             .contains("grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr))")
     );
     assert!(crate::CSS.contains(".now { grid-template-columns: repeat(2, minmax(0, 1fr)); }"));
+}
+
+/// Missing traffic is not an outage (#1151, D-196): the app stays up, and
+/// the open incident is a warning, not an alarm.
+#[test]
+fn an_app_without_traffic_is_up_with_an_open_incident() {
+    let b = Board {
+        alerts: Some(status("up", &["traffic"])),
+        ..full()
+    };
+    let all = cells(&page(&b));
+    let app = all.iter().find(|c| c.contains("Its checks pass"));
+    assert!(app.is_some_and(|c| c.starts_with("good")), "{all:?}");
+    let open = all.iter().find(|c| c.contains("1 open"));
+    assert!(
+        open.is_some_and(|c| c.starts_with("warn") && c.contains("Traffic stopped")),
+        "{all:?}"
+    );
 }
 
 #[test]

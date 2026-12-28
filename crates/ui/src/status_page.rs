@@ -7,8 +7,9 @@
 //! public fields; posted text is escaped and only `http(s)://` words
 //! become links.
 
+pub use openlens_engine::commands::status_page::state_words;
 use openlens_engine::commands::status_page::{
-    Public, PublicAnnouncement, PublicComponent, PublicDay,
+    Public, PublicAnnouncement, PublicComponent, PublicDay, STALE_SECS,
 };
 
 use super::*;
@@ -41,18 +42,6 @@ pub(crate) fn span(a: i64, b: Option<i64>) -> String {
     }
 }
 
-/// The page's headline for a state.
-#[must_use]
-pub fn state_words(state: &str) -> &'static str {
-    match state {
-        "operational" => "Everything is working",
-        "degraded" => "Partly degraded",
-        "down" => "Down",
-        "maintenance" => "Under planned maintenance",
-        _ => "Not checked yet",
-    }
-}
-
 /// A component's state, short.
 fn chip_words(state: &str) -> &'static str {
     match state {
@@ -64,13 +53,27 @@ fn chip_words(state: &str) -> &'static str {
     }
 }
 
-/// The v2 tag tone of a state or an announcement level.
-pub(crate) fn tone(state: &str) -> &'static str {
-    match state {
-        "operational" | "resolved" => "tone-good",
-        "degraded" | "maintenance" => "tone-warn",
-        "down" | "outage" => "tone-bad",
+/// The v2 tag tone of an announcement's level.
+fn tone(level: &str) -> &'static str {
+    match level {
+        "resolved" => "tone-good",
+        "degraded" => "tone-warn",
+        "outage" => "tone-bad",
         _ => "tone-info",
+    }
+}
+
+/// A state: a coloured dot, and `words` in the colour of the text.
+pub(crate) fn state_mark(state: &str, words: &str) -> Markup {
+    html! { span class={ "status-state " (state) } { span.state-dot aria-hidden="true" {} (words) } }
+}
+
+/// When the component was last checked, as of `now` (#1157).
+fn last_check(c: &PublicComponent, now: i64) -> String {
+    match c.last_check {
+        Some(t) if now - t <= STALE_SECS => format!("Last checked {}.", at(t)),
+        Some(t) => format!("No recent check: the last one was {}.", at(t)),
+        None => "No recent check.".to_owned(),
     }
 }
 
@@ -86,32 +89,53 @@ fn day_title(d: &PublicDay) -> String {
     }
 }
 
-pub(crate) fn component(c: &PublicComponent) -> Markup {
-    let figure = |w: &str| {
-        c.availability
-            .iter()
-            .find(|f| f.window == w)
-            .and_then(|f| f.availability)
-    };
+fn figure(c: &PublicComponent, window: &str) -> Option<f64> {
+    c.availability
+        .iter()
+        .find(|f| f.window == window)
+        .and_then(|f| f.availability)
+}
+
+/// A component's 90-day availability and its daily bars.
+pub(crate) fn day_bars(c: &PublicComponent) -> Markup {
+    let days = pct(figure(c, "90d"));
+    let label = format!(
+        "{}: daily availability over {} days, {days} over 90 days",
+        c.name,
+        c.days.len()
+    );
+    html! {
+        p.status-days { strong { (days) } " available over 90 days" }
+        (crate::uptime_views::day_bars(&c.days, &|k| c.days.get(k).map(day_title), &label))
+    }
+}
+
+/// One component's card as of `now`; `detail` is what only the app's own
+/// page adds.
+pub(crate) fn component(c: &PublicComponent, now: i64, detail: &Markup) -> Markup {
     html! {
         section.card.status-component {
             div.status-line {
                 h2 { (c.name) }
-                span class={ "tag " (tone(c.state)) } { (chip_words(c.state)) }
+                (state_mark(c.state, chip_words(c.state)))
             }
-            div.uptime-days role="img" aria-label=(format!("{}: daily availability over {} days, {} over 90 days", c.name, c.days.len(), pct(figure("90d")))) {
-                @for d in &c.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
-            }
+            (day_bars(c))
+            (crate::uptime_views::down_days(&c.days))
+            h3 { "Last 24 hours" }
+            (crate::uptime_views::last_day(&c.last_24h, "UTC"))
             dl.status-figures {
-                div { dt { "24 hours" } dd { (pct(figure("24h"))) } }
-                div { dt { "30 days" } dd { (pct(figure("30d"))) } }
-                div { dt { "90 days" } dd { (pct(figure("90d"))) } }
+                div { dt { "24 hours" } dd { (pct(figure(c, "24h"))) } }
+                div { dt { "7 days" } dd { (pct(figure(c, "7d"))) } }
+                div { dt { "30 days" } dd { (pct(figure(c, "30d"))) } }
+                div { dt { "90 days" } dd { (pct(figure(c, "90d"))) } }
                 @if let Some(ms) = c.response_p95_ms { div { dt { "Response time (p95, 24 h)" } dd { (ms) " ms" } } }
                 @if let Some(s) = &c.slo {
                     div { dt { "Target" } dd { (format!("{:.2}%", s.target * 100.0)) } }
                     div { dt { "Error budget left" } dd { (openlens_engine::maintenance::length(s.left_seconds.max(0))) " of " (openlens_engine::maintenance::length(s.budget_seconds.max(0))) } }
                 }
             }
+            p.muted.small { (last_check(c, now)) }
+            (detail)
         }
     }
 }
@@ -146,10 +170,43 @@ pub(crate) fn art() -> Markup {
     }
 }
 
-/// The public page of `v`, served at `/status/<slug>`.
+/// An app's icon and name, in one link to the app when the admin chose to
+/// publish its address (D-147, D-197).
+pub(crate) fn app_name(icon: &str, size: &str, name: &str, url: Option<&str>) -> Markup {
+    let inner = html! { img.status-icon src=(icon) alt="" width=(size) height=(size); (name) };
+    html! {
+        @match url {
+            Some(u) => a.status-app href=(u) rel="noopener noreferrer" { (inner) },
+            None => (inner),
+        }
+    }
+}
+
+/// "Link to the app" without an app address: nothing to link to, and
+/// where to set it.
+pub(crate) fn no_address(project: &str) -> Markup {
+    html! {
+        span.muted.small { "No app address, so no link shows. " a href={ "/p/" (url_enc(project)) "/settings#project" } { "Set the address" } }
+    }
+}
+
+/// The public page of `v`, served at `/status/<slug>`; `range` is the
+/// period of its response time charts.
 #[must_use]
-pub fn status_page(v: &Public, slug: &str) -> Markup {
+pub fn status_page(v: &Public, slug: &str, range: &str) -> Markup {
     let base = format!("/status/{slug}");
+    let detail = |c: &PublicComponent| {
+        html! {
+            @if let Some(r) = c.response_times.iter().find(|r| r.range == range) {
+                h3 { "Response time" }
+                (crate::uptime_views::response_times(r, "UTC", &|k| format!("{base}?range={k}")))
+            }
+            @if !c.calendar.is_empty() {
+                h3 { "Last 12 months" }
+                (crate::uptime_views::calendar(&c.calendar))
+            }
+        }
+    };
     let (current, past): (Vec<&PublicAnnouncement>, Vec<&PublicAnnouncement>) = v
         .announcements
         .iter()
@@ -171,14 +228,13 @@ pub fn status_page(v: &Public, slug: &str) -> Markup {
             body.status-page {
                 main.status {
                     header.status-head {
-                        img.status-icon src={ (base) "/icon" } alt="" width="40" height="40";
                         div {
-                            h1 { (v.name) }
+                            h1.status-app { (app_name(&format!("{base}/icon"), "40", &v.name, v.url.as_deref())) }
                             p.muted { "Service status" }
                         }
                     }
                     section.card.status-now {
-                        span class={ "tag " (tone(v.state)) } { (state_words(v.state)) }
+                        (state_mark(v.state, state_words(v.state)))
                         @if let Some(s) = v.since {
                             p.muted { (if v.state == "operational" { "Last incident ended " } else { "Since " }) (at(s)) "." }
                         }
@@ -196,7 +252,7 @@ pub fn status_page(v: &Public, slug: &str) -> Markup {
                                 li {
                                     div.status-line {
                                         strong { (m.components.join(", ")) }
-                                        @if m.state == "running" { span.tag.tone-warn { "Now" } } @else { span.tag.tone-info { "Planned" } }
+                                        @if m.state == "running" { span.tag.tone-info { "Now" } } @else { span.tag.tone-info { "Planned" } }
                                     }
                                     p.muted.small { (span(m.starts_at, Some(m.ends_at))) }
                                 }
@@ -209,8 +265,8 @@ pub fn status_page(v: &Public, slug: &str) -> Markup {
                             ul { @for a in &current { (announcement(a, None)) } }
                         }
                     }
-                    @for c in &v.components { (component(c)) }
-                    p.muted.small.status-legend { "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC." }
+                    @for c in &v.components { (component(c, v.generated_at, &detail(c))) }
+                    (crate::uptime_views::legend())
                     @if !past.is_empty() {
                         section.card.status-list {
                             h2 { "Past announcements" }
@@ -277,6 +333,10 @@ pub struct StatusPageCard {
     pub url: Option<String>,
     /// Production first, then every monitored environment.
     pub components: Vec<StatusComponentRow>,
+    /// The page's icon and name link to the app (#1152).
+    pub link: bool,
+    /// The app address, when one is set.
+    pub address: Option<String>,
     /// Admins see the form.
     pub admin: bool,
 }
@@ -290,7 +350,7 @@ pub fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard) -> Markup {
                 h2 { (icon("pulse")) "Public status page" }
                 p.muted.small {
                     "A read-only page anyone can open without signing in: whether the app works now, 90 days of daily bars, availability, announcements and planned maintenance. "
-                    "It never shows an address, a health path, an error text, an event or a person. Off by default."
+                    "It never shows the app's address (unless you link it), a health path, an error text, an event or a person. Off by default."
                 }
                 @if let Some(u) = &v.url {
                     p.small { @if v.enabled { span.tag.tone-good { "On" } " " a href=(u) { (u) } } @else { span.tag.tone-info { "Off" } " Its address is kept: " (u) } }
@@ -308,6 +368,14 @@ pub fn status_page_card(p: &ProjectInfo<'_>, v: &StatusPageCard) -> Markup {
                             span { "Address" }
                             input type="text" name="slug" value=(v.slug) placeholder="my-app" pattern="[a-z0-9][a-z0-9-]{1,38}[a-z0-9]" minlength="3" maxlength="40";
                             small { "/status/<address>: 3 to 40 lowercase letters, digits and dashes. One project per address." }
+                        }
+                        div.field {
+                            span { "App link" }
+                            label.check { input type="checkbox" name="link" checked[v.link]; " Link to the app" }
+                            @match &v.address {
+                                Some(a) => small { "Makes " span.mono { (a) } " public: the page's icon and name open it, and its JSON holds it. Off by default." },
+                                None => (no_address(p.id)),
+                            }
                         }
                     }
                     div.table-scroll { table {

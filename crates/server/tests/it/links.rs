@@ -269,4 +269,15 @@ async fn the_uptime_refresh_keeps_the_page_of_incidents() {
         "{}",
         refresh(&older)
     );
+    // And on the period of the response times (#1154), never on an
+    // unknown one.
+    let period = |r: &axum::response::Response| {
+        let to = refresh(r);
+        to.split("range=").nth(1).map(str::to_owned)
+    };
+    let week = get(&h, "/p/default/uptime?range=7d", Some(&cookie), false).await;
+    assert_eq!(period(&week).as_deref(), Some("7d"));
+    let odd = get(&h, "/p/default/uptime?range=x%0A", Some(&cookie), false).await;
+    assert_eq!(odd.status(), StatusCode::OK);
+    assert_eq!(period(&odd).as_deref(), Some("24h"));
 }

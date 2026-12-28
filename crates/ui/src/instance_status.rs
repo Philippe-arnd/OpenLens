@@ -3,18 +3,55 @@
 //! inline style, a refresh every minute, the system's theme) and prints
 //! only what [`InstancePublic`] holds: sections under their public names,
 //! never a project id. Each section shows its app's icon, addressed by
-//! the section's place, and links to the app only when the admin chose to
-//! (D-147).
+//! the section's place; its icon and name link to the app only when the
+//! admin chose to (D-147).
 
-use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic};
+use openlens_engine::commands::instance_status_page::{ICON_PATH, InstancePublic, Section};
 
-use super::status_page::{announcement, art, at, component, span, tone};
+use super::status_page::{
+    announcement, app_name, art, at, component, day_bars, no_address, span, state_mark,
+};
 use super::*;
+
+/// From this many apps, the page gives each one row (#1156).
+const COMPACT_FROM: usize = 5;
+
+/// One app in the compact view, at `place` from 1: a row with its state
+/// and production's 90 days, its components below when it is `open` or
+/// not operational. The row opens with a plain link, so the address keeps
+/// it open when the page refreshes.
+fn row(place: usize, s: &Section, open: bool, now: i64) -> Markup {
+    let working = s.state == "operational";
+    html! {
+        section.card.status-row id={ "app-" (place) } {
+            div.status-line {
+                h2.status-app { (app_name(&format!("{ICON_PATH}?n={place}"), "20", &s.name, s.url.as_deref())) }
+                (state_mark(s.state, state_words(s.state)))
+            }
+            @if let Some(c) = s.components.first() { (day_bars(c)) }
+            @if let Some(t) = s.since.filter(|_| !working) {
+                p.muted { "Since " (at(t)) "." }
+            }
+            @if working {
+                @if open {
+                    a.small href="/status" aria-label={ "Hide the details of " (s.name) } { "Hide the details" }
+                } @else {
+                    a.small href={ "/status?app=" (place) "#app-" (place) } aria-label={ "Show the details of " (s.name) } { "Show the details" }
+                }
+            }
+        }
+        @if open || !working {
+            @for c in &s.components { (component(c, now, &html! {})) }
+        }
+    }
+}
 
 /// The public page, served at `/status`.
 #[must_use]
-pub fn instance_status_page(v: &InstancePublic) -> Markup {
+pub fn instance_status_page(v: &InstancePublic, open: Option<usize>) -> Markup {
     let base = "/status";
+    let now = v.generated_at;
+    let compact = v.sections.len() >= COMPACT_FROM;
     let notices: Vec<i64> = v
         .sections
         .iter()
@@ -47,10 +84,7 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                         }
                     }
                     section.card.status-now {
-                        span class={ "tag " (tone(v.state)) } { (state_words(v.state)) }
-                        @if let Some(s) = v.since {
-                            p.muted { (if v.state == "operational" { "Last incident ended " } else { "Since " }) (at(s)) "." }
-                        }
+                        (state_mark(v.state, &v.summary.text))
                     }
                     @for s in &v.sections {
                         @if let Some(n) = &s.notice {
@@ -67,7 +101,7 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                                 li {
                                     div.status-line {
                                         strong { (m.project) " · " (m.item.components.join(", ")) }
-                                        @if m.item.state == "running" { span.tag.tone-warn { "Now" } } @else { span.tag.tone-info { "Planned" } }
+                                        @if m.item.state == "running" { span.tag.tone-info { "Now" } } @else { span.tag.tone-info { "Planned" } }
                                     }
                                     p.muted.small { (span(m.item.starts_at, Some(m.item.ends_at))) }
                                 }
@@ -80,22 +114,22 @@ pub fn instance_status_page(v: &InstancePublic) -> Markup {
                             ul { @for a in &current { (announcement(&a.item, Some(&a.project))) } }
                         }
                     }
-                    @for (k, s) in v.sections.iter().enumerate() {
+                    @for (k, s) in v.sections.iter().enumerate().filter(|_| compact) {
+                        (row(k + 1, s, open == Some(k + 1), now))
+                    }
+                    @for (k, s) in v.sections.iter().enumerate().filter(|_| !compact) {
                         section.card.status-now {
                             div.status-line {
-                                h2.status-app {
-                                    img.status-icon src={ (ICON_PATH) "?n=" (k + 1) } alt="" width="20" height="20";
-                                    @match &s.url {
-                                        Some(u) => { a href=(u) rel="noopener noreferrer" { (s.name) } }
-                                        None => { (s.name) }
-                                    }
-                                }
-                                span class={ "tag " (tone(s.state)) } { (state_words(s.state)) }
+                                h2.status-app { (app_name(&format!("{ICON_PATH}?n={}", k + 1), "20", &s.name, s.url.as_deref())) }
+                                (state_mark(s.state, state_words(s.state)))
+                            }
+                            @if let Some(t) = s.since.filter(|_| s.state != "operational") {
+                                p.muted { "Since " (at(t)) "." }
                             }
                         }
-                        @for c in &s.components { (component(c)) }
+                        @for c in &s.components { (component(c, now, &html! {})) }
                     }
-                    p.muted.small.status-legend { "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC." }
+                    (crate::uptime_views::legend())
                     @if !past.is_empty() {
                         section.card.status-list {
                             h2 { "Past announcements" }
@@ -235,7 +269,7 @@ pub fn instance_status_settings(v: &InstanceStatusSettings<'_>) -> Markup {
                                             input type="checkbox" name={ "link:" (r.project) } checked[r.link] aria-label={ "Link " (r.name) " to its app" };
                                             @match &r.address {
                                                 Some(a) => { " " span.muted.small.mono { (a) } }
-                                                None => { " " span.muted.small { "No app address: set one in its Settings" } }
+                                                None => { " " (no_address(&r.project)) }
                                             }
                                         }
                                     }

@@ -102,6 +102,7 @@ pub use instance_status::{
 };
 mod team;
 mod totp;
+mod uptime_views;
 mod vitals;
 mod waiting;
 pub use waiting::waiting_shell;

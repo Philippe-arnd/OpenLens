@@ -159,6 +159,8 @@ pub struct Caches {
         (),
         std::sync::Arc<openlens_engine::commands::instance_status_page::InstancePublic>,
     >,
+    /// The uptime checks running now (#1158).
+    pub(crate) probes: crate::probes::Probes,
     /// Whether the server itself has a network (#1162).
     pub(crate) network: crate::network::Network,
     /// When "disk almost full" was last logged.
@@ -247,6 +249,7 @@ impl Default for Caches {
             check_in_buckets: Mutex::default(),
             status_pages: Bounded::new(crate::status_page::CACHED, crate::status_page::TTL),
             instance_status: Bounded::new(1, crate::status_page::TTL),
+            probes: crate::probes::Probes::default(),
             network: crate::network::Network::default(),
             disk_logged: Mutex::default(),
             cookieless: Bounded::new(100_000, 30 * MIN),

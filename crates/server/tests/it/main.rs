@@ -49,6 +49,7 @@ mod otlp;
 mod pages;
 mod portfolio;
 mod privacy;
+mod probes;
 mod reach;
 mod releases;
 mod replay_csp;

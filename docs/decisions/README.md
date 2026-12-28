@@ -90,7 +90,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-076](D-076.md) | 2026-11-27 | Planned maintenance time is left out of availability, and the figure says so | accepted |
 | [D-077](D-077.md) | 2026-11-27 | Status announcements: plain text, one pinned notice, sent to the alert channels only when the project turns it on | accepted |
 | [D-078](D-078.md) | 2026-11-27 | Availability over fixed windows, time with no check counted neither way, and one 30-day availability target per environment as project data | accepted |
-| [D-079](D-079.md) | 2026-11-27 | The public status page: off by default, one slug per project, only public fields, one cached read per page | accepted |
+| [D-079](D-079.md) | 2026-11-27 | The public status page: off by default, one slug per project, only public fields, one cached read per page | amended by [D-197](D-197.md) |
 | [D-080](D-080.md) | 2026-11-26 | No webfont: the UI keeps the system font stack | accepted |
 | [D-081](D-081.md) | 2026-11-26 | No speculation rules: no prerender or prefetch on hover | accepted |
 | [D-082](D-082.md) | 2026-11-27 | Backend signal: server errors as `$error`, route stats aggregated in the SDK, trace headers same-origin by default | accepted |
@@ -130,7 +130,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-126](D-126.md) | 2026-11-29 | A new host rule re-labels its host's past events by default; `unknown` leaves the selector once no host is left in it | accepted |
 | [D-127](D-127.md) | 2026-11-29 | API tokens belong to a team member; the owner's state wins | amended by [D-134](D-134.md) |
 | [D-128](D-128.md) | 2026-11-29 | Alert channels: N per instance and per project, inherited, retried and logged | accepted |
-| [D-129](D-129.md) | 2026-11-29 | The instance status page: one public page at `/status` with the projects an instance admin selects | amended by [D-147](D-147.md) |
+| [D-129](D-129.md) | 2026-11-29 | The instance status page: one public page at `/status` with the projects an instance admin selects | amended by [D-147](D-147.md), [D-198](D-198.md) |
 | [D-130](D-130.md) | 2026-11-29 | Approval requests: the agent prepares a command, an instance admin approves it in one click | accepted |
 | [D-131](D-131.md) | 2026-11-29 | The coding agent's status lines on *Setup progress*: the last 20 per project, 7 days | accepted |
 | [D-132](D-132.md) | 2026-11-29 | A show/hide toggle on password fields: the one script besides the replay player | amended by [D-136](D-136.md) |
@@ -148,7 +148,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-144](D-144.md) | 2026-12-04 | The first start's owner link goes to a private file, not to the log | accepted |
 | [D-145](D-145.md) | 2026-12-04 | The Uptime page shows one availability: time up over time measured, from half the window | accepted |
 | [D-146](D-146.md) | 2026-12-04 | The Python and Ruby SDKs are published as openlens-obs, like the npm packages | accepted |
-| [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | accepted |
+| [D-147](D-147.md) | 2026-12-04 | The instance status page shows each app's icon, and links a section to its app only when the admin chooses to | amended by [D-197](D-197.md) |
 | [D-148](D-148.md) | 2026-12-04 | `person_day` gains interaction columns; a table that gains columns is rolled up again, and the board's churn line reads it | accepted |
 | [D-149](D-149.md) | 2026-12-11 | The portfolio's Outcomes cover the last 7 days, and say "not enough data" under 5 sessions | accepted |
 | [D-150](D-150.md) | 2026-12-11 | Users are identified people everywhere; visitors are counted beside them; robots are told by a fixed list of user-agent markers | amended by [D-191](D-191.md) |
@@ -203,3 +203,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-208](D-208.md) | 2026-12-28 | An MCP tool's description helps choose and call it; how to read its result is a note sent with the result, as a second content block outside the untrusted-data envelope, never with an error; no size limit on descriptions | accepted |
 | [D-240](D-240.md) | 2026-12-28 | Every headline rate carries its 95% Wilson range; a list ordered by a rate is ordered on the careful end of the range, not on an empirical Bayes estimate; ranges filter and judge nothing (#1097) | accepted |
 | [D-241](D-241.md) | 2026-12-28 | Capture coverage is the page loads reported over the pages the server served, from what is already stored; nothing is sent after a refused consent; a change is a measure, not a finding; no number is corrected (#1099) | accepted |
+| [D-196](D-196.md) | 2026-12-28 | Missing traffic never shows an app as down: only the probe does; *traffic stopped* stays an internal alert, needs 3 regular weeks of 4 and closes with no message once the hour has no usual level (#1151) | accepted |
+| [D-197](D-197.md) | 2026-12-28 | A project's status page links its icon and name to the app only when the admin chooses to, off by default (#1152) | accepted |
+| [D-198](D-198.md) | 2026-12-28 | The instance status page's banner counts the apps down, degraded or not checked and names them; `down` only when all are (#1160) | accepted |
+| [D-199](D-199.md) | 2026-12-28 | The uptime views of the status pages and the Uptime page: what each shows, where, with the definitions of D-145 (#1159) | accepted |
