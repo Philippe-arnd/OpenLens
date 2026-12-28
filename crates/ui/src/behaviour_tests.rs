@@ -35,6 +35,7 @@ fn row(value: &str, users: i64) -> BreakdownRow {
     BreakdownRow {
         value: Some(value.into()),
         users,
+        all_visitors: users * 4,
         sessions: users,
         events: users * 3,
         tasks: 0,
@@ -46,7 +47,7 @@ fn page(path: &str, views: i64, hotspots: Vec<Hotspot>) -> PageStats {
     PageStats {
         path: path.into(),
         views,
-        users: views / 2,
+        all_visitors: views / 2,
         median_scroll: 60.0,
         reach_half: 0.6,
         reach_end: 0.2,
@@ -94,6 +95,11 @@ fn breakdown_tabs_mark_exactly_one_current_tab_and_keep_the_filters() {
             assert!(href.contains(kept), "{href} drops {kept}");
         }
     }
+    // Users and all visitors side by side (#1168).
+    assert!(
+        html.contains("All visitors") && html.contains(">400<"),
+        "{html}"
+    );
     // The bigger row has the wider bar.
     let w = bar_widths(&html);
     assert_eq!(w.len(), rows.len());

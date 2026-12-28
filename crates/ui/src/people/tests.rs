@@ -193,7 +193,8 @@ fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
     let a = openlens_engine::Audience {
         countries: vec![("FR".into(), 3), ("DE".into(), 1)],
         devices: vec![("desktop".into(), 3)],
-        users: 4,
+        all_visitors: 4,
+        users: 1,
         ..Default::default()
     };
     let html = render(audience(
@@ -207,6 +208,9 @@ fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
     let first = html.find("<title>").unwrap();
     let head_title = &html[first..first + html[first..].find("</title>").unwrap()];
     assert!(head_title.contains("Audience"), "{head_title}");
+    // The difference with the board's Active users is said (#1168).
+    assert!(html.contains("4 visitors with a page view"), "{html}");
+    assert!(html.contains("1 of them are users"), "{html}");
     assert!(!head_title.contains("France") && !head_title.contains("Germany"));
     // Every other <title> is a country's, inside the map.
     let map = html.find("<svg class=\"world\"").unwrap();

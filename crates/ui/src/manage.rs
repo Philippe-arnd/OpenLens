@@ -336,7 +336,11 @@ pub fn pages(
     let measured = list
         .iter()
         .any(|pg| !page_vitals(&pg.path).is_empty() || page_ttfb(&pg.path).is_some());
-    let mut cols = vec![Col::Shown("Page"), Col::Shown("Views"), Col::Num("Users")];
+    let mut cols = vec![
+        Col::Shown("Page"),
+        Col::Shown("Views"),
+        Col::Num("All visitors"),
+    ];
     if scroll {
         cols.extend([Col::Num("Reach half"), Col::Num("Reach the end")]);
     }
@@ -378,7 +382,7 @@ pub fn pages(
                         tr {
                             (crate::tables::path_cell(Some(&pg.path)))
                             td.views { (crate::board::bar_with(pg.views as f64 / max, &compact(pg.views))) }
-                            td.num { (compact(pg.users)) }
+                            td.num { (compact(pg.all_visitors)) }
                             @if scroll && pg.median_scroll >= 0.0 {
                                 td.num { (pct(pg.reach_half)) }
                                 td.num { (pct(pg.reach_end)) }

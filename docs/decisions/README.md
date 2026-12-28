@@ -194,3 +194,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | accepted |
 | [D-191](D-191.md) | 2026-12-28 | Who is a user is one function of the query layer, `is_user`, used by every count of users; until somebody outside the team is identified, every visitor counts (#1163) | accepted |
 | [D-192](D-192.md) | 2026-12-28 | On the board, a feature's people are users, like the active users they are a share of; uses and completed tasks stay on all traffic and say so (#1165) | accepted |
+| [D-193](D-193.md) | 2026-12-28 | Audience and Pages count all visitors and say so; Breakdown and Live show users and all visitors side by side; the API calls the count `all_visitors`; `$server` is in none (#1168) | accepted |

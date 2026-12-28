@@ -104,7 +104,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/breakdown",
         "read",
-        "Users, sessions and events by one dimension.",
+        "Users (identified people), all visitors (`all_visitors`: anonymous ones included), sessions and events by one dimension.",
     ),
     (
         "GET",
@@ -657,7 +657,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/pages",
         "read",
-        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, users, median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
+        "The 15 most viewed pages of the last 30 days (`env`, `role`, `release`): views, all visitors (`all_visitors`, logged in or not), median scroll depth, the share that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). `viewport` (`mobile` < 768 px, `tablet` < 1024 px, `desktop`) counts only that class's clicks; views and scroll count every device.",
     ),
     (
         "GET",
@@ -669,13 +669,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/audience",
         "read",
-        "Devices, browsers, countries and languages.",
+        "Devices, browsers, countries and languages of all visitors with a page view in the last 30 days, logged in or not (`all_visitors`), and how many of them are users (`users`).",
     ),
     (
         "GET",
         "/api/projects/{project}/live",
         "read",
-        "Who is on the app now.",
+        "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`.",
     ),
     (
         "GET",

@@ -78,15 +78,15 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Active now",
-        "Distinct users with an event in the last 5 minutes.",
+        "Distinct users (identified people) with an event in the last 5 minutes; all visitors adds the people not logged in.",
     ),
     (
         "Last 30 minutes",
-        "Distinct users with an event in the last 30 minutes.",
+        "Distinct users (identified people) with an event in the last 30 minutes; all visitors adds the people not logged in.",
     ),
     (
         "Errors",
-        "Errors captured in the last 30 minutes, all users.",
+        "Errors captured in the last 30 minutes, for everyone.",
     ),
     (
         "Last 24 hours",
@@ -159,6 +159,14 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "All visitors",
         "Everyone who came in the last 30 days, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
     ),
+    (
+        "Users (30 min)",
+        "Distinct users (identified people) in this row, over the last 30 minutes.",
+    ),
+    (
+        "All visitors (30 min)",
+        "Everyone in this row over the last 30 minutes, logged in or not. The team is left out.",
+    ),
     // Declared events (#1079, D-175).
     (
         "Events (30 d)",
@@ -186,7 +194,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Users",
-        "Distinct people in this row, over the page's window. Robots and, unless ticked, the team are left out.",
+        "Distinct users in this row, over the page's window: identified people, or every visitor when nobody was ever identified. Robots and, unless ticked, the team are left out.",
     ),
     (
         "Sessions",

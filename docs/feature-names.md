@@ -9,7 +9,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Value moment | The early behaviour that best predicts a user staying |
 | Stick drivers | Features ranked by how much they lift retention |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
-| All visitors | Everyone who came, logged in or not, shown beside the users in the digest and the portfolio (#950, D-150) |
+| All visitors | Everyone who came, logged in or not, shown beside the users in the digest, the portfolio, *Breakdown* and *Live*, and what *Audience* and *Pages* count (#950, D-150, #1168, D-193) |
 | Lifecycle | `lifecycle` and the board: visitor → account created → activated → paid → retained, only the stages the data shows, with the visitor → account rate as a lower bound, and the existing users (signed up before the window, active in it) next to the signup cohort |
 | Churn points | Last features and steps seen before users go inactive |
 | Role gap | A raw role value that the feature map does not match yet |

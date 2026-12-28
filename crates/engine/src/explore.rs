@@ -60,8 +60,11 @@ pub async fn churned_sessions(
 pub struct BreakdownRow {
     /// The role, account, plan, page or feature (`null` when unset).
     pub value: Option<String>,
-    /// Distinct users, last 30 days.
+    /// Distinct users, last 30 days (identified people, else every
+    /// visitor, D-191).
     pub users: i64,
+    /// Everyone, users and anonymous visitors, last 30 days (#1168, D-193).
+    pub all_visitors: i64,
     /// Distinct sessions.
     pub sessions: i64,
     /// Events.
@@ -107,10 +110,11 @@ pub async fn breakdown(
         w = w.replacen(" AND environment = $env", "", 1);
     }
     let sql = format!(
-        "SELECT {col} AS value, count(DISTINCT distinct_id) AS users, count(DISTINCT session_id) AS sessions, \
+        "SELECT {col} AS value, {USERS} AS users, \
+         count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors, count(DISTINCT session_id) AS sessions, \
          count(*) AS events, sum(CASE WHEN feature IS NOT NULL THEN 1 ELSE 0 END) AS tasks, \
          sum({ERROR_COUNT}) AS errors \
-         FROM {src} WHERE {w} GROUP BY {col} ORDER BY users DESC, events DESC LIMIT 50"
+         FROM {src} WHERE {w} GROUP BY {col} ORDER BY users DESC, visitors DESC, events DESC LIMIT 50"
     );
     Ok(q.sql(project, &sql)
         .await?
@@ -119,6 +123,7 @@ pub async fn breakdown(
         .map(|r| BreakdownRow {
             value: text(r, "value"),
             users: int(r, "users"),
+            all_visitors: int(r, "visitors"),
             sessions: int(r, "sessions"),
             events: int(r, "events"),
             tasks: int(r, "tasks"),
@@ -127,25 +132,29 @@ pub async fn breakdown(
         .collect())
 }
 
-/// Who is using the app right now (#228): users active in the last 5 and
-/// 30 minutes, and over 30 minutes the roles, releases, features, pages
-/// and errors, plus the latest events.
+/// Who is using the app right now (#228): the users and all visitors of
+/// the last 5 and 30 minutes (#1168, D-193), and over 30 minutes the
+/// roles, releases, features, pages and errors, plus the latest events.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Live {
     /// Distinct users, last 5 minutes.
     pub users_5m: i64,
     /// Distinct users, last 30 minutes.
     pub users_30m: i64,
+    /// Everyone, users and anonymous visitors, last 5 minutes.
+    pub all_visitors_5m: i64,
+    /// Everyone, users and anonymous visitors, last 30 minutes.
+    pub all_visitors_30m: i64,
     /// Errors, last 30 minutes.
     pub errors_30m: i64,
-    /// (role, users), last 30 minutes.
-    pub roles: Vec<(String, i64)>,
-    /// (release, users), last 30 minutes.
-    pub releases: Vec<(String, i64)>,
-    /// (feature, users), last 30 minutes.
-    pub features: Vec<(String, i64)>,
-    /// (page, users), last 30 minutes.
-    pub pages: Vec<(String, i64)>,
+    /// (role, users, all visitors), last 30 minutes, most visitors first.
+    pub roles: Vec<(String, i64, i64)>,
+    /// (release, users, all visitors), last 30 minutes, most visitors first.
+    pub releases: Vec<(String, i64, i64)>,
+    /// (feature, users, all visitors), last 30 minutes, most visitors first.
+    pub features: Vec<(String, i64, i64)>,
+    /// (page, users, all visitors), last 30 minutes, most visitors first.
+    pub pages: Vec<(String, i64, i64)>,
     /// Latest events, newest first.
     pub events: Vec<EventRow>,
 }
@@ -163,15 +172,18 @@ pub async fn live(
         "{} AND timestamp >= now() - INTERVAL '30 minutes'",
         f.clause(1)?
     );
+    let five = "timestamp >= now() - INTERVAL '5 minutes'";
     let head = format!(
-        "SELECT count(DISTINCT CASE WHEN timestamp >= now() - INTERVAL '5 minutes' THEN distinct_id END) AS u5, \
-         count(DISTINCT distinct_id) AS u30, sum({ERROR_COUNT}) AS errors \
+        "SELECT count(DISTINCT CASE WHEN {five} AND {USER} THEN distinct_id END) AS u5, {USERS} AS u30, \
+         count(DISTINCT CASE WHEN {five} AND {NOT_SERVER} THEN distinct_id END) AS v5, \
+         count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS v30, sum({ERROR_COUNT}) AS errors \
          FROM {src} WHERE {w}"
     );
     let by = |col: &str| {
         format!(
-            "SELECT {col} AS v, count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {col} IS NOT NULL \
-             GROUP BY {col} ORDER BY n DESC LIMIT 10"
+            "SELECT {col} AS v, {USERS} AS u, count(DISTINCT distinct_id) AS n FROM {src} \
+             WHERE {w} AND {NOT_SERVER} AND {col} IS NOT NULL \
+             GROUP BY {col} ORDER BY n DESC, u DESC, v LIMIT 10"
         )
     };
     let (qr, ql, qf, qp) = (by("role"), by("release"), by("feature"), by("path"));
@@ -188,10 +200,10 @@ pub async fn live(
         q.sql(project, &qp),
         event_list(q, project, f, map, &eq),
     );
-    let rows = |r: openlens_query::QueryResult| -> Vec<(String, i64)> {
+    let rows = |r: openlens_query::QueryResult| -> Vec<(String, i64, i64)> {
         r.rows
             .iter()
-            .filter_map(|x| Some((text(x, "v")?, int(x, "n"))))
+            .filter_map(|x| Some((text(x, "v")?, int(x, "u"), int(x, "n"))))
             .collect()
     };
     let h = h?;
@@ -199,6 +211,8 @@ pub async fn live(
     Ok(Live {
         users_5m: top.map_or(0, |r| int(r, "u5")),
         users_30m: top.map_or(0, |r| int(r, "u30")),
+        all_visitors_5m: top.map_or(0, |r| int(r, "v5")),
+        all_visitors_30m: top.map_or(0, |r| int(r, "v30")),
         errors_30m: top.map_or(0, |r| int(r, "errors")),
         roles: rows(r?),
         releases: rows(l?),

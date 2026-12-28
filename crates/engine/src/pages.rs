@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Filters, Result, float, int, text};
+use crate::{Filters, NOT_SERVER, Result, float, int, text};
 use openlens_query::QueryEngine;
 
 /// The device class of a click, from the viewport width the SDK sends
@@ -132,8 +132,8 @@ pub struct PageStats {
     pub path: String,
     /// Page views.
     pub views: i64,
-    /// Distinct users.
-    pub users: i64,
+    /// Everyone who viewed it, users and anonymous visitors (#1168, D-193).
+    pub all_visitors: i64,
     /// Median deepest scroll, % of the page.
     pub median_scroll: f64,
     /// Share of page visits that reached half the page.
@@ -151,7 +151,7 @@ pub const PAGE_HOTSPOTS: usize = 5;
 
 /// The 15 most viewed pages with their scroll depth and click hotspots.
 /// With `viewport`, the hotspots count only the clicks of that class;
-/// views, users and scroll depth count every device (a scroll and most
+/// views, visitors and scroll depth count every device (a scroll and most
 /// page views carry no viewport width).
 pub async fn pages(
     q: &QueryEngine,
@@ -163,7 +163,7 @@ pub async fn pages(
     let q = &q.with_params(&f.params()?);
     let w = f.clause(30)?;
     let views_sql = format!(
-        "SELECT path, count(*) AS views, count(DISTINCT distinct_id) AS users FROM {src} \
+        "SELECT path, count(*) AS views, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors FROM {src} \
          WHERE {w} AND event = '$pageview' AND path IS NOT NULL GROUP BY path ORDER BY views DESC LIMIT {PAGES}"
     );
     let scroll_sql = format!(
@@ -203,7 +203,7 @@ pub async fn pages(
                 .collect();
             PageStats {
                 views: int(r, "views"),
-                users: int(r, "users"),
+                all_visitors: int(r, "visitors"),
                 median_scroll: s.map_or(-1.0, |x| float(x, "med")),
                 reach_half: s.map_or(0.0, |x| float(x, "half")),
                 reach_end: s.map_or(0.0, |x| float(x, "reach_end")),

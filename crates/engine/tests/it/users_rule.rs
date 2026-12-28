@@ -430,3 +430,67 @@ async fn feature_health_without_login_counts_visitors_but_not_the_server() {
         h.findings
     );
 }
+
+/// #1168: Audience and Pages count all visitors, Breakdown and Live show
+/// users beside them; the team and `$server` are in none.
+#[tokio::test]
+async fn users_and_all_visitors_are_counted_side_by_side() {
+    let (users, visitors) = (
+        Kind {
+            came: 5,
+            used: 3,
+            done: 1,
+        },
+        Kind {
+            came: 9,
+            used: 6,
+            done: 2,
+        },
+    );
+    let mut evs = mixed(users, visitors);
+    for e in &mut evs {
+        // Within the last 5 minutes, in the same order.
+        let ago = chrono::Utc::now() - e.timestamp;
+        e.timestamp += ago - ago / 60;
+        e.received_at = e.timestamp;
+    }
+    let (_dir, q) = store(&evs);
+    let (m, f) = (map(), Filters::default());
+    let a = openlens_engine::audience(&q, "p", Some(&m), &f)
+        .await
+        .unwrap();
+    assert_eq!((a.users, a.all_visitors), (5, 14));
+
+    let src = openlens_engine::source(Some(&m));
+    let pages = openlens_engine::pages(&q, "p", &src, &f, None)
+        .await
+        .unwrap();
+    let home = pages.iter().find(|p| p.path == "/").unwrap();
+    assert_eq!(home.all_visitors, 14);
+
+    let rows = openlens_engine::breakdown(&q, "p", Some(&m), &f, "role")
+        .await
+        .unwrap();
+    let member = rows
+        .iter()
+        .find(|r| r.value.as_deref() == Some("member"))
+        .unwrap();
+    assert_eq!((member.users, member.all_visitors), (5, 14), "{member:?}");
+    assert_eq!(member.errors, 1, "errors stay on all traffic");
+
+    let l = openlens_engine::live(&q, "p", Some(&m), &f).await.unwrap();
+    assert_eq!((l.users_5m, l.all_visitors_5m), (5, 14));
+    assert_eq!((l.users_30m, l.all_visitors_30m), (5, 14));
+    assert_eq!(l.roles, vec![("member".to_owned(), 5, 14)]);
+    assert_eq!(l.features, vec![("search".to_owned(), 3, 9)]);
+}
+
+/// #1168: only the server sends events: nobody is on the app.
+#[tokio::test]
+async fn the_server_alone_is_nobody() {
+    let (_dir, q) = store(&[ev("$server", "$error", "s-server", 1, "/", "{}")]);
+    let l = openlens_engine::live(&q, "p", None, &Filters::default())
+        .await
+        .unwrap();
+    assert_eq!((l.users_30m, l.all_visitors_30m, l.errors_30m), (0, 0, 1));
+}
