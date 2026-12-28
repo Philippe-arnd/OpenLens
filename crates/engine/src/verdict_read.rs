@@ -37,6 +37,7 @@ use crate::board_sessions::SessionRows;
 use crate::errors::{FINGERPRINT, SERVER_ERROR};
 use crate::goals::Goal;
 use crate::releases::Release;
+use crate::session_over::still;
 use crate::verdict::{self, BASELINE_DAYS, Baseline, FeatureUse, NewError, Report, Side, VitalP75};
 use crate::{Filters, OCCURRENCES, Result, Span, float, int, lit, lookups, source, text};
 
@@ -73,16 +74,6 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
         format!("event IN ({list})")
     };
     Ok((successes, task))
-}
-
-/// 1 when a feature's events in a session go on in the last 30 minutes
-/// before `now`: its task may not be finished, so the session is not
-/// counted for it, as in `evidence.compare` (D-243).
-fn still(now: DateTime<Utc>) -> String {
-    format!(
-        "max(CASE WHEN timestamp >= {} THEN 1 ELSE 0 END)",
-        crate::before(now, crate::evidence::SESSION_OVER_SECS)
-    )
 }
 
 /// The user of a session, null when it has none (#950, D-150, D-191):
@@ -128,13 +119,15 @@ async fn sides(
         "SELECT s.release AS release, count(DISTINCT s.uid) AS users, count(*) AS sessions, \
          sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS bad, \
-         sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task, sum(tasks) AS tasks, \
+         sum(CASE WHEN still = 0 THEN 1 ELSE 0 END) AS ended, \
+         sum(CASE WHEN tasks > 0 AND still = 0 THEN 1 ELSE 0 END) AS with_task, sum(tasks) AS tasks, \
          avg(CASE WHEN n > 1 THEN secs END) AS avg_secs \
          FROM (SELECT release, session_id, {SESSION_USER} AS uid, sum(n) AS n, \
                date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
-               sum(errors) AS errors, sum(tasks) AS tasks \
+               sum(errors) AS errors, sum(tasks) AS tasks, {still} AS still \
                FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
          GROUP BY s.release ORDER BY sessions DESC LIMIT {MAX_ROWS}",
+        still = still("last_ts", now),
         rows = sessions.rows(&f, Span::days(days))?
     );
     let w = f.clause_at(days, now)?;
@@ -166,7 +159,7 @@ async fn sides(
             "SELECT session_id, release, feature, sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, \
              {still} AS still FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL \
              AND feature IS NOT NULL GROUP BY session_id, release, feature, date",
-            still = still(now)
+            still = still("timestamp", now)
         );
         if let Some(rw) = rolled {
             rows.push_str(&format!(
@@ -296,6 +289,7 @@ fn kpis_side(r: &serde_json::Map<String, serde_json::Value>) -> Side {
         sessions: int(r, "sessions"),
         bounced: int(r, "bounced"),
         error_sessions: int(r, "bad"),
+        ended_sessions: int(r, "ended"),
         task_sessions: int(r, "with_task"),
         tasks: int(r, "tasks"),
         avg_secs: float(r, "avg_secs"),

@@ -10,6 +10,7 @@ fn side(release: &str) -> Side {
         sessions: 400,
         bounced: 100,
         error_sessions: 8,
+        ended_sessions: 400,
         task_sessions: 200,
         tasks: 400,
         avg_secs: 60.0,
