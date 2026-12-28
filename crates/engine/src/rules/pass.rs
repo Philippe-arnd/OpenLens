@@ -1,0 +1,585 @@
+//! The pass that runs the active rules (#1139), every five minutes; a
+//! rule over a day or more is run every hour. Each rule is judged on the
+//! figures [`super::read`] read for all of them, then opens, keeps or
+//! closes its incident `rule:<key>` through the same path as every other
+//! alert: quiet hours, planned maintenance and channels apply. It is
+//! announced once, and once more when it ends.
+//!
+//! What was not measured is never read as a problem: a failed read, a
+//! sample under the rule's minimum and a time when nothing could arrive
+//! change nothing.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Duration, Utc};
+use openlens_meta::{Meta, Project};
+use serde::{Deserialize, Serialize};
+
+use super::hours::Hours;
+use super::read::{self, Ask, Got, Slot};
+use super::words::{duration, number};
+use super::{Against, Condition, Measure, Rule, State, incident};
+use crate::commands::Host;
+use crate::commands::alerts::{Seen, notify, track_at};
+
+/// The setting that says when rules last ran and when a gap last ended.
+const HEARD: &str = "alert_rules_pass";
+/// A pass this late means OpenLens was stopped: nothing could arrive.
+const GAP_SECS: i64 = 900;
+
+/// What a check of a rule said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// The condition does not hold.
+    #[default]
+    Ok,
+    /// The condition holds.
+    Firing,
+    /// The sample is under the rule's minimum: no verdict.
+    SmallSample,
+    /// Nothing to measure in the window.
+    NoData,
+    /// Outside the rule's hours, or too soon after they start.
+    OutsideHours,
+    /// The figures could not be read: no verdict.
+    NotRead,
+    /// OpenLens could not hear the app during the window: no verdict.
+    NotHeard,
+}
+
+/// The last check of a rule.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Check {
+    /// When (Unix seconds).
+    pub at: i64,
+    /// What it said.
+    pub outcome: Outcome,
+    /// The figure measured.
+    pub value: Option<f64>,
+    /// The figure it was compared with.
+    pub base: Option<f64>,
+    /// The sample of the figure.
+    pub sample: i64,
+    /// The same, in words.
+    pub text: String,
+}
+
+/// The windows a rule reads at `now`: the one it judges, and the one it
+/// compares with. None when its hours hold no such window.
+pub(crate) fn slots(rule: &Rule, now: DateTime<Utc>) -> Option<(Slot, Option<Slot>)> {
+    let secs = i64::from(rule.window_minutes) * 60;
+    let h = Hours::of(rule);
+    // What did not happen, and what is new, is counted over the time
+    // watched: the night does not count, and is not lost either.
+    if rule.condition == Condition::Nothing || rule.measure == Measure::NewError {
+        let from = h.since(now, secs)?;
+        return Some((Slot { from, to: now }, None));
+    }
+    let from = now - Duration::seconds(secs);
+    let slot = Slot { from, to: now };
+    let base = rule.condition.compares().then(|| match rule.against {
+        Against::Previous => Slot {
+            from: from - Duration::seconds(secs),
+            to: from,
+        },
+        Against::Day | Against::Week => {
+            let days = if rule.against == Against::Day { 1 } else { 7 };
+            let to = h.days_before(now, days);
+            Slot {
+                from: to - Duration::seconds(secs),
+                to,
+            }
+        }
+    });
+    Some((slot, base))
+}
+
+/// Whether the rule may open an incident at `now`: inside its hours, and,
+/// for a window shorter than a day, once they have lasted a full window.
+pub(crate) fn watching(rule: &Rule, now: DateTime<Utc>) -> bool {
+    let h = Hours::of(rule);
+    if h.always() {
+        return true;
+    }
+    let Some((start, _)) = h.open_at(now) else {
+        return false;
+    };
+    rule.condition == Condition::Nothing
+        || matches!(rule.measure, Measure::NewError | Measure::ErrorBudget)
+        || rule.window_minutes >= 1440
+        || now - Duration::minutes(i64::from(rule.window_minutes)) >= start
+}
+
+/// What the figures say of the rule, whatever its hours.
+pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
+    let subject = rule.subject.as_deref();
+    let show = |v: f64| rule.measure.show(v, subject);
+    let min = i64::from(rule.min_sample);
+    let mut c = Check {
+        value: got.value,
+        base: base.and_then(|b| b.value),
+        sample: got.sample,
+        ..Check::default()
+    };
+    let unit = rule.measure.sample().unwrap_or("in the period compared");
+    // The sample of a count compared over time is the count before.
+    let sample = match (base, rule.measure.sample()) {
+        (Some(b), None) => b.sample,
+        (Some(b), Some(_)) => b.sample.min(got.sample),
+        (None, _) => got.sample,
+    };
+    if rule.measure.sample().is_some() && got.sample == 0 {
+        c.outcome = Outcome::NoData;
+        c.text = got
+            .note
+            .clone()
+            .unwrap_or_else(|| "nothing to measure in the window".into());
+        return c;
+    }
+    if min > 0 && sample < min {
+        c.outcome = Outcome::SmallSample;
+        c.text = format!("sample too small: {sample} {unit}, the rule asks for {min}");
+        return c;
+    }
+    let Some(v) = got.value else {
+        c.outcome = Outcome::NoData;
+        c.text = got
+            .note
+            .clone()
+            .unwrap_or_else(|| "nothing to measure in the window".into());
+        return c;
+    };
+    let limit = rule.value.unwrap_or(f64::NAN);
+    let of = got
+        .note
+        .as_deref()
+        .map(|n| format!(" on {n}"))
+        .unwrap_or_default();
+    let from = rule
+        .measure
+        .sample()
+        .map(|u| format!(", of {} {u}", got.sample))
+        .unwrap_or_default();
+    let fires = match rule.condition {
+        Condition::Above => {
+            c.text = format!("{}{of}{from}", show(v));
+            v > limit
+        }
+        Condition::Below => {
+            c.text = format!("{}{of}{from}", show(v));
+            v < limit
+        }
+        Condition::Nothing => {
+            c.text = if v > 0.0 {
+                format!("{} in the window", number(v))
+            } else {
+                "none in the window".into()
+            };
+            v <= 0.0
+        }
+        Condition::Rises | Condition::Falls => {
+            let before = base.and_then(|b| b.value).unwrap_or(0.0);
+            if before <= 0.0 {
+                c.outcome = Outcome::NoData;
+                c.text = format!("{} now, nothing before to compare with", show(v));
+                return c;
+            }
+            let change = (v - before) * 100.0 / before;
+            c.text = format!(
+                "{} now, {} before ({change:+.0}%){from}",
+                show(v),
+                show(before)
+            );
+            if rule.condition == Condition::Rises {
+                change > limit
+            } else {
+                -change > limit
+            }
+        }
+    };
+    c.outcome = if fires { Outcome::Firing } else { Outcome::Ok };
+    c
+}
+
+/// Whether the rule fires on something missing: then a time when nothing
+/// could arrive must not be read as silence.
+fn fires_on_absence(rule: &Rule) -> bool {
+    rule.measure.counts()
+        && matches!(
+            rule.condition,
+            Condition::Nothing | Condition::Below | Condition::Falls
+        )
+}
+
+/// Whether OpenLens could hear the app long enough, at `now`, for the
+/// rule to say that something is missing: its window, a day at most,
+/// since `deaf` (when it last could not hear).
+pub(crate) fn heard(rule: &Rule, now: i64, deaf: Option<i64>) -> bool {
+    !fires_on_absence(rule)
+        || deaf.is_none_or(|t| now - t >= i64::from(rule.window_minutes.min(1440)) * 60)
+}
+
+/// When OpenLens last could not hear the app: the server without a
+/// network (`offline`), or OpenLens itself stopped, seen by a pass that
+/// comes late.
+fn deaf_since(meta: &Meta, project: &str, now: i64, offline: Option<i64>) -> Option<i64> {
+    let stored = meta.project_setting(project, HEARD).ok().flatten();
+    let (last, mut gap) = stored
+        .as_deref()
+        .and_then(|s| s.split_once(' '))
+        .and_then(|(a, b)| Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)))
+        .unwrap_or((now, 0));
+    if now - last > GAP_SECS {
+        gap = now;
+    }
+    let _ = meta.set_project_setting(project, HEARD, &format!("{now} {gap}"));
+    offline.into_iter().chain((gap > 0).then_some(gap)).max()
+}
+
+/// Whether the rule is due: a window of a day or more every hour, the
+/// others at each pass.
+fn due(rule: &Rule, hourly: bool) -> bool {
+    hourly || rule.window_minutes < 1440
+}
+
+/// Run the project's active rules at `now`. `hourly` also runs those over
+/// a day or more. `offline` is when the server itself last had no network
+/// (Unix seconds).
+pub async fn run<H: Host>(
+    host: &H,
+    p: &Project,
+    now: DateTime<Utc>,
+    offline: Option<i64>,
+    hourly: bool,
+) {
+    let meta = host.meta();
+    let at = now.timestamp();
+    let rules: Vec<(String, Rule)> = meta
+        .alert_rules(&p.id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| Some((r.key, Rule::parse(&r.json)?)))
+        .filter(|(_, r)| r.state_at(at) == State::Active)
+        .collect();
+    // Noted even with no rule, so that the first one is not told that
+    // OpenLens was away.
+    let deaf = deaf_since(meta, &p.id, at, offline);
+    if rules.is_empty() {
+        return;
+    }
+    let open: Vec<String> = meta
+        .incidents_by_rule(&p.id, super::PREFIX)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, _, open)| *open)
+        .map(|(r, _, _)| r)
+        .collect();
+    let mut checks: Vec<(String, Check)> = Vec::new();
+    // Outside its hours a rule opens nothing: it is read only to close
+    // the incident it left open.
+    let mut read_now: Vec<(&str, &Rule, bool)> = Vec::new();
+    for (key, r) in rules.iter().filter(|(_, r)| due(r, hourly)) {
+        let on = watching(r, now);
+        if on || open.contains(&incident(key)) {
+            read_now.push((key.as_str(), r, on));
+        } else {
+            checks.push((
+                key.clone(),
+                Check {
+                    at,
+                    outcome: Outcome::OutsideHours,
+                    text: "outside its hours".into(),
+                    ..Check::default()
+                },
+            ));
+        }
+    }
+    let figures = Box::pin(read_all(host, p, &read_now, now)).await;
+    let errors = Box::pin(new_errors(host, p, &read_now, now)).await;
+    for (key, r, on) in &read_now {
+        let mut c = match r.measure {
+            Measure::NewError => match &errors {
+                Some(list) => Box::pin(announce_new(host, p, key, r, list, now)).await,
+                None => not_read(),
+            },
+            Measure::ErrorBudget => budget(meta, &p.id, r, now),
+            _ => match figures.get(*key) {
+                Some((got, base)) => judge(r, got, base.as_ref()),
+                None => not_read(),
+            },
+        };
+        c.at = at;
+        if c.outcome == Outcome::Firing && !heard(r, at, deaf) {
+            c.outcome = Outcome::NotHeard;
+            c.text = "OpenLens could not hear the app for a part of the window".into();
+        }
+        if r.measure != Measure::NewError {
+            settle(host, p, key, r, *on, &c, at).await;
+        }
+        if !on && c.outcome == Outcome::Firing {
+            c.outcome = Outcome::OutsideHours;
+        }
+        checks.push(((*key).to_owned(), c));
+    }
+    let stored: Vec<(String, String)> = checks
+        .into_iter()
+        .filter_map(|(k, c)| Some((k, serde_json::to_string(&c).ok()?)))
+        .collect();
+    let _ = meta.record_rule_checks(&p.id, &stored);
+}
+
+fn not_read() -> Check {
+    Check {
+        outcome: Outcome::NotRead,
+        text: "the figures could not be read".into(),
+        ..Check::default()
+    }
+}
+
+/// The figures of the rules, by key: one read per measure. A measure that
+/// could not be read is absent.
+async fn read_all<H: Host>(
+    host: &H,
+    p: &Project,
+    rules: &[(&str, &Rule, bool)],
+    now: DateTime<Utc>,
+) -> HashMap<String, (Got, Option<Got>)> {
+    let mut out = HashMap::new();
+    let map = if rules
+        .iter()
+        .any(|(_, r, _)| r.measure == Measure::SuccessEvent)
+    {
+        host.feature_map(&p.id).await.map(|(m, _)| m)
+    } else {
+        None
+    };
+    for &m in super::MEASURES {
+        if matches!(m, Measure::NewError | Measure::ErrorBudget) {
+            continue;
+        }
+        // Each rule's asks, with where they start in the list.
+        let mut asks: Vec<Ask> = Vec::new();
+        let mut of: Vec<(&str, &Rule, usize, bool)> = Vec::new();
+        for (key, r, _) in rules.iter().filter(|(_, r, _)| r.measure == m) {
+            let Some((slot, base)) = slots(r, now) else {
+                continue;
+            };
+            let ask = |slot: Slot| Ask {
+                measure: m,
+                subject: r.subject.clone(),
+                slot,
+                floor: i64::from(r.min_sample),
+                lowest: r.condition == Condition::Below,
+            };
+            of.push((*key, *r, asks.len(), base.is_some()));
+            asks.push(ask(slot));
+            asks.extend(base.map(ask));
+        }
+        if asks.is_empty() {
+            continue;
+        }
+        let Ok(got) = read::figures(host.query(), &p.id, map.as_ref(), m, &asks).await else {
+            continue;
+        };
+        for (key, r, i, compared) in of {
+            let Some(mut first) = got.get(i).cloned() else {
+                continue;
+            };
+            let base = if compared {
+                got.get(i + 1).cloned()
+            } else {
+                None
+            };
+            // Who never reached the server had a network problem, not the
+            // app's (D-157): left out before the rule is said to fire.
+            if m == Measure::FailedRequests
+                && judge(r, &first, base.as_ref()).outcome == Outcome::Firing
+                && let Some(a) = asks.get(i)
+            {
+                let away = crate::reach::read::unreached_users(
+                    host.query(),
+                    &p.id,
+                    a.slot.from,
+                    a.slot.to,
+                )
+                .await
+                .unwrap_or(0);
+                first.value = first.value.map(|v| (v - away as f64).max(0.0));
+            }
+            out.insert(key.to_owned(), (first, base));
+        }
+    }
+    out
+}
+
+/// The error budget of production: the days left at the last day's rate.
+fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>) -> Check {
+    let Some(target) = crate::slo::target(meta, project, crate::maintenance::PRODUCTION) else {
+        return Check {
+            outcome: Outcome::NoData,
+            text: "production has no availability target".into(),
+            ..Check::default()
+        };
+    };
+    let Ok(slo) = crate::slo::slo(meta, project, crate::maintenance::PRODUCTION, target, now)
+    else {
+        return not_read();
+    };
+    let per_day = slo.down_per_day();
+    if per_day <= 0.0 {
+        return Check {
+            outcome: Outcome::Ok,
+            text: "no down time in the last day".into(),
+            ..Check::default()
+        };
+    }
+    let got = Got {
+        value: Some(slo.left_seconds as f64 / per_day),
+        ..Got::default()
+    };
+    judge(rule, &got, None)
+}
+
+/// Open, keep or close the rule's incident as its check says.
+async fn settle<H: Host>(
+    host: &H,
+    p: &Project,
+    key: &str,
+    rule: &Rule,
+    on: bool,
+    c: &Check,
+    at: i64,
+) {
+    let failing = match c.outcome {
+        Outcome::Firing if on => true,
+        Outcome::Ok | Outcome::NoData => false,
+        _ => return,
+    };
+    let name = incident(key);
+    // The incident keeps the words of the rule as it was then.
+    let cause = format!("{} ({})", rule.words(), c.text);
+    let seen = Seen {
+        rule: &name,
+        failing,
+        cause: &cause,
+        wait: i64::from(rule.wait_minutes) * 60,
+    };
+    let was_open = host
+        .meta()
+        .open_incident(&p.id, &name)
+        .ok()
+        .flatten()
+        .is_some();
+    Box::pin(track_at(host, &p.id, &p.name, &seen, at)).await;
+    // With no wait, the pass that opens it announces it.
+    if failing && !was_open && rule.wait_minutes == 0 {
+        Box::pin(track_at(host, &p.id, &p.name, &seen, at)).await;
+    }
+}
+
+/// The error groups the rules on new errors need, read once.
+async fn new_errors<H: Host>(
+    host: &H,
+    p: &Project,
+    rules: &[(&str, &Rule, bool)],
+    now: DateTime<Utc>,
+) -> Option<Vec<read::NewError>> {
+    let from = rules
+        .iter()
+        .filter(|(_, r, _)| r.measure == Measure::NewError)
+        .filter_map(|(_, r, _)| slots(r, now))
+        .map(|(s, _)| s.from)
+        .min()?;
+    read::new_errors(host.query(), &p.id, from, now).await.ok()
+}
+
+/// Announce, once each, the error groups first seen in the rule's window
+/// and met by more people than it says.
+async fn announce_new<H: Host>(
+    host: &H,
+    p: &Project,
+    key: &str,
+    rule: &Rule,
+    list: &[read::NewError],
+    now: DateTime<Utc>,
+) -> Check {
+    let Some((slot, _)) = slots(rule, now) else {
+        return not_read();
+    };
+    let limit = rule.value.unwrap_or(f64::NAN);
+    let meta = host.meta();
+    let at = now.timestamp();
+    let base = incident(key);
+    let known: HashMap<String, i64> = meta
+        .incidents_by_rule(&p.id, &format!("{base}:"))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(r, started, _)| (r, started))
+        .collect();
+    let fresh: Vec<&read::NewError> = list
+        .iter()
+        .filter(|e| e.first >= slot.from.timestamp() && e.users as f64 > limit)
+        .collect();
+    for e in &fresh {
+        let name = format!("{base}:{}", crate::commands::short_hash(&e.fingerprint));
+        if known
+            .get(&name)
+            .is_some_and(|t| at - t < read::NEW_DAYS * 86_400)
+        {
+            continue;
+        }
+        let cause = format!("{} — {} people", e.sample, e.users);
+        if let Ok(id) = meta.start_incident(&p.id, &name, at, &cause) {
+            let _ = meta.incident_notified(id, at);
+            let _ = meta.end_incident(id, at);
+            Box::pin(notify(
+                host,
+                &p.id,
+                &format!("🟠 {}: a new error", p.name),
+                &format!("{cause}\nSee Errors in OpenLens."),
+                &name,
+                false,
+            ))
+            .await;
+        }
+    }
+    let most = fresh.iter().map(|e| e.users).max();
+    Check {
+        outcome: if fresh.is_empty() {
+            Outcome::Ok
+        } else {
+            Outcome::Firing
+        },
+        value: most.map(|n| n as f64),
+        text: match fresh.len() {
+            0 => format!("no new error in the last {}", duration(rule.window_minutes)),
+            1 => "1 new error".into(),
+            n => format!("{n} new errors"),
+        },
+        ..Check::default()
+    }
+}
+
+/// The words of the rule behind an incident, for its messages.
+#[must_use]
+pub fn title(meta: &Meta, project: &str, incident: &str) -> Option<String> {
+    stored(meta, project, incident).map(|r| r.words())
+}
+
+/// Whether the rule behind an incident is urgent: quiet hours do not hold
+/// it.
+#[must_use]
+pub fn urgent(meta: &Meta, project: &str, incident: &str) -> bool {
+    stored(meta, project, incident).is_some_and(|r| r.urgent)
+}
+
+fn stored(meta: &Meta, project: &str, incident: &str) -> Option<Rule> {
+    let key = super::key_of(incident)?;
+    meta.alert_rules(project)
+        .ok()?
+        .into_iter()
+        .find(|r| r.key == key)
+        .and_then(|r| Rule::parse(&r.json))
+}

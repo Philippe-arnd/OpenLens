@@ -167,6 +167,21 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
         "/api/projects/{project}/alert-channels/{id}/test",
         Api,
     ),
+    // Alert rules (#1139).
+    ("GET", "/api/projects/{project}/alert-rules", Api),
+    ("PUT", "/api/projects/{project}/alert-rules/{key}", Api),
+    ("DELETE", "/api/projects/{project}/alert-rules/{key}", Api),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/pause",
+        Api,
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/restore",
+        Api,
+    ),
+    ("GET", "/api/projects/{project}/alert-rule-history", Api),
     ("GET", "/api/projects/{project}/maintenance", Api),
     ("POST", "/api/projects/{project}/maintenance", Api),
     (

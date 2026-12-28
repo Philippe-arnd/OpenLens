@@ -20,7 +20,8 @@ pub use openlens_meta::maintenance::Window;
 pub const PRODUCTION: &str = "production";
 
 /// The incident checks a window holds: the app down, its traffic stopped,
-/// a spike of failing requests.
+/// a spike of failing requests. The alert rules (`rule:<key>`) are held
+/// too.
 pub const HELD_CHECKS: [&str; 3] = ["down", "traffic", "failing"];
 
 /// The component whose window holds an incident rule, if any:
@@ -30,7 +31,9 @@ pub const HELD_CHECKS: [&str; 3] = ["down", "traffic", "failing"];
 pub fn held_component(rule: &str) -> Option<&str> {
     match split_incident_rule(rule) {
         Some((env, check)) => HELD_CHECKS.contains(&check).then_some(env),
-        None => HELD_CHECKS.contains(&rule).then_some(PRODUCTION),
+        // An alert rule watches production (#1139).
+        None => (HELD_CHECKS.contains(&rule) || rule.starts_with(crate::rules::PREFIX))
+            .then_some(PRODUCTION),
     }
 }
 

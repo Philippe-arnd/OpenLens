@@ -17,6 +17,7 @@ use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
 mod agent_visitors;
+mod alert_rules;
 mod brief;
 mod commands;
 mod frictions;
@@ -640,6 +641,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             out(&v);
             Ok(status == 200)
         }
+        Command::AlertRules { action } => alert_rules::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),

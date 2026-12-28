@@ -390,6 +390,42 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/alert-rules",
+        "read",
+        "Alert rules (#1139): `rules` with key, `state` (`draft`, `active`, `paused`, `dismissed`), the rule in `words` and its fields (`rule`), who changed it last (`by`), when and why (`reason`), its last `check` (`outcome`: `ok`, `firing`, `small_sample`, `no_data`, `outside_hours`, `not_read`, `not_heard`; `value`, `base`, `sample`, `text`), `last_fired` and whether it is `firing`; `max`, the most a project may have.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/alert-rules/{key}",
+        "write",
+        "Create a rule or change the fields sent, over the stored ones (`null` clears one). `reason` is required. Fields: `state` (`active`, the default of a new rule, or `draft`), `measure` (`events`, `active_users`, `error_sessions`, `failed_requests`, `route_5xx`, `route_p95`, `route_requests`, `dependency_failures`, `success_event`, `web_vital`, `error_budget`, `new_error`), `subject` (a route `POST /api/orders`, a host, a feature key, a Web Vital), `condition` (`above`, `below`, `nothing`, `rises`, `falls`), `value`, `against` (`previous`, `day`, `week`), `window_minutes` (5 to 10080), `min_sample`, `from_hour`, `to_hour`, `days` (`mon` to `sun`), `tz` (required with hours or days), `wait_minutes`, `urgent` (not held by quiet hours). Production only. The author is the token's.",
+    ),
+    (
+        "DELETE",
+        "/api/projects/{project}/alert-rules/{key}",
+        "write",
+        "Remove a rule (`?reason=`, required); its history is kept and restores it.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/pause",
+        "write",
+        "Pause a rule: `reason`, and `until` (RFC 3339 or YYYY-MM-DD HH:MM in UTC) or `minutes`; neither: until `state: active` is sent. It sends nothing meanwhile and resumes by itself at the end.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/restore",
+        "write",
+        "Undo a change (`change`, an id of the history; the last one by default): the value before it comes back. Undoing a creation removes the rule (answers null), undoing a removal brings it back.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rule-history",
+        "read",
+        "The last 50 changes of the rule `?key=` (of every rule without it), newest first: id, key, `at`, `by`, `action`, `reason`, the rule `before` and `after` in words, and the fields that `moved` with both values.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/maintenance",
         "read",
         "Planned maintenance windows: planned, running and ended within 30 days (`windows`).",

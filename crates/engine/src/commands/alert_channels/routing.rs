@@ -1,6 +1,7 @@
 //! Routing per channel (#800 PR 3, D-128 "Routing"): which messages a
 //! channel takes. Per channel: the rules (grouped as the alert settings
-//! are: down, cert, traffic, failing, regressions, budget, jobs, status),
+//! are: down, cert, traffic, failing, regressions, budget, jobs, status, and
+//! `rules` for the alert rules the project wrote, #1139),
 //! the environments, the projects (an instance channel only), a minimum
 //! severity, the resolutions, and whether quiet hours hold its messages.
 //!
@@ -24,7 +25,7 @@ use crate::maintenance::PRODUCTION;
 
 /// The rule groups a channel may be limited to, in the order the forms
 /// list them.
-pub const RULE_GROUPS: [&str; 8] = [
+pub const RULE_GROUPS: [&str; 9] = [
     "down",
     "cert",
     "traffic",
@@ -33,6 +34,7 @@ pub const RULE_GROUPS: [&str; 8] = [
     "budget",
     "jobs",
     "status",
+    "rules",
 ];
 
 /// A channel whose last this many messages all failed is flagged on the
@@ -110,6 +112,7 @@ pub fn rule_group(check: &str) -> Option<&'static str> {
         _ if starts("insight:") || starts("guardrail:") || starts("error:") => "regressions",
         _ if starts("budget_") => "budget",
         _ if starts("job:") => "jobs",
+        _ if starts(crate::rules::PREFIX) => "rules",
         _ => return None,
     })
 }

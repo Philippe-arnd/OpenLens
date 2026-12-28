@@ -102,7 +102,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
     // default that takes everything, as before routing.
     let routing = || {
         json!({"description":"Which alerts the channel takes; fields left out take their default (in update_channel, the routing given replaces the stored one)","type":"object","properties":{
-            "rules":{"description":"Rule groups it takes; empty: every rule","type":"array","items":{"type":"string","enum":["down","cert","traffic","failing","regressions","budget","jobs","status"]}},
+            "rules":{"description":"Rule groups it takes; empty: every rule","type":"array","items":{"type":"string","enum":["down","cert","traffic","failing","regressions","budget","jobs","status","rules"]}},
             "environments":{"description":"Environments it takes (production, or a monitored one at its notify level); empty: production and every monitored one","type":"array","items":{"type":"string"}},
             "projects":{"description":"Instance channels only: the project ids it serves; empty: every project that inherits the instance's channels","type":"array","items":{"type":"string"}},
             "min_severity":{"description":"The lowest severity it takes: info (everything, the default), warning (skips regressions, slower jobs, maintenance and announcements), critical (down and an expired certificate)","type":"string","enum":["info","warning","critical"]},
