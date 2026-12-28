@@ -5,24 +5,23 @@
 //! live release, or its newest rolling out when none is live, so a canary,
 //! a release rolled back or one already superseded is not the one drift
 //! reads. A route is new when no page of it was seen before that release's
-//! first event. A map health finding (`drift`) with the feature to add.
+//! first event. A map health finding (`drift`) with its share of the
+//! release and the feature to add, however small the share (D-253).
 
 use std::collections::{BTreeMap, HashSet};
 
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use crate::maphealth::{Finding, key_for, route_for};
+use crate::maphealth::{Finding, Numbers, key_for, route_for};
 use crate::{Filters, Result, int, source, text};
 
 /// Paths of the newest release read at most.
 const MAX_PATHS: usize = 2000;
 /// Earlier paths read at most: past it, nothing is called new.
 const MAX_EARLIER: usize = 20_000;
-/// Drift findings kept.
+/// Drift findings kept, the most used routes first.
 const MAX_FINDINGS: usize = 10;
-/// A route must weigh this share of the release's pages and clicks.
-const MIN_SHARE: f64 = 0.01;
 
 /// What was observed for the current release.
 #[derive(Debug, Clone, Default)]
@@ -35,7 +34,7 @@ pub struct Observed {
     /// too many to read them all (then nothing is called new).
     pub earlier: Option<HashSet<String>>,
     /// Its first event, in seconds since the epoch: the tracking plan
-    /// judges the release from it (#1079).
+    /// counts from it (#1079).
     pub since: Option<i64>,
 }
 
@@ -122,7 +121,6 @@ pub fn findings(o: &Observed) -> Vec<(String, Finding)> {
     let mut new: Vec<(String, i64)> = new.into_iter().collect();
     new.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     new.into_iter()
-        .filter(|(_, n)| total > 0 && *n as f64 >= MIN_SHARE * total as f64)
         .take(MAX_FINDINGS)
         .map(|(route, n)| {
             let key = key_for(&route);
@@ -133,8 +131,9 @@ pub fn findings(o: &Observed) -> Vec<(String, Finding)> {
                 message: format!("`{route}` is new in release `{release}` and no feature claims it"),
                 evidence: format!(
                     "{n} pages and clicks in `{release}` ({} of the release), none before it",
-                    crate::shares::words(n as f64 / total as f64)
+                    crate::shares::words(n as f64 / total.max(1) as f64)
                 ),
+                numbers: Numbers::share(n, total),
                 fix: Some(format!(
                     "# A new feature of this release, or a new route of an existing one:\n- key: {key}\n  name: {}\n  entry:\n    routes: [\"{route}\"]",
                     key.replace('-', " ")
@@ -155,6 +154,7 @@ mod tests {
         let o = Observed {
             release: Some("v2".into()),
             paths: vec![
+                ("/rare".into(), 1, false),
                 ("/reports/1".into(), 40, false),
                 ("/reports/2".into(), 30, false),
                 ("/old".into(), 50, false),
@@ -164,8 +164,12 @@ mod tests {
             since: None,
         };
         let f = findings(&o);
-        assert_eq!(f.len(), 1, "{f:?}");
-        assert_eq!(f[0].0, "/reports/:id");
+        // A route opened once is listed too, after the others: its share
+        // is given, and the reader decides (D-253).
+        let routes: Vec<&str> = f.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(routes, ["/reports/:id", "/rare"], "{f:?}");
+        assert_eq!((f[0].1.numbers.n, f[0].1.numbers.of), (70, Some(201)));
+        assert!(f[0].1.numbers.share > f[1].1.numbers.share);
         assert!(
             f[0].1
                 .fix

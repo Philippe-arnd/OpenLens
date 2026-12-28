@@ -126,7 +126,12 @@ async fn a_run_late_on_a_learned_schedule_alerts_only_with_a_rule() {
     let late = t0 + chrono::Duration::hours(6);
     alert_pass_at(&h, &p, late.timestamp()).await;
     let listed = jobs::list(h.meta(), &p.id, late.timestamp()).unwrap();
-    assert_eq!(listed.jobs[0].state, "missed", "the page still shows it");
+    // The page gives the last check-in and the usual gap, with no word.
+    let job = &listed.jobs[0];
+    assert_eq!((job.state, job.missed, job.due_by), ("ok", false, None));
+    assert_eq!(job.every, Some(3600));
+    let last = (t0 + chrono::Duration::hours(4)).timestamp();
+    assert_eq!(job.last_at, Some(last));
     assert!(h.meta().incidents(&p.id, 0).unwrap().is_empty());
     let rule = serde_json::json!({"measure": "job_gap", "value": 150});
     set(&h, &p, "late", rule).await.unwrap();
@@ -174,13 +179,20 @@ async fn a_run_twice_its_usual_time_alerts_only_with_a_rule() {
     for k in 0..4 {
         record(h.meta(), &p.id, &timed(1000 + k * 10), t0 + k * 3600).unwrap();
     }
-    // Under twice the usual time: not slower.
     record(h.meta(), &p.id, &timed(1800), t0 + 4 * 3600).unwrap();
     let now = t0 + 4 * 3600 + 10;
     let listed = jobs::list(h.meta(), &p.id, now).unwrap();
     assert_eq!(listed.jobs[0].state, "ok");
     record(h.meta(), &p.id, &timed(2600), t0 + 5 * 3600).unwrap();
     let now = t0 + 5 * 3600 + 10;
+    // Both durations, and no word on the last one.
+    let listed = jobs::list(h.meta(), &p.id, now).unwrap();
+    let job = &listed.jobs[0];
+    assert_eq!((job.state, job.last_ms), ("ok", Some(2600)));
+    assert!(
+        job.usual_ms.is_some_and(|u| (1000..=1100).contains(&u)),
+        "{job:?}"
+    );
     alert_pass_at(&h, &p, now).await;
     assert!(h.meta().incidents(&p.id, 0).unwrap().is_empty());
     let rule = serde_json::json!({"measure": "job_time", "subject": "export", "value": 200});

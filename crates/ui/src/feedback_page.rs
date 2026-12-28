@@ -146,19 +146,22 @@ fn themes_of(list: &[ThemeView]) -> Markup {
                 }
             } }
         }
-        p.muted.small { "Grouped by the AI model, which can be wrong: read the texts before acting on a theme. A gap is called clear only with 8 people on each side, after the false discovery control." }
+        p.muted.small { "Grouped by the AI model, which can be wrong: read the texts before acting on a theme. Each difference comes with its 95% interval: one that holds 0 may be chance alone. Fewer than 3 people on a side are not compared." }
     }
 }
 
-/// How a theme's people behaved: each measure's two rates, the clear gaps
-/// marked, both group sizes, and why nothing is called.
+/// How a theme's people behaved: each measure's two rates, their
+/// difference with its interval, both group sizes, and why there is no
+/// comparison.
 fn behaviour(b: &Behaviour) -> Markup {
     let rate = |(hit, n): (i64, i64)| pct(hit as f64 / n.max(1) as f64);
     html! {
         @for c in &b.measures {
             div {
                 (measure(c.measure, b.left_after_days)) ": " (rate(c.theme)) " against " (rate(c.others))
-                @if c.clear { " · " strong { "clear gap" } }
+                @if let Some((low, high)) = c.interval {
+                    span.muted.small { " · " (points(c.difference)) " points, 95% interval " (points(low)) " to " (points(high)) }
+                }
             }
         }
         @if !b.measures.is_empty() {
@@ -166,6 +169,11 @@ fn behaviour(b: &Behaviour) -> Markup {
         }
         @if let Some(w) = &b.why { div.muted.small { (w) } }
     }
+}
+
+/// A difference of shares in points, with its sign.
+fn points(d: f64) -> String {
+    format!("{:+.0}", d * 100.0)
 }
 
 /// A measure in words; `left_after`, the churn window it is read over.
@@ -333,12 +341,11 @@ mod tests {
                 users: 12,
                 others: 20,
                 left_after_days: None,
-                measures: vec![openlens_engine::feedback_behaviour::Compared {
-                    measure: Measure::Succeeded,
-                    theme: (3, 12),
-                    others: (18, 20),
-                    clear: true,
-                }],
+                measures: vec![openlens_engine::feedback_behaviour::Compared::of(
+                    Measure::Succeeded,
+                    (3, 12),
+                    (18, 20),
+                )],
                 why: None,
             }),
         }];
@@ -346,13 +353,14 @@ mod tests {
         let page = feedback_page(&demo(), Some(&r), &names, "UTC", None, Some(&off)).into_string();
         assert!(page.contains("Turn on") && page.contains("No AI model is set yet"));
         assert!(page.contains("Saving loses work") && page.contains("1 → 2"));
-        // #1128: both rates, the clear gap and both sizes.
+        // #1128: both rates, the difference and both sizes.
         assert!(
             page.contains("Completed the task: 25% against 90%"),
             "{page}"
         );
         assert!(
-            page.contains("clear gap") && page.contains("12 of its people against 20 other users")
+            page.contains("-65 points, 95% interval")
+                && page.contains("12 of its people against 20 other users")
         );
         let on = Status {
             on: true,

@@ -161,7 +161,7 @@ pub fn releases(
                             td.num {
                                 (x.users)
                                 @if let Some(prev) = before(i) {
-                                    @if let Some(d) = crate::board::delta(x.users as f64, prev.users as f64, true, false) {
+                                    @if let Some(d) = crate::board::delta(x.users as f64, prev.users as f64) {
                                         br; (crate::board::delta_mark(&d)) span.muted.small { " vs " (prev.release) }
                                     }
                                 }

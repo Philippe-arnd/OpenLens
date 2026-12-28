@@ -1,12 +1,15 @@
-//! What a ticket about a route slowing down over weeks says (#771,
-//! D-121).
+//! What a ticket about a route over weeks says: its numbers, whatever they
+//! are (#771, D-121, D-253).
 
 use super::Finding;
 use crate::routes::RouteStat;
 use crate::routes::drift::{BEFORE_FROM_DAYS, BEFORE_TO_DAYS, Drift, RECENT_DAYS};
 use crate::shares::words;
 
-/// A route slowing down over weeks (#771, D-121) in `env` (pure).
+/// Outgoing hosts a ticket names, the most called first.
+const MAX_HOSTS: usize = 5;
+
+/// A route over weeks (#771, D-121) in `env` (pure).
 #[must_use]
 pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
     let (r, b) = (&d.recent, &d.before);
@@ -31,7 +34,7 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
     };
     evidence.push(match (r.key_names(), d.touched_by.is_empty()) {
         (Some(f), true) => format!(
-            "{} releases in between, none touched the code of {features} {f}: likely data, not code.",
+            "{} releases in between, none touched the code of {features} {f}.",
             d.releases_between
         ),
         (Some(f), false) => format!(
@@ -45,23 +48,30 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
         ),
     });
     evidence.push(if d.dependencies.is_empty() {
-        "Outgoing calls: normal (no host slower or failing more).".into()
+        "Outgoing calls: no host was called in both periods.".into()
     } else {
-        format!(
-            "Outgoing calls moved: {}.",
-            d.dependencies
-                .iter()
-                .map(|c| format!(
-                    "{} p95 {:.0} → {:.0} ms, failures {} → {}",
+        let left_out = d.dependencies.len().saturating_sub(MAX_HOSTS);
+        let mut hosts: Vec<String> = d
+            .dependencies
+            .iter()
+            .take(MAX_HOSTS)
+            .map(|c| {
+                format!(
+                    "{} p95 {:.0} → {:.0} ms, failures {} → {} ({} → {} calls)",
                     c.host,
                     c.previous_p95_ms,
                     c.p95_ms,
                     words(c.previous_error_rate),
-                    words(c.error_rate)
-                ))
-                .collect::<Vec<_>>()
-                .join("; ")
-        )
+                    words(c.error_rate),
+                    c.previous_calls,
+                    c.calls
+                )
+            })
+            .collect();
+        if left_out > 0 {
+            hosts.push(format!("{left_out} more hosts"));
+        }
+        format!("Outgoing calls, most calls first: {}.", hosts.join("; "))
     });
     evidence.push(d.runtime.line());
     let mut links = vec![format!("/p/{pid}/errors")];
@@ -76,18 +86,14 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
     }
     evidence.push(stores_line(r, b));
     evidence.push(
-        "Next step: likely causes, in order: data growth or a missing index, contention, an outgoing call, \
-         code creep when releases touched the feature."
+        "What can slow a route down: data growth or a missing index, contention, an outgoing call, \
+         or code when releases touched the feature."
             .into(),
     );
     Finding {
         kind: "route".into(),
         subject: format!("{env}:{name}"),
-        title: format!(
-            "{name} slowed down over weeks: p95 {:.0} → {:.0} ms",
-            b.p95(),
-            r.p95()
-        ),
+        title: format!("{name} over weeks: p95 {:.0} → {:.0} ms", b.p95(), r.p95()),
         evidence,
         links,
         priority: None,
@@ -176,5 +182,32 @@ mod tests {
         let measured = from_drift("p", "production", &drift(None, vec![pg]));
         assert!(measured.evidence.iter().any(|e| e.contains("postgresql")));
         assert!(!unmeasured(&measured));
+    }
+
+    /// The outgoing hosts are given whatever they did (D-253), the most
+    /// called first, and those past the list are counted.
+    #[test]
+    fn the_outgoing_hosts_are_given_in_numbers() {
+        use crate::dependencies::Compared;
+        let mut d = drift(None, Vec::new());
+        d.dependencies = (0..7)
+            .map(|i| Compared {
+                host: format!("h{i}.example"),
+                calls: 10,
+                previous_calls: 12,
+                p95_ms: 100.0,
+                previous_p95_ms: 100.0,
+                ..Compared::default()
+            })
+            .collect();
+        let f = from_drift("p", "production", &d);
+        let said = f
+            .evidence
+            .iter()
+            .find(|e| e.starts_with("Outgoing calls"))
+            .cloned()
+            .unwrap_or_default();
+        assert!(said.contains("h0.example p95 100 → 100 ms"), "{said}");
+        assert!(said.contains("12 → 10 calls") && said.contains("2 more hosts"));
     }
 }

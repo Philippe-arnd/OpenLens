@@ -1515,7 +1515,7 @@
 
 /* Product and instance screens (#551) */
 @layer components {
-  /* Feature map: the health score as a lead card, its findings ranked. */
+  /* Feature map: the share covered as a lead card, its findings ranked. */
   .map-health { container-type: inline-size; margin: 0 0 16px; }
   .map-health .score { display: flex; align-items: baseline; gap: 6px; margin: 0; }
   .map-health .score strong { font-size: var(--step-4); font-weight: 600; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }

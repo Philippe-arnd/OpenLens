@@ -344,11 +344,10 @@ fn vital(name: &'static str, p75: f64, rating: &'static str) -> openlens_engine:
         rating,
         samples: 121,
         worst_pages: vec![],
-        dominant_cause: None,
+        heaviest_part: None,
         elements: vec![],
         devices: vec![],
-        devices_left_out: 0,
-        likely_cause: None,
+        where_time_goes: None,
         causes: vec![],
         actions: vec!["Make the hero image smaller"],
         ttfb: None,
@@ -375,21 +374,34 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
     assert!(card.contains("LCP") && card.contains("INP"), "{card}");
     assert_eq!(card.matches("Why and what to do").count(), 1, "{card}");
     assert!(card.contains("Make the hero image smaller"), "{card}");
-    // Too few measurements (#1007): shown as such, never explained.
-    let vitals = [vital("CLS", 0.4, "too_few")];
+    // One measurement: rated by the published limits like the others, with
+    // its count (D-253), and the part that weighs most in numbers.
+    let mut once = vital("LCP", 4800.0, "poor");
+    once.samples = 1;
+    once.heaviest_part = Some(openlens_engine::vitals::HeaviestPart {
+        part: "load_time",
+        label: "load time",
+        share: 0.72,
+        samples: 1,
+        pages: 0,
+        check: "heavy",
+    });
     let html = pages(
         &demo(),
         &Board::default(),
         &[],
-        &vitals,
+        &[once],
         None,
         None,
         &Filters::default(),
     )
     .into_string();
     let card = part(&html, r#"id="wv-h""#, "</section>");
-    assert!(card.contains("too few to rate"), "{card}");
-    assert!(!card.contains("Why and what to do"), "{card}");
+    assert!(
+        card.contains("1 samples") && card.contains("Why and what to do"),
+        "{card}"
+    );
+    assert!(card.contains("72%") && card.contains("load time"), "{card}");
     // Nothing measured: the card says so.
     let html = pages(
         &demo(),

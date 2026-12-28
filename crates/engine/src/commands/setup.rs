@@ -23,7 +23,7 @@ use super::{Access, Caller, Command, Error, Host};
 pub mod activity;
 mod checklist;
 pub use activity::{Activity, GetActivity, Note, project_activity};
-pub use checklist::{By, ProjectSetup, ProjectStep, RELEASE_SEEN, with_map_score};
+pub use checklist::{By, ProjectSetup, ProjectStep, RELEASE_SEEN, with_map_coverage};
 
 /// The settings where the server keeps the admin token's last client and
 /// use, when a client named itself (#778).
@@ -32,10 +32,10 @@ pub const ADMIN_CLIENT: &str = "admin_token_last_client";
 pub const ADMIN_USED: &str = "admin_token_last_used";
 
 /// The input of `setup.status`: the setup is the instance's; `project`
-/// adds that project's feature map health score to its checklist (#799).
+/// adds what that project's feature map covers to its checklist (#799).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StatusInput {
-    /// The project whose map score to measure.
+    /// The project whose map to measure.
     #[serde(default)]
     pub project: Option<String>,
 }
@@ -172,7 +172,7 @@ impl Command for Get {
         if let Some(p) = i.project.as_deref()
             && let Some(ps) = s.projects.iter_mut().find(|ps| ps.id == p)
         {
-            with_map_score(host, ps).await;
+            with_map_coverage(host, ps).await;
         }
         Ok(s)
     }

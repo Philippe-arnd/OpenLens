@@ -117,7 +117,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "vitals",
-            description: "Web Vitals (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating, thresholds, the worst pages at p75, the guilty elements, p75 per device, the likely cause and what to do, most likely cause first.",
+            description: "Web Vitals (LCP, INP, CLS, FCP, TTFB), last 7 days: what each means for a visitor, p75, rating, thresholds, the pages with the most slow measurements, the elements most often behind them, p75 per device, the part that takes the most time with its share and sample, and what is known to help. State the numbers and their samples; the causes listed are possible, not measured.",
             schema: obj(json!({}), &[]),
         },
         Tool {

@@ -53,7 +53,7 @@ fn a_feature_nobody_used_is_no_done_task_even_with_successes() {
 }
 
 #[test]
-fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
+fn a_success_every_user_reaches_is_listed_and_its_finding_named() {
     let task = |feature: &str, median_secs: f64| openlens_engine::TaskTime {
         feature: feature.into(),
         median_secs,
@@ -70,8 +70,11 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
     let card = tasks(&html);
     // A real task is timed and shows how often it succeeds.
     assert!(card.contains("Task time") && card.contains("25%"), "{card}");
-    assert!(!card.contains("/features/home"), "not a task: {card}");
-    assert!(!card.contains("100%"), "{card}");
+    // Everyone reached home's: the number is given, with no task time (it
+    // lasts no time at all), and what to check (D-253).
+    assert!(card.contains("/features/home\""), "{card}");
+    assert_eq!(card.matches("Task time").count(), 1, "{card}");
+    assert!(card.contains("every user reached"), "{card}");
     // It links to the Map health finding, which carries that anchor.
     let prefix = "href=\"/p/p1/features#";
     let at = card.find(prefix).unwrap() + prefix.len();
@@ -79,10 +82,11 @@ fn a_success_that_fires_on_entry_is_no_task_but_its_finding_is_named() {
     let h = openlens_engine::MapHealth {
         findings: vec![openlens_engine::maphealth::Finding {
             kind: "success_always",
-            level: "warning",
+            level: "info",
             feature: Some("home".into()),
             message: "every user reaches it".into(),
             evidence: "40 of 40".into(),
+            numbers: openlens_engine::maphealth::Numbers::share(40, 40),
             fix: None,
             impact: 40,
         }],
@@ -161,9 +165,9 @@ fn each_feature_compares_its_users_with_the_days_before() {
     };
     let mut c = curves(10);
     for (key, before) in [
-        ("grew", 80),
+        ("grew", 88),
         ("doubled", 30),
-        ("steady", 59),
+        ("steady", 60),
         ("fell", 60),
         ("fresh", 0),
     ] {
@@ -181,10 +185,15 @@ fn each_feature_compares_its_users_with_the_days_before() {
     b.curves = Some(c);
     let html = page(&b);
     let cell = |key: &str| between(row(&html, key), r#"<td class="num">"#, "</td>").to_owned();
-    assert!(cell("grew").contains('↑') && cell("grew").contains("good"));
+    // A small move is given too, and a count wears no colour.
+    assert!(cell("grew").contains("↑ 2%"), "{}", cell("grew"));
+    for key in ["grew", "doubled", "steady", "fell", "fresh"] {
+        let c = cell(key);
+        assert!(!c.contains("good") && !c.contains("bad"), "{key}: {c}");
+    }
     assert!(cell("doubled").contains("× more"), "{}", cell("doubled"));
-    assert!(cell("steady").contains("Steady"), "{}", cell("steady"));
-    assert!(cell("fell").contains('↓') && cell("fell").contains("bad"));
+    assert!(cell("steady").contains("Same"), "{}", cell("steady"));
+    assert!(cell("fell").contains('↓'));
     assert!(cell("fresh").contains("New"), "{}", cell("fresh"));
     // Each row draws its curve.
     assert!(row(&html, "grew").contains(r#"<svg class="spl""#));

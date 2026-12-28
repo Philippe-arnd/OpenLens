@@ -546,11 +546,11 @@ pub struct FeatureUse {
 }
 
 impl FeatureUse {
-    /// Its success event probably fires on entry (the map health
+    /// Every one of its users reached its success event (the map health
     /// finding `success_always`, #612).
     #[must_use]
-    pub fn success_on_entry(&self) -> bool {
-        self.declared && maphealth::success_on_entry(self.users, self.completed_users)
+    pub fn success_always(&self) -> bool {
+        self.declared && maphealth::success_always(self.users, self.completed_users)
     }
 }
 
@@ -757,19 +757,11 @@ pub struct Board {
 }
 
 impl Board {
-    /// A feature's task time, when it measures one (#612): none when its
-    /// success event fires on entry (every user reaches it, or the median
-    /// task lasts no time at all), since the time from entry to success
-    /// is then not a task.
+    /// A feature's task time, when it measures one (#612): none when the
+    /// median task lasts no time at all, since its success event then
+    /// fires with its entry.
     #[must_use]
     pub fn task_time(&self, feature: &str) -> Option<&TaskTime> {
-        if self
-            .features
-            .iter()
-            .any(|x| x.key == feature && x.success_on_entry())
-        {
-            return None;
-        }
         self.task_times
             .iter()
             .find(|t| t.feature == feature && t.median_secs > 0.0)

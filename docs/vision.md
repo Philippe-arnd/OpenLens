@@ -20,7 +20,7 @@ OpenLens sends nothing home. We read these measures on our own instances and pub
 
 Three rules come with the promises:
 
-- **OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). *Still open:* a few words come from a fixed limit: flag and variant comparisons, feedback themes, and the map health score ([D-218](decisions/D-218.md)).
+- **OpenLens measures, the agent judges** ([D-200](decisions/D-200.md)). No fixed limit turns a number into a word: what stays fixed is listed with its reason in [D-253](decisions/D-253.md).
 - **No arbitrary calendar windows.** A period should follow the app's rhythm and traffic. *Still open:* `rhythm` proposes the periods that fit, and changes none by itself. The board reads 7 days (D-161), churn follows `churn_after_days`, and some reads cover 30 days.
 - **Product knowledge lives in the feature map.** Agents write it, and it never becomes settings (D-014).
 

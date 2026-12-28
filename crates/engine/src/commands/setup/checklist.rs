@@ -34,7 +34,7 @@ pub struct ProjectStep {
     pub required: bool,
     /// It is done.
     pub done: bool,
-    /// Where it stands, in a few words ("Version 3 · health 82/100").
+    /// Where it stands, in a few words ("Version 3 · 82% of pages and clicks covered, 4 warnings").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// Where it is explained, while an agent step is not done.
@@ -58,10 +58,14 @@ pub struct ProjectSetup {
     /// The *Setup progress* page, where the person follows the agent
     /// (`/p/{id}/setup`; `GET /api/setup` makes it absolute).
     pub watch_url: String,
-    /// The feature map's health score (0–100), when it was asked for
+    /// The percentage of pages and clicks the feature map covers (0–100,
+    /// rounded down), when it was asked for
     /// (`setup.status` with `project`) and a map is pushed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub map_score: Option<u8>,
+    pub map_coverage: Option<u8>,
+    /// The warnings of its map health, asked for with `map_coverage`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_warnings: Option<usize>,
 }
 
 impl ProjectSetup {
@@ -360,14 +364,25 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
         done,
         total,
         watch_url: format!("/p/{id}/setup"),
-        map_score: None,
+        map_coverage: None,
+        map_warnings: None,
     }
 }
 
-/// Add the feature map's health score to `s`, when a map is pushed: the
-/// map step's detail then reads "Version 3 · health 82/100". Measured on
+/// What the map covers, in words: "82% of pages and clicks covered, 4
+/// warnings".
+pub(super) fn covered(s: &ProjectSetup) -> Option<String> {
+    let (coverage, warnings) = (s.map_coverage?, s.map_warnings.unwrap_or(0));
+    Some(format!(
+        "{coverage}% of pages and clicks covered, {warnings} {}",
+        if warnings == 1 { "warning" } else { "warnings" }
+    ))
+}
+
+/// Add what the feature map covers to `s`, when a map is pushed: the map
+/// step's detail then ends with [`covered`]. Measured on
 /// the project's events, so asked for one project at a time.
-pub async fn with_map_score<H: Host>(host: &H, s: &mut ProjectSetup) {
+pub async fn with_map_coverage<H: Host>(host: &H, s: &mut ProjectSetup) {
     if !s.steps.iter().any(|st| st.key == "map" && st.done) {
         return;
     }
@@ -377,12 +392,15 @@ pub async fn with_map_score<H: Host>(host: &H, s: &mut ProjectSetup) {
     let Ok(h) = crate::map_health(host.query(), &s.id, &m, &crate::Filters::default()).await else {
         return;
     };
-    s.map_score = Some(h.score);
+    // Rounded down: 99.6% is not all of them.
+    s.map_coverage = Some((h.coverage.clamp(0.0, 1.0) * 100.0).floor() as u8);
+    s.map_warnings = Some(h.warnings);
+    let words = covered(s);
     if let Some(st) = s.steps.iter_mut().find(|st| st.key == "map") {
-        st.detail = Some(match st.detail.take() {
-            Some(d) => format!("{d} · health {}/100", h.score),
-            None => format!("Health {}/100", h.score),
-        });
+        st.detail = match (st.detail.take(), words) {
+            (Some(d), Some(w)) => Some(format!("{d} · {w}")),
+            (d, w) => d.or(w),
+        };
     }
 }
 

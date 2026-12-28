@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use openlens_engine::commands::setup::{project_activity, project_setup, with_map_score};
+use openlens_engine::commands::setup::{project_activity, project_setup, with_map_coverage};
 
 use super::{classify_app_host, load, oops};
 use crate::AppState;
@@ -49,7 +49,7 @@ pub(crate) async fn page(
             openlens_ui::message("Unavailable", "The metadata store is unavailable."),
         );
     };
-    with_map_score(&state, &mut s).await;
+    with_map_coverage(&state, &mut s).await;
     // `setup.activity` on the checklist already read (#805).
     let activity = project_activity(&state, &s, chrono::Utc::now()).await;
     let instance = crate::setup::status(&state).await;

@@ -32,10 +32,7 @@ fn looks(
                 k / n,
                 n as i64,
             );
-            (
-                excludes_zero(before, after),
-                p.is_some_and(|p| p < crate::stats::ALPHA),
-            )
+            (excludes_zero(before, after), p.is_some_and(|p| p < ALPHA))
         })
         .collect()
 }

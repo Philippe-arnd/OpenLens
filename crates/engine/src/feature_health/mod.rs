@@ -120,13 +120,19 @@ pub struct Struggle {
 /// Why a page is slow, when the measurements say.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SlowCause {
-    /// `server`, `network`, `connection`, `redirects`, `first_byte`,
-    /// `load`, `heavy`, `render` or `unknown`.
+    /// The part of the load that weighs most in its slow measurements:
+    /// `server`, `connection`, `redirects`, `first_byte`, `load`, `heavy`,
+    /// `render` or `unknown`.
     pub cause: &'static str,
     /// In a few words: the speed signal's line.
     pub short: &'static str,
     /// In a sentence: the page's row.
     pub sentence: String,
+    /// That part's share of the load time of those measurements, 0-1 (the
+    /// whole first byte for its three parts), when they were sent.
+    pub share: Option<f64>,
+    /// The slow measurements that carried the parts.
+    pub samples: i64,
 }
 
 /// One page of the feature.
@@ -344,8 +350,9 @@ pub struct MeasuresOut {
 
 /// A page's slowness in words, from the dominant part of its slow LCP
 /// measurements (`phase`: a [`crate::vital_parts::PHASES`] key) and, when
-/// it is the first byte, the cause of its slow first bytes (`ttfb`: a
-/// [`crate::ttfb`] cause and the median server time, ms).
+/// it is the first byte, the part its slow first bytes spend most on
+/// (`ttfb`: a [`crate::ttfb`] part and the median server time, ms). The
+/// caller adds the share and the sample.
 #[must_use]
 pub fn slow_cause(
     phase: Option<&str>,
@@ -354,18 +361,13 @@ pub fn slow_cause(
 ) -> SlowCause {
     let ms = |v: f64| crate::vitals::show("LCP", v);
     let (cause, short, sentence) = match (phase, ttfb) {
-        (Some("ttfb"), Some(("server" | "app" | "proxy", server))) => (
+        (Some("ttfb"), Some(("server", server))) => (
             "server",
             "Server answers slowly",
             server.map_or_else(
                 || "Slow because the server answers slowly".to_owned(),
                 |s| format!("Slow because the server takes {} to answer", ms(s)),
             ),
-        ),
-        (Some("ttfb"), Some(("network", _))) => (
-            "network",
-            "Slow visitor networks",
-            "Slow because visitors' networks are slow".to_owned(),
         ),
         (Some("ttfb"), Some(("connection", _))) => (
             "connection",
@@ -410,6 +412,8 @@ pub fn slow_cause(
         cause,
         short,
         sentence,
+        share: None,
+        samples: 0,
     }
 }
 

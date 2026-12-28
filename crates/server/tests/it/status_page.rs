@@ -186,7 +186,12 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     assert!(html.contains(&shown), "{shown} on the page");
     let r = anonymous(&h, "/status/acme/badge.svg?window=24h", None).await;
     assert_eq!(r.status(), StatusCode::OK);
-    assert!(body_text(r).await.contains(&shown));
+    let badge = body_text(r).await;
+    assert!(badge.contains(&shown));
+    // A number wears the colour of no state.
+    for state in ["#2b7a3d", "#9a6700", "#1d64b0", "#b3263e"] {
+        assert!(!badge.contains(state), "{badge}");
+    }
     let r = anonymous(&h, "/status/acme/badge.svg", None).await;
     assert!(body_text(r).await.contains(v["state"].as_str().unwrap()));
     let r = anonymous(&h, "/status/acme/badge.svg?window=1y", None).await;

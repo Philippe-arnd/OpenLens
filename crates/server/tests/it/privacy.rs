@@ -255,7 +255,9 @@ async fn forms_show_the_field_where_people_give_up() {
     let owner = login_cookie(&h).await;
     let page = body_text(get(&h, "/p/default/forms", Some(&owner), false).await).await;
     assert!(
-        page.contains("signup") && page.contains("67% abandoned") && !page.contains(" style="),
+        page.contains("signup")
+            && page.contains("67%</strong> abandoned")
+            && !page.contains(" style="),
         "{page}"
     );
     let phone = page.find(">phone<").unwrap();

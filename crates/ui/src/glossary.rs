@@ -399,7 +399,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "vs baseline",
-        "The difference with the baseline variant, and whether it is significant yet (p < 0.05, at least 30 visitors each).",
+        "The difference with the baseline variant in points, its 95% interval, and the chance p of a difference at least as large if the two were the same.",
     ),
     // Recurring revenue (#1102, docs/kpis.md).
     ("Start", "Recurring revenue a month when the month started."),
@@ -718,7 +718,7 @@ mod tests {
         assert!(
             super::th_def("vs baseline")
                 .into_string()
-                .contains("p &lt; 0.05")
+                .contains("95% interval")
         );
     }
 

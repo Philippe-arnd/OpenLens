@@ -13,7 +13,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::{By, ProjectSetup, project_setup, with_map_score};
+use super::{By, ProjectSetup, project_setup, with_map_coverage};
 use crate::commands::{Access, Caller, Command, Error, Host};
 
 /// A status line's longest text, in characters.
@@ -194,7 +194,7 @@ impl Command for GetActivity {
 
     async fn run<H: Host>(host: &H, _: &Caller, i: ActivityInput) -> Result<Activity, Error> {
         let mut s = project_setup(host, &i.project)?.ok_or(Error::NotFound)?;
-        with_map_score(host, &mut s).await;
+        with_map_coverage(host, &mut s).await;
         Ok(project_activity(host, &s, Utc::now()).await)
     }
 }
@@ -383,14 +383,14 @@ pub async fn project_activity<H: Host>(host: &H, s: &ProjectSetup, now: DateTime
             .filter(|(_, _, _, action, _)| action == "setup.handed")
             .map(|(at, ..)| (at, Kind::Fact, "Prompt sent to the coding agent".to_owned())),
     );
-    // The map's health score on its last push.
-    if let Some(score) = s.map_score
+    // What the map covers, on its last push.
+    if let Some(words) = super::checklist::covered(s)
         && let Some(e) = raw
             .iter_mut()
             .rev()
             .find(|e| e.2.starts_with("Pushed the feature map"))
     {
-        e.2 = format!("{} · health {score}/100", e.2);
+        e.2 = format!("{} · {words}", e.2);
     }
     let notes = meta.setup_notes(&s.id).unwrap_or_default();
     raw.extend(notes.iter().map(|(at, b)| (*at, Kind::Note, b.clone())));

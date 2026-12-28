@@ -341,7 +341,7 @@ mod tests {
     fn the_former_cards_are_found_with_their_limits_as_filters() {
         let limits = |kind: &str, gap: f64| Pick {
             kind: Some(kind.to_owned()),
-            min_size: Some(super::super::MIN_GROUP),
+            min_size: Some(8),
             min_difference: Some(gap),
             ..Pick::default()
         };
