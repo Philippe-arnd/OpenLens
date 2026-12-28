@@ -11,8 +11,8 @@ use super::{ChurnLine, median_days};
 use crate::{Filters, INTERACTION, Result, USER, int, text};
 
 /// Where the board's churn line reads its users (#937): the board's event
-/// source, and `person_day` for the closed
-/// days rolled up with the map in force.
+/// source, and `person_day` for the closed days rolled up with the map in
+/// force.
 pub(crate) struct Reads<'a> {
     /// The board's event source.
     pub src: &'a str,

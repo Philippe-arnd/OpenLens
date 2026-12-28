@@ -101,7 +101,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
     let unused: Vec<&FeatureUse> = b
         .features
         .iter()
-        .filter(|x| x.declared && x.users == 0)
+        .filter(|x| x.declared && x.uses == 0)
         .collect();
     let unused_label = unused.first().and_then(|x| {
         b.feature_signals(x)
@@ -139,7 +139,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                             } }
                             tbody {
                                 @for (i, (x, signals)) in top.iter().enumerate() {
-                                    @let adoption = (x.users as f64 / active as f64).min(1.0);
+                                    @let adoption = x.users as f64 / active as f64;
                                     @let c = curve_of(&x.key);
                                     tr {
                                         th scope="row" {
@@ -161,7 +161,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                             }
                         } }
                         p.muted.small.pad {
-                            "Of the " (compact(active)) " people active " (super::period(b, "in the last 30 days")) "."
+                            "Of the " (compact(active)) " users active " (super::period(b, "in the last 30 days")) "."
                         }
                     }
                     @if let Some(label) = &unused_label {
@@ -237,6 +237,9 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
                     @else { a href=(on_entry_finding(pid, &x.key)) { (x.name.as_deref().unwrap_or(&x.key)) } }
                     " is not counted: its success event fires on entry, so every user reaches it."
                 }
+            }
+            @if !done.is_empty() {
+                p.small.muted { "Done counts everyone, visitors included. Succeed is the share of the feature's users." }
             }
             @if !shared() {
                 p.small {

@@ -130,12 +130,15 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Users",
-        "Distinct people who used this feature in the last 30 days.",
+        "Distinct users who used this feature in the last 30 days: identified people, or every visitor when nobody was ever identified.",
     ),
-    ("Uses", "Times the feature was used in the last 30 days."),
+    (
+        "Uses",
+        "Times the feature was used in the last 30 days, by everyone, visitors included.",
+    ),
     (
         "Succeeded",
-        "Distinct people who reached its declared success event in the last 30 days.",
+        "Distinct users who reached its declared success event in the last 30 days.",
     ),
 ];
 
@@ -191,7 +194,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Tasks",
-        "Feature uses (events tied to a feature of the map) in this row.",
+        "Feature uses (events tied to a feature of the map) in this row, by everyone, visitors included.",
     ),
     ("Errors", "Captured errors in this row."),
     (
@@ -217,11 +220,11 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ("Features", "Features declared in this area of the map."),
     (
         "Uses (30 d)",
-        "Times the features were used in the last 30 days.",
+        "Times the features were used in the last 30 days, by everyone, visitors included.",
     ),
     (
         "Uses (7 d)",
-        "Times the feature was used in the last 7 days.",
+        "Times the feature was used in the last 7 days, by everyone, visitors included.",
     ),
     (
         "Went on",

@@ -444,7 +444,7 @@ pub struct Sessions {
     /// Share of sessions with at least one `$error`.
     pub error_rate: f64,
     /// Completed tasks (success events; feature uses without a map) per
-    /// active user-day.
+    /// person and active day, everyone included (#1165).
     pub tasks_per_user_day: f64,
     /// Completed tasks per session, as the releases table counts them:
     /// shown, not judged (D-165).
@@ -522,11 +522,13 @@ pub struct FeatureUse {
     pub key: String,
     /// Display name from the feature map.
     pub name: Option<String>,
-    /// Uses (events carrying the feature).
+    /// Uses (events carrying the feature), by everyone, visitors included.
     pub uses: i64,
-    /// Distinct users.
+    /// Distinct users (identified people, D-191), never more than the
+    /// active users.
     pub users: i64,
-    /// Completed tasks: success events of this feature.
+    /// Completed tasks: success events of this feature, by everyone,
+    /// visitors included.
     pub completed: i64,
     /// Distinct users who reached the feature's success event.
     pub completed_users: i64,
@@ -549,9 +551,9 @@ impl FeatureUse {
 /// Users per role.
 #[derive(Debug, Clone, Serialize)]
 pub struct RoleUsers {
-    /// Raw role value (`None` for unidentified).
+    /// Raw role value (`None` without one).
     pub role: Option<String>,
-    /// Distinct users, last 30 days.
+    /// Distinct users, last 30 days; 0 for a role only visitors carry.
     pub users: i64,
 }
 

@@ -184,6 +184,7 @@ fn reach_sub(b: &Board, f: &Filters, period: &str) -> String {
         let roles: Vec<String> = b
             .roles
             .iter()
+            .filter(|r| r.users > 0)
             .filter_map(|r| Some(format!("{}: {}", r.role.as_deref()?, compact(r.users))))
             .take(3)
             .collect();

@@ -29,7 +29,7 @@ pub async fn filter_options(
     let q = &q.with_params(&f.params()?);
     let src = source(map);
     let roles_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {src} WHERE {} \
+        "SELECT role, {USERS} AS users FROM {src} WHERE {} \
          GROUP BY role ORDER BY users DESC LIMIT 12",
         Filters {
             role: None,
@@ -79,14 +79,7 @@ pub async fn filter_options(
         filters: Some(f.clone()),
         ..Board::default()
     };
-    for r in roles?.rows.iter() {
-        let role = text(r, "role");
-        let users = int(r, "users");
-        match role.as_deref().and_then(|v| v.strip_prefix("unmatched:")) {
-            Some(raw) => b.role_gaps.push((raw.to_owned(), users)),
-            None => b.roles.push(RoleUsers { role, users }),
-        }
-    }
+    b.set_roles(&roles?.rows);
     b.releases = releases?
         .rows
         .iter()
@@ -337,26 +330,30 @@ pub async fn board_reusing(
         )
     };
     let vitals_sql = vitals::p75_sql(&src, &w7);
+    // People are users, as the active users they are a share of; uses and
+    // success events count actions, on all traffic (#1165, D-192).
     let features_sql = if utc_days(30) {
         format!(
-            "SELECT feature AS key, sum(events) AS uses, count(DISTINCT distinct_id) AS users, \
-             count(DISTINCT concat(distinct_id, '|', day)) AS user_days \
+            "SELECT feature AS key, sum(events) AS uses, {USERS} AS users, \
+             count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', day) END) AS user_days \
              FROM {p_features} WHERE feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
         )
     } else {
         format!(
-            "SELECT feature AS key, count(*) AS uses, count(DISTINCT distinct_id) AS users, \
-             count(DISTINCT concat(distinct_id, '|', {day})) AS user_days \
+            "SELECT feature AS key, count(*) AS uses, {USERS} AS users, \
+             count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', {day}) END) AS user_days \
              FROM {src} WHERE {w30} AND feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
         )
     };
+    // A role only visitors carry keeps its row, with no user: the filter
+    // bar offers it.
     let roles_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {p_roles} \
+        "SELECT role, {USERS} AS users FROM {p_roles} \
          GROUP BY role ORDER BY users DESC LIMIT 12"
     );
     let role_features_sql = format!(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {p_roles} \
-         WHERE role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature"
+         WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"
     );
     let releases_sql = sessions.releases_sql(f)?;
     // The lifecycle and the anonymous traffic of the window (#708, #709):
@@ -395,7 +392,7 @@ pub async fn board_reusing(
         "SELECT CAST(NULL AS VARCHAR) AS event, 0 AS n, 0 AS users WHERE false".to_owned()
     } else {
         format!(
-            "SELECT event, sum(events) AS n, count(DISTINCT distinct_id) AS users FROM {} GROUP BY event",
+            "SELECT event, sum(events) AS n, {USERS} AS users FROM {} GROUP BY event",
             success_reads.rows_in(f, span(30), &success_list)?
         )
     };
@@ -612,14 +609,7 @@ pub async fn board_reusing(
             }
         }
     }
-    for r in roles?.rows.iter() {
-        let role = text(r, "role");
-        let users = int(r, "users");
-        match role.as_deref().and_then(|v| v.strip_prefix("unmatched:")) {
-            Some(raw) => b.role_gaps.push((raw.to_owned(), users)),
-            None => b.roles.push(RoleUsers { role, users }),
-        }
-    }
+    b.set_roles(&roles?.rows);
     if let Some(k) = kept {
         k.put_into(&mut b);
     }
@@ -762,6 +752,23 @@ pub async fn board_reusing(
     b.readiness = readiness;
     b.total_events = i64::try_from(stored.rows).unwrap_or(i64::MAX);
     Ok(b)
+}
+
+impl Board {
+    /// The roles and the role gaps from their rows (`role`, `users`):
+    /// every named role, one without a user included; the row without a
+    /// role only when it has users.
+    fn set_roles(&mut self, rows: &[Map<String, Value>]) {
+        for r in rows {
+            let role = text(r, "role");
+            let users = int(r, "users");
+            match role.as_deref().and_then(|v| v.strip_prefix("unmatched:")) {
+                Some(raw) => self.role_gaps.push((raw.to_owned(), users)),
+                None if role.is_some() || users > 0 => self.roles.push(RoleUsers { role, users }),
+                None => {}
+            }
+        }
+    }
 }
 
 /// The sessions block from its row.

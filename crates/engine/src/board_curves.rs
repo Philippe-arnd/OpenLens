@@ -272,8 +272,9 @@ pub(crate) async fn read(
     }))
 }
 
-/// The daily users of the features `keys` over the plan's days, and their
-/// users over the period before the window.
+/// The daily users (identified, as the active users are, #1165) of the
+/// features `keys` over the plan's days, and their users over the period
+/// before the window.
 pub(crate) async fn features(
     q: &QueryEngine,
     project: &str,
@@ -293,13 +294,13 @@ pub(crate) async fn features(
     let daily_sql = if plan.utc(&f.tz, r.now) {
         format!(
             "SELECT feature AS key, day AS date, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE feature IN ({list}) GROUP BY 1, 2",
+             WHERE feature IN ({list}) AND {USER} GROUP BY 1, 2",
             r.people.rows_in(f, plan.both)?
         )
     } else {
         format!(
             "SELECT feature AS key, {} AS date, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE {} AND feature IN ({list}) GROUP BY 1, 2",
+             WHERE {} AND feature IN ({list}) AND {USER} GROUP BY 1, 2",
             f.day()?,
             r.src,
             f.clause_span(plan.both, r.now)?
@@ -308,7 +309,7 @@ pub(crate) async fn features(
     let users = |span: Span| -> Result<String> {
         Ok(format!(
             "SELECT feature AS key, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE feature IN ({list}) GROUP BY 1",
+             WHERE feature IN ({list}) AND {USER} GROUP BY 1",
             r.people.rows_in(f, span)?
         ))
     };
