@@ -317,6 +317,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
+- **The PHP and Python SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to `onError` / `on_error`. Give the server's final address as the host.
 - **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too (D-189).
 - **A shared board no longer gives the reason or the author of a finding on a ticket in flight**, only what it concludes, and *Active accounts* counts the accounts without naming any, as a shared digest already did (D-212).
 - **Secrets in captured errors are masked before they are stored** (#1161, D-189): private keys, signed tokens, tokens with a known prefix, `Bearer` and `Basic` credentials, passwords in an address, card numbers and the value after a name such as `password` or `api_key` become `[masked]` in an `$error`, whichever SDK sent it. The rest of the message and the stack positions stay. Errors already stored are not rewritten.

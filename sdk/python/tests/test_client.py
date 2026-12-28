@@ -115,6 +115,41 @@ class SubscriptionTest(unittest.TestCase):
         srv.server_close()
 
 
+MOVED = []
+
+
+class MovedHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["content-length"]))
+        MOVED.append(self.path)
+        self.send_response(302)
+        self.send_header("location", "/elsewhere")
+        self.end_headers()
+
+    def do_GET(self):
+        MOVED.append(self.path)
+        self.send_response(200)
+        self.end_headers()
+
+
+class RedirectTest(unittest.TestCase):
+    def test_the_token_follows_no_redirect(self):
+        srv = HTTPServer(("127.0.0.1", 0), MovedHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        errors = []
+        host = f"http://127.0.0.1:{srv.server_port}"
+        ol = OpenLens(host=host, key="pk_t", flush_interval=60, on_error=errors.append, token="olt_t", project="shop")
+        self.assertFalse(ol.subscription(account="acme", amount=1, currency="EUR", status="active"))
+        ol.shutdown()
+        srv.shutdown()
+        srv.server_close()
+        self.assertEqual(MOVED, ["/api/projects/shop/subscriptions"])
+        self.assertEqual(len(errors), 1)
+
+
 CHECK_INS = []
 
 
