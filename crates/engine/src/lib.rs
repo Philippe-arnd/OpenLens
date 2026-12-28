@@ -125,6 +125,8 @@ pub mod tracking;
 pub mod ttfb;
 mod unavailable;
 pub mod unhappy;
+/// The shape of use: active days and growth accounting (#1105, D-227).
+pub mod use_shape;
 mod variants;
 pub mod verdict;
 /// The backend of a release verdict, ready to show (#623).

@@ -45,6 +45,7 @@ mod stored_totals;
 mod typed_facts;
 mod uptime_days;
 mod uptime_one_definition;
+mod use_shape;
 mod users_rule;
 mod visitors;
 mod vitals;

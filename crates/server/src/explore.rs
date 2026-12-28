@@ -482,7 +482,8 @@ pub(crate) async fn churn(
 
 /// `GET /p/{id}/retention` (#619): the weekly cohorts the board computed
 /// (`Board::retention`, the same numbers the board showed) and the
-/// survival curve of the churn report.
+/// survival curve of the churn report, the shape of use (#1105) and the
+/// app's rhythm (#1098).
 pub(crate) async fn retention(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -510,10 +511,18 @@ pub(crate) async fn retention(
             project: p.id.clone(),
             filters: f.clone(),
         };
-        let (b, c, rhythm) = tokio::join!(
+        let shape = openlens_engine::commands::usage::ShapeInput {
+            project: p.id.clone(),
+            filters: f.clone(),
+            feature: None,
+            account: None,
+            period: None,
+        };
+        let (b, c, rhythm, shape) = tokio::join!(
             crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
             cmd::Churn::run(&state, &caller, input),
-            openlens_engine::commands::usage::Rhythm::run(&state, &caller, of)
+            openlens_engine::commands::usage::Rhythm::run(&state, &caller, of),
+            openlens_engine::commands::usage::Shape::run(&state, &caller, shape)
         );
         let info = openlens_ui::ProjectInfo {
             id: &p.id,
@@ -523,7 +532,14 @@ pub(crate) async fn retention(
         match (b, c) {
             (Ok(b), Ok(c)) => html_page(
                 StatusCode::OK,
-                openlens_ui::retention(&info, &b, &f, &c, rhythm.as_ref().ok()),
+                openlens_ui::retention(
+                    &info,
+                    &b,
+                    &f,
+                    &c,
+                    rhythm.as_ref().ok(),
+                    shape.as_ref().ok(),
+                ),
             ),
             (Err(e), _) => cant_show(&e.to_string()),
             (_, Err(e)) => cant_show(&e.to_string()),

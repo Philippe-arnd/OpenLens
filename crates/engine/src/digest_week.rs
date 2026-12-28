@@ -235,8 +235,8 @@ pub fn feedback_week(r: &FeedbackReport) -> Option<FeedbackWeek> {
 }
 
 /// Fill the story's parts of `d` from the commands that compute them:
-/// `frictions.list`, `accounts.list` and `feedback.list` over the
-/// production environment. A part that cannot be read is left out; the
+/// `frictions.list`, `accounts.list`, `feedback.list` and `use.shape` over
+/// the production environment. A part that cannot be read is left out; the
 /// digest still goes out.
 pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     use crate::commands::{accounts, feedback, frictions};
@@ -259,11 +259,20 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
         limit: Some(1),
         ..feedback::ListInput::default()
     };
-    let (f, a, fb) = futures::join!(
+    let shape = async {
+        let p = host.project(project).await?;
+        crate::commands::usage::short(host, &p, &crate::Filters::default())
+            .await
+            .ok()
+            .flatten()
+    };
+    let (f, a, fb, shape) = futures::join!(
         frictions::List::run(host, &caller, f),
         accounts::List::run(host, &caller, a),
-        feedback::List::run(host, &caller, fb)
+        feedback::List::run(host, &caller, fb),
+        shape
     );
+    d.use_shape = shape;
     if let Ok(f) = f {
         d.frictions = friction_lines(&f.groups);
     }
@@ -363,12 +372,17 @@ fn mood_sentence(m: &MoodScore) -> Option<String> {
     ))
 }
 
-/// The digest in a few sentences, most telling first: users, releases,
+/// The digest in a few sentences, most telling first: users, who came
+/// and who left, releases,
 /// how people feel, where they struggled, Web Vitals, accounts,
 /// feedback. A part with nothing to say says nothing.
 #[must_use]
 pub fn story(d: &Digest) -> Vec<String> {
     let mut s = vec![users_sentence(d)];
+    // Who came and who left (#1105): the first sentence of the shape.
+    if let Some(line) = d.use_shape.as_ref().and_then(|u| u.sentences.first()) {
+        s.push(line.clone());
+    }
     if let Some(r) = d.release_week.as_ref() {
         s.push(releases_sentence(r));
     }

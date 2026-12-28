@@ -113,6 +113,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "use_shape",
+        &[
+            "A period is `period_days` whole UTC days, the last one ending yesterday; `period_from` says where it comes from: `rhythm` (learnt from the app), `default` (the rhythm is not known, 7 days) or `asked`. Active means one interaction or more, so `people` can be under the board's active users, which count any event.",
+            "`active_days` counts the people active on 1, 2 … N days: the first number came once, the last ones are the core. `roles` and `features` are the same per role and feature, those with 3 people or more; someone with two roles counts in both.",
+            "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted.",
+        ],
+    ),
+    (
         "request_approval",
         &[
             "Nothing runs until a person approves. Your user sees a sentence OpenLens writes from the command, and your `why` below it as quoted text. Tell them to approve it at `approve_at` (the project's Setup progress page, where an instance admin approves it). At most 20 wait per project; a new request for the same command and target replaces the older one; a request is gone after 7 days.",

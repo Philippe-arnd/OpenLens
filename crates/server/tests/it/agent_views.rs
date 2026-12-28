@@ -153,6 +153,27 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
     let engine = serde_json::to_value(engine).unwrap();
     let mcp = over_mcp(&h, &token, "rhythm", serde_json::json!({})).await;
     assert_eq!(mcp, engine, "rhythm");
+
+    // The shape of use (#1105): its period and its feature reach it, and
+    // an account too small to show is refused.
+    let input = usage::ShapeInput {
+        project: "default".into(),
+        filters: map_filters.clone(),
+        feature: Some("edit".into()),
+        account: None,
+        period: Some("month".into()),
+    };
+    let engine = usage::Shape::run(&h.state, &caller, input).await.unwrap();
+    assert_eq!(engine.period_from, "asked");
+    let engine = serde_json::to_value(engine).unwrap();
+    let args = serde_json::json!({"feature": "edit", "period": "month"});
+    let mcp = over_mcp(&h, &token, "use_shape", args).await;
+    assert_eq!(mcp, engine, "use_shape");
+    for q in ["account=nobody", "period=decade"] {
+        let path = format!("/api/projects/default/use-shape?{q}");
+        let r = get(&h, &path, None, true).await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{q}");
+    }
 }
 
 /// #961: the `pages` tool reads what the Pages and Heatmap tabs show, the

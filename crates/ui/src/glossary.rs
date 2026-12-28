@@ -288,6 +288,22 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Users still active who also went through this place.",
     ),
     (
+        "Active in it",
+        "People, or accounts, with a page view, a click or another action in the period; in brackets, the change from the period before.",
+    ),
+    ("First time", "Active for the first time in this period."),
+    (
+        "Back again",
+        "Active in this period, not in the one before, and seen earlier.",
+    ),
+    ("In both", "Active in this period and in the one before."),
+    ("Left", "Active in the period before, and not in this one."),
+    ("One day only", "Active on a single day of the last period."),
+    (
+        "Half the days or more",
+        "Active on at least half of the days of the last period: the core.",
+    ),
+    (
         "Days between uses",
         "The middle value, over the people counted, of the mean number of days between two days with a use, with its 95% range.",
     ),

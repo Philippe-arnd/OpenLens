@@ -93,6 +93,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "set_ticket_target",
     "ticket_draft",
     "tickets",
+    "use_shape",
     "user_timeline",
     "verify",
     "vitals",

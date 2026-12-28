@@ -345,6 +345,10 @@ pub(super) enum Command {
     /// JSON): daily, weekly, monthly or not known, with the range, the
     /// sample and the windows that fit. It changes nothing by itself.
     Rhythm(crate::usage::RhythmArgs),
+    /// The shape of use (#1105, JSON): how many people were active on 1, 2
+    /// … N days of the last period, and per period how many are new, back,
+    /// stayed or left.
+    UseShape(crate::usage::ShapeArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

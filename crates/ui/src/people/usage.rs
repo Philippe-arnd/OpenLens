@@ -1,9 +1,10 @@
 //! How people use the app over time, on People › Retention: the app's
-//! rhythm (#1098).
+//! rhythm (#1098) and the shape of use (#1105).
 
-use super::card;
+use super::{card, share_rows};
 use crate::*;
 use openlens_engine::rhythm::{Interval, Rhythm};
+use openlens_engine::use_shape::{Group, Growth, Shape};
 
 /// "Weekly", or "Not known".
 fn word(i: &Interval) -> &'static str {
@@ -61,4 +62,131 @@ pub(super) fn rhythm_card(r: &Rhythm) -> Markup {
             }
         },
     )
+}
+
+/// Bars the active-days curve is drawn with, at most: one per day of a
+/// week, else one per several days.
+const BARS: usize = 7;
+
+/// The curve as (label, people), at most [`BARS`] rows, each of as many
+/// days.
+fn bars(active_days: &[i64]) -> Vec<(String, i64)> {
+    let step = active_days.len().div_ceil(BARS).max(1);
+    active_days
+        .chunks(step)
+        .enumerate()
+        .map(|(i, c)| {
+            let (from, to) = (i * step + 1, i * step + c.len());
+            let label = match (from, to) {
+                (1, 1) => "1 day".to_owned(),
+                (a, b) if a == b => format!("{a} days"),
+                (a, b) => format!("{a} to {b} days"),
+            };
+            (label, c.iter().sum())
+        })
+        .collect()
+}
+
+/// The growth accounting, the latest period first.
+fn growth_table(what: &str, rows: &[Growth]) -> Markup {
+    html! {
+        div.scroll { table {
+            thead { tr {
+                th scope="col" { (what) }
+                (th_num("Active in it"))
+                (th_num("First time"))
+                (th_num("Back again"))
+                (th_num("In both"))
+                (th_num("Left"))
+            } }
+            tbody { @for g in rows.iter().rev() {
+                tr {
+                    th.mono scope="row" { (g.from) " to " (g.to) }
+                    td.num { (compact(g.active)) span.muted { " (" (format!("{:+}", g.change)) ")" } }
+                    td.num { (compact(g.new)) }
+                    td.num { (compact(g.back)) }
+                    td.num { (compact(g.stayed)) }
+                    td.num { (compact(g.left)) }
+                }
+            } }
+        } }
+    }
+}
+
+/// The curves of the roles or the features, one row each.
+fn group_table(what: &str, groups: &[Group]) -> Markup {
+    let half = |g: &Group| -> i64 {
+        let from = g.active_days.len().div_ceil(2).saturating_sub(1);
+        g.active_days.iter().skip(from).sum()
+    };
+    html! {
+        @if !groups.is_empty() {
+            div.scroll { table {
+                thead { tr {
+                    th scope="col" { (what) }
+                    (th_num("Active in it"))
+                    (th_num("One day only"))
+                    (th_num("Half the days or more"))
+                } }
+                tbody { @for g in groups {
+                    tr {
+                        th scope="row" { (g.key) }
+                        td.num { (compact(g.people)) }
+                        td.num { (compact(g.active_days.first().copied().unwrap_or(0))) }
+                        td.num { (compact(half(g))) }
+                    }
+                } }
+            } }
+        }
+    }
+}
+
+/// How many days people are active, and who came and left.
+pub(super) fn shape_card(s: &Shape) -> Markup {
+    card(
+        "shape-h",
+        "The shape of use",
+        html! { span.muted.small { "Periods of " (s.period_days) " days" } },
+        html! {
+            @if s.growth.is_empty() {
+                p.muted { "Nobody was active yet in a whole day: today counts from tomorrow on." }
+            } @else {
+                @for line in &s.sentences { p { (line) } }
+                h3 { "Active days in the last period" }
+                (share_rows(&bars(&s.active_days), s.people as f64))
+                h3 { "Who came and who left" }
+                (growth_table("People, by period", &s.growth))
+                @if let Some(a) = &s.accounts { (growth_table("Accounts, by period", a)) }
+                @if !(s.roles.is_empty() && s.features.is_empty()) {
+                    details.table-view {
+                        summary { "By role and feature" }
+                        (group_table("Role", &s.roles))
+                        (group_table("Feature", &s.features))
+                    }
+                }
+            }
+            p.muted.small {
+                "Whole UTC days, up to yesterday. Active: at least one page view, click or other action."
+                @for n in &s.notes { " " (n) }
+                @if !s.unavailable_days.is_empty() { " " (s.unavailable_days.len()) " older days could not be counted: their events are gone." }
+            }
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bars_keep_everyone_and_stay_few() {
+        for n in [7_usize, 28, 84] {
+            let days: Vec<i64> = (0..n).map(|d| d as i64).collect();
+            let b = bars(&days);
+            assert!(b.len() <= BARS);
+            assert_eq!(b.iter().map(|x| x.1).sum::<i64>(), days.iter().sum::<i64>());
+        }
+        assert_eq!(bars(&[1; 7])[0].0, "1 day");
+        assert_eq!(bars(&[1; 28])[0].0, "1 to 4 days");
+    }
 }

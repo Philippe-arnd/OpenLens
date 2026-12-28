@@ -2,7 +2,7 @@
 //! person, role, feature and UTC day with an interaction. A closed day
 //! comes from its `person_day` rollup when it was rolled up with the map
 //! in force (D-040, D-148), every other day from its events, so nobody is
-//! counted twice. Read by [`crate::rhythm`].
+//! counted twice. Read by [`crate::rhythm`] and [`crate::use_shape`].
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
@@ -49,6 +49,26 @@ impl PersonDays {
         })
     }
 
+    /// Today, in days since 1970 (UTC).
+    pub(crate) fn today(&self) -> i64 {
+        self.now.timestamp().div_euclid(86_400)
+    }
+
+    /// The rows of [`PersonDays::rows`] with an `account` column, from the
+    /// events alone: `person_day` holds no account. `only` is a further
+    /// condition on the events.
+    pub(crate) fn account_rows(&self, f: &Filters, back: i64, only: &str) -> Result<String> {
+        Ok(format!(
+            "SELECT distinct_id, account, role, feature, {day} AS day FROM {src} \
+             WHERE {w} AND {USER} AND {INTERACTION} AND account IS NOT NULL \
+             AND account <> ''{only} \
+             GROUP BY distinct_id, account, role, feature, date",
+            day = epoch_day("min(timestamp)"),
+            src = self.src,
+            w = f.clause_at(back, self.now)?,
+        ))
+    }
+
     /// The rows of the last `back` days with the filters `f`, as a query:
     /// `distinct_id`, `role`, `feature` and `day` (days since 1970, UTC).
     /// The first day of the window is cut at the clock's time of day.
@@ -77,6 +97,12 @@ impl PersonDays {
 }
 
 /// The UTC day (days since 1970) of the timestamp `t`.
-fn epoch_day(t: &str) -> String {
+pub(crate) fn epoch_day(t: &str) -> String {
     format!("CAST(floor(date_part('epoch', {t}) / 86400) AS BIGINT)")
+}
+
+/// The date of a day since 1970, as `YYYY-MM-DD`.
+pub(crate) fn date(day: i64) -> String {
+    DateTime::from_timestamp(day.saturating_mul(86_400), 0)
+        .map_or_else(String::new, |t| t.format("%Y-%m-%d").to_string())
 }

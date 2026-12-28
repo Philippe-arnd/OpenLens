@@ -1,5 +1,7 @@
 //! `openlens-cli rhythm` (#1098, D-226): how often people come back
-//! (`use.rhythm`), through the REST API, as the MCP `rhythm` tool reads it.
+//! (`use.rhythm`), and `openlens-cli use-shape` (#1105, D-227): how many
+//! days they are active, and who came and left (`use.shape`). Both through
+//! the REST API, as the MCP `rhythm` and `use_shape` tools read them.
 
 use openlens_agentkit::query_value;
 
@@ -43,6 +45,51 @@ pub(crate) fn rhythm(c: &Client, a: &RhythmArgs) -> Result<bool, String> {
             ("env", a.env.as_ref()),
             ("role", a.role.as_ref()),
             ("release", a.release.as_ref()),
+        ],
+    );
+    let (status, v) = c.call("GET", &path, None)?;
+    out(&v);
+    Ok(status == 200)
+}
+
+/// The arguments of `openlens-cli use-shape`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct ShapeArgs {
+    /// Project id.
+    #[arg(long, default_value = "default")]
+    project: String,
+    /// The environment to read (production when absent).
+    #[arg(long)]
+    env: Option<String>,
+    /// Only the people with this role.
+    #[arg(long)]
+    role: Option<String>,
+    /// Only this release.
+    #[arg(long)]
+    release: Option<String>,
+    /// Only the use of this feature (its key in the map).
+    #[arg(long)]
+    feature: Option<String>,
+    /// Only the people of this account (at least 3).
+    #[arg(long)]
+    account: Option<String>,
+    /// `week`, `month` or `quarter` (the one that fits the app's rhythm
+    /// when absent).
+    #[arg(long)]
+    period: Option<String>,
+}
+
+/// `GET /api/projects/{project}/use-shape`, printed.
+pub(crate) fn shape(c: &Client, a: &ShapeArgs) -> Result<bool, String> {
+    let path = with_query(
+        format!("/api/projects/{}/use-shape", query_value(&a.project)),
+        &[
+            ("env", a.env.as_ref()),
+            ("role", a.role.as_ref()),
+            ("release", a.release.as_ref()),
+            ("feature", a.feature.as_ref()),
+            ("account", a.account.as_ref()),
+            ("period", a.period.as_ref()),
         ],
     );
     let (status, v) = c.call("GET", &path, None)?;

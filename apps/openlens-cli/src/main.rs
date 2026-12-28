@@ -381,6 +381,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::Rhythm(args) => usage::rhythm(&client()?, args),
+        Command::UseShape(args) => usage::shape(&client()?, args),
         Command::KpiReport {
             project,
             env,
