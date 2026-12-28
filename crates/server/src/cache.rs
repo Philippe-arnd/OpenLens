@@ -131,6 +131,9 @@ pub struct Caches {
     /// Feedback themes (#1127): the last request body sent to the model,
     /// per project (a day; dropped when a person is erased).
     pub(crate) themes_last_sent: Bounded<String, serde_json::Value>,
+    /// The people erased since the start: a themes pass that sees it move
+    /// holds texts that may be gone.
+    pub(crate) themes_erasures: std::sync::atomic::AtomicU64,
     /// Follow-up questions (#1131): each project's targeted surveys that
     /// are on and their members, from the background pass (30 minutes,
     /// so a stalled pass asks nobody; a person erased is removed at once).
@@ -242,6 +245,7 @@ impl Default for Caches {
             ask_briefs: Bounded::new(1_000, 24 * 60 * MIN),
             ask_last_sent: Bounded::new(1_000, 7 * 24 * 60 * MIN),
             themes_last_sent: Bounded::new(1_000, 24 * 60 * MIN),
+            themes_erasures: std::sync::atomic::AtomicU64::new(0),
             cohorts: Bounded::new(1_000, 30 * MIN),
             ip_buckets: Mutex::default(),
             key_buckets: Mutex::default(),

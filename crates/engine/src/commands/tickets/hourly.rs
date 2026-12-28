@@ -4,11 +4,12 @@
 //! the ticket. It measures nothing and concludes nothing.
 
 use chrono::NaiveDate;
-use openlens_meta::Project;
+use openlens_meta::{Meta, Project};
 use serde_json::json;
 
+use super::learning::edit;
 use super::record::{Follow, follow};
-use super::{GitHub, Ticket, load, save};
+use super::{GitHub, Ticket, load};
 use crate::Filters;
 use crate::commands::Host;
 use crate::findings::{MAX_REASON, public_byline, words};
@@ -85,8 +86,8 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
         Vec::new()
     };
     let today = chrono::Utc::now().date_naive();
-    let mut changed = false;
     for t in &mut all {
+        let mut changed = false;
         let Some((n, _)) = t.issue.clone() else {
             continue;
         };
@@ -127,10 +128,30 @@ pub async fn hourly<H: Host>(host: &H, p: &Project) {
                 changed = true;
             }
         }
+        // At once: a restart during the pass does not comment twice.
+        if changed {
+            let _ = keep(host.meta(), &p.id, t);
+        }
     }
-    if changed {
-        save(host.meta(), &p.id, &all);
-    }
+}
+
+/// Store what the pass learned of `t`, on the tickets as they are now: some
+/// may have been recorded while GitHub answered.
+pub(super) fn keep(meta: &Meta, project: &str, t: &Ticket) -> Result<(), String> {
+    edit(meta, project, |all| {
+        let same = |x: &&mut Ticket| x.fp == t.fp && x.created == t.created && x.issue == t.issue;
+        if let Some(x) = all.iter_mut().rfind(same) {
+            if x.closed.is_none() {
+                x.closed.clone_from(&t.closed);
+            }
+            // A release found for another closing day is not this one's.
+            if x.closed == t.closed && t.shipped_in.is_some() {
+                x.shipped_in.clone_from(&t.shipped_in);
+            }
+            x.commented = t.commented;
+        }
+        Ok(())
+    })
 }
 
 /// The day the issue `n` was closed; none while it is open or cannot be

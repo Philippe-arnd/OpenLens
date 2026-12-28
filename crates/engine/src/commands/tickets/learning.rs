@@ -124,8 +124,44 @@ pub(super) fn attach(all: &mut [Ticket], found: &[Finding]) {
     }
 }
 
-/// Store the tickets. What was read from a finding is not kept twice.
+/// Change the tickets as they are now, with what the findings on them say,
+/// and store them, with no other write in between. Tickets or findings that
+/// cannot be read change nothing: the ones stored would be lost.
+///
+/// # Errors
+/// `change`'s own, or what cannot be read or stored, in words.
+pub(super) fn edit<T>(
+    meta: &Meta,
+    project: &str,
+    change: impl FnOnce(&mut Vec<Ticket>) -> Result<T, String>,
+) -> Result<T, String> {
+    let found = findings::on_tickets(meta, project)?;
+    let edited = |json: Option<String>| -> Result<(String, T), String> {
+        let mut all: Vec<Ticket> = match json.as_deref().filter(|j| !j.is_empty()) {
+            Some(j) => serde_json::from_str(j).map_err(|e| {
+                format!("the recorded tickets cannot be read, nothing was changed: {e}")
+            })?,
+            None => Vec::new(),
+        };
+        read_old(&mut all);
+        attach(&mut all, &found);
+        let out = change(&mut all)?;
+        Ok((written(&all)?, out))
+    };
+    meta.edit_project_setting(project, "tickets", edited)
+        .map_err(|e| e.to_string())?
+}
+
+/// Store `all` as the project's tickets.
+#[cfg(test)]
 pub(super) fn save(meta: &Meta, project: &str, all: &[Ticket]) {
+    if let Ok(j) = written(all) {
+        let _ = meta.set_project_setting(project, "tickets", &j);
+    }
+}
+
+/// The tickets as stored. What was read from a finding is not kept twice.
+fn written(all: &[Ticket]) -> Result<String, String> {
     let kept: Vec<Ticket> = all
         .iter()
         .cloned()
@@ -137,9 +173,7 @@ pub(super) fn save(meta: &Meta, project: &str, all: &[Ticket]) {
             t
         })
         .collect();
-    if let Ok(j) = serde_json::to_string(&kept) {
-        let _ = meta.set_project_setting(project, "tickets", &j);
-    }
+    serde_json::to_string(&kept).map_err(|e| e.to_string())
 }
 
 /// What the concluded tickets came to.
