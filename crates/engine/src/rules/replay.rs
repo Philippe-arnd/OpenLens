@@ -14,7 +14,7 @@ use openlens_meta::Project;
 use serde::Serialize;
 
 use super::hours::Hours;
-use super::pass::{Outcome, budget, judge, watching};
+use super::pass::{budget, holds, judge, watching};
 use super::read::{self, Ask, Got, Grid, Slot};
 use super::{Against, Condition, Measure, Rule};
 use crate::commands::Host;
@@ -248,11 +248,7 @@ fn run(rule: &Rule, h: &History, now: DateTime<Utc>) -> Fired {
             } else {
                 hours.open_at(start).is_some_and(|(_, close)| end <= close)
             };
-        let verdict = match judge(rule, got, base).outcome {
-            Outcome::Firing if on => Some(true),
-            Outcome::Ok | Outcome::NoData => Some(false),
-            _ => None,
-        };
+        let verdict = holds(rule, &judge(rule, got, base)).filter(|firing| on || !firing);
         fired.see(end, verdict);
     }
     fired
@@ -372,14 +368,7 @@ pub async fn replay<H: Host>(
             for back in (0..DAYS).rev() {
                 let t = now - Duration::days(back);
                 let c = budget(host.meta(), &p.id, rule, t);
-                f.see(
-                    t,
-                    match c.outcome {
-                        Outcome::Firing => Some(true),
-                        Outcome::Ok | Outcome::NoData => Some(false),
-                        _ => None,
-                    },
-                );
+                f.see(t, holds(rule, &c));
             }
             told(rule, tz, since, now, f)
         }

@@ -203,6 +203,21 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
     c
 }
 
+/// What a check says of the rule's incident: it holds, it is over, or
+/// nothing (`None`: the incident stays as it is). With no request, session
+/// or period to compare with, a problem seen before is not over: an app
+/// that is fully down also has none. A subject that is gone (its success
+/// event, the availability target) ends it.
+pub(crate) fn holds(rule: &Rule, c: &Check) -> Option<bool> {
+    match c.outcome {
+        Outcome::Firing => Some(true),
+        Outcome::Ok => Some(false),
+        Outcome::NoData if rule.measure.sample().is_some() || c.value.is_some() => None,
+        Outcome::NoData => Some(false),
+        _ => None,
+    }
+}
+
 /// Whether the rule fires on something missing: then a time when nothing
 /// could arrive must not be read as silence.
 fn fires_on_absence(rule: &Rule) -> bool {
@@ -215,10 +230,16 @@ fn fires_on_absence(rule: &Rule) -> bool {
 
 /// Whether OpenLens could hear the app long enough, at `now`, for the
 /// rule to say that something is missing: its window, a day at most,
-/// since `deaf` (when it last could not hear).
+/// since `deaf` (when it last could not hear). The figures of a route are
+/// read late, so they are heard later too.
 pub(crate) fn heard(rule: &Rule, now: i64, deaf: Option<i64>) -> bool {
+    let late = if rule.measure == Measure::RouteRequests {
+        read::STATS_LATE
+    } else {
+        0
+    };
     !fires_on_absence(rule)
-        || deaf.is_none_or(|t| now - t >= i64::from(rule.window_minutes.min(1440)) * 60)
+        || deaf.is_none_or(|t| now - t >= i64::from(rule.window_minutes.min(1440)) * 60 + late)
 }
 
 /// When OpenLens last could not hear the app: the server without a
@@ -387,26 +408,31 @@ async fn read_all<H: Host>(
             let Some(mut first) = got.get(i).cloned() else {
                 continue;
             };
-            let base = if compared {
+            let mut base = if compared {
                 got.get(i + 1).cloned()
             } else {
                 None
             };
             // Who never reached the server had a network problem, not the
-            // app's (D-157): left out before the rule is said to fire.
+            // app's (D-157): left out before the rule is said to fire, and
+            // of the period compared as well.
             if m == Measure::FailedRequests
-                && judge(r, &first, base.as_ref()).outcome == Outcome::Firing
-                && let Some(a) = asks.get(i)
+                && (compared || judge(r, &first, None).outcome == Outcome::Firing)
             {
-                let away = crate::reach::read::unreached_users(
-                    host.query(),
-                    &p.id,
-                    a.slot.from,
-                    a.slot.to,
-                )
-                .await
-                .unwrap_or(0);
-                first.value = first.value.map(|v| (v - away as f64).max(0.0));
+                for (got, ask) in [(Some(&mut first), i), (base.as_mut(), i + 1)] {
+                    let (Some(got), Some(a)) = (got, asks.get(ask)) else {
+                        continue;
+                    };
+                    let away = crate::reach::read::unreached_users(
+                        host.query(),
+                        &p.id,
+                        a.slot.from,
+                        a.slot.to,
+                    )
+                    .await
+                    .unwrap_or(0);
+                    got.value = got.value.map(|v| (v - away as f64).max(0.0));
+                }
             }
             out.insert(key.to_owned(), (first, base));
         }
@@ -452,9 +478,9 @@ async fn settle<H: Host>(
     c: &Check,
     at: i64,
 ) {
-    let failing = match c.outcome {
-        Outcome::Firing if on => true,
-        Outcome::Ok | Outcome::NoData => false,
+    let failing = match holds(rule, c) {
+        Some(true) if on => true,
+        Some(false) => false,
         _ => return,
     };
     let name = incident(key);

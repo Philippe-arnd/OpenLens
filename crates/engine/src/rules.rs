@@ -568,7 +568,7 @@ impl Rule {
             return Err("window_minutes: at most 1440 (a day) for a new error".into());
         }
         let h = hours::Hours::of(self);
-        if self.condition == Condition::Nothing {
+        if self.condition == Condition::Nothing || self.measure == Measure::NewError {
             if i64::from(self.window_minutes) * 60 > h.weekly_seconds() {
                 return Err("window_minutes: longer than the time watched in a week".into());
             }

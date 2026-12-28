@@ -167,6 +167,16 @@ fn accounts_that_pay_more_and_less_are_told_apart() {
     let (more, less) = sides(&planted(), None, day(2026, 5, 20));
     assert_eq!(more, ["grows", "returns"]);
     assert_eq!(less, ["shrinks", "leaves"]);
+    // The same price in another currency is neither more nor less.
+    let moved = [
+        SubscriptionChange {
+            currency: "USD".into(),
+            ..sub("a", day(2026, 1, 5), 100.0)
+        },
+        sub("a", day(2026, 4, 5), 100.0),
+    ];
+    let (more, less) = sides(&moved, None, day(2026, 5, 20));
+    assert!(more.is_empty() && less.is_empty(), "{more:?} {less:?}");
     // The seats held now: a canceled subscription holds none.
     let rows = [
         SubscriptionChange {
