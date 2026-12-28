@@ -19,7 +19,7 @@ pub const ID: &str = "invite_id";
 const MAX_INVITE_ID: usize = 100;
 
 /// The SDKs' own properties, the only others kept.
-const KEPT: [&str; 15] = [
+const KEPT: [&str; 16] = [
     "$current_url",
     "$pathname",
     "$environment",
@@ -35,6 +35,8 @@ const KEPT: [&str; 15] = [
     "$variants",
     "$sample",
     "$feature",
+    // Whether a browsing agent sent it (#1094): capture rewrites the value.
+    "$agent",
 ];
 
 /// Whether `event` is one of the two.

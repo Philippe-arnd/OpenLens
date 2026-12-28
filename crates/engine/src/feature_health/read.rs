@@ -15,7 +15,7 @@ use super::{
 };
 use crate::ttfb::{Sample, TtfbBreakdown};
 use crate::vital_parts::PHASES;
-use crate::{Filters, Result, float, int, text};
+use crate::{Filters, Result, USER, float, int, text};
 
 /// The instant that splits the window from the one before.
 fn cut() -> String {

@@ -490,19 +490,19 @@ fn sides(
         now.timestamp_millis() + 1,
         (now - Duration::days(BEHAVIOUR_DAYS)).timestamp_millis(),
     ];
-    // Per account, the largest rise and the largest fall.
-    let mut moved: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+    // Per account, the largest rise, the largest fall, and whether it paid
+    // something then, in any currency.
+    let mut moved: BTreeMap<String, (f64, f64, bool)> = BTreeMap::new();
     for ((_, account), at) in levels(rows, settings, &points).at {
         let (Some(now), Some(then)) = (at.first(), at.get(1)) else {
             continue;
         };
-        if *then > SAME {
-            let e = moved.entry(account).or_default();
-            e.0 = e.0.max(now - then);
-            e.1 = e.1.max(then - now);
-        }
+        let e = moved.entry(account).or_default();
+        e.0 = e.0.max(now - then);
+        e.1 = e.1.max(then - now);
+        e.2 |= *then > SAME;
     }
-    let side = |pick: fn(&(f64, f64)) -> Option<f64>| -> Vec<String> {
+    let side = |pick: fn(&(f64, f64, bool)) -> Option<f64>| -> Vec<String> {
         let mut v: Vec<(f64, &String)> = moved
             .iter()
             .filter_map(|(a, m)| Some((pick(m)?, a)))
@@ -511,8 +511,8 @@ fn sides(
         v.into_iter().take(MAX_SIDE).map(|x| x.1.clone()).collect()
     };
     (
-        side(|m| (m.0 > SAME && m.1 <= SAME).then_some(m.0)),
-        side(|m| (m.1 > SAME && m.0 <= SAME).then_some(m.1)),
+        side(|m| (m.2 && m.0 > SAME && m.1 <= SAME).then_some(m.0)),
+        side(|m| (m.2 && m.1 > SAME && m.0 <= SAME).then_some(m.1)),
     )
 }
 

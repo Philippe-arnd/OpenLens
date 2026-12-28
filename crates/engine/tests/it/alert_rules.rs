@@ -66,7 +66,7 @@ pub(crate) async fn set(
 }
 
 /// One pass at `t`, OpenLens having run until then.
-async fn tick(h: &TestHost, p: &Project, t: DateTime<Utc>) {
+pub(crate) async fn tick(h: &TestHost, p: &Project, t: DateTime<Utc>) {
     let seen = format!("{} 0", t.timestamp());
     h.meta()
         .set_project_setting(&p.id, "alert_rules_pass", &seen)

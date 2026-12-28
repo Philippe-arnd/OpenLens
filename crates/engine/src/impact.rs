@@ -308,12 +308,12 @@ pub async fn reach(
     let all = format!(
         "SELECT count(DISTINCT distinct_id) AS active, \
          count(DISTINCT CASE WHEN feature IN ({list}) THEN distinct_id END) AS users, \
-         count(DISTINCT CASE WHEN feature IN ({list}) THEN account END) AS accounts \
+         count(DISTINCT CASE WHEN feature IN ({list}) THEN nullif(account, '') END) AS accounts \
          FROM {src} WHERE {w} AND {USER}"
     );
     let each = format!(
         "SELECT feature, count(DISTINCT distinct_id) AS users, \
-         count(DISTINCT account) AS accounts \
+         count(DISTINCT nullif(account, '')) AS accounts \
          FROM {src} WHERE {w} AND {USER} AND feature IN ({list}) GROUP BY feature"
     );
     // Only the success events of the features touched.

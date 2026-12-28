@@ -411,6 +411,9 @@ fn name(meta: &Meta, project: &str, all: &mut [Finding]) {
                 f.latest.said.next_step = None;
                 f.latest.said.numbers.clear();
                 f.versions.clear();
+                if let Some(c) = f.closed.as_mut() {
+                    c.reason.clone_from(&f.latest.said.reason);
+                }
             }
         }
     }

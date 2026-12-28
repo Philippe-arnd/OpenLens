@@ -299,6 +299,13 @@ pub(crate) async fn export(
     let person = state.meta.person(&project, &who).ok().flatten();
     let roles = state.meta.role_history(&project, &who).unwrap_or_default();
     let plans = state.meta.plan_history(&project, &who).unwrap_or_default();
+    // An app whose account is one person (#1102): all or nothing, too.
+    let Ok(subscriptions) = state.meta.account_subscriptions(&project, &who) else {
+        return crate::apierr::json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the subscriptions could not be read; try again",
+        );
+    };
     let recordings: Vec<_> = ids
         .iter()
         .flat_map(|i| openlens_replay::list(&state.data_dir, &project, Some(i)).unwrap_or_default())
@@ -321,6 +328,10 @@ pub(crate) async fn export(
         })),
         "role_history": roles.iter().map(|(r, s)| json!({ "role": r, "since": s })).collect::<Vec<_>>(),
         "plan_history": plans.iter().map(|(pl, s)| json!({ "plan": pl, "since": s })).collect::<Vec<_>>(),
+        "subscriptions": subscriptions.iter().map(|x| json!({
+            "subscription": x.subscription, "at": x.at, "plan": x.plan, "amount": x.amount,
+            "currency": x.currency, "months": x.months, "status": x.status, "seats": x.seats,
+        })).collect::<Vec<_>>(),
         "recordings": recordings,
         "events": events,
         "note": "OpenLens never stores IP addresses; page views carry a country, device, browser and OS derived at capture.",

@@ -232,7 +232,20 @@ fn a_sample_under_the_minimum_gives_no_verdict() {
     assert!(c.text.contains("10 sessions"), "{}", c.text);
     assert_eq!(judge(&r, &got(40.0, 50), None).outcome, Outcome::Firing);
     assert_eq!(judge(&r, &got(5.0, 50), None).outcome, Outcome::Ok);
-    assert_eq!(judge(&r, &got(0.0, 0), None).outcome, Outcome::NoData);
+    let c = judge(&r, &got(0.0, 0), None);
+    assert_eq!(c.outcome, Outcome::NoData);
+    assert_eq!(
+        pass::holds(&r, &c),
+        None,
+        "nothing measured is not a recovery"
+    );
+    let gone = Rule {
+        measure: Measure::SuccessEvent,
+        min_sample: 0,
+        ..r
+    };
+    let c = judge(&gone, &Got::default(), None);
+    assert_eq!(pass::holds(&gone, &c), Some(false), "its subject is gone");
 }
 
 #[test]
@@ -290,6 +303,15 @@ fn silence_is_not_read_while_openlens_could_not_hear() {
     assert!(heard(&r, now, None));
     assert!(!heard(&r, now, Some(now - 3600)), "an hour of two");
     assert!(heard(&r, now, Some(now - 7200)));
+    let route = Rule {
+        measure: Measure::RouteRequests,
+        ..r
+    };
+    assert!(
+        !heard(&route, now, Some(now - 7200)),
+        "routes are read late"
+    );
+    assert!(heard(&route, now, Some(now - 7800)));
     let errors = above(Measure::ErrorSessions, 5.0, 0);
     assert!(heard(&errors, now, Some(now)), "errors were heard");
 }

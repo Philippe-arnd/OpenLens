@@ -29,7 +29,7 @@ use crate::deploys::{self, Seen, Status};
 use crate::releases::{
     LIVE_SHARE, PRODUCTION, Release, STAGING, VISITORS, WINDOW_DAYS, visited, visitors_of,
 };
-use crate::{EngineError, Filters, Result, float, int, text};
+use crate::{EngineError, Filters, Result, float, text};
 
 /// The default period, in days, and the longest: release traffic is read
 /// over [`WINDOW_DAYS`].

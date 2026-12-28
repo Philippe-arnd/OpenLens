@@ -104,7 +104,7 @@ impl Against {
 }
 
 /// `Mon to Fri`, `Sat, Sun`: the days in words.
-fn days(list: &[String]) -> String {
+pub(super) fn days(list: &[String]) -> String {
     let on: Vec<usize> = DAYS
         .iter()
         .enumerate()

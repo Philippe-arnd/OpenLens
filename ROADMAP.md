@@ -27,7 +27,7 @@ The first North Star, *a PM's first login shows a populated Focus board that nob
 
 ## Status
 
-Last updated: 2026-12-22. Latest stable release: v0.17.0 (2026-12-22); `main` is on its way to v0.18.0. Each release's notes are in [docs/releases/](docs/releases/), and everything else is in [CHANGELOG.md](CHANGELOG.md).
+Last updated: 2026-12-28. Latest stable release: v0.18.0; `main` is on its way to v0.19.0. Each release's notes are in [docs/releases/](docs/releases/), and everything else is in [CHANGELOG.md](CHANGELOG.md).
 
 | Milestone | Status | Exit check |
 | --- | --- | --- |
@@ -43,11 +43,12 @@ Last updated: 2026-12-22. Latest stable release: v0.17.0 (2026-12-22); `main` is
 | M9 Maintenance on autopilot | 🚧 | ✅ dependencies, security checks, the release train and upgrades of running installs run without a person; ⏳ repository settings only the owner can change (#243) |
 | M10 Polish (v0.3) | ✅ | ✅ every item shipped in v0.3.0–v0.6.0. The release cycle on autopilot (#237) followed in later releases and is closed. |
 | M11 Explore, category parity (v0.4) | ✅ | ✅ every item shipped in v0.3.0–v0.6.0 ([docs/target-app-parity.md](docs/target-app-parity.md)) |
-| M12 The feature map, the product's model | 📋 planned | On the reference apps and Journal, agents write the new keys with no hand edit, and lint and verify check them. The handbook lists every feature. A card, a ticket and a verdict name the outcome they serve. |
-| M13 How's it going? Users' voice in one tap | 📋 planned | A reference app with the check turned on gets answers within the cap. A release whose answers drop is flagged. The card finds a friction planted in testkit. |
-| M14 Agents on both sides | 📋 planned | The reference agent reads `change_brief` before a change. A pull request that touches a feature gets its impact before the merge. A standing order turns a flag off, with an audit entry. A planted agent visit is counted apart. |
-| M15 Fast and honest with a few thousand users | 📋 planned | On planted data, a clear regression is flagged within its first day, at the same false alarm rate as today. A weekly app reads weekly with no setting. Every headline number shows its range and its coverage. |
-| M16 Everything that happens | 📋 planned | A reference app that sends these events shows each view only when its data exists. An internal tool sees no revenue view. |
+| M12 The feature map, the product's model | ✅ | ✅ lint and verify check the new keys, the handbook lists every feature, and cards and tickets name their outcome; ⏳ on real apps, agents write the keys with no hand edit |
+| M13 How's it going? Users' voice in one tap | ✅ | ✅ answers stay within the cap, a release whose answers drop says so, and the planted friction is found (tests); ⏳ a real app with the check on |
+| M14 Agents on both sides | ✅ | ✅ a standing order turns a flag off with an audit entry, and a planted agent visit is counted apart (tests); ⏳ the reference agent reads `change_brief` and a pull request gets its impact on a real app |
+| M15 Fast and honest with a few thousand users | ✅ | ✅ a comparison holds however often it is read, at the false alarm rate announced (simulations), and every headline rate has its range and its coverage. The rhythm is a measure and changes no window by itself (#1098) |
+| M16 Everything that happens | ✅ | ✅ each view shows only when the app sends its data (tests); ⏳ a real app that sends them |
+| M17 OpenLens measures, the agent judges | ✅ | ✅ no judgement constant and no automatic verdict is left ([D-200](docs/decisions/D-200.md)); alerts are facts, or rules the owner chose |
 
 ---
 
@@ -160,7 +161,7 @@ A clean-room pass over the public feature lists of product and web analytics sui
 - ✅ Feature map quality (#240), Ask OpenLens (#244), findings turned into tickets with their effect measured (#245).
 - ✅ Navigation and settings: sections with tabs, breadcrumbs, setup progress, a page per feature, every board card opens its detail, KPI definitions on hover, AI settings, environments by host, Web Vitals explained, idle replays paused (#402–#406, #408–#411).
 
-## M12: The feature map, the product's model 📋
+## M12: The feature map, the product's model ✅
 *Promises: See everything, Know what's next* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/18), [vision](docs/vision.md#bet-1-the-feature-map-becomes-the-products-model-m12)).
 
 No team of people keeps a complete model of its product current, but agents can. The map grows from what the app *is* to what it is *for*, and every reader uses it.
@@ -178,7 +179,7 @@ No team of people keeps a complete model of its product current, but agents can.
 - The handbook lists every feature.
 - A card, a ticket and a verdict name the outcome they serve.
 
-## M13: How's it going? Users' voice in one tap 📋
+## M13: How's it going? Users' voice in one tap ✅
 *Promise: See everything* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/19), [vision](docs/vision.md#bet-2-hows-it-going-users-voice-in-one-tap-m13)).
 
 One optional question with three answers, tied to the session, release, feature, role and account. It is off until the app's team turns it on.
@@ -196,7 +197,7 @@ One optional question with three answers, tied to the session, release, feature,
 - The card finds a friction planted in testkit.
 - Texts stay admin-only and are kept 90 days.
 
-## M14: Agents on both sides 📋
+## M14: Agents on both sides ✅
 *Promises: Know what's next, See everything* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/20), [vision](docs/vision.md#bet-3-agents-on-both-sides-m14)).
 
 The coding agents read OpenLens before they code and before they merge, act within standing orders, and remember. The agents that use the app are told apart from people.
@@ -216,7 +217,7 @@ The coding agents read OpenLens before they code and before they merge, act with
 - A standing order turns a flag off on the next pass, with an audit entry.
 - A planted agent visit is recognised and counted apart.
 
-## M15: Fast and honest with a few thousand users 📋
+## M15: Fast and honest with a few thousand users ✅
 *Promises: Keep it yours, Know what's next* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/21), [vision](docs/vision.md#fast-and-honest-with-a-few-thousand-users-m15)).
 
 No arbitrary windows. Verdicts come as soon as the evidence is clear, never before.
@@ -234,7 +235,7 @@ No arbitrary windows. Verdicts come as soon as the evidence is clear, never befo
 - A weekly app reads weekly with no setting.
 - Every headline number shows its range and its coverage.
 
-## M16: Everything that happens 📋
+## M16: Everything that happens ✅
 *Promise: See everything* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestone/22), [vision](docs/vision.md#everything-that-happens-m16)).
 
 - AI features' outcomes (#1101).
@@ -248,9 +249,22 @@ No arbitrary windows. Verdicts come as soon as the evidence is clear, never befo
 - A reference app that sends these events shows each view only when its data exists.
 - An internal tool sees no revenue view.
 
+## M17: OpenLens measures, the agent judges ✅
+*Promises: Know what's next, Keep it yours* ([milestone](https://github.com/Philippe-arnd/OpenLens/milestones), [D-200](docs/decisions/D-200.md)).
+
+A fixed threshold is wrong for most apps. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean, and that conclusion is kept.
+
+- The principle, and the list of every limit that judged (#1138).
+- Alert rules in the owner's own values, drafted from the app's history, with a page and a step in the setup (#1139 to #1142).
+- Judgement alerts become drafts; alerts on facts stay on (#1143, #1112, #1113).
+- Findings: what the agent or the owner concluded, with an author and a reason (#1144).
+- Releases, tickets, features, accounts, churn, goals and the digest give measures, not verdicts (#1145 to #1150).
+
+**Exit:** no judgement constant is left in the code, and nothing that was a verdict lost its numbers.
+
 ## Next
 Batches A to E of the [Backlog](https://github.com/Philippe-arnd/OpenLens/milestone/12) milestone (#720–#724) are done.
 
-What comes next is M12 to M16, in that order: the owner's priorities come first (the feature map, users' voice, agents), then speed and honesty at small scale, then the rest of what happens. Each issue that changes a window, the map's format, what is captured or what OpenLens may do on its own records its own decision first.
+M12 to M17 ship in v0.19.0. What comes next is to use them on real apps: the exit checks marked ⏳ above, the dogfooding report (#472), and the nightly performance trend (#1107). New work is chosen from what those apps show.
 
 The remaining gaps are in [docs/gaps.md](docs/gaps.md).

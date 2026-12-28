@@ -143,6 +143,26 @@ impl Meta {
         })
     }
 
+    /// Every change recorded for one account, whatever the environment: what
+    /// an export of a person holds when their id is an account (#1102).
+    ///
+    /// # Errors
+    /// When the store fails.
+    pub fn account_subscriptions(
+        &self,
+        project: &str,
+        account: &str,
+    ) -> Result<Vec<SubscriptionChange>> {
+        self.read(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM subscriptions
+                 WHERE project = ?1 AND account = ?2 ORDER BY subscription, at"
+            ))?;
+            let rows = st.query_map(params![project, account], change)?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// Every change of `project`'s subscriptions in `environment`, by
     /// subscription, then oldest first.
     pub fn subscriptions(

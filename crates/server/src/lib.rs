@@ -9,6 +9,7 @@ mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
 mod alert_rules;
+mod alert_rules_page;
 mod alert_send;
 mod alerts;
 mod allowlist;
@@ -222,6 +223,7 @@ pub fn router(state: AppState) -> Router {
         .merge(alert_channels::routes())
         .merge(alert_rules::routes())
         .merge(orders::routes())
+        .merge(alert_rules_page::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
@@ -851,10 +853,7 @@ pub fn network_for_tests(state: &mut AppState, reach: fn() -> bool) {
 /// Make `ask` answer the uptime checks (`(ok, status, ms, error)` for an
 /// address), on a server that always has a network (tests).
 #[doc(hidden)]
-pub fn probe_for_tests(
-    state: &mut AppState,
-    ask: fn(&str) -> (bool, Option<u16>, Option<i64>, Option<String>),
-) {
+pub fn probe_for_tests(state: &mut AppState, ask: fn(&str) -> probes::Found) {
     state.caches = Arc::new(cache::Caches {
         probes: probes::Probes::asking(ask),
         network: network::Network::asking(|| true),

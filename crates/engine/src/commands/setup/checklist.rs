@@ -23,7 +23,7 @@ pub enum By {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProjectStep {
     /// Stable key: `app_url`, `map`, `events`, `roles`, `release`
-    /// (required, in this order, #857), `alerts`, `deploys` (#864),
+    /// (required, in this order, #857), `alerts`, `rules` (#1142), `deploys` (#864),
     /// `source_maps`, `s3`, `smtp`, `ai` (optional).
     pub key: &'static str,
     /// What it is, for a person.
@@ -111,10 +111,22 @@ pub(super) struct Facts {
     /// Alert channels serving the project that failed their last 5
     /// messages (#800): their label or masked target.
     pub(super) alerts_failing: Vec<String>,
+    /// Alert rules someone set (#1142): active, or paused.
+    pub(super) rules: usize,
+    /// The owner said that they want no rule (#1142, D-203), and who
+    /// recorded it.
+    pub(super) rules_declined: Option<String>,
     pub(super) source_maps: bool,
     /// The mood check is on (#1083, D-177): a person approved it.
     pub(super) mood: bool,
     pub(super) instance: InstanceFacts,
+}
+
+impl Facts {
+    /// What deserves an alert was decided: a rule, or none at all (#1142).
+    pub(super) fn rules_settled(&self) -> bool {
+        self.rules > 0 || self.rules_declined.is_some()
+    }
 }
 
 /// Read a project's facts.
@@ -152,6 +164,8 @@ pub(super) fn facts<H: Host>(host: &H, project: &str) -> Facts {
         alerts: (a.email && instance.smtp) || served,
         alerts_inherited: served && !own,
         alerts_failing: crate::commands::alert_channels::routing::failing(meta, project),
+        rules: crate::commands::rules::agreed(meta, project),
+        rules_declined: crate::commands::rules::declined(meta, project).map(|d| d.by),
         source_maps: dir("sourcemaps"),
         mood: crate::commands::mood::is_on(meta, project),
         instance,
@@ -167,6 +181,12 @@ fn how(key: &str, done: bool) -> Option<How> {
         return Some(How {
             tool: "record_release",
             section: "5d. Record each release from the deploy step",
+        });
+    }
+    if key == "rules" {
+        return Some(How {
+            tool: "alert_rules",
+            section: "8h. Alert rules, with your user",
         });
     }
     PROJECT_STEPS
@@ -190,6 +210,17 @@ fn alerts_detail(f: &Facts) -> Option<String> {
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Where the alert rules stand (#1142): how many are set, or who said that
+/// none is wanted.
+fn rules_detail(f: &Facts) -> Option<String> {
+    match (f.rules, &f.rules_declined) {
+        (0, Some(by)) => Some(format!("None wanted, recorded by {by}")),
+        (0, None) => None,
+        (1, _) => Some("1 rule".to_owned()),
+        (n, _) => Some(format!("{n} rules")),
+    }
 }
 
 /// The checklist of project `id` from its facts.
@@ -261,6 +292,14 @@ pub(super) fn checklist(id: &str, name: &str, f: &Facts) -> ProjectSetup {
             false,
             f.alerts,
             alerts_detail(f),
+        ),
+        step(
+            "rules",
+            "Alert rules agreed with your agent",
+            By::Agent,
+            false,
+            f.rules_settled(),
+            rules_detail(f),
         ),
         step(
             "deploys",
@@ -407,6 +446,35 @@ mod tests {
         };
         let s = checklist("a", "Shop", &wired);
         assert!(s.complete() && s.steps.iter().any(|st| st.key == "alerts" && !st.done));
+    }
+
+    /// #1142: the alert rules are an optional step of the agent: a wired
+    /// project stays set up without it, and an owner who wants no rule
+    /// finishes it.
+    #[test]
+    fn the_rules_step_is_optional_and_a_refusal_finishes_it() {
+        let mut f = Facts {
+            events: true,
+            app_url: Some("https://shop.example.com".into()),
+            roles: true,
+            map_version: Some(1),
+            release: true,
+            ..Facts::default()
+        };
+        let rules = |f: &Facts| {
+            let s = checklist("a", "Shop", f);
+            assert!(s.complete() && !s.waiting_on_agent());
+            s.steps.into_iter().find(|st| st.key == "rules")
+        };
+        assert!(rules(&f).is_some_and(|st| {
+            !st.required && !st.done && st.how.is_some_and(|h| h.section.starts_with("8h."))
+        }));
+        f.rules_declined = Some("Ada".into());
+        assert!(rules(&f).is_some_and(|st| {
+            st.done && st.how.is_none() && st.detail.is_some_and(|d| d.contains("Ada"))
+        }));
+        f.rules = 2;
+        assert!(rules(&f).is_some_and(|st| st.detail.as_deref() == Some("2 rules")));
     }
 
     /// #864: the SDK's release tag is the required step; a recorded

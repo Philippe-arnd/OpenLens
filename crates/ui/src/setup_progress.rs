@@ -126,6 +126,12 @@ fn explain(s: &ProjectSetup, key: &str) -> (&'static str, Action) {
                 "Alert channels",
             ),
         ),
+        "rules" => (
+            "What deserves an alert is your choice: when silence is normal, after how long it is a problem, which actions must never fail. Your agent proposes rules from the app's own numbers and asks you.",
+            prompt(format!(
+                "For {name} (OpenLens project `{id}`), agree with me on the alert rules (step 8h of `guide`): read the drafts with the MCP tool `alert_rules` (view `drafts`), ask me the questions of that step with a proposed answer for each, set the rules I confirm with `set_alert_rule`, then tell me in plain words what is watched. If I want none, record it (action `decline`)."
+            )),
+        ),
         "source_maps" => (
             "Errors show the original file and line instead of minified code.",
             prompt(format!(

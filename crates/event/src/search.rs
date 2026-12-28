@@ -5,7 +5,8 @@
 //! plain event: `$results` (a whole number, 0 or more) and, only when
 //! nothing was found, `$text`, what the person searched for. The text of a
 //! search that found something is never kept: nothing reads it. The plain
-//! names `query`, `text` and `results` are folded into those.
+//! names `query`, `text` and `results` are folded into those. Any other plain
+//! property is dropped: under another name it could hold the text.
 //!
 //! The text is personal data, handled like a feedback's (D-116): cut here,
 //! its secrets masked, removed from the files after
@@ -31,7 +32,8 @@ fn count(v: &Value) -> Option<u64> {
 }
 
 /// Clean the properties of a `$search` in place: a valid number of results
-/// is kept, and the text only when that number is 0.
+/// is kept, the text only when that number is 0, and of the rest only the
+/// SDKs' own properties, whose names start with `$`.
 pub fn clean(props: &mut Map<String, Value>) {
     let mut text = None;
     for k in [TEXT, "$query", "query", "text"] {
@@ -40,6 +42,7 @@ pub fn clean(props: &mut Map<String, Value>) {
     }
     let named = props.remove(RESULTS);
     let plain = props.remove("results");
+    props.retain(|k, _| k.starts_with('$'));
     let Some(n) = named.or(plain).as_ref().and_then(count) else {
         return;
     };
@@ -71,15 +74,17 @@ mod tests {
 
     #[test]
     fn only_a_search_with_no_result_keeps_its_text() {
-        let none = cleaned(json!({"query": " export\nto pdf ", "results": "0", "tab": "all"}));
+        let none = cleaned(json!({"query": " export\nto pdf ", "results": "0", "$lib": "web"}));
         assert_eq!(none[TEXT], "export to pdf");
         assert_eq!(none[RESULTS], 0);
-        assert_eq!(none["tab"], "all");
+        assert_eq!(none["$lib"], "web");
         for p in [
             json!({"$text": "secret plan", "$results": 3}),
             json!({"$query": "secret plan"}),
             json!({"text": "secret plan", "$results": -1}),
             json!({"text": "secret plan", "$results": "many"}),
+            json!({"q": "secret plan", "$results": 3}),
+            json!({"term": "secret plan", "$results": 0}),
         ] {
             let p = Value::Object(cleaned(p)).to_string();
             assert!(!p.contains("secret plan"), "{p}");

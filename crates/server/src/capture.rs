@@ -445,7 +445,8 @@ pub(crate) async fn capture(
     } else {
         // Browsing agents (#1094, D-233), after the host rules: only what
         // would have been production moves.
-        let signed = crate::signed_agent::read(&state, &headers, &uri).await;
+        let signed =
+            crate::signed_agent::read(&state, &headers, &uri, client_ip(&peer, &headers)).await;
         crate::agent_visitors::mark(&mut normalized.events, signed.as_ref());
     }
     crate::cookieless::resolve(&state, &mut normalized.events, &peer, &headers);

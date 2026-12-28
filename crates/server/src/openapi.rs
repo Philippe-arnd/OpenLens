@@ -10,9 +10,10 @@ mod document;
 pub(crate) use document::{document, serve};
 
 mod agents;
+mod rules;
 
 /// `(method, path, scope, summary)` of every API route, with those of
-/// [`agents::ROUTES`].
+/// [`agents::ROUTES`] and [`rules::ROUTES`].
 pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "GET",
@@ -199,30 +200,6 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/tickets",
         "write",
         "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens measures its effect. OpenLens opens no issue.",
-    ),
-    (
-        "GET",
-        "/api/projects/{project}/findings",
-        "read",
-        "What the agents and the owner concluded (#1144), by the priority they gave, then the latest: conclusion, reason, numbers read when it was written, author, date, and what changed since. `id` gives one with every version, `kind` and `subject` filter, `closed=true` adds the closed ones, `limit` 1 to 200 (default 50). `last_analysis` says when and by whom.",
-    ),
-    (
-        "POST",
-        "/api/projects/{project}/findings",
-        "write",
-        "Record a conclusion (`kind`: release, ticket, feature, account or app; `subject`, `environment`, `conclusion`, `reason`, optional `priority`, `next_step`, `reads`). OpenLens reads the numbers itself from the `reads` named. One open finding per release, ticket, feature and account.",
-    ),
-    (
-        "POST",
-        "/api/projects/{project}/findings/{finding}/revise",
-        "write",
-        "Write a new version of an open finding (`conclusion`, `reason`, optional `priority`, `next_step`, `reads`), with its numbers read again. The earlier versions stay.",
-    ),
-    (
-        "POST",
-        "/api/projects/{project}/findings/{finding}/close",
-        "write",
-        "Close a finding, with its `reason`. It stays readable.",
     ),
     (
         "GET",
@@ -454,39 +431,21 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
-        "/api/projects/{project}/alert-rules",
-        "read",
-        "Alert rules (#1139): `rules` with key, `state` (`draft`, `active`, `paused`, `dismissed`), the rule in `words` and its fields (`rule`), who changed it last (`by`), when and why (`reason`), its last `check` (`outcome`: `ok`, `firing`, `small_sample`, `no_data`, `outside_hours`, `not_read`, `not_heard`; `value`, `base`, `sample`, `text`), `last_fired` and whether it is `firing`; `max`, the most a project may have.",
-    ),
-    (
-        "PUT",
-        "/api/projects/{project}/alert-rules/{key}",
-        "write",
-        "Create a rule or change the fields sent, over the stored ones (`null` clears one). `reason` is required. Fields: `state` (`active`, the default of a new rule, or `draft`), `measure` (`events`, `active_users`, `error_sessions`, `failed_requests`, `route_5xx`, `route_p95`, `route_requests`, `dependency_failures`, `success_event`, `web_vital`, `error_budget`, `new_error`), `subject` (a route `POST /api/orders`, a host, a feature key, a Web Vital), `condition` (`above`, `below`, `nothing`, `rises`, `falls`), `value`, `against` (`previous`, `day`, `week`), `window_minutes` (5 to 10080), `min_sample`, `from_hour`, `to_hour`, `days` (`mon` to `sun`), `tz` (required with hours or days), `wait_minutes`, `urgent` (not held by quiet hours). Production only. The author is the token's.",
-    ),
-    (
-        "DELETE",
-        "/api/projects/{project}/alert-rules/{key}",
-        "write",
-        "Remove a rule (`?reason=`, required); its history is kept and restores it.",
-    ),
-    (
-        "POST",
-        "/api/projects/{project}/alert-rules/{key}/pause",
-        "write",
-        "Pause a rule: `reason`, and `until` (RFC 3339 or YYYY-MM-DD HH:MM in UTC) or `minutes`; neither: until `state: active` is sent. It sends nothing meanwhile and resumes by itself at the end.",
-    ),
-    (
-        "POST",
-        "/api/projects/{project}/alert-rules/{key}/restore",
-        "write",
-        "Undo a change (`change`, an id of the history; the last one by default): the value before it comes back. Undoing a creation removes the rule (answers null), undoing a removal brings it back.",
-    ),
-    (
-        "GET",
         "/api/projects/{project}/alert-rule-history",
         "read",
         "The last 50 changes of the rule `?key=` (of every rule without it), newest first: id, key, `at`, `by`, `action`, `reason`, the rule `before` and `after` in words, and the fields that `moved` with both values.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rule-drafts",
+        "read",
+        "Rules to choose from (#1141): the drafts stored, then those the app's last 28 days suggest: `key`, `words`, the fields (`rule`), the numbers behind it (`evidence`) and its `replay` (`times` it would have fired, over `days`, the latest `firings` with their dates; `read` false and a `note` when it says nothing). Under 14 days of history the values are left empty. `?tz=` for the hours and dates, `?dismissed=true` for the refused ones too. `complete` is false when the time ran out. Nothing is stored or sent.",
+    ),
+    (
+        "GET",
+        "/api/projects/{project}/alert-rule-replay",
+        "read",
+        "How often a rule would have fired over the last 28 days: `?fields=` (a JSON object, as the PUT takes it, 4096 bytes at most) over the rule or draft `?key=`, or over a new rule. Answers the rule in `words`, its fields, a sentence (`text`) and the `replay`. `?tz=` for the dates.",
     ),
     (
         "GET",

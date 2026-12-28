@@ -255,7 +255,8 @@ mod tests {
     #[test]
     fn an_app_that_sends_nothing_about_teams_sees_nothing_new() {
         let known = vec![("acme".to_owned(), None, 4)];
-        let (accounts, small) = assemble(&known, &BTreeMap::<String, Activity>::new());
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let (accounts, small) = assemble(&known, &BTreeMap::<String, Activity>::new(), today);
         let mut list = Accounts {
             accounts,
             small,

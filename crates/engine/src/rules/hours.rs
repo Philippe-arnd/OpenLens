@@ -118,6 +118,20 @@ impl Hours {
             .find(|(a, b)| *a <= t && t < *b)
     }
 
+    /// When the hours last started, at `t` or before; none when they never
+    /// stop.
+    #[must_use]
+    pub fn last_opening(&self, t: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        if self.always() {
+            return None;
+        }
+        let today = t.with_timezone(&self.tz).date_naive();
+        (0..=BACK_DAYS)
+            .filter_map(|d| self.span(today - Duration::days(d)))
+            .map(|(a, _)| a)
+            .find(|a| *a <= t)
+    }
+
     /// The instant since which `secs` seconds were watched, up to `t`:
     /// the time outside the hours is not counted. None when that is more
     /// than the last two weeks hold.
