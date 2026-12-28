@@ -64,6 +64,7 @@ mod otlp;
 mod password;
 mod portfolio;
 mod privacy;
+mod probes;
 mod proxies;
 mod purge;
 pub use purge::sweep_deleted_projects;
@@ -448,7 +449,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             }
         }
     });
-    // Alerts: every minute; probes can be slow, so each round is its own task.
+    // Alerts: every minute; a round can be slow, so each is its own task.
     let st = state.clone();
     let mut t = every(Duration::from_secs(60), Duration::from_secs(60));
     tokio::spawn(async move {
@@ -833,6 +834,20 @@ pub async fn alert_tick(state: &AppState, minute: u64) {
 pub fn network_for_tests(state: &mut AppState, reach: fn() -> bool) {
     state.caches = Arc::new(cache::Caches {
         network: network::Network::asking(reach),
+        ..cache::Caches::default()
+    });
+}
+
+/// Make `ask` answer the uptime checks (`(ok, status, ms, error)` for an
+/// address), on a server that always has a network (tests).
+#[doc(hidden)]
+pub fn probe_for_tests(
+    state: &mut AppState,
+    ask: fn(&str) -> (bool, Option<u16>, Option<i64>, Option<String>),
+) {
+    state.caches = Arc::new(cache::Caches {
+        probes: probes::Probes::asking(ask),
+        network: network::Network::asking(|| true),
         ..cache::Caches::default()
     });
 }

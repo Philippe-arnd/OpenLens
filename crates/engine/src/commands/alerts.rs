@@ -611,6 +611,11 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
     }
 }
 
+/// How old the check before may be to count as "in a row", in seconds:
+/// several minutes, so a late or skipped round does not hide an outage
+/// (#1158); past it, the app counts as not checked meanwhile.
+const IN_A_ROW: i64 = 600;
+
 /// Record a probe of production's app address and say whether it is
 /// down: after two failed checks in a row; up after one success.
 pub fn record_probe(
@@ -623,7 +628,7 @@ pub fn record_probe(
 ) -> bool {
     let now = chrono::Utc::now().timestamp();
     let _ = meta.record_check(project, now, ok, code, ms, err);
-    let recent = meta.checks(project, now - 150).unwrap_or_default();
+    let recent = meta.checks(project, now - IN_A_ROW).unwrap_or_default();
     recent.len() >= 2 && recent.iter().rev().take(2).all(|c| !c.1)
 }
 
