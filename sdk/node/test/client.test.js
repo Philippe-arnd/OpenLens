@@ -406,6 +406,54 @@ test("a server that never answers does not hold the app", async () => {
   assert.deepEqual(errors, Array(4).fill("TimeoutError"));
 });
 
+test("an answer whose body never comes does not hold the app, with the app's own fetch too", async () => {
+  const s = await server((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"flags":');
+  });
+  const errors = [];
+  const urls = [];
+  const own = (url, init) => {
+    urls.push(String(url));
+    return fetch(url, init);
+  };
+  for (const opts of [{}, { fetch: own }]) {
+    const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", token: "olt_t", timeout: 100, flushInterval: 60000, onError: (e) => errors.push(e.name), ...opts });
+    assert.equal(await ol.isEnabled("beta", "u1"), false);
+    // The status is all these need.
+    assert.equal(await ol.checkIn("nightly-export"), true);
+    assert.equal(await ol.subscription({ account: "acme", amount: 1, currency: "EUR", status: "active" }), true);
+    ol.capture("u1", "invoice_sent");
+    await ol.shutdown();
+  }
+  s.closeAllConnections();
+  s.close();
+  assert.deepEqual(errors, Array(2).fill("TimeoutError"));
+  assert.equal(urls.length, 4, "each call went through the app's fetch");
+});
+
+test("a redirect to another host does not get the subscription token", async () => {
+  const seen = [];
+  const other = await server((req, res) => {
+    seen.push(req.headers);
+    res.end("{}");
+  });
+  const s = await server((req, res) => {
+    seen.push(req.headers);
+    res.writeHead(307, { location: `http://127.0.0.1:${other.address().port}/` }).end();
+  });
+  const ol = new OpenLens({ host: `http://localhost:${s.address().port}`, key: "pk_t", token: "olt_t", flushInterval: 60000 });
+  await ol.subscription({ account: "acme", amount: 1, currency: "EUR", status: "active" });
+  await ol.shutdown();
+  for (const x of [s, other]) {
+    x.closeAllConnections();
+    x.close();
+  }
+  assert.equal(seen[0].authorization, "Bearer olt_t");
+  assert.equal(seen.length, 2, "the redirect was followed");
+  assert.ok(!JSON.stringify(seen[1]).includes("olt_t"));
+});
+
 test("checkIn posts the slug with the key in a header, and never throws", async () => {
   const got = [];
   const s = await server((req, res) => {

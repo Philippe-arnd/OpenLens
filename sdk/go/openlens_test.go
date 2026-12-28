@@ -206,6 +206,33 @@ func TestSubscription(t *testing.T) {
 	}
 }
 
+func TestRedirectDoesNotCarryTheToken(t *testing.T) {
+	var mu sync.Mutex
+	var auth []string
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		auth = append(auth, r.Header.Get("authorization"))
+	}))
+	defer other.Close()
+	to := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, to, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	ol, err := New(Config{Host: srv.URL, Key: "pk_t", Token: "olt_t", FlushInterval: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	ol.Subscription(context.Background(), SubscriptionChange{Account: "acme", Amount: 1, Currency: "EUR", Status: "active"})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(auth) != 1 || auth[0] != "" {
+		t.Fatalf("the other host got %q", auth)
+	}
+}
+
 func TestDetectRelease(t *testing.T) {
 	sha := "0123456789abcdef0123456789abcdef01234567"
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
