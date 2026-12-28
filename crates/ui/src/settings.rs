@@ -150,8 +150,8 @@ fn effect_tone(word: &str) -> &'static str {
 
 /// Tickets and the learning log (#245, #551): an empty state until the
 /// first ticket, else the tickets as a table; then the GitHub connection
-/// as a form card (instance admins, D-254). OpenLens creates no ticket (D-166): the agent
-/// files the issue and records its link, and it shows here.
+/// as a form card (instance admins, D-254). OpenLens creates no ticket
+/// (D-166): the agent files the issue and records its link, and it shows here.
 pub fn tickets(
     p: &ProjectInfo<'_>,
     rows: &[TicketRow],
