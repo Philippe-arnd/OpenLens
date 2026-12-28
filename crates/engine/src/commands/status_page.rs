@@ -532,13 +532,15 @@ impl Public {
 }
 
 /// The component an incident rule is about, and whether the rule takes it
-/// down (`down`, `traffic`) or only degrades it (`failing`).
+/// down (`down`, the probe) or only degrades it (`failing`). Missing
+/// traffic says nothing about a component (#1151, D-196): it stays an
+/// internal alert.
 fn incident_component(rule: &str) -> Option<(&str, &'static str)> {
     match split_incident_rule(rule) {
         Some((env, "down")) => Some((env, "down")),
         Some(_) => None,
         None => match rule {
-            "down" | "traffic" => Some((PRODUCTION, "down")),
+            "down" => Some((PRODUCTION, "down")),
             "failing" => Some((PRODUCTION, "degraded")),
             _ => None,
         },

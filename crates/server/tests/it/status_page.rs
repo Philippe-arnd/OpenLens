@@ -182,6 +182,37 @@ async fn the_page_shows_the_incident_and_the_bars_and_nothing_from_inside() {
     assert_eq!(r.status(), StatusCode::NOT_FOUND);
 }
 
+/// Missing traffic is an internal alert (#1151, D-196): the page, its
+/// JSON, its badge and the project's status all say the app works, and the
+/// incident closes by itself once the hour has no usual level.
+#[tokio::test]
+async fn an_open_traffic_incident_does_not_take_the_app_down() {
+    let h = harness();
+    let m = h.state.meta.clone();
+    let now = chrono::Utc::now().timestamp();
+    for k in 0..10 {
+        m.record_check("default", now - 60 * k, true, Some(200), Some(80), None)
+            .unwrap();
+    }
+    m.start_incident("default", "traffic", now - 7200, "no event for 60 min")
+        .unwrap();
+    let (s, _) = put(&h, turn_on()).await;
+    assert_eq!(s, StatusCode::OK);
+    let json = body_text(anonymous(&h, "/status/acme.json", None).await).await;
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["state"], "operational", "{json}");
+    assert_eq!(v["incidents"].as_array().map(Vec::len), Some(0), "{json}");
+    let html = body_text(anonymous(&h, "/status/acme", None).await).await;
+    assert!(html.contains("Everything is working"), "{html}");
+    let badge = body_text(anonymous(&h, "/status/acme/badge.svg", None).await).await;
+    assert!(badge.contains("operational"), "{badge}");
+    let inside = body_text(get(&h, "/api/projects/default/status", None, true).await).await;
+    assert!(inside.contains(r#""state":"up""#), "{inside}");
+    // Every fifth minute the traffic is read: no history, no usual level.
+    openlens_server::alert_tick(&h.state, 10).await;
+    assert!(m.open_incident("default", "traffic").unwrap().is_none());
+}
+
 async fn call_api(
     h: &Harness,
     uri: &str,

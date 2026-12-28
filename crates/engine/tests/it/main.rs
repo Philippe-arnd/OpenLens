@@ -41,6 +41,7 @@ mod sql_quote;
 mod stats_windows;
 mod status_page;
 mod stored_totals;
+mod traffic;
 mod typed_facts;
 mod uptime_days;
 mod uptime_one_definition;

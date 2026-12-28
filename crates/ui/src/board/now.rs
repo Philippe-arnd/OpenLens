@@ -28,18 +28,13 @@ fn since(t: i64, tz: &str) -> String {
     })
 }
 
-/// The app: up, down, traffic stopped, under maintenance, or not watched.
+/// The app: up, down, under maintenance, or not watched. Missing traffic
+/// is an open incident, not an outage (#1151, D-196).
 fn app(pid: &str, s: &openlens_engine::commands::alerts::Status, tz: &str) -> Cell {
     let at = s.since.map(|t| since(t, tz)).unwrap_or_default();
     let uptime = format!("/p/{pid}/uptime");
     let (tone, word, detail, href) = match s.state {
         "up" => ("good", "Up", "Its checks pass".to_owned(), uptime),
-        "down" if !s.open.iter().any(|o| o.0 == "down") => (
-            "bad",
-            "Traffic stopped",
-            format!("No traffic since {at}"),
-            uptime,
-        ),
         "down" => ("bad", "Down", format!("Down since {at}"), uptime),
         "maintenance" => (
             "warn",
@@ -212,7 +207,7 @@ fn incidents(pid: &str, s: &openlens_engine::commands::alerts::Status) -> Cell {
     let (tone, word, detail) = if n == 0 {
         ("good", "None".to_owned(), "No open incident".to_owned())
     } else {
-        let outage = s.open.iter().any(|o| o.0 == "down" || o.0 == "traffic");
+        let outage = s.open.iter().any(|o| o.0 == "down");
         let mut detail = kinds
             .iter()
             .take(3)

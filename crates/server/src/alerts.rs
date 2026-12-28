@@ -263,22 +263,17 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
             .await;
         }
         Box::pin(cmd::flush_queue(state, &p.id, &s)).await;
-        if s.traffic
-            && minute.is_multiple_of(5)
-            && let Some((stopped, cause)) =
-                Box::pin(cmd::traffic_stopped(
-                    &state.query,
-                    &p.id,
-                    state.caches.network.last_offline(),
-                ))
-                .await
-            // No event can arrive without a network (#1162).
-            && !(stopped && unmeasured(state, false, None).await)
-        {
-            Box::pin(cmd::track(
-                state, &p.id, &p.name, "traffic", stopped, &cause, 0,
+        if s.traffic && minute.is_multiple_of(5) {
+            let seen = Box::pin(cmd::traffic_stopped(
+                &state.query,
+                &p.id,
+                state.caches.network.last_offline(),
             ))
             .await;
+            // No event can arrive without a network (#1162).
+            if !(seen.stopped() && unmeasured(state, false, None).await) {
+                Box::pin(cmd::track_traffic(state, &p, &seen)).await;
+            }
         }
     }
 }

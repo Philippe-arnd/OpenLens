@@ -192,3 +192,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-188](D-188.md) | 2026-12-28 | The change brief (`features.brief`, MCP `change_brief`, `GET …/brief`): for a feature, the files of a change or both, what its users meet in one bounded read (5 features in full), found through the map's `paths`; counts only, no error message (#1088) | accepted |
 | [D-189](D-189.md) | 2026-12-28 | Secrets in captured errors are masked at ingestion, by shape and by name (#1161) | accepted |
 | [D-190](D-190.md) | 2026-12-28 | A probe that fails while the server has no network is not recorded, and *traffic stopped* waits (#1162) | accepted |
+| [D-196](D-196.md) | 2026-12-28 | Missing traffic never shows an app as down: only the probe does; *traffic stopped* stays an internal alert, needs 3 regular weeks of 4 and closes with no message once the hour has no usual level (#1151) | accepted |
