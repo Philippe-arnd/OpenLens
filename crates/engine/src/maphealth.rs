@@ -68,7 +68,7 @@ impl Numbers {
         Self {
             n,
             of: Some(of),
-            share: (of > 0).then(|| n as f64 / of as f64),
+            share: (of > 0).then_some(n as f64 / of as f64),
             share_range: Range::of(n, of),
             expected: None,
         }
