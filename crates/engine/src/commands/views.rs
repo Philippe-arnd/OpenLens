@@ -14,7 +14,7 @@ pub use super::insights::{Insights, InsightsInput};
 
 use super::explore::{Breakdown, BreakdownInput, breakdown_report};
 use super::{Access, Caller, Command, Error, Host};
-use crate::{Board, EngineError, Filters, Window};
+use crate::{EngineError, Filters, FullBoard, Window};
 
 /// The suggestions `featuremap.suggestions` lists when no limit is asked.
 pub const DEFAULT_SUGGESTIONS: u64 = 10;
@@ -105,16 +105,16 @@ async fn health<H: Host>(host: &H, project: &str, f: &Filters) -> Result<Value, 
     as_value(&h)
 }
 
-/// The project and its board for these filters.
+/// The project and its whole board for these filters.
 pub(super) async fn board_of<H: Host>(
     host: &H,
     project_id: &str,
     f: &Filters,
-) -> Result<(Project, Board), Error> {
+) -> Result<(Project, FullBoard), Error> {
     let p = project(host, project_id).await?;
     let map = host.feature_map(&p.id).await;
     let b = host
-        .board(&p.id, f, map.as_ref().map(|(m, v)| (m, *v)))
+        .full_board(&p.id, f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(unavailable)?;
     Ok((p, b))

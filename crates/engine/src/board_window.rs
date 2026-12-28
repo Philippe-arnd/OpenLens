@@ -94,7 +94,12 @@ pub(crate) struct Resolved {
     pub current: Span,
     /// The same length before it.
     pub previous: Span,
+    /// The environment's [`NEWEST`] newest releases, newest first.
+    pub newest: Vec<ReleaseMarker>,
 }
+
+/// How many of the newest releases a board names.
+pub(crate) const NEWEST: usize = 5;
 
 /// The window of the period blocks `f` asks for at `now`; none: the
 /// fixed windows. The default window and a past release's need no
@@ -128,14 +133,23 @@ pub(crate) async fn resolve(
         }
         (None, _) => window(now),
     };
-    r.window.releases = rs
-        .releases
-        .iter()
-        .filter(|x| x.environment == f.environment)
-        .map(|x| x.release.clone())
-        .collect();
+    // `releases` lists them newest first.
+    let ours = || {
+        rs.releases
+            .iter()
+            .filter(|x| x.environment == f.environment)
+    };
+    r.window.releases = ours().map(|x| x.release.clone()).collect();
+    r.newest = ours().take(NEWEST).map(marker).collect();
     r.window.releases_in_window = markers(&rs.releases, &f.environment, &f.tz, r.current, now);
     Ok(Some(r))
+}
+
+fn marker(r: &Release) -> ReleaseMarker {
+    ReleaseMarker {
+        release: r.release.clone(),
+        first_seen: r.first_seen.clone(),
+    }
 }
 
 /// Whether a release in `state` counts as one that went out, for a
@@ -164,15 +178,7 @@ pub(crate) fn markers(
         .filter(|r| r.environment == environment && marker_state(r.state))
         .filter_map(|r| Some((parse_local(&r.first_seen, tz)?, r)))
         .filter(|(t, _)| *t >= from && *t <= to)
-        .map(|(t, r)| {
-            (
-                t,
-                ReleaseMarker {
-                    release: r.release.clone(),
-                    first_seen: r.first_seen.clone(),
-                },
-            )
-        })
+        .map(|(t, r)| (t, marker(r)))
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));
     out.into_iter().map(|(_, m)| m).collect()
@@ -233,6 +239,7 @@ pub(crate) fn window(now: DateTime<Utc>) -> Resolved {
             start: 2 * len,
             end: len,
         },
+        newest: Vec::new(),
     }
 }
 

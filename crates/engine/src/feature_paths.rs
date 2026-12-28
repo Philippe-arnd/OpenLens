@@ -1,9 +1,10 @@
 //! What left the board for the pages that own it (#620): one feature's
-//! declared funnel and its paths to its success event, for its page, and
-//! the full roles × features matrix, for the Feature map. Both read the
-//! same rows as the board's blocks did (people rows, `session_feature_day`
-//! and `success_day` for the closed days rolled with the map in force, the
-//! events for the rest), over the board's fixed 30 days.
+//! declared funnel, its paths to its success event and its task time
+//! (#1198), for its page, and the full roles × features matrix, for the
+//! Feature map. Both read the same rows as the board's blocks did (people
+//! rows, `session_feature_day` and `success_day` for the closed days rolled
+//! with the map in force, the events for the rest), over the board's fixed
+//! 30 days.
 
 use super::*;
 
@@ -98,6 +99,31 @@ pub async fn feature_paths(
         funnel: funnels.into_iter().next(),
         journeys,
     })
+}
+
+/// How long the tasks of the feature `key` of `m` take, last 30 days: none
+/// without a success event or a completed task, or when the median task
+/// lasts no time at all, since its success event then fires with its entry
+/// (#612). Read apart from [`feature_paths`], so that one that fails leaves
+/// the other on the feature's page.
+///
+/// # Errors
+/// A failed query, or a filter that is not acceptable.
+pub async fn feature_task_time(
+    q: &QueryEngine,
+    project: &str,
+    m: &FeatureMap,
+    f: &Filters,
+    key: &str,
+) -> Result<Option<TaskTime>> {
+    let successes: Vec<(String, String)> = m
+        .features
+        .iter()
+        .filter(|x| x.key == key)
+        .filter_map(|x| Some((x.key.clone(), x.success.clone()?)))
+        .collect();
+    let times = tasks::task_times(q, project, Some(m), f, &successes).await?;
+    Ok(times.into_iter().find(|t| t.median_secs > 0.0))
 }
 
 /// [`RoleMatrix`] for the map `m` (`version`: the stored version it is,

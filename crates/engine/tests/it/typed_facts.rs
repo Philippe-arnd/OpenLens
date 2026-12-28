@@ -159,7 +159,7 @@ async fn the_board_churn_line_agrees_with_the_churn_page() {
         .await
         .unwrap();
     let b = openlens_engine::board(&q, "p", &f, None).await.unwrap();
-    let line = b.churn.unwrap();
+    let line = b.home.churn.unwrap();
     assert!(page.churned_recent > 0, "the seed has users who left");
     assert_eq!(
         (line.active_at_start, line.churned_recent, line.median_days),
@@ -179,6 +179,7 @@ async fn the_board_churn_line_is_reused_until_it_is_an_hour_old() {
     let first = openlens_engine::board(&q, "p", &f, None)
         .await
         .unwrap()
+        .home
         .churn
         .unwrap();
     let (mut w, _) = Writer::open(d.path(), FlushPolicy::default()).unwrap();
@@ -206,6 +207,7 @@ async fn the_board_churn_line_is_reused_until_it_is_an_hour_old() {
     let again = openlens_engine::board(&q, "p", &f, None)
         .await
         .unwrap()
+        .home
         .churn
         .unwrap();
     assert_eq!(
@@ -219,6 +221,7 @@ async fn the_board_churn_line_is_reused_until_it_is_an_hour_old() {
     let fresh = openlens_engine::board(&q, "p", &other, None)
         .await
         .unwrap()
+        .home
         .churn
         .unwrap();
     assert_eq!(fresh.churned_recent, page.churned_recent);
@@ -274,6 +277,7 @@ async fn boards_filtered_by_role_share_one_churn_line() {
     let all = openlens_engine::board(&q, "p", &by(None), None)
         .await
         .unwrap()
+        .home
         .churn
         .unwrap();
     // c0 comes back after the board: the filtered boards read the
@@ -284,6 +288,7 @@ async fn boards_filtered_by_role_share_one_churn_line() {
         let b = openlens_engine::board(&q, "p", &by(*role), None)
             .await
             .unwrap()
+            .home
             .churn
             .unwrap();
         assert_eq!(line(&b), *page, "{role:?}");

@@ -7,7 +7,7 @@ use openlens_meta::Project;
 
 use super::super::Host;
 use super::Parts;
-use crate::Board;
+use crate::FullBoard;
 use crate::candidates::Candidate;
 use crate::insights::found::{KINDS, kind_of};
 use crate::outcomes::card_feature;
@@ -22,7 +22,7 @@ const LINES: usize = 6;
 pub(super) async fn draft<H: Host>(
     host: &H,
     p: &Project,
-    b: &Board,
+    b: &FullBoard,
     map: Option<&FeatureMap>,
     base: &str,
     subject: &str,

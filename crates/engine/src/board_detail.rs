@@ -1,0 +1,353 @@
+//! The parts of the board its home page does not show (#1198, D-263): the
+//! comparisons, retention and returning users, the releases table, the
+//! journeys, the declared funnels, the task times, the users per role and
+//! feature, and why a Web Vital is not good. They took half of a board's
+//! time, so a board is computed without them, and they are computed when a
+//! page, the API, Ask, a ticket or an agent asks for the whole board
+//! ([`FullBoard`]).
+//!
+//! The type says which board a caller holds: [`Board`] has no field for
+//! these parts, so one that was not computed never reads as "nothing
+//! there".
+
+use super::*;
+use crate::ranges::Range;
+
+/// What the home page of the board does not show.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Detail {
+    /// The vitals that are not good, explained: worst pages and what to do.
+    pub vitals_why: Vec<VitalReport>,
+    /// Weekly retention cohorts (first-seen week × weeks later).
+    pub retention: Vec<RetentionRow>,
+    /// The retention line (#619): week-N return of the oldest and newest
+    /// complete cohorts of `retention`, and which way it went.
+    pub retention_trend: Option<RetentionTrend>,
+    /// Task durations per declared feature with a success event.
+    pub task_times: Vec<TaskTime>,
+    /// Distinct users per (role, feature) over the board's window (30 days
+    /// without one), ignoring the role filter.
+    pub role_features: Vec<(String, String, i64)>,
+    /// Latest releases, newest first, with their numbers over 90 days.
+    pub releases: Vec<ReleaseRow>,
+    /// Every comparison made with the board, for `insights` and
+    /// `tickets.draft` (#1149, D-218).
+    #[serde(skip)]
+    pub compared: candidates::Compared,
+    /// How many people retention can be judged on.
+    pub readiness: Readiness,
+    /// Frequent paths into each feature's success event.
+    pub journeys: Vec<Journey>,
+    /// Funnels from the feature map's declared steps.
+    pub funnels: Vec<Funnel>,
+    /// Users back in the last 30 days after being inactive for longer than
+    /// the churn window: [`Users::resurrected`] of the whole board.
+    #[serde(skip)]
+    pub resurrected: i64,
+}
+
+/// The whole board: what its home page shows, and [`Detail`]. As JSON, one
+/// object with the fields of both (`GET /api/projects/{id}/board`).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct FullBoard {
+    /// What the home page shows.
+    #[serde(flatten)]
+    pub home: Board,
+    /// The rest.
+    #[serde(flatten)]
+    pub detail: Detail,
+}
+
+impl FullBoard {
+    /// The whole board of `home` and the parts computed for it.
+    #[must_use]
+    pub fn of(mut home: Board, detail: Detail) -> Self {
+        home.users.resurrected = Some(detail.resurrected);
+        Self { home, detail }
+    }
+}
+
+impl std::ops::Deref for FullBoard {
+    type Target = Board;
+
+    fn deref(&self) -> &Board {
+        &self.home
+    }
+}
+
+/// When a board read its events, and over which window: its parts on
+/// demand read the same ones.
+#[derive(Debug, Clone, Copy)]
+pub struct ReadAt {
+    /// The board's clock.
+    pub(crate) now: chrono::DateTime<Utc>,
+    /// Its window; none: the fixed windows.
+    pub(crate) window: Option<Span>,
+}
+
+/// The parts of the board `home` computed on demand: `home` is the board of
+/// the same project, filters and map.
+///
+/// # Errors
+/// A failed query, or a filter that is not acceptable.
+pub async fn board_detail(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+    home: &Board,
+) -> Result<Detail> {
+    let q = &q.with_params(&f.params()?);
+    let (m, version) = (map.map(|(m, _)| m), map.map(|(_, v)| v));
+    let (now, window) = home
+        .read
+        .map_or_else(|| (Utc::now(), None), |r| (r.now, r.window));
+    let period = window.unwrap_or_else(|| Span::days(30));
+    // As far back as the 90 days of the comparisons, or the window.
+    let back = (period.start / 86_400 + 2).max(90);
+    let (rolled_people, rolled_sessions, rolled_features) = futures::try_join!(
+        board_people::rolled_days_back(q, project, "person_day", version, now, back),
+        board_people::rolled_days(q, project, "session_day", version, now),
+        board_people::rolled_days(q, project, "session_feature_day", version, now),
+    )?;
+    let src = source(m);
+    let role = role_of(m);
+    // Completed tasks are success events when the map declares them;
+    // without a map, every feature use counts.
+    let success = board_sessions::success_features(m, None)?;
+    let task = success
+        .as_ref()
+        .map_or("feature IS NOT NULL", |(_, event)| event.as_str());
+    let people = board_people::People {
+        src: &src,
+        role: role.clone(),
+        task,
+        rolled: rolled_people,
+        now,
+    };
+    let sessions = board_sessions::SessionRows {
+        src: &src,
+        role,
+        task,
+        rolled: rolled_sessions,
+        now,
+        completion: success
+            .as_ref()
+            .map(|(features, _)| board_sessions::Completion {
+                features: features.clone(),
+                rolled: rolled_features,
+            }),
+    };
+    let any_role = Filters {
+        role: None,
+        ..f.clone()
+    };
+    let any_release = Filters {
+        release: None,
+        ..f.clone()
+    };
+    // The comparisons read the same rows as the board's blocks, over their
+    // own fixed windows (#452, D-059).
+    let rows = insights::ComparedRows {
+        people90: people.rows(f, 90)?,
+        people30: people.rows(f, 30)?,
+        roles30: people.rows(&any_role, 30)?,
+        sessions90: sessions.rows(&any_release, Span::days(90))?,
+    };
+    let role_features_sql = format!(
+        "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {} \
+         WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature",
+        people.rows_in(&any_role, period)?
+    );
+    let releases_sql = sessions.releases_sql(f)?;
+    let successes = successes(m);
+    let funnel_defs: Vec<(String, Vec<String>)> = m
+        .map(|m| {
+            m.features
+                .iter()
+                .filter(|x| !x.steps.is_empty())
+                .map(|x| {
+                    let mut steps = x.steps.clone();
+                    if let Some(s) = &x.success
+                        && steps.last() != Some(s)
+                    {
+                        steps.push(s.clone());
+                    }
+                    (x.key.clone(), steps)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let churn = m.map_or(14, |m| i64::from(m.churn_days()));
+    let conversion = home.plans.as_ref().and_then(|p| p.conversion.as_ref());
+    let (
+        (readiness, mut compared),
+        journeys,
+        funnels,
+        task_times,
+        resurrected,
+        retention,
+        converted,
+        role_features,
+        releases,
+        vitals_why,
+    ) = futures::try_join!(
+        insights::compute(q, project, &rows, f, churn, &successes),
+        paths_to_success(q, project, f, map),
+        insights::funnels(q, project, &src, f, &funnel_defs),
+        tasks::task_times(q, project, m, f, &successes),
+        tasks::resurrected(q, project, &rows.people90, f, churn),
+        tasks::retention(q, project, &rows.people90, f),
+        // Who converts (#1149): nothing without plans in the map.
+        crate::plans::converted(q, project, f, m, &rows.people90, conversion),
+        async { Ok::<_, EngineError>(q.sql(project, &role_features_sql).await?.rows) },
+        async { Ok::<_, EngineError>(q.sql(project, &releases_sql).await?.rows) },
+        vitals_why(q, project, &src, f, &home.vitals),
+    )?;
+    // Every comparison made, for `insights` (#1149).
+    compared.extend(converted);
+    compared.extend(insights::found::funnel_steps(&funnels));
+    compared.extend(insights::found::flags(&home.flag_cohorts));
+    compared.extend(insights::found::vitals(&home.vitals));
+    Ok(Detail {
+        vitals_why,
+        retention_trend: tasks::retention_trend(&retention),
+        retention,
+        task_times,
+        role_features: role_features
+            .iter()
+            .filter_map(|r| Some((text(r, "role")?, text(r, "feature")?, int(r, "users"))))
+            .collect(),
+        releases: releases.iter().map(release_row).collect(),
+        compared: candidates::Compared::of(compared),
+        readiness,
+        journeys,
+        funnels,
+        resurrected,
+    })
+}
+
+/// The canonical role of a raw `role`: the map's lookup, or `role`.
+fn role_of(m: Option<&FeatureMap>) -> String {
+    m.map_or_else(|| "role".to_owned(), |m| lookups(m).0)
+}
+
+/// The features of the map with a success event, and that event.
+fn successes(m: Option<&FeatureMap>) -> Vec<(String, String)> {
+    m.map(|m| {
+        m.features
+            .iter()
+            .filter_map(|x| Some((x.key.clone(), x.success.clone()?)))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// A row of the releases table from its query's.
+fn release_row(r: &Map<String, Value>) -> ReleaseRow {
+    ReleaseRow {
+        release: text(r, "release").unwrap_or_default(),
+        first_seen: text(r, "first_seen").unwrap_or_default(),
+        users: int(r, "users"),
+        all_visitors: int(r, "visitors"),
+        sessions: int(r, "sessions"),
+        error_rate: float(r, "error_rate"),
+        error_rate_range: Range::of_share(float(r, "error_rate"), int(r, "sessions")),
+        avg_secs: float(r, "avg_secs"),
+        bounce_rate: float(r, "bounce_rate"),
+        bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
+        tasks_per_session: float(r, "tasks_per_session"),
+        value: board::value_of(r),
+    }
+}
+
+/// Each of `measured` that is not good, with its worst pages when the guide
+/// tells what to do about a page.
+async fn vitals_why(
+    q: &QueryEngine,
+    project: &str,
+    src: &str,
+    f: &Filters,
+    measured: &[Vital],
+) -> Result<Vec<VitalReport>> {
+    if !measured.iter().any(|v| {
+        v.rating != "good" && vitals_guide(&v.name).is_some_and(|g| g.pages || g.name == "TTFB")
+    }) {
+        let none = vital_parts::Attribution::default();
+        return Ok(vitals::explain(measured, &[], &none, true));
+    }
+    let (pages, attr) = futures::try_join!(
+        vitals::pages(q, project, src, f),
+        vital_parts::attribution(q, project, src, f)
+    )?;
+    Ok(vitals::explain(measured, &pages, &attr, true))
+}
+
+/// The weekly retention cohorts alone, as the whole board gives them: for
+/// the Retention page.
+///
+/// # Errors
+/// A failed query, or a filter that is not acceptable.
+pub async fn retention_cohorts(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> Result<Vec<RetentionRow>> {
+    let q = &q.with_params(&f.params()?);
+    let (m, version) = (map.map(|(m, _)| m), map.map(|(_, v)| v));
+    let now = Utc::now();
+    let src = source(m);
+    let people = board_people::People {
+        src: &src,
+        role: role_of(m),
+        task: "feature IS NOT NULL",
+        rolled: board_people::rolled_days(q, project, "person_day", version, now).await?,
+        now,
+    };
+    tasks::retention(q, project, &people.rows(f, 90)?, f).await
+}
+
+/// The frequent paths into each success event of the map, as the whole
+/// board gives them: for the Flows page. None when the map declares no
+/// success event.
+///
+/// # Errors
+/// A failed query, or a filter that is not acceptable.
+pub async fn paths_to_success(
+    q: &QueryEngine,
+    project: &str,
+    f: &Filters,
+    map: Option<(&FeatureMap, i64)>,
+) -> Result<Vec<Journey>> {
+    let successes = successes(map.map(|(m, _)| m));
+    let Some((m, version)) = map.filter(|_| !successes.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let q = &q.with_params(&f.params()?);
+    let now = Utc::now();
+    let version = Some(version);
+    let (rolled_features, rolled_successes) = futures::try_join!(
+        board_people::rolled_days(q, project, "session_feature_day", version, now),
+        board_people::rolled_days(q, project, "success_day", version, now),
+    )?;
+    let (src, role) = (source(Some(m)), lookups(m).0);
+    // Only the people who reached a success: `firsts` is the journeys
+    // query's own table (#748).
+    let rows = board_sessions::feature_rows_of(
+        &src,
+        &role,
+        &rolled_features,
+        now,
+        f,
+        30,
+        Some("SELECT distinct_id FROM firsts"),
+    )?;
+    let firsts = board_success::SuccessRows {
+        src: &src,
+        role,
+        rolled: rolled_successes,
+        now,
+    };
+    insights::journeys(q, project, &firsts, &rows, f, &successes).await
+}
