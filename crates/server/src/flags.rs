@@ -44,13 +44,28 @@ fn err(status: StatusCode, msg: &str) -> Response {
     crate::apierr::json(status, msg)
 }
 
-/// All flags of a project (invalid stored rows are skipped).
-pub(crate) async fn load(state: &AppState, project: &str) -> Vec<Flag> {
+/// All flags of a project (invalid stored rows are skipped), or why they
+/// cannot be read.
+pub(crate) async fn read(state: &AppState, project: &str) -> Result<Vec<Flag>, String> {
     let meta = state.meta.clone();
     let p = project.to_owned();
-    tokio::task::spawn_blocking(move || openlens_engine::commands::flags::load(&meta, &p))
+    tokio::task::spawn_blocking(move || openlens_engine::commands::flags::read(&meta, &p))
         .await
-        .unwrap_or_default()
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// [`read`], for the SDKs: no flag is on while they cannot be read.
+pub(crate) async fn load(state: &AppState, project: &str) -> Vec<Flag> {
+    read(state, project).await.unwrap_or_default()
+}
+
+/// The page shown when the flags cannot be read.
+pub(crate) fn unread(err: &str) -> Response {
+    crate::web::html_page(
+        StatusCode::SERVICE_UNAVAILABLE,
+        openlens_ui::message("The flags could not be read now", err),
+    )
 }
 
 pub(crate) async fn save(state: &AppState, project: &str, f: &Flag) -> Result<(), String> {
@@ -334,7 +349,10 @@ async fn page(
             openlens_ui::message("Not found", "No such project."),
         );
     };
-    let flags = load(&state, &p.id).await;
+    let flags = match read(&state, &p.id).await {
+        Ok(f) => f,
+        Err(e) => return unread(&e),
+    };
     let info = openlens_ui::ProjectInfo {
         id: &p.id,
         name: &p.name,
@@ -356,7 +374,10 @@ async fn page_update(
     Path((id, key)): Path<(String, String)>,
     Form(form): Form<FlagForm>,
 ) -> Response {
-    let mut flags = load(&state, &id).await;
+    let mut flags = match read(&state, &id).await {
+        Ok(f) => f,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
     let Some(f) = flags.iter_mut().find(|f| f.key == key) else {
         return err(StatusCode::NOT_FOUND, "no such flag");
     };

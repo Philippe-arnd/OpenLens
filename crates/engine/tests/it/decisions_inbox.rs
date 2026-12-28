@@ -292,6 +292,9 @@ async fn a_stored_list_that_cannot_be_read_is_never_overwritten() {
     assert!(refused(
         actions::Propose::run(&h, &me, propose(&p, &id)).await
     ));
+    // Nor shown as a list where nobody decided anything.
+    let list = actions::inbox(&h, &p.id).await;
+    assert!(matches!(list, Err(Error::Storage(_))), "{list:?}");
     let left = h.meta().project_setting(&p.id, "actions").unwrap();
     assert_eq!(left.as_deref(), Some("[{broken"));
 }

@@ -114,6 +114,9 @@ async fn one_feature_or_account_alone_and_never_a_small_account() {
     .await
     .unwrap();
     assert_eq!(report.people, 2, "{report:?}");
+    // Their use before the days read is not known, and it is said.
+    let said = |s: &Shape| s.notes.iter().any(|n| n.contains("counts as new"));
+    assert!(said(&report), "{:?}", report.notes);
     assert!(report.features.is_empty() && report.accounts.is_none());
     let ask = Ask {
         account: Some("acme"),
@@ -121,6 +124,7 @@ async fn one_feature_or_account_alone_and_never_a_small_account() {
     };
     let acme = shape(&q, ask).await.unwrap();
     assert_eq!((acme.people, acme.active_days[6]), (4, 4), "{acme:?}");
+    assert!(!said(&acme), "their signup dates tell: {:?}", acme.notes);
     let mut evs = planted();
     evs.extend(on("core-0", &[1, 2], "export", Some("acme")));
     evs.extend(on("solo", &[1, 2, 3], "tasks", Some("tiny")));

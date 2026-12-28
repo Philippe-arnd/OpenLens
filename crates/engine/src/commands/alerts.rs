@@ -437,8 +437,9 @@ impl Command for SetSettings {
         input.settings.validate().map_err(Error::Invalid)?;
         let j =
             serde_json::to_string(&input.settings).map_err(|e| Error::Storage(e.to_string()))?;
-        let _ = host.meta().set_project_setting(&p.id, "alerts", &j);
-        Ok(())
+        host.meta()
+            .set_project_setting(&p.id, "alerts", &j)
+            .map_err(|e| Error::Storage(e.to_string()))
     }
 }
 

@@ -8,17 +8,26 @@ use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
 
-/// The project's flags, by key; unreadable rows are left out and a store
-/// error reads as no flags.
+/// The project's flags, by key; unreadable rows are left out.
+///
+/// # Errors
+/// [`Error::Storage`] when the store cannot be read: that is not a project
+/// without flags.
+pub fn read(meta: &Meta, project: &str) -> Result<Vec<Flag>, Error> {
+    let rows = meta
+        .flags(project)
+        .map_err(|e| Error::Storage(e.to_string()))?;
+    Ok(rows
+        .iter()
+        .filter_map(|j| serde_json::from_str(j).ok())
+        .collect())
+}
+
+/// [`read`], for what has no way to say that the flags could not be read:
+/// none then.
 #[must_use]
 pub fn load(meta: &Meta, project: &str) -> Vec<Flag> {
-    meta.flags(project)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|j| serde_json::from_str(j).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    read(meta, project).unwrap_or_default()
 }
 
 /// Check and store one flag: why it was refused or not stored.
@@ -46,7 +55,7 @@ impl Command for List {
     type Output = Vec<Flag>;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Vec<Flag>, Error> {
-        Ok(load(host.meta(), &input.project))
+        read(host.meta(), &input.project)
     }
 }
 

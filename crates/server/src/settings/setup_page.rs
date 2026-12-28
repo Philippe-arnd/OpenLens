@@ -108,7 +108,15 @@ pub(crate) async fn page(
             chrono::Utc::now().timestamp(),
         )
     } else {
-        Vec::new()
+        Ok(Vec::new())
+    };
+    let (approvals, notice) = match approvals {
+        Ok(list) => (list, notice),
+        Err(err) => {
+            tracing::warn!(project = %p.id, %err, "approval requests not read");
+            let why = "The approval requests could not be read now: some may be waiting.";
+            (Vec::new(), Some(why))
+        }
     };
     let view = openlens_ui::SetupProgress {
         agent: agent.as_deref(),

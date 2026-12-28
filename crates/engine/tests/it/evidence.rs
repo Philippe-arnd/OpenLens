@@ -3,6 +3,8 @@
 //! a chart.
 
 use chrono::{Duration, NaiveDate, Utc};
+use openlens_engine::commands::tickets::{Measure as Measured, MeasureInput};
+use openlens_engine::commands::{Caller, Command, Host};
 use openlens_engine::control_chart::Rules;
 use openlens_engine::evidence::budget;
 use openlens_engine::evidence::chart::{self, Series};
@@ -14,6 +16,7 @@ use openlens_featuremap::{FeatureMap, parse};
 use openlens_query::QueryEngine;
 
 use super::lifecycle::{ev, store};
+use super::next_actions::Shop;
 
 const DAY: i64 = 24 * 60;
 
@@ -408,4 +411,60 @@ async fn a_budget_reads_the_traffic_and_says_when_no_test_can_tell() {
     assert!(!rare.measurable, "{}", rare.summary);
     assert!(rare.summary.starts_with("Not measurable by a test"));
     assert!(rare.ways.iter().any(|w| w.method == "flag_everyone"));
+}
+
+/// The day kept with a release is a UTC day: read in the viewer's zone, the
+/// hours before it would count as after the change.
+#[tokio::test]
+async fn a_ticket_is_measured_from_the_utc_day_of_its_release() {
+    let (h, p) = Shop::new();
+    let shipped = day(5);
+    let ticket = serde_json::json!([{
+        "fp": "t1", "kind": "error", "subject": "s", "title": "Fewer errors",
+        "metric": "error_rate", "created": day(20).to_string(),
+        "shipped_in": format!("v2|{shipped}"),
+    }]);
+    h.meta()
+        .set_project_setting(&p.id, "tickets", &ticket.to_string())
+        .unwrap();
+    // Noon UTC of the day before is already the release's day at UTC+14.
+    let visits: Vec<Event> = [("s-before", 1), ("s-after", 0)]
+        .into_iter()
+        .map(|(session, days_before)| {
+            let mut e = ev("ann", "$pageview", session, 0, "/", "{}");
+            let noon = shipped.and_hms_opt(12, 0, 0).unwrap().and_utc();
+            e.project = p.id.clone();
+            e.timestamp = noon - Duration::days(days_before);
+            e.received_at = e.timestamp;
+            e
+        })
+        .collect();
+    let policy = openlens_storage::FlushPolicy::default();
+    let (mut w, _) = openlens_storage::Writer::open(h.data_dir(), policy).unwrap();
+    w.append(&visits).unwrap();
+    w.flush().unwrap();
+    let far = Caller {
+        tz: Some("Pacific/Kiritimati".into()),
+        ..Caller::default()
+    };
+    let mut seen = Vec::new();
+    for (caller, from) in [
+        (&Caller::default(), None),
+        (&far, None),
+        (&far, Some(shipped.to_string())),
+    ] {
+        let input = MeasureInput {
+            project: p.id.clone(),
+            ticket: "t1".into(),
+            from,
+            ..MeasureInput::default()
+        };
+        let m = Measured::run(&h, caller, input).await.unwrap();
+        let c = m.before_after.as_ref().unwrap();
+        let said = m.notes.iter().any(|n| n.contains("UTC days"));
+        seen.push((c.before.of, c.after.of, said));
+    }
+    assert_eq!(seen[0], (1, 1, false));
+    assert_eq!(seen[1], (1, 1, true), "the same days for every viewer");
+    assert_eq!(seen[2], (0, 2, false), "a day the viewer gives is theirs");
 }

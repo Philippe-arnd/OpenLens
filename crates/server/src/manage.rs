@@ -54,7 +54,10 @@ pub(crate) async fn flag_page(
     let Some(p) = project(&state, &id).await else {
         return not_found();
     };
-    let flags = crate::flags::load(&state, &p.id).await;
+    let flags = match crate::flags::read(&state, &p.id).await {
+        Ok(f) => f,
+        Err(e) => return crate::flags::unread(&e),
+    };
     let current = q
         .key
         .as_deref()
@@ -188,7 +191,11 @@ pub(crate) async fn flag_save(
         }
         Err(e) => variant_err.or(Some(e)),
     };
-    let existing = crate::flags::load(&state, &p.id).await;
+    // Unread, the flag would be saved without its user list.
+    let existing = match crate::flags::read(&state, &p.id).await {
+        Ok(f) => f,
+        Err(e) => return crate::flags::unread(&e),
+    };
     // The user list comes from the churn page (#269): keep it on edit.
     if let Some(old) = existing.iter().find(|x| x.key == f.original) {
         flag.users.clone_from(&old.users);

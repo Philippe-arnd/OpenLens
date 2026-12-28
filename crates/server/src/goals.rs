@@ -213,6 +213,14 @@ pub(crate) async fn create_objective(
     }
 }
 
+/// The page shown when a goal or an objective is still there.
+fn not_removed(e: &Error) -> Response {
+    html_page(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        openlens_ui::message("Not removed", &e.to_string()),
+    )
+}
+
 /// `POST /p/{id}/objectives/{oid}/delete` (admins): `goals.delete_objective`,
 /// once `remove` is typed in its dialog (#681).
 pub(crate) async fn delete_objective(
@@ -229,7 +237,9 @@ pub(crate) async fn delete_objective(
         project: id.clone(),
         objective: oid.clone(),
     };
-    let _ = cmd::DeleteObjective::run(&state, &Caller::default(), input).await;
+    if let Err(e) = cmd::DeleteObjective::run(&state, &Caller::default(), input).await {
+        return not_removed(&e);
+    }
     crate::privacy::audit(&state, &headers, Some(&id), "objective.remove", &oid);
     Redirect::to(&format!("/p/{id}/goals")).into_response()
 }
@@ -250,7 +260,9 @@ pub(crate) async fn delete(
         project: id.clone(),
         goal: gid.clone(),
     };
-    let _ = cmd::Delete::run(&state, &Caller::default(), input).await;
+    if let Err(e) = cmd::Delete::run(&state, &Caller::default(), input).await {
+        return not_removed(&e);
+    }
     crate::privacy::audit(&state, &headers, Some(&id), "goal.remove", &gid);
     Redirect::to(&format!("/p/{id}/goals")).into_response()
 }
