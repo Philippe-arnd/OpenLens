@@ -339,6 +339,16 @@ fn a_tool_of_another_profile_is_refused_with_the_profile_that_has_it() {
     );
 }
 
+/// D-191: a tool renamed or removed must not leave its reading note
+/// behind, which would then be sent with nothing.
+#[test]
+fn every_reading_note_belongs_to_a_tool() {
+    let tools = served(Profile::All);
+    for (name, _) in crate::mcp_reading::NOTES {
+        assert!(tools.contains(name), "`{name}` has a note but is no tool");
+    }
+}
+
 /// `tools/list` as an agent reads it.
 fn listed_tools() -> Vec<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();
