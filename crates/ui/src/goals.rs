@@ -146,7 +146,7 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
                     ul.plain-list.small {
                         @for m in &r.moves {
                             li { "Release " code { (m.release) } " (" (m.day) "): "
-                                span class={ "status " (if m.good { "good" } else { "bad" }) } { (if m.delta > 0.0 { "+" } else { "−" }) (kpi_fmt(m.delta.abs(), r.share)) } }
+                                strong { (if m.delta > 0.0 { "+" } else { "−" }) (kpi_fmt(m.delta.abs(), r.share)) } }
                         }
                         @for m in &r.marks { li { span.muted { (m.day) } " " (m.text) } }
                     }

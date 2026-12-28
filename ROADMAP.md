@@ -1,6 +1,6 @@
 # Roadmap
 
-OpenLens is a method plus the tool that carries it out ([docs/method.md](docs/method.md)): **map → measure → focus → act → compare**, with every setup step done by agents. The milestones follow that loop. Each one has an exit check, and GitHub milestones mirror this file (this file wins if they disagree). From M12 on, each milestone serves one or more of the North Star's three promises (D-170).
+OpenLens is a method plus the tool that carries it out ([docs/method.md](docs/method.md)): **define → measure → analyse → improve → control**, with every setup step done by agents. The milestones follow that loop. Each one has an exit check, and GitHub milestones mirror this file (this file wins if they disagree). From M12 on, each milestone serves one or more of the North Star's three promises (D-170).
 
 ## North Star
 
@@ -62,7 +62,7 @@ A layered workspace, `cargo xtask ci`, AGENTS.md, Docker and compose with the he
 - **`@openlens-obs/web` SDK** (4.6 kB gz), served at `/c.js`. It covers autocapture (page views, SPA routes, clicks, submits, rage clicks, scroll depth), `identify(id, { role, account, plan })`, sessions, errors, Web Vitals, failed requests, environment and release detection, consent and DNT.
 - **Query engine:** DataFusion over the partitions, with read-only SQL per project.
 - **Dashboard:** login with the admin token or a one-time link.
-- **Deployment:** the Coolify one-click template and the GHCR image, with no required environment variables.
+- **Deployment:** the GHCR image and a one-click template, with no required environment variables.
 - 📦 `@openlens-obs/web` on npm: it publishes on `v*` tags with `@openlens-obs/node`, from v0.8.0 on (`.github/workflows/npm.yml`). Until then, use the script tag or a `file:` dependency.
 
 **Exit:** `docker compose up`, then a page with one script tag. Its events, sessions, errors and vitals show on the dashboard within ~10 s, and `scripts/smoke.sh` passes in CI.
@@ -118,7 +118,7 @@ A layered workspace, `cargo xtask ci`, AGENTS.md, Docker and compose with the he
 - ✅ S3 copy (optional): closed days and a daily metadata snapshot, signed with our own SigV4 (checked against the AWS example)
 
 ## M8: Kubernetes, packaged for agents (v0.2) ✅
-Same philosophy as the Coolify template: one command, no required value, and a guide an agent can follow from an empty cluster to a wired app.
+Same philosophy as the Docker image: one command, no required value, and a guide an agent can follow from an empty cluster to a wired app.
 - ✅ Helm chart (`deploy/helm/openlens`): exactly one replica (single writer), PVC, a generated admin token kept across upgrades, an optional Ingress with TLS, probes, a hardened pod, optional features from Secrets (#145).
 - ✅ Plain manifests and a Kustomize base rendered from the chart, plus an Ingress component and an example overlay (#146).
 - ✅ [docs/deploy/kubernetes.md](docs/deploy/kubernetes.md): install, token, reach, wire, options, upgrade, backup, sizing (#147).
@@ -132,7 +132,7 @@ Dependencies, CI, releases and upgrades of running installs happen without a per
 - ✅ Renovate: grouped updates, merged once CI is green, an issue when it is not (#195).
 - ✅ Security: RustSec checks, and an issue on a new advisory that closes itself once the check is green again (#196).
 - ✅ A release train: CI cuts a stable release every Tuesday when the nightlies are green (#197), with screenshots regenerated, a notes draft and post-release checks (#246, #258).
-- ✅ Running installs update safely: `:latest`, minor channels and `:edge`; a backup on version change and a data-format guard in the binary (#199); Coolify, Docker, systemd and an opt-in Kubernetes auto-update (#198, #238).
+- ✅ Running installs update safely: `:latest`, minor channels and `:edge`; a backup on version change and a data-format guard in the binary (#199); Docker, systemd, panels and an opt-in Kubernetes auto-update (#198, #238).
 - ✅ A scheduled agent picks up red builds and failed bumps (#200); toolchains, runners and base images stay current (#201).
 - ⏳ Repository settings only the owner can change (#243).
 
@@ -143,7 +143,7 @@ Feedback from dogfooding v0.2.
 - ✅ Settings for users, projects, storage and backups, flags and surveys, and the feature map, all from the UI (#216, #218–#221).
 - ✅ Readable board and events, a person profile and a data explorer (#217, #222).
 - ✅ Scale by looking at the present (#223): a bench at 60 M events, daily rollups, the board read since the current release, past periods in the background, query guard rails and an S3 cold tier, automatic replay sampling (#321–#327).
-- ✅ Self-hosting beyond Coolify: Docker and Compose, binary and systemd, panels, Nomad, Swarm, NixOS, with hands-off updates (#238).
+- ✅ Self-hosting guides: Docker and Compose, binary and systemd, panels, Nomad, Swarm, NixOS, with hands-off updates (#238).
 - ✅ The release cycle on autopilot (#237):
   - releases detected with no setup (#495);
   - a Releases page and deploy hooks (#500, #504);
