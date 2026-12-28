@@ -184,10 +184,6 @@ pub async fn board_reusing(
     let server_spans = crate::board_backend::spans(win.as_ref().map(|w| (w.current, w.previous)));
     // A period block's span: its fixed days, or the board's window.
     let span = |days: i64| win.as_ref().map_or(Span::days(days), |w| w.current);
-    let clause = |days: i64| match &win {
-        Some(w) => f.clause_span(w.current, now),
-        None => f.clause(days),
-    };
     let role = map.map_or_else(|| "role".to_owned(), |(m, _)| lookups(m).0);
     // Completed tasks are success events when the map declares them;
     // without a map, every feature use counts.
@@ -241,23 +237,10 @@ pub async fn board_reusing(
     // features, roles and role × feature are period blocks.
     let (p30, p_features, p_roles, p90) = (
         people.rows(f, 30)?,
-        people.rows_in(f, span(30))?,
+        people.days_in(f, span(30), true)?,
         people.rows_in(&any_role, span(30))?,
         people.rows(f, 90)?,
     );
-    // Rollup days are UTC days: a block grouped by the project's day reads
-    // them only where the two agree (D-017, D-040).
-    let utc_days = |days: i64| {
-        board_people::utc_days(
-            &f.tz,
-            (now - Duration::seconds(span(days).start)).date_naive(),
-            now.date_naive(),
-        )
-    };
-    let w30 = clause(30)?;
-    let w14 = clause(14)?;
-    // Days are the reader's days (D-017).
-    let day = f.day()?;
     let w7 = f.clause(7)?;
 
     let users_sql = format!(
@@ -323,32 +306,19 @@ pub async fn board_reusing(
             Span::days(90),
         )?,
     };
-    let dau_sql = if utc_days(14) {
-        format!(
-            "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1 ORDER BY 1",
-            people.rows_in(f, span(14))?
-        )
-    } else {
-        format!(
-            "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {src} WHERE {w14} AND {USER} GROUP BY 1 ORDER BY 1"
-        )
-    };
+    // Days are the reader's days (D-137), here and in the features block.
+    let dau_sql = format!(
+        "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1 ORDER BY 1",
+        people.days_in(f, span(14), false)?
+    );
     let vitals_sql = vitals::p75_sql(&src, &w7);
     // People are users, as the active users they are a share of; uses and
     // success events count actions, on all traffic (#1165, D-192).
-    let features_sql = if utc_days(30) {
-        format!(
-            "SELECT feature AS key, sum(events) AS uses, {USERS} AS users, \
-             count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', day) END) AS user_days \
-             FROM {p_features} WHERE feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
-        )
-    } else {
-        format!(
-            "SELECT feature AS key, count(*) AS uses, {USERS} AS users, \
-             count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', {day}) END) AS user_days \
-             FROM {src} WHERE {w30} AND feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
-        )
-    };
+    let features_sql = format!(
+        "SELECT feature AS key, sum(events) AS uses, {USERS} AS users, \
+         count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', day) END) AS user_days \
+         FROM {p_features} WHERE feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
+    );
     // A role only visitors carry keeps its row, with no user: the filter
     // bar offers it.
     let roles_sql = format!(
