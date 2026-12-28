@@ -3,7 +3,7 @@
 //! people, sessions and releases blocks combine the daily rollups of
 //! closed days with the events of the other days (D-040, D-047); success
 //! events and Web Vitals are event-filtered scans of 30 and 7 days. The
-//! insight cards, retention and resurrected users read the same people and
+//! comparisons, retention and resurrected users read the same people and
 //! session rows, and journeys `session_feature_day` with the first success
 //! from an event-filtered scan (#452, D-059); task times, flag cohorts and
 //! funnels read their own window of days from the files.
@@ -308,9 +308,9 @@ pub async fn board_reusing(
             None => Ok(None),
         }
     };
-    // The insight cards read the same rows as the blocks, over their own
+    // The comparisons read the same rows as the blocks, over their own
     // fixed windows (#452, D-059).
-    let card_rows = insights::CardRows {
+    let compared_rows = insights::ComparedRows {
         people90: p90.clone(),
         people30: p30.clone(),
         roles30: people.rows(&any_role, 30)?,
@@ -638,6 +638,10 @@ pub async fn board_reusing(
         .collect();
     let stored = stored?;
     b.environments = stored.environments;
+    let agents_seen = b
+        .environments
+        .iter()
+        .any(|e| e == crate::agent_visitors::AGENT_ENVIRONMENT);
     let churn = map.map_or(14, |(m, _)| i64::from(m.churn_days()));
     let successes: Vec<(String, String)> = map
         .map(|(m, _)| {
@@ -682,7 +686,7 @@ pub async fn board_reusing(
         rolled: &people.rolled,
     };
     let (
-        (mut cards, readiness, mut compared),
+        (readiness, mut compared),
         journeys,
         cohorts,
         funnels,
@@ -692,12 +696,12 @@ pub async fn board_reusing(
         churn_line,
         server,
         coverage,
-        (plan_moves, conversion, converted),
+        (plan_moves, converted),
         audience,
         feature_curves,
         agent_visitors,
     ) = futures::try_join!(
-        insights::compute(q, project, &card_rows, f, churn, &successes),
+        insights::compute(q, project, &compared_rows, f, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
         insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
         insights::funnels(q, project, &src, f, &funnel_defs),
@@ -708,7 +712,7 @@ pub async fn board_reusing(
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
         crate::capture_coverage::read(q, project, f, server_spans, now),
         // Plans (#712, #713, D-113): nothing without `plans:` in the map.
-        crate::plans::read(q, project, f, map.map(|(m, _)| m), &card_rows.people90),
+        crate::plans::read(q, project, f, map.map(|(m, _)| m), &compared_rows.people90),
         crate::audience::read(q, project, now),
         board_curves::features(
             q,
@@ -719,9 +723,10 @@ pub async fn board_reusing(
             &top_features,
         ),
         // The sessions by agents (#1094): their own environment, so the
-        // blocks above never count them.
+        // blocks above never count them. No read when no stored event is
+        // in it.
         async {
-            if f.environment != openlens_event::DEFAULT_ENVIRONMENT {
+            if f.environment != openlens_event::DEFAULT_ENVIRONMENT || !agents_seen {
                 return Ok::<_, EngineError>(None);
             }
             let m = map.map(|(m, _)| m);
@@ -736,11 +741,7 @@ pub async fn board_reusing(
     b.audience = audience;
     b.agent_visitors = agent_visitors;
     b.plans = plan_moves;
-    if !conversion.is_empty() {
-        cards.extend(conversion);
-        cards.sort_by(|a, b| b.score.total_cmp(&a.score));
-    }
-    // Every comparison behind the cards, for `insights` (#1149).
+    // Every comparison made, for `insights` (#1149).
     compared.extend(converted);
     compared.extend(insights::found::funnel_steps(&funnels));
     compared.extend(insights::found::flags(&cohorts));
@@ -753,10 +754,8 @@ pub async fn board_reusing(
     b.retention = retention;
     b.task_times = task_times;
     b.users.resurrected = resurrected;
-    cards.extend(insights::funnel_cards(&funnels));
     b.funnels = funnels;
     b.journeys = journeys;
-    cards.extend(insights::flag_cards(&cohorts));
     b.flag_cohorts = cohorts;
     if b.vitals.iter().any(|v| {
         v.rating != "good" && vitals_guide(&v.name).is_some_and(|g| g.pages || g.name == "TTFB")
@@ -769,16 +768,6 @@ pub async fn board_reusing(
     } else {
         b.vitals_why = vitals::explain(&b.vitals, &[], &vital_parts::Attribution::default(), true);
     }
-    if let Some(c) = insights::slow_pages(&b.vitals, &b.vitals_why) {
-        cards.push(c);
-        cards.sort_by(|a, b| b.score.total_cmp(&a.score));
-    }
-    cards.truncate(7);
-    // The app outcomes behind each card (#1077, D-171).
-    if let Some((m, _)) = map {
-        crate::outcomes::tag(m, &mut cards);
-    }
-    b.insights = cards;
     b.readiness = readiness;
     b.total_events = i64::try_from(stored.rows).unwrap_or(i64::MAX);
     Ok(b)

@@ -399,10 +399,10 @@ mod tests {
     }
 
     /// A solo audience (#1002, D-160) leads the insights, and its
-    /// readiness is null, not "1 user of 16": not enough people to tell.
+    /// readiness is null, not "1 user": not enough people to tell.
     #[test]
     fn a_solo_audience_has_no_readiness() {
-        let b = |a: &str| json!({"audience": a, "readiness": {"judged_users": 1, "needed": 16}});
+        let b = |a: &str| json!({"audience": a, "readiness": {"judged_users": 1}});
         let solo = insights(&b("solo"));
         assert!(solo["readiness"].is_null(), "{solo}");
         assert!(

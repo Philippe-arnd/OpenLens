@@ -197,7 +197,7 @@ pub use feature_paths::{FeaturePaths, RoleMatrix, feature_paths, role_matrix};
 pub use feature_signals::{FeatureRow, Signal};
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
-pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Insight, Journey, Readiness};
+pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
@@ -592,7 +592,7 @@ pub struct ReleaseRow {
     pub value: TaskValue,
 }
 
-/// Everything the Focus board shows (M1 subset; insight cards come in M3).
+/// Everything the Focus board shows.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Board {
     /// Solo (2 identified users at most over 30 days) or normal (#1002, D-160).
@@ -692,8 +692,8 @@ pub struct Board {
     /// Environments seen; the server keeps the ones to offer
     /// ([`environments::offered`], #802).
     pub environments: Vec<String>,
-    /// Every comparison behind the insight cards, without their limits,
-    /// for `insights` (#1149, D-218).
+    /// Every comparison made with the board, for `insights` and
+    /// `tickets.draft` (#1149, D-218).
     #[serde(skip)]
     pub compared: candidates::Compared,
     /// Set by the server (#802): hosts stored as `unknown` that no rule
@@ -719,11 +719,7 @@ pub struct Board {
     /// tag of the Features table reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quiet: Vec<(String, &'static str)>,
-    /// The cards picked by limits, shown nowhere (#1148): `tickets.draft`
-    /// alone still reads them, for a subject it was given.
-    #[serde(skip)]
-    pub insights: Vec<Insight>,
-    /// How close the project is to retention insights.
+    /// How many people retention can be judged on.
     pub readiness: Readiness,
     /// Frequent paths into each feature's success event.
     pub journeys: Vec<Journey>,

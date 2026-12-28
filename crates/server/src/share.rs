@@ -234,7 +234,11 @@ pub(crate) async fn view(
                     return not_found();
                 };
                 // The status strip's App and Incidents cells (#614).
-                b.alerts = Some(openlens_engine::commands::alerts::status_now(&state, &p.id).await);
+                b.alerts = Some(openlens_engine::commands::alerts::status_kept(
+                    &state.meta,
+                    &p.id,
+                    b.alerts.as_ref(),
+                ));
                 b.in_flight =
                     openlens_engine::commands::in_flight::in_flight(&state.meta, &p.id, &b);
                 // The cached board carries the week's feedback (#718, #791);

@@ -5,16 +5,16 @@
 //! for means (tasks per session). Both are two-sided. With fewer than 30
 //! sessions on a side the result is `None`: too small to say.
 //!
-//! A card family that tests many candidates at once (every feature, every
+//! A family that tests many candidates at once (every feature, every
 //! role, every flag) holds its p-values to a Benjamini–Hochberg cutoff at
 //! a [`FDR`] false discovery rate rather than to [`ALPHA`] each
-//! ([`fdr_cutoff`], D-109), so a big app does not get cards by chance.
+//! ([`fdr_cutoff`], D-109), so a big app does not get findings by chance.
 
 /// Fewest sessions per side before a test is run.
 pub const MIN_SESSIONS: i64 = 30;
 /// Threshold under which a difference is called significant.
 pub const ALPHA: f64 = 0.05;
-/// False discovery rate a card family is held to (Benjamini–Hochberg, D-109).
+/// False discovery rate a family is held to (Benjamini–Hochberg, D-109).
 pub const FDR: f64 = 0.05;
 
 /// Complementary error function (Abramowitz & Stegun 7.1.26, |error| < 1.5e-7).
@@ -105,12 +105,6 @@ pub fn discovered(cutoff: Option<f64>, p: f64) -> bool {
 pub fn benjamini_hochberg(ps: &[f64], q: f64) -> Vec<bool> {
     let cut = fdr_cutoff(ps, q);
     ps.iter().map(|p| discovered(cut, *p)).collect()
-}
-
-/// [`two_proportions_from`] with `min` last: the conversion drivers card
-/// (#713) compares groups of users with their own minimum.
-pub fn two_proportions_min(p1: f64, n1: i64, p2: f64, n2: i64, min: i64) -> Option<f64> {
-    two_proportions_from(min, p1, n1, p2, n2)
 }
 
 /// The 95% interval of the difference of two shares, `k1` of `n1` less

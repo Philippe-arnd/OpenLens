@@ -1,5 +1,5 @@
-//! Flag cohorts: the sessions of each flag against the rest, for the flag
-//! cards (#704). Moved out of
+//! Flag cohorts: the sessions of each flag against the rest, for the flags
+//! page (#704). Moved out of
 //! `insights.rs` as is (file length, #307).
 
 use super::*;
@@ -156,47 +156,4 @@ pub(super) async fn cohort_of(
         o.sessions,
     );
     Ok(c)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn side(tps: f64, started: i64, completed: i64) -> CohortStats {
-        CohortStats {
-            users: 200,
-            sessions: 1_000,
-            tasks_per_session: tps,
-            value: TaskValue::new(started, completed, true),
-            ..CohortStats::default()
-        }
-    }
-
-    fn cohort(with: CohortStats, without: CohortStats) -> FlagCohort {
-        let p_value = crate::stats::two_proportions(
-            with.value.rate.unwrap_or(0.0),
-            with.value.started,
-            without.value.rate.unwrap_or(0.0),
-            without.value.started,
-        );
-        FlagCohort {
-            flag: "new-nav".into(),
-            with,
-            without,
-            p_errors: None,
-            p_tasks: Some(0.0001),
-            p_value,
-        }
-    }
-
-    /// A flag wins on the value number (D-165), not on tasks per session:
-    /// more tasks per session with the same completion is no win, more
-    /// completed tasks with fewer per session is one.
-    #[test]
-    fn a_flag_wins_on_task_completion_not_on_tasks_per_session() {
-        let busier = cohort(side(3.0, 800, 400), side(2.0, 800, 400));
-        assert!(flag_cards(&[busier]).iter().all(|c| c.kind != "flag_win"));
-        let better = cohort(side(1.5, 800, 600), side(2.0, 800, 400));
-        assert!(flag_cards(&[better]).iter().any(|c| c.kind == "flag_win"));
-    }
 }

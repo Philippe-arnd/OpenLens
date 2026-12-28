@@ -1,7 +1,6 @@
 //! *Since your visit* (#1060, UI v3 D8, D-168): one line above the status
 //! strip that says what changed since the viewer last looked at the
-//! board: findings, releases and what was concluded of the newest one,
-//! goals reached. The engine counts them
+//! board: findings, releases and those found regressed, goals reached. The engine counts them
 //! ([`openlens_engine::board_visit`]); the line is left out when nothing
 //! changed. Dismissing it is a form (no script): the board then says
 //! nothing until it changes.

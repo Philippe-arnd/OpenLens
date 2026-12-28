@@ -1,7 +1,9 @@
-//! The candidates of the board (#1149, D-218): every comparison the
-//! insight cards are drawn from, with both sizes and the uncertainty, and
-//! without the cards' limits. They come from the rows the cards read, so
-//! `insights` costs no query more than the board.
+//! The candidates of the board (#1149, D-218): every comparison made with
+//! it, with both sizes and the uncertainty. They come from the rows the
+//! board reads.
+//!
+//! Before 0.19 a rule picked some of them as cards. A ticket drafted or
+//! recorded under a card's name still finds its comparison ([`kind_of`]):
 //!
 //! | Former card | Kind |
 //! | --- | --- |
@@ -54,6 +56,34 @@ pub const PEOPLE: [&str; 6] = [
 
 /// The repetitions compared in a first week.
 const TIMES: [i64; 4] = [1, 2, 3, 5];
+
+/// Today's kind of `kind` on `subject`: a card's name from before 0.19 (an
+/// action or a ticket recorded then) gives the kind that replaced it, with
+/// the same subject. Any other word is given back.
+#[must_use]
+pub fn kind_of<'a>(kind: &'a str, subject: &str) -> &'a str {
+    match kind {
+        "stick_driver" | "value_moment" => "retention",
+        "churn_point" => "last_place",
+        "role_blind_spot" => "role_use",
+        "release_regression" => "release_errors",
+        "funnel_drop" => "funnel_step",
+        "flag_regression" => "flag_errors",
+        "flag_win" => "flag_value",
+        "slow_pages" => "vital",
+        "conversion_driver" => "conversion",
+        // A friction names a page and maybe an element; the card on a
+        // feature rarely finished named the feature alone.
+        "friction"
+            if !subject.starts_with('/')
+                && !subject.contains(':')
+                && subject != crate::frictions::BEFORE_FIRST_PAGE =>
+        {
+            "finish"
+        }
+        _ => kind,
+    }
+}
 
 type Row = Map<String, Value>;
 
@@ -428,6 +458,32 @@ mod tests {
         assert!((got[0].difference.unwrap() - 0.15).abs() < 1e-9, "{got:?}");
         assert!((got[1].difference.unwrap() + 0.25).abs() < 1e-9, "{got:?}");
         assert!(got.iter().all(|c| c.size() == 10 && c.interval.is_some()));
+    }
+
+    #[test]
+    fn a_card_from_before_0_19_names_the_comparison_that_replaced_it() {
+        for (card, subject, kind) in [
+            ("stick_driver", "invite", "retention"),
+            ("value_moment", "invite", "retention"),
+            ("churn_point", "billing", "last_place"),
+            ("role_blind_spot", "viewer:export", "role_use"),
+            ("release_regression", "2", "release_errors"),
+            ("friction", "checkout", "finish"),
+            ("funnel_drop", "pay:paid", "funnel_step"),
+            ("flag_regression", "new-nav", "flag_errors"),
+            ("flag_win", "new-nav", "flag_value"),
+            ("slow_pages", "LCP", "vital"),
+            ("conversion_driver", "invite", "conversion"),
+        ] {
+            assert_eq!(kind_of(card, subject), kind, "{card}");
+            assert!(KINDS.contains(&kind), "{kind}");
+        }
+        // A friction of the recordings stays one, and so does every kind.
+        for subject in ["/notes:Help", "/notes", "before first page view"] {
+            assert_eq!(kind_of("friction", subject), "friction", "{subject}");
+        }
+        assert!(KINDS.iter().all(|k| kind_of(k, "/a:b") == *k));
+        assert_eq!(kind_of("nothing", "x"), "nothing");
     }
 
     #[test]

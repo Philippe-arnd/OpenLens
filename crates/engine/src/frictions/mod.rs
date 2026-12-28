@@ -25,7 +25,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::Insight;
 use crate::candidates::{Candidate, Group as Side};
 use crate::session_digest::{Kind, Moment, clock};
 
@@ -814,64 +813,13 @@ pub fn word(k: Kind) -> &'static str {
 /// The groups of an element on a page, one per (page, element), the most
 /// sessions first (#1148): whatever their size, their share says it.
 #[must_use]
-pub fn card_groups(groups: &[Group]) -> Vec<&Group> {
+pub fn element_groups(groups: &[Group]) -> Vec<&Group> {
     let mut ranked: Vec<&Group> = groups.iter().collect();
-    ranked.sort_by(|a, b| b.sessions.cmp(&a.sessions));
+    ranked.sort_by_key(|g| std::cmp::Reverse(g.sessions));
     let mut seen: BTreeSet<(&str, &str)> = BTreeSet::new();
     ranked.retain(|g| match (&g.page, &g.element) {
         (Some(page), Some(element)) => seen.insert((page, element)),
         _ => false,
     });
     ranked
-}
-
-/// What `tickets.draft` writes a ticket from, per group (`friction`, subject
-/// `<page>:<element>`), those of [`card_groups`]. The element stays a
-/// quoted value in the evidence, never in the title or the next step.
-#[must_use]
-pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
-    let mut out: Vec<Insight> = Vec::new();
-    for g in card_groups(groups) {
-        let (Some(page), Some(element)) = (&g.page, &g.element) else {
-            continue;
-        };
-        let subject = format!("{page}:{element}");
-        let quoted = serde_json::to_string(element).unwrap_or_default();
-        let links: Vec<&str> = g.examples.iter().map(|e| e.link.as_str()).collect();
-        let pct = (g.share * 100.0).round();
-        out.push(Insight {
-            kind: "friction",
-            title: format!(
-                "{} on {page} in {pct:.0}% of its recorded sessions",
-                word(g.kind)
-            ),
-            evidence: format!(
-                "{} ({}) on element {quoted}: {} of {} recorded sessions of {page} in {days} days, \
-                 {} {}; {} sessions in the {days} days before. Recorded, consenting \
-                 sessions only. Examples: {}",
-                word(g.kind),
-                serde_json::to_string(&g.kind).unwrap_or_default(),
-                g.sessions,
-                g.page_sessions,
-                g.users,
-                if g.users == 1 { "person" } else { "people" },
-                g.before.sessions,
-                links.join(" ")
-            ),
-            next_step: if g.kind == Kind::Help {
-                "Read the example sessions (session_digest), find what people were doing when \
-                 they asked for help, and make it clear on the page."
-            } else {
-                "Read the example sessions (session_digest), find why the element does not \
-                 answer as people expect, and fix it."
-            }
-            .to_owned(),
-            score: g.sessions as f64,
-            subject,
-            figure: Some(g.share),
-            app_outcomes: Vec::new(),
-            sessions: Vec::new(),
-        });
-    }
-    out
 }
