@@ -57,12 +57,13 @@ pub async fn filter_options(
     let releases_sql = match from_rollup {
         None => format!(
             "SELECT release, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-             count(DISTINCT distinct_id) AS users FROM {src} WHERE {w} AND release IS NOT NULL \
+             {USERS} AS users, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors \
+             FROM {src} WHERE {w} AND release IS NOT NULL \
              GROUP BY release ORDER BY min(timestamp) DESC LIMIT 5"
         ),
         Some(r) => format!(
             "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, \
-             count(DISTINCT distinct_id) AS users FROM \
+             {USERS} AS users, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors FROM \
              (SELECT release, distinct_id, min(timestamp) AS first FROM {src} \
               WHERE {w}{skip} AND release IS NOT NULL GROUP BY release, distinct_id \
               UNION ALL SELECT release, person AS distinct_id, first_ts AS first FROM person_day \
@@ -87,6 +88,7 @@ pub async fn filter_options(
             release: text(r, "release").unwrap_or_default(),
             first_seen: text(r, "first_seen").unwrap_or_default(),
             users: int(r, "users"),
+            all_visitors: int(r, "visitors"),
             ..ReleaseRow::default()
         })
         .collect();
@@ -620,6 +622,7 @@ pub async fn board_reusing(
             release: text(r, "release").unwrap_or_default(),
             first_seen: text(r, "first_seen").unwrap_or_default(),
             users: int(r, "users"),
+            all_visitors: int(r, "visitors"),
             sessions: int(r, "sessions"),
             error_rate: float(r, "error_rate"),
             avg_secs: float(r, "avg_secs"),

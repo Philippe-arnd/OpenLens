@@ -175,7 +175,7 @@ pub fn releases(
                     head: html! {},
                     cols: &[
                         Col::Shown("Release"), Col::Shown("Environment"), Col::Shown("State"), Col::Num("Share"),
-                        Col::Num("Users"), Col::Signal("Verdict"), Col::Shown("First seen"), Col::Shown("Last seen"),
+                        Col::Num("Users"), Col::Num("All visitors"), Col::Signal("Verdict"), Col::Shown("First seen"), Col::Shown("Last seen"),
                         Col::Shown("Deployed"), Col::Shown("Time in staging"), Col::Shown("Board"),
                     ],
                     body: html! { @for (i, x) in r.releases.iter().enumerate() {
@@ -192,6 +192,7 @@ pub fn releases(
                                     }
                                 }
                             }
+                            td.num { (x.all_visitors) }
                             td.small {
                                 @match x.verdict {
                                     Some(v) => (verdict_tag(v)),
@@ -222,7 +223,7 @@ pub fn releases(
                                 }
                             }
                             td {
-                                @if x.users > 0 {
+                                @if x.events > 0 {
                                     a href=(detail_url(p.id, "", &Filters {
                                         environment: x.environment.clone(),
                                         release: Some(x.release.clone()),
@@ -244,7 +245,7 @@ pub fn releases(
             details.card.disclose {
                 summary { h2 { "How releases are judged" } (icon("chev")) }
                 div.body {
-                    p.muted.small { "A release's share is its part of the environment's distinct users per day. "
+                    p.muted.small { "A release's share is its part of the environment's distinct visitors per day, logged in or not, without the team (unless nobody else came, as in staging). Users are the people its verdict counts. "
                         strong { "Live" } ": at least 95 % on the latest day. "
                         strong { "Rolling out" } ": below that, not overtaken. "
                         strong { "Superseded" } ": a newer release took the majority. "
@@ -291,6 +292,7 @@ mod tests {
             first_seen: "2026-11-20 10:00".into(),
             last_seen: "2026-11-20 10:20".into(),
             users: 4,
+            all_visitors: 6,
             events: 40,
             staging_secs: None,
             staged_as: None,
@@ -331,6 +333,7 @@ mod tests {
             first_seen: "2026-11-20 10:00".into(),
             last_seen: "2026-11-21 10:00".into(),
             users: 8,
+            all_visitors: 12,
             events: 8,
             staging_secs: Some(90_000),
             staged_as: Some("2026-11-19.1".into()),
@@ -346,6 +349,8 @@ mod tests {
             release: "v3".into(),
             state: State::Failed,
             users: 0,
+            all_visitors: 0,
+            events: 0,
             deployed_at: None,
             deploy: Some(Status::Failed),
             ..row.clone()
@@ -354,7 +359,7 @@ mod tests {
             audience: None,
             days: 90,
             timezone: "UTC".into(),
-            measure: "distinct users per day",
+            measure: "distinct visitors per day, logged in or not",
             releases: vec![row, failed],
             deploys: Vec::new(),
             deploy_hook: None,
@@ -399,6 +404,7 @@ mod tests {
             first_seen: "2026-11-10 10:00".into(),
             last_seen: "2026-11-20 10:00".into(),
             users: 10,
+            all_visitors: 15,
             events: 50,
             staging_secs: None,
             staged_as: None,
@@ -423,7 +429,7 @@ mod tests {
             audience: None,
             days: 90,
             timezone: "UTC".into(),
-            measure: "distinct users per day",
+            measure: "distinct visitors per day, logged in or not",
             releases: vec![new, old],
             deploys: Vec::new(),
             deploy_hook: None,
@@ -478,6 +484,7 @@ mod tests {
             first_seen: "2026-11-10 10:00".into(),
             last_seen: "2026-11-20 10:00".into(),
             users: 10,
+            all_visitors: 15,
             events: 50,
             staging_secs: None,
             staged_as: None,
@@ -510,7 +517,7 @@ mod tests {
                 audience: None,
                 days: 90,
                 timezone: "UTC".into(),
-                measure: "distinct users per day",
+                measure: "distinct visitors per day, logged in or not",
                 releases: vec![new.clone(), old.clone()],
                 deploys: Vec::new(),
                 deploy_hook: None,

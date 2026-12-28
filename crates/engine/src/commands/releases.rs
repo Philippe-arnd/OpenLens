@@ -170,7 +170,7 @@ impl Command for List {
         }
         for x in &mut r.releases {
             if x.environment != judged {
-                if x.users > 0 {
+                if x.events > 0 {
                     x.reasons = vec![format!(
                         "Judged in one environment at a time: list {} alone for its verdicts.",
                         x.environment
@@ -235,7 +235,7 @@ impl Command for ReleaseReport {
         if !r
             .releases
             .iter()
-            .any(|x| x.release == release && x.environment == env && x.users > 0)
+            .any(|x| x.release == release && x.environment == env && x.events > 0)
         {
             return Err(Error::Invalid(format!(
                 "No release {release} with traffic in {env} over the last {} days.",

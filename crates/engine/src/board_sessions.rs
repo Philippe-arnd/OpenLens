@@ -13,6 +13,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 
 use super::*;
+use crate::verdict_read::SESSION_USER;
 
 /// The board's per-session-day rows: which days come from the rollup, and
 /// how to read the rest from the events.
@@ -165,7 +166,8 @@ impl SessionRows<'_> {
     }
 
     /// The releases table over 90 days, whatever the release filter: per
-    /// release and session, as the table always counted them.
+    /// release and session: users as the release verdict counts them, and
+    /// every visitor beside them (#1169, D-194).
     pub(crate) fn releases_sql(&self, f: &Filters) -> Result<String> {
         let any_release = Filters {
             release: None,
@@ -173,13 +175,14 @@ impl SessionRows<'_> {
         };
         let releases = format!(
             "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, min(first) AS first_at, \
-             count(DISTINCT uid) AS users, \
+             count(DISTINCT uid) AS users, count(DISTINCT vid) AS visitors, \
              count(*) AS sessions, avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, \
              avg(CASE WHEN n <= 1 THEN 1.0 ELSE 0.0 END) AS bounce_rate, \
              avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS error_rate, \
              avg(CAST(tasks AS DOUBLE)) AS tasks_per_session, \
              sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task \
-             FROM (SELECT release, session_id, min(distinct_id) AS uid, min(first_ts) AS first, \
+             FROM (SELECT release, session_id, {SESSION_USER} AS uid, \
+                   min(CASE WHEN {NOT_SERVER} THEN distinct_id END) AS vid, min(first_ts) AS first, \
                    sum(n) AS n, \
                    date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
                    sum(errors) AS errors, sum(tasks) AS tasks \

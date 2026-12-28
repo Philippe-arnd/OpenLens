@@ -1,10 +1,13 @@
 //! Release lifecycle (#500, part of #237, D-049): where each release of a
 //! project stands in each environment, from its share of the environment's
-//! daily users, and how long it spent in staging before production.
+//! daily visitors, and how long it spent in staging before production.
 //!
-//! - **Share**: a release's distinct users on a day (the project's day)
-//!   over the sum of every release's distinct users that day in the same
-//!   environment. Events with no release and bots are left out.
+//! - **Share**: a release's distinct visitors on a day (the project's day)
+//!   over the sum of every release's distinct visitors that day in the
+//!   same environment. A visitor is anyone, logged in or not, since
+//!   everyone runs the release (#1169, D-194). The team is left out,
+//!   unless nobody else came to the environment. Events with no release
+//!   and bots are left out.
 //! - **Majority**: more than half of a day's share.
 //! - **Older / newer**: by first event in the environment.
 //!
@@ -23,20 +26,21 @@
 //! traffic is listed on its own: **failed**, **rolled back**, or
 //! **deploying** (started or succeeded, no traffic yet).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use openlens_meta::deploys::Deploy;
 use openlens_meta::releases::ReleaseBuild;
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::deploys::{self, DeployRow, Seen, Status};
-use crate::{EngineError, Filters, Result, float, int, text};
+use crate::{EngineError, Filters, Result, USER, float, int, text};
 
 /// Days read.
 pub const WINDOW_DAYS: i64 = 90;
-/// Share of the latest day's users from which a release is live.
+/// Share of the latest day's visitors from which a release is live.
 pub const LIVE_SHARE: f64 = 0.95;
 /// The environment whose builds count as time in staging.
 pub const STAGING: &str = "staging";
@@ -53,7 +57,7 @@ const MAX_DAILY: usize = 20_000;
 pub enum State {
     /// Below 95 % and not overtaken: still gaining (or a canary).
     RollingOut,
-    /// At least 95 % of the latest day's users; or, with deploy records,
+    /// At least 95 % of the latest day's visitors; or, with deploy records,
     /// the release of the latest succeeded deploy (#986).
     Live,
     /// A newer release took the majority; or, with deploy records, a newer
@@ -93,15 +97,19 @@ pub struct Release {
     pub environment: String,
     /// Where it stands.
     pub state: State,
-    /// Its share of the environment's users on the latest day with data
+    /// Its share of the environment's visitors on the latest day with data
     /// (0 to 1).
     pub share: f64,
     /// First event in the window (`YYYY-MM-DD HH:MM`, in `timezone`).
     pub first_seen: String,
     /// Last event in the window.
     pub last_seen: String,
-    /// Distinct users in the window.
+    /// Distinct users in the window (identified people, else every
+    /// visitor, D-191), as its verdict counts them.
     pub users: i64,
+    /// Everyone in the window, users and anonymous visitors, the team left
+    /// out (#1169, D-194).
+    pub all_visitors: i64,
     /// Events in the window.
     pub events: i64,
     /// Production only: seconds between its first event in staging (same
@@ -163,15 +171,15 @@ pub struct Releases {
     pub latest: Option<crate::verdict_backend::LatestVerdict>,
 }
 
-/// Users of one release on one day of one environment.
+/// Visitors of one release on one day of one environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Daily {
     /// Day (`YYYY-MM-DD`).
     pub day: String,
     /// Release.
     pub release: String,
-    /// Distinct users.
-    pub users: i64,
+    /// Distinct visitors, logged in or not.
+    pub visitors: i64,
 }
 
 /// The state and latest-day share of each release of one environment.
@@ -180,12 +188,12 @@ pub struct Daily {
 #[must_use]
 pub fn states(daily: &[Daily], order: &[String]) -> HashMap<String, (State, f64)> {
     let rank = |r: &str| order.iter().position(|o| o == r).unwrap_or(order.len());
-    // Per day: users per release, and the day's total.
+    // Per day: visitors per release, and the day's total.
     let mut days: BTreeMap<&str, Vec<(&str, i64)>> = BTreeMap::new();
-    for d in daily.iter().filter(|d| d.users > 0) {
+    for d in daily.iter().filter(|d| d.visitors > 0) {
         days.entry(d.day.as_str())
             .or_default()
-            .push((d.release.as_str(), d.users));
+            .push((d.release.as_str(), d.visitors));
     }
     let shares: Vec<(&str, Vec<(&str, f64)>)> = days
         .into_iter()
@@ -290,6 +298,37 @@ fn env_rank(e: &str) -> (u8, &str) {
     }
 }
 
+/// Not a person of the team. No filter clause leaves the team out here:
+/// its events still say when a release was first seen (#1169, D-194).
+const OUTSIDE: &str = "NOT is_internal(distinct_id)";
+
+/// The visitors outside the team, as `visitors`, on rows without `$server`.
+pub(crate) const VISITORS: &str =
+    "count(DISTINCT CASE WHEN NOT is_internal(distinct_id) THEN distinct_id END) AS visitors";
+
+/// The environments somebody outside the team came to, from daily rows
+/// with `environment` and `visitors`.
+pub(crate) fn visited(rows: &[Map<String, Value>]) -> HashSet<String> {
+    rows.iter()
+        .filter(|r| int(r, "visitors") > 0)
+        .filter_map(|r| text(r, "environment"))
+        .collect()
+}
+
+/// The visitors a daily row of environment `env` counts for the rollout
+/// share: those outside the team, or the team itself (`everyone`) in an
+/// environment nobody else came to, such as staging (#1169, D-194).
+pub(crate) fn visitors_of(row: &Map<String, Value>, env: &str, visited: &HashSet<String>) -> i64 {
+    int(
+        row,
+        if visited.contains(env) {
+            "visitors"
+        } else {
+            "everyone"
+        },
+    )
+}
+
 /// The closed days inside the window that have `person_day` rows, oldest
 /// first (#729). A day with no rollup, or the day the window starts in
 /// (only part of it is inside), is read from its events.
@@ -392,42 +431,44 @@ pub async fn releases(
         ),
     };
     let totals = format!(
-        "SELECT environment, release, count(DISTINCT distinct_id) AS users, sum(events) AS events, \
+        "SELECT environment, release, count(DISTINCT CASE WHEN {USER} AND {OUTSIDE} THEN distinct_id END) AS users, \
+         {VISITORS}, sum(events) AS events, \
          date_part('epoch', min(first_ts)) AS first, date_part('epoch', max(last_ts)) AS last \
          FROM {rows} GROUP BY 1, 2 ORDER BY last DESC LIMIT {MAX_RELEASES}"
     );
     // The rollup's days are UTC days: another zone's days read the events.
     let daily = match &from_rollup {
         Some(r) if day == "date" => format!(
-            "SELECT environment, release, day, count(DISTINCT distinct_id) AS users FROM \
+            "SELECT environment, release, day, {VISITORS}, count(DISTINCT distinct_id) AS everyone FROM \
              (SELECT environment, release, date AS day, distinct_id FROM events WHERE {w}{skip} \
               UNION ALL SELECT environment, release, date AS day, person AS distinct_id \
               FROM person_day WHERE {r}) AS d \
              GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
         ),
         _ => format!(
-            "SELECT environment, release, {day} AS day, count(DISTINCT distinct_id) AS users \
+            "SELECT environment, release, {day} AS day, {VISITORS}, count(DISTINCT distinct_id) AS everyone \
              FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
         ),
     };
     let (totals, daily) = futures::join!(q.sql(project, &totals), q.sql(project, &daily));
     let (totals, daily) = (totals?, daily?);
 
+    let visited = visited(&daily.rows);
     let mut per_env: HashMap<String, Vec<Daily>> = HashMap::new();
     for row in &daily.rows {
-        per_env
-            .entry(text(row, "environment").unwrap_or_default())
-            .or_default()
-            .push(Daily {
-                day: text(row, "day").unwrap_or_default(),
-                release: text(row, "release").unwrap_or_default(),
-                users: int(row, "users"),
-            });
+        let env = text(row, "environment").unwrap_or_default();
+        let visitors = visitors_of(row, &env, &visited);
+        per_env.entry(env).or_default().push(Daily {
+            day: text(row, "day").unwrap_or_default(),
+            release: text(row, "release").unwrap_or_default(),
+            visitors,
+        });
     }
     struct Total {
         environment: String,
         release: String,
         users: i64,
+        all_visitors: i64,
         events: i64,
         first: f64,
         last: f64,
@@ -439,6 +480,7 @@ pub async fn releases(
             environment: text(row, "environment").unwrap_or_default(),
             release: text(row, "release").unwrap_or_default(),
             users: int(row, "users"),
+            all_visitors: int(row, "visitors"),
             events: int(row, "events"),
             first: float(row, "first"),
             last: float(row, "last"),
@@ -490,6 +532,7 @@ pub async fn releases(
                 first_seen: local(t.first, tz),
                 last_seen: local(t.last, tz),
                 users: t.users,
+                all_visitors: t.all_visitors,
                 events: t.events,
                 staging_secs: promo.map(|p| p.0),
                 staged_as: promo.map(|p| p.1.clone()),
@@ -522,7 +565,7 @@ pub async fn releases(
         audience: None,
         days: WINDOW_DAYS,
         timezone: tz.to_owned(),
-        measure: "distinct users per day",
+        measure: "distinct visitors per day, logged in or not",
         releases,
         deploys: rows,
         deploy_hook: None,
@@ -620,6 +663,7 @@ fn with_deploys(
             first_seen: when.clone(),
             last_seen: when.clone(),
             users: 0,
+            all_visitors: 0,
             events: 0,
             staging_secs: None,
             staged_as: None,
@@ -709,7 +753,7 @@ fn by_deploys(
 mod tests {
     use super::*;
 
-    /// Days `0..` of `(release, users)` each.
+    /// Days `0..` of `(release, visitors)` each.
     fn days(rows: &[&[(&str, i64)]]) -> Vec<Daily> {
         rows.iter()
             .enumerate()
@@ -717,7 +761,7 @@ mod tests {
                 rs.iter().map(move |(r, n)| Daily {
                     day: format!("2026-11-{:02}", i + 1),
                     release: (*r).to_owned(),
-                    users: *n,
+                    visitors: *n,
                 })
             })
             .collect()
@@ -812,6 +856,7 @@ mod tests {
             first_seen: String::new(),
             last_seen: String::new(),
             users: 3,
+            all_visitors: 3,
             events: 3,
             staging_secs: None,
             staged_as: None,
@@ -876,6 +921,7 @@ mod tests {
             first_seen: String::new(),
             last_seen: String::new(),
             users: 1,
+            all_visitors: 1,
             events: 9,
             staging_secs: None,
             staged_as: None,

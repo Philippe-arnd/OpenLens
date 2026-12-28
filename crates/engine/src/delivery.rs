@@ -7,7 +7,7 @@
 //! - with the deploy hook (D-053) in the environment: a succeeded deploy,
 //!   or a failed one (a change that never shipped);
 //! - else, from traffic (D-049): a release that reached live (95 % of a
-//!   day's users) or that was rolled back (it took the majority, then an
+//!   day's visitors) or that was rolled back (it took the majority, then an
 //!   older release took it back). It ships on the first day it held the
 //!   majority, and is live on the first day it reached 95 %.
 //!
@@ -24,7 +24,9 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::deploys::{self, Seen, Status};
-use crate::releases::{LIVE_SHARE, PRODUCTION, Release, STAGING, WINDOW_DAYS};
+use crate::releases::{
+    LIVE_SHARE, PRODUCTION, Release, STAGING, VISITORS, WINDOW_DAYS, visited, visitors_of,
+};
 use crate::verdict::Verdict;
 use crate::{EngineError, Filters, Result, float, int, text};
 
@@ -42,7 +44,7 @@ pub const NO_COMMITS: &str = "unknown: no first commit recorded; set it with `op
 pub enum Source {
     /// The deploy hook's succeeded and failed deploys.
     Deploys,
-    /// Releases reaching live, from the share of daily users.
+    /// Releases reaching live, from the share of daily visitors.
     Releases,
     /// Nothing shipped in the period.
     None,
@@ -122,7 +124,7 @@ pub struct Delivery {
     pub environments: Vec<Metrics>,
 }
 
-/// Users of one release on one day of one environment, with its first
+/// Visitors of one release on one day of one environment, with its first
 /// event that day.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Day {
@@ -130,8 +132,9 @@ pub struct Day {
     pub day: String,
     /// Release.
     pub release: String,
-    /// Distinct users.
-    pub users: i64,
+    /// Distinct visitors, logged in or not, the team left out as in
+    /// `releases.list` (#1169, D-194).
+    pub visitors: i64,
     /// First event that day (Unix seconds).
     pub first: i64,
 }
@@ -139,7 +142,7 @@ pub struct Day {
 /// The first event of each release in `daily`.
 fn firsts(daily: &[Day]) -> HashMap<&str, i64> {
     let mut first: HashMap<&str, i64> = HashMap::new();
-    for d in daily.iter().filter(|d| d.users > 0) {
+    for d in daily {
         let e = first.entry(d.release.as_str()).or_insert(d.first);
         *e = (*e).min(d.first);
     }
@@ -153,7 +156,7 @@ pub fn from_traffic(daily: &[Day]) -> Vec<Change> {
     let first = firsts(daily);
     let rank = |r: &str| (first.get(r).copied().unwrap_or(i64::MAX), r.to_owned());
     let mut days: BTreeMap<&str, Vec<&Day>> = BTreeMap::new();
-    for d in daily.iter().filter(|d| d.users > 0) {
+    for d in daily.iter().filter(|d| d.visitors > 0) {
         days.entry(d.day.as_str()).or_default().push(d);
     }
     // Per release: first majority, first live, rollback.
@@ -166,10 +169,10 @@ pub fn from_traffic(daily: &[Day]) -> Vec<Change> {
     let mut track: HashMap<&str, Track> = HashMap::new();
     let mut holder: Option<&str> = None;
     for rows in days.values() {
-        let total = rows.iter().map(|d| d.users).sum::<i64>().max(1);
+        let total = rows.iter().map(|d| d.visitors).sum::<i64>().max(1);
         for d in rows {
             let r = d.release.as_str();
-            let share = d.users as f64 / total as f64;
+            let share = d.visitors as f64 / total as f64;
             if share > 0.5 {
                 if let Some(h) = holder.filter(|h| *h != r)
                     && rank(r) < rank(h)
@@ -431,22 +434,22 @@ pub async fn delivery(
         w.push_str(&format!(" AND environment = {p}"));
     }
     let sql = format!(
-        "SELECT environment, release, {day} AS day, count(DISTINCT distinct_id) AS users, \
+        "SELECT environment, release, {day} AS day, {VISITORS}, count(DISTINCT distinct_id) AS everyone, \
          date_part('epoch', min(timestamp)) AS first \
          FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
     );
     let rows = q.with_params(&params).sql(project, &sql).await?;
     let mut per_env: HashMap<String, Vec<Day>> = HashMap::new();
+    let visited = visited(&rows.rows);
     for row in &rows.rows {
-        per_env
-            .entry(text(row, "environment").unwrap_or_default())
-            .or_default()
-            .push(Day {
-                day: text(row, "day").unwrap_or_default(),
-                release: text(row, "release").unwrap_or_default(),
-                users: int(row, "users"),
-                first: float(row, "first") as i64,
-            });
+        let env = text(row, "environment").unwrap_or_default();
+        let visitors = visitors_of(row, &env, &visited);
+        per_env.entry(env).or_default().push(Day {
+            day: text(row, "day").unwrap_or_default(),
+            release: text(row, "release").unwrap_or_default(),
+            visitors,
+            first: float(row, "first") as i64,
+        });
     }
     let since = Utc::now().timestamp() - days * 86_400;
     Ok(assemble(
@@ -541,7 +544,7 @@ fn assemble(
 mod tests {
     use super::*;
 
-    /// Days `1..` of `(release, users)`, a day apart.
+    /// Days `1..` of `(release, visitors)`, a day apart.
     fn days(rows: &[&[(&str, i64)]]) -> Vec<Day> {
         rows.iter()
             .enumerate()
@@ -549,7 +552,7 @@ mod tests {
                 rs.iter().map(move |(r, n)| Day {
                     day: format!("2026-11-{:02}", i + 1),
                     release: (*r).to_owned(),
-                    users: *n,
+                    visitors: *n,
                     first: i as i64 * 86_400,
                 })
             })
@@ -632,6 +635,7 @@ mod tests {
             first_seen: String::new(),
             last_seen: String::new(),
             users: 1,
+            all_visitors: 1,
             events: 1,
             staging_secs: None,
             staged_as: None,

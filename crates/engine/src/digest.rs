@@ -224,7 +224,7 @@ fn week_releases(
     let mut rows: Vec<(chrono::DateTime<chrono::Utc>, &crate::releases::Release)> = r
         .releases
         .iter()
-        .filter(|x| x.environment == crate::releases::PRODUCTION && x.users > 0)
+        .filter(|x| x.environment == crate::releases::PRODUCTION && x.events > 0)
         .filter_map(|x| {
             let at = crate::board_window::parse_local(&x.first_seen, &r.timezone)?;
             (at >= since).then_some((at, x))

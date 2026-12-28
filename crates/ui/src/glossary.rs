@@ -62,7 +62,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Deploy frequency",
-        "Changes shipped per week over the period: the deploy hook's succeeded deploys, else releases that reached live (95 % of a day's users) or were rolled back.",
+        "Changes shipped per week over the period: the deploy hook's succeeded deploys, else releases that reached live (95 % of a day's visitors) or were rolled back.",
     ),
     (
         "Lead time",
@@ -157,7 +157,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "All visitors",
-        "Everyone who came in the last 30 days, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
+        "Everyone who came over the page's window, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
     ),
     (
         "Users (30 min)",

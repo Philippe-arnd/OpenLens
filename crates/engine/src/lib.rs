@@ -564,8 +564,11 @@ pub struct ReleaseRow {
     pub release: String,
     /// First time seen.
     pub first_seen: String,
-    /// Distinct users.
+    /// Distinct users (identified people, else every visitor, D-191), as
+    /// the release's verdict counts them.
     pub users: i64,
+    /// Everyone, users and anonymous visitors (#1169, D-194).
+    pub all_visitors: i64,
     /// Sessions.
     pub sessions: i64,
     /// Share of sessions with an error.

@@ -80,7 +80,7 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
 /// [`crate::USER`] over the rows of one session, so a session that starts
 /// logged out, or that also holds server events, still counts its user.
 /// `count(DISTINCT s.uid)` is then the users of the sessions `s`.
-const SESSION_USER: &str = "min(CASE WHEN is_user(distinct_id) THEN distinct_id END)";
+pub(crate) const SESSION_USER: &str = "min(CASE WHEN is_user(distinct_id) THEN distinct_id END)";
 
 /// The numbers of each release of `environment` over the last `days` days
 /// (at most 90), by release name.
@@ -452,7 +452,7 @@ fn ordered<'a>(
 ) -> Vec<(DateTime<Utc>, &'a Release)> {
     let mut ours: Vec<(DateTime<Utc>, &Release)> = releases
         .iter()
-        .filter(|r| r.environment == environment && r.users > 0)
+        .filter(|r| r.environment == environment && r.events > 0)
         .filter_map(|r| Some((crate::board_window::parse_local(&r.first_seen, tz)?, r)))
         .collect();
     ours.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));

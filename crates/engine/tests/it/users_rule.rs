@@ -3,8 +3,10 @@
 //! identified; never the team nor `$server`.
 
 use openlens_engine::commands::features::{Health, HealthInput};
+use openlens_engine::commands::releases::{ReleaseReport, ReportInput};
 use openlens_engine::commands::{Caller, Change, Command, Host, alert_channels, alerts, tickets};
 use openlens_engine::feature_health::Verdict;
+use openlens_engine::releases::State;
 use openlens_engine::{Board, Filters, History, board, goals};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
@@ -493,4 +495,109 @@ async fn the_server_alone_is_nobody() {
         .await
         .unwrap();
     assert_eq!((l.users_30m, l.all_visitors_30m, l.errors_30m), (0, 0, 1));
+}
+
+/// Everyone at the same instant, so that no test day splits them.
+fn at_once(evs: &mut [Event]) {
+    let at = chrono::Utc::now() - chrono::Duration::minutes(2);
+    for e in evs {
+        e.timestamp = at;
+        e.received_at = at;
+    }
+}
+
+/// #1169: one release has one number of users, on Releases, on the board's
+/// table, in the filter bar and in its verdict; all visitors is beside it.
+#[tokio::test]
+async fn a_release_has_the_users_of_its_verdict() {
+    let (users, visitors) = (
+        Kind {
+            came: 5,
+            used: 3,
+            done: 1,
+        },
+        Kind {
+            came: 9,
+            used: 6,
+            done: 2,
+        },
+    );
+    let mut evs = mixed(users, visitors);
+    at_once(&mut evs);
+    let host = Mixed::new(&evs);
+    let f = Filters::default();
+    let r = openlens_engine::releases::releases(&host.query, "p", "UTC", None, &[], &[])
+        .await
+        .unwrap();
+    let v1 = r.releases.iter().find(|x| x.release == "v1").unwrap();
+    assert_eq!((v1.users, v1.all_visitors), (5, 14), "{v1:?}");
+    let b = board(&host.query, "p", &f, None).await.unwrap();
+    assert_eq!((b.releases[0].users, b.releases[0].all_visitors), (5, 14));
+    let bar = openlens_engine::filter_options(&host.query, "p", &f, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        (bar.releases[0].users, bar.releases[0].all_visitors),
+        (5, 14)
+    );
+    let input = ReportInput {
+        project: "p".into(),
+        release: "v1".into(),
+        environment: None,
+    };
+    let report = ReleaseReport::run(&host, &Caller::default(), input)
+        .await
+        .unwrap();
+    assert_eq!(report.current.users, v1.users);
+}
+
+/// #1169: a release only the team tries takes no share from the one the
+/// visitors run, on Releases and Delivery; staging, where only the team
+/// goes, still has a live release.
+#[tokio::test]
+async fn the_team_takes_no_rollout_share_unless_it_is_alone() {
+    let crowd = |n: usize| Kind {
+        came: n,
+        used: 0,
+        done: 0,
+    };
+    let mut evs = people("anon", crowd(3), None);
+    let mut team = people("team", crowd(30), Some(r#"{"$internal":true}"#));
+    for e in &mut team {
+        e.release = Some("v2".into());
+    }
+    let mut staging = people("tester", crowd(2), Some(r#"{"$internal":true}"#));
+    for e in &mut staging {
+        e.environment = "staging".into();
+    }
+    evs.extend(team);
+    evs.extend(staging);
+    at_once(&mut evs);
+    let (_dir, q) = store(&evs);
+    let r = openlens_engine::releases::releases(&q, "p", "UTC", None, &[], &[])
+        .await
+        .unwrap();
+    let of = |env: &str, name: &str| {
+        let x = r
+            .releases
+            .iter()
+            .find(|x| x.environment == env && x.release == name)
+            .unwrap();
+        (x.state, x.share, x.users, x.all_visitors)
+    };
+    assert_eq!(of("production", "v1"), (State::Live, 1.0, 3, 3));
+    assert_eq!(of("production", "v2"), (State::RollingOut, 0.0, 0, 0));
+    assert_eq!(of("staging", "v1"), (State::Live, 1.0, 0, 0));
+    let d = openlens_engine::delivery::delivery(
+        &q,
+        "p",
+        "UTC",
+        Some("production"),
+        90,
+        &[],
+        &Default::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(d.environments[0].changes, 1, "v1 reached live: {d:?}");
 }

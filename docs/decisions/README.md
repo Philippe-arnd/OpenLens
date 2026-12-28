@@ -62,7 +62,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-045](D-045.md) | 2026-11-26 | The self-healing routine opens pull requests; a person merges them | accepted |
 | [D-046](D-046.md) | 2026-11-26 | The scale benchmark rolls up its days before measuring, with the map stored first | accepted |
 | [D-047](D-047.md) | 2026-11-27 | The board's sessions and releases combine `session_day` for closed days with the events for the rest | accepted |
-| [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | accepted |
+| [D-049](D-049.md) | 2026-11-26 | Release states from the share of daily users; time in staging from the name or the build fingerprint | amended by [D-194](D-194.md) |
 | [D-050](D-050.md) | 2026-11-26 | Self-hosting part 2: install.sh delegates to openlens-update, no in-binary updater, Nomad pinned by digest, NixOS built from source | accepted |
 | [D-051](D-051.md) | 2026-11-27 | The board holds no copy of the events: success events and Web Vitals are bounded scans, and boards are no longer capped at two | accepted |
 | [D-053](D-053.md) | 2026-11-26 | A per-project deploy hook: one secret URL, formats told apart by shape, deploys tied to releases by name, commit or time | accepted |
@@ -195,3 +195,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-191](D-191.md) | 2026-12-28 | Who is a user is one function of the query layer, `is_user`, used by every count of users; until somebody outside the team is identified, every visitor counts (#1163) | accepted |
 | [D-192](D-192.md) | 2026-12-28 | On the board, a feature's people are users, like the active users they are a share of; uses and completed tasks stay on all traffic and say so (#1165) | accepted |
 | [D-193](D-193.md) | 2026-12-28 | Audience and Pages count all visitors and say so; Breakdown and Live show users and all visitors side by side; the API calls the count `all_visitors`; `$server` is in none (#1168) | accepted |
+| [D-194](D-194.md) | 2026-12-28 | A release's rollout share counts every visitor, logged in or not, without the team; its users are those its verdict counts, on Releases and on the board; the API adds `all_visitors` (#1169) | accepted |
