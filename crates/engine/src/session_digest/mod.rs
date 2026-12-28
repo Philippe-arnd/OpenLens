@@ -78,6 +78,12 @@ pub enum Kind {
     Scroll,
     /// The session's last event.
     End,
+    /// A search in the app that gave no result (#1104). Its text is never
+    /// part of the moment.
+    SearchNoResult,
+    /// A click on the app's help: an element it marks, or a link to its
+    /// docs (#1104).
+    Help,
 }
 
 /// One moment of the session.
@@ -145,7 +151,8 @@ pub struct Moment {
 /// One analytics event of the session.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Tracked {
-    /// `$pageview`, `$click`, `$error`, `$request_failed` or `$scroll`.
+    /// `$pageview`, `$click`, `$error`, `$request_failed`, `$scroll` or
+    /// `$search`.
     pub event: String,
     /// When (ms since the epoch).
     pub ms: i64,
@@ -176,6 +183,10 @@ pub(crate) struct Tracked {
     pub interrupted: bool,
     /// The release the event came from (read across sessions only).
     pub release: Option<String>,
+    /// A search that gave no result (#1104).
+    pub no_result: bool,
+    /// A click on the app's help (#1104).
+    pub help: bool,
 }
 
 /// The moments of a session, cut to the bounds.
@@ -455,7 +466,13 @@ pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64)
             }
             continue;
         }
-        let mut m = moment(if e.rage { Kind::Rage } else { Kind::Click }, e.ms);
+        let kind = match (e.rage, e.help) {
+            (true, _) => Kind::Rage,
+            // Never a dead click: help often opens in another tab (#1104).
+            (false, true) => Kind::Help,
+            (false, false) => Kind::Click,
+        };
+        let mut m = moment(kind, e.ms);
         m.page.clone_from(&e.path);
         m.label = label;
         m.feature.clone_from(&e.feature);
@@ -518,7 +535,7 @@ pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64)
         all.push(m);
     }
 
-    // Errors, failed requests, scroll depth.
+    // Errors, failed requests, scroll depth, searches with no result.
     for e in events {
         let mut m = match e.event.as_str() {
             "$error" => {
@@ -540,6 +557,12 @@ pub(crate) fn moments(rec: &Recording, events: &[Tracked]) -> (Vec<Moment>, i64)
             "$scroll" => {
                 let mut m = moment(Kind::Scroll, e.ms);
                 m.depth = e.depth;
+                m
+            }
+            "$search" if e.no_result => {
+                let mut m = moment(Kind::SearchNoResult, e.ms);
+                m.feature.clone_from(&e.feature);
+                m.feature_from = e.page_feature.then_some("page");
                 m
             }
             _ => continue,
@@ -570,20 +593,23 @@ fn opt_text(r: &Map<String, Value>, k: &str) -> Option<String> {
 
 /// The analytics events of `session` that make moments, oldest first, at
 /// most [`MAX_TRACKED`], read from `src` around `started` (the day before
-/// to two days after: a recording is at most about a day long).
+/// to two days after: a recording is at most about a day long). `help` is
+/// the condition of a click on the app's help
+/// ([`crate::searches::help_sql`]).
 pub(crate) async fn tracked(
     q: &QueryEngine,
     project: &str,
     src: &str,
     session: &str,
     started: DateTime<Utc>,
+    help: &str,
 ) -> Result<Vec<Tracked>> {
     let since = (started - Duration::days(1)).format("%Y-%m-%d");
     let until = (started + Duration::days(2)).format("%Y-%m-%d");
     let sql = format!(
         "SELECT {} FROM {src} WHERE date >= '{since}' AND date <= '{until}' \
          AND session_id = $session AND {EVENTS} ORDER BY timestamp LIMIT {MAX_TRACKED}",
-        columns(src)
+        columns(src, help)
     );
     let mut params = openlens_sqlgen::Params::new();
     params
@@ -604,6 +630,7 @@ pub(crate) async fn tracked_many(
     sessions: &[String],
     since: DateTime<Utc>,
     until: DateTime<Utc>,
+    help: &str,
 ) -> Result<BTreeMap<String, Vec<Tracked>>> {
     let mut out: BTreeMap<String, Vec<Tracked>> = BTreeMap::new();
     // Recording ids are `[A-Za-z0-9_-]{1,64}` (checked): safe as literals.
@@ -621,7 +648,7 @@ pub(crate) async fn tracked_many(
     let sql = format!(
         "SELECT {} FROM {src} WHERE date >= '{from}' AND date <= '{to}' \
          AND session_id IN ({}) AND {EVENTS} ORDER BY timestamp LIMIT {limit}",
-        columns(src),
+        columns(src, help),
         ids.join(", ")
     );
     for r in q.sql(project, &sql).await?.rows {
@@ -635,21 +662,24 @@ pub(crate) async fn tracked_many(
 }
 
 /// The events that make moments.
-const EVENTS: &str = "event IN ('$pageview', '$click', '$error', '$request_failed', '$scroll')";
+const EVENTS: &str =
+    "event IN ('$pageview', '$click', '$error', '$request_failed', '$scroll', '$search')";
 
 /// The columns read of an event that makes moments, from `src` (a
-/// [`crate::source`]).
-fn columns(src: &str) -> String {
+/// [`crate::source`]); `help` as for [`tracked`].
+fn columns(src: &str, help: &str) -> String {
     use crate::pages::{AUTHOR_LABEL, TAG, TEXT};
     let own = crate::own_feature(src);
     let interrupted = crate::errors::INTERRUPTED;
+    let no_result = crate::searches::NO_RESULT;
     format!(
         "session_id, release, event, CAST(date_part('epoch', timestamp) * 1000 AS BIGINT) AS ms, \
          path, feature, \
          CASE WHEN event = '$click' THEN \
            CASE WHEN {own} IS NOT NULL THEN feature ELSE coalesce({AUTHOR_LABEL}, {TEXT}) END END AS label, \
          CASE WHEN event = '$click' THEN {TAG} END AS tag, \
-         (event = '$click' AND {own} IS NULL AND feature IS NOT NULL) AS page_feature, \
+         (event IN ('$click', '$search') AND {own} IS NULL AND feature IS NOT NULL) AS page_feature, \
+         {no_result} AS no_result, {help} AS help, \
          properties LIKE '%\"$rage\":true%' AS rage, \
          CAST(regexp_match(properties, '\"\\$depth\":([0-9]+)')[1] AS BIGINT) AS depth, \
          CAST(regexp_match(properties, '\"\\$status\":([0-9]+)')[1] AS BIGINT) AS status, \
@@ -681,6 +711,8 @@ fn row(r: &Map<String, Value>) -> (String, Tracked) {
         message: opt_text(r, "message"),
         interrupted: r.get("intr").and_then(Value::as_bool).unwrap_or(false),
         release: opt_text(r, "release"),
+        no_result: r.get("no_result").and_then(Value::as_bool).unwrap_or(false),
+        help: r.get("help").and_then(Value::as_bool).unwrap_or(false),
     };
     (opt_text(r, "session_id").unwrap_or_default(), t)
 }

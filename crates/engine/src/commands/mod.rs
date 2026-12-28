@@ -37,6 +37,7 @@ pub mod frictions;
 pub mod goals;
 pub mod goto;
 pub mod in_flight;
+mod input;
 pub mod instance_status_page;
 pub mod jobs;
 pub mod maintenance;
@@ -48,6 +49,7 @@ pub mod releases;
 pub mod replays;
 pub mod routes;
 pub mod runtime;
+pub mod searches;
 pub mod setup;
 pub mod status_page;
 pub mod tickets;
@@ -227,6 +229,8 @@ pub const REGISTRY: &[Spec] = &[
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
+    // Searches with no result and help asked for (#1104).
+    spec::<searches::List>(),
     // Account health (#719).
     spec::<accounts::List>(),
     // Get started, the instance's first setup (#777).

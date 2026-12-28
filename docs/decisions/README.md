@@ -207,3 +207,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-197](D-197.md) | 2026-12-28 | A project's status page links its icon and name to the app only when the admin chooses to, off by default (#1152) | accepted |
 | [D-198](D-198.md) | 2026-12-28 | The instance status page's banner counts the apps down, degraded or not checked and names them; `down` only when all are (#1160) | accepted |
 | [D-199](D-199.md) | 2026-12-28 | The uptime views of the status pages and the Uptime page: what each shows, where, with the definitions of D-145 (#1159) | accepted |
+| [D-220](D-220.md) | 2026-12-28 | Searches with no result (`$search`, text kept only when nothing was found, 90 days, admins only) and help asked for (`data-openlens-help`, the map's `help` addresses) are frictions of the session digest, and `searches.list` counts them over every session (#1104) | accepted |

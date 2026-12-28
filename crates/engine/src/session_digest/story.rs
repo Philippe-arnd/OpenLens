@@ -28,7 +28,8 @@ pub enum Part {
 /// each row and the panel above its moments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tally {
-    /// Dead clicks, rage clicks, U-turns and corrected fields. Idle time
+    /// Dead clicks, rage clicks, U-turns, corrected fields, searches with
+    /// no result and help asked for (#1104). Idle time
     /// is left out: a pause is as often reading as struggling (#1009).
     pub frictions: usize,
     /// Errors, and failed requests the visitor did not interrupt (#971).
@@ -58,7 +59,8 @@ impl Tally {
 }
 
 /// A friction the player marks on its timeline (#1061): dead clicks,
-/// U-turns and corrected fields; rage clicks and errors come with the
+/// U-turns, corrected fields, searches with no result and help asked for;
+/// rage clicks and errors come with the
 /// session's events.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Marker {
@@ -78,8 +80,8 @@ pub fn markers(moments: &[Moment]) -> Vec<Marker> {
         .iter()
         .filter_map(|m| {
             let label = match m.kind {
-                Kind::DeadClick => m.label.clone(),
-                Kind::UTurn => m.page.clone(),
+                Kind::DeadClick | Kind::Help => m.label.clone(),
+                Kind::UTurn | Kind::SearchNoResult => m.page.clone(),
                 Kind::Correction => m.field.clone(),
                 _ => return None,
             };
@@ -97,7 +99,12 @@ pub fn markers(moments: &[Moment]) -> Vec<Marker> {
 pub fn is_friction(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::DeadClick | Kind::Rage | Kind::UTurn | Kind::Correction
+        Kind::DeadClick
+            | Kind::Rage
+            | Kind::UTurn
+            | Kind::Correction
+            | Kind::SearchNoResult
+            | Kind::Help
     )
 }
 
@@ -105,7 +112,7 @@ pub fn is_friction(kind: Kind) -> bool {
 #[must_use]
 pub fn mark(m: &Moment) -> Option<&'static str> {
     match m.kind {
-        Kind::DeadClick | Kind::Correction => Some("Friction"),
+        Kind::DeadClick | Kind::Correction | Kind::SearchNoResult | Kind::Help => Some("Friction"),
         Kind::Rage => Some("Rage"),
         Kind::UTurn => Some("U-turn"),
         Kind::Error => Some("Error"),
@@ -188,6 +195,8 @@ pub fn line(m: &Moment) -> Option<Vec<Part>> {
         }
         Kind::Scroll => return None,
         Kind::End => vec![text("Recording ends")],
+        Kind::SearchNoResult => vec![text("Searched and found nothing on "), page()],
+        Kind::Help => vec![text("Asked for help: "), clicked(m)],
     })
 }
 
@@ -236,6 +245,8 @@ fn trouble(m: &Moment, first: bool) -> Option<Vec<Part>> {
         Kind::FailedRequest if !m.interrupted => {
             vec![w("saw "), Part::Code(request(m)), text(" fail")]
         }
+        Kind::SearchNoResult => vec![w("searched and found nothing")],
+        Kind::Help => vec![w("asked for help with "), clicked(m)],
         _ => return None,
     })
 }

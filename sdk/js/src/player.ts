@@ -383,6 +383,8 @@ const FRICTIONS: Record<string, [string, string]> = {
   dead_click: ["dead", "Dead click"],
   u_turn: ["uturn", "U-turn"],
   correction: ["fix", "Corrected field"],
+  search_no_result: ["dead", "Search with no result"],
+  help: ["uturn", "Help asked for"],
 };
 
 /** Dead clicks, U-turns and corrected fields from the session digest

@@ -261,6 +261,7 @@ async fn compute_with<H: Host>(
     let map = host.feature_map(&p.id).await;
     let version = map.as_ref().map_or(0, |(_, v)| *v);
     let src = crate::source(map.as_ref().map(|(m, _)| m));
+    let help = crate::searches::help_sql(map.as_ref().map(|(m, _)| m));
     let now = Utc::now();
     let (start, middle) = (now - Duration::days(days), now - Duration::days(2 * days));
     let root = host.data_dir().to_path_buf();
@@ -307,10 +308,17 @@ async fn compute_with<H: Host>(
             ) else {
                 continue;
             };
-            let got =
-                crate::session_digest::tracked_many(host.query(), &p.id, &src, &names, lo, hi)
-                    .await
-                    .map_err(|e| Error::Unavailable(e.to_string()))?;
+            let got = crate::session_digest::tracked_many(
+                host.query(),
+                &p.id,
+                &src,
+                &names,
+                lo,
+                hi,
+                &help,
+            )
+            .await
+            .map_err(|e| Error::Unavailable(e.to_string()))?;
             events.extend(got);
         }
         let (r, pid) = (root, p.id.clone());

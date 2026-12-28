@@ -378,6 +378,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
+        Command::Signals(cmd) => commands::signals::run(&client()?, cmd),
         Command::Brief(args) => brief::run(&client()?, args),
         Command::KpiReport {
             project,

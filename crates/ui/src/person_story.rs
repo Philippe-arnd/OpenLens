@@ -111,6 +111,8 @@ fn friction_words(f: &Friction) -> (Markup, bool) {
         Kind::Idle => (html! { "Paused before acting on " code { (page) } }, false),
         Kind::Error => (html! { "Error on " code { (page) } }, true),
         Kind::FailedRequest => (html! { "Request failed on " code { (page) } }, true),
+        Kind::SearchNoResult => (html! { "Search with no result on " code { (page) } }, false),
+        Kind::Help => (html! { "Asked for help on " code { (page) } }, false),
         _ => (html! { "Friction on " code { (page) } }, false),
     }
 }

@@ -63,6 +63,7 @@ Framework recipes (Next.js, Nuxt, SvelteKit, Astro, Remix), strict CSP and ad-bl
 | `track(event, props?)` | A custom event, such as a feature's success moment |
 | `feature(key, props?)` | Mark the use of a feature without a DOM element |
 | `feedback(text, { feature?, rating? })` | What the user says: a free text (1,000 characters kept), optionally about a feature key and with a rating from 1 to 5. Shown on the feature's page; the text is removed after 90 days. |
+| `search(query, { results })` | A search in your app and how many results it gave. The text is sent only when it found nothing, and removed after 90 days. Call it once per search, not at each key press. |
 | `isEnabled(flagKey)` | Feature flag. Synchronous: the last answer is cached. |
 | `reset()` | Forget the user (logout) |
 | `setConsent(granted)` | Grant or withdraw consent at runtime |
@@ -83,6 +84,7 @@ Flags are fetched at init and after an `identify` that sends `$identify`. The ac
 - `data-openlens-mask` masks text, both in replays and in the `$text`/`$href` of clicks. Outside `data-feature`, a click text with an `@` or more than 6 digits in a row is not sent.
 - Clicks carry the element's author label as `$label`: its `aria-label` or `title`, or those of its nearest labelled ancestor within 3 levels, cut to 60 characters, never with an `@` or more than 6 digits in a row. It is sent even under a bare `data-openlens-mask`, since the app's authors write it. If your app puts user data in `title` or `aria-label`, use `data-openlens-mask="all"` (masks as before and drops `$label` too) or `data-openlens-ignore` on that part.
 - `data-openlens-block` subtrees are not recorded at all.
+- `data-openlens-help` on what opens your help (a `?` button, a support widget): its clicks count as help asked for.
 - **The mood check** (#1083), only when the project has it on (a person approves it in OpenLens): one question, *How's it going today?*, with three answers, at most once every 30 days in a browser (the time it was last asked is kept in `localStorage`), after a success event or at a quiet moment. It loads `/m.js` from your OpenLens server only then; never in cookieless mode, without consent, or after `identify` with `internal: true`. Its answer is a `$mood` event; the optional text after *Not great* is kept 90 days.
 - To turn replay off, pass `replay: false` or add `data-replay="off"` to the script tag.
 

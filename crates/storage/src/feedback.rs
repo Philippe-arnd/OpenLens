@@ -2,7 +2,7 @@
 //! `$feedback` row stays, with its feature and rating, so the counts per
 //! rating hold; the words a person wrote do not. The mood check's answers
 //! (`$mood`, #1083, D-177) lose their text the same way, and keep their
-//! level.
+//! level. So do the searches that found nothing (`$search`, #1104, D-220).
 
 use std::fs;
 use std::path::Path;
@@ -11,18 +11,19 @@ use std::sync::Arc;
 use arrow::array::{Array, ArrayRef, RecordBatch, StringArray};
 use chrono::{DateTime, Utc};
 use openlens_event::feedback::{TEXT, TEXT_DAYS};
-use openlens_event::names::{FEEDBACK, FEEDBACK_RECORDED, MOOD};
+use openlens_event::names::{FEEDBACK, FEEDBACK_RECORDED, MOOD, SEARCH};
 
 use crate::{Result, project_dir, rewrite_day};
 
 /// The marker of a day already trimmed: its file listing then.
 const TRIMMED: &str = ".feedback-trimmed";
 
-/// The events whose `$text` a person wrote, or said and an agent recorded.
-const WITH_TEXT: [&str; 3] = [FEEDBACK, MOOD, FEEDBACK_RECORDED];
+/// The events whose `$text` a person wrote or searched for (#1104), or said
+/// and an agent recorded.
+const WITH_TEXT: [&str; 4] = [FEEDBACK, MOOD, FEEDBACK_RECORDED, SEARCH];
 
-/// Remove the text of every `$feedback` and `$mood` stored on a day older than
-/// [`TEXT_DAYS`]. Returns the feedbacks trimmed. A day is read again only
+/// Remove the text of every event of [`WITH_TEXT`] stored on a day older
+/// than [`TEXT_DAYS`]. Returns the events trimmed. A day is read again only
 /// when its files changed. Same preconditions as [`crate::erase`].
 pub fn trim_feedback(root: &Path, project: &str, now: DateTime<Utc>) -> Result<usize> {
     let pdir = project_dir(root, project)?;

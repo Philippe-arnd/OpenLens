@@ -393,6 +393,8 @@ fn hit(kind: Kind) -> &'static str {
         Kind::Correction => "a corrected field",
         Kind::Error => "an error",
         Kind::FailedRequest => "a failed request",
+        Kind::SearchNoResult => "a search with no result",
+        Kind::Help => "a need for help",
         _ => "a friction",
     }
 }
@@ -492,10 +494,17 @@ async fn latest_frictions<H: Host>(
         Some(x) => x,
         None => {
             let src = source(map.map(|(m, _)| m));
-            let events =
-                session_digest::tracked(host.query(), project, &src, &s.session_id, s.started)
-                    .await
-                    .ok()?;
+            let help = crate::searches::help_sql(map.map(|(m, _)| m));
+            let events = session_digest::tracked(
+                host.query(),
+                project,
+                &src,
+                &s.session_id,
+                s.started,
+                &help,
+            )
+            .await
+            .ok()?;
             let by_id = BTreeMap::from([(s.session_id.clone(), events)]);
             let (root, pid, now) = (
                 host.data_dir().to_path_buf(),

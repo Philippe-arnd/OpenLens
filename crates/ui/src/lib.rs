@@ -86,6 +86,7 @@ mod release_runtime;
 mod release_verdict;
 mod releases;
 mod routes_page;
+mod searches;
 mod settings;
 mod setup_activity;
 mod setup_progress;
