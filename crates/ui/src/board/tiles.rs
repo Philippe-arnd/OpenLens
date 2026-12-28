@@ -206,23 +206,23 @@ fn server_line(b: &Board) -> Option<String> {
     })
 }
 
-/// The *Accounts at risk* tile (#1060, D-117): how many of the judged
-/// accounts are at risk, the first named (accounts with fewer than 3
-/// users never are), over the last 30 days.
-fn accounts_tile(a: &openlens_engine::board_focus::AccountsAtRisk) -> Kpi {
-    let more = a.at_risk.saturating_sub(a.names.len());
-    let sub = match a.names.as_slice() {
-        [] => "none in the last 30 days".to_owned(),
-        [one] if more == 0 => one.clone(),
-        [one, two] if more == 0 => format!("{one} and {two}"),
-        names => format!("{} and {more} more", names.join(", ")),
-    };
+/// The *Active accounts* tile (#1060, D-216): how many of the listed
+/// accounts had an active user in the last 30 days, and the largest falls
+/// of their share of active users (accounts with fewer than 3 users are
+/// never named). No colour: the number is not judged.
+fn accounts_tile(a: &openlens_engine::board_focus::AccountsTile) -> Kpi {
+    let falls: Vec<String> = a
+        .falls
+        .iter()
+        .map(|(name, change)| format!("{name} ↓ {:.0} pts", -change * 100.0))
+        .collect();
     Kpi {
-        value: html! {
-            @if a.at_risk > 0 { span.at-risk { (a.at_risk) } } @else { (a.at_risk) }
-            small { "of " (compact(a.listed as i64)) }
+        value: html! { (a.active) small { "of " (compact(a.listed as i64)) } },
+        sub: if falls.is_empty() {
+            "none lost active users, 30 days".to_owned()
+        } else {
+            falls.join(", ")
         },
-        sub,
         moved: None,
         graded: None,
         more: a
@@ -231,48 +231,52 @@ fn accounts_tile(a: &openlens_engine::board_focus::AccountsAtRisk) -> Kpi {
     }
 }
 
-/// The *How people feel* tile (#1118, D-178): the mood check's net score
-/// and its range, or *Not enough answers* with the count; against the
-/// window before only when both had enough answers, and better or worse
-/// only beyond chance.
+/// The *How people feel* tile (#1118, D-178, D-215): the mood check's net
+/// score and its range, and the difference with the window before, in
+/// points with its own range. Neither is called good or bad.
 fn mood_tile(m: &openlens_engine::mood_score::MoodScore, period: &str) -> Kpi {
-    use openlens_engine::mood_score::{Move, show};
+    use openlens_engine::mood_score::show;
     let asked = m
         .answer_rate
         .map(|r| format!("{} of those asked answered", pct(r)));
     let Some(n) = m.net else {
         return Kpi {
             value: none_yet(),
-            sub: format!(
-                "Not enough answers: {} of the {} needed, {period}",
-                compact(m.answers),
-                m.needed
-            ),
+            sub: format!("No answer, {period}"),
             moved: None,
             graded: None,
             more: asked,
         };
     };
-    let moved = m.moved.zip(m.before).map(|(how, before)| {
-        let (tone, glyph) = match how {
-            Move::Better => ("good", "up"),
-            Move::Worse => ("bad", "down"),
-            Move::Same => ("flat", "right"),
+    let moved = m.change.zip(m.before).map(|(d, before)| {
+        let glyph = if d.score > 0.0 {
+            "up"
+        } else if d.score < 0.0 {
+            "down"
+        } else {
+            "right"
         };
-        let d = Delta {
-            tone,
+        let delta = Delta {
+            tone: "flat",
             glyph,
-            text: format!("{} pts", signed(n.score - before.score, 0)),
+            text: format!("{} pts", signed(d.score, 0)),
         };
-        (d, format!("was {}", show(before.score)))
+        let was = format!(
+            "was {}; the difference is {} to {}",
+            show(before.score),
+            show(d.low),
+            show(d.high)
+        );
+        (delta, was)
     });
     Kpi {
         value: html! { (show(n.score)) small { "net" } },
         sub: format!(
-            "range {} to {} · {} answers, {period}",
+            "range {} to {} · {} {}, {period}",
             show(n.low),
             show(n.high),
-            compact(m.answers)
+            compact(m.answers),
+            if m.answers == 1 { "answer" } else { "answers" }
         ),
         moved,
         graded: None,
@@ -510,10 +514,10 @@ pub(super) fn outcomes(
             div.kpis {
                 (kpi_to(&detail_url(pid, "/audience", f), "Active users", reach, false, tile_curve(b, |d| Some(d.users as f64))))
                 (kpi_to(&detail_url(pid, "/features", f), if v.completion { "Task completion" } else { "Sessions with a completed task" }, value, false, tile_curve(b, |d| d.value.rate)))
-                // Accounts at risk in the third place when the app sends
+                // Active accounts in the third place when the app sends
                 // accounts (#1060, the v3 mockup), else the churn rate.
                 @if let Some(a) = &b.accounts {
-                    (kpi_to(&accounts_href, "Accounts at risk", accounts_tile(a), false, html! {}))
+                    (kpi_to(&accounts_href, "Active accounts", accounts_tile(a), false, html! {}))
                 } @else {
                     (kpi_to(&detail_url(pid, "/churn", f), "Churn rate", retention, false, html! {}))
                 }

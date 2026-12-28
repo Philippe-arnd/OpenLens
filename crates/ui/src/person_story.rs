@@ -1,9 +1,9 @@
-//! The top of a person's page (#1063, UI v3 D5): the at-risk headline
-//! that says why, plan, first touch and stage, three tiles, their latest
+//! The top of a person's page (#1063, UI v3 D5): the headline when
+//! they left, plan, first touch and stage, three tiles, their latest
 //! session with its frictions, and the features they use. The engine
 //! decides (`explore.person`'s story); this only words and lays it out.
 
-use openlens_engine::person_story::{Friction, LatestSession, Risk, Story};
+use openlens_engine::person_story::{Friction, LatestSession, Standing, Story};
 use openlens_engine::session_digest::Kind;
 
 use super::*;
@@ -177,17 +177,13 @@ pub(crate) fn story_parts(
     let Some(s) = story else {
         return html! { p.empty-line { "Their story could not be read: try again in a moment." } };
     };
-    let headline = match s.risk {
-        Some(Risk::AtRisk) => Some(("At risk of leaving", true)),
-        Some(Risk::Churned) => Some(("Left", false)),
-        _ => None,
-    };
+    let left = s.standing == Some(Standing::Churned);
     let frictions = s.latest.as_ref().map_or(0, |l| l.friction_count);
     html! {
-        @if let Some((title, warn)) = headline {
-            div.person-risk.tone-warn[warn].tone-bad[!warn] role="note" {
+        @if left {
+            div.person-risk.tone-bad role="note" {
                 (icon("alert"))
-                div { strong { (title) } p { @for (i, w) in s.why.iter().enumerate() { @if i > 0 { " " } (w) } } }
+                div { strong { "Left" } p { @for (i, w) in s.why.iter().enumerate() { @if i > 0 { " " } (w) } } }
             }
         }
         p.person-meta {
@@ -197,7 +193,11 @@ pub(crate) fn story_parts(
                 None => { "not known" },
             } }
             span { "Stage: " (s.stage_label) }
-            @if let Some(a) = &s.account { span { "Account: " (a.account) ", " (a.state.label()) } }
+            // How active they are, in days: read, never judged (#1147).
+            @if s.recent_days > 0 || s.before_days > 0 {
+                span { "Active on " (s.recent_days) " of the last " (s.churn_days) " days, " (s.before_days) " of the " (s.churn_days) " before" }
+            }
+            @if let Some(a) = &s.account { span { "Account: " (a.account) ", " (a.active) " of " (a.users) " users active" } }
         }
         div.person-tiles {
             div.card { span.muted { "Sessions" } b.num { (s.sessions) } }
@@ -228,7 +228,6 @@ pub(crate) fn story_parts(
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use openlens_engine::accounts::AccountState;
     use openlens_engine::person_story::{AccountNote, FeatureUse, FirstTouch, Stage};
 
     use super::*;
@@ -244,12 +243,18 @@ mod tests {
         }
     }
 
-    fn story(risk: Risk, frictions: usize) -> Story {
+    fn story(standing: Standing, frictions: usize) -> Story {
         Story {
-            risk: Some(risk),
-            why: vec!["Nothing for 9 days.".into(), "Acme is at risk too.".into()],
+            standing: Some(standing),
+            why: if standing == Standing::Churned {
+                vec!["Nothing for 20 days, past the 14-day churn window.".into()]
+            } else {
+                Vec::new()
+            },
             idle_days: Some(9),
             churn_days: 14,
+            recent_days: 2,
+            before_days: 10,
             stage: Stage::Activated,
             stage_label: "active, not yet paying".into(),
             first_touch: Some(FirstTouch {
@@ -259,9 +264,10 @@ mod tests {
             }),
             account: Some(AccountNote {
                 account: "Acme".into(),
-                state: AccountState::AtRisk,
                 users: 5,
                 active: 2,
+                change: -0.4,
+                idle_days: Some(1),
             }),
             sessions: 24,
             errors: 3,
@@ -304,15 +310,17 @@ mod tests {
     /// plan, first touch and stage, the tiles, the latest session with its
     /// frictions and the player, then the features they use.
     #[test]
-    fn an_at_risk_person_reads_why_then_their_latest_session() {
-        let s = story(Risk::AtRisk, 2);
+    fn a_person_who_left_reads_why_then_their_latest_session() {
+        let s = story(Standing::Churned, 2);
         let html = render(Some(&s));
         let order = [
-            "At risk of leaving",
-            "Nothing for 9 days. Acme is at risk too.",
+            "Left",
+            "Nothing for 20 days, past the 14-day churn window.",
             "Plan: Team (was Free until 2 Dec",
             "Came from: Search (www.google.com)",
             "Stage: active, not yet paying",
+            "Active on 2 of the last 14 days, 10 of the 14 before",
+            "Account: Acme, 2 of 5 users active",
             "Errors seen",
             "Latest session · 2 frictions",
             "Opened <code>/products</code>",
@@ -330,7 +338,7 @@ mod tests {
             })
             .collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "{html}");
-        assert!(html.contains("class=\"person-risk tone-warn\""));
+        assert!(html.contains("class=\"person-risk tone-bad\""));
         assert!(!html.contains("style="));
     }
 
@@ -350,7 +358,7 @@ mod tests {
     /// so instead of showing nothing.
     #[test]
     fn steady_people_have_no_headline_and_missing_data_says_so() {
-        let mut s = story(Risk::Steady, SHOWN + 3);
+        let mut s = story(Standing::Active, SHOWN + 3);
         let html = render(Some(&s));
         assert!(!html.contains("person-risk"));
         assert!(html.contains("3 more in the replay"));

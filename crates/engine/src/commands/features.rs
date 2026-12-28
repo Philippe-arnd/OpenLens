@@ -1,14 +1,14 @@
-//! Feature health as a command (#1062, D-169): `features.health`, one
-//! verdict in words for a feature (Healthy, Used but painful, Unused,
-//! Broken, or Not enough data) from its adoption, the errors on its pages,
-//! where people struggle on it, the speed of its pages and its feedback.
+//! Feature health as a command (#1062, D-215): `features.health`, the
+//! numbers of a feature: its adoption, the errors on its pages, where
+//! people struggle on it, the speed of its pages and its feedback, each
+//! with its sample, and its targets met, missed or not checked.
 //! The feature page, `GET /api/projects/{id}/features/{key}/health`,
 //! `openlens-cli feature-health` and the MCP `feature_health` tool run it.
-//! The rules are in [`crate::feature_health`].
+//! What they say is in [`crate::feature_health`].
 //!
 //! `features.handbook` (#1081, D-174) is the product handbook: every
 //! feature of the map with its facts, its health as the feature page
-//! judges it (read by the host in the background), the releases that
+//! says it (read by the host in the background), the releases that
 //! touched its code and the tickets that name it. Written in
 //! [`crate::handbook`].
 //!
@@ -98,7 +98,7 @@ impl Command for Health {
         let src = crate::source(Some(&map));
         let q = host.query();
         // Each measure degrades on its own: one that cannot be read is
-        // said under *Not checked*, and the others still judge.
+        // said under *Not checked*, and the others still answer.
         let mut unread = Vec::new();
         let pages = read::pages(q, &p.id, &src, &f, &key, false)
             .await
@@ -156,7 +156,7 @@ impl Command for Health {
             (pages, None)
         });
         // Frictions and feedback are signals among others: without them
-        // the verdict says what it could not check.
+        // the answer says what it could not check.
         let struggle = found.ok().map(|r| {
             for page in &mut pages {
                 for g in r
@@ -228,7 +228,7 @@ impl Command for Health {
             targets: feature.targets,
             mood: mood.ok().flatten(),
         };
-        Ok(feature_health::judge(&key, &feature.name, &env, m))
+        Ok(feature_health::describe(&key, &feature.name, &env, m))
     }
 }
 

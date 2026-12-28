@@ -1,31 +1,77 @@
 //! Churn as one section (#247), around the PM's questions: how many am I
 //! losing, after how long, at which moment, with what friction, and who is
-//! at risk now. A user has churned after `churn_after_days` without an
+//! quiet now. A user has churned after `churn_after_days` without an
 //! event (docs/kpis.md), or at once when they send the map's
 //! `churn_event` (an explicit cancel, #269). Last 90 days, identified users.
 //!
 //! Part 2 (#269): why they leave (features adopted early by those who
 //! stay, friction on the last day, the release they arrived on, survival
-//! by role), the top reasons ranked with their evidence, and what brought
-//! back the users who returned.
+//! by role), and what brought back the users who returned.
+//!
+//! No rule says who is at risk nor why people leave (D-217): the caller
+//! filters the quiet users by idle time and drop, and `comparisons` gives
+//! what differs between those who left and those who stayed, each with
+//! both sizes, the difference and its interval.
 
 use std::collections::{HashMap, HashSet};
 
 use chrono::{NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::candidates::{self, Candidate};
 use crate::{Filters, INTERACTION, Result, any_person, identified, int, source, text};
 
 mod line;
 pub(crate) use line::{Reads, line};
 
-/// A user at risk: active within the window, quiet for over half of it,
-/// and less active than in the window before.
+/// Quiet users listed at most.
+pub const MAX_QUIET: usize = 100;
+/// Comparisons listed at most.
+pub const MAX_COMPARISONS: usize = 20;
+
+/// Which users who have not churned to list: those that pass every limit
+/// given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quiet {
+    /// Without activity for this many days or more.
+    #[serde(default)]
+    pub idle_days: Option<i64>,
+    /// Active on fewer days in the last window than in the one before, by
+    /// this many days or more.
+    #[serde(default)]
+    pub min_drop: Option<i64>,
+}
+
+impl Quiet {
+    /// Refuse a limit nothing can meet.
+    ///
+    /// # Errors
+    /// What to fix, in words.
+    pub fn check(&self) -> std::result::Result<(), String> {
+        for (name, v) in [("idle_days", self.idle_days), ("min_drop", self.min_drop)] {
+            if v.is_some_and(|d| !(0..=90).contains(&d)) {
+                return Err(format!("{name} must be between 0 and 90 days"));
+            }
+        }
+        Ok(())
+    }
+
+    /// A user idle for `idle` days, active on `recent` days of the last
+    /// window and `before` of the one before, passes.
+    #[must_use]
+    pub fn keeps(&self, idle: i64, recent: i64, before: i64) -> bool {
+        self.idle_days.is_none_or(|d| idle >= d)
+            && self.min_drop.is_none_or(|d| before - recent >= d)
+    }
+}
+
+/// A user who has not churned, with how long they have been quiet and how
+/// their activity moved.
 #[derive(Debug, Clone, Serialize)]
-pub struct AtRisk {
+pub struct QuietUser {
     /// User id.
     pub distinct_id: String,
     /// Raw role, if any.
@@ -71,12 +117,17 @@ pub struct ChurnReport {
     /// Share of churned users with an error in their last active day, and
     /// the same for retained users.
     pub errors_at_end: (f64, f64),
-    /// Users at risk now, quietest first.
-    pub at_risk: Vec<AtRisk>,
+    /// The users who have not churned and pass `quiet_filter`, the longest
+    /// without activity first, at most [`MAX_QUIET`].
+    pub quiet: Vec<QuietUser>,
+    /// How many pass it, listed or not.
+    pub quiet_matched: i64,
+    /// The limits the caller gave.
+    pub quiet_filter: Quiet,
     /// Users counted.
     pub users: i64,
     /// Features adopted in the first 14 days of life, with the churn of
-    /// adopters and non-adopters (correlation, not cause), biggest gap first.
+    /// adopters and non-adopters (correlation, not cause), most adopters first.
     pub lift: Vec<Lift>,
     /// Friction on the last active day: (kind, share of churned users,
     /// share of retained users). Failed requests leave out those the
@@ -89,8 +140,14 @@ pub struct ChurnReport {
     pub by_role: Vec<(String, i64, f64)>,
     /// Users who sent the map's `churn_event` (counted as churned).
     pub cancelled: i64,
-    /// The top reasons, ranked (at most 5).
-    pub reasons: Vec<Reason>,
+    /// What differs between the users who left and those who stayed: the
+    /// features tried early, the friction of the last day, the last place,
+    /// the release of arrival. The least likely by chance first, at most
+    /// [`MAX_COMPARISONS`]. Correlations, never causes.
+    pub comparisons: Vec<Candidate>,
+    /// How many were compared, listed or not: the more comparisons, the
+    /// more of them look large by chance.
+    pub compared: usize,
     /// Users who came back after churning, last 30 days.
     pub winback: WinBack,
 }
@@ -110,19 +167,6 @@ pub struct Lift {
     pub churn_non: f64,
 }
 
-/// A reason users leave, with the numbers behind it.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Reason {
-    /// `feature`, `friction`, `place` or `release`.
-    pub kind: &'static str,
-    /// In words.
-    pub title: String,
-    /// The numbers.
-    pub evidence: String,
-    /// Gap in churned share (or in share of churned vs retained): the rank.
-    pub weight: f64,
-}
-
 /// What brought churned users back (#269).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct WinBack {
@@ -136,16 +180,14 @@ pub struct WinBack {
     pub mean_active_days: f64,
 }
 
-/// Below this many users on a side, a comparison is not shown.
-const MIN_SIDE: i64 = 8;
 /// Days of life in which adoption is measured.
 const EARLY_DAYS: i64 = 14;
 /// The friction of requests the visitor interrupted (#971): the page was
 /// hidden during the request, or it was aborted. Shown apart from failed
-/// requests, never a reason to churn.
+/// requests, and not compared.
 pub const INTERRUPTED_KIND: &str = "Requests interrupted by the visitor";
 
-/// Rank features by how much less their early adopters churn (pure).
+/// Per feature, the churn of its early adopters and of the others (pure).
 /// `first`: user → first day; `gone`: user → churned; `adopted`: (user,
 /// feature, first use day). Only users first seen 14 days ago or more.
 #[must_use]
@@ -182,7 +224,7 @@ pub fn lift(
                     nc += i64::from(g);
                 }
             }
-            (a >= MIN_SIDE && n >= MIN_SIDE).then(|| Lift {
+            (a > 0 && n > 0).then(|| Lift {
                 feature: feat.to_owned(),
                 adopters: a,
                 non_adopters: n,
@@ -192,83 +234,79 @@ pub fn lift(
         })
         .collect();
     out.sort_by(|x, y| {
-        (y.churn_non - y.churn_adopters)
-            .total_cmp(&(x.churn_non - x.churn_adopters))
+        y.adopters
+            .cmp(&x.adopters)
+            .then((y.churn_non - y.churn_adopters).total_cmp(&(x.churn_non - x.churn_adopters)))
             .then(x.feature.cmp(&y.feature))
     });
     out.truncate(10);
     out
 }
 
-/// The top reasons from the report's parts, ranked by weight (pure).
-#[must_use]
-pub fn reasons(r: &ChurnReport) -> Vec<Reason> {
-    let pct = |v: f64| format!("{:.0}%", v * 100.0);
+/// What differs between the users who left and those who stayed, from the
+/// report's parts, the least likely by chance first (pure). `friction`:
+/// churned and retained users whose last day was read; `places`: the same
+/// for the last place; `arrived`: users with a release of arrival and,
+/// of them, those who churned.
+fn comparisons(
+    r: &ChurnReport,
+    friction: (i64, i64),
+    places: (i64, i64),
+    arrived: (i64, i64),
+) -> Vec<Candidate> {
+    let of = |share: f64, n: i64| (share * n as f64).round() as i64;
     let mut out = Vec::new();
     for l in &r.lift {
-        let gap = l.churn_non - l.churn_adopters;
-        if gap >= 0.05 {
-            out.push(Reason {
-                kind: "feature",
-                title: format!("Users who don't try `{}` early leave more", l.feature),
-                evidence: format!(
-                    "{} of {} non-adopters churned vs {} of {} who used it in their first 14 days (correlation)",
-                    pct(l.churn_non),
-                    l.non_adopters,
-                    pct(l.churn_adopters),
-                    l.adopters
-                ),
-                weight: gap,
-            });
-        }
+        out.extend(Candidate::shares(
+            "feature",
+            l.feature.as_str(),
+            "Churned",
+            (
+                "did not use it in their first 14 days",
+                of(l.churn_non, l.non_adopters),
+                l.non_adopters,
+            ),
+            (
+                "used it in their first 14 days",
+                of(l.churn_adopters, l.adopters),
+                l.adopters,
+            ),
+        ));
     }
     for (kind, c, k) in &r.friction {
-        // Shown apart, never a reason: the visitor stopped those requests.
-        if c - k >= 0.05 && kind != INTERRUPTED_KIND {
-            out.push(Reason {
-                kind: "friction",
-                title: format!("{kind} on their last day"),
-                evidence: format!(
-                    "{} of churned users vs {} of retained users",
-                    pct(*c),
-                    pct(*k)
-                ),
-                weight: c - k,
-            });
+        // Shown apart, never compared: the visitor stopped those requests.
+        if kind == INTERRUPTED_KIND {
+            continue;
         }
+        let (nc, nk) = if kind == "Errors" { places } else { friction };
+        out.extend(Candidate::shares(
+            "friction",
+            kind.as_str(),
+            "Met it on their last active day",
+            ("churned", of(*c, nc), nc),
+            ("stayed", of(*k, nk), nk),
+        ));
     }
-    for (place, n, share, base) in &r.last_place {
-        if *n >= MIN_SIDE && share - base >= 0.1 {
-            out.push(Reason {
-                kind: "place",
-                title: format!("Many leave after `{place}`"),
-                evidence: format!(
-                    "last place of {} of churned users vs {} of retained users",
-                    pct(*share),
-                    pct(*base)
-                ),
-                weight: share - base,
-            });
-        }
+    for (place, n, _, base) in &r.last_place {
+        out.extend(Candidate::shares(
+            "place",
+            place.as_str(),
+            "Last seen there",
+            ("churned", *n, places.0),
+            ("stayed", of(*base, places.1), places.1),
+        ));
     }
-    let all: i64 = r.by_release.iter().map(|x| x.1).sum();
-    let mean = if all > 0 {
-        r.by_release.iter().map(|x| x.2 * x.1 as f64).sum::<f64>() / all as f64
-    } else {
-        0.0
-    };
     for (rel, n, share) in &r.by_release {
-        if *n >= MIN_SIDE && share - mean >= 0.1 {
-            out.push(Reason {
-                kind: "release",
-                title: format!("Users who arrived on `{rel}` leave more"),
-                evidence: format!("{} of {n} churned, vs {} overall", pct(*share), pct(mean)),
-                weight: share - mean,
-            });
-        }
+        let gone = of(*share, *n);
+        out.extend(Candidate::shares(
+            "release",
+            rel.as_str(),
+            "Churned",
+            ("arrived on it", gone, *n),
+            ("arrived on another", arrived.1 - gone, arrived.0 - n),
+        ));
     }
-    out.sort_by(|a, b| b.weight.total_cmp(&a.weight));
-    out.truncate(5);
+    candidates::sort_by_p(&mut out);
     out
 }
 
@@ -404,16 +442,6 @@ pub(crate) fn life(
     })
 }
 
-/// The at-risk rule of [`AtRisk`], for a user who has not churned:
-/// quiet for over half the churn window `c` (`idle` days since their last
-/// active day), and active on fewer days in the last window (`recent`)
-/// than in the one before (`before`). The churn section and the person
-/// page (#1063) both judge with it.
-#[must_use]
-pub fn is_at_risk(idle: i64, c: i64, recent: i64, before: i64) -> bool {
-    idle * 2 > c && recent < before
-}
-
 /// Active in the window before the last one, which starts at `start`:
 /// counted at its start.
 fn at_start(first: NaiveDate, last: NaiveDate, start: NaiveDate, c: i64) -> bool {
@@ -435,6 +463,7 @@ pub async fn churn(
     project: &str,
     map: Option<&FeatureMap>,
     f: &Filters,
+    quiet: Quiet,
 ) -> Result<ChurnReport> {
     let q = &q.with_params(&f.params()?);
     let src = source(map);
@@ -492,6 +521,7 @@ pub async fn churn(
     let mut out = ChurnReport {
         window: c,
         resurrected: resurrected.unwrap_or(0),
+        quiet_filter: quiet,
         ..ChurnReport::default()
     };
     let mut churned: HashMap<String, bool> = HashMap::new();
@@ -544,8 +574,8 @@ pub async fn churn(
         } else {
             let recent = int(r, "recent");
             let before = int(r, "before");
-            if is_at_risk(idle, c, recent, before) {
-                out.at_risk.push(AtRisk {
+            if quiet.keeps(idle, recent, before) {
+                out.quiet.push(QuietUser {
                     distinct_id: id,
                     role: text(r, "role"),
                     last_day: last.format("%Y-%m-%d").to_string(),
@@ -556,12 +586,13 @@ pub async fn churn(
             }
         }
     }
-    out.at_risk.sort_by(|a, b| {
+    out.quiet_matched = out.quiet.len() as i64;
+    out.quiet.sort_by(|a, b| {
         b.idle_days
             .cmp(&a.idle_days)
             .then(a.distinct_id.cmp(&b.distinct_id))
     });
-    out.at_risk.truncate(100);
+    out.quiet.truncate(MAX_QUIET);
     let mut by_week: Vec<(String, i64)> = weeks.into_iter().collect();
     by_week.sort();
     out.by_week = by_week;
@@ -658,7 +689,7 @@ pub async fn churn(
             cnt[i] += i64::from(*h > 0);
         }
     }
-    if nc >= MIN_SIDE && nk >= MIN_SIDE {
+    if nc > 0 && nk > 0 {
         for (i, kind) in [
             "Rage clicks",
             "Failed requests",
@@ -685,6 +716,9 @@ pub async fn churn(
             e.1 += i64::from(*g);
         }
     }
+    let arrived = rels
+        .values()
+        .fold((0i64, 0i64), |(n, g), (x, y)| (n + x, g + y));
     let mut br: Vec<(String, i64, f64)> = rels
         .into_iter()
         .map(|(k, (n, g))| (k, n, g as f64 / n.max(1) as f64))
@@ -747,7 +781,7 @@ pub async fn churn(
         err_c as f64 / n_c.max(1) as f64,
         err_r as f64 / n_r.max(1) as f64,
     );
-    if n_c >= MIN_SIDE && n_r >= MIN_SIDE {
+    if n_c > 0 && n_r > 0 {
         out.friction.insert(
             0,
             (
@@ -757,12 +791,16 @@ pub async fn churn(
             ),
         );
     }
-    out.reasons = reasons(&out);
+    let mut all = comparisons(&out, (nc, nk), (n_c, n_r), arrived);
+    out.compared = all.len();
+    all.truncate(MAX_COMPARISONS);
+    out.comparisons = all;
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
     use super::*;
 
     #[test]
@@ -808,13 +846,51 @@ mod tests {
             friction: vec![
                 ("Rage clicks".into(), 0.4, 0.1),
                 ("Errors".into(), 0.1, 0.1),
+                (INTERRUPTED_KIND.into(), 0.9, 0.0),
             ],
+            last_place: vec![("billing".into(), 3, 0.15, 0.05)],
+            by_release: vec![("v2".into(), 4, 0.75)],
             ..ChurnReport::default()
         };
-        let rs = reasons(&r);
-        assert_eq!(rs[0].kind, "feature");
-        assert_eq!(rs[1].kind, "friction");
-        assert_eq!(rs.len(), 2);
+        // Every comparison is kept, however small (D-217), but the
+        // requests the visitor stopped.
+        let all = comparisons(&r, (20, 20), (20, 20), (40, 20));
+        assert_eq!(all.len(), 6, "{all:?}");
+        assert_eq!((all[0].kind, all[0].subject.as_str()), ("feature", "share"));
+        assert_eq!((all[0].a.n, all[0].b.n), (20, 20));
+        assert!((all[0].difference - 1.0).abs() < 1e-9);
+        assert_eq!(
+            (all[1].kind, all[1].subject.as_str()),
+            ("friction", "Rage clicks")
+        );
+        let v2 = all.iter().find(|c| c.subject == "v2").expect("v2");
+        // 3 of the 4 who arrived on it left, 17 of the 36 others.
+        assert_eq!((v2.a.n, v2.b.n), (4, 36));
+        assert!((v2.b.value - 17.0 / 36.0).abs() < 1e-9, "{v2:?}");
+        assert!(v2.interval.is_some_and(|(lo, hi)| lo < 0.0 && hi > 0.5));
+    }
+
+    /// The caller's limits, both when both are given; none lists everyone
+    /// who has not churned.
+    #[test]
+    fn quiet_users_are_those_the_caller_asks_for() {
+        assert!(Quiet::default().keeps(0, 10, 0));
+        let q = Quiet {
+            idle_days: Some(8),
+            min_drop: Some(1),
+        };
+        assert!(q.keeps(9, 2, 10));
+        assert!(!q.keeps(3, 2, 10), "seen too recently");
+        assert!(!q.keeps(9, 10, 10), "as active as before");
+        assert!(q.check().is_ok());
+        assert!(
+            Quiet {
+                idle_days: Some(-1),
+                min_drop: None
+            }
+            .check()
+            .is_err()
+        );
     }
 
     #[test]

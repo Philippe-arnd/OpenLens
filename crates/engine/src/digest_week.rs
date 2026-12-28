@@ -1,6 +1,6 @@
 //! The weekly digest as a short story (#1064): where people struggled
 //! (`frictions.list`, D-155), the Web Vitals that got worse, the accounts
-//! at risk and the feedback, each read from the view that already
+//! and the feedback, each read from the view that already
 //! computes it, and a few sentences that open the digest.
 //!
 //! Privacy (docs/privacy.md, D-015): accounts with fewer than
@@ -10,12 +10,12 @@
 
 use serde::Serialize;
 
-use crate::accounts::{AccountState, Accounts, MIN_USERS};
+use crate::accounts::{Accounts, MIN_USERS};
 use crate::commands::{Caller, Command, Host};
 use crate::digest::Digest;
 use crate::feedback::FeedbackReport;
 use crate::frictions::Group;
-use crate::mood_score::{MoodScore, Move, show};
+use crate::mood_score::{MoodScore, show};
 use crate::session_digest::Kind;
 use crate::verdict::Verdict;
 use crate::{Vital, vitals};
@@ -25,7 +25,7 @@ use crate::{Vital, vitals};
 const TEXT: usize = 60;
 /// Friction groups the digest names.
 const FRICTIONS: usize = 3;
-/// Accounts at risk the digest names.
+/// Accounts whose active users fell the digest names.
 const ACCOUNTS: usize = 3;
 /// A Web Vital that is not good and whose p75 grew by this factor or
 /// more is worse, even within its rating.
@@ -61,14 +61,17 @@ pub struct VitalChange {
     pub rating: String,
 }
 
-/// The accounts at risk.
+/// The accounts: how many are active, and the largest falls (D-216).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct AccountsWeek {
-    /// Accounts at risk over the last 30 days.
-    pub at_risk: usize,
-    /// The first of them by name, each with at least [`MIN_USERS`]
-    /// users. Data from the app, cleaned and shortened.
-    pub named: Vec<String>,
+    /// Accounts with at least [`MIN_USERS`] known users.
+    pub listed: usize,
+    /// Of them, with an active user in the last 30 days.
+    pub active: usize,
+    /// The largest falls of the share of active users against the 30 days
+    /// before, in points (negative). Names are data from the app, cleaned
+    /// and shortened.
+    pub falls: Vec<(String, i64)>,
 }
 
 /// The week's feedback, in numbers (never the texts).
@@ -198,22 +201,24 @@ pub fn vital_changes(now: &[Vital], before: &[Vital]) -> Vec<VitalChange> {
         .collect()
 }
 
-/// The accounts at risk from `accounts.list`; none when the app sends
-/// no account. An account with fewer than [`MIN_USERS`] users is never
+/// The accounts from `accounts.list` sorted by change; none when the app
+/// sends no account. An account with fewer than [`MIN_USERS`] users is never
 /// named, whatever the list says.
 #[must_use]
 pub fn accounts_week(a: &Accounts) -> Option<AccountsWeek> {
-    if a.accounts.is_empty() && a.at_risk + a.inactive + a.healthy == 0 && a.small.accounts == 0 {
+    if a.listed == 0 {
         return None;
     }
     Some(AccountsWeek {
-        at_risk: a.at_risk,
-        named: a
+        listed: a.listed,
+        active: a.active,
+        falls: a
             .accounts
             .iter()
-            .filter(|x| x.state == AccountState::AtRisk && x.users >= MIN_USERS)
+            .filter(|x| x.users >= MIN_USERS)
+            .map(|x| (clean(&x.account), (x.change * 100.0).round() as i64))
+            .filter(|(_, points)| *points < 0)
             .take(ACCOUNTS)
-            .map(|x| clean(&x.account))
             .collect(),
     })
 }
@@ -249,9 +254,9 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     };
     let a = accounts::ListInput {
         project: project.to_owned(),
-        state: Some("at_risk".into()),
+        sort: Some("change".into()),
         limit: Some(ACCOUNTS),
-        environment: None,
+        ..accounts::ListInput::default()
     };
     let fb = feedback::ListInput {
         project: project.to_owned(),
@@ -331,29 +336,25 @@ fn releases_sentence(r: &ReleasesWeek) -> String {
 }
 
 /// How people feel this week (#1118, D-178): the net score with its
-/// range and how it moved when both weeks had enough answers, else how
-/// many answered; nothing when nobody was asked this week.
+/// range and how it moved when both weeks had an answer, else that
+/// nobody answered; nothing when nobody was asked this week.
 fn mood_sentence(m: &MoodScore) -> Option<String> {
     let Some(n) = m.net else {
-        return match (m.answers, m.shown) {
-            (0, 0) => None,
-            (0, shown) => Some(format!(
+        return (m.shown > 0).then(|| {
+            format!(
                 "The mood check was shown {}, with no answer yet.",
-                count(shown, "time", "times")
-            )),
-            (a, _) => Some(format!(
-                "{} to the mood check, not enough for a score ({} needed).",
-                count(a, "answer", "answers"),
-                m.needed
-            )),
-        };
+                count(m.shown, "time", "times")
+            )
+        });
     };
-    let moved = match (m.moved, m.before) {
-        (Some(Move::Better), Some(b)) => format!(", up from {} the week before", show(b.score)),
-        (Some(Move::Worse), Some(b)) => format!(", down from {} the week before", show(b.score)),
-        (Some(Move::Same), _) => ", about the same as the week before".to_owned(),
-        _ => String::new(),
-    };
+    let moved = m.change.map_or_else(String::new, |d| {
+        format!(
+            "; {} points against the week before (range {} to {})",
+            show(d.score),
+            show(d.low),
+            show(d.high)
+        )
+    });
     Some(format!(
         "How people feel: {} on the mood check (range {} to {}, {}){moved}.",
         show(n.score),
@@ -404,15 +405,24 @@ pub fn story(d: &Digest) -> Vec<String> {
         )),
     }
     if let Some(a) = &d.accounts {
-        s.push(match (a.at_risk, a.named.as_slice()) {
-            (0, _) => "No account at risk.".to_owned(),
-            (n, []) => format!("{} at risk.", count(n as i64, "account", "accounts")),
-            (n, names) => format!(
-                "{} at risk, among them {}.",
-                count(n as i64, "account", "accounts"),
-                names.join(", ")
-            ),
-        });
+        let falls: Vec<String> = a
+            .falls
+            .iter()
+            .map(|(name, points)| format!("{name} ({points} points)"))
+            .collect();
+        let falls = if falls.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " The share of active users fell the most in {}.",
+                falls.join(", ")
+            )
+        };
+        s.push(format!(
+            "{} of {} had an active user in the last 30 days.{falls}",
+            a.active,
+            count(a.listed as i64, "account", "accounts"),
+        ));
     }
     if let Some(f) = &d.feedback {
         let mean = f
@@ -429,7 +439,7 @@ impl Digest {
     /// counts only, no answer's text (#1118).
     pub fn for_share(&mut self) {
         if let Some(a) = &mut self.accounts {
-            a.named.clear();
+            a.falls.clear();
         }
         for f in &mut self.frictions {
             f.element = None;
@@ -482,19 +492,20 @@ mod tests {
         assert!(vital_changes(&few, &before).is_empty());
     }
 
-    fn account(name: &str, users: i64, state: AccountState) -> AccountHealth {
+    fn account(name: &str, users: i64) -> AccountHealth {
         AccountHealth {
             account: name.into(),
             users,
             active: 1,
             active_share: 0.1,
             previous_share: 0.5,
+            change: -0.4,
             retention: None,
             churned: 1,
             churned_share: 0.1,
             plan: None,
             last_active: None,
-            state,
+            idle_days: None,
             mood: None,
         }
     }
@@ -502,17 +513,14 @@ mod tests {
     #[test]
     fn a_small_account_is_never_named() {
         let a = Accounts {
-            accounts: vec![
-                account("Tiny", MIN_USERS - 1, AccountState::AtRisk),
-                account("Acme", MIN_USERS, AccountState::AtRisk),
-            ],
-            at_risk: 2,
+            accounts: vec![account("Tiny", MIN_USERS - 1), account("Acme", MIN_USERS)],
+            listed: 1,
+            active: 1,
             small: SmallAccounts::default(),
             ..Accounts::default()
         };
         let w = accounts_week(&a).unwrap_or_default();
-        assert!(w.named.iter().any(|n| n == "Acme"), "{w:?}");
-        assert!(!w.named.iter().any(|n| n == "Tiny"), "{w:?}");
+        assert_eq!(w.falls, [("Acme".to_owned(), -40)], "{w:?}");
         // No account at all: nothing to say.
         assert!(accounts_week(&Accounts::default()).is_none());
     }
@@ -522,8 +530,9 @@ mod tests {
         let mut d = Digest::default();
         let quiet = story(&d);
         d.accounts = Some(AccountsWeek {
-            at_risk: 1,
-            named: vec!["Acme".into()],
+            listed: 3,
+            active: 2,
+            falls: vec![("Acme".into(), -40)],
         });
         d.feedback = Some(FeedbackWeek {
             total: 4,
@@ -554,9 +563,9 @@ mod tests {
             ..Digest::default()
         };
         let few = story(&d).join(" ");
-        assert!(few.contains("6 answers to the mood check"), "{few}");
+        assert!(few.contains("How people feel: +33"), "{few}");
         assert!(
-            few.contains("not enough") && few.contains("10 needed"),
+            few.contains("range −") && few.contains("6 answers"),
             "{few}"
         );
         d.mood = MoodScore::of(
@@ -575,7 +584,10 @@ mod tests {
             told.contains("range") && told.contains("30 answers"),
             "{told}"
         );
-        assert!(told.contains("up from −53 the week before"), "{told}");
+        assert!(
+            told.contains("; +127 points against the week before (range +"),
+            "{told}"
+        );
         d.for_share();
         assert_eq!(story(&d).join(" "), told);
         // Nobody asked this week: nothing to say.

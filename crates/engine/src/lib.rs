@@ -22,7 +22,7 @@ mod board;
 pub mod board_backend;
 pub mod board_cost;
 pub mod board_curves;
-/// Friction cards and accounts at risk on the board (#1060).
+/// Friction cards and account numbers on the board (#1060).
 pub mod board_focus;
 mod board_kept;
 mod board_people;
@@ -38,6 +38,7 @@ mod board_window;
 /// feature or a set of files (#1088, D-188).
 pub mod brief;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
+pub mod candidates;
 pub mod capacity;
 pub mod churn;
 /// The people a follow-up question asks: a cohort chosen by behaviour
@@ -137,7 +138,7 @@ pub use board_cost::{Estimate, estimate};
 pub use board_curves::{CurveDay, Curves, FeatureCurve};
 pub use board_kept::PeriodBlocks;
 pub use board_window::{BoardWindow, Period, ReleaseMarker};
-pub use churn::{AtRisk, ChurnLine, ChurnReport, churn};
+pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
     digests_markdown, mark_map_changes, release_lines, release_week,
@@ -662,10 +663,10 @@ pub struct Board {
     /// not read (not the same as none found).
     #[serde(skip)]
     pub frictions: Option<Vec<frictions::Group>>,
-    /// Set by the server with the board (#1060): the accounts at risk,
+    /// Set by the server with the board (#1060): the active accounts,
     /// for their tile; none when no account is judged.
     #[serde(skip)]
-    pub accounts: Option<board_focus::AccountsAtRisk>,
+    pub accounts: Option<board_focus::AccountsTile>,
     /// Set by the server for the viewer of the board page (#1060,
     /// D-168): what changed since their last visit.
     #[serde(skip)]

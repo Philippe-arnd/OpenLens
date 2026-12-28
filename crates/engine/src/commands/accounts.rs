@@ -1,10 +1,11 @@
-//! `accounts.list` (#719, D-117): account health, at risk first, when the
-//! app sends `account`. The rules are in [`crate::accounts`].
+//! `accounts.list` (#719, D-117): account health, when the app sends
+//! `account`: the numbers of each account, sorted and filtered as the
+//! caller asks (D-216). The definitions are in [`crate::accounts`].
 
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::accounts::{self, AccountState, Accounts};
+use crate::accounts::{self, Accounts, Keep, Sort};
 
 /// Accounts listed by default.
 pub const LIMIT: usize = 50;
@@ -16,10 +17,14 @@ pub const MAX_LIMIT: usize = 500;
 pub struct ListInput {
     /// Project id.
     pub project: String,
-    /// Only the accounts in this state: `healthy`, `at_risk` (or
-    /// `at risk`), `inactive`.
+    /// The column to sort by, one of [`Sort::NAMES`] (`users` when
+    /// absent).
     #[serde(default)]
-    pub state: Option<String>,
+    pub sort: Option<String>,
+    /// Only the accounts that pass these limits (every account when
+    /// absent).
+    #[serde(default)]
+    pub keep: Keep,
     /// Accounts listed, 1 to 500 (50 when absent).
     #[serde(default)]
     pub limit: Option<usize>,
@@ -38,12 +43,13 @@ impl Command for List {
     type Output = Accounts;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ListInput) -> Result<Accounts, Error> {
-        let only = match input.state.as_deref().map(str::trim) {
-            None | Some("") => None,
-            Some(s) => Some(AccountState::parse(s).ok_or_else(|| {
-                Error::Invalid("state must be healthy, at_risk or inactive".into())
-            })?),
+        let sort = match input.sort.as_deref().map(str::trim) {
+            None | Some("") => Sort::default(),
+            Some(s) => Sort::parse(s).ok_or_else(|| {
+                Error::Invalid(format!("sort must be one of {}", Sort::NAMES.join(", ")))
+            })?,
         };
+        input.keep.check().map_err(Error::Invalid)?;
         let limit = input.limit.unwrap_or(LIMIT);
         if !(1..=MAX_LIMIT).contains(&limit) {
             return Err(Error::Invalid(format!(
@@ -65,14 +71,14 @@ impl Command for List {
             .meta()
             .account_plans(&p.id)
             .map_err(|e| Error::Unavailable(e.to_string()))?;
-        let (activity, truncated) =
-            accounts::activity(host.query(), &p.id, &f, chrono::Utc::now(), None)
-                .await
-                .map_err(|e| match e {
-                    crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                    _ => Error::Unavailable(e.to_string()),
-                })?;
-        let (mut list, small) = accounts::assemble(&known, &activity);
+        let now = chrono::Utc::now();
+        let (activity, truncated) = accounts::activity(host.query(), &p.id, &f, now, None)
+            .await
+            .map_err(|e| match e {
+                crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+                _ => Error::Unavailable(e.to_string()),
+            })?;
+        let (mut list, small) = accounts::assemble(&known, &activity, now.date_naive());
         // How the people of each account feel (#1120): only from 3
         // different people who answered, so no figure is one person's.
         let felt = crate::mood_score::per_account(host.query(), &p.id, &f, accounts::DAYS)
@@ -83,31 +89,28 @@ impl Command for List {
                 .get(&a.account)
                 .and_then(|(answers, people)| crate::mood_score::GroupMood::of(answers, *people));
         }
-        let count = |s: AccountState| list.iter().filter(|a| a.state == s).count();
-        let (at_risk, inactive, healthy) = (
-            count(AccountState::AtRisk),
-            count(AccountState::Inactive),
-            count(AccountState::Healthy),
-        );
-        if let Some(s) = only {
-            list.retain(|a| a.state == s);
-        }
+        let listed = list.len();
+        let active = list.iter().filter(|a| a.active > 0).count();
+        list.retain(|a| input.keep.keeps(a));
+        let matched = list.len();
+        accounts::sort(&mut list, sort);
         list.truncate(limit);
         let note = (list.is_empty() && small.accounts == 0).then(|| {
             if known.is_empty() && activity.is_empty() {
                 "No account yet: the app sends none (identify(id, { account }))."
             } else {
-                "No account in this state."
+                "No account passes these filters."
             }
             .to_owned()
         });
         Ok(Accounts {
             environment: f.environment,
             days: accounts::DAYS,
+            sort,
             accounts: list,
-            at_risk,
-            inactive,
-            healthy,
+            listed,
+            active,
+            matched,
             small,
             truncated,
             note,
@@ -115,25 +118,26 @@ impl Command for List {
     }
 }
 
-/// The *Accounts at risk* tile of the board (#1060) in `environment`:
-/// `accounts.list`'s counts and its first accounts at risk, read with the
-/// board in its background job. `Ok(None)` when no account is judged
-/// (the tile is left out); an error when the accounts cannot be read,
-/// which is not the same.
+/// The *Active accounts* tile of the board (#1060, D-216) in
+/// `environment`: `accounts.list`'s counts and its largest falls, read
+/// with the board in its background job. `Ok(None)` when no account has
+/// enough users to be listed (the tile is left out); an error when the
+/// accounts cannot be read, which is not the same.
 ///
 /// # Errors
 /// When the project or its accounts cannot be read.
-pub async fn at_risk<H: Host>(
+pub async fn tile<H: Host>(
     host: &H,
     project: &str,
     environment: &str,
-) -> Result<Option<crate::board_focus::AccountsAtRisk>, Error> {
+) -> Result<Option<crate::board_focus::AccountsTile>, Error> {
     let input = ListInput {
         project: project.to_owned(),
-        state: Some("at_risk".to_owned()),
-        limit: Some(crate::board_focus::AccountsAtRisk::NAMED),
+        sort: Some("change".to_owned()),
+        keep: Keep::default(),
+        limit: Some(crate::board_focus::AccountsTile::NAMED),
         environment: Some(environment.to_owned()),
     };
     let a = List::run(host, &Caller::default(), input).await?;
-    Ok(crate::board_focus::AccountsAtRisk::of(&a))
+    Ok(crate::board_focus::AccountsTile::of(&a))
 }

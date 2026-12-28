@@ -1,8 +1,9 @@
 //! Account health (#719, D-117), when the app sends `account`
 //! (`identify(id, { account })`): per account over the last 30 days, its
-//! known users, the active ones and their share, the weekly return of its
-//! users, the users it lost, its plan, and a state (healthy, at risk,
-//! inactive). Accounts with fewer than 3 known users are counted together
+//! known users, the active ones and their share, how that share moved,
+//! the weekly return of its users, the users it lost, its plan and its
+//! last activity. No state (D-216): the caller sorts by a column and
+//! filters by idle time or drop. Accounts with fewer than 3 known users are counted together
 //! as small accounts, never named. How its people feel (#1120) shows only
 //! once 3 different people in it answered the mood check. For an internal
 //! tool an account reads as a team; the code says account. Definitions in
@@ -10,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
@@ -18,52 +19,111 @@ use crate::{Filters, INTERACTION, NOT_SERVER, Result, before, int, text};
 
 /// Days of the period; the 30 before it are the comparison.
 pub const DAYS: i64 = 30;
-/// Days without an active user after which an account is inactive.
-pub const INACTIVE_DAYS: i64 = 14;
 /// Known users an account needs to be listed by name; fewer are counted
 /// with the small accounts (privacy and noise).
 pub const MIN_USERS: i64 = 3;
 
-/// An account's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// What the list is sorted by: a column, each in the one order that is of
+/// use when read from the top.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AccountState {
-    /// Its active share fell by a third or more against the 30 days
-    /// before, or a quarter or more of its users churned.
-    AtRisk,
-    /// No active user for 14 days.
-    Inactive,
-    /// Neither.
-    Healthy,
+pub enum Sort {
+    /// Known users, most first.
+    #[default]
+    Users,
+    /// Share of active users, lowest first.
+    Active,
+    /// Change of that share, the largest fall first.
+    Change,
+    /// Share of users lost, highest first.
+    Churned,
+    /// Last activity, longest ago first.
+    LastActive,
+    /// Name, A to Z.
+    Name,
 }
 
-impl AccountState {
-    /// The state a request names: `healthy`, `at_risk` (or `at risk`),
-    /// `inactive`.
+impl Sort {
+    /// Every column, as a request names it.
+    pub const NAMES: [&'static str; 6] = [
+        "users",
+        "active",
+        "change",
+        "churned",
+        "last_active",
+        "name",
+    ];
+
+    /// The column a request names.
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
-        match s
-            .trim()
-            .to_ascii_lowercase()
-            .replace([' ', '-'], "_")
-            .as_str()
-        {
-            "healthy" => Some(Self::Healthy),
-            "at_risk" => Some(Self::AtRisk),
-            "inactive" => Some(Self::Inactive),
+        match s.trim() {
+            "users" => Some(Self::Users),
+            "active" => Some(Self::Active),
+            "change" => Some(Self::Change),
+            "churned" => Some(Self::Churned),
+            "last_active" => Some(Self::LastActive),
+            "name" => Some(Self::Name),
             _ => None,
         }
     }
+}
 
-    /// In plain words.
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::AtRisk => "at risk",
-            Self::Inactive => "inactive",
-            Self::Healthy => "healthy",
+/// What the caller keeps: an account must pass every limit given.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Keep {
+    /// Without any activity for this many days or more. An account with
+    /// nothing in the 60 days read passes.
+    #[serde(default)]
+    pub idle_days: Option<i64>,
+    /// Its share of active users fell by this many points or more (0 to
+    /// 100) against the 30 days before.
+    #[serde(default)]
+    pub min_drop: Option<f64>,
+}
+
+impl Keep {
+    /// Refuse a limit nothing can meet.
+    ///
+    /// # Errors
+    /// What to fix, in words.
+    pub fn check(&self) -> std::result::Result<(), String> {
+        if self.idle_days.is_some_and(|d| !(0..=2 * DAYS).contains(&d)) {
+            return Err(format!("idle_days must be between 0 and {}", 2 * DAYS));
         }
+        if self.min_drop.is_some_and(|d| !(0.0..=100.0).contains(&d)) {
+            return Err("min_drop must be between 0 and 100 points".into());
+        }
+        Ok(())
     }
+
+    /// `a` passes every limit given.
+    #[must_use]
+    pub fn keeps(&self, a: &AccountHealth) -> bool {
+        self.idle_days
+            .is_none_or(|d| a.idle_days.is_none_or(|x| x >= d))
+            && self.min_drop.is_none_or(|d| -a.change * 100.0 >= d - 1e-9)
+    }
+}
+
+/// Sort `list` by a column; ties go to the most users, then by name.
+pub fn sort(list: &mut [AccountHealth], by: Sort) {
+    list.sort_by(|x, y| {
+        match by {
+            Sort::Users => std::cmp::Ordering::Equal,
+            Sort::Active => x.active_share.total_cmp(&y.active_share),
+            Sort::Change => x.change.total_cmp(&y.change),
+            Sort::Churned => y.churned_share.total_cmp(&x.churned_share),
+            // Nothing in the 60 days read: the longest of all.
+            Sort::LastActive => y
+                .idle_days
+                .unwrap_or(i64::MAX)
+                .cmp(&x.idle_days.unwrap_or(i64::MAX)),
+            Sort::Name => x.account.cmp(&y.account),
+        }
+        .then_with(|| y.users.cmp(&x.users))
+        .then_with(|| x.account.cmp(&y.account))
+    });
 }
 
 /// One account.
@@ -80,6 +140,8 @@ pub struct AccountHealth {
     pub active_share: f64,
     /// The same share over the 30 days before.
     pub previous_share: f64,
+    /// `active_share` less `previous_share`, −1 to 1: a fall is negative.
+    pub change: f64,
     /// Of its users active 8 to 14 days ago, the share active again in the
     /// last 7 days; none when nobody was.
     pub retention: Option<f64>,
@@ -91,8 +153,8 @@ pub struct AccountHealth {
     pub plan: Option<String>,
     /// Its last interaction (UTC day), within the 60 days read.
     pub last_active: Option<String>,
-    /// Its state.
-    pub state: AccountState,
+    /// Whole days since then; none when nothing was seen in those 60 days.
+    pub idle_days: Option<i64>,
     /// How its people feel (#1120): the mood check's answers of the last
     /// [`DAYS`] days, only when at least
     /// [`crate::mood_score::MIN_PEOPLE`] different people in it answered.
@@ -118,15 +180,17 @@ pub struct Accounts {
     pub environment: String,
     /// Days of the period.
     pub days: i64,
-    /// The accounts, at risk first, then inactive, then healthy (after
-    /// the state filter and the limit).
+    /// The column `accounts` is sorted by.
+    pub sort: Sort,
+    /// The accounts, after the filters and the limit.
     pub accounts: Vec<AccountHealth>,
-    /// Listed accounts at risk (before the filter and the limit).
-    pub at_risk: usize,
-    /// Listed accounts inactive.
-    pub inactive: usize,
-    /// Listed accounts healthy.
-    pub healthy: usize,
+    /// Accounts with [`MIN_USERS`] known users or more, before the
+    /// filters and the limit.
+    pub listed: usize,
+    /// Of them, with a user active in the period.
+    pub active: usize,
+    /// Of `listed`, those the filters keep, before the limit.
+    pub matched: usize,
     /// The small accounts, counted together.
     pub small: SmallAccounts,
     /// More accounts than one read returns: the list is partial.
@@ -150,37 +214,21 @@ pub struct Activity {
     pub week_before: i64,
     /// Of them, active again in the last 7 days.
     pub returned: i64,
-    /// Active in the last [`INACTIVE_DAYS`].
-    pub recent: i64,
     /// Last interaction (UTC day).
     pub last: Option<String>,
-}
-
-/// The state of an account from its numbers.
-#[must_use]
-pub fn state(users: i64, a: &Activity) -> AccountState {
-    if a.recent == 0 {
-        return AccountState::Inactive;
-    }
-    // A third or more down, on the same users: active ≤ ⅔ of before.
-    let fell = a.before > 0 && 3 * a.active <= 2 * a.before;
-    let lost = a.churned > 0 && 4 * a.churned >= users.max(1);
-    if fell || lost {
-        AccountState::AtRisk
-    } else {
-        AccountState::Healthy
-    }
 }
 
 /// An account's known users: the total, and how many per plan.
 type KnownUsers<'a> = (i64, Vec<(Option<&'a str>, i64)>);
 
 /// The accounts from the known users per plan (`(account, plan, users)`,
-/// from the people table) and the activity per account; at risk first.
+/// from the people table) and the activity per account at `today`, sorted
+/// by [`Sort::Users`].
 #[must_use]
 pub fn assemble(
     known: &[(String, Option<String>, i64)],
     activity: &BTreeMap<String, Activity>,
+    today: NaiveDate,
 ) -> (Vec<AccountHealth>, SmallAccounts) {
     let mut people: BTreeMap<&str, KnownUsers<'_>> = BTreeMap::new();
     for (account, plan, n) in known {
@@ -223,30 +271,21 @@ pub fn assemble(
             active,
             active_share: share(a.active),
             previous_share: share(a.before),
+            change: share(a.active) - share(a.before),
             retention: (a.week_before > 0).then_some(a.returned as f64 / a.week_before as f64),
             churned: a.churned.min(users),
             churned_share: share(a.churned),
             plan,
             last_active: a.last.clone(),
-            state: state(users, a),
+            idle_days: a.last.as_deref().and_then(|d| {
+                let d = NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()?;
+                Some((today - d).num_days().max(0))
+            }),
             // Read by `accounts.list` (#1120).
             mood: None,
         });
     }
-    out.sort_by(|x, y| {
-        x.state
-            .cmp(&y.state)
-            .then_with(|| {
-                let drop = |h: &AccountHealth| h.previous_share - h.active_share;
-                match x.state {
-                    AccountState::AtRisk => drop(y).total_cmp(&drop(x)),
-                    AccountState::Inactive => y.users.cmp(&x.users),
-                    AccountState::Healthy => x.active_share.total_cmp(&y.active_share),
-                }
-            })
-            .then_with(|| y.users.cmp(&x.users))
-            .then_with(|| x.account.cmp(&y.account))
-    });
+    sort(&mut out, Sort::Users);
     (out, small)
 }
 
@@ -274,23 +313,21 @@ pub async fn activity(
     let q = &q.with_params(&params);
     let w = format!("{}{one}", f.clause_at(2 * DAYS, now)?);
     let day = 86_400;
-    let (t30, t14, t7, t_recent) = (
+    let (t30, t14, t7) = (
         before(now, DAYS * day),
         before(now, 14 * day),
         before(now, 7 * day),
-        before(now, INACTIVE_DAYS * day),
     );
     let sql = format!(
         "SELECT account, count(*) AS seen, sum(a) AS active, sum(b) AS before_n, \
                 sum(CASE WHEN b = 1 AND a = 0 THEN 1 ELSE 0 END) AS churned, \
                 sum(w2) AS week_before, sum(CASE WHEN w2 = 1 AND w1 = 1 THEN 1 ELSE 0 END) AS returned, \
-                sum(r) AS recent, CAST(max(last_ts) AS VARCHAR) AS last \
+                CAST(max(last_ts) AS VARCHAR) AS last \
          FROM (SELECT account, distinct_id, \
                       max(CASE WHEN timestamp >= {t30} THEN 1 ELSE 0 END) AS a, \
                       max(CASE WHEN timestamp < {t30} THEN 1 ELSE 0 END) AS b, \
                       max(CASE WHEN timestamp >= {t7} THEN 1 ELSE 0 END) AS w1, \
                       max(CASE WHEN timestamp >= {t14} AND timestamp < {t7} THEN 1 ELSE 0 END) AS w2, \
-                      max(CASE WHEN timestamp >= {t_recent} THEN 1 ELSE 0 END) AS r, \
                       max(timestamp) AS last_ts \
                FROM events WHERE {w} AND account IS NOT NULL AND account <> '' \
                AND {NOT_SERVER} AND {INTERACTION} \
@@ -312,7 +349,6 @@ pub async fn activity(
                     churned: int(row, "churned"),
                     week_before: int(row, "week_before"),
                     returned: int(row, "returned"),
-                    recent: int(row, "recent"),
                     last: text(row, "last").map(|t| t.chars().take(10).collect()),
                 },
             ))
@@ -333,57 +369,97 @@ mod tests {
             churned: (before - now).max(0),
             week_before: now,
             returned: now,
-            recent: now,
             last: Some("2026-11-27".into()),
         }
     }
 
-    /// An account whose active users fall by half is at risk and leads
-    /// the list; a steady one is healthy; one quiet for 14 days is
-    /// inactive; a 2-user account is only counted with the small ones.
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 11, 30).unwrap_or_default()
+    }
+
+    /// Each account gives its numbers, no state; a 2-user account is only
+    /// counted with the small ones, whatever the sort or the filters.
     #[test]
-    fn a_halved_account_is_at_risk_and_small_ones_are_grouped() {
+    fn accounts_give_numbers_and_small_ones_are_grouped() {
         let known = vec![
             ("acme".to_owned(), Some("pro".to_owned()), 3),
             ("acme".to_owned(), Some("team".to_owned()), 1),
-            ("steady".to_owned(), Some("team".to_owned()), 4),
+            ("steady".to_owned(), Some("team".to_owned()), 5),
             ("quiet".to_owned(), None, 4),
             ("duo".to_owned(), Some("pro".to_owned()), 2),
         ];
         let mut activity = BTreeMap::new();
         activity.insert("acme".to_owned(), active(4, 4, 2));
-        activity.insert("steady".to_owned(), active(4, 4, 4));
+        activity.insert("steady".to_owned(), active(5, 5, 5));
         activity.insert(
             "quiet".to_owned(),
             Activity {
-                recent: 0,
+                last: Some("2026-11-10".into()),
                 ..active(4, 4, 3)
             },
         );
-        activity.insert("duo".to_owned(), active(2, 2, 2));
-        let (list, small) = assemble(&known, &activity);
-        let names: Vec<&str> = list.iter().map(|a| a.account.as_str()).collect();
-        assert_eq!(names, ["acme", "quiet", "steady"]);
-        let acme = &list[0];
-        assert_eq!(acme.state, AccountState::AtRisk);
-        assert!(acme.active_share < acme.previous_share);
+        activity.insert(
+            "duo".to_owned(),
+            Activity {
+                last: Some("2026-11-01".into()),
+                ..active(2, 2, 0)
+            },
+        );
+        let (mut list, small) = assemble(&known, &activity, today());
+        let names =
+            |l: &[AccountHealth]| -> Vec<String> { l.iter().map(|a| a.account.clone()).collect() };
+        assert_eq!(names(&list), ["steady", "acme", "quiet"]);
+        let acme = &list[1];
+        assert!((acme.change + 0.5).abs() < 1e-9, "{acme:?}");
+        assert_eq!(acme.idle_days, Some(3));
         assert_eq!(acme.plan.as_deref(), Some("pro"));
-        assert_eq!(list[1].state, AccountState::Inactive);
-        assert_eq!(list[2].state, AccountState::Healthy);
-        assert!(!names.contains(&"duo"));
-        assert_eq!(small.accounts, 1);
-        assert_eq!(small.users, 2);
-        // A drop of less than a third, with nobody lost, stays healthy.
-        let mild = Activity {
-            churned: 0,
-            ..active(9, 9, 7)
+        assert_eq!((small.accounts, small.users), (1, 2));
+
+        sort(&mut list, Sort::Change);
+        assert_eq!(names(&list), ["acme", "quiet", "steady"]);
+        sort(&mut list, Sort::LastActive);
+        assert_eq!(names(&list), ["quiet", "steady", "acme"]);
+        for by in Sort::NAMES {
+            sort(&mut list, Sort::parse(by).unwrap_or_default());
+            assert!(!names(&list).contains(&"duo".to_owned()), "{by}");
+        }
+
+        // The caller's own limits; every one given must hold.
+        let kept = |k: Keep| -> Vec<String> {
+            list.iter()
+                .filter(|a| k.keeps(a))
+                .map(|a| a.account.clone())
+                .collect()
         };
-        assert_eq!(state(9, &mild), AccountState::Healthy);
+        assert_eq!(kept(Keep::default()).len(), 3);
+        let idle = Keep {
+            idle_days: Some(14),
+            min_drop: None,
+        };
+        assert_eq!(kept(idle), ["quiet"]);
+        let fell = Keep {
+            idle_days: None,
+            min_drop: Some(50.0),
+        };
+        assert_eq!(kept(fell), ["acme"]);
+        let both = Keep {
+            idle_days: Some(14),
+            min_drop: Some(50.0),
+        };
+        assert!(kept(both).is_empty());
+        assert!(
+            Keep {
+                min_drop: Some(f64::NAN),
+                ..Keep::default()
+            }
+            .check()
+            .is_err()
+        );
     }
 
     #[test]
     fn no_account_sent_lists_nothing() {
-        let (list, small) = assemble(&[], &BTreeMap::new());
+        let (list, small) = assemble(&[], &BTreeMap::new(), today());
         assert!(list.is_empty());
         assert_eq!(small, SmallAccounts::default());
     }

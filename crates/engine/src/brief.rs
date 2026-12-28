@@ -1,6 +1,6 @@
 //! The change brief (#1088, D-188): what a coding agent reads before it
 //! touches a feature or a set of files. One read puts the users' reality
-//! in its context: who uses the features concerned, how healthy they are,
+//! in its context: who uses the features concerned, their health numbers,
 //! where people struggle, what was tried, what shipped, the flags active
 //! while they were used, the goals that name them, and what the release
 //! verdict will watch once the change ships.
@@ -20,7 +20,7 @@ use openlens_featuremap::{Feature, FeatureMap, features_of_file};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::feature_health::{FeatureHealth, TargetCheck, Verdict};
+use crate::feature_health::{FeatureHealth, TargetCheck};
 use crate::handbook::{Owner, TicketLine, one_line};
 use crate::outcomes::Named;
 use crate::session_digest::Kind;
@@ -129,17 +129,15 @@ pub struct Friction {
     pub example: Option<String>,
 }
 
-/// A feature's health, as `features.health` judges it, in counts.
+/// A feature's health, as `features.health` measures it, in counts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Health {
-    /// The verdict.
-    pub verdict: Verdict,
-    /// In words.
-    pub label: &'static str,
-    /// One sentence: why.
+    /// One sentence: who uses it, and how it does against its targets.
     pub summary: String,
-    /// The rules that hold, with their windows.
-    pub reasons: Vec<String>,
+    /// The targets it misses, each with its value and sample.
+    pub missed: Vec<String>,
+    /// What was measured, in sentences, each with its sample and window.
+    pub facts: Vec<String>,
     /// The signals that could not be checked, and why.
     pub unchecked: Vec<String>,
     /// People who used it, last 30 days.
@@ -168,10 +166,9 @@ impl Health {
     pub fn of(h: &FeatureHealth) -> Self {
         let m = &h.measures;
         Self {
-            verdict: h.verdict,
-            label: h.label,
             summary: h.summary.clone(),
-            reasons: h.reasons.iter().take(MAX_ITEMS).cloned().collect(),
+            missed: h.missed.iter().take(MAX_ITEMS).cloned().collect(),
+            facts: h.facts.iter().take(MAX_ITEMS).cloned().collect(),
             unchecked: h.unchecked.iter().take(MAX_ITEMS).cloned().collect(),
             users: m.use_.users,
             active: m.use_.active,

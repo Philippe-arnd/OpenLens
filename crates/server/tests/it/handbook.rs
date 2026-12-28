@@ -1,5 +1,5 @@
 //! #1081: the product handbook (`features.handbook`, D-174): every feature
-//! of the map by area, the verdicts read in the background then kept, the
+//! of the map by area, the health read in the background then kept, the
 //! same through the API, the page, the Markdown and MCP; an owner shown by
 //! their display name, never a feedback text.
 
@@ -30,7 +30,7 @@ async fn api(h: &Harness) -> (StatusCode, serde_json::Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_handbook_lists_every_feature_then_its_verdicts() {
+async fn the_handbook_lists_every_feature_then_its_health() {
     let h = harness();
     // No map yet: refused, and the page says why.
     assert_eq!(api(&h).await.0, StatusCode::UNPROCESSABLE_ENTITY);
@@ -67,7 +67,7 @@ async fn the_handbook_lists_every_feature_then_its_verdicts() {
     openlens_server::flush_now(&h.state).unwrap();
 
     // The first read answers at once: every feature, by area, and the
-    // verdicts said to be being read.
+    // health said to be being read.
     let (status, first) = api(&h).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["features"], 2, "{first}");
@@ -87,7 +87,7 @@ async fn the_handbook_lists_every_feature_then_its_verdicts() {
         );
     }
 
-    // Then the verdicts arrive, the feature page's own.
+    // Then the health arrives, the feature page's own.
     let mut read = first;
     for _ in 0..200 {
         if !read["health_read_at"].is_null() {
@@ -98,21 +98,17 @@ async fn the_handbook_lists_every_feature_then_its_verdicts() {
     }
     assert!(!read["health_read_at"].is_null(), "never read: {read}");
     let health = &read["areas"][0]["features"][0]["health"];
-    let page_verdict = get(
+    let page = get(
         &h,
         "/api/projects/default/features/checkout/health",
         None,
         true,
     )
     .await;
-    let page_verdict: serde_json::Value =
-        serde_json::from_str(&body_text(page_verdict).await).unwrap();
-    assert_eq!(health["verdict"], page_verdict["verdict"], "{read}");
+    let page: serde_json::Value = serde_json::from_str(&body_text(page).await).unwrap();
+    assert_eq!(health["summary"], page["summary"], "{read}");
     assert_eq!(health["feedback"][0], 6, "{read}");
-    assert_eq!(
-        read["areas"][1]["features"][0]["health"]["verdict"],
-        "unused"
-    );
+    assert_eq!(read["areas"][1]["features"][0]["health"]["users"], 0);
     let markdown = read["markdown"].as_str().unwrap();
     assert!(markdown.starts_with("# Product handbook"), "{markdown}");
     assert!(markdown.contains("### Checkout (`checkout`)"), "{markdown}");

@@ -101,7 +101,7 @@ async fn a_follow_up_question_reaches_its_cohort_only() {
         json!({"event": "$mood", "distinct_id": "better", "timestamp": ago(180), "properties": {"$level": 1}}),
         json!({"event": "$mood", "distinct_id": "better", "properties": {"$level": 3}}),
     ];
-    // Acme is at risk: four users 40 days ago, two still active.
+    // Acme lost half of its active users: four 40 days ago, two now.
     let days = |d: i64| ago(d * 24 * 60);
     for (i, still) in [(0, true), (1, true), (2, false), (3, false)] {
         let u = format!("acme{i}");
@@ -123,7 +123,7 @@ async fn a_follow_up_question_reaches_its_cohort_only() {
             json!({"cohort": "abandoned", "feature": "export"}),
         ),
         ("not-great", json!({"cohort": "not_great"})),
-        ("acme-users", json!({"cohort": "at_risk"})),
+        ("acme-users", json!({"cohort": "at_risk", "min_drop": 50})),
     ] {
         put_survey(&h, ask(key, target)).await;
     }

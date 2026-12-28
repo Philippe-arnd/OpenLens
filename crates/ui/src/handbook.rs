@@ -61,7 +61,7 @@ pub fn handbook_page(p: &ProjectInfo<'_>, h: Option<&Handbook>, error: Option<&s
     )
 }
 
-/// One feature: its name linking to its page with its verdict, what it is
+/// One feature: its name linking to its page with its missed targets, what it is
 /// for, then its facts.
 fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
     let page = format!("/p/{}/features/{}", p.id, url_enc(&e.key));
@@ -69,7 +69,7 @@ fn entry(p: &ProjectInfo<'_>, h: &Handbook, e: &Entry) -> Markup {
     html! {
         h3 id={ "f-" (e.key) } {
             a href=(page) { (e.name) }
-            @if let Some(x) = &e.health { " " span class={ "tag tone-" (x.tone) } { (x.label) } }
+            @if let Some(x) = &e.health { (crate::feature_health::target_tag(&x.targets)) }
         }
         @if let Some(purpose) = &e.purpose { p { (purpose) } }
         dl.facts {

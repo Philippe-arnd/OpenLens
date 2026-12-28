@@ -648,9 +648,18 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => voice::feedback(&client()?, project, feature.as_deref(), *days),
         Command::Accounts {
             project,
-            state,
+            sort,
+            idle_days,
+            min_drop,
             limit,
-        } => voice::accounts(&client()?, project, state.as_deref(), *limit),
+        } => voice::accounts(
+            &client()?,
+            project,
+            sort.as_deref(),
+            *idle_days,
+            *min_drop,
+            *limit,
+        ),
         Command::Status { project } => {
             let (status, v) =
                 client()?.call("GET", &format!("/api/projects/{project}/status"), None)?;

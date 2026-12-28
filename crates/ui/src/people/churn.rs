@@ -1,13 +1,12 @@
-//! Churn (#247, #269) in the v2 parts (#550): the lead finding when the
-//! data has one, the key numbers, the charts as cards, the main tables as
+//! Churn (#247, #269) in the v2 parts (#550): the key numbers, the charts as cards, the main tables as
 //! table cards and the secondary ones as disclosures.
 
 use super::{card, head, key_numbers, plain_tile, share_rows};
-use crate::board::{Kpi, Side, compare, kpi_tile};
+use crate::board::{Kpi, kpi_tile};
 use crate::tables::{Col, TableCard, user_cell};
 use crate::*;
 
-/// A flag made from the users at risk, and how its arms do (#269).
+/// A flag made from the quiet users, and how its arms do (#269).
 pub struct Audience {
     /// Flag key.
     pub flag: String,
@@ -31,68 +30,59 @@ pub struct ChurnExtras {
     pub churn_event: Option<String>,
     /// Answers of surveys shown on it.
     pub exit: Vec<openlens_engine::SurveyResults>,
-    /// Flags made from the users at risk.
+    /// Flags made from the quiet users.
     pub audiences: Vec<Audience>,
 }
 
-/// A last place far above its usual share: churned users were last seen
-/// there over half as often again as users who stayed, three users at least.
-fn unusual(n: i64, share: f64, base: f64) -> bool {
-    share > base * 1.5 && n >= 3
-}
-
-/// The lead finding: the first last place (the rows come largest first)
-/// that churned users left from more than usual. None when no place
-/// stands out, and then the page shows no lead rather than an invented one.
-pub(crate) fn lead_place(c: &openlens_engine::ChurnReport) -> Option<&(String, i64, f64, f64)> {
-    c.last_place
-        .iter()
-        .find(|(place, n, share, base)| place != "(none)" && unusual(*n, *share, *base))
-}
-
-/// The lead card: where churned users were last seen, against users who
-/// stayed, and a session to watch.
-fn lead(pid: &str, (place, n, share, base): &(String, i64, f64, f64)) -> Markup {
-    let sides = [
-        Side {
-            label: "stayed".to_owned(),
-            value: *base,
-            shown: pct(*base),
-            base: "users who stayed".to_owned(),
-        },
-        Side {
-            label: "churned".to_owned(),
-            value: *share,
-            shown: pct(*share),
-            base: format!("{} churned users", compact(*n)),
-        },
-    ];
+/// The difference `d` of two shares in points, with its range.
+fn points(c: &openlens_engine::candidates::Candidate) -> Markup {
+    let signed = |x: f64| {
+        let p = (x * 100.0).round() as i64;
+        if p < 0 {
+            format!("−{}", -p)
+        } else {
+            format!("+{p}")
+        }
+    };
     html! {
-        article.card.lead aria-labelledby="lead-h" {
-            div.lead-top {
-                span.tag.tone-warn { (icon("down")) "Churn" }
-                span.muted.small.mono { (place) }
-            }
-            div.lead-text {
-                h2 id="lead-h" { "Churned users were last seen in " span.mono { (place) } }
-                p.evidence { (pct(*share)) " of churned users (" (compact(*n)) ") were last active there, against " (pct(*base)) " of the users who stayed." }
-            }
-            (compare(&sides, true))
-            div.next {
-                (icon("idea"))
-                div {
-                    strong { "Next step" }
-                    p { "Replay a session that ended there to see what stopped them, then fix that moment." }
-                }
-            }
-            @if !shared() {
-                div.actions {
-                    a.btn.primary href={ "/p/" (pid) "/watch?churned_at=" (url_enc(place)) } { "Watch a session that churned here" }
-                    a.btn href="#last-place" { "The last thing they did" }
-                }
-            }
+        strong { (signed(c.difference)) " pts" }
+        @if let Some((lo, hi)) = c.interval {
+            " " span.muted.small { (signed(lo)) " to " (signed(hi)) }
         }
     }
+}
+
+/// What differs between the users who left and those who stayed: every
+/// comparison with its two sizes, the difference and its range. Nothing is
+/// called a reason (D-217).
+fn differences(c: &openlens_engine::ChurnReport) -> Markup {
+    if c.comparisons.is_empty() {
+        return card(
+            "diff-h",
+            "What differs from those who stayed",
+            html! {},
+            html! { p.muted { "Nothing to compare yet: it needs users who left and users who stayed." } },
+        );
+    }
+    let side = |g: &openlens_engine::candidates::Group| {
+        html! { (pct(g.value)) " " span.muted.small { "of " (compact(g.n)) ", " (g.who) } }
+    };
+    TableCard {
+        label: "What differs from those who stayed",
+        head: html! { h2 { "What differs from those who stayed" } span.muted.small { (c.comparisons.len()) " of " (c.compared) " compared" } },
+        cols: &[Col::Shown("About"), Col::Shown("Measure"), Col::Shown("These users"), Col::Shown("Against"), Col::Num("Difference")],
+        body: html! { @for x in &c.comparisons {
+            tr {
+                th scope="row" { span.mono { (x.subject) } }
+                td { (x.measure) }
+                td { (side(&x.a)) }
+                td { (side(&x.b)) }
+                td.num { (points(x)) }
+            }
+        } },
+        foot: html! { div.pad { p.muted.small { "The least likely by chance first. The range is where the difference likely is (95%): a range that holds 0 may be chance, and the more comparisons, the more of them look large by chance. These are correlations, not causes: replay a session that ended there to check." } } },
+    }
+    .render()
 }
 
 /// A secondary section, folded.
@@ -110,8 +100,8 @@ fn disclose(title: &str, note: &str, body: Markup) -> Markup {
 }
 
 /// Churn (#247): how many leave, after how long, at which moment, with
-/// what friction, and who is at risk now; why they leave and who came
-/// back (#269).
+/// what friction, who is quiet now, what differs from those who stayed
+/// and who came back (#269).
 pub fn churn(
     p: &ProjectInfo<'_>,
     b: &Board,
@@ -135,17 +125,17 @@ pub fn churn(
         })
         .collect();
     let pid = p.id;
-    // The churn page is the detail (#409): only "At risk now" opens its
+    // The churn page is the detail (#409): only "Quiet users" opens its
     // list below, and the median lifetime the curve on Retention (#619);
     // the others stay plain on purpose.
     let tiles = html! {
         (plain_tile("Churn rate", html! { (pct(rate)) }, format!("{} of {} users active {} days ago left", compact(c.churned_recent), compact(c.active_at_start), c.window)))
         (plain_tile("Net change", html! { (if net >= 0 { "+" } else { "" }) (compact(net)) }, format!("{} new + {} back − {} gone", compact(c.new_recent), compact(c.resurrected), compact(c.churned_recent))))
-        (kpi_tile(Some("#at-risk"), "At risk now", Kpi {
-            value: html! { (compact(c.at_risk.len() as i64)) },
+        (kpi_tile(Some("#quiet"), "Quiet users", Kpi {
+            value: html! { (compact(c.quiet_matched)) },
             graded: None,
             more: None,
-            sub: "quiet for over half the window, less active than before".to_owned(),
+            sub: quiet_words(c.quiet_filter),
             moved: None,
         }, false))
         (kpi_tile(Some(&detail_url(pid, "/retention", f)), "Median lifetime", Kpi {
@@ -166,7 +156,6 @@ pub fn churn(
                 @if let Some(s) = c.suggested.filter(|s| *s != c.window) {
                     p.notice { "Your users usually come back within " strong { (s) " days" } " (9 gaps out of 10 between active days are shorter): " code { "churn_after_days: " (s) } " would fit this app better. Nothing changes until the feature map says so." }
                 }
-                @if let Some(l) = lead_place(c) { (lead(pid, l)) }
                 (key_numbers(tiles))
                 div.split {
                     (card("ch-week", "Churned per week", html! {}, html! {
@@ -193,22 +182,7 @@ pub fn churn(
                         p.small { a href={ "/p/" (pid) "/errors" } { "Errors →" } " · " a href={ "/p/" (pid) "/flows" } { "Feature flow (exits) →" } }
                     }))
                 }
-                section.reasons aria-labelledby="reasons-h" {
-                    h2.eyebrow id="reasons-h" { "Top reasons" @if !c.reasons.is_empty() { " " span.count { (c.reasons.len()) } } }
-                    @if c.reasons.is_empty() {
-                        div.card.pad { p.muted { "No clear reason yet: each comparison needs at least 8 users on both sides, and a gap of 5 points or more." } }
-                    } @else {
-                        div.card.ranked {
-                            ol { @for (i, r) in c.reasons.iter().enumerate() {
-                                li.row {
-                                    span.rank aria-hidden="true" { (format!("{:02}", i + 1)) }
-                                    div { h3 { (r.title) } div.meta { span { (r.evidence) } } }
-                                }
-                            } }
-                        }
-                        p.muted.small { "Ranked by the gap between users who left and users who stayed. These are correlations: a feature people try early may be a sign of fit rather than its cause. Replay a churned session at the place named to check." }
-                    }
-                }
+                (differences(c))
                 div #last-place {
                     @if c.last_place.is_empty() {
                         (card("lp-h", "The last thing they did", html! {}, html! { p.muted { "Nobody has churned in the window." } }))
@@ -216,21 +190,21 @@ pub fn churn(
                         (TableCard {
                             label: "The last thing they did",
                             head: html! { h2 { "The last thing they did" } },
-                            cols: &[Col::Shown("Feature or page"), Col::Num("Churned users"), Col::Num("Share"), Col::Num("Users who stayed"), Col::Hidden("Flag")],
+                            cols: &[Col::Shown("Feature or page"), Col::Num("Churned users"), Col::Num("Share"), Col::Num("Users who stayed"), Col::Hidden("Replay")],
                             body: html! { @for (place, n, share, base) in &c.last_place {
                                 tr {
                                     th scope="row" { span.mono { (place) } }
                                     td.num { (compact(*n)) }
                                     td.num { strong { (pct(*share)) } }
                                     td.num { (pct(*base)) }
-                                    td { @if unusual(*n, *share, *base) { span.tag.tone-bad { "more than usual" } } }
+                                    td { @if place != "(none)" && !shared() { a href={ "/p/" (pid) "/watch?churned_at=" (url_enc(place)) } { "Watch one" } } }
                                 }
                             } },
-                            foot: html! { div.pad { p.muted.small { "Where churned users were last active, against where users who stayed were last seen. A place far above its usual share is where to look (and replay)." } } },
+                            foot: html! { div.pad { p.muted.small { "Where churned users were last active, against where users who stayed were last seen. Watch one opens a session that churned there." } } },
                         }.render())
                     }
                 }
-                (at_risk(pid, c, x))
+                (quiet(pid, f, c, x))
                 @if !x.audiences.is_empty() {
                     (TableCard {
                         label: "Win-back flags",
@@ -252,37 +226,77 @@ pub fn churn(
     )
 }
 
-/// Who is at risk now: a table card, with the exports and the win-back
-/// flag form for admins.
-fn at_risk(pid: &str, c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
-    if c.at_risk.is_empty() {
+/// The limits in use, in words.
+fn quiet_words(q: openlens_engine::churn::Quiet) -> String {
+    let idle = q
+        .idle_days
+        .map(|d| format!("no activity for {d} days or more"));
+    let drop = q
+        .min_drop
+        .map(|d| format!("active on {d} fewer days or more than the window before"));
+    match (idle, drop) {
+        (None, None) => "everyone who has not churned: choose the limits below".to_owned(),
+        (Some(a), None) | (None, Some(a)) => a,
+        (Some(a), Some(b)) => format!("{a}, {b}"),
+    }
+}
+
+/// The users who have not churned, filtered by the reader's own limits: a
+/// table card, with the exports and the win-back flag form for admins once
+/// a limit is chosen.
+fn quiet(pid: &str, f: &Filters, c: &openlens_engine::ChurnReport, x: &ChurnExtras) -> Markup {
+    let q = c.quiet_filter;
+    let chosen = q != openlens_engine::churn::Quiet::default();
+    let typed = |v: Option<i64>| v.map_or_else(String::new, |d| d.to_string());
+    let (idle, drop) = (typed(q.idle_days), typed(q.min_drop));
+    let query = format!("idle_days={idle}&min_drop={drop}");
+    let limits = html! {
+        form.inline method="get" action={ "/p/" (pid) "/churn#quiet" } {
+            input type="hidden" name="env" value=(f.environment);
+            @if let Some(r) = &f.role { input type="hidden" name="role" value=(r); }
+            @if let Some(r) = &f.release { input type="hidden" name="release" value=(r); }
+            @if f.internal { input type="hidden" name="internal" value="1"; }
+            label { "No activity for " input.narrow type="number" name="idle_days" min="0" max="90" value=(idle); " days or more" }
+            label { "Active days lost against the window before: " input.narrow type="number" name="min_drop" min="0" max="90" value=(drop); " or more" }
+            button.btn type="submit" { "Show" }
+        }
+    };
+    if c.quiet.is_empty() {
         return html! {
-            div #at-risk { (card("risk-h", "At risk now", html! {}, html! { p.muted { "Nobody: active users keep their pace." } })) }
+            div #quiet { (card("quiet-h", "Quiet users", html! {}, html! {
+                (limits)
+                p.muted { "Nobody passes these limits." }
+            })) }
         };
     }
     let foot = html! {
         div.pad.stack {
-            p.muted.small { "Open a profile to see their last sessions and replays. Win them back before the window closes." }
-            @if x.admin {
+            @if !shared() { (limits) }
+            p.muted.small { "Open a profile to see their last sessions and replays." }
+            @if x.admin && chosen {
                 div.actions {
-                    a.btn href={ "/p/" (pid) "/churn/at-risk.csv" } { "CSV" }
-                    a.btn href={ "/p/" (pid) "/churn/at-risk.json" } { "JSON" }
+                    a.btn href={ "/p/" (pid) "/churn/quiet.csv?" (query) } { "CSV" }
+                    a.btn href={ "/p/" (pid) "/churn/quiet.json?" (query) } { "JSON" }
                 }
                 form.inline method="post" action={ "/p/" (pid) "/churn/audience" } {
+                    input type="hidden" name="idle_days" value=(idle);
+                    input type="hidden" name="min_drop" value=(drop);
                     label { "Make a flag for them, holding out " input.narrow type="number" name="holdout" min="0" max="50" value="20"; " % as a control group " }
                     button.btn type="submit" { "Make the flag" }
                 }
                 p.muted.small { "The flag starts off and lists these users (frozen now). Put the nudge behind " code { "openlens.isEnabled(key)" } " and switch it on; the held-out users never get it, so you can compare." }
+            } @else if x.admin {
+                p.muted.small { "Choose a limit to export the list or make a flag for a win-back nudge." }
             }
         }
     };
     html! {
-        div #at-risk {
+        div #quiet {
             (TableCard {
-                label: "At risk now",
-                head: html! { h2 { "At risk now" } span.muted.small { (c.at_risk.len()) " users" } },
+                label: "Quiet users",
+                head: html! { h2 { "Quiet users" } span.muted.small { (c.quiet.len()) " of " (compact(c.quiet_matched)) " users, " (quiet_words(q)) } },
                 cols: &[Col::Shown("User"), Col::Shown("Role"), Col::Shown("Last active"), Col::Num("Quiet for"), Col::Num("Active days, last window"), Col::Num("Window before")],
-                body: html! { @for r in &c.at_risk {
+                body: html! { @for r in &c.quiet {
                     tr {
                         td { (user_cell(pid, &r.distinct_id)) }
                         td.muted { (r.role.as_deref().unwrap_or("—")) }

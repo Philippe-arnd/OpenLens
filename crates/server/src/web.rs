@@ -228,7 +228,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route(
             "/p/{project}/churn/{file}",
-            get(crate::explore::at_risk_export),
+            get(crate::explore::quiet_export),
         )
         .route("/p/{project}/revenue", get(crate::explore::revenue))
         .route(

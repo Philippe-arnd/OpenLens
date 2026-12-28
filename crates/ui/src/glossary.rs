@@ -54,7 +54,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "How people feel",
-        "The mood check's answers to \"How's it going today?\" over the period: the share of Great minus the share of Not great, from −100 to +100, with the range it is likely in (95%). A score needs 10 answers; with fewer, the tile says how many came. It is compared with the period before only when both had 10 answers, and called better or worse only beyond chance. Counts only: no answer's text.",
+        "The mood check's answers to \"How's it going today?\" over the period: the share of Great minus the share of Not great, from −100 to +100, with the range it is likely in (95%). Few answers give a wide range. The change against the period before comes with its own range. Counts only: no answer's text.",
     ),
     (
         "Changes that moved their metric",
@@ -101,8 +101,8 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Median (p50) response time of the uptime checks, last 24 hours.",
     ),
     (
-        "Accounts at risk",
-        "Of the accounts with 3 known users or more, those whose share of active users fell by a third against the 30 days before, or that lost a quarter of their users. Smaller accounts are never named.",
+        "Active accounts",
+        "Of the accounts with 3 known users or more, those with a user active in the last 30 days, and the largest falls of the share of active users against the 30 days before. Smaller accounts are never named.",
     ),
     (
         "Churn rate",
@@ -113,8 +113,8 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "New users + users back after a gap − users gone, over the window.",
     ),
     (
-        "At risk now",
-        "Users quiet for over half the churn window and less active than their own usual rhythm.",
+        "Quiet users",
+        "Users who have not churned and pass the limits chosen below the table: days since their last activity, and active days lost against the window before.",
     ),
     (
         "Median lifetime",
@@ -167,7 +167,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Rank",
-        "Impact × confidence, from 0 to 1, with a fixed formula per kind of finding: a regressed release ranks highest, then goals off track, errors that hit many users, and insight cards.",
+        "Impact × confidence, from 0 to 1, with a fixed formula per kind of finding: a regressed release ranks highest, then missed goals, errors that hit many users, and insight cards.",
     ),
     (
         "Rage clicks",
@@ -281,6 +281,10 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Churned users whose last session ended here.",
     ),
     (
+        "Difference",
+        "The first group's share less the second's, in points, with the range it is likely in (95%). A range that holds 0 may be chance.",
+    ),
+    (
         "Users who stayed",
         "Users still active who also went through this place.",
     ),
@@ -291,7 +295,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Window before",
-        "Distinct days with an event in the window before it: the drop is the risk.",
+        "Distinct days with an event in the window before it.",
     ),
     ("Nudged", "Users who saw this flag's nudge (flag on)."),
     (

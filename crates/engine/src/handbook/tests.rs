@@ -71,11 +71,8 @@ fn ticket(title: &str, subject: &str, metric: Option<&str>, closed: bool) -> Tic
     .unwrap()
 }
 
-fn brief(label: &'static str) -> HealthBrief {
+fn brief() -> HealthBrief {
     HealthBrief {
-        verdict: Verdict::Healthy,
-        label,
-        tone: "good",
         summary: "Most people use it.".to_owned(),
         users: 40,
         active: 50,
@@ -122,8 +119,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         version: 3,
         features: BTreeMap::new(),
     };
-    read.features
-        .insert("checkout".to_owned(), brief("Healthy"));
+    read.features.insert("checkout".to_owned(), brief());
     let sources = |health| Sources {
         project: "default",
         environment: "production",
@@ -135,7 +131,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         users: &team,
     };
 
-    // While the verdicts are being read: every feature, said so.
+    // While the health is being read: every feature, said so.
     let h = build(&sources(None));
     assert_eq!(h.features, 3);
     let names: Vec<Option<&str>> = h.areas.iter().map(|a| a.name.as_deref()).collect();
@@ -160,10 +156,10 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
             .any(|n| n.starts_with("1 owner is not routed"))
     );
 
-    // Once read: the verdict, the numbers and the targets.
+    // Once read: the summary, the numbers and the targets.
     let h = build(&sources(Some(&read)));
     let checkout = &h.areas[0].features[0];
-    assert_eq!(checkout.health.as_ref().map(|x| x.label), Some("Healthy"));
+    assert_eq!(checkout.health.as_ref().map(|x| x.users), Some(40));
     assert_eq!(checkout.tickets.len(), 1, "only the ticket naming it");
     assert_eq!(checkout.tickets[0].state, "closed");
     assert_eq!(checkout.tickets[0].learned.as_deref(), Some("improved"));
@@ -176,7 +172,7 @@ fn every_feature_is_listed_by_area_and_the_markdown_says_the_same() {
         "## Buying",
         "### Checkout (`checkout`)",
         "Pay for the cart",
-        "- **Health:** Healthy. Most people use it.",
+        "- **Health:** Most people use it.",
         "- **Numbers:** used by 40 of 50 active users · task completion 60% (60 of 100 sessions) · 12 feedbacks, 4.2 / 5",
         "- **Owner:** ana@example.com (Ana Lima)",
         "- **Targets:** completion 80% (not read yet)",

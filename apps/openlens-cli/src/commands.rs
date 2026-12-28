@@ -324,9 +324,9 @@ pub(super) enum Command {
     /// and rage clicks, U-turns, corrected fields, idle, errors and failed
     /// requests grouped by page and element, with example sessions.
     Frictions(crate::frictions::FrictionsArgs),
-    /// A feature's health in words (#1062, JSON): Healthy, Used but
-    /// painful, Unused, Broken or Not enough data, with its reasons, its
-    /// five signals, its pages' speed and where people struggle on it.
+    /// A feature's health in numbers (#1062, JSON): who uses it, its
+    /// targets met or missed, its signals with their samples, its pages'
+    /// speed and where people struggle on it. No verdict.
     FeatureHealth(crate::frictions::FeatureHealthArgs),
     /// The product handbook (#1081, JSON; --markdown for its Markdown):
     /// every feature of the map by area, with its purpose, owner, outcomes,
@@ -470,15 +470,23 @@ pub(super) enum Command {
     },
     /// Account health (#719), when the app sends `account`: per account
     /// its users, active users and their share, weekly return, churned
-    /// users, plan and state (healthy, at_risk, inactive), at risk first.
+    /// users, plan, change against the 30 days before and last activity.
     /// Accounts with fewer than 3 users are counted together.
     Accounts {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
-        /// Only this state: healthy, at_risk or inactive.
+        /// Column to sort by: users (default), active, change, churned,
+        /// last_active or name.
         #[arg(long)]
-        state: Option<String>,
+        sort: Option<String>,
+        /// Only the accounts without activity for this many days or more.
+        #[arg(long)]
+        idle_days: Option<u32>,
+        /// Only those whose share of active users fell by this many
+        /// points or more (0 to 100).
+        #[arg(long)]
+        min_drop: Option<f64>,
         /// Accounts listed, 1 to 500 (default 50).
         #[arg(long)]
         limit: Option<u32>,

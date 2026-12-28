@@ -1,7 +1,7 @@
 //! Next actions (#715, D-114): one queue of findings that the PM and the
 //! agents share. The findings of the board (insight cards, the regressed
 //! latest release), the `friction` and `unhappy` cards `insights` adds
-//! (#1000, #1085), the error groups, the goals at risk or off track and
+//! (#1000, #1085), the error groups, the goals missed and
 //! the map health errors and the routes slowing down over weeks (#771)
 //! are ranked, deduplicated and given a state:
 //!
@@ -241,7 +241,7 @@ pub fn id_of(project: &str, kind: &str, subject: &str) -> String {
 // | kind    | impact                                      | confidence |
 // |---------|---------------------------------------------|------------|
 // | release | 1 (everyone on the latest release)          | 0.9        |
-// | goal    | 0.8 off track, 0.6 at risk                  | 0.7        |
+// | goal    | 0.8 missed                                  | 0.7        |
 // | error   | log10(1 + users) / 3, at most 1             | 0.9        |
 // | insight | score / (score + 5)                         | 0.6        |
 // | map     | log10(1 + affected) / 8, at most 0.5        | 0.8        |
@@ -317,12 +317,11 @@ fn shown(v: f64, share: bool) -> String {
     }
 }
 
-/// A goal at risk or off track; none otherwise (pure).
+/// A goal missed at its deadline; none otherwise (pure).
 #[must_use]
 pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
     let impact = match r.state {
-        Status::OffTrack => 0.8,
-        Status::AtRisk => 0.6,
+        Status::Missed => 0.8,
         _ => return None,
     };
     Some(Finding {
@@ -335,7 +334,7 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
                 .map_or_else(|| "—".to_owned(), |v| shown(v, r.share)),
             shown(r.goal.target, r.share),
             r.goal.deadline,
-            r.days_left
+            r.days_left.max(0)
         )],
         links: vec![format!("/p/{pid}/goals")],
         impact,

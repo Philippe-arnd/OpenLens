@@ -861,10 +861,7 @@ async fn goals_are_suggested_set_tracked_and_removed() {
     let g = &api["goals"][0];
     assert_eq!(g["goal"]["target"], 0.05);
     assert_eq!(g["goal"]["owner"], "Ana");
-    assert!(
-        g["status"] == "reached" || g["status"] == "not enough data",
-        "{g}"
-    );
+    assert!(g["status"] == "reached" || g["status"] == "open", "{g}");
     let id = g["goal"]["id"].as_str().unwrap().to_owned();
     // Removing it is confirmed in its dialog (#681): a bare POST, or the
     // wrong word, removes nothing.

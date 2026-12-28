@@ -7,6 +7,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use openlens_engine::accounts::Keep;
 use openlens_engine::commands::accounts::{List, ListInput};
 use openlens_engine::commands::{Caller, Command, Error};
 use serde::Deserialize;
@@ -19,9 +20,16 @@ pub(crate) fn routes() -> Router<AppState> {
 
 #[derive(Deserialize, Default)]
 pub(crate) struct AccountsQuery {
-    /// `healthy`, `at_risk` or `inactive`.
+    /// The column to sort by: `users` (default), `active`, `change`,
+    /// `churned`, `last_active` or `name`.
     #[serde(default)]
-    state: Option<String>,
+    sort: Option<String>,
+    /// Only the accounts without activity for this many days or more.
+    #[serde(default)]
+    idle_days: Option<i64>,
+    /// Only those whose active share fell by this many points or more.
+    #[serde(default)]
+    min_drop: Option<f64>,
     /// Accounts listed (1 to 500, default 50).
     #[serde(default)]
     limit: Option<usize>,
@@ -30,8 +38,8 @@ pub(crate) struct AccountsQuery {
     env: Option<String>,
 }
 
-/// `GET /api/projects/{id}/accounts[?state=][&limit=][&env=]` (bearer):
-/// `accounts.list`.
+/// `GET /api/projects/{id}/accounts[?sort=][&idle_days=][&min_drop=][&limit=]
+/// [&env=]` (bearer): `accounts.list`.
 pub(crate) async fn api(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -43,7 +51,11 @@ pub(crate) async fn api(
     }
     let input = ListInput {
         project: id,
-        state: q.state,
+        sort: q.sort,
+        keep: Keep {
+            idle_days: q.idle_days,
+            min_drop: q.min_drop,
+        },
         limit: q.limit,
         environment: q.env,
     };
@@ -55,16 +67,20 @@ pub(crate) async fn api(
     }
 }
 
-/// The accounts of `env` for People › Audience; none when it cannot be
-/// read.
+/// The accounts of `env` for People › Audience, sorted by the column
+/// `sort` (an unknown one: the default); none when it cannot be read.
 pub(crate) async fn of_project(
     state: &AppState,
     project: &str,
     env: &str,
+    sort: Option<&str>,
 ) -> Option<openlens_engine::accounts::Accounts> {
     let input = ListInput {
         project: project.to_owned(),
         environment: Some(env.to_owned()),
+        sort: sort
+            .filter(|s| openlens_engine::accounts::Sort::parse(s).is_some())
+            .map(str::to_owned),
         ..ListInput::default()
     };
     List::run(state, &Caller::default(), input).await.ok()

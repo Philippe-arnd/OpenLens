@@ -6,6 +6,7 @@
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
+use openlens_engine::churn::Quiet;
 use openlens_engine::commands::explore::{self as cmd, FilteredInput};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use serde::Deserialize;
@@ -444,7 +445,8 @@ pub(crate) async fn churn(
     let Some(p) = project(&state, &id).await else {
         return not_found("No such project.");
     };
-    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
+    let raw = raw.unwrap_or_default();
+    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw) else {
         return not_found("Unreadable filters.");
     };
     let f = q.filters(&auth::tz_for(&state, &headers));
@@ -452,6 +454,7 @@ pub(crate) async fn churn(
     let input = cmd::ChurnInput {
         project: p.id.clone(),
         filters: Some(f.clone()),
+        quiet: quiet_of(&raw),
     };
     let caller = Caller::default();
     let (b, c) = tokio::join!(
@@ -504,6 +507,7 @@ pub(crate) async fn retention(
         let input = cmd::ChurnInput {
             project: p.id.clone(),
             filters: Some(f.clone()),
+            quiet: Quiet::default(),
         };
         let caller = Caller::default();
         let (b, c) = tokio::join!(
@@ -561,7 +565,7 @@ async fn exit_answers(
         .collect()
 }
 
-/// Flags made from the users at risk (#269): how many of the treated and
+/// Flags made from the quiet users (#269): how many of the treated and
 /// of the held-out users were active in the last 7 days.
 async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience> {
     let input = cmd::ProjectInput {
@@ -582,13 +586,39 @@ async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience
         .collect()
 }
 
-/// `GET /p/{id}/churn/at-risk.csv` or `.json` (admins, #269): the users at
-/// risk now, for a CRM or a mailing.
-pub(crate) async fn at_risk_export(
+/// The limits of the quiet users in a page's query or a form, as typed: an
+/// empty box is no limit, and one that cannot be read or is out of range
+/// is left out, so the page still shows.
+#[derive(serde::Deserialize, Default)]
+struct QuietQuery {
+    #[serde(default)]
+    idle_days: String,
+    #[serde(default)]
+    min_drop: String,
+}
+
+fn quiet_of(raw: &str) -> Quiet {
+    let q: QuietQuery = serde_urlencoded::from_str(raw).unwrap_or_default();
+    quiet_typed(&q.idle_days, &q.min_drop)
+}
+
+fn quiet_typed(idle_days: &str, min_drop: &str) -> Quiet {
+    let days = |s: &str| s.trim().parse().ok().filter(|d| (0..=90).contains(d));
+    Quiet {
+        idle_days: days(idle_days),
+        min_drop: days(min_drop),
+    }
+}
+
+/// `GET /p/{id}/churn/quiet.csv` or `.json` (admins, #269), with the
+/// page's `idle_days` and `min_drop`: the quiet users listed, for a CRM or
+/// a mailing.
+pub(crate) async fn quiet_export(
     _: crate::access::ProjectWrite,
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, file)): Path<(String, String)>,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
 ) -> Response {
     let Some(p) = project(&state, &id).await else {
         return StatusCode::NOT_FOUND.into_response();
@@ -596,6 +626,7 @@ pub(crate) async fn at_risk_export(
     let input = cmd::ChurnInput {
         project: p.id.clone(),
         filters: None,
+        quiet: quiet_of(&raw.unwrap_or_default()),
     };
     let Ok(c) = cmd::Churn::run(&state, &Caller::default(), input).await else {
         return StatusCode::BAD_REQUEST.into_response();
@@ -605,14 +636,14 @@ pub(crate) async fn at_risk_export(
         &headers,
         Some(&p.id),
         "churn.export",
-        &format!("{} users at risk ({file})", c.at_risk.len()),
+        &format!("{} quiet users ({file})", c.quiet.len()),
     );
     let (body, mime) = match file.as_str() {
-        "at-risk.json" => (
-            serde_json::to_string_pretty(&c.at_risk).unwrap_or_default(),
+        "quiet.json" => (
+            serde_json::to_string_pretty(&c.quiet).unwrap_or_default(),
             "application/json",
         ),
-        "at-risk.csv" => {
+        "quiet.csv" => {
             let cell = |s: &str| {
                 let s = if s.starts_with(['=', '+', '-', '@']) {
                     format!("'{s}")
@@ -627,7 +658,7 @@ pub(crate) async fn at_risk_export(
             };
             let mut s =
                 String::from("distinct_id,role,last_day,idle_days,recent_days,before_days\n");
-            for a in &c.at_risk {
+            for a in &c.quiet {
                 s.push_str(&format!(
                     "{},{},{},{},{},{}\n",
                     cell(&a.distinct_id),
@@ -660,10 +691,14 @@ pub(crate) async fn at_risk_export(
 pub(crate) struct AudienceForm {
     #[serde(default)]
     holdout: Option<u8>,
+    #[serde(default)]
+    idle_days: String,
+    #[serde(default)]
+    min_drop: String,
 }
 
 /// `POST /p/{id}/churn/audience` (admins, #269): a flag, off, listing the
-/// users at risk now with a control group, for a win-back nudge behind
+/// quiet users the form's limits keep, with a control group, for a win-back nudge behind
 /// `openlens.isEnabled(key)`.
 pub(crate) async fn make_audience(
     _: crate::access::ProjectWrite,
@@ -678,6 +713,7 @@ pub(crate) async fn make_audience(
     let input = cmd::MakeAudienceInput {
         project: p.id.clone(),
         holdout: form.holdout,
+        quiet: quiet_typed(&form.idle_days, &form.min_drop),
     };
     let key = match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
         Ok(made) => made.key,
@@ -686,7 +722,7 @@ pub(crate) async fn make_audience(
         Err(Error::Invalid(e)) => {
             return html_page(
                 StatusCode::BAD_REQUEST,
-                openlens_ui::message("Nobody at risk", &e),
+                openlens_ui::message("Nobody to list", &e),
             );
         }
         Err(Error::Storage(e)) => {
@@ -700,11 +736,13 @@ pub(crate) async fn make_audience(
     Redirect::to(&format!("/p/{}/flags-edit?key={key}", p.id)).into_response()
 }
 
-/// `GET /api/projects/{id}/churn` (bearer): the same report as JSON.
+/// `GET /api/projects/{id}/churn[?idle_days=][&min_drop=]` (bearer): the
+/// same report as JSON.
 pub(crate) async fn api_churn(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    axum::extract::Query(quiet): axum::extract::Query<Quiet>,
 ) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
@@ -712,6 +750,7 @@ pub(crate) async fn api_churn(
     let input = cmd::ChurnInput {
         project: id,
         filters: None,
+        quiet,
     };
     match cmd::Churn::run(&state, &Caller::default(), input).await {
         Ok(c) => axum::Json(c).into_response(),
@@ -742,6 +781,12 @@ pub(crate) async fn api_vitals(
     }
 }
 
+#[derive(serde::Deserialize)]
+struct AccountsSort {
+    #[serde(default)]
+    accounts_sort: Option<String>,
+}
+
 /// `GET /p/{id}/audience` (#225).
 pub(crate) async fn audience(
     _: crate::access::Session,
@@ -753,9 +798,14 @@ pub(crate) async fn audience(
     let Some(p) = project(&state, &id).await else {
         return not_found("No such project.");
     };
-    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
+    let raw = raw.unwrap_or_default();
+    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw) else {
         return not_found("Unreadable filters.");
     };
+    // The column the accounts are sorted by (#1147).
+    let sort = serde_urlencoded::from_str::<AccountsSort>(&raw)
+        .ok()
+        .and_then(|s| s.accounts_sort);
     crate::audience::init(&state.data_dir);
     let f = q.filters(&auth::tz_for(&state, &headers));
     let shell = waiting(&p, "Audience", "Computing the audience…");
@@ -767,7 +817,7 @@ pub(crate) async fn audience(
             crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
             cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
             // Account health, shown when the app sends `account` (#719).
-            crate::accounts::of_project(&state, &p.id, &f.environment)
+            crate::accounts::of_project(&state, &p.id, &f.environment, sort.as_deref())
         );
         let info = openlens_ui::ProjectInfo {
             id: &p.id,

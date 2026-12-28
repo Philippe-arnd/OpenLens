@@ -164,7 +164,7 @@ pub fn audience(
                     (list("aud-lang", "Languages", &a.languages, None))
                     (list("aud-screens", "Screens", &a.screens, None))
                 }
-                @if let Some(x) = accounts { (accounts::section(x)) }
+                @if let Some(x) = accounts { (accounts::section(p.id, f, x)) }
             }
         },
     )

@@ -1,34 +1,35 @@
-//! The five tiles of a feature's health (#1062, D-169): who uses it,
-//! the sessions with an error on its pages, how many recorded sessions
-//! struggled, the speed of its pages and its feedback. Their tones follow
-//! the feature's targets where it has them (#1078, D-173). A sixth, how
-//! people feel on its pages, shows when they asked (#1120): it never
-//! counts in the verdict (#1084, question 6).
+//! The tiles of a feature's health (#1062, D-215): who uses it, the
+//! sessions with an error on its pages, how many recorded sessions
+//! struggled, the speed of its pages, its feedback and, when they asked,
+//! how people feel on its pages (#1120). A tile is coloured only by a
+//! target of the map, met or missed (#1078), or by the public Web Vitals
+//! ratings: OpenLens does not judge the other numbers.
 
-use super::targets::Bar;
-use super::{
-    DAYS, FRICTION_DAYS, MIN_RATINGS, MIN_SESSIONS, Measures, PageHealth, Signal, Unread, Verdict,
-    painful_group, pct, pct1,
-};
+use super::targets::{self, TargetCheck};
+use super::{DAYS, FRICTION_DAYS, Measures, Signal, Unread, pct, pct1};
 use crate::frictions;
-use crate::mood_score::{MoodScore, Move};
+use crate::mood_score::MoodScore;
 
-/// The five tiles, judged against `bar`.
-pub(super) fn signals(
-    m: &Measures,
-    verdict: Verdict,
-    slow_page: Option<&PageHealth>,
-    bar: &Bar,
-) -> Vec<Signal> {
+/// The tone of the target on `measure` among `checks`: met, missed, or
+/// none of them.
+fn against(checks: &[TargetCheck], measure: &str) -> Option<&'static str> {
+    let c = checks.iter().find(|c| c.measure == measure)?;
+    Some(match c.state {
+        targets::MET => "good",
+        targets::MISSED => "bad",
+        _ => "muted",
+    })
+}
+
+/// The tiles of `m`, with how it does against its targets.
+pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
     let u = &m.use_;
-    let judged = !matches!(verdict, Verdict::NotEnoughData | Verdict::Unused);
-    let tile = |label, value: String, change: String, detail: String, tone, counts| Signal {
+    let tile = |label, value: String, change: String, detail: String, tone| Signal {
         label,
         value,
         change,
         detail,
         tone,
-        counts,
     };
     let unread = |label: &'static str| {
         tile(
@@ -37,33 +38,25 @@ pub(super) fn signals(
             "Unavailable".to_owned(),
             "Could not be read right now".to_owned(),
             "muted",
-            false,
         )
     };
 
     // Used by: share of active users, and how it moved in points.
     let share = (u.active > 0).then_some(u.users as f64 / u.active as f64);
     let prev = (u.prev_active > 0).then_some(u.prev_users as f64 / u.prev_active as f64);
-    let (change, tone) = match (share, prev) {
+    let change = match (share, prev) {
         (Some(s), Some(p)) => {
             let d = ((s - p) * 100.0).round();
             if d >= 1.0 {
-                (format!("↑ {d:.0} pts"), "good")
+                format!("↑ {d:.0} pts")
             } else if d <= -1.0 {
-                (
-                    format!("↓ {:.0} pts", -d),
-                    if d <= -5.0 && !m.retiring {
-                        "warn"
-                    } else {
-                        "muted"
-                    },
-                )
+                format!("↓ {:.0} pts", -d)
             } else {
-                ("= same".to_owned(), "muted")
+                "= same".to_owned()
             }
         }
-        (Some(_), None) => ("new".to_owned(), "muted"),
-        _ => (String::new(), "muted"),
+        (Some(_), None) => "new".to_owned(),
+        _ => String::new(),
     };
     let lost = |x: Unread| m.unread.contains(&x);
     let adoption = if lost(Unread::Adoption) {
@@ -74,8 +67,7 @@ pub(super) fn signals(
             share.map_or_else(|| "—".to_owned(), pct),
             change,
             format!("{} of {} active users", u.users, u.active),
-            tone,
-            true,
+            "muted",
         )
     };
 
@@ -89,7 +81,6 @@ pub(super) fn signals(
             "No session".to_owned(),
             format!("Last {DAYS} days"),
             "muted",
-            false,
         ),
         Some(s) => {
             let change = e.prev_share().map_or_else(String::new, |p| {
@@ -99,15 +90,6 @@ pub(super) fn signals(
                     format!("{} from {}", if s > p { "↑" } else { "↓" }, pct1(p))
                 }
             });
-            let tone = if e.sessions < MIN_SESSIONS {
-                "muted"
-            } else if bar.errors_painful(s) {
-                "bad"
-            } else if e.with_errors == 0 {
-                "good"
-            } else {
-                "muted"
-            };
             tile(
                 "Sessions with errors",
                 pct1(s),
@@ -117,8 +99,7 @@ pub(super) fn signals(
                     e.with_errors.min(e.sessions),
                     e.sessions
                 ),
-                tone,
-                e.sessions >= MIN_SESSIONS,
+                against(checks, "error_free_sessions").unwrap_or("muted"),
             )
         }
     };
@@ -131,7 +112,6 @@ pub(super) fn signals(
             "Unavailable".to_owned(),
             "Recordings could not be read".to_owned(),
             "muted",
-            false,
         ),
         Some(s) if s.seen == 0 => tile(
             "Struggle",
@@ -139,23 +119,8 @@ pub(super) fn signals(
             "Not recorded".to_owned(),
             format!("No recorded session, last {FRICTION_DAYS} days"),
             "muted",
-            false,
         ),
         Some(s) => {
-            let (t, b) = (s.touched as f64, s.touched_before as f64);
-            let trend = if s.touched == 0 {
-                String::new()
-            } else if s.touched_before == 0 {
-                ", new".to_owned()
-            } else if t / b >= 2.0 {
-                format!(", ↑ {:.0}×", t / b)
-            } else if t / b >= 1.2 {
-                ", ↑".to_owned()
-            } else if t / b <= 0.8 {
-                ", ↓".to_owned()
-            } else {
-                ", = same".to_owned()
-            };
             let kinds: Vec<String> = s
                 .kinds
                 .iter()
@@ -170,90 +135,67 @@ pub(super) fn signals(
                     }
                 })
                 .collect();
-            let tone = if painful_group(&s.groups).is_some() {
-                "warn"
-            } else if s.touched == 0 {
-                "good"
-            } else {
-                "muted"
-            };
             tile(
                 "Struggle",
                 s.touched.to_string(),
                 format!(
-                    "{}{trend}",
+                    "{}, {} before",
                     if s.touched == 1 {
                         "session"
                     } else {
                         "sessions"
-                    }
+                    },
+                    s.touched_before
                 ),
                 if kinds.is_empty() {
-                    format!("of {} recorded sessions", s.seen)
+                    format!("Of {} recorded sessions", s.seen)
                 } else {
-                    kinds.join(", ")
+                    format!("Of {} recorded: {}", s.seen, kinds.join(", "))
                 },
-                tone,
-                true,
+                "muted",
             )
         }
     };
 
-    // Speed: main content shown, p75 over its pages; the slow page's cause.
+    // Speed: main content shown, p75 over its pages, with the cause of the
+    // slow page: the one over its target, else the first with a cause.
     let speed = match m.speed {
         _ if lost(Unread::Speed) => unread("Speed"),
-        Some((v, n)) if n >= crate::insights::MIN_GROUP => {
-            let r = crate::vitals::rating("LCP", v);
-            // Against its target (#1078): any page above it misses, and
-            // without a page measured enough it is not checked.
-            let checked = m
-                .pages
-                .iter()
-                .any(|p| p.p75.is_some() && p.samples >= crate::insights::MIN_GROUP);
-            let (word, tone) = match (bar.lcp_ms, r) {
-                (Some(_), _) if slow_page.is_some() => ("Over target", "bad"),
-                (Some(_), _) if checked => ("On target", "good"),
+        Some((v, n)) => {
+            let target = checks.iter().find(|c| c.measure == "lcp_p75_ms");
+            let (word, tone) = match (target.map(|c| c.state), crate::vitals::rating("LCP", v)) {
+                (Some(targets::MISSED), _) => ("Over target", "bad"),
+                (Some(targets::MET), _) => ("On target", "good"),
                 (Some(_), _) => ("Not checked", "muted"),
                 (None, "good") => ("Good", "good"),
                 (None, "poor") => ("Poor", "bad"),
                 _ => ("Needs work", "warn"),
             };
-            let slow = slow_page.or_else(|| {
-                m.pages
-                    .iter()
-                    .find(|p| p.rating == "needs-improvement" && p.cause.is_some())
-            });
-            let detail = slow
-                .and_then(|p| p.cause.as_ref())
-                .filter(|_| r != "good" || slow_page.is_some())
-                .map_or_else(
-                    || "Main content shown, p75".to_owned(),
-                    |c| c.short.to_owned(),
-                );
+            let over = target
+                .filter(|c| c.state == targets::MISSED)
+                .and_then(|c| c.page.as_deref());
+            let cause = m
+                .pages
+                .iter()
+                .find(|p| over.is_none_or(|x| x == p.path) && p.cause.is_some())
+                .and_then(|p| p.cause.as_ref());
             tile(
                 "Speed",
                 crate::vitals::show("LCP", v),
                 word.to_owned(),
-                detail,
+                format!(
+                    "{}, {n} measured",
+                    cause.map_or("Main content shown, p75", |c| c.short)
+                ),
                 tone,
-                true,
             )
         }
-        Some((_, n)) => tile(
-            "Speed",
-            "—".to_owned(),
-            "Too few".to_owned(),
-            format!("{n} measurements on its pages"),
-            "muted",
-            false,
-        ),
         None => tile(
             "Speed",
             "—".to_owned(),
             "Not measured".to_owned(),
             "No page speed on its pages".to_owned(),
             "muted",
-            false,
         ),
     };
 
@@ -265,7 +207,6 @@ pub(super) fn signals(
             "Unavailable".to_owned(),
             String::new(),
             "muted",
-            false,
         ),
         Some(s) if s.total == 0 => tile(
             "Feedback",
@@ -273,76 +214,49 @@ pub(super) fn signals(
             "No answer yet".to_owned(),
             format!("Last {DAYS} days"),
             "muted",
-            false,
         ),
-        Some(s) => {
-            let tone = match s.mean {
-                Some(x) if s.rated >= MIN_RATINGS && bar.rating_painful(x) => "bad",
-                Some(x) if s.rated >= MIN_RATINGS && x >= 4.0 => "good",
-                _ => "muted",
-            };
-            tile(
-                "Feedback",
-                s.mean
-                    .map_or_else(|| "—".to_owned(), |x| format!("{x:.1} / 5")),
-                format!(
-                    "{} {}",
-                    s.total,
-                    if s.total == 1 { "answer" } else { "answers" }
-                ),
-                s.latest
-                    .as_deref()
-                    .map_or_else(|| format!("Last {DAYS} days"), |t| format!("“{t}”")),
-                tone,
-                s.rated >= MIN_RATINGS,
-            )
-        }
+        Some(s) => tile(
+            "Feedback",
+            s.mean
+                .map_or_else(|| "—".to_owned(), |x| format!("{x:.1} / 5")),
+            format!(
+                "{} {}",
+                s.total,
+                if s.total == 1 { "answer" } else { "answers" }
+            ),
+            s.latest
+                .as_deref()
+                .map_or_else(|| format!("Last {DAYS} days"), |t| format!("“{t}”")),
+            against(checks, "rating").unwrap_or("muted"),
+        ),
     };
     let mut out = vec![adoption, errors, struggle, speed, feedback];
     if let Some(s) = &m.mood {
         out.push(mood(s));
     }
-    if !judged {
-        for s in &mut out {
-            s.counts = false;
-        }
-    }
     out
 }
 
 /// How people feel on its pages (#1120): the net score with its range and
-/// how it moved, or what it still needs. Its tone reads the range, never
-/// the score alone: below zero or above it beyond chance. It never counts.
+/// how it moved, with the range of the difference.
 fn mood(s: &MoodScore) -> Signal {
     let show = crate::mood_score::show;
-    let (value, change, detail, tone) = match s.net {
-        Some(n) => {
-            let change = match (s.moved, s.before) {
-                (Some(Move::Better), Some(b)) => format!("↑ from {}", show(b.score)),
-                (Some(Move::Worse), Some(b)) => format!("↓ from {}", show(b.score)),
-                (Some(Move::Same), _) => "= same".to_owned(),
-                _ => "net".to_owned(),
-            };
-            let tone = if n.high < 0.0 {
-                "warn"
-            } else if n.low > 0.0 {
-                "good"
-            } else {
-                "muted"
-            };
-            (
-                show(n.score),
-                change,
-                format!(
-                    "Range {} to {}, {} answers",
-                    show(n.low),
-                    show(n.high),
-                    s.answers
-                ),
-                tone,
-            )
-        }
-        None if s.answers == 0 => (
+    let (value, change, detail) = match s.net {
+        Some(n) => (
+            show(n.score),
+            s.change.map_or_else(
+                || "net".to_owned(),
+                |d| format!("{} ({} to {})", show(d.score), show(d.low), show(d.high)),
+            ),
+            format!(
+                "Range {} to {}, {} {}",
+                show(n.low),
+                show(n.high),
+                s.answers,
+                if s.answers == 1 { "answer" } else { "answers" }
+            ),
+        ),
+        None => (
             "—".to_owned(),
             "No answer".to_owned(),
             match s.shown {
@@ -350,13 +264,6 @@ fn mood(s: &MoodScore) -> Signal {
                 1 => format!("Asked once, last {DAYS} days"),
                 n => format!("Asked {n} times, last {DAYS} days"),
             },
-            "muted",
-        ),
-        None => (
-            "—".to_owned(),
-            "Not enough answers".to_owned(),
-            format!("{} of the {} needed, last {DAYS} days", s.answers, s.needed),
-            "muted",
         ),
     };
     Signal {
@@ -364,7 +271,6 @@ fn mood(s: &MoodScore) -> Signal {
         value,
         change,
         detail,
-        tone,
-        counts: false,
+        tone: "muted",
     }
 }
