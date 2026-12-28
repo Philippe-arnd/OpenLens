@@ -14,19 +14,10 @@ pub(crate) fn predicted(all: &[PredictionView]) -> Markup {
     }
 }
 
-/// Under a ticket's measured effect: what someone concluded, and what was
-/// predicted.
+/// Under a ticket's conclusion: what was predicted.
 pub(crate) fn beside(t: Option<&Tried>) -> Markup {
     html! {
-        @if let Some(t) = t {
-            @if let Some(c) = &t.conclusion {
-                br; span.small {
-                    "Concluded: " strong { (openlens_engine::findings::words(&c.conclusion)) }
-                    ", by " (c.by) ", " (openlens_engine::findings::day(&c.at)) ". " (c.reason)
-                }
-            }
-            (predicted(&t.predictions))
-        }
+        @if let Some(t) = t { (predicted(&t.predictions)) }
     }
 }
 

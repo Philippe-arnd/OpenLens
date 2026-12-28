@@ -214,17 +214,15 @@ impl Seen {
     }
 }
 
-/// The predictions of a project and the conclusions recorded on its
-/// tickets. The one place that reads them: another source of conclusions
-/// (#1146) is added in [`conclusions`].
+/// The predictions of a project, each with the conclusion that judges it.
 pub(crate) struct Judged {
-    /// Per ticket: when each conclusion was last written (Unix seconds),
-    /// oldest first.
-    conclusions: Vec<(String, i64, Conclusion)>,
     seen: Vec<Seen>,
 }
 
-/// The conclusions recorded on tickets, oldest first.
+/// The conclusions recorded on tickets, oldest first, with when each was
+/// last written (Unix seconds): their findings, the same that conclude the
+/// tickets (#1146, D-211). What OpenLens judged before 0.19 is not one: it
+/// has no author and no date, so it judges no prediction.
 fn conclusions(meta: &Meta, project: &str) -> Result<Vec<(String, i64, Conclusion)>, Error> {
     let mut out: Vec<(String, i64, Conclusion)> = findings::load(meta, project, true, usize::MAX)
         .map_err(Error::Storage)?
@@ -282,24 +280,7 @@ impl Judged {
                 })
             })
             .collect();
-        Ok(Self { conclusions, seen })
-    }
-
-    /// The last conclusion on the ticket `fp` recorded on the day
-    /// `created`, before the day `next` of its next attempt.
-    pub(super) fn conclusion(
-        &self,
-        fp: &str,
-        created: &str,
-        next: Option<&str>,
-    ) -> Option<Conclusion> {
-        self.conclusions
-            .iter()
-            .rfind(|(f, _, c)| {
-                let day = c.at.get(..10).unwrap_or("");
-                f == fp && day >= created && next.is_none_or(|n| day < n)
-            })
-            .map(|(_, _, c)| c.clone())
+        Ok(Self { seen })
     }
 
     /// The predictions of an attempt: those its conclusion judges; for the
@@ -420,10 +401,7 @@ pub(crate) fn ready(
         .into_iter()
         .rev()
         .find(|t| t.fp == fp);
-    if last.is_some_and(|t| {
-        (t.closed.is_some() || t.shipped_in.is_some())
-            && judged.conclusion(fp, &t.created, None).is_none()
-    }) {
+    if last.is_some_and(|t| (t.closed.is_some() || t.shipped_in.is_some()) && t.outcome.is_none()) {
         return Err(Error::Invalid(
             "prediction: this change is already closed or shipped. Predict before it ships.".into(),
         ));

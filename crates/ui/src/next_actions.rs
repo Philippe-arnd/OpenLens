@@ -72,7 +72,7 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
             td {
                 span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) }
                 @if let Some(rel) = a.ticket.as_ref().and_then(|t| t.shipped_in.as_ref()) { br; span.muted.small { "in " code { (rel) } } }
-                @if let Some((w, _)) = a.ticket.as_ref().and_then(|t| t.outcome.as_ref()) { br; span.muted.small { (w) } }
+                @if let Some((w, _)) = a.ticket.as_ref().and_then(|t| t.outcome.as_ref()) { br; span.muted.small { (openlens_engine::findings::words(w)) } }
             }
             td.num { (format!("{:.2}", a.rank)) }
             @if admin {

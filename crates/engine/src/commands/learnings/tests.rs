@@ -116,6 +116,35 @@ fn a_conclusion_older_than_the_prediction_does_not_judge_it() {
     assert!(all.iter().all(|c| c.judged == 0));
 }
 
+/// Two tries of one finding (#1146): each keeps its own conclusion, and
+/// what OpenLens judged before 0.19 is no conclusion of anyone.
+#[test]
+fn each_try_has_its_own_conclusion_and_an_old_verdict_is_none() {
+    let (meta, p) = project(&["t".into()]);
+    let now = chrono::Utc::now().timestamp();
+    conclude(&meta, &p, "t", now - 1_000, "worse");
+    let id = tickets::load(&meta, &p)[0].concluded.clone().unwrap();
+    let again = serde_json::json!([
+        {"fp": "old", "kind": "error", "subject": "x", "title": "Old", "created": "2025-12-01",
+         "outcome": ["improved", "p = 0.01"], "method": "before_after"},
+        {"fp": "t", "kind": "error", "subject": "x", "title": "First", "created": "2026-01-01",
+         "outcome": ["worse", "from the numbers"], "concluded":
+            {"by": id.by, "at": id.at, "finding": id.finding, "kept": true}},
+        {"fp": "t", "kind": "error", "subject": "x", "title": "Second", "created": "2026-01-01",
+         "seen_finding": id.finding},
+    ]);
+    meta.set_project_setting(&p, "tickets", &again.to_string())
+        .unwrap();
+    let (tried, _) = on_tickets(&meta, &p).unwrap();
+    let of = |title: &str| {
+        let t = tried.iter().find(|t| t.title == title).unwrap();
+        t.conclusion.as_ref().map(|c| c.conclusion.clone())
+    };
+    assert_eq!(of("First").as_deref(), Some("worse"));
+    assert_eq!(of("Second"), None);
+    assert_eq!(of("Old"), None);
+}
+
 #[test]
 fn a_prediction_is_bounded_and_refused_once_the_change_shipped() {
     let (meta, p) = project(&["t".into()]);

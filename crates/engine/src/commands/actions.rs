@@ -11,9 +11,9 @@
 //! The state comes from the data that already exists: a finding with a
 //! recorded ticket is `approved`, its issue closed and seen in a release is
 //! `shipped`, and once a finding on its ticket says what it did it is
-//! `learned` (#1146, D-211). What this module stores is what no other data says: an agent's proposal (a
-//! ticket drafted, never posted), a person's approval, and a person's
-//! dismissal (hidden for [`DISMISS_DAYS`] days). A finding that leaves the
+//! `learned` (#1146, D-211). What this module stores is what no other data
+//! says: an agent's proposal (a ticket drafted, never posted), a person's
+//! approval, and a person's dismissal (hidden for [`DISMISS_DAYS`] days). A finding that leaves the
 //! board while `new` leaves the list; one that went further stays until
 //! it is learned.
 //!
@@ -204,10 +204,9 @@ pub struct TicketLink {
     pub url: Option<String>,
     /// The release that shipped it.
     pub shipped_in: Option<String>,
-    /// `improved`, `worse` or `inconclusive` (or `no metric`), with its
-    /// evidence.
+    /// What the finding on it concludes, with its reason (#1146).
     pub outcome: Option<(String, String)>,
-    /// How the outcome was judged.
+    /// How OpenLens judged the outcome, before 0.19.
     pub method: Option<String>,
 }
 

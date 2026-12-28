@@ -5,7 +5,7 @@
 //!
 //! OpenLens writes no conclusion here (D-200). An attempt is a recorded
 //! ticket (`tickets.record`); its conclusion is the finding recorded on it
-//! (`findings.record`, D-209), read in one place, [`predictions::Judged`].
+//! (`findings.record`, D-209), as the learning log has it (D-211).
 //! The decisions come from a journal that only grows: dismissing an action
 //! twice keeps both reasons.
 
@@ -439,6 +439,19 @@ fn cut<T>(mut all: Vec<T>) -> (Vec<T>, usize) {
     (all, more)
 }
 
+/// The finding that concludes a ticket; none for what OpenLens judged
+/// before 0.19 (D-211).
+fn concluded(t: &tickets::Ticket) -> Option<Conclusion> {
+    let ((conclusion, reason), c) = (t.outcome.as_ref()?, t.concluded.as_ref()?);
+    Some(Conclusion {
+        finding: c.finding?.0,
+        conclusion: conclusion.clone(),
+        reason: reason.clone(),
+        by: c.by.clone(),
+        at: c.at.clone()?,
+    })
+}
+
 /// Every recorded ticket with its conclusion and its predictions, newest
 /// first.
 pub(crate) fn tried(
@@ -453,16 +466,12 @@ pub(crate) fn tried(
     all.sort_by(|a, b| b.created.cmp(&a.created));
     let mut out: Vec<Tried> = Vec::with_capacity(all.len());
     for t in all {
-        // The same finding tried again later: what came after belongs to
-        // the later attempt.
-        let next = out
-            .iter()
-            .rev()
-            .find(|x| x.id == t.fp)
-            .map(|x| x.created.clone());
-        let conclusion = judged.conclusion(&t.fp, &t.created, next.as_deref());
+        // The same finding tried again later: what nothing judged yet
+        // belongs to the later attempt.
+        let last = !out.iter().any(|x| x.id == t.fp);
+        let conclusion = concluded(&t);
         out.push(Tried {
-            predictions: judged.predictions(&t.fp, conclusion.as_ref(), next.is_none()),
+            predictions: judged.predictions(&t.fp, conclusion.as_ref(), last),
             feature: feature_of(map, &t.kind, &t.subject, t.metric.as_deref()),
             shipped_in: t
                 .shipped_in

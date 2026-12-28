@@ -133,10 +133,10 @@ pub struct TicketRow {
     pub shipped_in: Option<String>,
     /// (conclusion, reason) of the finding on it.
     pub outcome: Option<(String, String)>,
-    /// What was predicted of it and concluded (#1092).
-    pub memory: Option<openlens_engine::commands::learnings::Tried>,
     /// Who concluded and when, with the days measured.
     pub by: Option<String>,
+    /// What was predicted of it and concluded (#1092).
+    pub memory: Option<openlens_engine::commands::learnings::Tried>,
 }
 
 /// The tag tone of what a ticket did.

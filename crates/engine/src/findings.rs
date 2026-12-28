@@ -312,6 +312,13 @@ pub fn day(at: &str) -> String {
     )
 }
 
+/// [`Finding::public_byline`] of what `author` wrote `at`.
+pub(crate) fn public_byline(author: &str, at: &str) -> String {
+    let agent = author == "agent" || author == "an API token" || author.starts_with("agent \"");
+    let who = if agent { author } else { "a team member" };
+    format!("by {who}, {}", day(at))
+}
+
 /// A conclusion in words: `not enough evidence`.
 #[must_use]
 pub fn words(conclusion: &str) -> String {
@@ -366,10 +373,7 @@ impl Finding {
     /// repository may be public): an agent's label, never a person's name.
     #[must_use]
     pub fn public_byline(&self) -> String {
-        let by = self.latest.author.as_str();
-        let agent = by == "agent" || by == "an API token" || by.starts_with("agent \"");
-        let who = if agent { by } else { "a team member" };
-        format!("by {who}, {}", day(&self.latest.at))
+        public_byline(&self.latest.author, &self.latest.at)
     }
 
     /// Whether its author asks for something: a priority or a next step.
