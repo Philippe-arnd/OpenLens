@@ -93,10 +93,11 @@ pub(super) async fn account<H: Host>(
         .into_iter()
         .filter(|(a, _, _)| a == name)
         .collect();
-    let (activity, _) = accounts::activity(host.query(), &p.id, &f, chrono::Utc::now(), Some(name))
+    let now = chrono::Utc::now();
+    let (activity, _) = accounts::activity(host.query(), &p.id, &f, now, Some(name))
         .await
         .map_err(unavailable)?;
-    accounts::assemble(&known, &activity)
+    accounts::assemble(&known, &activity, now.date_naive())
         .0
         .into_iter()
         .find(|a| a.account == name)
@@ -403,6 +404,10 @@ impl Command for Revise {
             subject: s.subject,
             environment: s.environment,
         };
+        // An account that has too few people now is hidden: no new text on it.
+        if kind == Kind::Account {
+            account(host, &p, &about.subject, &about.environment).await?;
+        }
         let words = check(kind, &input.words)?;
         let v = version(host, caller, &p, &about, words, &input.by).await?;
         match host

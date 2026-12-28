@@ -126,7 +126,7 @@ async fn api_set(
         key,
         fields,
         reason,
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     let caller = crate::commands::caller(&state, &headers);
     let r = cmd::Set::run(&state, &caller, input).await;
@@ -162,7 +162,7 @@ async fn api_pause(
         until: b.until,
         minutes: b.minutes,
         reason: b.reason,
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     let caller = crate::commands::caller(&state, &headers);
     let r = cmd::Pause::run(&state, &caller, input).await;
@@ -193,7 +193,7 @@ async fn api_remove(
         project: project.clone(),
         key: key.clone(),
         reason: q.reason,
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     let caller = crate::commands::caller(&state, &headers);
     match cmd::Remove::run(&state, &caller, input).await {
@@ -228,7 +228,7 @@ async fn api_restore(
         key: key.clone(),
         change: b.change,
         reason: b.reason,
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     let caller = crate::commands::caller(&state, &headers);
     let r = cmd::Restore::run(&state, &caller, input).await;
@@ -287,7 +287,7 @@ async fn api_dismiss(
         project: project.clone(),
         key: key.clone(),
         reason: b.reason,
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     let caller = crate::commands::caller(&state, &headers);
     let r = cmd::Dismiss::run(&state, &caller, input).await;
@@ -388,7 +388,7 @@ async fn api_decline(
         project: project.clone(),
         undo: b.undo,
         reason: b.reason,
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     let caller = crate::commands::caller(&state, &headers);
     match cmd::Decline::run(&state, &caller, input).await {

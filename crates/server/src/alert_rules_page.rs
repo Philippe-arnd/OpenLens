@@ -315,7 +315,7 @@ async fn save(
         key: form.key.to_owned(),
         fields,
         reason: form.reason.to_owned(),
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     match set(&state, &headers, &p.id, input).await {
         Ok(()) => back(&p.id, "saved"),
@@ -349,7 +349,7 @@ async fn decline(
         project: id.clone(),
         undo: false,
         reason: f.get("reason").cloned().unwrap_or_default(),
-        by: crate::privacy::actor(&state, &headers),
+        by: crate::findings::author(&state, &headers),
     };
     let caller = crate::commands::caller(&state, &headers);
     match cmd::Decline::run(&state, &caller, input).await {
@@ -382,7 +382,7 @@ async fn change(
         return missing();
     };
     let caller = crate::commands::caller(&state, &headers);
-    let by = crate::privacy::actor(&state, &headers);
+    let by = crate::findings::author(&state, &headers);
     let given = |k: &str| {
         f.get(k)
             .map(|v| v.trim())

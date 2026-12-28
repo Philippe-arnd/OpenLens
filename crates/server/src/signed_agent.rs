@@ -36,6 +36,8 @@ const MAX_KEYS: usize = 64;
 /// The host is the visitor's choice, so this bounds what a visitor can
 /// make this server ask for.
 const FETCH_BURST: f64 = 10.0;
+/// Key directories one client address may have read at once.
+const CLIENT_BURST: f64 = 3.0;
 const FETCH_RATE: f64 = 1.0 / 60.0;
 /// Seconds one directory may take.
 const FETCH_SECS: u64 = 4;
@@ -307,38 +309,74 @@ fn fetch(host: &str) -> Option<Vec<Key>> {
 }
 
 /// The keys of `host`, from the cache or its directory. A directory that
-/// cannot be read is remembered as empty, so it is not asked again at
-/// each request.
-async fn keys(state: &AppState, host: &str) -> Arc<Vec<Key>> {
+/// cannot be read is not asked again for some minutes, nor while another
+/// request is reading it. One client address starts [`CLIENT_BURST`]
+/// reads at once, so it cannot spend the server's alone.
+async fn keys(state: &AppState, host: &str, client: &str) -> Arc<Vec<Key>> {
     let id = host.to_owned();
-    if let Some(k) = state.caches.agent_keys.get(&id) {
+    let caches = &state.caches;
+    if let Some(k) = caches.agent_keys.get(&id) {
         return k;
     }
-    let allowed = state
-        .caches
-        .agent_fetches
-        .lock()
-        .is_ok_and(|mut b| b.take("all", 1.0, FETCH_RATE, FETCH_BURST));
+    if caches.agent_misses.get(&id).is_some() {
+        return Arc::default();
+    }
+    let allowed = caches.agent_fetches.lock().is_ok_and(|mut b| {
+        b.take(&format!("client {client}"), 1.0, FETCH_RATE, CLIENT_BURST)
+            && b.take("all", 1.0, FETCH_RATE, FETCH_BURST)
+    });
     if !allowed {
         return Arc::default();
     }
+    // A miss until it is read, for the requests that come meanwhile.
+    caches.agent_misses.insert(id.clone(), ());
     let h = id.clone();
-    let got = tokio::task::spawn_blocking(move || fetch(&h)).await;
-    let got = Arc::new(got.ok().flatten().unwrap_or_default());
-    state.caches.agent_keys.insert(id, got.clone());
-    got
+    match tokio::task::spawn_blocking(move || fetch(&h)).await {
+        Ok(Some(got)) => {
+            let got = Arc::new(got);
+            caches.agent_keys.insert(id, got.clone());
+            got
+        }
+        _ => Arc::default(),
+    }
+}
+
+/// Whether the request came to the server's own address, when that is
+/// known (`fixed`, its public URL). The sender writes the `Host` header,
+/// so a signature made for another site could be sent here with it.
+fn is_ours(headers: &HeaderMap, uri: &Uri, fixed: Option<&str>) -> bool {
+    let Some(ours) = fixed
+        .and_then(|u| u.parse::<Uri>().ok())
+        .and_then(|u| u.host().map(str::to_ascii_lowercase))
+    else {
+        return true;
+    };
+    let host = headers.get("host").and_then(|v| v.to_str().ok());
+    host.map_or_else(
+        || uri.authority().cloned(),
+        |h| h.parse::<axum::http::uri::Authority>().ok(),
+    )
+    .is_some_and(|a| a.host().eq_ignore_ascii_case(&ours))
 }
 
 /// Whether an agent signed this `POST` to `uri`; none for a request that
 /// does not say so.
-pub(crate) async fn read(state: &AppState, headers: &HeaderMap, uri: &Uri) -> Option<Signed> {
+pub(crate) async fn read(
+    state: &AppState,
+    headers: &HeaderMap,
+    uri: &Uri,
+    client: Option<String>,
+) -> Option<Signed> {
     if !headers.contains_key("signature-agent") {
         return None;
+    }
+    if !is_ours(headers, uri, crate::fixed_public_url().as_deref()) {
+        return Some(Signed::Claimed);
     }
     let Some(c) = claim(headers, uri, chrono::Utc::now().timestamp()) else {
         return Some(Signed::Claimed);
     };
-    let keys = keys(state, &c.host).await;
+    let keys = keys(state, &c.host, client.as_deref().unwrap_or("unknown")).await;
     Some(if verified(&c, &keys) {
         Signed::By(c.host)
     } else {
@@ -513,5 +551,24 @@ mod tests {
         }
         assert!(keys_of(b"[1,").is_empty());
         assert!(keys_of(br#"{"keys":[{"kty":"OKP","crv":"Ed25519","x":"AA"}]}"#).is_empty());
+    }
+
+    /// The sender writes `Host`: a signature made for another site, sent
+    /// here with that site's name, is not ours when our address is known.
+    #[test]
+    fn a_request_named_for_another_site_is_not_ours() {
+        let uri: Uri = "/capture".parse().unwrap();
+        let to = |host: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("host", host.parse().unwrap());
+            h
+        };
+        let fixed = Some("https://stats.example.com");
+        assert!(is_ours(&to("Stats.example.com"), &uri, fixed));
+        assert!(is_ours(&to("stats.example.com:443"), &uri, fixed));
+        assert!(!is_ours(&to("evil.example"), &uri, fixed));
+        assert!(!is_ours(&HeaderMap::new(), &uri, fixed));
+        // No fixed address: nothing to compare with.
+        assert!(is_ours(&to("evil.example"), &uri, None));
     }
 }
