@@ -13,6 +13,7 @@ use openlens_meta::{Meta, Project};
 use openlens_query::{Limits, QueryEngine};
 use openlens_storage::{FlushPolicy, Writer};
 
+use super::churn_rollup::rolled_copy;
 use super::lifecycle::{ev, store};
 
 /// The feature every kind of person uses, and one nobody uses.
@@ -794,4 +795,37 @@ async fn kept_journeys_are_not_those_of_visitors_once_someone_is_identified() {
     let q = QueryEngine::new(dir.path(), Limits::default());
     let after = board(&q, "p", &f, Some((&m, 1))).await.unwrap();
     assert!(after.journeys.is_empty(), "{:?}", after.journeys);
+}
+
+/// A visitor identified days after a visit counts as that user on the closed
+/// days too, whether they are read from their events or from the rollups
+/// written before anyone knew who it was.
+#[tokio::test]
+async fn a_visitor_identified_after_a_day_was_rolled_up_is_a_user_on_it() {
+    const DAY: i64 = 24 * 60;
+    let (dir, _) = store(&[
+        ev("alice", "$identify", "s-alice", 6 * DAY, "/", "{}"),
+        ev("alice", "$pageview", "s-alice", 6 * DAY - 1, "/", "{}"),
+        ev("anon-bob", "$pageview", "s-bob", 5 * DAY, "/", "{}"),
+        ev("anon-bob", "$click", "s-bob", 5 * DAY - 1, "/", "{}"),
+        ev("stranger", "$pageview", "s-stranger", 5 * DAY, "/", "{}"),
+    ]);
+    let (rolled, _) = rolled_copy(dir.path()).await;
+    let link = r#"{"$anon_distinct_id":"anon-bob"}"#;
+    let mut seen = Vec::new();
+    for root in [dir.path(), rolled.path()] {
+        let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+        w.append(&[ev("bob", "$identify", "s-later", 5, "/", link)])
+            .unwrap();
+        w.flush().unwrap();
+        let q = QueryEngine::new(root, Limits::default());
+        let b = board(&q, "p", &Filters::default(), None).await.unwrap();
+        let r = &b.releases[0];
+        seen.push((
+            (b.users.mau, b.users.known, b.users.anonymous),
+            (r.users, r.all_visitors),
+        ));
+    }
+    assert_eq!(seen[0], ((2, 2, 1), (2, 3)), "from the events");
+    assert_eq!(seen[1], seen[0], "from the rollups");
 }
