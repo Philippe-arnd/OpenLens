@@ -17,6 +17,7 @@ import { type Decision, type Draw, decide, drawEvents, sample, validRate } from 
 import { type Sender, type Store, UnloadBudget, clearParked, park, takeParked } from "./unload";
 import { mayAdopt, takeAnon, validSisters, withAnon } from "./link";
 import { type MoodBridge, due } from "./mood-rules";
+import { searchProps } from "./signals";
 
 declare global {
   interface Window {
@@ -357,6 +358,11 @@ function maybeSurvey(event: string): void {
   }, 1200);
 }
 
+/** A search in the app and how many results it gave. Its text is sent only when it found nothing. */
+export function search(query: string, opts: { results: number }): void {
+  track("$search", searchProps(query, opts.results));
+}
+
 /** Mark a use of a feature (a task start), for features without a data-feature control. */
 export function feature(key: string, props?: Props): void {
   track("$feature", { ...props, $feature: key });
@@ -634,6 +640,7 @@ function describe(el: Element, path?: EventTarget[]): Props {
   const p: Props = { $tag: el.tagName.toLowerCase() };
   const f = up.find((x) => x.hasAttribute("data-feature"));
   if (f) p.$feature = f.getAttribute("data-feature");
+  if (up.some((x) => x.hasAttribute("data-openlens-help"))) p.$help = true;
   if (el.id) p.$id = el.id;
   const isInput = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
   // Text under data-openlens-mask is private (e.g. decrypted user content): never sent.
@@ -653,7 +660,7 @@ function describe(el: Element, path?: EventTarget[]): Props {
   return p;
 }
 
-const CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature]";
+const CLICKABLE = "a,button,[role=button],input[type=submit],input[type=button],summary,label,[data-feature],[data-openlens-help]";
 const rage = new Rage<Element>();
 
 function autocapture(): void {
@@ -1000,4 +1007,4 @@ export function shutdown(): void {
   flush(true);
 }
 
-export default { init, identify, track, feature, feedback, isEnabled, variant, reset, flush, setConsent, shutdown };
+export default { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, shutdown };

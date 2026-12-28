@@ -5,6 +5,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **Searches with no result, and help asked for** (#1104, D-220): two more signs that people struggle. The app calls `openlens.search(query, { results })` and marks its help with `data-openlens-help`, or lists its help addresses under `help` in the feature map.
+  - Both are frictions of the recorded sessions (`search_no_result` and `help`), grouped by page with the others and counted in a feature's struggle signal.
+  - The Pages page, a feature's page, the MCP tool `searches`, `openlens-cli searches` and `GET /api/projects/{id}/searches` count them over every session, with the texts searched most.
+  - Only a search that found nothing keeps its text: 90 days, read by admins only. An app that sends none of this sees nothing new.
 - **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.

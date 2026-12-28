@@ -49,6 +49,7 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "push_feature_map",
     "feature_relations",
     "feedback",
+    "searches",
     "set_flag",
     "update_flag",
     "flags",

@@ -54,6 +54,7 @@ mod releases;
 mod replay_csp;
 mod replay_story;
 mod routes;
+mod searches;
 mod sessions;
 mod setup;
 mod slo;

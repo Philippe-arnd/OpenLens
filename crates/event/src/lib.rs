@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 pub mod facts;
 pub mod feedback;
 pub mod mood;
+pub mod search;
 pub mod secrets;
 pub mod vital;
 pub use facts::{Facts, facts};
@@ -102,6 +103,9 @@ pub mod names {
     /// only: capture refuses it. Second-hand, so no user activity: the
     /// `events` view leaves it out. See [`crate::feedback::recorded`].
     pub const FEEDBACK_RECORDED: &str = "$feedback_recorded";
+    /// A search in the app (#1104, D-220): `$results`, and `$text` only
+    /// when it is 0. See [`crate::search`].
+    pub const SEARCH: &str = "$search";
     /// Distinct id of server events tied to no user (#593): left out of
     /// release shares.
     pub const SERVER_ID: &str = "$server";
@@ -438,6 +442,10 @@ fn normalize_event(
         && !mood::clean(&mut props, name == names::MOOD)
     {
         return Err(EventError::NoMoodLevel);
+    }
+    // A search keeps its text only when it found nothing (#1104, D-220).
+    if name == names::SEARCH {
+        search::clean(&mut props);
     }
     let url = take_dim(&mut props, "$current_url")?.map(|u| clean_url(&u));
     let path = take_dim(&mut props, "$pathname")?;

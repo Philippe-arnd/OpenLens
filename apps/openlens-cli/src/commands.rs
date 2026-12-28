@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(crate) mod signals;
+
 #[derive(Subcommand)]
 pub(super) enum TokensCmd {
     /// Every scoped API token (never their values), with its owner and
@@ -337,6 +339,8 @@ pub(super) enum Command {
     /// success, accounts, revenue), the features to retire or simplify
     /// first.
     Subtraction(crate::subtraction::SubtractionArgs),
+    #[command(flatten)]
+    Signals(signals::SignalsCmd),
     /// The change brief (#1088, JSON), to read before changing a feature or
     /// a set of files: who uses it, its health and frictions, what was
     /// tried, and what the release verdict will watch.

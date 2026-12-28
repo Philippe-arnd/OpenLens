@@ -132,6 +132,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("jobs.set_availability", "set_jobs"),
     // What users say (#718).
     ("feedback.list", "feedback"),
+    // Searches with no result and help asked for (#1104).
+    ("searches.list", "searches"),
     // Account health (#719).
     ("accounts.list", "accounts"),
     // API tokens and their owners (#807, D-127).

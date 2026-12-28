@@ -34,6 +34,9 @@ pub struct FeaturePage<'a> {
     /// Its health in words (#1062), on the Overview tab; `None` on the
     /// other tabs or when it could not be computed.
     pub health: Option<&'a openlens_engine::feature_health::FeatureHealth>,
+    /// Its searches with no result and the help asked for (#1104), on the
+    /// Overview tab: the texts for admins only.
+    pub searches: Option<&'a openlens_engine::searches::Searches>,
 }
 
 /// The tabs of a feature page (`?tab=`), the first being the default.
@@ -248,6 +251,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                 }
                 (paths(f, v.paths))
                 @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
+                @if let Some(x) = v.searches { (crate::searches::section(x, false, &v.filters.tz)) }
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
                 }
@@ -407,6 +411,7 @@ mod tests {
             paths: None,
             feedback: None,
             health: None,
+            searches: None,
         })
         .into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
@@ -477,6 +482,7 @@ mod tests {
                 paths,
                 feedback: None,
                 health: None,
+                searches: None,
             })
             .into_string()
         };
@@ -602,6 +608,7 @@ mod tests {
                 paths: None,
                 feedback: None,
                 health,
+                searches: None,
             })
             .into_string()
         };

@@ -304,13 +304,15 @@ pub(crate) fn heatmap_href(pid: &str, path: &str) -> String {
 /// and a link to the page's heatmap, under the Web Vitals of the whole
 /// site (the board's card until #620) and where people struggle
 /// (`struggle`: `frictions.list` over its longest window, #1062; none
-/// when the recordings could not be read).
+/// when the recordings could not be read), then the searches with no
+/// result and the help asked for (`searches`, #1104), when there are any.
 pub fn pages(
     p: &ProjectInfo<'_>,
     b: &Board,
     list: &[openlens_engine::PageStats],
     vitals: &[openlens_engine::VitalReport],
     struggle: Option<&openlens_engine::commands::frictions::Frictions>,
+    searches: Option<&openlens_engine::searches::Searches>,
     f: &Filters,
 ) -> Markup {
     let max = list.iter().map(|x| x.views).max().unwrap_or(1).max(1) as f64;
@@ -365,6 +367,7 @@ pub fn pages(
                 STRUGGLE_ROWS,
                 &format!("No recorded session in the last {} days: with session replay on, this shows where people struggle.", openlens_engine::frictions::MAX_DAYS),
             ))
+            @if let Some(x) = searches { (crate::searches::section(x, true, &f.tz)) }
             @if list.is_empty() {
                 @let install = format!("/p/{}/settings/install", p.id);
                 (empty_state("route", "No page views yet: they arrive as soon as the SDK runs on a page.", Some(("Check the install", install.as_str()))))

@@ -109,6 +109,7 @@ fn pages_rows_link_to_their_heatmap_and_more_views_draw_a_wider_bar() {
         &list,
         &[],
         None,
+        None,
         &Filters::default(),
     )
     .into_string();
@@ -359,6 +360,7 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
         &[],
         &vitals,
         None,
+        None,
         &Filters::default(),
     )
     .into_string();
@@ -375,6 +377,7 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
         &[],
         &vitals,
         None,
+        None,
         &Filters::default(),
     )
     .into_string();
@@ -387,6 +390,7 @@ fn the_pages_page_holds_the_web_vitals_that_left_the_board() {
         &Board::default(),
         &[],
         &[],
+        None,
         None,
         &Filters::default(),
     )
@@ -405,6 +409,7 @@ fn pages_leave_out_the_columns_no_row_fills() {
         &Board::default(),
         &[bare.clone()],
         &[],
+        None,
         None,
         &Filters::default(),
     )
@@ -432,6 +437,7 @@ fn pages_leave_out_the_columns_no_row_fills() {
         &Board::default(),
         &full,
         &[],
+        None,
         None,
         &Filters::default(),
     )
