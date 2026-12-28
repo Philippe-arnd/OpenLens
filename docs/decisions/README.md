@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-202). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-203). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -195,3 +195,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-200](D-200.md) | 2026-12-28 | OpenLens measures, the agent judges: no judgement constant and no automatic verdict; only facts alert without a rule; rules belong to the project, with author, reason, history and undo; the list of every judgement constant with the issue that removes it (#1138) | accepted |
 | [D-201](D-201.md) | 2026-12-28 | Alert rules: measures from a closed list, a condition and a value the project chose, hours and days in the rule's own zone; up to 50, author, reason, history and undo; one read per measure; what was not measured opens nothing; in the default MCP profile (#1139) | accepted |
 | [D-202](D-202.md) | 2026-12-28 | Rule drafts: proposed from the app's own history, at the edge of what it holds, empty under 14 days; the replay says how often a rule would have fired over 28 days; nothing runs before someone accepts | accepted |
+| [D-203](D-203.md) | 2026-12-28 | An optional setup step for the alert rules: the agent asks four questions with a proposed answer; done with a rule or with a recorded refusal; never blocks *App wired* | accepted |

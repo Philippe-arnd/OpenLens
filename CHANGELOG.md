@@ -14,6 +14,8 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - An alert channel can be limited to them with the `rules` group.
 - **An *Alert rules* page** (#1140, D-201), next to Uptime: each rule in plain words with its state, author, reason, last check and when it last fired. Add, edit, pause, remove or undo a rule there, with the same commands as your agent. *Try it on the last weeks* shows how often it would have fired before you save.
   - Drafts have their own section, to accept, adjust or dismiss. With no rule, the page says what is still watched. Viewers read it; admins change it. It works without JavaScript.
+- **Setup asks what deserves an alert** (#1142, D-203): a new optional step, *Alert rules agreed with your agent*. The wiring guide tells the agent to read the drafts, to ask you four questions with a proposed answer for each, to set what you confirm, and to read back what is watched.
+  - Want none? Say so once: the answer is recorded with its author, and nobody asks again. The step never blocks *App wired*.
 - **Alert rules proposed from your own numbers** (#1141, D-202): OpenLens drafts rules from the app's last 28 days: silence on the hours that always have events, errors, key actions, external hosts, success events. Each draft shows the numbers behind it and how many times it would have fired, with the dates.
   - Try another value and read the replay again: `rules.replay`, `openlens-cli alert-rules replay`, or `alert_rules` with `view: replay`.
   - An app with less than 14 days of history gets templates with empty values. A draft never sends anything, and a dismissed one is not proposed again.

@@ -5,7 +5,7 @@
 //! trying a value on the history is a GET of the same form.
 
 use crate::*;
-use openlens_engine::commands::rules::{ChangeView, Replayed, RuleView};
+use openlens_engine::commands::rules::{ChangeView, Declined, Replayed, RuleView};
 use openlens_engine::rules::drafts::{Draft, Drafts};
 use openlens_engine::rules::hours::DAYS;
 use openlens_engine::rules::pass::Outcome;
@@ -21,6 +21,8 @@ pub struct RulesPage<'a> {
     pub changes: &'a [ChangeView],
     /// The drafts, when they were asked for.
     pub drafts: Option<&'a Drafts>,
+    /// The project said that it wants no rule.
+    pub declined: Option<&'a Declined>,
     /// Dismissed drafts were asked for too.
     pub dismissed: bool,
     /// The reader may change them.
@@ -75,6 +77,7 @@ fn done_words(done: &str) -> Option<&'static str> {
         "removed" => "Rule removed. Its history brings it back.",
         "restored" => "Change undone.",
         "dismissed" => "Draft dismissed.",
+        "declined" => "Recorded: this project wants no rule.",
         _ => return None,
     })
 }
@@ -101,7 +104,7 @@ pub fn rules_page(p: &ProjectInfo<'_>, v: &RulesPage<'_>) -> Markup {
                 html! { @if v.admin { a.btn.primary href={ (base) "/edit" } { (icon("plus")) "Add a rule" } } },
             ))
             @if let Some(m) = v.done.and_then(done_words) { (flash(m)) }
-            @if live.is_empty() { (nothing(p, v.admin)) } @else {
+            @if live.is_empty() { (nothing(p, &base, v)) } @else {
                 section.card.table-card.wide aria-labelledby="rules-h" {
                     h2 #rules-h { (icon("alert")) "Watched" }
                     ul.notice-list { @for r in &live { (rule(&base, r, v)) } }
@@ -119,15 +122,26 @@ fn facts() -> &'static str {
     "Without any rule, OpenLens still tells you facts: the app does not answer, a certificate expires, a job reports a failure or misses the schedule it declared, an availability budget is spent, a goal's guardrail is breached."
 }
 
-fn nothing(p: &ProjectInfo<'_>, admin: bool) -> Markup {
+fn nothing(p: &ProjectInfo<'_>, base: &str, v: &RulesPage<'_>) -> Markup {
     html! {
         section.card.wide aria-labelledby="none-h" {
             h2 #none-h { (icon("alert")) "No rule watches this project" }
             p { (facts()) " Each can be switched off in the " a href={ "/p/" (p.id) "/settings/alerts" } { "alert settings" } "." }
             p.muted {
                 "Everything else is yours to choose: how long a silence matters, how many errors are too many. "
-                @if admin { "Add a rule, start from the drafts below, or ask your agent: it proposes rules from this app's own numbers." }
+                @if v.admin { "Add a rule, start from the drafts below, or ask your agent: it proposes rules from this app's own numbers." }
                 @else { "An admin or an agent with a write token adds rules." }
+            }
+            @if let Some(d) = v.declined {
+                p { "This project wants no rule: " (d.reason) span.muted.small { " · recorded by " (d.by) ", " (when(d.at, v.tz)) } }
+            } @else if v.admin {
+                details {
+                    summary.small { "This project wants no rule" }
+                    form.form-body method="post" action={ (base) "/decline" } {
+                        div.form-grid { (reason_field("")) }
+                        div.form-foot { button.btn.sm type="submit" { "Record it" } p { "Your agent then stops asking. You can still add a rule later." } }
+                    }
+                }
             }
         }
     }

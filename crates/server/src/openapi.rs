@@ -392,7 +392,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/alert-rules",
         "read",
-        "Alert rules (#1139): `rules` with key, `state` (`draft`, `active`, `paused`, `dismissed`), the rule in `words` and its fields (`rule`), who changed it last (`by`), when and why (`reason`), its last `check` (`outcome`: `ok`, `firing`, `small_sample`, `no_data`, `outside_hours`, `not_read`, `not_heard`; `value`, `base`, `sample`, `text`), `last_fired` and whether it is `firing`; `max`, the most a project may have.",
+        "Alert rules (#1139): `rules` with key, `state` (`draft`, `active`, `paused`, `dismissed`), the rule in `words` and its fields (`rule`), who changed it last (`by`), when and why (`reason`), its last `check` (`outcome`: `ok`, `firing`, `small_sample`, `no_data`, `outside_hours`, `not_read`, `not_heard`; `value`, `base`, `sample`, `text`), `last_fired` and whether it is `firing`; `max`, the most a project may have; `declined` (`at`, `by`, `reason`) when the project said that it wants none.",
     ),
     (
         "PUT",
@@ -423,6 +423,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/alert-rule-history",
         "read",
         "The last 50 changes of the rule `?key=` (of every rule without it), newest first: id, key, `at`, `by`, `action`, `reason`, the rule `before` and `after` in words, and the fields that `moved` with both values.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/alert-rules-declined",
+        "write",
+        "Record that the project's owner wants no alert rule (`reason`), so that the setup does not ask again; `undo: true` forgets it. No rule changes.",
     ),
     (
         "GET",

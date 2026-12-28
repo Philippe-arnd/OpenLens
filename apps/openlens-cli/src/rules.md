@@ -49,6 +49,15 @@
   now get (on for everyone) or dropping it (off).
 - `openlens-cli verify` lists the release layers that are active; keep them all active.
 
+### Keep the alert rules true
+
+- The rules that warn the team are read with the MCP tool `alert_rules` and changed with
+  `set_alert_rule`. You may change them alone, always with the reason. Read `view: history` first:
+  a value the owner chose is theirs, so ask before you move it.
+- When a change adds an action that must never fail, or a rule fires for nothing, propose a rule or a
+  new value from the app's own numbers (`view: drafts`, `view: replay`). Never invent one: without an
+  answer from the owner, it stays a draft.
+
 ### Privacy
 
 - Never send names, emails or content to OpenLens: ids, roles, plans and event names only.

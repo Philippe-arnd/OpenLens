@@ -452,6 +452,21 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
     let v = api_setup(&h, &read).await;
     assert!(v["next"].is_null(), "{v}");
     let before = keys(&v);
+    // #1142: a wired project gets the rules step as a suggestion, with the
+    // questions to ask, until its owner decided.
+    assert_eq!(before.first().map(String::as_str), Some("rules"), "{v}");
+    let ask = v["suggestions"][0]["why"].as_str().unwrap();
+    assert!(
+        ask.contains("After how long is silence a problem?"),
+        "{ask}"
+    );
+    assert!(
+        v["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["done"] == true)
+    );
     assert!(before.contains(&"flags".to_owned()) && !before.contains(&"release_step".to_owned()));
     let alerts = v["suggestions"]
         .as_array()
@@ -467,6 +482,26 @@ async fn onboarding_says_what_is_next_and_what_to_propose() {
     )
     .unwrap();
     assert!(!keys(&api_setup(&h, &read).await).contains(&"flags".to_owned()));
+    let decline = Request::builder()
+        .method("PUT")
+        .uri("/api/projects/default/alert-rules-declined")
+        .header("authorization", "Bearer adm_test")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"reason": "a side project"}"#))
+        .unwrap();
+    let r = router(h.state.clone()).oneshot(decline).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let v = api_setup(&h, &read).await;
+    assert!(!keys(&v).contains(&"rules".to_owned()), "not asked again");
+    let project = v["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "default")
+        .unwrap();
+    let steps = project["steps"].as_array().unwrap();
+    let step = steps.iter().find(|s| s["key"] == "rules").unwrap();
+    assert_eq!(step["done"], true, "{step}");
     let size = api_setup(&h, &read).await.to_string().len();
     assert!(size < 8_000, "{size} bytes");
 }

@@ -10,8 +10,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use openlens_engine::commands::rules::{
-    self as cmd, DraftsInput, HistoryInput, ListInput, MAX_REASON, PauseInput, RemoveInput,
-    ReplayInput, RestoreInput, SetInput,
+    self as cmd, DeclineInput, DraftsInput, HistoryInput, ListInput, MAX_REASON, PauseInput,
+    RemoveInput, ReplayInput, RestoreInput, SetInput,
 };
 use openlens_engine::commands::{Command, Error, Host};
 use openlens_engine::rules::Rule;
@@ -32,6 +32,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/p/{project}/rules", get(page).post(save))
         .route("/p/{project}/rules/edit", get(edit))
+        .route("/p/{project}/rules/decline", post(decline))
         .route("/p/{project}/rules/{key}/{action}", post(change))
 }
 
@@ -90,8 +91,8 @@ async fn page(
     let list = ListInput {
         project: p.id.clone(),
     };
-    let rules = match cmd::List::run(&state, &caller, list).await {
-        Ok(r) => r.rules,
+    let (rules, declined) = match cmd::List::run(&state, &caller, list).await {
+        Ok(r) => (r.rules, r.declined),
         Err(e) => return oops(&e),
     };
     // Each rule's own changes, then those of the rules removed.
@@ -129,6 +130,7 @@ async fn page(
         rules: &rules,
         changes: &changes,
         drafts: drafts.as_ref(),
+        declined: declined.as_ref(),
         dismissed: q.dismissed.is_some(),
         admin: crate::auth::viewer(&state, &headers).is_some_and(|v| v.admin),
         tz: &tz,
@@ -333,6 +335,31 @@ async fn set(
     let detail = format!("{} ({}): {}", r.key, r.state.as_str(), r.words);
     audit(state, headers, project, "rules.set", &detail);
     Ok(())
+}
+
+/// `POST /p/{id}/rules/decline`: `rules.decline`.
+async fn decline(
+    _: crate::access::ProjectWrite,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Form(f): Form<Fields>,
+) -> Response {
+    let input = DeclineInput {
+        project: id.clone(),
+        undo: false,
+        reason: f.get("reason").cloned().unwrap_or_default(),
+        by: crate::privacy::actor(&state, &headers),
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    match cmd::Decline::run(&state, &caller, input).await {
+        Ok(_) => {
+            audit(&state, &headers, &id, "rules.decline", "");
+            back(&id, "declined")
+        }
+        Err(Error::NotFound) => missing(),
+        Err(e) => oops(&e),
+    }
 }
 
 /// One line of at most the longest reason, from text made elsewhere.

@@ -76,16 +76,17 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "set_alert_rule",
             effect: Effect::Destructive,
-            description: "Change an alert rule; you may do it alone with a write token, and the owner sees who, why and the value before. Always give a reason. action=set creates the rule `key` or changes the fields given (`fields`: null clears one). action=pause: until or minutes, else until resumed (resume: action=set with fields {\"state\":\"active\"}). action=remove. action=dismiss: refuses a draft, which is not proposed again. action=restore: undoes the last change, or `change` (an id from the history). Take the values from the app's own numbers and its owner, never from a general rule. Example: {\"key\":\"silence\",\"fields\":{\"measure\":\"events\",\"condition\":\"nothing\",\"window_minutes\":120,\"days\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"],\"from_hour\":8,\"to_hour\":19,\"tz\":\"Europe/Paris\"},\"reason\":\"office hours app\"}.",
+            description: "Change an alert rule; you may do it alone with a write token, and the owner sees who, why and the value before. Always give a reason. action=set creates the rule `key` or changes the fields given (`fields`: null clears one). action=pause: until or minutes, else until resumed (resume: action=set with fields {\"state\":\"active\"}). action=remove. action=dismiss: refuses a draft, which is not proposed again. action=restore: undoes the last change, or `change` (an id from the history). action=decline: your user wants no rule at all; the reason is their words, and nobody asks again (undo: true forgets it). Take the values from the app's own numbers and its owner, never from a general rule. Example: {\"key\":\"silence\",\"fields\":{\"measure\":\"events\",\"condition\":\"nothing\",\"window_minutes\":120,\"days\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"],\"from_hour\":8,\"to_hour\":19,\"tz\":\"Europe/Paris\"},\"reason\":\"office hours app\"}.",
             input_schema: json!({"type":"object","properties":with(json!({
-                "action":{"description":"What to do (default: set)","type":"string","enum":["set","pause","remove","dismiss","restore"]},
-                "key":{"description":"The rule's key: a-z, 0-9, -, _ and .","type":"string","maxLength":80},
+                "action":{"description":"What to do (default: set)","type":"string","enum":["set","pause","remove","dismiss","restore","decline"]},
+                "key":{"description":"The rule's key, required except to decline: a-z, 0-9, -, _ and .","type":"string","maxLength":80},
                 "reason":{"description":"Why, in one line, for whoever reads the history","type":"string","maxLength":500},
                 "fields":{"description":"The fields to set (action=set)","type":"object","additionalProperties":false,"properties":fields},
                 "until":{"description":"End of the pause: RFC 3339, or YYYY-MM-DD HH:MM in UTC","type":"string"},
                 "minutes":{"description":"Length of the pause, instead of until","type":"integer","minimum":1},
+                "undo":{"description":"action=decline: forget the answer","type":"boolean"},
                 "change":{"description":"The change to undo, by its id in the history (default: the last one)","type":"integer"}
-            })),"required":["key","reason"]}),
+            })),"required":["reason"]}),
         },
     ]
 }
@@ -136,8 +137,13 @@ fn read(c: &dyn Api, args: &Value) -> Result<Value, String> {
 }
 
 fn write(c: &dyn Api, args: &Value) -> Result<Value, String> {
-    let k = key(args)?;
     let reason = s(args, "reason").unwrap_or_default();
+    if s(args, "action") == Some("decline") {
+        let undo = args.get("undo").and_then(Value::as_bool) == Some(true);
+        let body = json!({ "reason": reason, "undo": undo });
+        return send(c, "PUT", &at(args, "alert-rules-declined"), Some(body));
+    }
+    let k = key(args)?;
     let rule = format!("alert-rules/{k}");
     let pick = |names: &[&str]| -> Value {
         let mut m: Map<String, Value> = names
@@ -182,7 +188,7 @@ fn write(c: &dyn Api, args: &Value) -> Result<Value, String> {
             Some(pick(&["change"])),
         ),
         other => Err(format!(
-            "unknown action {other}: set, pause, remove, dismiss or restore"
+            "unknown action {other}: set, pause, remove, dismiss, restore or decline"
         )),
     }
 }

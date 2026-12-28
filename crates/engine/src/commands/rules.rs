@@ -14,6 +14,9 @@ use crate::rules::pass::Check;
 use crate::rules::replay::{Replay, replay};
 use crate::rules::{MAX_RULES, PREFIX, Rule, State, check_key, incident, key_of};
 
+mod decline;
+pub use decline::{Decline, DeclineInput, Declined, agreed, declined};
+
 /// Rules stored per project at most, dismissed drafts included.
 const MAX_STORED: usize = 2 * MAX_RULES;
 /// Longest reason, in characters.
@@ -55,6 +58,9 @@ pub struct Rules {
     pub rules: Vec<RuleView>,
     /// The most rules a project may have.
     pub max: usize,
+    /// The project said that it wants no rule (`rules.decline`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declined: Option<Declined>,
 }
 
 /// One field a change moved.
@@ -291,6 +297,7 @@ impl Command for List {
         Ok(Rules {
             rules: list(host, &p.id, chrono::Utc::now().timestamp())?,
             max: MAX_RULES,
+            declined: declined(host.meta(), &p.id),
         })
     }
 }

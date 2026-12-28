@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use openlens_engine::commands::rules::{
-    self as cmd, DraftsInput, HistoryInput, ListInput, PauseInput, RemoveInput, ReplayInput,
-    RestoreInput, SetInput,
+    self as cmd, DeclineInput, DraftsInput, HistoryInput, ListInput, PauseInput, RemoveInput,
+    ReplayInput, RestoreInput, SetInput,
 };
 use openlens_engine::commands::{Command, Error};
 use serde::Deserialize;
@@ -43,6 +43,10 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/projects/{project}/alert-rule-history",
             get(api_history),
+        )
+        .route(
+            "/api/projects/{project}/alert-rules-declined",
+            put(api_decline),
         )
         .route("/api/projects/{project}/alert-rule-drafts", get(api_drafts))
         .route("/api/projects/{project}/alert-rule-replay", get(api_replay))
@@ -360,4 +364,39 @@ async fn api_replay(
     };
     let caller = crate::commands::caller(&state, &headers);
     answer(cmd::GetReplay::run(&state, &caller, input).await)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct DeclineBody {
+    reason: String,
+    undo: bool,
+}
+
+/// `PUT /api/projects/{id}/alert-rules-declined`: `rules.decline`.
+async fn api_decline(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<DeclineBody>,
+) -> Response {
+    let project = match api_open(&state, &headers, &id).await {
+        Ok(p) => p,
+        Err(r) => return *r,
+    };
+    let input = DeclineInput {
+        project: project.clone(),
+        undo: b.undo,
+        reason: b.reason,
+        by: crate::privacy::actor(&state, &headers),
+    };
+    let caller = crate::commands::caller(&state, &headers);
+    match cmd::Decline::run(&state, &caller, input).await {
+        Ok(v) => {
+            let detail = if b.undo { "undone" } else { "" };
+            audit(&state, &headers, &project, "rules.decline", detail);
+            Json(json!({ "declined": v })).into_response()
+        }
+        Err(e) => api_failed(e),
+    }
 }

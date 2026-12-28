@@ -121,6 +121,19 @@ pub(crate) enum AlertRulesCmd {
         #[arg(long, default_value = "default")]
         project: String,
     },
+    /// Record that the project's owner wants no rule: the setup does not
+    /// ask again.
+    Decline {
+        /// Why, in the owner's words.
+        #[arg(long)]
+        reason: String,
+        /// Forget the answer.
+        #[arg(long)]
+        undo: bool,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// Undo a change of a rule: the last one, or `--change`.
     Restore {
         /// The rule's key.
@@ -250,6 +263,15 @@ pub(crate) fn run(c: &Client, cmd: &AlertRulesCmd) -> Result<bool, String> {
             "POST",
             &at(project, &format!("{}/dismiss", one(key))),
             Some(Body::Json(json!({ "reason": reason }))),
+        )?,
+        AlertRulesCmd::Decline {
+            reason,
+            undo,
+            project,
+        } => c.call(
+            "PUT",
+            &at(project, "alert-rules-declined"),
+            Some(Body::Json(json!({ "reason": reason, "undo": undo }))),
         )?,
         AlertRulesCmd::Restore {
             key,
