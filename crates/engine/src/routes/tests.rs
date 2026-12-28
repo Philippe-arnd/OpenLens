@@ -88,17 +88,20 @@ fn a_days_p95_comes_from_its_merged_histograms_never_an_average_of_p95s() {
 }
 
 #[test]
-fn a_change_holds_both_sides_and_slower_needs_a_real_move() {
+fn a_change_holds_both_sides_whatever_the_move() {
     let before = [stat(400, 0, 390, 4)];
     let name = before[0].name();
     let moved = changes(&[stat(400, 120, 390, 4)], &before);
     let m = moved.get(&name).cloned().unwrap_or_default();
     assert_eq!((m.requests, m.previous_requests), (400, 400));
     assert!(m.previous_error_rate < m.error_rate && m.interval.is_some());
-    // The slowing-down finding's rule.
-    assert_eq!(slower(&[stat(400, 0, 100, 9)], &before), [name]);
-    assert!(slower(&before, &before).is_empty());
-    assert!(slower(&[stat(10, 0, 0, 9)], &before).is_empty());
+    // Slower, the same or on ten requests: the numbers say which (D-253).
+    let one = |now: RouteStat| changes(&[now], &before).remove(&name).unwrap_or_default();
+    let slow = one(stat(400, 0, 100, 9));
+    assert!(slow.p95_ms > slow.previous_p95_ms);
+    let same = one(before[0].clone());
+    assert_eq!(same.p95_ms, same.previous_p95_ms);
+    assert_eq!(one(stat(10, 0, 0, 9)).requests, 10);
 }
 
 #[test]

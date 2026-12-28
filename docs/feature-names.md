@@ -30,7 +30,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Finding write-back | The finding on a production release written to GitHub: a commit status, a note in the GitHub release, a comment on each pull request and an issue when it says regressed |
 | Delivery | On the Releases page: deploy frequency, lead time, change failure rate and time to restore per environment |
 | Map drift | Routes new in the latest release that no feature of the map claims |
-| Route slowing down | A next action (#771): a production route slower over weeks, compared week to week across releases, with what was ruled out |
+| Route over weeks | A ticket's subject (#771, D-253): a production route's last 7 days against days 22 to 28 ago, in numbers, with the outgoing calls, the runtime and the releases in between |
 | Data stores | On Quality › Routes and in `routes` (#772): per route and per kind (`postgresql`, `http`), calls per request, share of the time in calls and share waiting for a connection |
 | Counted with | On a feature's releases: the map version in force when the release came out |
 | Production right now | The status strip at the top of the board: the app, the finding on the latest release (or its numbers, *Not analysed yet*), open incidents and the setup left, each in a word |

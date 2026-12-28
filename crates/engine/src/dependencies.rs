@@ -12,8 +12,8 @@
 //!   sides, its share of failed calls with the interval of the difference,
 //!   and its p95: numbers, never a verdict (#1145, D-210). A dependency's
 //!   trouble is often not the release's.
-//! - **Slowing down over weeks** ([`crate::routes::drift`]): the hosts that
-//!   fail more or got slower, by [`changes`]' rule.
+//! - **Over weeks** ([`crate::routes::drift`]): the same comparison between
+//!   two periods.
 //! - **Alerts:** the share of failed calls in an alert rule of the project
 //!   ([`crate::rules`]); no limit of our own (#1143).
 //!
@@ -25,11 +25,9 @@ use std::collections::HashMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::routes::{BUCKETS, MIN_5XX_MOVE, P95_MIN_MS, P95_RATIO, RouteStat};
-use crate::{EngineError, Result, int, stats, text};
+use crate::routes::{BUCKETS, RouteStat};
+use crate::{EngineError, Result, int, text};
 
-/// Calls a host needs on both sides for the slowing-down finding.
-pub const MIN_CALLS: i64 = 50;
 /// Hosts read at most (the SDK sends at most 50 per window and process).
 pub const MAX_HOSTS: usize = 200;
 /// Days `dependencies.list` reads at most.
@@ -323,80 +321,6 @@ pub fn compared(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<
     out
 }
 
-/// How one host moved between two periods, for the slowing-down finding
-/// ([`crate::routes::drift`]).
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
-pub struct DependencyChange {
-    /// The host.
-    pub host: String,
-    /// Calls on this release.
-    pub calls: i64,
-    /// Calls on the release before.
-    pub previous_calls: i64,
-    /// Share of failed calls on this release.
-    pub error_rate: f64,
-    /// The same, on the release before.
-    pub previous_error_rate: f64,
-    /// p95 on this release, ms.
-    pub p95_ms: f64,
-    /// p95 on the release before, ms.
-    pub previous_p95_ms: f64,
-    /// Fails significantly more than before.
-    pub fails_more: bool,
-    /// Got slower (p95).
-    pub slower: bool,
-}
-
-impl DependencyChange {
-    /// Fails more or got slower.
-    #[must_use]
-    pub fn worse(&self) -> bool {
-        self.fails_more || self.slower
-    }
-}
-
-/// Each host with at least [`MIN_CALLS`] calls on both sides, compared,
-/// most calls first.
-#[must_use]
-pub fn changes(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<DependencyChange> {
-    let mut out = Vec::new();
-    for c in current {
-        let Some(p) = previous.iter().find(|p| p.host == c.host) else {
-            continue;
-        };
-        if c.calls < MIN_CALLS || p.calls < MIN_CALLS {
-            continue;
-        }
-        let (rc, rp) = (c.error_rate(), p.error_rate());
-        let fails_more = rc - rp >= MIN_5XX_MOVE
-            && stats::two_proportions(rc, c.calls, rp, p.calls).is_some_and(|pv| pv < stats::ALPHA);
-        let (pc, pp) = (c.p95(), p.p95());
-        out.push(DependencyChange {
-            host: c.host.clone(),
-            calls: c.calls,
-            previous_calls: p.calls,
-            error_rate: rc,
-            previous_error_rate: rp,
-            p95_ms: pc,
-            previous_p95_ms: pp,
-            fails_more,
-            slower: pc >= pp * P95_RATIO && pc - pp >= P95_MIN_MS,
-        });
-    }
-    out.sort_by_key(|a| std::cmp::Reverse(a.calls));
-    out
-}
-
-/// What the slowing-down finding shows: the hosts that fail more or got
-/// slower than before.
-#[must_use]
-pub fn shown(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<DependencyChange> {
-    changes(current, previous)
-        .into_iter()
-        .filter(DependencyChange::worse)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,15 +340,19 @@ mod tests {
     }
 
     #[test]
-    fn a_host_that_fails_more_or_slows_down_is_shown_and_a_quiet_one_is_not() {
+    fn a_host_that_fails_more_or_slows_down_shows_in_its_numbers() {
         let before = [stat("api.stripe.com", 400, 0, 5)];
-        let failing = [stat("api.stripe.com", 400, 80, 5)];
-        let slow = [stat("api.stripe.com", 400, 0, 10)];
-        assert!(shown(&failing, &before).iter().any(|c| c.fails_more));
-        assert!(shown(&slow, &before).iter().any(|c| c.slower));
-        assert!(shown(&before, &before).is_empty());
-        // Too few calls on one side: not compared.
-        assert!(changes(&[stat("api.stripe.com", 10, 10, 10)], &before).is_empty());
+        let one = |now: DependencyStat| compared(&[now], &before).remove(0);
+        let failing = one(stat("api.stripe.com", 400, 80, 5));
+        assert!(failing.interval.is_some_and(|(low, _)| low > 0.0));
+        let slow = one(stat("api.stripe.com", 400, 0, 10));
+        assert!(slow.p95_ms > slow.previous_p95_ms);
+        let same = one(before[0].clone());
+        assert_eq!(same.p95_ms, same.previous_p95_ms);
+        assert!(
+            same.interval
+                .is_none_or(|(low, high)| low <= 0.0 && high >= 0.0)
+        );
     }
 
     #[test]
