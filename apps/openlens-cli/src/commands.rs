@@ -341,6 +341,12 @@ pub(super) enum Command {
     /// a set of files: who uses it, its health and frictions, what was
     /// tried, and what the release verdict will watch.
     Brief(crate::brief::BriefArgs),
+    /// What the data allow to say (JSON): a comparison you may read at any
+    /// time (#1095). Numbers, never a verdict.
+    Evidence {
+        #[command(subcommand)]
+        action: crate::evidence::EvidenceCmd,
+    },
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

@@ -14,6 +14,7 @@ use crate::{AppState, auth};
 
 mod actions;
 mod board;
+mod evidence;
 mod tokens;
 mod transfer;
 mod uptime;
@@ -145,6 +146,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .merge(actions::routes())
         .merge(board::routes())
         .merge(uptime::routes())
+        .merge(evidence::routes())
 }
 
 /// Largest import chunk, in bytes (the CLI sends ~5,000 lines per chunk).

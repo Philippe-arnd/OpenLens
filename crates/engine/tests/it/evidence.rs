@@ -1,0 +1,253 @@
+//! The evidence reads (#1095) on stored events: what each side counts,
+//! and which way the range falls on planted changes.
+
+use chrono::{Duration, NaiveDate, Utc};
+use openlens_engine::evidence::compare::{Basis, Comparison, Request, read};
+use openlens_engine::evidence::{Measure, Scope};
+use openlens_engine::{EngineError, Filters};
+use openlens_event::Event;
+use openlens_featuremap::{FeatureMap, parse};
+use openlens_query::QueryEngine;
+
+use super::lifecycle::{ev, store};
+
+const DAY: i64 = 24 * 60;
+
+fn map() -> FeatureMap {
+    parse(
+        "features:\n  - key: search\n    name: Search\n    entry: { routes: ['/search'] }\n    success: search_done\n\
+         \x20 - key: export\n    name: Export\n    entry: { routes: ['/export'] }\n    success: exported\n",
+    )
+    .map
+    .unwrap()
+}
+
+fn day(days_ago: i64) -> NaiveDate {
+    (Utc::now() - Duration::days(days_ago)).date_naive()
+}
+
+fn ask(basis: Basis, from: Option<i64>) -> Request {
+    Request {
+        basis,
+        from: from.map(day),
+        to: None,
+        base_from: None,
+        base_to: None,
+        effect: 0.05,
+        false_alarm: 0.05,
+    }
+}
+
+async fn compare(
+    q: &QueryEngine,
+    map: &FeatureMap,
+    measure: Measure,
+    feature: Option<&str>,
+    r: &Request,
+) -> Result<Comparison, EngineError> {
+    let f = Filters::default();
+    let scope = Scope {
+        q,
+        project: "p",
+        map: Some(map),
+        f: &f,
+        measure,
+        feature,
+    };
+    read(&scope, r).await
+}
+
+/// `n` sessions of as many people, `mins` ago: each opens the search, and
+/// one in `every` meets `event`.
+fn sessions(name: &str, n: usize, mins: i64, event: &str, every: usize) -> Vec<Event> {
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (who, s) = (format!("{name}-{i}"), format!("s-{name}-{i}"));
+        out.push(ev(&who, "$pageview", &s, mins, "/search", "{}"));
+        if i % every == 0 {
+            out.push(ev(&who, event, &s, mins, "/search", "{}"));
+        }
+    }
+    out
+}
+
+fn on(mut events: Vec<Event>, release: &str, flags: Option<&str>) -> Vec<Event> {
+    for e in &mut events {
+        e.release = Some(release.into());
+        e.flags = flags.map(Into::into);
+    }
+    events
+}
+
+/// #1095: a release whose sessions fail far more often than those before
+/// it. The old release still in use, and a session still open, are on
+/// neither side.
+#[tokio::test]
+async fn a_release_is_read_against_the_days_before_it() {
+    let mut evs = Vec::new();
+    for d in 3..9 {
+        evs.extend(sessions(&format!("old{d}"), 40, d * DAY, "$error", 20));
+    }
+    evs.extend(on(sessions("new", 90, DAY, "$error", 3), "v2", None));
+    evs.extend(sessions("tab", 7, DAY, "$error", 1));
+    evs.extend(on(sessions("open", 5, 3, "$error", 1), "v2", None));
+    let (_dir, q) = store(&evs);
+    let m = map();
+    let release = |name: &str| ask(Basis::Release(name.into()), None);
+    let c = compare(&q, &m, Measure::Errors, None, &release("v2"))
+        .await
+        .unwrap();
+    assert_eq!((c.before.of, c.before.count), (240, 12), "{c:?}");
+    assert_eq!((c.after.of, c.after.count, c.after.people), (90, 30, 90));
+    assert_eq!(c.after.days.from, day(1));
+    let r = c.read.unwrap();
+    assert!(r.excludes_zero && r.low > 0.0 && r.p_value < 0.05, "{r:?}");
+    assert_eq!(c.first_excluded, Some(day(1)));
+    assert!(
+        (c.looks.last().unwrap().difference - r.difference).abs() < 1e-9,
+        "the last look holds every session: {:?}",
+        c.looks
+    );
+    // On a feature nobody opened, there is nothing to compare.
+    let none = compare(&q, &m, Measure::Errors, Some("export"), &release("v2"))
+        .await
+        .unwrap();
+    assert!(none.read.is_none() && none.looks.is_empty(), "{none:?}");
+    let ghost = compare(&q, &m, Measure::Errors, None, &release("v9' OR 1=1")).await;
+    assert!(matches!(ghost, Err(EngineError::InvalidFilter(_))));
+}
+
+/// #1095: a gain that disappears. The first period is above the days
+/// before it; the later one is below the first.
+#[tokio::test]
+async fn a_gain_that_faded_shows_between_the_two_periods() {
+    let mut evs = Vec::new();
+    for (d, every) in [(20, 5), (19, 5), (12, 1), (11, 1), (3, 5), (2, 5)] {
+        evs.extend(sessions(
+            &format!("p{d}"),
+            60,
+            d * DAY,
+            "search_done",
+            every,
+        ));
+    }
+    let (_dir, q) = store(&evs);
+    let m = map();
+    let gain = Request {
+        to: Some(day(10)),
+        ..ask(Basis::Periods, Some(13))
+    };
+    let c = compare(&q, &m, Measure::TaskCompletion, Some("search"), &gain)
+        .await
+        .unwrap();
+    assert_eq!((c.before.of, c.after.of, c.after.count), (120, 120, 120));
+    assert!(c.higher_is_better && c.read.unwrap().low > 0.0);
+    let fade = Request {
+        base_from: Some(day(13)),
+        base_to: Some(day(10)),
+        ..ask(Basis::Periods, Some(4))
+    };
+    let c = compare(&q, &m, Measure::TaskCompletion, None, &fade)
+        .await
+        .unwrap();
+    assert_eq!((c.before.count, c.after.count), (120, 24));
+    assert!(c.read.unwrap().high < 0.0);
+}
+
+/// #1095: a flag splits the same days, and a flag that hides a feature
+/// leaves that feature's tasks out of both sides (D-176).
+#[tokio::test]
+async fn a_flag_compares_the_same_days_with_and_without_it() {
+    let mut evs = on(
+        sessions("with", 80, 2 * DAY, "search_done", 1),
+        "v1",
+        Some("other,retire-export"),
+    );
+    evs.extend(sessions("without", 80, 2 * DAY, "search_done", 4));
+    evs.push(ev(
+        "without-0",
+        "$click",
+        "s-without-0",
+        2 * DAY,
+        "/export",
+        "{}",
+    ));
+    let (_dir, q) = store(&evs);
+    let m = map();
+    let flag = |key: &str| ask(Basis::Flag(key.into()), Some(3));
+    let c = compare(
+        &q,
+        &m,
+        Measure::TaskCompletion,
+        None,
+        &flag("retire-export"),
+    )
+    .await
+    .unwrap();
+    assert_eq!((c.before.of, c.after.of), (80, 80), "{c:?}");
+    assert_eq!((c.before.count, c.after.count), (20, 80));
+    assert_eq!(c.before.days, c.after.days);
+    assert!(c.read.unwrap().low > 0.0);
+    let bad = compare(&q, &m, Measure::Errors, None, &flag("a' OR 1=1")).await;
+    assert!(matches!(bad, Err(EngineError::InvalidFilter(_))));
+}
+
+/// One heavy user is not a crowd: the same shares over few people allow
+/// less than over many.
+#[tokio::test]
+async fn sessions_of_the_same_people_widen_the_range() {
+    let build = |heavy: bool| {
+        let mut evs = Vec::new();
+        for (side, d, bad) in [("a", 5, 1), ("b", 1, 3)] {
+            for i in 0..100 {
+                // Heavy: 10 people of 10 sessions, `bad` of whom always fail.
+                let who = if heavy { i / 10 } else { i };
+                let fails = i / 10 < bad;
+                let (who, s) = (format!("{side}{who}"), format!("{side}-{i}"));
+                evs.push(ev(&who, "$pageview", &s, d * DAY, "/search", "{}"));
+                if fails {
+                    evs.push(ev(&who, "$error", &s, d * DAY, "/search", "{}"));
+                }
+            }
+        }
+        evs
+    };
+    let m = map();
+    let mut widths = Vec::new();
+    for heavy in [false, true] {
+        let (_dir, q) = store(&build(heavy));
+        let c = compare(&q, &m, Measure::Errors, None, &ask(Basis::Periods, Some(2)))
+            .await
+            .unwrap();
+        assert_eq!((c.before.count, c.after.count), (10, 30), "{c:?}");
+        let r = c.read.unwrap();
+        widths.push(r.high - r.low);
+    }
+    assert!(widths[1] > 1.5 * widths[0], "{widths:?}");
+}
+
+/// The measures of single events: an answer, and a Web Vital over its
+/// good limit.
+#[tokio::test]
+async fn answers_and_web_vitals_count_what_they_say() {
+    let mut evs = Vec::new();
+    for (side, d, bad) in [("a", 5, 1), ("b", 1, 6)] {
+        for i in 0..10 {
+            let (who, s) = (format!("{side}{i}"), format!("s-{side}{i}"));
+            let level = if i < bad { 1 } else { 3 };
+            let lcp = if i < bad { 4100 } else { 900 };
+            let mood = format!(r#"{{"$level":{level}}}"#);
+            let vital = format!(r#"{{"$name":"LCP","$value":{lcp}}}"#);
+            evs.push(ev(&who, "$mood", &s, d * DAY, "/search", &mood));
+            evs.push(ev(&who, "$vital", &s, d * DAY, "/search", &vital));
+        }
+    }
+    let (_dir, q) = store(&evs);
+    let m = map();
+    for measure in [Measure::NotGreat, Measure::Lcp] {
+        let r = ask(Basis::Periods, Some(2));
+        let c = compare(&q, &m, measure, Some("search"), &r).await.unwrap();
+        assert_eq!((c.before.of, c.before.count), (10, 1), "{measure:?}");
+        assert_eq!((c.after.of, c.after.count), (10, 6), "{measure:?}");
+    }
+}

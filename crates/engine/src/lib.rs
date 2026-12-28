@@ -15,6 +15,8 @@ use serde_json::{Map, Value};
 /// Account health, when the app sends `account` (#719, D-117).
 pub mod accounts;
 mod acquisition;
+/// Comparisons that may be read at any time (#1095, D-243).
+pub mod anytime;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;
@@ -40,6 +42,8 @@ pub mod brief;
 /// Capacity follows the host: one disk budget drives recordings a day (#606, D-088).
 pub mod capacity;
 pub mod churn;
+/// How much a share varies between people (#1095, D-243).
+pub mod clusters;
 /// The people a follow-up question asks: a cohort chosen by behaviour
 /// (#1131, D-186).
 pub mod cohorts;
@@ -54,6 +58,9 @@ mod drift;
 pub mod environments;
 mod errors;
 mod events;
+/// What the data allow to say, for an agent that concludes itself (#1095,
+/// D-243).
+pub mod evidence;
 mod explore;
 /// A feature's health in words (#1062, D-169).
 pub mod feature_health;
@@ -113,6 +120,7 @@ pub mod routes;
 pub mod runtime;
 /// One recorded session as a short list of moments (#961, D-154).
 pub mod session_digest;
+mod sim;
 pub mod slo;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).

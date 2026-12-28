@@ -5,6 +5,10 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 ## [Unreleased]
 
 ### Added
+- **A comparison you can read at any time** (#1095, D-243): the MCP tool `evidence_compare`, `openlens-cli evidence compare` and `GET /api/projects/{id}/evidence/compare` give the difference between two shares, and a range that holds the true difference however often it is read. Looking every hour no longer raises the false alarm rate.
+  - It compares a release with the days before it, a flag's sessions with the others, or two periods. The caller chooses the period, the size of change that matters and the false alarm rate accepted.
+  - It covers sessions with an error, tasks completed, *Not great* answers, and LCP, INP and CLS over their *good* limit. The sessions of one person count for less than those of many.
+  - It gives numbers and never a verdict.
 - **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.

@@ -781,6 +781,12 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/evidence/compare",
+        "read",
+        "A comparison readable at any time (#1095): a share before and after a change, with the range of the true difference. Read as often as wanted, the range excludes the true difference in a share `false_alarm` of comparisons at most (0.05 by default). `measure`: `errors`, `task_completion`, `not_great`, `lcp`, `inp` or `cls`; `feature` keeps what happens on it. Give `release` (against the days before it), `flag` with `from` (with it on against the others), or `from` alone (against the days before); `to`, `base_from` and `base_to` choose the days, 90 at most a side. `effect` is the size of change that matters (0.05). Answers both sides, `spread`, `read` (`difference`, `low`, `high`, `excludes_zero`, `evidence`, `p_value`, `size`), `first_excluded` and one entry of `looks` per day. Numbers, never a verdict. Counts only.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/mood",
         "read",
         "The mood check (#1083): `on` (the browser SDK asks the app's users \"How's it going today?\" with three answers), `every_days` (30: at most one prompt per browser in that time), `languages` (the page languages it speaks, English otherwise), `after` (the map's success events it may follow; with none, only quiet moments) and `how` to change it. Off by default.",

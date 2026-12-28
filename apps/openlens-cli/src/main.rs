@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 mod brief;
 mod commands;
+mod evidence;
 mod frictions;
 mod handbook;
 mod maintenance;
@@ -379,6 +380,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
+        Command::Evidence { action } => evidence::run(&client()?, action),
         Command::KpiReport {
             project,
             env,

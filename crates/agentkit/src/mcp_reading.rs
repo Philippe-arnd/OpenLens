@@ -105,6 +105,14 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "evidence_compare",
+        &[
+            "`before` and `after` are the two sides (for a flag: without it, with it): their days, people, units (`of`), units that had it (`count`) and `rate`. `higher_is_better` says which way is good. `read.difference` is after minus before; `low` to `high` holds the true difference at every look, but for a share `false_alarm` of comparisons. A range on both sides of zero says the data do not tell yet, not that nothing changed. `size.range_inside`: the whole range is smaller than `effect`, both ways; `range_beyond`: larger than it, one way.",
+            "`evidence` is how many times better the data fit a difference than none; it passes 1 / `false_alarm` when `excludes_zero`. `looks` is the same read at the end of each day; `first_excluded` the first day zero was outside. `spread` over 1: the same people come back, so their sessions count for less.",
+            "What the range does not cover: a release or a period is compared with other days, so the season, the audience or another change can explain a difference; only a flag given at random rules them out. Changing `from`, `effect` or the measure after a look, or trying many measures, raises the false alarms again. To see whether a gain lasts, compare its first weeks with the later ones (`base_from`, `base_to`, `from`). A session still open is left out until 30 minutes after its last event.",
+        ],
+    ),
+    (
         "request_approval",
         &[
             "Nothing runs until a person approves. Your user sees a sentence OpenLens writes from the command, and your `why` below it as quoted text. Tell them to approve it at `approve_at` (the project's Setup progress page, where an instance admin approves it). At most 20 wait per project; a new request for the same command and target replaces the older one; a request is gone after 7 days.",
