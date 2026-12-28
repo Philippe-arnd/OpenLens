@@ -318,6 +318,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
+- The icon fetcher, uptime probe and alert webhooks also refuse the addresses a network translates to IPv4 itself (64:ff9b:1::/48).
 - **The PHP and Python SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to `onError` / `on_error`. Give the server's final address as the host.
 - **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too (D-189).
 - **A shared board no longer gives the reason or the author of a finding on a ticket in flight**, only what it concludes, and *Active accounts* counts the accounts without naming any, as a shared digest already did (D-212).
