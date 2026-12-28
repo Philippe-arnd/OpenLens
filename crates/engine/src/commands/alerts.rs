@@ -160,6 +160,16 @@ pub async fn status_now<H: Host>(host: &H, project: &str) -> Status {
     }
 }
 
+/// [`status`] for a page of a kept board, with the last event `kept` with
+/// it: the state is read now, no event is.
+#[must_use]
+pub fn status_kept(m: &Meta, project: &str, kept: Option<&Status>) -> Status {
+    Status {
+        last_event: kept.and_then(|s| s.last_event),
+        ..status(m, project)
+    }
+}
+
 /// The app's state now: *down* only when the probe says so.
 #[must_use]
 pub fn status(m: &Meta, project: &str) -> Status {

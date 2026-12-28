@@ -13,10 +13,13 @@ const RANGES: &str = "A field `<rate>_range` is the 95% range of the rate beside
 /// What the numbers miss (#1099, D-241), for the tools that serve it.
 const SEEN: &str = "`capture_coverage` is what OpenLens sees: of the pages the server served in the period, the `share` a browser reported (blocked scripts, refused consent and robots make up the rest), with `previous`, `change` and its range. `share` null means unknown and `why` says so: it needs a server SDK's route stats. Read it before you read a drop: when `share` fell with a number, part of the fall is what is no longer seen. No number is corrected by it. `older_sdk`: page views from a browser SDK older than the server. `detailed`: sessions that sent their vitals, scrolls and form fields. `left_out`: what it cannot tell.";
 
+/// When a session counts for a task (D-252), for the board's numbers.
+const OVER: &str = "`value` (tasks completed, or the share of sessions with a completed task) counts a session 30 minutes after its last event: one still open may complete its task yet. `started` can therefore be less than the sessions beside it, which count at once, as do bounces and errors.";
+
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[
-    ("board", &[RANGES, SEEN]),
-    ("kpi_report", &[RANGES, SEEN]),
+    ("board", &[RANGES, OVER, SEEN]),
+    ("kpi_report", &[RANGES, OVER, SEEN]),
     ("verify", &[SEEN]),
     (
         "accounts",
@@ -85,6 +88,12 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         "agent_visitors",
         &[
             "`by` says how sure a row is: `signature` (a key read from the agent's own host verified its requests, so `agent` is its name), `claim` (it says it signed, nothing proves it) or `automation` (the browser says it is automated); the last two are hints and `agent` is `unknown`. Task success is defined as for people. `unnamed_controls` are controls people or agents clicked that have no accessible name: give each a text or an `aria-label`; a page nobody clicked on is not checked.",
+        ],
+    ),
+    (
+        "alert_rules",
+        &[
+            "`completion` counts a session for a feature's task once it has been quiet there for 30 minutes: before, its task may be completed yet. So the rule judges the window that ended 30 minutes ago, live and in the replay: one over 15 minutes, checked at 10:00, reads 9:15 to 9:30 and warns about 30 minutes after the fact. The other measures of sessions count at once. Route and host figures are read 10 minutes late.",
         ],
     ),
     (
@@ -225,7 +234,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         "feature_health",
         &[
             "There is no verdict: `summary` says who uses it and how many of its targets it meets, `facts` what was measured, each with its sample and window, and you conclude. A small sample is not hidden, so read it with each number. `unchecked` lists what could not be read (no recording, no measurement, no rating): it is not fine, it is unknown.",
-            "`targets` are the bar the owner set in the map (D-173): each is met, missed or unchecked (nothing measured), with its value, its sample and, for a share, the 95% `interval` of the value. A missed target is a fact, but an interval that holds the target says the sample does not settle it yet. `missed` says each missed one in a sentence. `target_drafts` are the stricter targets its last 30 days support, to propose to a person before writing them with `set_feature`.",
+            "`targets` are the bar the owner set in the map (D-173): each is met, missed or unchecked (nothing measured), with its value, its sample and, for a share, the 95% `interval` of the value. `completion` counts a session 30 minutes after its last event on the feature, so its sample can be under the feature's sessions. A missed target is a fact, but an interval that holds the target says the sample does not settle it yet. `missed` says each missed one in a sentence. `target_drafts` are the stricter targets its last 30 days support, to propose to a person before writing them with `set_feature`.",
             "`signals` are the five tiles (used by, sessions with errors, struggle, speed, feedback), and a sixth, how people feel (the mood check's net score on its pages with its range, last 30 days, D-178), when its pages asked; `measures.mood` gives its counts. A signal is `good` or `bad` only by a target, or by the public Web Vitals ratings for the speed. An AI feature has one more, AI answers (the share accepted, with its range; `measures.ai` as `ai_outcomes` returns it): a number that never weighs either. `pages` gives each page's speed and, when slow, its cause in words (the server, the visitor's network, the connection, redirects, a late or heavy main content, a late draw). `frictions` are its groups as `frictions` returns them (its clicks and every moment on its pages, last 14 days), `roles` its use per role. Use, errors, speed and feedback: last 30 days.",
         ],
     ),

@@ -633,11 +633,15 @@ pub async fn board_reusing(
             bounce_rate: float(r, "bounce_rate"),
             bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
             tasks_per_session: float(r, "tasks_per_session"),
-            value: value_of(r, int(r, "sessions")),
+            value: value_of(r),
         })
         .collect();
     let stored = stored?;
     b.environments = stored.environments;
+    let agents_seen = b
+        .environments
+        .iter()
+        .any(|e| e == crate::agent_visitors::AGENT_ENVIRONMENT);
     let churn = map.map_or(14, |(m, _)| i64::from(m.churn_days()));
     let successes: Vec<(String, String)> = map
         .map(|(m, _)| {
@@ -719,9 +723,10 @@ pub async fn board_reusing(
             &top_features,
         ),
         // The sessions by agents (#1094): their own environment, so the
-        // blocks above never count them.
+        // blocks above never count them. No read when no stored event is
+        // in it.
         async {
-            if f.environment != openlens_event::DEFAULT_ENVIRONMENT {
+            if f.environment != openlens_event::DEFAULT_ENVIRONMENT || !agents_seen {
                 return Ok::<_, EngineError>(None);
             }
             let m = map.map(|(m, _)| m);
@@ -797,17 +802,18 @@ fn sessions_of(r: &Map<String, Value>) -> Sessions {
         error_rate_range: Range::of_share(float(r, "error_rate"), int(r, "sessions")),
         tasks_per_user_day: int(r, "tasks") as f64 / user_days,
         tasks_per_session: int(r, "tasks") as f64 / int(r, "sessions").max(1) as f64,
-        value: value_of(r, int(r, "sessions")),
+        value: value_of(r),
     }
 }
 
 /// The value number of a sessions or releases row (D-165): task
 /// completion when the row carries it (`started`, `completed`), else the
-/// share of its `sessions` with a completed task (`with_task`).
-pub(crate) fn value_of(r: &Map<String, Value>, sessions: i64) -> TaskValue {
+/// share of its sessions that are over (`ended`, D-252) with a completed
+/// task (`with_task`).
+pub(crate) fn value_of(r: &Map<String, Value>) -> TaskValue {
     if r.contains_key("started") {
         TaskValue::new(int(r, "started"), int(r, "completed"), true)
     } else {
-        TaskValue::new(sessions, int(r, "with_task"), false)
+        TaskValue::new(int(r, "ended"), int(r, "with_task"), false)
     }
 }

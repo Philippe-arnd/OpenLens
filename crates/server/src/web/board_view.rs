@@ -198,7 +198,12 @@ pub(crate) fn render_board(
             .filter(|s| !s.complete())
             .map(|s| (s.done, s.total));
         }
-        b.alerts = Some(openlens_engine::commands::alerts::status_now(state, &p.id).await);
+        // The last event was read with the board: no query here.
+        b.alerts = Some(openlens_engine::commands::alerts::status_kept(
+            &state.meta,
+            &p.id,
+            b.alerts.as_ref(),
+        ));
         // Since your visit (#1060, D-168): recorded by the default board
         // page only (the last 7 days, no role, release or team filter),
         // never by a share link or the API. One row read and written.

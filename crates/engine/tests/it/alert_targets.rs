@@ -1,15 +1,19 @@
 //! A feature's quality targets as rules and in the weekly digest (#1112,
 //! D-205): each target gives a draft with the owner's own bar, an accepted
 //! one alerts once and closes when the feature meets it again, and a
-//! sample that is too small says nothing.
+//! sample that is too small says nothing. A session still open counts for no
+//! task yet (D-252).
 
 use chrono::DateTime;
 use openlens_engine::Digest;
-use openlens_engine::commands::Host;
+use openlens_engine::commands::features::{Health, HealthInput};
+use openlens_engine::commands::{Caller, Command, Host};
 use openlens_engine::digest_week::add_week;
 use openlens_engine::rules::drafts::propose;
 use openlens_engine::rules::features::below;
 use openlens_engine::rules::pass::Outcome;
+use openlens_engine::rules::replay::replay;
+use openlens_engine::rules::{Condition, Measure, Rule, State};
 use openlens_featuremap::FeatureMap;
 use serde_json::json;
 
@@ -179,4 +183,90 @@ async fn a_target_is_a_draft_then_a_rule_that_opens_once_and_closes_on_recovery(
         .filter(|i| i.2.is_none())
         .count();
     assert_eq!(open, 0);
+}
+
+/// Four sessions on the checkout since 40 minutes, their last event 5
+/// minutes before `now`, with nothing paid yet.
+fn still_open(now: DateTime<Utc>) -> Vec<Event> {
+    let mut out = Vec::new();
+    for n in 30..34 {
+        for mins in [40, 5] {
+            let t = now - Duration::minutes(mins);
+            let mut e = ev(n, "$pageview", &format!("u{n}"), t, "{}");
+            e.uuid = format!("open-{n}-{mins}");
+            e.session_id = Some(format!("open-{n}"));
+            e.path = Some("/checkout".into());
+            out.push(e);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn an_open_session_is_left_out_of_a_features_completion_everywhere() {
+    let (h, p) = TestHost::new();
+    h.set_map(map());
+    let now = Utc::now();
+    let mut evs = sessions(now - Duration::hours(2), true);
+    evs.extend(still_open(now));
+    store(&h, &evs);
+
+    let input = HealthInput {
+        project: p.id.clone(),
+        key: "checkout".into(),
+        environment: None,
+    };
+    let health = Health::run(&h, &Caller::default(), input).await.unwrap();
+    let done = health.measures.completion.unwrap();
+    assert_eq!((done.sessions, done.completed), (10, 6));
+    let errors = health.measures.errors;
+    assert_eq!(errors.sessions, 14, "the errors keep every session");
+
+    let missed = below(h.query(), &p.id, &map(), now).await;
+    assert_eq!(
+        missed[0].words(),
+        "Task completion 60%, target 80% (10 sessions)"
+    );
+
+    let fields = json!({"measure": "completion", "subject": "checkout",
+        "condition": "below", "value": 80, "window_minutes": 10080});
+    set(&h, &p, "paid", fields).await.unwrap();
+    tick(&h, &p, now).await;
+    let c = view(&h, &p, "paid").await.check.unwrap();
+    assert_eq!((c.value, c.sample), (Some(60.0), 10), "{c:?}");
+}
+
+/// A window shorter than the 30 minutes a session needs to be over is read
+/// 30 minutes late, live and in the replay.
+#[tokio::test]
+async fn a_short_window_on_completion_judges_the_one_that_ended_30_minutes_ago() {
+    let (h, p) = TestHost::new();
+    h.set_map(map());
+    let now = Utc::now();
+    let mut evs = sessions(now - Duration::minutes(40), true);
+    evs.extend(still_open(now));
+    store(&h, &evs);
+    let fields = json!({"measure": "completion", "subject": "checkout",
+        "condition": "below", "value": 80, "window_minutes": 15});
+    set(&h, &p, "paid", fields).await.unwrap();
+    tick(&h, &p, now).await;
+    let c = view(&h, &p, "paid").await.check.unwrap();
+    assert_eq!((c.value, c.sample), (Some(60.0), 10), "{c:?}");
+    assert_eq!(c.outcome, Outcome::Firing);
+
+    let rule = |value: f64| Rule {
+        state: State::Active,
+        measure: Measure::Completion,
+        subject: Some("checkout".into()),
+        condition: Condition::Below,
+        value: Some(value),
+        window_minutes: 15,
+        ..Rule::default()
+    };
+    // 6 of 10 are not below 60%; with the open ones, 6 of 14 would be.
+    for (value, times) in [(60.0, 0), (61.0, 1)] {
+        let r = replay(&h, &p, &rule(value), chrono_tz::UTC, now).await;
+        assert!(r.read, "{:?}", r.note);
+        assert_eq!(r.times, times, "{value}: {:?}", r.firings);
+    }
 }

@@ -57,28 +57,13 @@ impl Command for List {
             )));
         }
         let p = host.project(&input.project).await.ok_or(Error::NotFound)?;
-        let f = crate::Filters {
-            environment: input
-                .environment
-                .as_deref()
-                .map(str::trim)
-                .filter(|e| !e.is_empty())
-                .unwrap_or(crate::releases::PRODUCTION)
-                .to_owned(),
-            ..crate::Filters::default()
-        };
-        let known = host
-            .meta()
-            .account_plans(&p.id)
-            .map_err(|e| Error::Unavailable(e.to_string()))?;
-        let now = chrono::Utc::now();
-        let (activity, truncated) = accounts::activity(host.query(), &p.id, &f, now, None)
-            .await
-            .map_err(|e| match e {
-                crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
-                _ => Error::Unavailable(e.to_string()),
-            })?;
-        let (mut list, small) = accounts::assemble(&known, &activity, now.date_naive());
+        let f = filters(input.environment.as_deref());
+        let Health {
+            mut list,
+            small,
+            truncated,
+            none,
+        } = health(host, &p.id, &f).await?;
         // How the people of each account feel (#1120): only from 3
         // different people who answered, so no figure is one person's.
         let felt = crate::mood_score::per_account(host.query(), &p.id, &f, accounts::DAYS)
@@ -96,7 +81,7 @@ impl Command for List {
         accounts::sort(&mut list, sort);
         list.truncate(limit);
         let note = (list.is_empty() && small.accounts == 0).then(|| {
-            if known.is_empty() && activity.is_empty() {
+            if none {
                 "No account yet: the app sends none (identify(id, { account }))."
             } else {
                 "No account passes these filters."
@@ -146,11 +131,58 @@ impl Command for List {
     }
 }
 
+/// The filters of `environment`, production when absent.
+fn filters(environment: Option<&str>) -> crate::Filters {
+    crate::Filters {
+        environment: environment
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .unwrap_or(crate::releases::PRODUCTION)
+            .to_owned(),
+        ..crate::Filters::default()
+    }
+}
+
+/// The accounts of a project with their activity, before the filters.
+struct Health {
+    /// Those with enough users, the most users first.
+    list: Vec<accounts::AccountHealth>,
+    /// The others, together.
+    small: accounts::SmallAccounts,
+    /// More accounts than one read returns.
+    truncated: bool,
+    /// The app sends no account at all.
+    none: bool,
+}
+
+/// Read [`Health`]: the people table and one query over the events.
+async fn health<H: Host>(host: &H, project: &str, f: &crate::Filters) -> Result<Health, Error> {
+    let known = host
+        .meta()
+        .account_plans(project)
+        .map_err(|e| Error::Unavailable(e.to_string()))?;
+    let now = chrono::Utc::now();
+    let (activity, truncated) = accounts::activity(host.query(), project, f, now, None)
+        .await
+        .map_err(|e| match e {
+            crate::EngineError::InvalidFilter(_) => Error::Invalid(e.to_string()),
+            _ => Error::Unavailable(e.to_string()),
+        })?;
+    let (list, small) = accounts::assemble(&known, &activity, now.date_naive());
+    Ok(Health {
+        list,
+        small,
+        truncated,
+        none: known.is_empty() && activity.is_empty(),
+    })
+}
+
 /// The *Active accounts* tile of the board (#1060, D-216) in
 /// `environment`: `accounts.list`'s counts and its largest falls, read
-/// with the board in its background job. `Ok(None)` when no account has
-/// enough users to be listed (the tile is left out); an error when the
-/// accounts cannot be read, which is not the same.
+/// with the board in its background job, without what the tile does not
+/// show (the mood, the invitations and the seats). `Ok(None)` when no
+/// account has enough users to be listed (the tile is left out); an error
+/// when the accounts cannot be read, which is not the same.
 ///
 /// # Errors
 /// When the project or its accounts cannot be read.
@@ -159,13 +191,18 @@ pub async fn tile<H: Host>(
     project: &str,
     environment: &str,
 ) -> Result<Option<crate::board_focus::AccountsTile>, Error> {
-    let input = ListInput {
-        project: project.to_owned(),
-        sort: Some("change".to_owned()),
-        keep: Keep::default(),
-        limit: Some(crate::board_focus::AccountsTile::NAMED),
-        environment: Some(environment.to_owned()),
+    let p = host.project(project).await.ok_or(Error::NotFound)?;
+    let f = filters(Some(environment));
+    let mut h = health(host, &p.id, &f).await?;
+    let (listed, active) = (h.list.len(), h.list.iter().filter(|a| a.active > 0).count());
+    accounts::sort(&mut h.list, Sort::Change);
+    h.list.truncate(crate::board_focus::AccountsTile::NAMED);
+    let a = Accounts {
+        accounts: h.list,
+        listed,
+        active,
+        truncated: h.truncated,
+        ..Accounts::default()
     };
-    let a = List::run(host, &Caller::default(), input).await?;
     Ok(crate::board_focus::AccountsTile::of(&a))
 }

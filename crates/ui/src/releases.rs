@@ -9,7 +9,7 @@ use crate::components::detail_url;
 use crate::tables::Col;
 use openlens_engine::delivery::Delivery;
 use openlens_engine::deploys::Status;
-use openlens_engine::releases::{Release, Releases, State};
+use openlens_engine::releases::{Releases, State};
 
 /// The deploy hook part of the Releases page.
 pub struct HookView<'a> {
@@ -226,6 +226,7 @@ pub fn releases(
 mod tests {
     use super::*;
     use crate::release_verdict::finding;
+    use openlens_engine::releases::Release;
 
     #[test]
     fn each_release_links_to_the_board_filtered_on_it() {

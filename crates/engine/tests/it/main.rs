@@ -39,6 +39,7 @@ mod maintenance;
 mod map_lookups;
 mod map_shape;
 mod next_actions;
+mod open_sessions;
 mod orders;
 mod owners;
 mod plans;

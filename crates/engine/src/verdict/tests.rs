@@ -9,6 +9,7 @@ fn side(release: &str, users: i64, sessions: i64, bad: i64) -> Side {
         sessions,
         bounced: sessions / 4,
         error_sessions: bad,
+        ended_sessions: sessions,
         task_sessions: sessions / 2,
         tasks: sessions,
         avg_secs: 60.0,

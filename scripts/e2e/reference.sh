@@ -9,7 +9,7 @@
 # a shields.io endpoint badge to $RUNNER_TEMP/badges/wiring.json that Pages
 # publishes for the README: seconds from `init` to a pushed, lint-clean map
 # (the agent's part), seconds to a green `verify`, features wired, and
-# insight cards on the board's first display.
+# comparisons ready at first login.
 set -euo pipefail
 CLI=./target/debug/openlens-cli
 port=3101

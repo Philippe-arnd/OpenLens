@@ -153,3 +153,33 @@ async fn a_cached_board_page_runs_no_query_again() {
     let after = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
     assert!(after.contains("20.00 EUR"), "the revenue follows new data");
 }
+
+/// The time of the last event is read with the board: read on every page,
+/// it cost a cached page a query over the day's events.
+#[tokio::test]
+async fn a_cached_board_page_keeps_its_last_event() {
+    let h = harness();
+    let owner = login_cookie(&h).await;
+    let seen = |at: chrono::DateTime<chrono::Utc>| {
+        serde_json::json!({"key": h.key, "batch": [
+            {"event": "$pageview", "distinct_id": "u1", "timestamp": at.to_rfc3339(),
+             "properties": {"$pathname": "/"}}
+        ]})
+        .to_string()
+        .into_bytes()
+    };
+    let now = chrono::Utc::now();
+    let old = seen(now - chrono::Duration::hours(3));
+    let (status, _) = post(&h, "/capture", old, false).await;
+    assert_eq!(status, StatusCode::OK);
+    openlens_server::flush_now(&h.state).unwrap();
+    let first = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(first.contains("no event since"), "silent for 3 hours");
+
+    // A row written behind the cache's back, as above.
+    let (status, _) = post(&h, "/capture", seen(now), false).await;
+    assert_eq!(status, StatusCode::OK);
+    h.state.writer.lock().unwrap().flush().unwrap();
+    let second = body_text(get(&h, "/p/default", Some(&owner), false).await).await;
+    assert!(second.contains("no event since"), "no event read again");
+}

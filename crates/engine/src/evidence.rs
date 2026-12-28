@@ -22,10 +22,6 @@ pub mod compare;
 pub const MAX_DAYS: i64 = 90;
 /// The oldest day read: events are kept 400 days (D-015).
 pub const OLDEST_DAYS: i64 = 399;
-/// A session is over after 30 minutes without an event: one still open may
-/// not have finished its task yet, so it is not counted.
-pub(crate) const SESSION_OVER_SECS: i64 = 30 * 60;
-
 /// A share OpenLens can compare, chart and budget for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -174,9 +170,10 @@ pub(crate) fn units(
     };
     let not_server = crate::NOT_SERVER;
     let mark = format!("CASE WHEN {mark} THEN 1 ELSE 0 END");
+    // A session still open is not counted (D-252).
     let over = format!(
-        "HAVING max(timestamp) < {}",
-        crate::before(Utc::now(), SESSION_OVER_SECS)
+        "HAVING {} = 0",
+        crate::session_over::still("timestamp", Utc::now())
     );
     if let Some(name) = s.measure.vital() {
         let good = crate::vitals::vitals_guide(name).map_or(0.0, |g| g.good);
