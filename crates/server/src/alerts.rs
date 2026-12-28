@@ -14,6 +14,8 @@
 //! A probe without an answer while the server itself has no network is not
 //! recorded (#1162, [`crate::network`]): the app may be fine.
 
+use std::collections::BTreeSet;
+
 use openlens_engine::commands::alert_channels::{Message, Pass};
 use openlens_engine::commands::alerts::{self as cmd, Settings, health};
 use openlens_engine::commands::uptime;
@@ -167,50 +169,83 @@ pub(crate) async fn stop_judged(state: &AppState) -> bool {
     }
 }
 
+/// The minutes' slower work, one pass at a time: two together would announce
+/// the same error twice.
+#[derive(Default)]
+pub(crate) struct Passes {
+    running: tokio::sync::Mutex<()>,
+    /// The minutes that came while a pass ran: the next pass does what was
+    /// due then, at most an hour of them.
+    owed: std::sync::Mutex<BTreeSet<u64>>,
+}
+
+impl Passes {
+    /// The turn of `minute`, held until dropped, with the minutes whose work
+    /// it does; none while another pass runs.
+    fn begin(&self, minute: u64) -> Option<(tokio::sync::MutexGuard<'_, ()>, BTreeSet<u64>)> {
+        let turn = self.running.try_lock().ok();
+        let mut owed = self
+            .owed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        owed.insert(minute);
+        while owed.len() > 60 {
+            owed.pop_first();
+        }
+        turn.map(|t| (t, std::mem::take(&mut *owed)))
+    }
+}
+
 /// Every minute (background loop): probe every app and environment with an
 /// address, all at once ([`crate::probes`], #1158), then the slower work of
-/// each project; every five minutes, its alert rules.
+/// each project; every five minutes, its alert rules. The slower work never
+/// runs twice at once ([`Passes`]); the probes do not wait for it.
 pub(crate) async fn tick(state: &AppState, minute: u64) {
     let Ok(projects) = state.meta.projects() else {
         return;
     };
     Box::pin(crate::probes::round(state, &projects)).await;
+    let Some((_running, minutes)) = state.caches.alert_passes.begin(minute) else {
+        tracing::warn!("the previous alert pass still runs: its work is done by the next one");
+        return;
+    };
+    let due = |every: u64, at: u64| minutes.iter().any(|m| m % every == at);
     for p in projects {
         // Uptime history (#559): the days of the last week after a start,
         // then yesterday and today every hour.
-        if minute == 1 {
+        if minutes.contains(&1) {
             uptime::rebuild_recent(&state.meta, &p.id, chrono::Utc::now());
-        } else if minute % 60 == 6 {
+        } else if due(60, 6) {
             uptime::close_days(&state.meta, &p.id, chrono::Utc::now());
         }
         let s = Settings::load(&state.meta, &p.id);
-        if s.cert && minute % 60 == 2 {
+        if s.cert && due(60, 2) {
             Box::pin(environment_certs(state, &p)).await;
         }
         // Job check-ins (#609): failed runs, missed declared schedules.
         Box::pin(openlens_engine::commands::jobs::alert_pass(state, &p)).await;
-        if minute % 60 == 3 {
+        if due(60, 3) {
             Box::pin(crate::goals::hourly(state, &p)).await;
         }
-        if minute % 60 == 4 {
+        if due(60, 4) {
             Box::pin(openlens_engine::commands::tickets::hourly(state, &p)).await;
         }
         // Release notes (#574, D-093): read a few recorded releases'
         // commit ranges from GitHub; a failure is retried next hour.
-        if minute % 60 == 5 {
+        if due(60, 5) {
             for e in Box::pin(openlens_engine::release_git::pass(state, &p.id)).await {
                 tracing::warn!(project = %p.id, "release notes not read: {e}");
             }
         }
         // Write-back (#575): the finding on a production release to
         // GitHub, right after the read; a refusal is kept and shown.
-        if minute % 60 == 6 {
+        if due(60, 6) {
             for e in Box::pin(openlens_engine::release_write::pass(state, &p.id)).await {
                 tracing::warn!(project = %p.id, "release finding not written back: {e}");
             }
         }
         if s.cert
-            && minute % 60 == 2
+            && due(60, 2)
             && let Some(origin) = state.meta.project_setting(&p.id, "app_url").ok().flatten()
             && origin.starts_with("https://")
         {
@@ -222,7 +257,7 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
             }
         }
         // Error budgets of the environments with a target (#560).
-        if minute % 5 == 2 {
+        if due(5, 2) {
             Box::pin(openlens_engine::slo::alert_pass(
                 state,
                 &p,
@@ -233,14 +268,14 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
         }
         // The rules the owner and the agent wrote (#1139): those over a day
         // or more once an hour.
-        if minute % 5 == 3 {
+        if due(5, 3) {
             let now = chrono::Utc::now();
             Box::pin(openlens_engine::rules::pass::run(
                 state,
                 &p,
                 now,
                 state.caches.network.last_offline(),
-                minute % 60 == 3,
+                due(60, 3),
             ))
             .await;
             // What a person allowed OpenLens to do when one fires (#1090).
@@ -267,5 +302,60 @@ async fn environment_certs(state: &AppState, p: &openlens_meta::Project) {
                 Box::pin(cmd::track(state, &p.id, &p.name, &rule, failing, &cause, 0)).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pass_waits_for_the_one_before_and_does_its_work() {
+        let p = Passes::default();
+        let (turn, minutes) = p.begin(2).unwrap();
+        assert_eq!(minutes, BTreeSet::from([2]));
+        assert!(p.begin(3).is_none() && p.begin(4).is_none());
+        drop(turn);
+        let (turn, minutes) = p.begin(5).unwrap();
+        assert_eq!(minutes, BTreeSet::from([3, 4, 5]), "nothing due is lost");
+        drop(turn);
+        assert_eq!(p.begin(6).unwrap().1, BTreeSet::from([6]));
+    }
+
+    /// The uptime checks keep their minute while a pass is slow.
+    #[tokio::test]
+    async fn a_slow_pass_does_not_stop_the_uptime_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("shop", None).unwrap().id;
+        for (key, value) in [
+            ("app_url", "https://shop.example"),
+            ("alerts", r#"{"health_path":"/ping"}"#),
+        ] {
+            meta.set_project_setting(&p, key, value).unwrap();
+        }
+        let (writer, _) =
+            openlens_storage::Writer::open(dir.path(), openlens_storage::FlushPolicy::default())
+                .unwrap();
+        let mut state = AppState {
+            meta: std::sync::Arc::new(meta),
+            writer: std::sync::Arc::new(std::sync::Mutex::new(writer)),
+            query: openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default()),
+            data_dir: dir.path().to_path_buf(),
+            admin_token_hash: "x".into(),
+            session_key: "k".into(),
+            boards: Default::default(),
+            flushing: Default::default(),
+            metrics: Default::default(),
+            disk_space: crate::disk_space,
+            session_gen: Default::default(),
+            caches: Default::default(),
+        };
+        crate::probe_for_tests(&mut state, |_| (true, Some(200), Some(1), None));
+        let slow = state.caches.alert_passes.begin(1).unwrap();
+        // A minute without periodic work.
+        tick(&state, 9).await;
+        assert_eq!(state.meta.checks(&p, 0).unwrap().len(), 1);
+        drop(slow);
     }
 }
