@@ -485,6 +485,11 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/p/{project}/handbook", Read),
     ("GET", "/p/{project}/handbook.md", Read),
     ("GET", "/p/{project}/feedback", Read),
+    // Alert rules (#1140).
+    ("GET", "/p/{project}/rules", Read),
+    ("POST", "/p/{project}/rules", Write),
+    ("GET", "/p/{project}/rules/edit", Write),
+    ("POST", "/p/{project}/rules/{key}/{action}", Write),
     ("POST", "/p/{project}/feedback/themes", Write),
     ("GET", "/p/{project}/feedback/sent", Write),
     ("GET", "/p/{project}/people/{who}", Read),

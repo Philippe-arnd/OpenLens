@@ -86,6 +86,7 @@ mod release_runtime;
 mod release_verdict;
 mod releases;
 mod routes_page;
+mod rules_page;
 mod settings;
 mod setup_activity;
 mod setup_progress;
@@ -145,6 +146,7 @@ pub use profile::*;
 pub use project_settings::*;
 pub use releases::*;
 pub use routes_page::routes_page;
+pub use rules_page::{RuleForm, RulesPage, rule_form, rules_page};
 pub use settings::*;
 pub(crate) use shell::{Crumbs, NAV, layout, layout_in, layout_with};
 pub use shell::{

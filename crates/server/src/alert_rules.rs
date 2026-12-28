@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use crate::AppState;
 
 /// The longest `fields` of a replay, in bytes.
-const MAX_FIELDS: usize = 4096;
+pub(crate) const MAX_FIELDS: usize = 4096;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -49,7 +49,13 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 /// The audit entry of a change.
-fn audit(state: &AppState, headers: &HeaderMap, project: &str, action: &str, detail: &str) {
+pub(crate) fn audit(
+    state: &AppState,
+    headers: &HeaderMap,
+    project: &str,
+    action: &str,
+    detail: &str,
+) {
     crate::privacy::audit(state, headers, Some(project), action, detail);
 }
 

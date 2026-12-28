@@ -64,6 +64,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Alert channels | Settings → Alerts and a project's Alerts tab: the webhooks and ntfy topics alerts go to, set once for the instance (inherited by every project) or per project (added to the instance's, or replacing them), each with a masked target, a test and a delivery log |
 | Alert routing | *Advanced: which alerts go here*, in a channel's form: the rules, environments, projects (instance channels), minimum severity, resolutions and quiet hours a channel takes; a channel that failed 5 messages in a row is flagged *Alerts failing* |
 | Alert rules | What a project wants to be warned about, in its own values: a measure, a condition, a window, optional hours and days, each change with its author, reason and undo (`rules.*`, D-201) |
+| Alert rules page | The page next to Uptime that lists the rules in words, with their author, reason and history; admins add, edit, pause, remove and undo there |
 | Rule drafts | Rules proposed from the app's last 28 days, each with the numbers behind it (`rules.drafts`, D-202) |
 | Replay (of a rule) | How often a rule would have fired over the last 28 days, with the dates (`rules.replay`, D-202) |
 | Job check-ins | On Uptime: cron and background jobs that report each run; OpenLens learns how often they run and alerts when one is missed, fails or gets slower |
