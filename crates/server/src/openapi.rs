@@ -205,13 +205,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/next-actions",
         "read",
-        "Next actions: findings ranked by impact × confidence, each with its state (new, proposed, approved, shipped, learned); `state` keeps one state.",
+        "Next actions: findings ranked by impact × confidence, each with its state (new, proposed, needs_evidence, approved, shipped, learned); `state` keeps one state.",
     ),
     (
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
-        "Propose to work on a next action (`note`, and a `prediction` with a `write` token): its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
+        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
     ),
     (
         "GET",

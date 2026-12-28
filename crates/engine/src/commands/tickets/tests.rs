@@ -501,9 +501,11 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
                 markdown: "md".into(),
                 app_outcomes: Vec::new(),
             },
+            case: Default::default(),
         }),
         approved: None,
         dismissed: None,
+        asked: None,
     };
     let tickets = [followed, measured];
     let props = [proposal];

@@ -39,6 +39,7 @@ fn tracked(id: &str, since: &str) -> Tracked {
         proposed: None,
         approved: None,
         dismissed: None,
+        asked: None,
     }
 }
 

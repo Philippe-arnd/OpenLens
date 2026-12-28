@@ -230,6 +230,9 @@ const PENDING: &[&str] = &[
     // proposes (`propose_action`), an admin approves or dismisses it on
     // the Next actions page.
     "actions.approve",
+    // Asked on the same page (#1091): the agent reads it in `next_actions`
+    // and answers with `propose_action`.
+    "actions.ask_more",
     "actions.dismiss",
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.

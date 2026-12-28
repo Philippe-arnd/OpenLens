@@ -174,6 +174,7 @@ pub const REGISTRY: &[Spec] = &[
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
     spec::<actions::Propose>(),
+    spec::<actions::AskMore>(),
     spec::<actions::Approve>(),
     spec::<actions::Dismiss>(),
     // Product memory: what was tried, dismissed and predicted (#1092).

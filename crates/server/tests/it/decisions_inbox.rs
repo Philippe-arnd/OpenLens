@@ -1,0 +1,98 @@
+//! The decisions inbox (#1091, D-236) on the dashboard, over MCP and in
+//! the digest.
+
+use openlens_meta::findings::{FindingSubject, FindingVersion};
+
+use super::agent_views::over_mcp;
+use super::team::api_as;
+use super::*;
+
+const PAGE: &str = "/p/default/actions";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ask_for_more_reaches_the_agent_and_its_answer_comes_back() {
+    let h = harness();
+    let said = r#"{"conclusion":"problem","reason":"Half of them leave.","priority":"high"}"#;
+    h.state
+        .meta
+        .record_finding(
+            "default",
+            FindingSubject {
+                kind: "app",
+                subject: "",
+                environment: "production",
+                alone: false,
+            },
+            &FindingVersion {
+                at: chrono::Utc::now().timestamp(),
+                author: "weekly review".into(),
+                json: said.into(),
+            },
+        )
+        .unwrap();
+    let id = openlens_engine::commands::actions::id_of("default", "finding", "1");
+    let admin = login_cookie(&h).await;
+    let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
+    assert!(page.contains("Half of them leave."), "{page}");
+    let ask = format!("/p/default/actions/{id}/ask");
+    assert!(page.contains(&ask) && page.contains("No recommendation yet"));
+
+    // The digest opens with it.
+    let (s, v) = api_as(&h, "GET", "/api/projects/default/digest", "adm_test", "").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert!(v.to_string().contains("Decisions waiting (1)"), "{v}");
+
+    let viewer = invite(
+        &h,
+        serde_json::json!({"email": "viewer\u{40}example.com", "role": "viewer"}),
+    )
+    .await;
+    let body = "note=Which+browsers%3F";
+    assert_eq!(
+        post_form(&h, &ask, &viewer, body).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post_form(&h, &ask, &admin, "note=").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        post_form(&h, &ask, &admin, body).await,
+        StatusCode::SEE_OTHER
+    );
+
+    let (_, token) = h
+        .state
+        .meta
+        .create_api_token("read", None, "agent", openlens_meta::OWNER)
+        .unwrap();
+    let state = serde_json::json!({"state": "needs_evidence"});
+    let v = over_mcp(&h, &token, "next_actions", state).await;
+    assert_eq!(v["actions"][0]["asked"]["note"], "Which browsers?", "{v}");
+    let v = over_mcp(
+        &h,
+        &token,
+        "propose_action",
+        serde_json::json!({"id": id, "note": "Only Safari.", "recommendation": "Fix <b>Safari</b>",
+            "options": [{"what": "Fix it", "cost": "a day"}]}),
+    )
+    .await;
+    assert_eq!(v["state"], "proposed", "{v}");
+    let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
+    assert!(page.contains("Which browsers?") && page.contains("Cost: a day"));
+    assert!(!page.contains("<b>Safari"));
+
+    let approve = format!("/p/default/actions/{id}/approve");
+    let expect = "direction=improve&confidence=60&size=";
+    assert_eq!(
+        post_form(&h, &approve, &admin, expect).await,
+        StatusCode::SEE_OTHER
+    );
+    let page = body_text(get(&h, PAGE, Some(&admin), false).await).await;
+    assert!(page.contains("Already decided (1)"), "{page}");
+    let (_, v) = api_as(&h, "GET", "/api/projects/default/learnings", &token, "").await;
+    assert_eq!(v["decided"][0]["decision"], "approved", "{v}");
+    assert_eq!(v["decided"][1]["reason"], "Which browsers?", "{v}");
+    let log = format!("{:?}", h.state.meta.audit_log(20).unwrap());
+    assert!(log.contains("action.ask_more"));
+}

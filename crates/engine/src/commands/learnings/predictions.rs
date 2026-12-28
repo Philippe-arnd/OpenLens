@@ -324,6 +324,11 @@ impl Judged {
             .collect()
     }
 
+    /// The predictions on `fp` that nothing judged yet.
+    pub(crate) fn waiting(&self, fp: &str) -> Vec<PredictionView> {
+        self.predictions(fp, None, true)
+    }
+
     /// Each group's calibration.
     pub(crate) fn calibration(&self) -> Vec<Calibration> {
         [Author::Agent, Author::Person]

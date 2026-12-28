@@ -60,6 +60,37 @@ pub struct VitalChange {
     pub rating: String,
 }
 
+/// The decisions waiting on the Next actions page (#1091, D-236).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DecisionsWeek {
+    /// How many wait.
+    pub waiting: usize,
+    /// The first ones, cleaned and shortened: they can hold data from the
+    /// app.
+    pub titles: Vec<String>,
+}
+
+impl DecisionsWeek {
+    /// `Decisions waiting (3):`.
+    #[must_use]
+    pub fn headline(&self) -> String {
+        format!("Decisions waiting ({}):", self.waiting)
+    }
+}
+
+/// The decisions of the inbox; none when nothing waits.
+#[must_use]
+pub fn decisions_week(i: &crate::commands::actions::Inbox) -> Option<DecisionsWeek> {
+    (!i.waiting.is_empty()).then(|| DecisionsWeek {
+        waiting: i.waiting.len() + i.more,
+        titles: i
+            .waiting
+            .iter()
+            .map(|d| clean(&d.action.finding.title))
+            .collect(),
+    })
+}
+
 /// The accounts: how many are active, and the largest falls (D-216).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct AccountsWeek {
@@ -230,7 +261,7 @@ pub fn feedback_week(r: &FeedbackReport) -> Option<FeedbackWeek> {
 
 /// Fill the story's parts of `d` from the commands that compute them:
 /// `frictions.list`, `accounts.list`, `feedback.list` and `use.shape` over
-/// the production environment. A part that cannot be read is left out; the
+/// the production environment, and the decisions waiting. A part that cannot be read is left out; the
 /// digest still goes out.
 pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
     use crate::commands::{accounts, feedback, frictions};
@@ -260,12 +291,14 @@ pub async fn add_week<H: Host>(host: &H, project: &str, d: &mut Digest) {
             .ok()
             .flatten()
     };
-    let (f, a, fb, shape) = futures::join!(
+    let (f, a, fb, shape, inbox) = futures::join!(
         frictions::List::run(host, &caller, f),
         accounts::List::run(host, &caller, a),
         feedback::List::run(host, &caller, fb),
-        shape
+        shape,
+        Box::pin(crate::commands::actions::inbox(host, project))
     );
+    d.decisions = inbox.ok().as_ref().and_then(decisions_week);
     d.use_shape = shape;
     if let Ok(f) = f {
         d.frictions = friction_lines(&f.groups);
@@ -418,10 +451,11 @@ pub fn story(d: &Digest) -> Vec<String> {
 }
 
 impl Digest {
-    /// What a share link shows (#229): no account names, no clicked
+    /// What a share link shows (#229): no decision, no account names, no clicked
     /// element, no feedback (as the shared board). How people feel stays:
     /// counts only, no answer's text (#1118).
     pub fn for_share(&mut self) {
+        self.decisions = None;
         if let Some(a) = &mut self.accounts {
             a.falls.clear();
         }
@@ -513,6 +547,24 @@ mod tests {
         assert_eq!(w.falls, [("Acme".to_owned(), -40)], "{w:?}");
         // No account at all: nothing to say.
         assert!(accounts_week(&Accounts::default()).is_none());
+    }
+
+    #[test]
+    fn the_digest_opens_with_the_decisions_and_a_share_drops_them() {
+        let mut d = Digest {
+            decisions: Some(DecisionsWeek {
+                waiting: 7,
+                titles: vec!["Secret title".into()],
+            }),
+            ..Digest::default()
+        };
+        let md = crate::digest_markdown("App", "https://x/p/p", &d);
+        let second = md.lines().find(|l| !l.is_empty() && !l.starts_with('#'));
+        assert!(second.is_some_and(|l| l.contains("waiting (7)")), "{md}");
+        assert!(md.contains("https://x/p/p/actions"), "{md}");
+        d.for_share();
+        let md = crate::digest_markdown("App", "https://x/p/p", &d);
+        assert!(!md.contains("Secret title"), "{md}");
     }
 
     #[test]

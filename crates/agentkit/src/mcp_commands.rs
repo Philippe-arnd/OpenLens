@@ -119,14 +119,14 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "next_actions",
             effect: Effect::ReadOnly,
-            description: "What to work on next, in one call: the findings of the board (insight cards, the regressed latest release), the most hit error groups, the missed goals and the feature map's errors, deduplicated and ranked by impact × confidence (at most 20). Each action has a stable id, its evidence and links, and a state: new → proposed (an agent proposed it, its ticket is drafted) → approved (a person approved it, or you recorded its issue with `record_ticket`) → shipped (issue closed, seen in a release) → learned (the outcome is measured and in the learning log: improved, worse or inconclusive, with the method), or dismissed (hidden 30 days by a person). The state is kept by OpenLens, not by you: take the top `approved` action (state='approved'), ship it, and read it again to see it move to shipped then learned. `unavailable` names the sources that could not be read.",
-            input_schema: json!({"type":"object","properties":with(json!({"state":{"description":"Only the actions in this state (default: every action but the dismissed ones)","type":"string","enum":["new","proposed","approved","shipped","learned","dismissed"]}}))}),
+            description: "What to work on next, in one call: the recorded findings with a priority or a next step, the findings of the board (insight cards, the regressed latest release), the most hit error groups, the missed goals and the feature map's errors, deduplicated and ranked by impact × confidence (at most 20). Each action has a stable id, its evidence and links, and a state: new → proposed (an agent proposed it, its ticket is drafted) → needs_evidence (a person asked for more in `asked`: answer with `propose_action`) or approved (a person approved it, or you recorded its issue with `record_ticket`) → shipped (issue closed, seen in a release) → learned (the outcome is measured and in the learning log: improved, worse or inconclusive, with the method), or dismissed (hidden 30 days by a person). The state is kept by OpenLens, not by you: take the top `approved` action (state='approved'), ship it, and read it again to see it move to shipped then learned. `unavailable` names the sources that could not be read.",
+            input_schema: json!({"type":"object","properties":with(json!({"state":{"description":"Only the actions in this state (default: every action but the dismissed ones)","type":"string","enum":["new","proposed","needs_evidence","approved","shipped","learned","dismissed"]}}))}),
         },
         ToolSpec {
             name: "propose_action",
             effect: Effect::ReadOnly,
-            description: "Propose to work on a next action (its id from next_actions), with an optional note on what you plan. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing. A dismissed action cannot be proposed until its dismissal ends.",
-            input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500},"prediction":crate::mcp_learnings::prediction()})),"required":["id"]}),
+            description: "Propose to work on a next action (its id from next_actions), with what a person needs to decide: a note on what you plan, the options and their costs, your recommendation, the files it would touch, your prediction. It also answers an action in `needs_evidence`. Its ticket is drafted and kept with the action; nothing is posted to GitHub. A person approves it on the Next actions page; until then it stays `proposed`. OpenLens files nothing: once it is approved, file the issue with your own tools (the drafted Markdown is in `next_actions`, or `ticket_draft`) and record it with `record_ticket`. Proposing again, or an action already further, changes nothing. A dismissed action cannot be proposed until its dismissal ends.",
+            input_schema: json!({"type":"object","properties":with(json!({"id":{"description":"The action's id, from next_actions","type":"string"},"note":{"description":"What you plan to do, kept with the action (at most 500 characters)","type":"string","maxLength":500},"options":{"description":"The ways to act worth choosing between: ship it, a cheaper test, wait for more evidence","type":"array","maxItems":4,"items":{"type":"object","properties":{"what":{"description":"What would be done","type":"string","maxLength":500},"cost":{"description":"What it costs: your estimate, in work or risk","type":"string","maxLength":500}},"required":["what"],"additionalProperties":false}},"recommendation":{"description":"Which option you advise, and why","type":"string","maxLength":500},"paths":{"description":"The files the change would touch, from the repository root: OpenLens adds the features and people that is","type":"array","items":{"type":"string"}},"prediction":crate::mcp_learnings::prediction()})),"required":["id"]}),
         },
         ToolSpec {
             name: "routes",
@@ -745,7 +745,12 @@ pub(crate) fn call(c: &dyn Api, name: &str, args: &Value) -> Option<Result<Value
         "next_actions" => get(c, &query(args, "/next-actions", &["state"])),
         "propose_action" => required(args, "id").and_then(|id| {
             let path = at(args, &format!("/next-actions/{}/propose", enc(&id)));
-            let body = json!({ "note": s(args, "note"), "prediction": args.get("prediction") });
+            let mut body = json!({});
+            for k in ["note", "options", "recommendation", "paths", "prediction"] {
+                if let Some(v) = args.get(k) {
+                    body[k] = v.clone();
+                }
+            }
             send(c, "POST", &path, Some(body))
         }),
         "routes" => routes(c, args),

@@ -36,7 +36,7 @@ impl Shop {
         (host, p)
     }
 
-    fn posts(&self) -> usize {
+    pub(super) fn posts(&self) -> usize {
         let calls = self.calls.lock().unwrap();
         calls.iter().filter(|(m, _)| m == "POST").count()
     }
@@ -149,6 +149,7 @@ async fn propose_approve_then_record_keeps_one_ticket_and_posts_nothing() {
         note: Some("I will look at the replays first".into()),
         prediction: None,
         host: "https://analytics.example".into(),
+        ..ProposeInput::default()
     };
     for _ in 0..2 {
         let a = actions::Propose::run(&h, &Caller::default(), propose())

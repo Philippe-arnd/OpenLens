@@ -143,6 +143,7 @@ async fn a_prediction_is_made_once_and_before_the_change_is_closed() {
         note: None,
         prediction,
         host: String::new(),
+        ..ProposeInput::default()
     };
     let me = Caller::default();
     for _ in 0..2 {
