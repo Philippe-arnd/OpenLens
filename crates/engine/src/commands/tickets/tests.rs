@@ -330,14 +330,15 @@ fn draft_on(day: &str) -> Draft {
     }
 }
 
-/// `closed` lies between the ticket's day and today; a new address or a
-/// new closing day forgets the release found for the old one.
+/// `closed` lies between the ticket's day and today, which may be tomorrow
+/// in UTC (next test); a new address or a new closing day forgets the
+/// release found for the old one.
 #[test]
 fn recording_checks_the_closing_day_and_forgets_the_old_issues_release() {
     let (meta, p) = store();
     let today = d("2026-12-20");
     let a = (1, "https://tracker.example/1".to_owned());
-    for bad in ["2026-11-30", "2026-12-21"] {
+    for bad in ["2026-11-30", "2026-12-22"] {
         let r = record(
             &meta,
             &p,
@@ -380,6 +381,28 @@ fn recording_checks_the_closing_day_and_forgets_the_old_issues_release() {
     let t = record(&meta, &p, draft_on("2026-12-01"), b, None, today).unwrap();
     assert!(t.shipped_in.is_none() && t.closed.is_none());
     assert_eq!(load(&meta, &p).len(), 1, "one ticket for the finding");
+}
+
+/// #1188: an agent ahead of UTC closes an issue on a day UTC has not
+/// reached. It is recorded as closed today, so a release of today ships it.
+#[test]
+fn an_issue_closed_on_the_local_day_ahead_of_utc_is_recorded_as_closed_today() {
+    let (meta, p) = store();
+    let today = d("2026-12-20");
+    let close = |day: &str| {
+        let issue = (1, "https://tracker.example/1".to_owned());
+        record(
+            &meta,
+            &p,
+            draft_on("2026-12-20"),
+            issue,
+            Some(day.into()),
+            today,
+        )
+    };
+    let t = close("2026-12-21").unwrap();
+    assert_eq!(t.closed.as_deref(), Some("2026-12-20"));
+    assert!(close("2026-12-22").is_err(), "no time zone is there yet");
 }
 
 /// Measured tickets do not count toward the limit: only those still

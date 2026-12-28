@@ -199,7 +199,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`, `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed` (the day it was closed, YYYY-MM-DD, in your time zone or UTC), `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
     ),
     (
         "GET",
