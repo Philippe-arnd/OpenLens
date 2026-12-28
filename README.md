@@ -40,6 +40,8 @@ OpenLens captures what happens in your web app: visits, tasks, errors, slow page
 
 Coding agents make changes quickly. Knowing which change to make, and whether it worked, is the hard part. OpenLens follows DMAIC, the Six Sigma loop for improving with data:
 
+<p align="center"><img alt="The DMAIC loop, and who acts at each step. Define: the agent writes the feature map, the person sets the goals. Measure: OpenLens. Analyse: the agent records a finding with its reason. Improve: the person approves, the agent builds. Control: OpenLens measures again, the agent concludes. Then the loop starts again at Define." src="docs/img/dmaic.svg" width="900"></p>
+
 | Step | What happens | Who |
 | --- | --- | --- |
 | **Define** | The **feature map** (`openlens.features.yaml`) says what each feature is for and which event means success. You set goals and targets. | Agent drafts, you choose |
@@ -52,7 +54,7 @@ Nothing wakes the agent by itself: run it on a schedule and after each release (
 
 ## 🤖 Set up by your agent
 
-<p align="center"><img alt="A coding agent connects to OpenLens over MCP with one line, then creates the project, adds the SDK, writes the feature map, backfills history, verifies, and hands over a login link" src="docs/img/agent-setup.svg" width="780"></p>
+<p align="center"><img alt="A coding agent connects to OpenLens over MCP with one line, then creates the project, adds the SDK, writes the feature map, imports the history, verifies the wiring, agrees the alert rules with you, and hands over a login link" src="docs/img/agent-setup.svg" width="780"></p>
 
 Open your server, create your account, and follow **Get started**. It gives you one line to connect your agent (`claude mcp add --transport http openlens https://<server>/mcp …`), a token that is never the admin one, and the prompt to paste. The agent then:
 
@@ -127,7 +129,7 @@ The [self-hosting guide](docs/deploy/README.md) covers requirements, updates, ba
 ## 🔍 How it works
 
 <p align="center">
-  <img alt="Apps send events through the browser or server SDKs to /capture; a write-ahead log becomes daily Parquet files next to a SQLite metadata store; DataFusion and the method turn them into the Focus board, the MCP server and CLI, and the weekly digest, all in one binary" src="docs/img/architecture.svg" width="860">
+  <img alt="Apps send events through the browser or server SDKs to /capture; a write-ahead log becomes daily Parquet files next to a SQLite metadata store; DataFusion and the feature map turn them into the measures behind the Focus board, the MCP server and CLI, and the weekly digest, all in one binary" src="docs/img/architecture.svg" width="860">
 </p>
 
 Events go to a write-ahead log, then to daily Parquet files. SQLite holds the metadata, and DataFusion runs the queries. The dashboard is HTML rendered on the server and works without JavaScript. The dashboard, the CLI and the MCP server run the same commands. More in [architecture](docs/architecture.md) and [decisions](docs/decisions/README.md).

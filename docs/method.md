@@ -4,6 +4,8 @@ See what happens in a web app, decide what to change, and learn whether it worke
 
 **OpenLens measures. The agent analyses and judges. The person decides.**
 
+![The DMAIC loop, and who acts at each step. Define: the agent writes the feature map, the person sets the goals. Measure: OpenLens. Analyse: the agent records a finding with its reason. Improve: the person approves, the agent builds. Control: OpenLens measures again, the agent concludes. Then the loop starts again at Define.](img/dmaic.svg)
+
 | Step | OpenLens | The agent | The person |
 | --- | --- | --- | --- |
 | **Define** | keeps the feature map and the goals | writes the map from the code | sets goals and targets |
