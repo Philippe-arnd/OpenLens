@@ -133,7 +133,7 @@ final class OpenLens
 
     /**
      * Report a server exception. It is sent as `$error` with `$kind: "server"`,
-     * so it is grouped, alerted on and judged per release like a browser
+     * so it is grouped and compared per release like a browser
      * error. `sessionId` and `traceId` come from requestContext($_SERVER);
      * `route` is the route template (`/entries/{id}`), never the raw URL.
      * Never throws.
