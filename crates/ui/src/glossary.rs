@@ -398,7 +398,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "vs baseline",
-        "The difference with the baseline variant, and whether it is significant yet (p < 0.05, at least 30 users each).",
+        "The difference with the baseline variant, and whether it is significant yet (p < 0.05, at least 30 visitors each).",
     ),
 ];
 

@@ -196,3 +196,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-192](D-192.md) | 2026-12-28 | On the board, a feature's people are users, like the active users they are a share of; uses and completed tasks stay on all traffic and say so (#1165) | accepted |
 | [D-193](D-193.md) | 2026-12-28 | Audience and Pages count all visitors and say so; Breakdown and Live show users and all visitors side by side; the API calls the count `all_visitors`; `$server` is in none (#1168) | accepted |
 | [D-194](D-194.md) | 2026-12-28 | A release's rollout share counts every visitor, logged in or not, without the team; its users are those its verdict counts, on Releases and on the board; the API adds `all_visitors` (#1169) | accepted |
+| [D-195](D-195.md) | 2026-12-28 | Journeys, funnels and flag cohorts count users by the one rule; experiment arms count all visitors and say so; one test asks every surface for its users (#1170) | accepted |

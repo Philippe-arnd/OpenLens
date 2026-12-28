@@ -145,11 +145,11 @@ pub fn flag_edit(
                 section.card.wide {
                     h2.violet { (icon("funnel")) "Variants, last 30 days" }
                     div.table-scroll { table.plain {
-                        thead { tr { th { "Variant" } (th_num("Users")) (th_num("Reached value")) (th_def("vs baseline")) (th_num("Sessions with errors")) (th_def("vs baseline")) } }
+                        thead { tr { th { "Variant" } (th_num("All visitors")) (th_num("Reached value")) (th_def("vs baseline")) (th_num("Sessions with errors")) (th_def("vs baseline")) } }
                         tbody { @for r in readout {
                             tr {
-                                th scope="row" { code { (r.variant) } @if r.baseline { " " span.chip { "baseline" } } @if r.users < 30 { " " span.chip { "low sample" } } }
-                                td.num { (compact(r.users)) }
+                                th scope="row" { code { (r.variant) } @if r.baseline { " " span.chip { "baseline" } } @if r.all_visitors < 30 { " " span.chip { "low sample" } } }
+                                td.num { (compact(r.all_visitors)) }
                                 td.num { strong { (pct(r.value_rate)) } }
                                 td.small { (versus(r.baseline, r.value_p, r.value_significant())) }
                                 td.num { (pct(r.error_rate)) }
@@ -157,7 +157,7 @@ pub fn flag_edit(
                             }
                         } }
                     } }
-                    p.muted.small { "Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test; a difference counts when p is under " (readout.first().map_or(0.05, |r| r.alpha)) ", 0.05 shared by the arms compared (Bonferroni). Under 30 users or sessions: too few to tell." }
+                    p.muted.small { "An arm counts everyone who got it, logged in or not. Reached value: a success event of the feature map (any feature use when none is declared). Each arm is compared with the baseline (" code { "control" } ", else the first variant) with a two-proportion test; a difference counts when p is under " (readout.first().map_or(0.05, |r| r.alpha)) ", 0.05 shared by the arms compared (Bonferroni). Under 30 visitors or sessions: too few to tell." }
                 }
             }
             @if !new {

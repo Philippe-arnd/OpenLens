@@ -556,7 +556,7 @@ pub struct Journey {
     pub share: f64,
 }
 
-/// Top 3 paths into the first success of each success event (at most 4
+/// Top 3 paths of users (#1170, D-195) into the first success of each success event (at most 4
 /// events; features sharing an event share its paths):
 /// the last three distinct features a user started in the day before
 /// reaching it for the first time. `sf` is the first use of each feature in
@@ -579,8 +579,10 @@ pub(crate) async fn journeys(
     f: &Filters,
     successes: &[(String, String)],
 ) -> Result<Vec<Journey>> {
+    // The first identified person changes who is a user (D-191): another key.
+    let anyone = crate::any_person(q, project).await?;
     let key = format!(
-        "{}\u{0}{project}\u{0}{f:?}\u{0}{successes:?}",
+        "{}\u{0}{project}\u{0}{anyone}\u{0}{f:?}\u{0}{successes:?}",
         q.root().display()
     );
     if let Some(kept) = journeys_kept(&key) {
@@ -665,7 +667,7 @@ async fn journeys_now(
         .join(", ");
     let rows = firsts.rows_in(f, crate::Span::days(30), &events)?;
     let sql = format!(
-        "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} GROUP BY distinct_id, event), \
+        "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} WHERE {USER} GROUP BY distinct_id, event), \
          sf AS (SELECT session_id, distinct_id, feature, first_ts FROM {sf}), \
          before AS (SELECT f.event AS ev, sf.distinct_id, sf.first_ts AS timestamp, sf.feature AS place FROM sf \
                     JOIN firsts f ON sf.distinct_id = f.distinct_id \
@@ -714,7 +716,8 @@ async fn journeys_now(
 /// Session KPIs of one side of a flag.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CohortStats {
-    /// Distinct users.
+    /// Distinct users of these sessions (identified people, else every
+    /// visitor, D-191); the sessions are everyone's.
     pub users: i64,
     /// Sessions.
     pub sessions: i64,
@@ -869,7 +872,7 @@ pub struct Funnel {
     pub steps: Vec<FunnelStep>,
 }
 
-/// Funnels for up to 4 features that declare 2–8 steps (success appended
+/// Funnels of users (#1170, D-195) for up to 4 features that declare 2–8 steps (success appended
 /// when it is not the last step already).
 pub(crate) async fn funnels(
     q: &QueryEngine,
@@ -887,7 +890,7 @@ pub(crate) async fn funnels(
         // Only the steps' events are read (#502): no step looks at others.
         let names = steps.iter().map(|s| lit(s)).collect::<Vec<_>>().join(", ");
         let mut ctes = vec![format!(
-            "ev AS (SELECT distinct_id, timestamp, event FROM {src} WHERE {w} AND event IN ({names})), \
+            "ev AS (SELECT distinct_id, timestamp, event FROM {src} WHERE {w} AND {USER} AND event IN ({names})), \
              s0 AS (SELECT distinct_id, min(timestamp) AS t, min(timestamp) AS t0 FROM ev WHERE event = {} GROUP BY distinct_id)",
             lit(&steps[0])
         )];

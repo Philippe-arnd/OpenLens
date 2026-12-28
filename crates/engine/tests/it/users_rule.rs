@@ -11,7 +11,8 @@ use openlens_engine::{Board, Filters, History, board, goals};
 use openlens_event::Event;
 use openlens_featuremap::{FeatureMap, parse};
 use openlens_meta::{Meta, Project};
-use openlens_query::QueryEngine;
+use openlens_query::{Limits, QueryEngine};
+use openlens_storage::{FlushPolicy, Writer};
 
 use super::lifecycle::{ev, store};
 
@@ -433,6 +434,15 @@ async fn feature_health_without_login_counts_visitors_but_not_the_server() {
     );
 }
 
+/// Everything within the last 5 minutes, in the same order.
+fn recent(evs: &mut [Event]) {
+    let now = chrono::Utc::now();
+    for e in evs {
+        e.timestamp = now - (now - e.timestamp) / 60;
+        e.received_at = e.timestamp;
+    }
+}
+
 /// #1168: Audience and Pages count all visitors, Breakdown and Live show
 /// users beside them; the team and `$server` are in none.
 #[tokio::test]
@@ -450,12 +460,7 @@ async fn users_and_all_visitors_are_counted_side_by_side() {
         },
     );
     let mut evs = mixed(users, visitors);
-    for e in &mut evs {
-        // Within the last 5 minutes, in the same order.
-        let ago = chrono::Utc::now() - e.timestamp;
-        e.timestamp += ago - ago / 60;
-        e.received_at = e.timestamp;
-    }
+    recent(&mut evs);
     let (_dir, q) = store(&evs);
     let (m, f) = (map(), Filters::default());
     let a = openlens_engine::audience(&q, "p", Some(&m), &f)
@@ -600,4 +605,188 @@ async fn the_team_takes_no_rollout_share_unless_it_is_alone() {
     .await
     .unwrap();
     assert_eq!(d.environments[0].changes, 1, "v1 reached live: {d:?}");
+}
+
+/// #1170: every surface that says "users" gives the same number for the
+/// same people. A new surface that counts users joins this test.
+#[tokio::test]
+async fn every_surface_counts_the_same_users() {
+    let (users, visitors) = (
+        Kind {
+            came: 12,
+            used: 10,
+            done: 4,
+        },
+        Kind {
+            came: 24,
+            used: 20,
+            done: 11,
+        },
+    );
+    let mut evs = mixed(users, visitors);
+    recent(&mut evs);
+    for e in &mut evs {
+        e.flags = Some("beta".into());
+        if e.event != "$identify" {
+            e.properties = r#"{"$variants":"exp=a"}"#.into();
+        }
+    }
+    let host = Mixed::new(&evs);
+    let (q, f) = (&host.query, Filters::default());
+    let mut m = map();
+    m.features[0].steps = vec!["$click".into()];
+    let m = &m;
+    let b = board(q, "p", &f, Some((m, 1))).await.unwrap();
+    let bar = openlens_engine::filter_options(q, "p", &f, Some(m))
+        .await
+        .unwrap();
+    let matrix = openlens_engine::role_matrix(q, "p", m, Some(1), &f)
+        .await
+        .unwrap();
+    let digest = openlens_engine::digest(q, "p", Some((m, 1))).await.unwrap();
+    let audience = openlens_engine::audience(q, "p", Some(m), &f)
+        .await
+        .unwrap();
+    let by_role = openlens_engine::breakdown(q, "p", Some(m), &f, "role")
+        .await
+        .unwrap();
+    let by_feature = openlens_engine::breakdown(q, "p", Some(m), &f, "feature")
+        .await
+        .unwrap();
+    let live = openlens_engine::live(q, "p", Some(m), &f).await.unwrap();
+    let mapped = openlens_engine::map_health(q, "p", m, &f).await.unwrap();
+    let ctx = openlens_engine::feature_context(q, "p", m, &History::default(), &f, "search")
+        .await
+        .unwrap()
+        .unwrap();
+    let map_page = openlens_engine::reads::map_live(q, "p", Some(m)).await;
+    let releases = openlens_engine::releases::releases(q, "p", "UTC", None, &[], &[])
+        .await
+        .unwrap();
+    let input = ReportInput {
+        project: "p".into(),
+        release: "v1".into(),
+        environment: None,
+    };
+    let verdict = ReleaseReport::run(&host, &Caller::default(), input)
+        .await
+        .unwrap();
+    let health = search_health(&host).await;
+    let member = |list: &[openlens_engine::RoleUsers]| {
+        list.iter()
+            .find(|r| r.role.as_deref() == Some("member"))
+            .map_or(0, |r| r.users)
+    };
+    let row = |rows: &[openlens_engine::BreakdownRow], value: &str| {
+        rows.iter()
+            .find(|r| r.value.as_deref() == Some(value))
+            .map_or(0, |r| r.users)
+    };
+    let release = releases.releases.iter().find(|r| r.release == "v1");
+
+    let of_the_app = [
+        ("board, monthly", b.users.mau),
+        ("board, weekly", b.users.wau),
+        ("board, known", b.users.known),
+        ("board, role", member(&b.roles)),
+        ("board, release", b.releases[0].users),
+        ("board, flag", b.flag_cohorts[0].with.users),
+        ("filter bar, role", member(&bar.roles)),
+        ("filter bar, release", bar.releases[0].users),
+        ("who uses what", member(&matrix.roles)),
+        ("digest", digest.users.now),
+        ("audience", audience.users),
+        ("breakdown", row(&by_role, "member")),
+        ("live", live.users_30m),
+        ("live, role", live.roles[0].1),
+        ("releases", release.map_or(0, |r| r.users)),
+        ("release verdict", verdict.current.users),
+        ("feature health, active", health.measures.use_.active),
+        ("feature health, role", health.roles[0].active),
+    ];
+    for (surface, n) in of_the_app {
+        assert_eq!(n, 12, "users of the app: {surface}");
+    }
+
+    let search = b.features.iter().find(|x| x.key == "search").unwrap();
+    let search_map = mapped.features.iter().find(|x| x.key == "search").unwrap();
+    let of_the_feature = [
+        ("board", search.users),
+        ("board, role", b.role_features[0].2),
+        ("board, funnel", b.funnels[0].steps[0].users),
+        ("who uses what", matrix.cells[0].2),
+        ("breakdown", row(&by_feature, "search")),
+        ("live", live.features[0].1),
+        ("feature health", health.measures.use_.users),
+        ("feature health, role", health.roles[0].users),
+        ("map health", search_map.users),
+        ("feature page, role", ctx.roles[0].1),
+        ("feature page, flag", ctx.flags[0].users),
+        ("feature page, release", ctx.releases[0].users),
+        ("feature map page", map_page.uses[0].2),
+    ];
+    for (surface, n) in of_the_feature {
+        assert_eq!(n, 10, "users of the feature: {surface}");
+    }
+
+    let journey = b.journeys.iter().find(|j| j.success == "search_done");
+    let of_the_success = [
+        ("board", search.completed_users),
+        ("board, funnel", b.funnels[0].steps[1].users),
+        ("board, journey", journey.map_or(0, |j| j.users)),
+        (
+            "feature health",
+            health.measures.use_.success.map_or(0, |s| s.0),
+        ),
+        ("map health", search_map.success_users),
+        ("feature page, role", ctx.roles[0].2),
+        ("feature page, flag", ctx.flags[0].success_users),
+        ("feature page, release", ctx.releases[0].success_users),
+    ];
+    for (surface, n) in of_the_success {
+        assert_eq!(n, 4, "users who succeeded: {surface}");
+    }
+
+    // The counts of everyone, side by side: the team and the server in none.
+    let arms = openlens_engine::variant_readout(q, "p", Some(m), &f, "exp", &[])
+        .await
+        .unwrap();
+    let everyone = [
+        ("board", b.users.mau + b.users.anonymous),
+        ("digest", digest.visitors.now),
+        ("audience", audience.all_visitors),
+        ("live", live.all_visitors_30m),
+        ("board, release", b.releases[0].all_visitors),
+        ("releases", release.map_or(0, |r| r.all_visitors)),
+        ("experiment arm", arms[0].all_visitors),
+    ];
+    for (surface, n) in everyone {
+        assert_eq!(n, 36, "all visitors: {surface}");
+    }
+}
+
+/// #1170, D-195: journeys are kept an hour, but not across the first
+/// identified person, who changes who is a user.
+#[tokio::test]
+async fn kept_journeys_are_not_those_of_visitors_once_someone_is_identified() {
+    let all = Kind {
+        came: 5,
+        used: 5,
+        done: 5,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (mut w, _) = Writer::open(dir.path(), FlushPolicy::default()).unwrap();
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let (m, f) = (map(), Filters::default());
+    w.append(&people("anon", all, None)).unwrap();
+    w.flush().unwrap();
+    let before = board(&q, "p", &f, Some((&m, 1))).await.unwrap();
+    assert_eq!(before.journeys[0].users, 5, "visitors are the users");
+    w.append(&[ev("alice", "$identify", "s-alice", 5, "/", "{}")])
+        .unwrap();
+    w.flush().unwrap();
+    // Another engine on the same data: who is identified is read again.
+    let q = QueryEngine::new(dir.path(), Limits::default());
+    let after = board(&q, "p", &f, Some((&m, 1))).await.unwrap();
+    assert!(after.journeys.is_empty(), "{:?}", after.journeys);
 }
