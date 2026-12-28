@@ -75,7 +75,8 @@ async fn vitals_rank_the_worst_page_and_lead_with_its_cause() {
         .iter()
         .find(|c| c.kind == "vital" && c.subject == "LCP")
         .unwrap();
-    assert_eq!((Some(c.a.value), c.b.value), (lcp.p75, 4000.0), "{c:?}");
+    let p75 = b.vitals.iter().find(|v| v.name == "LCP").unwrap().p75;
+    assert_eq!((c.a.value, c.b.value), (p75, 4000.0), "{c:?}");
 }
 
 /// A new SDK: `/pricing`'s hero image starts downloading late (the server
