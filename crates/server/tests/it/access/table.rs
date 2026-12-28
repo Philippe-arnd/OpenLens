@@ -472,6 +472,10 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/p/{project}/actions", Read),
     ("POST", "/p/{project}/actions/{action}/approve", Write),
     ("POST", "/p/{project}/actions/{action}/dismiss", Write),
+    ("GET", "/api/projects/{project}/orders", Api),
+    ("POST", "/p/{project}/orders", Admin),
+    ("POST", "/p/{project}/orders/{order}/revoke", Admin),
+    ("POST", "/p/{project}/orders/runs/{run}/undo", Admin),
     ("GET", "/settings/tokens", Admin),
     // Get started (#777).
     // An admin or an App maintainer (#841): each handler refuses the

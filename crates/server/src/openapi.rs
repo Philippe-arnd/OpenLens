@@ -9,7 +9,10 @@ mod document;
 
 pub(crate) use document::{document, serve};
 
-/// `(method, path, scope, summary)` of every API route.
+mod agents;
+
+/// `(method, path, scope, summary)` of every API route, with those of
+/// [`agents::ROUTES`].
 pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     (
         "GET",
@@ -243,7 +246,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/approvals",
         "write",
-        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
+        "File an approval request (`command`, `input`, `why`): one prepared command (`status_page.set`, `instance_status_page.set`, `alert_channels.add` without key or headers, `announcements.send`, `mood.set`, `orders.set`), checked now, run when an instance admin approves it on the project's Setup progress page. Secrets are refused.",
     ),
     (
         "POST",
@@ -770,12 +773,6 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
-        "/api/projects/{project}/agent-visitors",
-        "read",
-        "The sessions browsing agents made (#1094), over the last `days` (1 to 30, default 30), counted in no number about people. Per agent: its name (the host whose key signed its requests) or `unknown`, `by` (`signature`: verified; `claim`: it says it signed, not verified; `automation`: the browser says it is automated; the last two are hints), its sessions and its task success. `unnamed_controls`: the clicked controls with no accessible name, which an agent or a screen reader cannot tell apart, with their page, a CSS selector, and the clicks of people and agents.",
-    ),
-    (
-        "GET",
         "/api/projects/{project}/live",
         "read",
         "Who is on the app now: users and all visitors of the last 5 and 30 minutes, and per role, release, feature and page `[value, users, all visitors]`.",
@@ -881,24 +878,6 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "/api/projects/{project}/brief",
         "read",
         "The change brief (#1088): what a coding agent reads before it touches a feature (`feature`, a former key counts) or a set of files (`path`, repeated, from the repository root; 100 at most), or both. Files resolve to features through the map's `paths`; a file in none is listed in `unmatched` with the advice to add its folder to a feature's `paths`. For each feature concerned, 5 in full (the feature asked first, then the most files; the others in `also` with their file counts): purpose, owner, outcomes, stage, success event, its health as `features.health` measures it, in counts (users, roles, task completion, sessions with errors, feedback count and mean, Not great answers on its pages, targets, the top 3 frictions with their page, element and one example session; an error's message is left out), the latest releases that changed its code, the tickets that name it, the flags active while it was used, the goals that name it, and `watch`: what the release verdict and the goals will check once the change ships. Counts only: no distinct id, account, email or feedback text. `env` picks the environment (production by default).",
-    ),
-    (
-        "GET",
-        "/api/projects/{project}/evidence/compare",
-        "read",
-        "A comparison readable at any time (#1095): a share before and after a change, with the range of the true difference. Read as often as wanted, the range excludes the true difference in a share `false_alarm` of comparisons at most (0.05 by default). `measure`: `errors`, `task_completion`, `not_great`, `lcp`, `inp` or `cls`; `feature` keeps what happens on it. Give `release` (against the days before it), `flag` with `from` (with it on against the others), or `from` alone (against the days before); `to`, `base_from` and `base_to` choose the days, 90 at most a side. `effect` is the size of change that matters (0.05). Answers both sides, `spread`, `read` (`difference`, `low`, `high`, `excludes_zero`, `evidence`, `p_value`, `size`), `first_excluded`, one entry of `looks` per day and, for a flag, `adjusted`: the same difference less what people already did in the 28 days before (CUPED). Numbers, never a verdict. Counts only.",
-    ),
-    (
-        "GET",
-        "/api/projects/{project}/evidence/chart",
-        "read",
-        "A control chart (#1096): a measure per period, with the limits of its normal variation learnt from a baseline. `measure` is one of `evidence/compare`'s, or `active_users`; `feature` keeps what happens on it. `period_days` is 1 to 28 (what fits the app's rhythm by default), counted from a Monday; `from` is the first day watched, `to` the last read, `baseline` the periods before `from` (12, 4 at least). Rules: `sigmas` (3), `run` (8 points on one side; 0 for none), `trend` (0). A share gets a p′ chart, whose limits follow each period's size; a number gets an individuals chart. Answers `points` with their limits, `outside`, `runs`, `trends`, and `false_alarms`, the chance that these rules show something when nothing changed, rule by rule. Numbers, never a verdict. Counts only.",
-    ),
-    (
-        "GET",
-        "/api/projects/{project}/evidence/budget",
-        "read",
-        "What the traffic can teach about a change before it ships (#1100). `measure` is one of `evidence/compare`'s; `feature` the one the change touches; `effect` the size expected (0.05), `days` the days available (28, 365 at most), `false_alarm` (0.05), `power` the chance to see a real change of that size (0.8), `rollout` the share of people given the flag (0.5). Answers `traffic`, and `ways` to measure it, the quickest first (`flag`, `flag_adjusted` with CUPED, `flag_everyone`, `release`, `answers`, `read_sessions`), each with `detectable`, the smallest change it shows in `days`, and `days_needed` for `effect`. `measurable` is false when no test of the measure sees `effect` in `days`, and `summary` says so. Counts only.",
     ),
     (
         "GET",

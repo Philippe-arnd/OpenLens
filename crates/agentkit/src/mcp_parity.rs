@@ -65,6 +65,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("rules.pause", "set_alert_rule"),
     ("rules.remove", "set_alert_rule"),
     ("rules.restore", "set_alert_rule"),
+    // Standing orders (#1090): read here, proposed with `request_approval`.
+    ("orders.list", "standing_orders"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),
@@ -228,6 +230,11 @@ const PENDING: &[&str] = &[
     // The mood check changes what the app's users see (#1083, D-177): an
     // agent files it with `request_approval`, a person approves it.
     "mood.set",
+    // What OpenLens may do alone (#1090, D-234): only an admin signed in
+    // to the dashboard switches an order on, stops it or undoes a run.
+    "orders.set",
+    "orders.revoke",
+    "orders.undo",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind

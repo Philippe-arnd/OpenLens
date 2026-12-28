@@ -39,6 +39,7 @@ fn not_found() -> Response {
 pub(crate) async fn page(
     crate::access::Signed(v): crate::access::Signed,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
     let Some(p) = state.project(&id).await else {
@@ -48,10 +49,16 @@ pub(crate) async fn page(
         project: p.id.clone(),
         state: None,
     };
+    let orders =
+        crate::orders::view(&state, &headers, &p.id).unwrap_or_else(|e| openlens_ui::OrdersView {
+            unavailable: Some(e.to_string()),
+            ..openlens_ui::OrdersView::default()
+        });
+    let orders = openlens_ui::orders_section(&info(&p), &orders);
     match cmd::Next::run(&state, &Caller::default(), input).await {
         Ok(out) => html_page(
             StatusCode::OK,
-            openlens_ui::next_actions(&info(&p), &out, v.admin),
+            openlens_ui::next_actions(&info(&p), &out, v.admin, &orders),
         ),
         Err(e) => html_page(
             StatusCode::SERVICE_UNAVAILABLE,

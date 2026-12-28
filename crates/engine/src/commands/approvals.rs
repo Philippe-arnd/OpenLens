@@ -2,7 +2,8 @@
 //! in one click. An agent files a request holding one fully prepared
 //! engine command from a fixed allow-list ([`ALLOWED`]), only what makes
 //! something public or sends data outside: the status pages, an alert
-//! channel without its key or headers, sending announcements. The input
+//! channel without its key or headers, sending announcements, the mood
+//! check, a standing order (which no token may approve, #1090). The input
 //! is checked by the target command's own checks when it is filed, and
 //! again when it is approved. Only an instance admin (admin of every
 //! project) lists and decides requests.
@@ -346,6 +347,8 @@ impl Command for Decide {
                 outcome: "Declined: nothing was changed.".into(),
             });
         }
+        // Before the request is taken: a refused caller spends nothing.
+        allowed::may_approve(caller, &request.command)?;
         // The state may have changed since it was filed.
         if let Err(e) = allowed::prepare(host, &p, &request.command, &request.input) {
             take(meta, &p.id, &request.id, now)?;

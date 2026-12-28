@@ -19,6 +19,7 @@ mod mcp_evidence;
 mod mcp_files;
 mod mcp_findings;
 mod mcp_maintenance;
+mod mcp_orders;
 mod mcp_profile;
 mod mcp_reading;
 mod mcp_schema;

@@ -62,6 +62,8 @@ mod replay_story;
 pub use replay_story::ReplayView;
 mod my_tokens;
 mod next_actions;
+mod orders;
+pub use orders::{OrderRule, OrdersView, orders_section};
 mod palette_script;
 mod password_toggle;
 mod player_assets;

@@ -87,8 +87,9 @@ fn row(a: &Action, pid: &str, admin: bool) -> Markup {
     }
 }
 
-/// The page: the ranked actions, with Approve and Dismiss for admins.
-pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool) -> Markup {
+/// The page: the ranked actions, with Approve and Dismiss for admins,
+/// then the standing orders ([`orders_section`]).
+pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool, orders: &Markup) -> Markup {
     let cols: Vec<crate::tables::Col<'_>> = [
         crate::tables::Col::Shown("Action"),
         crate::tables::Col::Shown("From"),
@@ -139,6 +140,7 @@ pub fn next_actions(p: &ProjectInfo<'_>, v: &NextActions, admin: bool) -> Markup
                 }
                 .render())
             }
+            (orders)
         },
     )
 }
