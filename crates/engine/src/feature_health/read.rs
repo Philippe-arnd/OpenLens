@@ -67,7 +67,8 @@ pub(crate) async fn pages(
         .collect())
 }
 
-/// Who used it and the app, and who reached `success`, now and before.
+/// Its users and those of the app, and who reached `success`, now and
+/// before ([`USER`], #1167); its uses, visitors' included.
 pub(crate) async fn usage(
     q: &QueryEngine,
     project: &str,
@@ -83,12 +84,13 @@ pub(crate) async fn usage(
         None => "NULL".to_owned(),
     };
     let sql = format!(
-        "SELECT count(DISTINCT CASE WHEN timestamp >= {cut} THEN distinct_id END) AS active, \
-         count(DISTINCT CASE WHEN timestamp < {cut} THEN distinct_id END) AS prev_active, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
-         count(DISTINCT CASE WHEN timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
-         count(DISTINCT CASE WHEN timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success \
+        "SELECT count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} THEN distinct_id END) AS active, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} THEN distinct_id END) AS prev_active, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND feature = {k} THEN distinct_id END) AS users, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND feature = {k} THEN distinct_id END) AS prev_users, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp >= {cut} AND event = {ok} THEN distinct_id END) AS success, \
+         count(DISTINCT CASE WHEN {USER} AND timestamp < {cut} AND event = {ok} THEN distinct_id END) AS prev_success, \
+         sum(CASE WHEN timestamp >= {cut} AND feature = {k} THEN 1 ELSE 0 END) AS uses \
          FROM {src} WHERE {w}"
     );
     let r = q.sql(project, &sql).await?;
@@ -98,6 +100,7 @@ pub(crate) async fn usage(
         prev_users: int(&row, "prev_users"),
         active: int(&row, "active"),
         prev_active: int(&row, "prev_active"),
+        uses: int(&row, "uses"),
         success: success.map(|_| (int(&row, "success"), int(&row, "prev_success"))),
     })
 }
@@ -178,7 +181,7 @@ pub(crate) async fn errors(
     })
 }
 
-/// Per role: who used it and who used the app, most users first.
+/// Per role: its users and those of the app, most users first.
 pub(crate) async fn roles(
     q: &QueryEngine,
     project: &str,
@@ -191,7 +194,7 @@ pub(crate) async fn roles(
     let sql = format!(
         "SELECT role, count(DISTINCT distinct_id) AS active, \
          count(DISTINCT CASE WHEN feature = {k} THEN distinct_id END) AS users \
-         FROM {src} WHERE {w} AND role IS NOT NULL GROUP BY role \
+         FROM {src} WHERE {w} AND {USER} AND role IS NOT NULL GROUP BY role \
          ORDER BY users DESC, active DESC, role LIMIT {MAX_ROLES}"
     );
     Ok(q.sql(project, &sql)
@@ -288,14 +291,13 @@ pub(crate) async fn speed(
         .filter(|(_, n)| *n > 0);
 
     // The part of LCP that weighs most in each page's slow measurements.
-    let min = crate::insights::MIN_GROUP;
     let mut measured: BTreeMap<String, Lcp> = BTreeMap::new();
     for r in &rows {
         let (Some(path), Some(p75)) = (text(r, "path"), part(r, "p75")) else {
             continue;
         };
         let timed = int(r, "timed");
-        let phase = if timed >= min {
+        let phase = if timed > 0 {
             PHASES
                 .iter()
                 .filter(|p| p.vital == "LCP")
@@ -321,8 +323,7 @@ pub(crate) async fn speed(
     let by_ttfb: Vec<String> = measured
         .iter()
         .filter(|(_, m)| {
-            matches!(rate(Some(m.p75), m.n), "poor" | "needs-improvement")
-                && m.phase == Some("ttfb")
+            matches!(rate(Some(m.p75)), "poor" | "needs-improvement") && m.phase == Some("ttfb")
         })
         .map(|(p, _)| p.clone())
         .collect();
@@ -333,7 +334,7 @@ pub(crate) async fn speed(
         .map(|(path, events)| {
             let m = measured.get(path);
             let (p75, samples) = m.map_or((None, 0), |m| (Some(m.p75), m.n));
-            let rating = rate(p75, samples);
+            let rating = rate(p75);
             let cause = m
                 .filter(|_| matches!(rating, "poor" | "needs-improvement"))
                 .map(|m| {

@@ -162,6 +162,7 @@ pub fn overview(h: &Value) -> Value {
         "audience_note": h["audience_note"],
         "score": h["score"],
         "coverage": h["coverage"],
+        "coverage_range": h["coverage_range"],
         "features": h["features"],
         "areas": h["areas"],
         "ladder": h["ladder"],
@@ -236,6 +237,21 @@ pub fn kpi_report(b: &Value, breakdown: Value) -> Value {
     if !b["plans"].is_null() {
         report["plans"] = b["plans"].clone();
         report["plan_rule"] = json!("plan at event time");
+    }
+    // What OpenLens sees (#1099, D-241): the period, without its days and
+    // with its five most served pages (the board has them all).
+    if !b["capture_coverage"].is_null() {
+        let mut c = b["capture_coverage"].clone();
+        if let Some(o) = c.as_object_mut() {
+            o.remove("days");
+        }
+        let listed = c["pages"].as_array().map_or(0, Vec::len);
+        if let Some(pages) = c["pages"].as_array_mut() {
+            pages.truncate(5);
+        }
+        let more = c["pages_more"].as_u64().unwrap_or(0);
+        c["pages_more"] = json!(more + listed.saturating_sub(5) as u64);
+        report["capture_coverage"] = c;
     }
     // How people feel (#1118, D-178): only when the mood check asked
     // someone or got an answer.
@@ -374,7 +390,12 @@ impl Command for KpiReport {
     type Output = Value;
 
     async fn run<H: Host>(host: &H, caller: &Caller, input: KpiInput) -> Result<Value, Error> {
-        let b = board(host, &input.project, &input.filters).await?;
+        let p = project(host, &input.project).await?;
+        let (b, shape) = futures::join!(
+            board(host, &input.project, &input.filters),
+            super::usage::short(host, &p, &input.filters)
+        );
+        let b = b?;
         let breakdown = match input.by {
             Some(by) => {
                 // The breakdown reads its own fixed windows, whatever the
@@ -397,7 +418,14 @@ impl Command for KpiReport {
             }
             None => Value::Null,
         };
-        Ok(kpi_report(&b, breakdown))
+        let mut report = kpi_report(&b, breakdown);
+        // The shape of use (#1105, D-227), over its own period: beside
+        // the KPIs, so a failure is said and takes nothing down.
+        report["use_shape"] = match shape {
+            Ok(s) => as_value(&s)?,
+            Err(e) => json!({ "unavailable": e.to_string() }),
+        };
+        Ok(report)
     }
 }
 

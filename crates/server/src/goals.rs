@@ -35,7 +35,7 @@ pub(crate) async fn hourly(state: &AppState, p: &openlens_meta::Project, alert: 
     cmd::close_periods(&state.meta, &p.id, &ev);
 }
 
-/// The last hourly snapshot: (objectives at risk, goal lines with status).
+/// The last hourly snapshot: (objectives missed, goal lines with status).
 pub(crate) fn snapshot(state: &AppState, project: &str) -> (Vec<String>, Vec<(String, String)>) {
     cmd::snapshot(&state.meta, project)
 }

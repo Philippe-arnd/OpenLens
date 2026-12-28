@@ -5,8 +5,10 @@
 
 mod access;
 mod accounts;
+mod agent_visitors;
 mod alert_channels;
 mod alert_routing;
+mod alert_rules;
 mod alert_send;
 mod alerts;
 mod allowlist;
@@ -61,10 +63,12 @@ mod network;
 mod next_actions;
 mod oidc;
 mod openapi;
+mod orders;
 mod otlp;
 mod password;
 mod portfolio;
 mod privacy;
+mod probes;
 mod proxies;
 mod purge;
 pub use purge::sweep_deleted_projects;
@@ -83,11 +87,13 @@ mod serve;
 mod settings;
 mod setup;
 mod share;
+mod signed_agent;
 mod slo;
 mod status_page;
 mod storage;
 mod stored_urls;
 mod streamed;
+mod subscriptions;
 mod subtraction;
 mod surveys;
 mod tickets;
@@ -214,6 +220,8 @@ pub fn router(state: AppState) -> Router {
         .merge(instance_status_page::routes())
         .merge(check_ins::routes())
         .merge(alert_channels::routes())
+        .merge(alert_rules::routes())
+        .merge(orders::routes())
         .merge(capacity::routes())
         .merge(portfolio::routes())
         .merge(setup::routes())
@@ -222,6 +230,7 @@ pub fn router(state: AppState) -> Router {
         .merge(feedback::routes())
         .merge(findings::routes())
         .merge(accounts::routes())
+        .merge(subscriptions::routes())
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are
         // merged after this layer, so their responses stay as they were.
@@ -450,7 +459,7 @@ async fn run_jobs(state: AppState, digest: Job, digest_first: Duration) {
             }
         }
     });
-    // Alerts: every minute; probes can be slow, so each round is its own task.
+    // Alerts: every minute; a round can be slow, so each is its own task.
     let st = state.clone();
     let mut t = every(Duration::from_secs(60), Duration::from_secs(60));
     tokio::spawn(async move {
@@ -839,6 +848,20 @@ pub fn network_for_tests(state: &mut AppState, reach: fn() -> bool) {
     });
 }
 
+/// Make `ask` answer the uptime checks (`(ok, status, ms, error)` for an
+/// address), on a server that always has a network (tests).
+#[doc(hidden)]
+pub fn probe_for_tests(
+    state: &mut AppState,
+    ask: fn(&str) -> (bool, Option<u16>, Option<i64>, Option<String>),
+) {
+    state.caches = Arc::new(cache::Caches {
+        probes: probes::Probes::asking(ask),
+        network: network::Network::asking(|| true),
+        ..cache::Caches::default()
+    });
+}
+
 /// Run one feedback themes pass now (tests; the server runs it every 10
 /// minutes by itself).
 #[doc(hidden)]
@@ -875,133 +898,4 @@ pub(crate) fn short_hash(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod jobs_tests {
-    #![allow(clippy::unwrap_used)]
-    use std::sync::{Arc, Mutex};
-    use std::time::Duration;
-
-    #[tokio::test]
-    async fn closed_days_are_rolled_up_a_few_per_pass() {
-        let dir = tempfile::tempdir().unwrap();
-        let meta = openlens_meta::Meta::in_memory().unwrap();
-        let project = meta.create_project("Rolled", None).unwrap();
-        let (mut writer, _) =
-            openlens_storage::Writer::open(dir.path(), openlens_storage::FlushPolicy::default())
-                .unwrap();
-        let now: chrono::DateTime<chrono::Utc> = "2026-03-20T12:00:00Z".parse().unwrap();
-        let evs: Vec<_> = (0..10)
-            .map(|d| {
-                let t = now - chrono::Duration::days(d);
-                openlens_event::Event {
-                    uuid: format!("0191f0c0-0000-7000-8000-{d:012}"),
-                    project: project.id.clone(),
-                    event: "$pageview".into(),
-                    distinct_id: "u1".into(),
-                    session_id: None,
-                    timestamp: t,
-                    received_at: t,
-                    url: None,
-                    path: None,
-                    feature: None,
-                    role: None,
-                    account: None,
-                    plan: None,
-                    environment: "production".into(),
-                    release: None,
-                    flags: None,
-                    properties: "{}".into(),
-                }
-            })
-            .collect();
-        writer.append(&evs).unwrap();
-        writer.flush().unwrap();
-        let state = crate::AppState {
-            meta: Arc::new(meta),
-            writer: Arc::new(Mutex::new(writer)),
-            query: openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default()),
-            data_dir: dir.path().to_path_buf(),
-            admin_token_hash: "x".into(),
-            session_key: "k".into(),
-            boards: Default::default(),
-            flushing: Default::default(),
-            metrics: Default::default(),
-            disk_space: crate::disk_space,
-            session_gen: Default::default(),
-            caches: Default::default(),
-        };
-        // Ten days of events: today and yesterday are not closed yet.
-        // A test erasing elsewhere in this process can make a pass skip a
-        // day (it is redone next pass): count over passes.
-        let first = super::roll_up(&state, now).await;
-        assert!(first <= super::ROLLUPS_PER_PASS);
-        let mut total = first;
-        for _ in 0..5 {
-            total += super::roll_up(&state, now).await;
-        }
-        assert_eq!(total, 8);
-        assert_eq!(super::roll_up(&state, now).await, 0);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_hung_digest_never_holds_up_the_flush() {
-        let dir = tempfile::tempdir().unwrap();
-        let meta = openlens_meta::Meta::in_memory().unwrap();
-        let policy = openlens_storage::FlushPolicy {
-            max_events: 1,
-            max_age: Duration::from_millis(100),
-        };
-        let (writer, _) = openlens_storage::Writer::open(dir.path(), policy).unwrap();
-        let state = crate::AppState {
-            meta: Arc::new(meta),
-            writer: Arc::new(Mutex::new(writer)),
-            query: openlens_query::QueryEngine::new(dir.path(), openlens_query::Limits::default()),
-            data_dir: dir.path().to_path_buf(),
-            admin_token_hash: "x".into(),
-            session_key: "k".into(),
-            boards: Default::default(),
-            flushing: Default::default(),
-            metrics: Default::default(),
-            disk_space: crate::disk_space,
-            session_gen: Default::default(),
-            caches: Default::default(),
-        };
-        // The digest starts at once and never finishes, like an SMTP
-        // server that accepts the connection and never answers.
-        tokio::spawn(super::run_jobs(
-            state.clone(),
-            |_| Box::pin(std::future::pending()),
-            Duration::ZERO,
-        ));
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let ev = openlens_event::Event {
-            uuid: "0191f0c0-0000-7000-8000-000000000001".into(),
-            project: "p1".into(),
-            event: "$pageview".into(),
-            distinct_id: "u1".into(),
-            session_id: None,
-            timestamp: chrono::Utc::now(),
-            received_at: chrono::Utc::now(),
-            url: None,
-            path: None,
-            feature: None,
-            role: None,
-            account: None,
-            plan: None,
-            environment: "production".into(),
-            release: None,
-            flags: None,
-            properties: "{}".into(),
-        };
-        state.writer.lock().unwrap().append(&[ev]).unwrap();
-        // The flush job ticks every 2 s: within 5 s the event is in Parquet.
-        let mut flushed = false;
-        for _ in 0..50 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            if state.writer.lock().unwrap().buffered() == 0 {
-                flushed = true;
-                break;
-            }
-        }
-        assert!(flushed, "the flush waited for the digest");
-    }
-}
+mod jobs_tests;

@@ -77,6 +77,16 @@ export function authorLabel(up: Labelled[]): string {
   return "";
 }
 
+/** What [`unnamed`] reads of a control. */
+export type Control = Pick<ParentNode, "querySelector"> & { matches(selector: string): boolean };
+
+/** Whether a clicked control has no name an agent or a screen reader could
+ * read (#1094, D-233): no `name` (its text, or its author label), no
+ * labelling element, no labelled part. */
+export function unnamed(el: Control, name: string): boolean {
+  return !name && !el.matches("[aria-labelledby]") && !el.querySelector("[aria-label],[title],[alt]");
+}
+
 /**
  * A short CSS selector for `el`: up to 3 steps, stopping at an id, cut to
  * [`MAX_SELECTOR`] characters. No text, no attribute value. Under

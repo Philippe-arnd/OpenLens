@@ -2,7 +2,8 @@
 //! paid → retained / churned, with fixed definitions (docs/kpis.md).
 //!
 //! A stage shows only when its data exists: visitors when the window has
-//! anonymous traffic, activated when the map declares success events,
+//! anonymous traffic, invited when a new account accepted an invitation
+//! (`invite_accepted`, #1103), activated when the map declares success events,
 //! paid when someone pays (their plan resolves to a paid plan of the
 //! map's `plans:`, #714; without `plans:`, a success event carries
 //! revenue), retention when the window ends now. An internal tool,
@@ -18,15 +19,13 @@
 //! window (or, without `plans:`, the success events), the payers.
 
 use chrono::{DateTime, Utc};
+use openlens_event::invite::ACCEPTED;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::board_people::People;
-use crate::{
-    Filters, NOT_SERVER, Result, Span, any_person, before, identified, int, lit, lookups, source,
-    text,
-};
+use crate::{Filters, NOT_SERVER, Result, Span, USER, before, int, lit, lookups, source, text};
 
 /// What the lifecycle is split by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +71,7 @@ impl By {
 /// One stage of the lifecycle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Stage {
-    /// `visitor`, `account`, `activated`, `paid` or `retained`.
+    /// `visitor`, `account`, `invited`, `activated`, `paid` or `retained`.
     pub key: &'static str,
     /// People at this stage.
     pub people: i64,
@@ -180,6 +179,7 @@ struct Counts {
     cookieless: i64,
     linked: i64,
     accounts: i64,
+    invited: i64,
     activated: i64,
     paid: i64,
     judged: i64,
@@ -196,6 +196,7 @@ impl Counts {
         self.cookieless += o.cookieless;
         self.linked += o.linked;
         self.accounts += o.accounts;
+        self.invited += o.invited;
         self.activated += o.activated;
         self.paid += o.paid;
         self.judged += o.judged;
@@ -212,6 +213,7 @@ impl Counts {
 struct Present {
     visitors: bool,
     cookieless: bool,
+    invited: bool,
     activated: bool,
     paid: bool,
     retention: bool,
@@ -236,6 +238,12 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
         key: "account",
         people: c.accounts,
     });
+    if p.invited {
+        stages.push(Stage {
+            key: "invited",
+            people: c.invited,
+        });
+    }
     if p.activated {
         stages.push(Stage {
             key: "activated",
@@ -296,8 +304,6 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
 pub(crate) struct Reads<'a> {
     /// The event source (the map's roles and features).
     pub src: &'a str,
-    /// Who is a user (`identified`).
-    pub ident: &'a str,
     /// The board's people rows.
     pub people: &'a People<'a>,
     /// The declared success events, as SQL literals joined by commas
@@ -323,7 +329,7 @@ pub(crate) async fn compute(
 ) -> Result<Lifecycle> {
     let rows = r.people.rows_in(f, span)?;
     let w = f.clause_span(span, now)?;
-    let (src, ident) = (r.src, r.ident);
+    let src = r.src;
     let start = before(now, span.start);
     let until = if span.end > 0 {
         format!(" AND s.signup < {}", before(now, span.end))
@@ -386,13 +392,15 @@ pub(crate) async fn compute(
     };
     let accounts_sql = format!(
         "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts, sum(successes) AS successes{in_rows} \
-         FROM {rows} WHERE {ident} GROUP BY distinct_id){keyed}, \
+         FROM {rows} WHERE {USER} GROUP BY distinct_id){keyed}, \
          s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons), \
          l AS (SELECT DISTINCT a.person FROM (SELECT DISTINCT distinct_id FROM raw_events \
                WHERE {w} AND distinct_id IN (SELECT anon FROM person_aliases)) r \
                JOIN person_aliases a ON a.anon = r.distinct_id), \
-         pay AS ({payers}) \
+         pay AS ({payers}), \
+         inv AS (SELECT DISTINCT distinct_id FROM {src} WHERE {w} AND event = '{ACCEPTED}') \
          SELECT {key} AS g, count(*) AS accounts, \
+         sum(CASE WHEN inv.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS invited, \
          sum(CASE WHEN x.successes > 0 THEN 1 ELSE 0 END) AS activated, \
          sum(CASE WHEN pay.distinct_id IS NOT NULL THEN 1 ELSE 0 END) AS paid, \
          sum(CASE WHEN l.person IS NOT NULL THEN 1 ELSE 0 END) AS linked, \
@@ -401,6 +409,7 @@ pub(crate) async fn compute(
          sum(CASE WHEN s.signup < {churn_cut} AND x.last_ts < {churn_cut} THEN 1 ELSE 0 END) AS churned \
          FROM x JOIN s ON s.person = x.distinct_id{join_k} \
          LEFT JOIN pay ON pay.distinct_id = x.distinct_id LEFT JOIN l ON l.person = x.distinct_id \
+         LEFT JOIN inv ON inv.distinct_id = x.distinct_id \
          WHERE s.signup >= {start}{until} GROUP BY 1"
     );
     // The existing base (#1006, D-159): people who signed up before the
@@ -409,7 +418,7 @@ pub(crate) async fn compute(
     let existing_sql = (span.end == 0).then(|| {
         format!(
             "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts{in_rows} \
-             FROM {rows} WHERE {ident} GROUP BY distinct_id){keyed}, \
+             FROM {rows} WHERE {USER} GROUP BY distinct_id){keyed}, \
              s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons) \
              SELECT {key} AS g, count(*) AS active, \
              sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
@@ -422,7 +431,7 @@ pub(crate) async fn compute(
     // anonymous id its user); the server's daily cookieless ids start
     // with `ck_` (#273).
     let visitors_sql = format!(
-        "WITH x AS (SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({ident}) AND {NOT_SERVER} \
+        "WITH x AS (SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({USER}) AND {NOT_SERVER} \
          GROUP BY distinct_id){keyed} \
          SELECT {key} AS g, count(*) AS visitors, \
          sum(CASE WHEN starts_with(x.distinct_id, 'ck_') THEN 1 ELSE 0 END) AS cookieless \
@@ -463,6 +472,7 @@ pub(crate) async fn compute(
             .entry(text(row, "g").unwrap_or_default())
             .or_default();
         c.accounts += int(row, "accounts");
+        c.invited += int(row, "invited");
         c.activated += int(row, "activated");
         c.paid += int(row, "paid");
         c.linked += int(row, "linked");
@@ -493,6 +503,7 @@ pub(crate) async fn compute(
         visitors: total.visitors + total.linked > 0,
         // Most never-linked visitors carry the server's daily ids.
         cookieless: total.cookieless * 2 > total.visitors,
+        invited: total.invited > 0,
         activated: !r.success_list.is_empty(),
         paid: paid_any? > 0,
         retention: span.end == 0,
@@ -554,7 +565,6 @@ pub async fn lifecycle(
     let back = (span.start / 86_400 + 2).max(90);
     let m = map.map(|(m, _)| m);
     let src = source(m);
-    let ident = identified(any_person(q, project).await?);
     let rolled = crate::board_people::rolled_days_back(
         q,
         project,
@@ -591,7 +601,6 @@ pub async fn lifecycle(
     };
     let reads = Reads {
         src: &src,
-        ident,
         people: &people,
         success_list: &success_list,
         churn_days: m.map_or(14, |m| i64::from(m.churn_days())),

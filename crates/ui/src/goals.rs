@@ -97,7 +97,7 @@ fn goal_tone(good: bool, bad: bool) -> &'static str {
     } else if bad {
         "tag tone-bad"
     } else {
-        "tag tone-warn"
+        "tag"
     }
 }
 
@@ -105,7 +105,7 @@ fn goal_tone(good: bool, bad: bool) -> &'static str {
 /// the trend, guardrails and what moved it.
 fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
     let g = &r.goal;
-    let gap = r.current.map(|c| g.target - c);
+    let gap = r.gap;
     let id = format!("goal-{}", g.id);
     html! {
         article.card.pad.stack.goal aria-labelledby=(id) {
@@ -129,7 +129,7 @@ fn goal_card(pid: &str, r: &GoalRow, admin: bool) -> Markup {
             @if gap.is_some() || r.projected.is_some() {
                 p.small.muted {
                     @if let Some(gp) = gap { "Gap " (kpi_fmt(gp.abs(), r.share)) }
-                    @if let Some(pj) = r.projected { @if gap.is_some() { " · " } "trend at the deadline " (kpi_fmt(pj, r.share)) }
+                    @if let Some(pj) = r.projected { @if gap.is_some() { " · " } "straight line at the deadline " (kpi_fmt(pj, r.share)) }
                 }
             }
             (goal_chart(r))
@@ -210,7 +210,7 @@ fn set_goal(pid: &str, choices: &[GoalChoice], deadline: &str) -> Markup {
                     }
                 }
             }
-            p.muted.small { "Status: on track when the straight line through the releases (or the weeks, for KPIs without a per-release value) reaches the target by the deadline, at risk when it misses by less than 10% of the target, not enough data under three points, no trend yet for the visitor → account rate, which has no weekly series." }
+            p.muted.small { "Reached: the value now is at the target. Missed: the deadline is over and it is not. Until then the goal is open: the straight line through the releases (or the weeks, for KPIs without a per-release value) shows where it would be at the deadline, from three points on." }
         }
     }
 }
@@ -246,7 +246,7 @@ pub fn goals(
             div.board.people {
                 div.page-head { div {
                     h1 { "Goals" }
-                    p { "Where we want each number to be, by when, and whether the trend gets there. Targets are suggested from the releases so far; one click sets them." }
+                    p { "Where we want each number to be, by when, and where the trend leads. Targets are suggested from the releases so far; one click sets them." }
                 } }
                 @if !open.is_empty() {
                     section.card.pad.stack aria-labelledby="obj-h" {
@@ -264,7 +264,7 @@ pub fn goals(
                                 @if admin { a.btn.ghost href=(crate::detail::confirm_item_href(&page, Confirm::Remove, &o.objective.id)) { "Remove…" } }
                             }
                         }
-                        p.muted.small { "An objective takes the status of its weakest key result, and is archived with the final values when its period ends." }
+                        p.muted.small { "An objective is missed when one of its key results is, reached when all are, and is archived with the final values when its period ends." }
                     }
                 }
                 @if rows.is_empty() {
@@ -294,7 +294,7 @@ pub fn goals(
                             label: "Set an objective",
                             action: &format!("/p/{}/objectives", p.id),
                             submit: "Set the objective",
-                            note: html! { "It takes the status of its weakest key result." },
+                            note: html! { "It is reached when every key result is." },
                             open: false,
                         },
                         html! {

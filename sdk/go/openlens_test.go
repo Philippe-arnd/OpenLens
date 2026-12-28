@@ -39,7 +39,7 @@ func TestBatchesAndFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ol.Identify("u1", Traits{Role: "admin"})
+	ol.Identify("u1", Traits{Role: "admin", Seats: 12})
 	ol.Capture("u1", "invoice_sent", nil)
 	ol.Feature("u1", "export", nil)
 	ol.Shutdown()
@@ -56,7 +56,7 @@ func TestBatchesAndFlags(t *testing.T) {
 	}
 	p0 := batch[0].(map[string]any)["properties"].(map[string]any)
 	p1 := batch[1].(map[string]any)["properties"].(map[string]any)
-	if p0["$role"] != "admin" || p1["$release"] != "v9" || p1["$lib"] != "go" {
+	if p0["$role"] != "admin" || p0["$seats"] != float64(12) || p1["$release"] != "v9" || p1["$lib"] != "go" {
 		t.Fatalf("properties %v %v", p0, p1)
 	}
 	if !ol.IsEnabled(context.Background(), "beta", "u1", Traits{Role: "admin"}) {
@@ -65,6 +65,24 @@ func TestBatchesAndFlags(t *testing.T) {
 	if ol.IsEnabled(context.Background(), "beta", "u2", Traits{Role: "member"}) {
 		t.Fatal("beta should be off for member")
 	}
+}
+
+func TestAIOutcomeCarriesLabelsAndItsSession(t *testing.T) {
+	ol, err := New(Config{Host: "http://127.0.0.1:9", Key: "pk_t", Timeout: time.Second, FlushInterval: time.Minute, OnError: func(error) {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ol.AIOutcome("u1", "summary", "edited", AIAnswer{PromptVersion: "v2", SessionID: "s-1"})
+	ol.mu.Lock()
+	ev := ol.queue[0]
+	ol.mu.Unlock()
+	if ev.Event != "$ai_outcome" || ev.SessionID != "s-1" || ev.Properties["$outcome"] != "edited" || ev.Properties["$prompt_version"] != "v2" {
+		t.Fatalf("event %v", ev)
+	}
+	if _, ok := ev.Properties["$model"]; ok {
+		t.Fatal("no model was given")
+	}
+	ol.Shutdown()
 }
 
 func TestNeverPanicsWhenDown(t *testing.T) {
@@ -132,6 +150,59 @@ func TestCheckIn(t *testing.T) {
 	defer mu.Unlock()
 	if errs < 1 {
 		t.Fatal("the refusal goes to OnError")
+	}
+}
+
+func TestSubscription(t *testing.T) {
+	var mu sync.Mutex
+	var paths, auth []string
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		auth = append(auth, r.Header.Get("authorization")+r.Header.Get("x-openlens-key"))
+		bodies = append(bodies, b)
+		n := len(bodies)
+		mu.Unlock()
+		if n > 1 {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+		}
+	}))
+	defer srv.Close()
+	errs := 0
+	cfg := Config{Host: srv.URL, Key: "pk_t", Environment: "production", FlushInterval: time.Minute, OnError: func(error) { mu.Lock(); errs++; mu.Unlock() }}
+	bare, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bare.Shutdown()
+	cfg.Token, cfg.Project = "olt_t", "shop"
+	ol, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ol.Shutdown()
+	ctx := context.Background()
+	change := SubscriptionChange{Account: "acme", Amount: 49.9, Currency: "EUR", Status: "active", Seats: 3}
+	if !ol.Subscription(ctx, change) {
+		t.Fatal("the first call should succeed")
+	}
+	if ol.Subscription(ctx, change) || bare.Subscription(ctx, change) {
+		t.Fatal("a refusal and a missing token report false")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || errs != 2 {
+		t.Fatalf("%d sent, %d errors", len(bodies), errs)
+	}
+	if paths[0] != "/api/projects/shop/subscriptions" || auth[0] != "Bearer olt_t" {
+		t.Fatalf("request %q %q", paths[0], auth[0])
+	}
+	b := bodies[0]
+	if len(b) != 6 || b["account"] != "acme" || b["amount"] != 49.9 || b["seats"] != float64(3) || b["environment"] != "production" {
+		t.Fatalf("body %v", b)
 	}
 }
 

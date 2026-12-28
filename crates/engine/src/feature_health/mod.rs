@@ -1,38 +1,17 @@
-//! Feature health (#1062, D-169): one verdict in words for a feature,
-//! from its adoption, the errors on its pages, where people struggle on it
-//! (the frictions of its recorded sessions, D-155), the speed of its pages
-//! and what its users said. Slowness is explained by its cause.
+//! Feature health (#1062, #1147, D-215): the measures of a feature, each
+//! with its sample and how it moved: who uses it, the errors on its pages,
+//! where people struggle on it (the frictions of its recorded sessions,
+//! D-155), the speed of its pages with the cause of a slow one, what its
+//! users said and how they feel (#1120).
 //!
-//! This file is pure: the measures in, the verdict, its reasons and the
-//! five signals out, with a sixth, how people feel on its pages, when they
-//! asked (#1120): said, never weighed in the verdict (#1084, question 6).
-//! [`read`] gathers the measures; the command `features.health` runs both.
+//! No verdict: a feature is not *painful* or *broken* here (D-200). What
+//! is said is counted, and a quality target of the map (#1078, D-173) is
+//! met, missed or not checked, because the owner set that bar. The agent
+//! reads the numbers and concludes.
 //!
-//! Fixed rules (D-014), in this order, the first that holds wins:
-//!
-//! 1. **Not enough data**: fewer than [`MIN_ACTIVE`] people used the app
-//!    in the last 30 days (a solo audience proves nothing);
-//! 2. **Unused**: nobody used the feature in the last 30 days;
-//! 3. **Not enough data**: fewer than [`MIN_USERS`] people used it;
-//! 4. **Broken**: its success event stopped (at least [`MIN_USERS`] people
-//!    reached it in the 30 days before, none now), or at least
-//!    [`BROKEN_ERRORS`] of its sessions hit an error on its pages (from
-//!    [`MIN_SESSIONS`] sessions). A feature the map says is retiring is
-//!    not broken because its success stopped (#1080, D-172);
-//! 5. **Used but painful**: any one of at least [`PAINFUL_ERRORS`] of its
-//!    sessions with an error on its pages (from [`MIN_SESSIONS`]); a
-//!    friction touching at least [`frictions::CARD_SESSIONS`] recorded
-//!    sessions and [`frictions::CARD_SHARE`] of its page's; a page whose
-//!    main content shows *poor* (LCP p75, from
-//!    [`crate::insights::MIN_GROUP`] measurements); a mean rating under
-//!    [`PAINFUL_RATING`] from [`MIN_RATINGS`] ratings;
-//! 6. **Healthy** otherwise, saying which signals could not be checked.
-//!
-//! A feature with quality targets in the map (#1078, D-173) is held to
-//! them: a target replaces only the rule it matches (`error_free_sessions`
-//! the [`PAINFUL_ERRORS`] rule, `lcp_p75_ms` the poor-page rule, `rating`
-//! the [`PAINFUL_RATING`] rule), and a missed `completion` or `inp_p75_ms`
-//! makes it used but painful too. See [`targets`].
+//! This file is pure: the measures in, the facts, the missed targets and
+//! the signals out. [`read`] gathers the measures; the command
+//! `features.health` runs both.
 
 use serde::Serialize;
 
@@ -52,20 +31,6 @@ pub const DAYS: i64 = 30;
 /// Frictions are read over this many days: recordings are kept 30 days,
 /// and the window before must fit in them too (D-155).
 pub const FRICTION_DAYS: i64 = frictions::MAX_DAYS;
-/// Fewer people than this used the app: not enough data.
-pub const MIN_ACTIVE: i64 = 3;
-/// Fewer people than this used the feature: not enough data.
-pub const MIN_USERS: i64 = 3;
-/// The error rules need this many sessions that used it.
-pub const MIN_SESSIONS: i64 = 10;
-/// From this share of its sessions with an error on its pages: broken.
-pub const BROKEN_ERRORS: f64 = 0.5;
-/// From this share: used but painful.
-pub const PAINFUL_ERRORS: f64 = 0.05;
-/// A mean rating under this is painful...
-pub const PAINFUL_RATING: f64 = 3.0;
-/// ... from this many ratings.
-pub const MIN_RATINGS: i64 = 5;
 /// The pages of a feature listed, most used first.
 pub const MAX_PAGES: usize = 8;
 /// The friction groups listed.
@@ -73,60 +38,21 @@ pub const MAX_GROUPS: usize = 5;
 /// The roles listed.
 pub const MAX_ROLES: usize = 6;
 
-/// The verdict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    /// Too few people to judge.
-    NotEnoughData,
-    /// Nobody used it.
-    Unused,
-    /// Its success stopped, or most of its sessions hit an error.
-    Broken,
-    /// Used, but errors, frictions, a slow page or poor ratings hurt.
-    #[serde(rename = "used_but_painful")]
-    Painful,
-    /// Nothing stands out.
-    Healthy,
-}
-
-impl Verdict {
-    /// In words.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::NotEnoughData => "Not enough data",
-            Self::Unused => "Unused",
-            Self::Broken => "Broken",
-            Self::Painful => "Used but painful",
-            Self::Healthy => "Healthy",
-        }
-    }
-
-    /// Its tone: `good`, `warn`, `bad` or `muted`.
-    #[must_use]
-    pub const fn tone(self) -> &'static str {
-        match self {
-            Self::NotEnoughData | Self::Unused => "muted",
-            Self::Broken => "bad",
-            Self::Painful => "warn",
-            Self::Healthy => "good",
-        }
-    }
-}
-
 /// Who used it, last [`DAYS`] days and the [`DAYS`] before.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Use {
-    /// People who used it.
+    /// Users who used it (identified people, else every visitor, D-191).
     pub users: i64,
     /// The days before.
     pub prev_users: i64,
-    /// People who used the app.
+    /// Users of the app.
     pub active: i64,
     /// The days before.
     pub prev_active: i64,
-    /// People who reached its success event, now and before; none
+    /// Its events, visitors' included: a feature only visitors use has 0
+    /// users and some uses.
+    pub uses: i64,
+    /// Users who reached its success event, now and before; none
     /// without one declared.
     pub success: Option<(i64, i64)>,
 }
@@ -183,8 +109,8 @@ pub struct Struggle {
     /// The frictions of `touched` per kind, most first.
     #[serde(skip)]
     pub kinds: Vec<(Kind, usize)>,
-    /// Its groups, ranked (D-155), all of them: the verdict reads each,
-    /// the answer keeps [`MAX_GROUPS`].
+    /// Its groups, ranked (D-155), all of them: the answer keeps
+    /// [`MAX_GROUPS`].
     pub groups: Vec<Group>,
     /// What the groups were computed over, in words.
     pub note: String,
@@ -213,7 +139,8 @@ pub struct PageHealth {
     pub p75: Option<f64>,
     /// Measurements behind it.
     pub samples: i64,
-    /// good / needs-improvement / poor, `too_few`, `not measured` or
+    /// good / needs-improvement / poor (the public Web Vitals ratings,
+    /// whatever the sample: read `samples`), `not measured` or
     /// [`NOT_READ`].
     pub rating: &'static str,
     /// Why it is slow, when it is and the measurements say.
@@ -231,12 +158,12 @@ pub struct PageHealth {
 /// A page's rating when its speed could not be read.
 pub const NOT_READ: &str = "not read";
 
-/// A measure that could not be read right now (#1062): the others still
-/// judge, and it is said under *Not checked*, never read as fine or zero.
+/// A measure that could not be read right now (#1062): it is said under
+/// *Not checked*, never read as fine or zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unread {
-    /// Who used it and the app: no verdict without it.
+    /// Who used it and the app.
     Adoption,
     /// The sessions with an error on its pages.
     Errors,
@@ -295,7 +222,7 @@ pub struct Said {
     pub latest: Option<String>,
 }
 
-/// What the verdict is made of. `None`: that signal could not be read.
+/// What the answer is made of. `None`: that signal could not be read.
 #[derive(Debug, Clone, Default)]
 pub struct Measures {
     /// Adoption.
@@ -314,8 +241,7 @@ pub struct Measures {
     pub roles: Vec<RoleUse>,
     /// What could not be read; its measure above is then empty.
     pub unread: Vec<Unread>,
-    /// The map says it is retiring (#1080, D-172): its success event
-    /// stopping is not a break, and a fall in use is not a warning.
+    /// The map says it is retiring (#1080, D-172): said with its use.
     pub retiring: bool,
     /// Its tasks, with a success event declared and read.
     pub completion: Option<Completion>,
@@ -323,11 +249,14 @@ pub struct Measures {
     pub targets: openlens_featuremap::Targets,
     /// How people feel on its pages (#1120), last [`DAYS`] days against
     /// the [`DAYS`] before; none when its pages never asked or it could
-    /// not be read. It never weighs in the verdict.
+    /// not be read.
     pub mood: Option<crate::mood_score::MoodScore>,
+    /// What becomes of its AI answers (#1101), last [`DAYS`] days; none
+    /// without an `$ai_outcome`. It never weighs in the verdict.
+    pub ai: Option<crate::ai_outcomes::AiFeature>,
 }
 
-/// One of the five signals, ready to print: a tile.
+/// One of the signals, ready to print: a tile.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Signal {
     /// What it is: Used by, Sessions with errors, Struggle, Speed, Feedback.
@@ -338,10 +267,10 @@ pub struct Signal {
     pub change: String,
     /// One line of context.
     pub detail: String,
-    /// `good`, `warn`, `bad` or `muted`.
+    /// `good` or `bad` when a target of the map is met or missed, or when
+    /// the public Web Vitals ratings say so (`warn` between); else
+    /// `muted`: OpenLens does not judge the number.
     pub tone: &'static str,
-    /// It weighs in the verdict.
-    pub counts: bool,
 }
 
 /// A feature's health.
@@ -353,22 +282,18 @@ pub struct FeatureHealth {
     pub name: String,
     /// The environment read.
     pub environment: String,
-    /// The verdict.
-    pub verdict: Verdict,
-    /// In words.
-    pub label: &'static str,
-    /// Its tone.
-    pub tone: &'static str,
-    /// One sentence: why.
+    /// One sentence: who uses it, and how it does against its targets.
     pub summary: String,
-    /// Each rule that holds, with its window.
-    pub reasons: Vec<String>,
-    /// The signals that could not be checked, and why.
+    /// The targets of the map it misses, each with its value and sample.
+    pub missed: Vec<String>,
+    /// What was measured, in sentences, each with its sample and window.
+    pub facts: Vec<String>,
+    /// What could not be checked, and why.
     pub unchecked: Vec<String>,
     /// The measures that could not be read right now.
     pub unread: Vec<Unread>,
     /// Adoption, errors, struggle, speed, feedback; then how people feel
-    /// on its pages when they asked (#1120), which never counts.
+    /// on its pages when they asked (#1120).
     pub signals: Vec<Signal>,
     /// Where people struggle on it, ranked, with example sessions.
     pub frictions: Vec<Group>,
@@ -384,7 +309,7 @@ pub struct FeatureHealth {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<TargetCheck>,
     /// The targets its last [`DAYS`] days support, each stricter than the
-    /// bar it has today: what an agent may propose to write into the map.
+    /// one it has: what an agent may propose to write into the map.
     #[serde(skip_serializing_if = "openlens_featuremap::Targets::is_empty")]
     pub target_drafts: openlens_featuremap::Targets,
     /// The windows, in words.
@@ -411,6 +336,9 @@ pub struct MeasuresOut {
     /// How people feel on its pages (#1120); absent when they never asked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<crate::mood_score::MoodScore>,
+    /// What becomes of its AI answers (#1101); absent when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ai: Option<crate::ai_outcomes::AiFeature>,
 }
 
 /// `x` as a whole percentage.
@@ -425,20 +353,6 @@ fn pct1(x: f64) -> String {
     } else {
         pct(x)
     }
-}
-
-/// "one session in three" for shares between a tenth and a half.
-fn one_in(share: f64) -> Option<String> {
-    const WORDS: [&str; 9] = [
-        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-    ];
-    if !(0.095..=0.5).contains(&share) {
-        return None;
-    }
-    let n = (1.0 / share).round() as usize;
-    WORDS
-        .get(n.checked_sub(2)?)
-        .map(|w| format!("one session in {w}"))
 }
 
 /// A page's slowness in words, from the dominant part of its slow LCP
@@ -512,23 +426,10 @@ pub fn slow_cause(
     }
 }
 
-/// The rating of an LCP p75 from `samples` measurements.
+/// The public rating of an LCP p75, whatever its sample.
 #[must_use]
-pub fn rate(p75: Option<f64>, samples: i64) -> &'static str {
-    match p75 {
-        None => "not measured",
-        Some(_) if samples < crate::insights::MIN_GROUP => crate::vitals::TOO_FEW,
-        Some(v) => crate::vitals::rating("LCP", v),
-    }
-}
-
-/// The first group that makes it painful, if any.
-fn painful_group(groups: &[Group]) -> Option<&Group> {
-    groups.iter().find(|g| {
-        g.kind != Kind::Idle
-            && g.sessions >= frictions::CARD_SESSIONS
-            && g.share >= frictions::CARD_SHARE
-    })
+pub fn rate(p75: Option<f64>) -> &'static str {
+    p75.map_or("not measured", |v| crate::vitals::rating("LCP", v))
 }
 
 /// What a group is, in a few words: "Dead clicks on “Continue”".
@@ -540,269 +441,179 @@ pub fn group_words(g: &Group) -> String {
     }
 }
 
-/// The adoption phrase that opens the summary.
-fn adoption(u: &Use) -> String {
-    let share = (u.active > 0).then_some(u.users as f64 / u.active as f64);
-    match share {
-        Some(s) if s >= 0.5 => "Most people use it".to_owned(),
-        Some(s) => format!("Used by {} of active users", pct(s)),
-        None => format!("Used by {} people", u.users),
-    }
+/// `n` with `one` or `many`: "1 person", "12 people".
+fn count(n: i64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// `s` with its first letter in capitals.
-fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
-}
-
-/// The groups listed: the first [`MAX_GROUPS`], and the one that makes
-/// it painful in the last place when it ranks below them.
-fn shown(mut groups: Vec<Group>) -> Vec<Group> {
-    let at = groups
-        .iter()
-        .position(|g| painful_group(std::slice::from_ref(g)).is_some());
-    if let Some(i) = at.filter(|i| *i >= MAX_GROUPS) {
-        groups.swap(MAX_GROUPS - 1, i);
-    }
-    groups.truncate(MAX_GROUPS);
-    groups
-}
-
-/// The check of `measure` among `checks`.
-fn check<'a>(checks: &'a [TargetCheck], measure: &str) -> Option<&'a TargetCheck> {
-    checks.iter().find(|c| c.measure == measure)
-}
-
-/// Judge `name` (`key`) from `m`, read in `environment`.
-#[must_use]
-pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHealth {
+/// Who uses it, in one sentence without its full stop.
+fn adoption(m: &Measures) -> String {
     let u = &m.use_;
-    // The bar of each rule: its target where the map sets one (D-173).
-    let bar = targets::Bar::of(&m.targets);
-    let mut checks = targets::checks(&m);
-    let mut reasons: Vec<String> = Vec::new();
-    // The few words of each reason, for the summary.
-    let mut short: Vec<String> = Vec::new();
-    let mut unchecked: Vec<String> = Vec::new();
+    let retiring = if m.retiring {
+        "; the map says it is retiring"
+    } else {
+        ""
+    };
+    if u.users == 0 {
+        // Uses without a user are visitors' (#1167).
+        let who = if u.uses > 0 {
+            "Only visitors who are not logged in"
+        } else {
+            "Nobody"
+        };
+        return format!("{who} used it in the last {DAYS} days{retiring}");
+    }
+    let share = if u.active > 0 {
+        format!(" ({})", pct(u.users as f64 / u.active as f64))
+    } else {
+        String::new()
+    };
+    format!(
+        "{} of {} used it in the last {DAYS} days{share}{retiring}",
+        u.users,
+        count(u.active, "active user", "active users")
+    )
+}
 
+/// How it does against its targets, to end the summary; empty without one.
+fn against_targets(checks: &[TargetCheck]) -> String {
+    let n = checks.len();
+    let of = |state: &str| checks.iter().filter(|c| c.state == state).count();
+    let (met, missed) = (of(targets::MET), of(targets::MISSED));
+    let words = match (n, met, missed) {
+        (0, _, _) => return String::new(),
+        (1, 1, _) => "it meets its target".to_owned(),
+        (1, _, 1) => "it misses its target".to_owned(),
+        (1, _, _) => "its target could not be checked".to_owned(),
+        _ => {
+            let mut parts = vec![format!("{met} of its {n} targets met")];
+            if missed > 0 {
+                parts.push(format!("{missed} missed"));
+            }
+            if n > met + missed {
+                parts.push(format!("{} not checked", n - met - missed));
+            }
+            parts.join(", ")
+        }
+    };
+    format!("; {words}")
+}
+
+/// What was measured, in sentences: its success event, the errors on its
+/// pages, its first friction, its slowest page and its ratings.
+fn facts(m: &Measures) -> Vec<String> {
     let lost = |x: Unread| m.unread.contains(&x);
-    let no_errors = lost(Unread::Errors);
-    let err_share = m
-        .errors
-        .share()
-        .filter(|_| m.errors.sessions >= MIN_SESSIONS && !no_errors);
-    if !no_errors
-        && m.errors.sessions > 0
-        && m.errors.sessions < MIN_SESSIONS
-        && bar.error_free().is_none()
-    {
-        unchecked.push(format!(
-            "Errors: only {} sessions used it, {MIN_SESSIONS} are needed.",
+    let mut out = Vec::new();
+    if let Some((now, before)) = m.use_.success.filter(|_| !lost(Unread::Adoption)) {
+        out.push(format!(
+            "{} reached its success event in the last {DAYS} days, {before} in the {DAYS} days before.",
+            count(now, "person", "people")
+        ));
+    }
+    if let Some(s) = m.errors.share().filter(|_| !lost(Unread::Errors)) {
+        let before = m.errors.prev_share().map_or_else(String::new, |p| {
+            format!("; {} in the {DAYS} days before", pct1(p))
+        });
+        out.push(format!(
+            "{} of the sessions that used it hit an error on its pages ({} of {}, last {DAYS} days{before}).",
+            pct1(s),
+            m.errors.with_errors.min(m.errors.sessions),
             m.errors.sessions
         ));
     }
-    let stopped = u
-        .success
-        .filter(|(now, before)| !m.retiring && *now == 0 && *before >= MIN_USERS);
-    let slow_page = m.pages.iter().find(|p| bar.slow(p));
-    let group = m.struggle.as_ref().and_then(|s| painful_group(&s.groups));
-    let rated = m
-        .said
-        .as_ref()
-        .filter(|s| s.rated >= MIN_RATINGS)
-        .and_then(|s| s.mean.map(|mean| (mean, s.rated)));
+    if let Some(g) = m.struggle.as_ref().and_then(|s| s.groups.first()) {
+        let page = g.page.as_deref().unwrap_or(frictions::BEFORE_FIRST_PAGE);
+        out.push(format!(
+            "{} on {page}: {} recorded, {} of the page's (last {FRICTION_DAYS} days).",
+            group_words(g),
+            count(
+                i64::try_from(g.sessions).unwrap_or(i64::MAX),
+                "session",
+                "sessions"
+            ),
+            pct(g.share)
+        ));
+    }
+    let slowest = m
+        .pages
+        .iter()
+        .filter_map(|p| Some((p, p.p75?)))
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((p, v)) = slowest {
+        let why = p
+            .cause
+            .as_ref()
+            .map_or_else(String::new, |c| format!(". {}", c.sentence));
+        out.push(format!(
+            "On {}, one visit in four waits {} or more for the main content ({}, last {DAYS} days){why}.",
+            p.path,
+            crate::vitals::show("LCP", v),
+            count(p.samples, "measurement", "measurements")
+        ));
+    }
+    if let Some((mean, n)) = m.said.as_ref().and_then(|s| Some((s.mean?, s.rated))) {
+        out.push(format!(
+            "Users rate it {mean:.1} out of 5 ({}, last {DAYS} days).",
+            count(n, "rating", "ratings")
+        ));
+    }
+    out
+}
 
-    let verdict = if lost(Unread::Adoption) {
-        reasons.push(
-            "Who used it could not be read right now: no verdict without it. Reload in a moment."
-                .to_owned(),
-        );
-        Verdict::NotEnoughData
-    } else if u.active < MIN_ACTIVE {
-        reasons.push(format!(
-            "Only {} people used the app in the last {DAYS} days: too few to judge.",
-            u.active
-        ));
-        Verdict::NotEnoughData
-    } else if u.users == 0 {
-        reasons.push(format!(
-            "Nobody used it in the last {DAYS} days{}.",
-            if m.retiring {
-                ", as expected: it is retiring"
-            } else {
-                ""
-            }
-        ));
-        Verdict::Unused
-    } else if u.users < MIN_USERS {
-        reasons.push(format!(
-            "Only {} {} used it in the last {DAYS} days: too few to judge.",
-            u.users,
-            if u.users == 1 { "person" } else { "people" }
-        ));
-        Verdict::NotEnoughData
-    } else {
-        let mut broken = false;
-        if let Some((_, before)) = stopped {
-            reasons.push(format!(
-                "Its success event stopped: {before} people reached it in the {DAYS} days before, none in the last {DAYS} days."
-            ));
-            short.push("nobody reaches its success event any more".to_owned());
-            broken = true;
-        }
-        if let Some((reason, few)) = check(&checks, "completion").and_then(targets::missed) {
-            reasons.push(reason);
-            short.push(few);
-        }
-        if let Some(s) = err_share.filter(|s| bar.errors_painful(*s) || *s >= BROKEN_ERRORS) {
-            let target = bar
-                .error_free()
-                .filter(|_| bar.errors_painful(s))
-                .map_or_else(String::new, |t| {
-                    format!(
-                        "; its target is {} of sessions without an error",
-                        targets::show("error_free_sessions", t)
-                    )
-                });
-            reasons.push(format!(
-                "{} of the sessions that used it hit an error on its pages ({} of {}, last {DAYS} days){target}.",
-                pct1(s),
-                m.errors.with_errors,
-                m.errors.sessions
-            ));
-            short.push(one_in(s).map_or_else(
-                || format!("{} of its sessions hit an error", pct1(s)),
-                |w| format!("{w} hits an error"),
-            ));
-            broken |= s >= BROKEN_ERRORS;
-        }
-        if let Some(g) = group {
-            let page = g.page.as_deref().unwrap_or(frictions::BEFORE_FIRST_PAGE);
-            reasons.push(format!(
-                "{} on {page} in {} of its recorded sessions (last {FRICTION_DAYS} days).",
-                group_words(g),
-                pct(g.share)
-            ));
-            short.push(format!("people struggle on {page}"));
-        }
-        if let Some(p) = slow_page {
-            let v = p
-                .p75
-                .map(|v| crate::vitals::show("LCP", v))
-                .unwrap_or_default();
-            let why = p
-                .cause
-                .as_ref()
-                .map_or_else(String::new, |c| format!(": {}", c.sentence.to_lowercase()));
-            let above = bar.lcp_ms.map_or_else(String::new, |t| {
-                format!(", above its target of {}", targets::show("lcp_p75_ms", t))
-            });
-            reasons.push(format!(
-                "On {}, one visit in four waits {v} or more for the main content{above}{why} (last {DAYS} days).",
-                p.path
-            ));
-            short.push(format!("{} is slow", p.path));
-        }
-        if let Some((reason, few)) = check(&checks, "inp_p75_ms").and_then(targets::missed) {
-            reasons.push(reason);
-            short.push(few);
-        }
-        if let Some((mean, n)) = rated.filter(|(mean, _)| bar.rating_painful(*mean)) {
-            let under = m.targets.rating.map_or_else(String::new, |t| {
-                format!(", under its target of {}", targets::show("rating", t))
-            });
-            reasons.push(format!(
-                "Users rate it {mean:.1} out of 5{under} ({n} ratings, last {DAYS} days)."
-            ));
-            short.push(format!("users rate it {mean:.1} / 5"));
-        }
-        if broken {
-            Verdict::Broken
-        } else if reasons.is_empty() {
-            Verdict::Healthy
-        } else {
-            Verdict::Painful
-        }
-    };
+/// The answer for `name` (`key`) from `m`, read in `environment`.
+#[must_use]
+pub fn describe(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHealth {
+    let lost = |x: Unread| m.unread.contains(&x);
+    let checks = targets::checks(&m);
+    let missed: Vec<String> = checks.iter().filter_map(targets::missed).collect();
 
     // What could not be checked, said rather than read as fine.
-    let judged = !matches!(verdict, Verdict::NotEnoughData | Verdict::Unused);
-    if !judged {
-        // Too few people, or nobody: no target is judged either.
-        for c in &mut checks {
-            c.state = targets::UNCHECKED;
-            c.why = None;
-        }
+    let mut unchecked: Vec<String> = m.unread.iter().map(|x| x.sentence().to_owned()).collect();
+    match &m.struggle {
+        None => unchecked.push("Struggle: the recordings could not be read.".to_owned()),
+        Some(s) if s.seen == 0 => unchecked.push(format!(
+            "Struggle: no recorded session saw it in the last {FRICTION_DAYS} days."
+        )),
+        Some(_) => {}
     }
-    unchecked.extend(
-        m.unread
-            .iter()
-            .filter(|x| **x != Unread::Adoption)
-            .map(|x| x.sentence().to_owned()),
-    );
-    if judged {
-        match &m.struggle {
-            None => unchecked.push("Struggle: the recordings could not be read.".to_owned()),
-            Some(s) if s.seen == 0 => unchecked.push(format!(
-                "Struggle: no recorded session saw it in the last {FRICTION_DAYS} days."
-            )),
+    if !lost(Unread::Speed) && m.speed.is_none() {
+        unchecked.push(format!(
+            "Speed: no page speed measured on its pages in the last {DAYS} days."
+        ));
+    }
+    if m.targets.rating.is_none() {
+        match &m.said {
+            None => unchecked.push("Feedback: it could not be read right now.".to_owned()),
+            Some(s) if s.rated == 0 => {
+                unchecked.push(format!("Feedback: no rating in the last {DAYS} days."));
+            }
             Some(_) => {}
         }
-        if !lost(Unread::Speed)
-            && bar.lcp_ms.is_none()
-            && m.speed.is_none_or(|(_, n)| n < crate::insights::MIN_GROUP)
-        {
-            unchecked.push("Speed: too few page speed measurements on its pages.".to_owned());
-        }
-        if rated.is_none() && m.targets.rating.is_none() {
+    }
+    for c in checks.iter().filter(|c| c.state == targets::UNCHECKED) {
+        if let Some(why) = &c.why {
             unchecked.push(format!(
-                "Feedback: fewer than {MIN_RATINGS} ratings in the last {DAYS} days."
+                "{} target ({}): {why}.",
+                c.label,
+                targets::show(c.measure, c.target)
             ));
         }
-        // A target on too small a sample: not checked, never met.
-        for c in checks.iter().filter(|c| c.state == targets::UNCHECKED) {
-            if let Some(why) = &c.why {
-                unchecked.push(format!(
-                    "{} target ({}): {why}.",
-                    c.label,
-                    targets::show(c.measure, c.target)
-                ));
-            }
-        }
     }
-    let met = !checks.is_empty() && checks.iter().all(|c| c.state == targets::MET);
 
-    let summary = match verdict {
-        Verdict::NotEnoughData | Verdict::Unused => reasons.first().cloned().unwrap_or_default(),
-        Verdict::Broken => format!("{}.", capital(&short.join(", and "))),
-        Verdict::Painful => format!("{}, but {}.", adoption(u), short.join(" and ")),
-        Verdict::Healthy if met => format!(
-            "{}; it meets {}, and nothing stands out in its errors, frictions, speed or feedback.",
-            adoption(u),
-            if checks.len() == 1 {
-                "its target".to_owned()
-            } else {
-                format!("its {} targets", checks.len())
-            }
-        ),
-        Verdict::Healthy => format!(
-            "{}; nothing stands out in its errors, frictions, speed or feedback.",
-            adoption(u)
-        ),
-    };
-
-    let signals = signals::signals(&m, verdict, slow_page, &bar);
-    let target_drafts = if judged {
-        targets::draft(&m)
+    let summary = if lost(Unread::Adoption) {
+        format!(
+            "Who used it could not be read right now{}.",
+            against_targets(&checks)
+        )
     } else {
-        openlens_featuremap::Targets::default()
+        format!("{}{}.", adoption(&m), against_targets(&checks))
     };
-    let pages = m.pages;
+    let facts = facts(&m);
+    let signals = signals::signals(&m, &checks);
+    let target_drafts = targets::draft(&m);
     let (frictions, frictions_note, struggle) = match m.struggle {
         Some(s) => (
-            shown(s.groups),
+            s.groups.into_iter().take(MAX_GROUPS).collect(),
             Some(s.note),
             Some((s.seen, s.touched, s.touched_before)),
         ),
@@ -812,17 +623,15 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
         feature: key.to_owned(),
         name: name.to_owned(),
         environment: environment.to_owned(),
-        verdict,
-        label: verdict.label(),
-        tone: verdict.tone(),
         summary,
-        reasons,
+        missed,
+        facts,
         unchecked,
         unread: m.unread,
         signals,
         frictions,
         frictions_note,
-        pages,
+        pages: m.pages,
         roles: m.roles,
         measures: MeasuresOut {
             use_: m.use_,
@@ -832,6 +641,7 @@ pub fn judge(key: &str, name: &str, environment: &str, m: Measures) -> FeatureHe
             feedback: m.said,
             completion: m.completion,
             mood: m.mood,
+            ai: m.ai,
         },
         targets: checks,
         target_drafts,

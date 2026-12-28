@@ -184,13 +184,13 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "goals",
                 effect: Effect::ReadOnly,
-                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, on track, at risk, off track), guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
+                description: "Goals on KPIs and objectives: value now, target, deadline, status (reached, missed, open or not measured), the gap to the target and the projection at the deadline, guardrails and whether they are breached, what moved each goal (releases with their effect, flag/survey/map changes and notes since it was set), suggested targets per KPI, and `not_available`: the business KPIs this project cannot set a goal on yet, with why.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "set_goal",
                 effect: Effect::Additive,
-                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
+                description: "Set a goal: a KPI, a target in its units, and a deadline or a number of releases. The business KPIs (revenue, recurring_revenue, paid_conversion, signup_rate, weekly_retention, feature_adoption:<feature key>, and not_great or not_great:<feature> for the mood check, lower is better) are offered only when their data exists: `goals` lists those not available, and a refused one says why. Optional guardrails: KPIs that must not get worse.",
                 input_schema: json!({"type":"object","properties":with(json!({
                     "kpi":{"description":"The KPI key, from the suggestions of `goals`, or success:<feature>","type":"string"},
                     "target":{"description":"The value to reach, in the KPI's units (a share as 0 to 1)","type":"number"},
@@ -203,7 +203,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "releases",
                 effect: Effect::ReadOnly,
-                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day, first and last seen, users, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison.",
+                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day's visitors, first and last seen, users, all visitors, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment's releases (default: every environment)","type":"string"}}))}),
             },
             ToolSpec {
@@ -257,7 +257,7 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "verify",
                 effect: Effect::ReadOnly,
-                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, verdicts present), each with how to turn it on; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
+                description: "Wiring checklist: events arrive, users identified with a role, release tagged, map pushed, events per feature, and `visitor linked to the person` (sends a test page view and identify, marked internal, in development; waits up to 45 s; says when the project has a single production host). Each failing check carries its fix. Also `release_layers`: which release layers are active (build fingerprint seen, deploy hook configured, releases recorded, verdicts present), each with how to turn it on, and `capture_coverage`, the share of the pages the server served that a browser reported; the deploy hook and recorded releases are `optional` (they add deploy times and release notes) and never affect `ok`.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
@@ -269,19 +269,19 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "digest",
                 effect: Effect::ReadOnly,
-                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus the top 3 insight cards and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`), as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order: what needs attention first) and one Markdown with a section per project.",
+                description: "This week vs last week (active users: the identified people; visitors: everyone who came, logged in or not; sessions, errors, completed tasks per feature) plus the top 3 insight cards and, when the mood check asked someone, `mood` (how people feel: the net score with its range, as in `kpi_report`), and `use_shape` (who came and who left), as JSON and ready-to-send Markdown. With `project`, that project's digest. Without it, every project the token may see (#717): one project's digest when it sees one; with two or more, `projects` (one entry each, in the `portfolio` order: what needs attention first) and one Markdown with a section per project.",
                 input_schema: json!({"type":"object","properties":proj}),
             },
             ToolSpec {
                 name: "kpi_report",
                 effect: Effect::ReadOnly,
-                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users, sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'. When the mood check asked someone, also `mood`: how people feel over the period (answers per level, `answer_rate`; `net`: the share of great minus the share of not great, −100 to +100, with its 95% range `low`..`high`, null below `needed` answers: not enough to tell; `before`: the period before's; `moved`: better, worse or same, called beyond chance only).",
+                description: "Headline KPIs in one compact payload: users (DAU/WAU/MAU, stickiness), sessions, vitals, top features and roles, latest two releases. With `by` (role|account|plan|page|feature), also users (identified people), `all_visitors` (logged in or not), sessions, events, tasks and errors per value (30 days). Roles are 'role at event time'. When the feature map declares `plans:`, also `plans`: upgrades and downgrades (last 30 days, the 30 before, per release) and plan gaps, plans being 'plan at event time'. When the mood check asked someone, also `mood`: how people feel over the period (answers per level, `answer_rate`; `net`: the share of great minus the share of not great, −100 to +100, with its 95% range `low`..`high`, null without an answer; `before`: the period before's; `change`: the difference in points with its own range). `use_shape`: who came and who left over the period that fits the app's rhythm, in sentences and counts (`use_shape` the tool gives more).",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"type":"string"},"role":{"type":"string"},"release":{"type":"string"},"by":{"description":"Also break the KPIs down per value of this dimension (30 days)","type":"string","enum":["role","account","plan","page","feature"]}}))}),
             },
             ToolSpec {
                 name: "user_timeline",
                 effect: Effect::ReadOnly,
-                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `risk` (steady, at_risk, churned, by the churn rules) with `why` in sentences, `stage_label` (lifecycle stage), `first_touch`, `account` (its health, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first). Use it to see what a churned or frustrated user did.",
+                description: "One user's story: role, account, plan, role and plan changes, recorded sessions (with dashboard links) and their latest 100 events (90 days), plus `story`: `standing` (active or churned, by the map's churn window or event) with `why` when churned, `recent_days` and `before_days` (active days in the last churn window and the one before), `stage_label` (lifecycle stage), `first_touch`, `account` (its active users and their change, only for accounts of 3 users or more), `sessions`, `errors`, `last_seen`, `latest` (their latest recorded session of the last 14 days with its frictions) and `features` (most used first). Use it to see what a churned or frustrated user did.",
                 input_schema: json!({"type":"object","properties":with(json!({"distinct_id":{"description":"The user's id, as the app sends it with identify()","type":"string"}})),"required":["distinct_id"]}),
             },
             ToolSpec {
@@ -353,7 +353,7 @@ impl<A: Api> OpenLensTools<A> {
                     "sample":{"description":"Share of users asked, 0 to 100 % (default: 10)","type":"integer","minimum":0,"maximum":100},
                     "roles":{"description":"Only users with one of these roles (default: every role)","type":"array","items":{"type":"string"}},
                     "enabled":{"description":"Whether the survey shows (default: true; a survey with a target is always saved off)","type":"boolean"},
-                    "target":{"description":"A follow-up question's cohort: abandoned (left a task of `feature` unfinished, optionally after its `step` event), at_risk (users of accounts at risk), churned (sent the map's churn_event) or not_great (last mood answer Not great)","type":["object","null"],"properties":{"cohort":{"description":"Which cohort","type":"string","enum":["abandoned","at_risk","churned","not_great"]},"feature":{"description":"With abandoned: the feature's key","type":"string"},"step":{"description":"With abandoned, optional: the step event they stopped after","type":"string"}},"required":["cohort"]}
+                    "target":{"description":"A follow-up question's cohort: abandoned (left a task of `feature` unfinished, optionally after its `step` event), at_risk (users of the accounts that pass `idle_days` and `min_drop`: at least one is needed), churned (sent the map's churn_event) or not_great (last mood answer Not great)","type":["object","null"],"properties":{"cohort":{"description":"Which cohort","type":"string","enum":["abandoned","at_risk","churned","not_great"]},"feature":{"description":"With abandoned: the feature's key","type":"string"},"step":{"description":"With abandoned, optional: the step event they stopped after","type":"string"},"idle_days":{"description":"With at_risk: accounts without activity for this many days or more","type":"integer","minimum":1,"maximum":30},"min_drop":{"description":"With at_risk: accounts whose share of active users fell by this many points or more against the 30 days before","type":"integer","minimum":1,"maximum":100}},"required":["cohort"]}
                 })),"required":["key"]}),
             },
             ToolSpec {
@@ -365,9 +365,12 @@ impl<A: Api> OpenLensTools<A> {
         ];
         // Tools over the commands only a page ran before (#525).
         tools.extend(crate::mcp_commands::specs());
+        // What the data allow to say (#1095).
+        tools.extend(crate::mcp_evidence::specs());
         // Planned maintenance (#563).
         tools.extend(crate::mcp_maintenance::specs());
         tools.extend(crate::mcp_findings::specs());
+        tools.extend(crate::mcp_change::specs());
         // Status announcements and incident updates (#562).
         tools.extend(crate::mcp_announcements::specs());
         // The public status page (#561).
@@ -376,6 +379,10 @@ impl<A: Api> OpenLensTools<A> {
         tools.extend(crate::mcp_tokens::specs());
         // Approval requests (#804).
         tools.extend(crate::mcp_approvals::specs());
+        // Alert rules (#1139).
+        tools.extend(crate::mcp_alert_rules::specs());
+        // Standing orders (#1090).
+        tools.extend(crate::mcp_orders::specs());
         tools.extend(crate::agent_kit::specs(&proj));
         tools
     }
@@ -895,12 +902,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             // Tools over the commands only a page ran before (#525).
             _ => crate::mcp_commands::call(c, name, args)
+                .or_else(|| crate::mcp_evidence::call(c, name, args))
                 .or_else(|| crate::mcp_maintenance::call(c, name, args))
                 .or_else(|| crate::mcp_findings::call(c, name, args))
+                .or_else(|| crate::mcp_change::call(c, name, args))
                 .or_else(|| crate::mcp_announcements::call(c, name, args))
                 .or_else(|| crate::mcp_status_page::call(c, name, args))
                 .or_else(|| crate::mcp_tokens::call(c, name, args))
                 .or_else(|| crate::mcp_approvals::call(c, name, args))
+                .or_else(|| crate::mcp_alert_rules::call(c, name, args))
+                .or_else(|| crate::mcp_orders::call(c, name, args))
                 .unwrap_or_else(|| Err(format!("unknown tool {name}"))),
         }
     }

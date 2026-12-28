@@ -1,0 +1,62 @@
+//! The OpenAPI document built from the table of routes.
+
+use axum::Json;
+use serde_json::{Map, Value, json};
+
+use super::{ROUTES, agents};
+
+fn params(path: &str) -> Vec<Value> {
+    path.split('/')
+        .filter_map(|s| s.strip_prefix('{').and_then(|s| s.strip_suffix('}')))
+        .map(|name| json!({"name": name, "in": "path", "required": true, "schema": {"type": "string"}}))
+        .collect()
+}
+
+/// The OpenAPI 3.1 document of [`ROUTES`], relative to `/api/v1`.
+pub(crate) fn document() -> Value {
+    let mut paths: Map<String, Value> = Map::new();
+    for (method, path, scope, summary) in ROUTES.iter().chain(agents::ROUTES) {
+        let rel = path.strip_prefix("/api").unwrap_or(path);
+        let mut op = json!({
+            "summary": summary,
+            "x-scope": scope,
+            "parameters": params(path),
+            "responses": {
+                "200": {"description": "OK", "content": {"application/json": {}}},
+                "default": {"description": "An error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+            },
+        });
+        if matches!(*method, "POST" | "PUT" | "PATCH") {
+            op["requestBody"] =
+                json!({"content": {"application/json": {"schema": {"type": "object"}}}});
+        }
+        if *scope != "none" {
+            op["security"] = json!([{"bearer": []}]);
+        }
+        let entry = paths.entry(rel.to_owned()).or_insert_with(|| json!({}));
+        entry[method.to_ascii_lowercase()] = op;
+    }
+    json!({
+        "openapi": "3.1.0",
+        "info": {"title": "OpenLens API", "version": env!("CARGO_PKG_VERSION")},
+        "servers": [{"url": "/api/v1"}, {"url": "/api", "description": "Unversioned alias"}],
+        "paths": paths,
+        "components": {
+            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
+            "schemas": {"Error": {
+                "type": "object",
+                "required": ["code", "message"],
+                "properties": {
+                    "code": {"type": "string", "enum": crate::apierr::CODES},
+                    "message": {"type": "string"},
+                    "error": {"type": "string", "deprecated": true},
+                },
+            }},
+        },
+    })
+}
+
+/// `GET /api/openapi.json`.
+pub(crate) async fn serve() -> Json<Value> {
+    Json(document())
+}

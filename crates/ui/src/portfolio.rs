@@ -1,7 +1,7 @@
 //! The portfolio (#717, D-118): one row per project the reader may see,
 //! the ones that need attention first. Each row shows the board's
 //! Outcomes in compact form, the newest production release and its
-//! finding, goals at risk or off track, open incidents and the top
+//! finding, goals missed, open incidents and the top
 //! insight card, read from the board as last computed, and how people
 //! feel when the app asks (#1120). A project whose
 //! board is not kept yet says *computing* (with the last compute time,
@@ -39,17 +39,15 @@ fn rate(v: Option<Markup>, why: Option<&str>) -> Markup {
     }
 }
 
-/// How people feel (#1120): the net score with its range, or how many
-/// answers it has; a dash when the app never asked.
+/// How people feel (#1120): the net score with its range and its answers;
+/// a dash when the app never asked.
 fn felt(m: Option<&MoodScore>) -> Markup {
     html! {
         @match m {
-            Some(MoodScore { net: Some(n), .. }) => {
-                (show(n.score)) br; span.muted.small { (show(n.low)) " to " (show(n.high)) }
+            Some(MoodScore { net: Some(n), answers, .. }) => {
+                (show(n.score)) br; span.muted.small { (show(n.low)) " to " (show(n.high)) ", " (answers) " answer" @if *answers != 1 { "s" } }
             }
-            Some(m) => {
-                span.muted { "—" } br; span.muted.small { (m.answers) " of " (m.needed) " answers" }
-            }
+            Some(_) => { span.muted { "—" } br; span.muted.small { "No answer" } }
             None => span.muted { "—" },
         }
     }
@@ -78,12 +76,11 @@ fn release(pid: &str, r: Option<&ReleaseLine>) -> Markup {
 
 fn goals(pid: &str, r: &Row) -> Markup {
     html! {
-        @if r.goals_off_track + r.goals_at_risk == 0 {
-            span.muted { "None at risk" }
+        @if r.goals_missed == 0 {
+            span.muted { "None missed" }
         } @else {
             a href={ "/p/" (pid) "/goals" } {
-                @if r.goals_off_track > 0 { span.tag.tone-bad { (icon("alert")) (r.goals_off_track) " off track" } " " }
-                @if r.goals_at_risk > 0 { span.tag.tone-warn { (r.goals_at_risk) " at risk" } }
+                span.tag.tone-bad { (icon("alert")) (r.goals_missed) " missed" } " "
             }
             @if let Some((line, status)) = &r.worst_goal { br; span.muted.small { (line) " (" (status) ")" } }
         }
@@ -142,7 +139,7 @@ pub fn portfolio(p: &Portfolio) -> Markup {
         html! {
             div.heading { div {
                 h1 { "Portfolio" }
-                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals off track, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality, speed and how people feel cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
+                p.muted { "Every project you can open, the ones that need you first: a regressed release, goals missed, open incidents, then the busiest. The numbers are each board's Outcomes as last computed; nothing is computed for this page. Reach, value, quality, speed and how people feel cover the last 7 days, whatever the board's window, so a deploy does not empty them; all visitors (logged in or not) cover the last 30 days; retention is the churn rate of the Churn page." }
             } }
             @if p.projects.is_empty() {
                 section.card.empty { div {
@@ -184,8 +181,7 @@ mod tests {
                 ..Outcomes::default()
             }),
             latest_release: None,
-            goals_at_risk: 0,
-            goals_off_track: 0,
+            goals_missed: 0,
             worst_goal: None,
             open_incidents: 0,
             top_insight: kept.then(|| "Exports keep people".to_owned()),
@@ -210,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn how_people_feel_shows_its_range_or_how_many_answers_it_has() {
+    fn how_people_feel_shows_its_range_and_how_many_answers_it_has() {
         use openlens_engine::mood_score::Answers;
         let mut shop = r("shop", true);
         shop.outcomes = Some(Outcomes {
@@ -242,7 +238,7 @@ mod tests {
         .into_string();
         assert!(html.contains("How people feel"), "{html}");
         assert!(html.contains("+42"), "{html}");
-        assert!(html.contains("4 of 10 answers"), "{html}");
+        assert!(html.contains(", 4 answers"), "{html}");
     }
 
     #[test]

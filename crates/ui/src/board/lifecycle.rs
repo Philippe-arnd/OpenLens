@@ -14,6 +14,7 @@ fn label(key: &str) -> &'static str {
     match key {
         "visitor" => "Visitors",
         "account" => "Accounts created",
+        "invited" => "Invited",
         "activated" => "Activated",
         "paid" => "Paid",
         _ => "Retained",
@@ -54,6 +55,7 @@ fn sub(l: &LifecycleLine, key: &str, period: &str) -> String {
     match key {
         "visitor" => format!("anonymous, {period}"),
         "account" => format!("signed up {period}"),
+        "invited" => format!("{} of them accepted an invitation", of(people)),
         "activated" => format!("{} of them reached a success event", of(people)),
         "paid" => format!("{} of them paid on a success event", of(people)),
         _ => match &l.retention {

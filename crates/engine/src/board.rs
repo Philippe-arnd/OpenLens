@@ -15,6 +15,7 @@
 //! D-060).
 
 use super::*;
+use crate::ranges::Range;
 
 /// What the filter bar of a page needs, without the board (#329): the
 /// environments, the roles (with the unmatched ones apart, as on the
@@ -29,7 +30,7 @@ pub async fn filter_options(
     let q = &q.with_params(&f.params()?);
     let src = source(map);
     let roles_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {src} WHERE {} \
+        "SELECT role, {USERS} AS users FROM {src} WHERE {} \
          GROUP BY role ORDER BY users DESC LIMIT 12",
         Filters {
             role: None,
@@ -57,12 +58,13 @@ pub async fn filter_options(
     let releases_sql = match from_rollup {
         None => format!(
             "SELECT release, CAST(min(timestamp) AS VARCHAR) AS first_seen, \
-             count(DISTINCT distinct_id) AS users FROM {src} WHERE {w} AND release IS NOT NULL \
+             {USERS} AS users, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors \
+             FROM {src} WHERE {w} AND release IS NOT NULL \
              GROUP BY release ORDER BY min(timestamp) DESC LIMIT 5"
         ),
         Some(r) => format!(
             "SELECT release, CAST(min(first) AS VARCHAR) AS first_seen, \
-             count(DISTINCT distinct_id) AS users FROM \
+             {USERS} AS users, count(DISTINCT CASE WHEN {NOT_SERVER} THEN distinct_id END) AS visitors FROM \
              (SELECT release, distinct_id, min(timestamp) AS first FROM {src} \
               WHERE {w}{skip} AND release IS NOT NULL GROUP BY release, distinct_id \
               UNION ALL SELECT release, person AS distinct_id, first_ts AS first FROM person_day \
@@ -79,14 +81,7 @@ pub async fn filter_options(
         filters: Some(f.clone()),
         ..Board::default()
     };
-    for r in roles?.rows.iter() {
-        let role = text(r, "role");
-        let users = int(r, "users");
-        match role.as_deref().and_then(|v| v.strip_prefix("unmatched:")) {
-            Some(raw) => b.role_gaps.push((raw.to_owned(), users)),
-            None => b.roles.push(RoleUsers { role, users }),
-        }
-    }
+    b.set_roles(&roles?.rows);
     b.releases = releases?
         .rows
         .iter()
@@ -94,6 +89,7 @@ pub async fn filter_options(
             release: text(r, "release").unwrap_or_default(),
             first_seen: text(r, "first_seen").unwrap_or_default(),
             users: int(r, "users"),
+            all_visitors: int(r, "visitors"),
             ..ReleaseRow::default()
         })
         .collect();
@@ -132,7 +128,6 @@ pub async fn board_reusing(
     // declared success events.
     let src = source(map.map(|(m, _)| m));
     let anyone = any_person(q, project).await?;
-    let ident = identified(anyone);
     // The people blocks read `person_day` for the closed days rolled up
     // with the map in force, the events for the rest (#492, D-040).
     // The sessions block and the releases table do the same with
@@ -267,13 +262,13 @@ pub async fn board_reusing(
     let users_sql = format!(
         "SELECT count(DISTINCT CASE WHEN last_ts >= now() - INTERVAL '1 day' THEN distinct_id END) AS dau, \
          count(DISTINCT CASE WHEN last_ts >= now() - INTERVAL '7 days' THEN distinct_id END) AS wau, \
-         count(DISTINCT distinct_id) AS mau FROM {p30} WHERE {ident}"
+         count(DISTINCT distinct_id) AS mau FROM {p30} WHERE {USER}"
     );
-    let known_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {ident}");
+    let known_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {USER}");
     // Visitors who never logged in; the `$server` pseudo user is none
     // (#593 D).
     let anonymous_sql = format!(
-        "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({ident}) AND {NOT_SERVER}"
+        "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({USER}) AND {NOT_SERVER}"
     );
     // Task completion (D-165) reads the features with a success event;
     // without them, the value is the share of sessions with a task.
@@ -329,42 +324,45 @@ pub async fn board_reusing(
     };
     let dau_sql = if utc_days(14) {
         format!(
-            "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {ident} GROUP BY 1 ORDER BY 1",
+            "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1 ORDER BY 1",
             people.rows_in(f, span(14))?
         )
     } else {
         format!(
-            "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {src} WHERE {w14} AND {ident} GROUP BY 1 ORDER BY 1"
+            "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {src} WHERE {w14} AND {USER} GROUP BY 1 ORDER BY 1"
         )
     };
     let vitals_sql = vitals::p75_sql(&src, &w7);
+    // People are users, as the active users they are a share of; uses and
+    // success events count actions, on all traffic (#1165, D-192).
     let features_sql = if utc_days(30) {
         format!(
-            "SELECT feature AS key, sum(events) AS uses, count(DISTINCT distinct_id) AS users, \
-             count(DISTINCT concat(distinct_id, '|', day)) AS user_days \
+            "SELECT feature AS key, sum(events) AS uses, {USERS} AS users, \
+             count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', day) END) AS user_days \
              FROM {p_features} WHERE feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
         )
     } else {
         format!(
-            "SELECT feature AS key, count(*) AS uses, count(DISTINCT distinct_id) AS users, \
-             count(DISTINCT concat(distinct_id, '|', {day})) AS user_days \
+            "SELECT feature AS key, count(*) AS uses, {USERS} AS users, \
+             count(DISTINCT CASE WHEN {USER} THEN concat(distinct_id, '|', {day}) END) AS user_days \
              FROM {src} WHERE {w30} AND feature IS NOT NULL GROUP BY feature ORDER BY users DESC, uses DESC LIMIT 12"
         )
     };
+    // A role only visitors carry keeps its row, with no user: the filter
+    // bar offers it.
     let roles_sql = format!(
-        "SELECT role, count(DISTINCT distinct_id) AS users FROM {p_roles} \
+        "SELECT role, {USERS} AS users FROM {p_roles} \
          GROUP BY role ORDER BY users DESC LIMIT 12"
     );
     let role_features_sql = format!(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {p_roles} \
-         WHERE role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature"
+         WHERE role IS NOT NULL AND feature IS NOT NULL AND {USER} GROUP BY role, feature"
     );
     let releases_sql = sessions.releases_sql(f)?;
     // The lifecycle and the anonymous traffic of the window (#708, #709):
     // the same reads as the `lifecycle` command, so both agree.
     let life_reads = crate::lifecycle::Reads {
         src: &src,
-        ident,
         people: &people,
         success_list: &success_list,
         churn_days: map.map_or(14, |(m, _)| i64::from(m.churn_days())),
@@ -397,7 +395,7 @@ pub async fn board_reusing(
         "SELECT CAST(NULL AS VARCHAR) AS event, 0 AS n, 0 AS users WHERE false".to_owned()
     } else {
         format!(
-            "SELECT event, sum(events) AS n, count(DISTINCT distinct_id) AS users FROM {} GROUP BY event",
+            "SELECT event, sum(events) AS n, {USERS} AS users FROM {} GROUP BY event",
             success_reads.rows_in(f, span(30), &success_list)?
         )
     };
@@ -407,7 +405,7 @@ pub async fn board_reusing(
         Some(w) if !reuse => {
             let users = |s: Span| -> Result<String> {
                 Ok(format!(
-                    "SELECT count(DISTINCT distinct_id) AS n FROM {} WHERE {ident}",
+                    "SELECT count(DISTINCT distinct_id) AS n FROM {} WHERE {USER}",
                     people.rows_in(f, s)?
                 ))
             };
@@ -435,7 +433,6 @@ pub async fn board_reusing(
         board_curves::Plan::of(win.as_ref().map(|w| (w.current, w.window.days)), &f.tz, now)?;
     let curve_reads = board_curves::Reads {
         src: &src,
-        ident,
         people: &people,
         sessions: &sessions,
         now,
@@ -502,6 +499,7 @@ pub async fn board_reusing(
             } else {
                 0.0
             },
+            stickiness_range: Range::of(int(r, "dau"), int(r, "mau")),
             resurrected: 0,
             anonymous: anonymous?.rows.first().map_or(0, |r| int(r, "n")),
             known: known?.rows.first().map_or(0, |r| int(r, "n")),
@@ -615,14 +613,7 @@ pub async fn board_reusing(
             }
         }
     }
-    for r in roles?.rows.iter() {
-        let role = text(r, "role");
-        let users = int(r, "users");
-        match role.as_deref().and_then(|v| v.strip_prefix("unmatched:")) {
-            Some(raw) => b.role_gaps.push((raw.to_owned(), users)),
-            None => b.roles.push(RoleUsers { role, users }),
-        }
-    }
+    b.set_roles(&roles?.rows);
     if let Some(k) = kept {
         k.put_into(&mut b);
     }
@@ -633,10 +624,13 @@ pub async fn board_reusing(
             release: text(r, "release").unwrap_or_default(),
             first_seen: text(r, "first_seen").unwrap_or_default(),
             users: int(r, "users"),
+            all_visitors: int(r, "visitors"),
             sessions: int(r, "sessions"),
             error_rate: float(r, "error_rate"),
+            error_rate_range: Range::of_share(float(r, "error_rate"), int(r, "sessions")),
             avg_secs: float(r, "avg_secs"),
             bounce_rate: float(r, "bounce_rate"),
+            bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
             tasks_per_session: float(r, "tasks_per_session"),
             value: value_of(r, int(r, "sessions")),
         })
@@ -682,7 +676,7 @@ pub async fn board_reusing(
         .collect();
     let churn_reads = crate::churn::Reads {
         src: &src,
-        ident,
+        anyone,
         role: &people.role,
         rolled: &people.rolled,
     };
@@ -696,28 +690,24 @@ pub async fn board_reusing(
         retention,
         churn_line,
         server,
+        coverage,
         (plan_moves, conversion),
         audience,
         feature_curves,
+        agent_visitors,
     ) = futures::try_join!(
-        insights::compute(q, project, &card_rows, f, ident, churn, &successes),
+        insights::compute(q, project, &card_rows, f, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
         insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
         insights::funnels(q, project, &src, f, &funnel_defs),
         tasks::task_times(q, project, map.map(|(m, _)| m), f, &successes),
         tasks::resurrected(q, project, &p90, f, churn),
-        tasks::retention(q, project, &p90, f, ident),
+        tasks::retention(q, project, &p90, f),
         crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
+        crate::capture_coverage::read(q, project, f, server_spans, now),
         // Plans (#712, #713, D-113): nothing without `plans:` in the map.
-        crate::plans::read(
-            q,
-            project,
-            f,
-            map.map(|(m, _)| m),
-            &card_rows.people90,
-            ident
-        ),
+        crate::plans::read(q, project, f, map.map(|(m, _)| m), &card_rows.people90),
         crate::audience::read(q, project, now),
         board_curves::features(
             q,
@@ -727,17 +717,29 @@ pub async fn board_reusing(
             curve_plan.as_ref().filter(|_| !reuse),
             &top_features,
         ),
+        // The sessions by agents (#1094): their own environment, so the
+        // blocks above never count them.
+        async {
+            if f.environment != openlens_event::DEFAULT_ENVIRONMENT {
+                return Ok::<_, EngineError>(None);
+            }
+            let m = map.map(|(m, _)| m);
+            let v = crate::agent_visitors::sessions(q, project, &src, m, f, span(30), now).await?;
+            Ok((v.sessions > 0).then_some(v))
+        },
     )?;
     if let Some(c) = b.curves.as_mut().filter(|_| !reuse) {
         c.features = feature_curves;
     }
     b.audience = audience;
+    b.agent_visitors = agent_visitors;
     b.plans = plan_moves;
     if !conversion.is_empty() {
         cards.extend(conversion);
         cards.sort_by(|a, b| b.score.total_cmp(&a.score));
     }
     b.server = Some(server);
+    b.capture_coverage = Some(coverage);
     b.churn = Some(churn_line);
     b.retention_trend = tasks::retention_trend(&retention);
     b.retention = retention;
@@ -774,6 +776,23 @@ pub async fn board_reusing(
     Ok(b)
 }
 
+impl Board {
+    /// The roles and the role gaps from their rows (`role`, `users`):
+    /// every named role, one without a user included; the row without a
+    /// role only when it has users.
+    fn set_roles(&mut self, rows: &[Map<String, Value>]) {
+        for r in rows {
+            let role = text(r, "role");
+            let users = int(r, "users");
+            match role.as_deref().and_then(|v| v.strip_prefix("unmatched:")) {
+                Some(raw) => self.role_gaps.push((raw.to_owned(), users)),
+                None if role.is_some() || users > 0 => self.roles.push(RoleUsers { role, users }),
+                None => {}
+            }
+        }
+    }
+}
+
 /// The sessions block from its row.
 fn sessions_of(r: &Map<String, Value>) -> Sessions {
     let user_days = int(r, "user_days").max(1) as f64;
@@ -781,7 +800,9 @@ fn sessions_of(r: &Map<String, Value>) -> Sessions {
         count: int(r, "sessions"),
         avg_secs: float(r, "avg_secs"),
         bounce_rate: float(r, "bounce_rate"),
+        bounce_rate_range: Range::of_share(float(r, "bounce_rate"), int(r, "sessions")),
         error_rate: float(r, "error_rate"),
+        error_rate_range: Range::of_share(float(r, "error_rate"), int(r, "sessions")),
         tasks_per_user_day: int(r, "tasks") as f64 / user_days,
         tasks_per_session: int(r, "tasks") as f64 / int(r, "sessions").max(1) as f64,
         value: value_of(r, int(r, "sessions")),

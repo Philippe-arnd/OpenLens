@@ -167,6 +167,7 @@ impl Meta {
                 "release_maps",
                 "release_attribution",
                 "release_attribution_features",
+                "release_impacts",
                 "deploy_hooks",
                 "deploys",
                 "maintenance_windows",
@@ -177,10 +178,15 @@ impl Meta {
                 "job_runs",
                 "alert_channels",
                 "alert_deliveries",
+                "alert_rules",
+                "alert_rule_changes",
+                "standing_orders",
+                "standing_order_runs",
                 "findings",
                 "finding_versions",
                 "setup_notes",
                 "board_visits",
+                "subscriptions",
             ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE project = ?1"), [id])?;
             }

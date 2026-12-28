@@ -21,6 +21,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::ranges::Range;
 use crate::{Filters, Result, int, source, text};
 
 /// Below this many users, rates are not judged.
@@ -71,6 +72,11 @@ pub struct FeatureHealth {
     pub users: i64,
     /// Users who reached its success event, last 30 days.
     pub success_users: i64,
+    /// `success_users` over `users`; none without a success event or a
+    /// user.
+    pub success_rate: Option<f64>,
+    /// Its 95% range (#1097, D-240).
+    pub success_rate_range: Option<Range>,
     /// Events, the 30 days before.
     pub prev_uses: i64,
     /// Users, the 30 days before.
@@ -118,6 +124,10 @@ pub struct Rung {
     pub from_users: i64,
     /// Of them, users of `to`.
     pub reached: i64,
+    /// `reached` over `from_users`; none without a user of `from`.
+    pub reached_rate: Option<f64>,
+    /// Its 95% range (#1097, D-240).
+    pub reached_rate_range: Option<Range>,
     /// Users of `to` who never used `from` (the declared order is wrong
     /// for them).
     pub skipped: i64,
@@ -134,6 +144,8 @@ pub struct MapHealth {
     pub score: u8,
     /// Share of pages and clicks (30 days) that resolve to a feature.
     pub coverage: f64,
+    /// Its 95% range (#1097, D-240); none without a page or a click.
+    pub coverage_range: Option<Range>,
     /// Pages and clicks counted for coverage.
     pub interactions: i64,
     /// Findings, highest impact first (at most 50).
@@ -316,6 +328,12 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             r.prev_success_users += users;
         }
     }
+    for (f, r) in m.features.iter().zip(rows.iter_mut()) {
+        if f.success.is_some() {
+            r.success_rate = r.success_rate().map(|x| x.min(1.0));
+            r.success_rate_range = Range::of(r.success_users, r.users);
+        }
+    }
     let any_data = u.by_feature.iter().any(|(_, cur, n, _)| *cur && *n > 0);
     for (f, r) in m.features.iter().zip(rows.iter_mut()) {
         r.status = "ok";
@@ -387,13 +405,17 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
         if r.users < MIN_USERS {
             r.status = "low_sample";
         }
+        // Only visitors used it (#1167): no user to judge its success on.
+        if r.users == 0 {
+            continue;
+        }
         if r.success_users == 0 {
             r.status = "issues";
             findings.push(finding(
                 "success_never",
                 "warning",
                 Some(&f.key),
-                format!("the success event `{ev}` of `{}` never fired in 30 days", f.key),
+                format!("no user of `{}` reached its success event `{ev}` in 30 days", f.key),
                 format!("{} users used the feature, 0 reached `{ev}`", r.users),
                 Some(format!(
                     "# Track it where the user gets value: openlens.track(\"{ev}\")\n# or point success at an event the app sends:\n- key: {}\n  success: <event name>",
@@ -458,6 +480,7 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
     } else {
         1.0
     };
+    out.coverage_range = Range::of(mapped, total);
     let mut unmapped: BTreeMap<String, i64> = BTreeMap::new();
     for (path, n, f) in &u.paths {
         if !f {
@@ -630,6 +653,8 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
                 to: f.key.clone(),
                 from_users: from.len() as i64,
                 reached,
+                reached_rate: (!from.is_empty()).then_some(reached as f64 / from.len() as f64),
+                reached_rate_range: Range::of(reached, from.len() as i64),
                 skipped,
             };
             if to.len() as i64 >= MIN_USERS && skipped * 2 > to.len() as i64 {

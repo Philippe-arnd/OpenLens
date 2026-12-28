@@ -17,15 +17,12 @@ What is missing or behaves differently from what a user might expect. The UI and
 The vision ([vision.md](vision.md), D-170) plans to close these gaps. Each one has its milestone and its issues.
 
 - **How people feel is not measured at scale** (M13, #1083–#1087). `$feedback` and the one-question survey exist. But nothing asks everyone in one tap, and the answers are not compared with the sessions they come from.
-- **What OpenLens cannot see is not reported** (M15, #1099). Blockers, refused consent and old SDK versions are invisible, and no number shows its capture coverage.
-- **Fixed windows** (M15, #1095, #1096, #1098). Whatever the app's rhythm:
+- **Fixed windows** (M15, #1095, #1096). The app's rhythm is measured (#1098, D-226), and it changes no window by itself:
   - the board reads 7 days (D-161);
   - control charts read 8 weeks, and tickets are checked after 14 days (D-108);
   - churn follows `churn_after_days`.
 
   Verdicts also wait for a fixed sample or a fixed date, not for clear evidence.
-- **Rates come without their range** (M15, #1097), and a small group can top a ranking.
 - **The feature map says what the app is, not what it is for** (M12, #1077–#1082). It has no outcomes, quality targets, declared events, cadence or stage.
 - **Agents read OpenLens after a release** (M14, #1088–#1093). They do not read it before they code or merge, and they cannot react to a breach without a person.
-- **Browsing agents count as people** (M14, #1094). An agent acting for a person counts as that person, or as a visitor. Only user agents that call themselves a bot are set apart (D-150).
-- **Not captured yet** (M16, #1101–#1105): the outcomes of AI features, recurring revenue, invitations and seats, searches with no result, and the shape of use.
+- **Some browsing agents still count as people** (#1094, D-233). An agent that signs its requests, or whose browser says it is automated, is counted apart. One that does neither looks like an ordinary browser: it counts as the person it acts for, or as a visitor.

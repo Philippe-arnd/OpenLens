@@ -19,6 +19,8 @@ use crate::{Board, Filters};
 
 pub mod accounts;
 pub mod actions;
+pub mod agent_visitors;
+pub mod ai_outcomes;
 pub mod alert_channels;
 pub mod alerts;
 pub mod announcements;
@@ -29,6 +31,7 @@ pub mod capacity;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
+pub mod evidence;
 pub mod explore;
 pub mod features;
 pub mod feedback;
@@ -37,23 +40,31 @@ pub mod flags;
 pub mod frictions;
 pub mod goals;
 pub mod goto;
+pub mod impact;
 pub mod in_flight;
+mod input;
 pub mod instance_status_page;
 pub mod jobs;
+pub mod journeys;
 pub mod maintenance;
 pub mod mood;
+pub mod orders;
 pub mod pages;
 pub mod portfolio;
 pub mod release_notes;
 pub mod releases;
 pub mod replays;
 pub mod routes;
+pub mod rules;
 pub mod runtime;
+pub mod searches;
 pub mod setup;
 pub mod status_page;
+pub mod subscriptions;
 pub mod tickets;
 pub mod tokens;
 pub mod uptime;
+pub mod usage;
 pub mod views;
 
 /// Who may run a command, in the terms of the server's access policy
@@ -132,6 +143,13 @@ pub const REGISTRY: &[Spec] = &[
     spec::<alert_channels::Remove>(),
     spec::<alert_channels::Test>(),
     spec::<alert_channels::SetInherit>(),
+    // Alert rules the owner and the agent write (#1139, D-201).
+    spec::<rules::List>(),
+    spec::<rules::Set>(),
+    spec::<rules::Pause>(),
+    spec::<rules::Remove>(),
+    spec::<rules::GetHistory>(),
+    spec::<rules::Restore>(),
     spec::<releases::List>(),
     spec::<releases::ReleaseReport>(),
     // A release's notes from the git host (#574).
@@ -154,6 +172,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<deploys::Record>(),
     // A release recorded by its deploy step (#521).
     spec::<deploys::RecordRelease>(),
+    // The impact of a change, read before its merge and recorded against
+    // the commit that ships it (#1089).
+    spec::<impact::GetImpact>(),
+    spec::<impact::Arm>(),
     // Ask's lookups and its confirmed flag change (#508).
     spec::<ask::Board>(),
     spec::<ask::Feature>(),
@@ -178,6 +200,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<explore::GetAudience>(),
     spec::<explore::Flows>(),
     spec::<explore::GetLive>(),
+    // The sessions browsing agents made (#1094).
+    spec::<agent_visitors::Agents>(),
     // The board's cost estimate (#514).
     spec::<board::GetEstimate>(),
     // Delivery metrics (#523).
@@ -211,6 +235,11 @@ pub const REGISTRY: &[Spec] = &[
     // The mood check (#1083, D-177): on and off through an approval.
     spec::<mood::Get>(),
     spec::<mood::Set>(),
+    // Standing orders (#1090, D-234): switched on by a signed-in admin.
+    spec::<orders::List>(),
+    spec::<orders::Set>(),
+    spec::<orders::Revoke>(),
+    spec::<orders::Undo>(),
     // The sidebar's Go to… field (#541).
     spec::<goto::Lookup>(),
     // The public status page (#561).
@@ -233,8 +262,15 @@ pub const REGISTRY: &[Spec] = &[
     // What users say (#718).
     spec::<feedback::List>(),
     spec::<feedback::Record>(),
+    // Searches with no result and help asked for (#1104).
+    spec::<searches::List>(),
+    // What becomes of the AI features' answers (#1101).
+    spec::<ai_outcomes::Outcomes>(),
     // Account health (#719).
     spec::<accounts::List>(),
+    // Recurring revenue (#1102, D-251).
+    spec::<subscriptions::Record>(),
+    spec::<subscriptions::Report>(),
     // Get started, the instance's first setup (#777).
     spec::<setup::Get>(),
     // What the agent did on a project, and its status lines (#805).
@@ -268,6 +304,16 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // What the data allow to say (#1095).
+    spec::<evidence::Compare>(),
+    spec::<evidence::Chart>(),
+    spec::<evidence::Budget>(),
+    // The app's rhythm (#1098).
+    spec::<usage::Rhythm>(),
+    // The shape of use (#1105).
+    spec::<usage::Shape>(),
+    // The journeys people really take, as a test spec (#1093).
+    spec::<journeys::Export>(),
 ];
 
 /// A 12-character id from `s` (the first bytes of its SHA-256, in hex).
@@ -299,6 +345,10 @@ pub struct Caller {
     /// The caller is an admin of every project, or holds the admin token
     /// (or a token the adapter checked as `admin`). Off by default.
     pub admin: bool,
+    /// A person signed in to the dashboard makes the call, with no token
+    /// in it. Off by default. Read by commands no token may run, such as
+    /// switching a standing order on (#1090, D-234).
+    pub session: bool,
 }
 
 impl Caller {

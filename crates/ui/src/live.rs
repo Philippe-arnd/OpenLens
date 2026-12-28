@@ -9,15 +9,18 @@ use crate::tables::{EventCols, empty_art, event_table};
 pub fn live(p: &ProjectInfo<'_>, f: &Filters, l: &openlens_engine::Live) -> Markup {
     // Quiet: nobody in the last 30 minutes. The latest events still cover
     // the last 24 hours, so the newest one says since when.
-    let quiet = l.users_30m == 0;
-    let list = |title: &str, glyph: &str, rows: &[(String, i64)]| {
+    let quiet = l.all_visitors_30m == 0;
+    let list = |title: &str, glyph: &str, rows: &[(String, i64, i64)]| {
         html! {
             @if !rows.is_empty() {
                 section.card {
                     h2.violet { (icon(glyph)) (title) }
-                    table.plain { tbody { @for (v, n) in rows {
-                        tr { th scope="row" { span.mono { (v) } } td.num { (compact(*n)) } }
-                    } } }
+                    table.plain {
+                        thead { tr { th scope="col" { span.sr-only { (title) } } (crate::glossary::th_num("Users (30 min)")) (crate::glossary::th_num("All visitors (30 min)")) } }
+                        tbody { @for (v, users, visitors) in rows {
+                            tr { th scope="row" { span.mono { (v) } } td.num { (compact(*users)) } td.num { (compact(*visitors)) } }
+                        } }
+                    }
                 }
             }
         }
@@ -30,7 +33,8 @@ pub fn live(p: &ProjectInfo<'_>, f: &Filters, l: &openlens_engine::Live) -> Mark
     };
     let since = l
         .events
-        .first()
+        .iter()
+        .find(|e| e.distinct_id != "$server")
         .map(|e| local_time(&e.timestamp, &f.tz, false));
     layout_in(
         "Live",
@@ -43,8 +47,8 @@ pub fn live(p: &ProjectInfo<'_>, f: &Filters, l: &openlens_engine::Live) -> Mark
             } }
             section.tiles aria-label="Right now" {
                 // Each opens its detail with the filters kept (#409).
-                (tile_to(&detail_url(p.id, "/events", f), "violet", "users", "Active now", &compact(l.users_5m), "users, last 5 minutes"))
-                (tile_to(&detail_url(p.id, "/events", f), "sky", "clock", "Last 30 minutes", &compact(l.users_30m), "users"))
+                (tile_to(&detail_url(p.id, "/events", f), "violet", "users", "Active now", &compact(l.users_5m), &format!("users, last 5 minutes; {} visitors in all", compact(l.all_visitors_5m))))
+                (tile_to(&detail_url(p.id, "/events", f), "sky", "clock", "Last 30 minutes", &compact(l.users_30m), &format!("users; {} visitors in all", compact(l.all_visitors_30m))))
                 (tile_to(&detail_url(p.id, "/errors", f), "coral", "alert", "Errors", &compact(l.errors_30m), "last 30 minutes"))
             }
             @if quiet {
@@ -52,8 +56,8 @@ pub fn live(p: &ProjectInfo<'_>, f: &Filters, l: &openlens_engine::Live) -> Mark
                     (empty_art())
                     div {
                         h2 id="quiet-h" { @match &since {
-                            Some(t) => { "Quiet: no event since " (t) " (" (tz_label(&f.tz)) ")" },
-                            None => "Quiet: no event in the last 24 hours",
+                            Some(t) => { "Quiet: nobody since " (t) " (" (tz_label(&f.tz)) ")" },
+                            None => "Quiet: nobody in the last 24 hours",
                         } }
                         p { "Nobody used the app in " strong { (f.environment) } " in the last 30 minutes. Releases, roles, features and pages show up here as soon as traffic comes back." }
                         div.actions {
@@ -142,12 +146,22 @@ mod tests {
         let busy = openlens_engine::Live {
             users_5m: 1,
             users_30m: 1,
-            pages: vec![("/".into(), 1)],
+            all_visitors_5m: 3,
+            all_visitors_30m: 7,
+            pages: vec![("/".into(), 1, 7)],
             events: vec![ev("2026-11-26 07:54:00")],
             ..openlens_engine::Live::default()
         };
         let html = render(live(&p(), &f(), &busy));
         assert!(!html.contains("card empty") && !html.contains("live-dot off"));
         assert!(html.contains("class=\"live-dot\""));
+        assert!(html.contains("users; 7 visitors in all"), "{html}");
+        // Only visitors, no user: people are there (#1168).
+        let visitors = openlens_engine::Live {
+            all_visitors_30m: 2,
+            ..openlens_engine::Live::default()
+        };
+        let html = render(live(&p(), &f(), &visitors));
+        assert!(!html.contains("card empty"));
     }
 }

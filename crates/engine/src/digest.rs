@@ -10,9 +10,7 @@ use serde::Serialize;
 
 use crate::inforce::MapAt;
 
-use crate::{
-    ERROR_COUNT, Filters, NOT_SERVER, Result, any_person, identified, int, lit, source, text,
-};
+use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, lit, source, text};
 
 /// One number, this week and last week.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -54,8 +52,8 @@ pub struct Digest {
     /// Goals, one line each with its status (#272; set by the server from
     /// the hourly goals pass).
     pub goals: Vec<(String, String)>,
-    /// Objectives at risk or off track (#272).
-    pub objectives_at_risk: Vec<String>,
+    /// Objectives with a key result missed at its deadline (#272).
+    pub objectives_missed: Vec<String>,
     /// The production releases first seen in the last 7 days, newest
     /// first: (release, the finding on it) (#522, D-067, D-210; set by
     /// the server from `releases.list`).
@@ -80,7 +78,7 @@ pub struct Digest {
     pub frictions: Vec<crate::digest_week::FrictionLine>,
     /// The Web Vitals worse than the week before (#1064).
     pub vitals: Vec<crate::digest_week::VitalChange>,
-    /// The accounts at risk (#1064; set by the host). None when the app
+    /// The accounts (#1064; set by the host). None when the app
     /// sends no account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accounts: Option<crate::digest_week::AccountsWeek>,
@@ -93,6 +91,11 @@ pub struct Digest {
     /// nobody was asked and nobody answered in the two weeks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mood: Option<crate::mood_score::MoodScore>,
+    /// The shape of use (#1105, D-227): who came and who left, over the
+    /// period that fits the app's rhythm (set by the host). None when
+    /// nobody was active, or when it could not be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_shape: Option<crate::use_shape::Short>,
 }
 
 /// A feature map push inside the digest's 14 days (#1001).
@@ -226,7 +229,7 @@ fn week_releases(
     let mut rows: Vec<(chrono::DateTime<chrono::Utc>, &crate::releases::Release)> = r
         .releases
         .iter()
-        .filter(|x| x.environment == crate::releases::PRODUCTION && x.users > 0)
+        .filter(|x| x.environment == crate::releases::PRODUCTION && x.events > 0)
         .filter_map(|x| {
             let at = crate::board_window::parse_local(&x.first_seen, &r.timezone)?;
             (at >= since).then_some((at, x))
@@ -291,12 +294,11 @@ pub async fn digest(
     let w = f.clause(14)?;
     let now = "timestamp >= now() - INTERVAL '7 days'";
     // Users are people (#950, D-150): the board's rule, in a query of
-    // their own (a `persons` lookup cannot sit in a CASE).
-    let ident = identified(any_person(q, project).await?);
+    // their own.
     let users_sql = format!(
         "SELECT count(DISTINCT CASE WHEN {now} THEN distinct_id END) AS u1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN distinct_id END) AS u0 \
-         FROM {src} WHERE {w} AND {ident}"
+         FROM {src} WHERE {w} AND {USER}"
     );
     let sql = format!(
         "SELECT count(DISTINCT CASE WHEN {now} AND {NOT_SERVER} THEN distinct_id END) AS v1, \
@@ -555,14 +557,16 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
             ));
         }
     }
-    if let Some(a) = d.accounts.as_ref().filter(|a| a.at_risk > 0) {
-        s.push_str("\n## Accounts at risk\n\n");
+    if let Some(a) = d.accounts.as_ref() {
+        s.push_str("\n## Accounts\n\n");
         s.push_str(&format!(
-            "- **{} at risk** over the last 30 days\n",
-            a.at_risk
+            "- **{} of {}** had an active user in the last 30 days\n",
+            a.active, a.listed
         ));
-        for name in &a.named {
-            s.push_str(&format!("- {name}\n"));
+        for (name, points) in &a.falls {
+            s.push_str(&format!(
+                "- {name}: {points} points of active users against the 30 days before\n"
+            ));
         }
     }
     if let Some(f) = &d.feedback {
@@ -580,8 +584,8 @@ pub fn digest_markdown(project_name: &str, board_url: &str, d: &Digest) -> Strin
     }
     if !d.goals.is_empty() {
         s.push_str("\n## Goals\n\n");
-        for o in &d.objectives_at_risk {
-            s.push_str(&format!("- **Objective at risk:** {o}\n"));
+        for o in &d.objectives_missed {
+            s.push_str(&format!("- **Objective missed:** {o}\n"));
         }
         for (line, st) in &d.goals {
             s.push_str(&format!("- {line} — **{st}**\n"));

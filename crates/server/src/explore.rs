@@ -5,7 +5,8 @@
 
 use axum::extract::{Form, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
+use openlens_engine::churn::Quiet;
 use openlens_engine::commands::explore::{self as cmd, FilteredInput};
 use openlens_engine::commands::{Caller, Command, Error, Host};
 use serde::Deserialize;
@@ -14,6 +15,11 @@ use crate::AppState;
 use crate::api::FilterQuery;
 use crate::auth;
 use crate::web::html_page;
+
+mod quiet;
+
+use quiet::quiet_of;
+pub(crate) use quiet::{api_churn, make_audience, quiet_export};
 
 async fn project(state: &AppState, id: &str) -> Option<openlens_meta::Project> {
     state.project(id).await
@@ -422,10 +428,14 @@ pub(crate) async fn revenue(
         .map_err(|e| e.to_string())
         .and_then(|(b, r)| Ok((b, r?)));
     match found {
-        Ok((b, r)) => html_page(
-            StatusCode::OK,
-            openlens_ui::revenue(&info, &b, &f, r.as_ref()),
-        ),
+        Ok((b, r)) => {
+            // Shown only when a subscription paid (#1102).
+            let rec = crate::subscriptions::of_project(&state, &p.id, &f.environment).await;
+            html_page(
+                StatusCode::OK,
+                openlens_ui::revenue(&info, &b, &f, r.as_ref(), rec.as_ref()),
+            )
+        }
         Err(e) => html_page(
             StatusCode::BAD_REQUEST,
             openlens_ui::message("Can't show that", &e),
@@ -444,7 +454,8 @@ pub(crate) async fn churn(
     let Some(p) = project(&state, &id).await else {
         return not_found("No such project.");
     };
-    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
+    let raw = raw.unwrap_or_default();
+    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw) else {
         return not_found("Unreadable filters.");
     };
     let f = q.filters(&auth::tz_for(&state, &headers));
@@ -452,6 +463,7 @@ pub(crate) async fn churn(
     let input = cmd::ChurnInput {
         project: p.id.clone(),
         filters: Some(f.clone()),
+        quiet: quiet_of(&raw),
     };
     let caller = Caller::default();
     let (b, c) = tokio::join!(
@@ -482,7 +494,8 @@ pub(crate) async fn churn(
 
 /// `GET /p/{id}/retention` (#619): the weekly cohorts the board computed
 /// (`Board::retention`, the same numbers the board showed) and the
-/// survival curve of the churn report.
+/// survival curve of the churn report, the shape of use (#1105) and the
+/// app's rhythm (#1098).
 pub(crate) async fn retention(
     _: crate::access::Session,
     State(state): State<AppState>,
@@ -504,11 +517,25 @@ pub(crate) async fn retention(
         let input = cmd::ChurnInput {
             project: p.id.clone(),
             filters: Some(f.clone()),
+            quiet: Quiet::default(),
         };
         let caller = Caller::default();
-        let (b, c) = tokio::join!(
+        let of = openlens_engine::commands::views::FilteredInput {
+            project: p.id.clone(),
+            filters: f.clone(),
+        };
+        let shape = openlens_engine::commands::usage::ShapeInput {
+            project: p.id.clone(),
+            filters: f.clone(),
+            feature: None,
+            account: None,
+            period: None,
+        };
+        let (b, c, rhythm, shape) = tokio::join!(
             crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
-            cmd::Churn::run(&state, &caller, input)
+            cmd::Churn::run(&state, &caller, input),
+            openlens_engine::commands::usage::Rhythm::run(&state, &caller, of),
+            openlens_engine::commands::usage::Shape::run(&state, &caller, shape)
         );
         let info = openlens_ui::ProjectInfo {
             id: &p.id,
@@ -516,7 +543,17 @@ pub(crate) async fn retention(
             key: &p.api_key,
         };
         match (b, c) {
-            (Ok(b), Ok(c)) => html_page(StatusCode::OK, openlens_ui::retention(&info, &b, &f, &c)),
+            (Ok(b), Ok(c)) => html_page(
+                StatusCode::OK,
+                openlens_ui::retention(
+                    &info,
+                    &b,
+                    &f,
+                    &c,
+                    rhythm.as_ref().ok(),
+                    shape.as_ref().ok(),
+                ),
+            ),
             (Err(e), _) => cant_show(&e.to_string()),
             (_, Err(e)) => cant_show(&e.to_string()),
         }
@@ -561,7 +598,7 @@ async fn exit_answers(
         .collect()
 }
 
-/// Flags made from the users at risk (#269): how many of the treated and
+/// Flags made from the quiet users (#269): how many of the treated and
 /// of the held-out users were active in the last 7 days.
 async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience> {
     let input = cmd::ProjectInput {
@@ -580,144 +617,6 @@ async fn audiences(state: &AppState, project: &str) -> Vec<openlens_ui::Audience
             held_active: a.held_active,
         })
         .collect()
-}
-
-/// `GET /p/{id}/churn/at-risk.csv` or `.json` (admins, #269): the users at
-/// risk now, for a CRM or a mailing.
-pub(crate) async fn at_risk_export(
-    _: crate::access::ProjectWrite,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((id, file)): Path<(String, String)>,
-) -> Response {
-    let Some(p) = project(&state, &id).await else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let input = cmd::ChurnInput {
-        project: p.id.clone(),
-        filters: None,
-    };
-    let Ok(c) = cmd::Churn::run(&state, &Caller::default(), input).await else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    crate::privacy::audit(
-        &state,
-        &headers,
-        Some(&p.id),
-        "churn.export",
-        &format!("{} users at risk ({file})", c.at_risk.len()),
-    );
-    let (body, mime) = match file.as_str() {
-        "at-risk.json" => (
-            serde_json::to_string_pretty(&c.at_risk).unwrap_or_default(),
-            "application/json",
-        ),
-        "at-risk.csv" => {
-            let cell = |s: &str| {
-                let s = if s.starts_with(['=', '+', '-', '@']) {
-                    format!("'{s}")
-                } else {
-                    s.to_owned()
-                };
-                if s.contains([',', '"', '\n', '\r']) {
-                    format!("\"{}\"", s.replace('"', "\"\""))
-                } else {
-                    s
-                }
-            };
-            let mut s =
-                String::from("distinct_id,role,last_day,idle_days,recent_days,before_days\n");
-            for a in &c.at_risk {
-                s.push_str(&format!(
-                    "{},{},{},{},{},{}\n",
-                    cell(&a.distinct_id),
-                    cell(a.role.as_deref().unwrap_or("")),
-                    a.last_day,
-                    a.idle_days,
-                    a.recent_days,
-                    a.before_days
-                ));
-            }
-            (s, "text/csv; charset=utf-8")
-        }
-        _ => return StatusCode::NOT_FOUND.into_response(),
-    };
-    let mut r = body.into_response();
-    let h = r.headers_mut();
-    if let Ok(v) = axum::http::HeaderValue::from_str(mime) {
-        h.insert(axum::http::header::CONTENT_TYPE, v);
-    }
-    if let Ok(v) = axum::http::HeaderValue::from_str(&format!(
-        "attachment; filename=\"openlens-{}-{file}\"",
-        p.id
-    )) {
-        h.insert(axum::http::header::CONTENT_DISPOSITION, v);
-    }
-    r
-}
-
-#[derive(serde::Deserialize)]
-pub(crate) struct AudienceForm {
-    #[serde(default)]
-    holdout: Option<u8>,
-}
-
-/// `POST /p/{id}/churn/audience` (admins, #269): a flag, off, listing the
-/// users at risk now with a control group, for a win-back nudge behind
-/// `openlens.isEnabled(key)`.
-pub(crate) async fn make_audience(
-    _: crate::access::ProjectWrite,
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    axum::extract::Form(form): axum::extract::Form<AudienceForm>,
-) -> Response {
-    let Some(p) = project(&state, &id).await else {
-        return not_found("No such project.");
-    };
-    let input = cmd::MakeAudienceInput {
-        project: p.id.clone(),
-        holdout: form.holdout,
-    };
-    let key = match cmd::MakeAudience::run(&state, &Caller::default(), input).await {
-        Ok(made) => made.key,
-        Err(Error::NotFound) => return not_found("No such project."),
-        Err(Error::Unavailable(e)) => return not_found(&e),
-        Err(Error::Invalid(e)) => {
-            return html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Nobody at risk", &e),
-            );
-        }
-        Err(Error::Storage(e)) => {
-            return html_page(
-                StatusCode::BAD_REQUEST,
-                openlens_ui::message("Can't make it", &e),
-            );
-        }
-    };
-    crate::privacy::audit(&state, &headers, Some(&p.id), "flag.save", &key);
-    Redirect::to(&format!("/p/{}/flags-edit?key={key}", p.id)).into_response()
-}
-
-/// `GET /api/projects/{id}/churn` (bearer): the same report as JSON.
-pub(crate) async fn api_churn(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    if !auth::has_bearer(&state, &headers) {
-        return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
-    }
-    let input = cmd::ChurnInput {
-        project: id,
-        filters: None,
-    };
-    match cmd::Churn::run(&state, &Caller::default(), input).await {
-        Ok(c) => axum::Json(c).into_response(),
-        Err(Error::NotFound) => crate::apierr::json(StatusCode::NOT_FOUND, "unknown project"),
-        Err(e) => crate::apierr::json(StatusCode::BAD_REQUEST, e.to_string()),
-    }
 }
 
 /// `GET /api/projects/{id}/vitals` (#408): every Web Vital explained, for
@@ -742,6 +641,12 @@ pub(crate) async fn api_vitals(
     }
 }
 
+#[derive(serde::Deserialize)]
+struct AccountsSort {
+    #[serde(default)]
+    accounts_sort: Option<String>,
+}
+
 /// `GET /p/{id}/audience` (#225).
 pub(crate) async fn audience(
     _: crate::access::Session,
@@ -753,9 +658,14 @@ pub(crate) async fn audience(
     let Some(p) = project(&state, &id).await else {
         return not_found("No such project.");
     };
-    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw.unwrap_or_default()) else {
+    let raw = raw.unwrap_or_default();
+    let Ok(q) = serde_urlencoded::from_str::<FilterQuery>(&raw) else {
         return not_found("Unreadable filters.");
     };
+    // The column the accounts are sorted by (#1147).
+    let sort = serde_urlencoded::from_str::<AccountsSort>(&raw)
+        .ok()
+        .and_then(|s| s.accounts_sort);
     crate::audience::init(&state.data_dir);
     let f = q.filters(&auth::tz_for(&state, &headers));
     let shell = waiting(&p, "Audience", "Computing the audience…");
@@ -767,7 +677,7 @@ pub(crate) async fn audience(
             crate::boards::board(&state, &p.id, &f, map.as_ref().map(|(m, v)| (m, *v))),
             cmd::GetAudience::run(&state, &caller, filtered(&p, &f)),
             // Account health, shown when the app sends `account` (#719).
-            crate::accounts::of_project(&state, &p.id, &f.environment)
+            crate::accounts::of_project(&state, &p.id, &f.environment, sort.as_deref())
         );
         let info = openlens_ui::ProjectInfo {
             id: &p.id,

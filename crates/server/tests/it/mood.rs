@@ -312,10 +312,10 @@ async fn how_people_feel_per_feature_and_account_and_a_persons_answers_for_admin
         (Some(3), Some(3)),
         "{v}"
     );
-    assert!(acme["mood"]["net"].is_null(), "{v}");
+    assert_eq!(acme["mood"]["net"]["score"].as_f64(), Some(-100.0), "{v}");
     assert!(of("duo").get("mood").is_none(), "{v}");
 
-    // Per feature: a sixth signal, which never counts.
+    // Per feature: a sixth signal, its score with its range (#1147).
     let r = get(
         &h,
         "/api/projects/default/features/editor/health",
@@ -333,8 +333,8 @@ async fn how_people_feel_per_feature_and_account_and_a_persons_answers_for_admin
         .cloned()
         .unwrap();
     assert_eq!(
-        (felt["change"].as_str(), felt["counts"].as_bool()),
-        (Some("Not enough answers"), Some(false)),
+        (felt["value"].as_str(), felt["tone"].as_str()),
+        (Some("−100"), Some("muted")),
         "{felt}"
     );
     assert_eq!(v["measures"]["mood"]["answers"], 5, "{v}");

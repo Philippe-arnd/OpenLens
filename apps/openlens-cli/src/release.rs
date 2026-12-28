@@ -90,6 +90,32 @@ pub(crate) struct Args<'a> {
     pub(crate) wait: bool,
 }
 
+/// `openlens-cli release`, from its command line.
+pub(crate) fn run(c: &Client, cmd: &crate::commands::Command) -> Result<bool, String> {
+    let crate::commands::Command::Release {
+        name,
+        project,
+        commit,
+        from,
+        env,
+        sourcemaps,
+        wait,
+    } = cmd
+    else {
+        return Err("not the release command".to_owned());
+    };
+    let args = Args {
+        project,
+        name,
+        commit: commit.as_deref(),
+        from: from.as_deref(),
+        env,
+        sourcemaps: sourcemaps.as_deref(),
+        wait: *wait,
+    };
+    release(c, &args)
+}
+
 /// Record the release (`releases.record`), upload its source maps, and
 /// with `wait` poll the releases list until someone, a person or an agent,
 /// recorded a finding on it (#1145). Prints one JSON document; `Ok(false)`
@@ -98,8 +124,9 @@ pub(crate) struct Args<'a> {
 ///
 /// With a commit, it first asks the server where the range starts (unless
 /// `--from` says it), then reads from the local git history when the
-/// range's first commit was made, the start of the lead time (#633).
-pub(crate) fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
+/// range's first commit was made, the start of the lead time (#633), and
+/// records the impact of the range's files against the commit (#1089).
+fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
     let path = format!("/api/projects/{}/releases", a.project);
     let body = |from: Option<&str>, first: Option<i64>, dry_run: bool| {
         json!({
@@ -162,6 +189,12 @@ pub(crate) fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
     let mut report = json!({ "recorded": recorded });
     if let Some(n) = lead_note {
         report["lead_time_note"] = json!(n);
+    }
+    // The guardrails this release lists first (#1089), from the range the
+    // server kept.
+    if let (Some(from), Some(commit)) = (recorded["from"].as_str(), recorded["commit"].as_str()) {
+        let env = recorded["environment"].as_str().unwrap_or(a.env);
+        report["impact"] = crate::impact::arm(c, a.project, from, commit, env);
     }
     let mut ok = true;
     if let Some(dir) = a.sourcemaps {

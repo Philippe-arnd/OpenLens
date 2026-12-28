@@ -35,6 +35,8 @@ final class OpenLens
 
     private string $host;
     private string $key;
+    private string $token;
+    private string $project;
     private ?string $release;
     private string $environment;
     private int $flushAt;
@@ -50,7 +52,7 @@ final class OpenLens
     private array $seenErrors = [];
 
     /**
-     * @param array{release?: string, environment?: string, flushAt?: int, timeout?: float, onError?: callable} $options
+     * @param array{release?: string, environment?: string, flushAt?: int, timeout?: float, onError?: callable, token?: string, project?: string} $options
      */
     public function __construct(string $host, string $key, array $options = [])
     {
@@ -59,6 +61,10 @@ final class OpenLens
         }
         $this->host = rtrim($host, '/');
         $this->key = $key;
+        // An API token with the `write` scope on this project, for
+        // subscription() only (#1102): a secret, unlike the key.
+        $this->token = $options['token'] ?? '';
+        $this->project = $options['project'] ?? 'default';
         // An explicit release wins; else what the host exposes (#495).
         $this->release = $options['release'] ?? self::detectRelease();
         $this->reported = new \WeakMap();
@@ -272,9 +278,31 @@ final class OpenLens
     }
 
     /**
+     * What became of one answer of an AI feature: shown, accepted, edited,
+     * rejected, retried or abandoned. Never the prompt nor the answer: only
+     * the labels named here are sent. `id` is your own id of the answer (its
+     * outcomes count once); `sessionId` comes from requestContext($_SERVER).
+     * @param array{promptVersion?: string, model?: string, id?: string, sessionId?: string} $options
+     */
+    public function aiOutcome(string $distinctId, string $feature, string $outcome, array $options = []): void
+    {
+        $labels = array_filter([
+            '$about' => $feature,
+            '$outcome' => $outcome,
+            '$prompt_version' => $options['promptVersion'] ?? null,
+            '$model' => $options['model'] ?? null,
+            '$interaction' => $options['id'] ?? null,
+        ], fn ($v) => $v !== null);
+        $sid = $options['sessionId'] ?? '';
+        $session = is_string($sid) && preg_match('/^[A-Za-z0-9_-]{1,100}$/D', $sid) === 1 ? $sid : null;
+        $this->push($distinctId, '$ai_outcome', $labels, $session);
+    }
+
+    /**
      * Set the user's role (and account, plan). `created_at` (a DateTimeInterface
      * or an RFC 3339 string) is when the account was created: its signup.
-     * @param array{role?: string, account?: string, plan?: string, created_at?: string|\DateTimeInterface} $traits
+     * `seats` is how many the account pays.
+     * @param array{role?: string, account?: string, plan?: string, created_at?: string|\DateTimeInterface, seats?: int} $traits
      */
     public function identify(string $distinctId, array $traits = []): void
     {
@@ -289,6 +317,9 @@ final class OpenLens
             $p['$created_at'] = $created->format(\DateTimeInterface::RFC3339);
         } elseif (is_string($created) && $created !== '') {
             $p['$created_at'] = $created;
+        }
+        if (isset($traits['seats'])) {
+            $p['$seats'] = (int) $traits['seats'];
         }
         $this->capture($distinctId, '$identify', $p);
     }
@@ -352,6 +383,40 @@ final class OpenLens
         }
     }
 
+    /**
+     * What a subscription became (#1102): call it from your billing webhooks.
+     * Sent at once with the `token` option, never with the public key.
+     * `amount` is what one `interval` ("month", "quarter" or "year") costs,
+     * seats included, in units of the currency (49.9, not 4990); `status` is
+     * "trialing", "active", "past_due", "paused" or "canceled". No card and no
+     * billing address. False on any error, never throws.
+     * @param array{account: string, amount: int|float, currency: string, status: string, subscription?: string, plan?: string, interval?: string, seats?: int, at?: string|\DateTimeInterface} $change
+     */
+    public function subscription(array $change): bool
+    {
+        try {
+            if ($this->token === '') {
+                throw new \InvalidArgumentException('OpenLens: subscription() needs the token option');
+            }
+            $fields = ['account', 'subscription', 'plan', 'amount', 'currency', 'interval', 'status', 'seats', 'at'];
+            $body = array_filter(array_intersect_key($change, array_flip($fields)), static fn ($v): bool => $v !== null);
+            if (($body['at'] ?? null) instanceof \DateTimeInterface) {
+                $body['at'] = $body['at']->format(DATE_ATOM);
+            }
+            $body['environment'] = $this->environment;
+            $this->request(
+                'POST',
+                '/api/projects/' . rawurlencode($this->project) . '/subscriptions',
+                json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+                "authorization: Bearer {$this->token}\r\n"
+            );
+            return true;
+        } catch (\Throwable $e) {
+            ($this->onError)($e);
+            return false;
+        }
+    }
+
     /** Send queued events now. */
     public function flush(): void
     {
@@ -368,9 +433,9 @@ final class OpenLens
         }
     }
 
-    private function request(string $method, string $path, ?string $body): string
+    private function request(string $method, string $path, ?string $body, ?string $auth = null): string
     {
-        $headers = "x-openlens-key: {$this->key}\r\n";
+        $headers = $auth ?? "x-openlens-key: {$this->key}\r\n";
         if ($body !== null) {
             $headers .= "content-type: application/json\r\n";
         }

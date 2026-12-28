@@ -9,6 +9,7 @@
 
 use maud::{Markup, PreEscaped, html};
 
+mod ai_outcomes;
 mod alert_channels;
 mod alert_routing;
 mod announcements;
@@ -61,6 +62,8 @@ mod replay_story;
 pub use replay_story::ReplayView;
 mod my_tokens;
 mod next_actions;
+mod orders;
+pub use orders::{OrderRule, OrdersView, orders_section};
 mod palette_script;
 mod password_toggle;
 mod player_assets;
@@ -81,11 +84,13 @@ mod people;
 mod portfolio;
 mod profile;
 mod project_settings;
+mod release_impact;
 mod release_notes;
 mod release_runtime;
 mod release_verdict;
 mod releases;
 mod routes_page;
+mod searches;
 mod settings;
 mod setup_activity;
 mod setup_progress;
@@ -102,6 +107,7 @@ pub use instance_status::{
 };
 mod team;
 mod totp;
+mod uptime_views;
 mod vitals;
 mod waiting;
 pub use waiting::waiting_shell;
@@ -282,6 +288,21 @@ pub fn pct(r: f64) -> String {
         "<0.1%".into()
     } else {
         format!("{:.1}%", r * 100.0)
+    }
+}
+
+/// A 95% range in words (#1097): "61.0% to 78.0%".
+pub(crate) fn range_words(r: openlens_engine::ranges::Range) -> String {
+    format!("{} to {}", pct(r.low), pct(r.high))
+}
+
+/// A share with its 95% range on hover (#1097, D-240).
+pub(crate) fn ranged(share: f64, range: Option<openlens_engine::ranges::Range>) -> Markup {
+    html! {
+        @match range {
+            Some(r) => span title={ "95% range: " (range_words(r)) } { (pct(share)) },
+            None => (pct(share)),
+        }
     }
 }
 

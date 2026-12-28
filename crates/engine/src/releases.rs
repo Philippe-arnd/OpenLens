@@ -1,10 +1,13 @@
 //! Release lifecycle (#500, part of #237, D-049): where each release of a
 //! project stands in each environment, from its share of the environment's
-//! daily users, and how long it spent in staging before production.
+//! daily visitors, and how long it spent in staging before production.
 //!
-//! - **Share**: a release's distinct users on a day (the project's day)
-//!   over the sum of every release's distinct users that day in the same
-//!   environment. Events with no release and bots are left out.
+//! - **Share**: a release's distinct visitors on a day (the project's day)
+//!   over the sum of every release's distinct visitors that day in the
+//!   same environment. A visitor is anyone, logged in or not, since
+//!   everyone runs the release (#1169, D-194). The team is left out,
+//!   unless nobody else came to the environment. Events with no release
+//!   and bots are left out.
 //! - **Majority**: more than half of a day's share.
 //! - **Older / newer**: by first event in the environment.
 //!
@@ -23,20 +26,21 @@
 //! traffic is listed on its own: **failed**, **rolled back**, or
 //! **deploying** (started or succeeded, no traffic yet).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use openlens_meta::deploys::Deploy;
 use openlens_meta::releases::ReleaseBuild;
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use crate::deploys::{self, DeployRow, Seen, Status};
-use crate::{EngineError, Filters, Result, float, int, text};
+use crate::{EngineError, Filters, Result, USER, float, int, text};
 
 /// Days read.
 pub const WINDOW_DAYS: i64 = 90;
-/// Share of the latest day's users from which a release is live.
+/// Share of the latest day's visitors from which a release is live.
 pub const LIVE_SHARE: f64 = 0.95;
 /// The environment whose builds count as time in staging.
 pub const STAGING: &str = "staging";
@@ -53,7 +57,7 @@ const MAX_DAILY: usize = 20_000;
 pub enum State {
     /// Below 95 % and not overtaken: still gaining (or a canary).
     RollingOut,
-    /// At least 95 % of the latest day's users; or, with deploy records,
+    /// At least 95 % of the latest day's visitors; or, with deploy records,
     /// the release of the latest succeeded deploy (#986).
     Live,
     /// A newer release took the majority; or, with deploy records, a newer
@@ -93,15 +97,19 @@ pub struct Release {
     pub environment: String,
     /// Where it stands.
     pub state: State,
-    /// Its share of the environment's users on the latest day with data
+    /// Its share of the environment's visitors on the latest day with data
     /// (0 to 1).
     pub share: f64,
     /// First event in the window (`YYYY-MM-DD HH:MM`, in `timezone`).
     pub first_seen: String,
     /// Last event in the window.
     pub last_seen: String,
-    /// Distinct users in the window.
+    /// Distinct users in the window (identified people, else every
+    /// visitor, D-191).
     pub users: i64,
+    /// Everyone in the window, users and anonymous visitors, the team left
+    /// out (#1169, D-194).
+    pub all_visitors: i64,
     /// Events in the window.
     pub events: i64,
     /// Production only: seconds between its first event in staging (same
@@ -151,21 +159,26 @@ pub struct Releases {
     /// releases recorded with a commit range, or why there are none.
     /// Filled by `releases.list`.
     pub notes: crate::release_git::ListedNotes,
+    /// The guardrails recorded for a release's commit before it shipped
+    /// (#1089, D-247), for the releases of the environment compared, newest
+    /// first. Set by `releases.list`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub armed: Vec<crate::impact::ArmedRelease>,
     /// The newest release compared with the days before it, by layer, with
     /// its routes (#623): set by `releases.list`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest: Option<crate::verdict_backend::LatestCompared>,
 }
 
-/// Users of one release on one day of one environment.
+/// Visitors of one release on one day of one environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Daily {
     /// Day (`YYYY-MM-DD`).
     pub day: String,
     /// Release.
     pub release: String,
-    /// Distinct users.
-    pub users: i64,
+    /// Distinct visitors, logged in or not.
+    pub visitors: i64,
 }
 
 /// The state and latest-day share of each release of one environment.
@@ -174,12 +187,12 @@ pub struct Daily {
 #[must_use]
 pub fn states(daily: &[Daily], order: &[String]) -> HashMap<String, (State, f64)> {
     let rank = |r: &str| order.iter().position(|o| o == r).unwrap_or(order.len());
-    // Per day: users per release, and the day's total.
+    // Per day: visitors per release, and the day's total.
     let mut days: BTreeMap<&str, Vec<(&str, i64)>> = BTreeMap::new();
-    for d in daily.iter().filter(|d| d.users > 0) {
+    for d in daily.iter().filter(|d| d.visitors > 0) {
         days.entry(d.day.as_str())
             .or_default()
-            .push((d.release.as_str(), d.users));
+            .push((d.release.as_str(), d.visitors));
     }
     let shares: Vec<(&str, Vec<(&str, f64)>)> = days
         .into_iter()
@@ -284,6 +297,37 @@ fn env_rank(e: &str) -> (u8, &str) {
     }
 }
 
+/// Not a person of the team. No filter clause leaves the team out here:
+/// its events still say when a release was first seen (#1169, D-194).
+const OUTSIDE: &str = "NOT is_internal(distinct_id)";
+
+/// The visitors outside the team, as `visitors`, on rows without `$server`.
+pub(crate) const VISITORS: &str =
+    "count(DISTINCT CASE WHEN NOT is_internal(distinct_id) THEN distinct_id END) AS visitors";
+
+/// The environments somebody outside the team came to, from daily rows
+/// with `environment` and `visitors`.
+pub(crate) fn visited(rows: &[Map<String, Value>]) -> HashSet<String> {
+    rows.iter()
+        .filter(|r| int(r, "visitors") > 0)
+        .filter_map(|r| text(r, "environment"))
+        .collect()
+}
+
+/// The visitors a daily row of environment `env` counts for the rollout
+/// share: those outside the team, or the team itself (`everyone`) in an
+/// environment nobody else came to, such as staging (#1169, D-194).
+pub(crate) fn visitors_of(row: &Map<String, Value>, env: &str, visited: &HashSet<String>) -> i64 {
+    int(
+        row,
+        if visited.contains(env) {
+            "visitors"
+        } else {
+            "everyone"
+        },
+    )
+}
+
 /// The closed days inside the window that have `person_day` rows, oldest
 /// first (#729). A day with no rollup, or the day the window starts in
 /// (only part of it is inside), is read from its events.
@@ -337,7 +381,7 @@ pub async fn releases(
     let mut params = openlens_sqlgen::Params::new();
     let mut w = format!(
         "date >= '{}' AND timestamp >= now() - INTERVAL '{WINDOW_DAYS} days' \
-         AND release IS NOT NULL AND release <> '' AND environment <> 'bot' \
+         AND release IS NOT NULL AND release <> '' AND environment NOT IN ('bot', 'agent') \
          AND distinct_id <> '$server'",
         (now - chrono::Duration::days(WINDOW_DAYS + 1)).format("%Y-%m-%d")
     );
@@ -367,7 +411,7 @@ pub async fn releases(
             format!(" AND date NOT IN ({list})"),
             Some(format!(
                 "date IN ({list}) AND release IS NOT NULL AND release <> '' \
-                 AND environment <> 'bot' AND person <> '$server'{env}"
+                 AND environment NOT IN ('bot', 'agent') AND person <> '$server'{env}"
             )),
         )
     };
@@ -386,42 +430,44 @@ pub async fn releases(
         ),
     };
     let totals = format!(
-        "SELECT environment, release, count(DISTINCT distinct_id) AS users, sum(events) AS events, \
+        "SELECT environment, release, count(DISTINCT CASE WHEN {USER} AND {OUTSIDE} THEN distinct_id END) AS users, \
+         {VISITORS}, sum(events) AS events, \
          date_part('epoch', min(first_ts)) AS first, date_part('epoch', max(last_ts)) AS last \
          FROM {rows} GROUP BY 1, 2 ORDER BY last DESC LIMIT {MAX_RELEASES}"
     );
     // The rollup's days are UTC days: another zone's days read the events.
     let daily = match &from_rollup {
         Some(r) if day == "date" => format!(
-            "SELECT environment, release, day, count(DISTINCT distinct_id) AS users FROM \
+            "SELECT environment, release, day, {VISITORS}, count(DISTINCT distinct_id) AS everyone FROM \
              (SELECT environment, release, date AS day, distinct_id FROM events WHERE {w}{skip} \
               UNION ALL SELECT environment, release, date AS day, person AS distinct_id \
               FROM person_day WHERE {r}) AS d \
              GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
         ),
         _ => format!(
-            "SELECT environment, release, {day} AS day, count(DISTINCT distinct_id) AS users \
+            "SELECT environment, release, {day} AS day, {VISITORS}, count(DISTINCT distinct_id) AS everyone \
              FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {MAX_DAILY}"
         ),
     };
     let (totals, daily) = futures::join!(q.sql(project, &totals), q.sql(project, &daily));
     let (totals, daily) = (totals?, daily?);
 
+    let visited = visited(&daily.rows);
     let mut per_env: HashMap<String, Vec<Daily>> = HashMap::new();
     for row in &daily.rows {
-        per_env
-            .entry(text(row, "environment").unwrap_or_default())
-            .or_default()
-            .push(Daily {
-                day: text(row, "day").unwrap_or_default(),
-                release: text(row, "release").unwrap_or_default(),
-                users: int(row, "users"),
-            });
+        let env = text(row, "environment").unwrap_or_default();
+        let visitors = visitors_of(row, &env, &visited);
+        per_env.entry(env).or_default().push(Daily {
+            day: text(row, "day").unwrap_or_default(),
+            release: text(row, "release").unwrap_or_default(),
+            visitors,
+        });
     }
     struct Total {
         environment: String,
         release: String,
         users: i64,
+        all_visitors: i64,
         events: i64,
         first: f64,
         last: f64,
@@ -433,6 +479,7 @@ pub async fn releases(
             environment: text(row, "environment").unwrap_or_default(),
             release: text(row, "release").unwrap_or_default(),
             users: int(row, "users"),
+            all_visitors: int(row, "visitors"),
             events: int(row, "events"),
             first: float(row, "first"),
             last: float(row, "last"),
@@ -484,6 +531,7 @@ pub async fn releases(
                 first_seen: local(t.first, tz),
                 last_seen: local(t.last, tz),
                 users: t.users,
+                all_visitors: t.all_visitors,
                 events: t.events,
                 staging_secs: promo.map(|p| p.0),
                 staged_as: promo.map(|p| p.1.clone()),
@@ -515,11 +563,12 @@ pub async fn releases(
         audience: None,
         days: WINDOW_DAYS,
         timezone: tz.to_owned(),
-        measure: "distinct users per day",
+        measure: "distinct visitors per day, logged in or not",
         releases,
         deploys: rows,
         deploy_hook: None,
         notes: crate::release_git::ListedNotes::default(),
+        armed: Vec::new(),
         latest: None,
     })
 }
@@ -613,6 +662,7 @@ fn with_deploys(
             first_seen: when.clone(),
             last_seen: when.clone(),
             users: 0,
+            all_visitors: 0,
             events: 0,
             staging_secs: None,
             staged_as: None,
@@ -698,263 +748,4 @@ fn by_deploys(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Days `0..` of `(release, users)` each.
-    fn days(rows: &[&[(&str, i64)]]) -> Vec<Daily> {
-        rows.iter()
-            .enumerate()
-            .flat_map(|(i, rs)| {
-                rs.iter().map(move |(r, n)| Daily {
-                    day: format!("2026-11-{:02}", i + 1),
-                    release: (*r).to_owned(),
-                    users: *n,
-                })
-            })
-            .collect()
-    }
-
-    fn order(rs: &[&str]) -> Vec<String> {
-        rs.iter().map(|r| (*r).to_owned()).collect()
-    }
-
-    fn state(daily: &[Daily], o: &[String], r: &str) -> State {
-        states(daily, o)[r].0
-    }
-
-    #[test]
-    fn a_release_rolls_out_then_goes_live_and_supersedes_the_old_one() {
-        let o = order(&["v1", "v2"]);
-        let rolling = days(&[&[("v1", 100)], &[("v1", 80), ("v2", 20)]]);
-        assert_eq!(state(&rolling, &o, "v2"), State::RollingOut);
-        assert_eq!(
-            state(&rolling, &o, "v1"),
-            State::Live,
-            "a canary does not demote it"
-        );
-        let live = days(&[
-            &[("v1", 100)],
-            &[("v1", 40), ("v2", 60)],
-            &[("v1", 2), ("v2", 98)],
-        ]);
-        assert_eq!(state(&live, &o, "v2"), State::Live);
-        assert_eq!(state(&live, &o, "v1"), State::Superseded);
-        // The majority but below 95 % and never above: still rolling out.
-        let most = days(&[&[("v1", 100)], &[("v1", 30), ("v2", 70)]]);
-        assert_eq!(state(&most, &o, "v2"), State::RollingOut);
-        assert_eq!(state(&most, &o, "v1"), State::Superseded);
-    }
-
-    #[test]
-    fn an_older_release_taking_the_majority_back_is_a_rollback() {
-        let o = order(&["v1", "v2"]);
-        let back = days(&[
-            &[("v1", 100)],
-            &[("v1", 10), ("v2", 90)],
-            &[("v1", 99), ("v2", 1)],
-        ]);
-        assert_eq!(state(&back, &o, "v2"), State::RolledBack);
-        assert_eq!(state(&back, &o, "v1"), State::Live, "back in place");
-        // Shipped again and live: no longer rolled back.
-        let again = days(&[
-            &[("v1", 100)],
-            &[("v1", 10), ("v2", 90)],
-            &[("v1", 99), ("v2", 1)],
-            &[("v2", 100)],
-        ]);
-        assert_eq!(state(&again, &o, "v2"), State::Live);
-        assert_eq!(state(&again, &o, "v1"), State::Superseded);
-        // A newer release after the rollback supersedes both.
-        let o3 = order(&["v1", "v2", "v3"]);
-        let next = days(&[
-            &[("v1", 10), ("v2", 90)],
-            &[("v1", 99), ("v2", 1)],
-            &[("v3", 100)],
-        ]);
-        assert_eq!(state(&next, &o3, "v2"), State::Superseded);
-        assert_eq!(state(&next, &o3, "v3"), State::Live);
-    }
-
-    #[test]
-    fn a_release_never_in_the_majority_is_superseded_by_a_newer_one() {
-        let o = order(&["v1", "v2", "v3"]);
-        let skipped = days(&[&[("v1", 90), ("v2", 10)], &[("v1", 10), ("v3", 90)]]);
-        assert_eq!(state(&skipped, &o, "v2"), State::Superseded);
-        // A canary next to an older majority keeps rolling out.
-        let canary = days(&[&[("v1", 95), ("v2", 5)], &[("v1", 90), ("v2", 10)]]);
-        assert_eq!(state(&canary, &o, "v2"), State::RollingOut);
-    }
-
-    #[test]
-    fn the_shares_are_of_the_latest_day() {
-        let o = order(&["v1", "v2"]);
-        let s = states(&days(&[&[("v1", 100)], &[("v1", 1), ("v2", 3)]]), &o);
-        assert!(s["v2"].1 > s["v1"].1);
-        assert!((s["v1"].1 + s["v2"].1 - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn deploys_give_the_deploy_time_and_list_failed_deploys_with_no_traffic() {
-        let row = |name: &str| Release {
-            release: name.into(),
-            environment: PRODUCTION.into(),
-            state: State::Live,
-            share: 1.0,
-            first_seen: String::new(),
-            last_seen: String::new(),
-            users: 3,
-            events: 3,
-            staging_secs: None,
-            staged_as: None,
-            deployed_at: None,
-            deploy: None,
-            verdict: None,
-            reasons: Vec::new(),
-            finding: None,
-            runtime: None,
-        };
-        let dep = |release: Option<&str>, status: Status, at: i64| Deploy {
-            environment: PRODUCTION.into(),
-            release: release.map(str::to_owned),
-            commit: None,
-            status: status.as_str().into(),
-            at,
-            source: "plain".into(),
-        };
-        let mut rs = vec![row("v1")];
-        let seen = [Seen {
-            environment: PRODUCTION.into(),
-            release: "v1".into(),
-            first: 1_000,
-        }];
-        let deploys = [
-            dep(Some("v1"), Status::Started, 900),
-            dep(Some("v1"), Status::Succeeded, 950),
-            dep(Some("v2"), Status::Started, 2_000),
-            dep(Some("v2"), Status::Failed, 2_100),
-            // Unnamed: only the latest one still deploying is listed.
-            dep(None, Status::Started, 3_000),
-            dep(None, Status::Succeeded, 3_100),
-        ];
-        let listed = with_deploys(&mut rs, &deploys, &seen, None, "UTC");
-        assert_eq!(listed.len(), deploys.len());
-        assert_eq!(listed[0].status, Status::Succeeded, "newest first");
-        assert_eq!(rs[0].deploy, Some(Status::Succeeded));
-        assert!(rs[0].deployed_at.is_some());
-        let v2: Vec<_> = rs.iter().filter(|r| r.release == "v2").collect();
-        assert_eq!(v2.len(), 1, "a start and its failure are one row");
-        assert_eq!((v2[0].state, v2[0].users), (State::Failed, 0));
-        let unnamed: Vec<_> = rs
-            .iter()
-            .filter(|r| r.release.starts_with("deploy "))
-            .collect();
-        assert_eq!(unnamed.len(), 1);
-        assert_eq!(unnamed[0].state, State::Deploying);
-    }
-
-    /// #986, as seen on Kanban: one container, so one live release. v1 ran
-    /// before the records, v2 and v3 were deployed and replaced minutes
-    /// later with no traffic, v4 is the latest deploy while a tab still
-    /// sends v1 the same day (50/50 by users).
-    #[test]
-    fn with_deploy_records_the_latest_succeeded_deploy_is_the_only_live_release() {
-        let row = |name: &str| Release {
-            release: name.into(),
-            environment: PRODUCTION.into(),
-            state: State::RollingOut,
-            share: 0.5,
-            first_seen: String::new(),
-            last_seen: String::new(),
-            users: 1,
-            events: 9,
-            staging_secs: None,
-            staged_as: None,
-            deployed_at: None,
-            deploy: None,
-            verdict: None,
-            reasons: Vec::new(),
-            finding: None,
-            runtime: None,
-        };
-        let dep = |release: &str, at: i64| Deploy {
-            environment: PRODUCTION.into(),
-            release: Some(release.to_owned()),
-            commit: None,
-            status: Status::Succeeded.as_str().into(),
-            at,
-            source: "cli".into(),
-        };
-        let seen = |release: &str, first: i64| Seen {
-            environment: PRODUCTION.into(),
-            release: release.into(),
-            first,
-        };
-        let state =
-            |rs: &[Release], name: &str| rs.iter().find(|r| r.release == name).map(|r| r.state);
-        let mut rs = vec![row("v1"), row("v4")];
-        let seen = [seen("v1", 100), seen("v4", 2_000)];
-        let deploys = [dep("v2", 1_000), dep("v3", 1_500), dep("v4", 1_800)];
-        with_deploys(&mut rs, &deploys, &seen, None, "UTC");
-        assert_eq!(state(&rs, "v4"), Some(State::Live));
-        for old in ["v1", "v2", "v3"] {
-            assert_eq!(state(&rs, old), Some(State::Superseded), "{old}");
-        }
-        let v1 = rs.iter().find(|r| r.release == "v1").unwrap();
-        assert!((v1.share - 0.5).abs() < f64::EPSILON, "its share stays");
-
-        // Records behind the traffic: a release first seen after the latest
-        // deploy, with none of its own, keeps the traffic's states.
-        let mut rs = vec![row("v1"), row("v4"), row("v5")];
-        let late = [
-            Seen {
-                environment: PRODUCTION.into(),
-                release: "v1".into(),
-                first: 100,
-            },
-            Seen {
-                environment: PRODUCTION.into(),
-                release: "v4".into(),
-                first: 2_000,
-            },
-            Seen {
-                environment: PRODUCTION.into(),
-                release: "v5".into(),
-                first: 3_000,
-            },
-        ];
-        with_deploys(&mut rs, &deploys, &late, None, "UTC");
-        assert_eq!(state(&rs, "v1"), Some(State::RollingOut));
-        assert_eq!(state(&rs, "v5"), Some(State::RollingOut));
-    }
-
-    #[test]
-    fn a_build_staged_under_another_name_counts_its_time_in_staging() {
-        let b = |env: &str, build: &str, name: &str| ReleaseBuild {
-            environment: env.into(),
-            build: build.into(),
-            name: name.into(),
-            first_seen: 0,
-        };
-        let builds = [
-            b(STAGING, "aaaa", "2026-11-01.1"),
-            b(PRODUCTION, "aaaa", "2026-11-03.1"),
-        ];
-        let prod = [
-            ("2026-11-03.1".to_owned(), 5_000),
-            ("v2".to_owned(), 9_000),
-            ("v3".to_owned(), 9_000),
-        ];
-        let staged: HashMap<String, i64> = [
-            ("2026-11-01.1".to_owned(), 1_000),
-            ("v2".to_owned(), 8_000),
-            // Seen in staging only after production: not a promotion.
-            ("v3".to_owned(), 9_500),
-        ]
-        .into();
-        let s = staging(&prod, &staged, &builds);
-        assert_eq!(s["2026-11-03.1"], (4_000, "2026-11-01.1".to_owned()));
-        assert_eq!(s["v2"], (1_000, "v2".to_owned()));
-        assert!(!s.contains_key("v3"));
-    }
-}
+mod tests;

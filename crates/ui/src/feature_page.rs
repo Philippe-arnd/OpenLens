@@ -34,6 +34,9 @@ pub struct FeaturePage<'a> {
     /// Its health in words (#1062), on the Overview tab; `None` on the
     /// other tabs or when it could not be computed.
     pub health: Option<&'a openlens_engine::feature_health::FeatureHealth>,
+    /// Its searches with no result and the help asked for (#1104), on the
+    /// Overview tab: the texts for admins only.
+    pub searches: Option<&'a openlens_engine::searches::Searches>,
 }
 
 /// The tabs of a feature page (`?tab=`), the first being the default.
@@ -93,7 +96,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         }
     };
     let share = |a: i64, n: i64| pct(a as f64 / n.max(1) as f64);
-    // The verdict replaces the purpose under the name on the Overview tab
+    // The health summary replaces the purpose under the name on the Overview tab
     // (#1062); the other tabs keep the purpose.
     let health = v.health.filter(|_| v.tab == "overview");
     layout_with(
@@ -102,7 +105,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
         &crumbs,
         html! {
             (crate::detail::entity(&f.name, html! {
-                (f.name) @if let Some(h) = health { " " (crate::feature_health::tag(h)) }
+                (f.name) @if let Some(h) = health { (crate::feature_health::tag(h)) }
             }, html! {
                 @if let Some(h) = health { p.summary { (h.summary) } }
                 @else if let Some(purpose) = &f.purpose { p.muted { (purpose) } }
@@ -226,6 +229,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                     Some(h) => {
                         (crate::feature_health::signals(h))
                         (crate::feature_health::targets(h))
+                        @if let Some(x) = &h.measures.ai { (crate::ai_outcomes::card(x, openlens_engine::feature_health::DAYS)) }
                         (crate::feature_health::struggle(pid, h))
                         (crate::feature_health::pages(h))
                         (crate::feature_health::people_and_changes(pid, h, v.ctx))
@@ -248,6 +252,7 @@ pub fn feature_page(v: &FeaturePage<'_>) -> Markup {
                 }
                 (paths(f, v.paths))
                 @if let Some(x) = v.feedback.filter(|x| x.total + x.not_great + x.recorded > 0) { (feedback(v.p.id, &v.filters.tz, x)) }
+                @if let Some(x) = v.searches { (crate::searches::section(x, false, &v.filters.tz)) }
                 @if !v.ctx.relations.is_empty() {
                     (relations(v.p.id, &v.ctx.relations))
                 }
@@ -407,6 +412,7 @@ mod tests {
             paths: None,
             feedback: None,
             health: None,
+            searches: None,
         })
         .into_string();
         assert!(!crate::tests::has_iso_time(&html), "{html}");
@@ -477,6 +483,7 @@ mod tests {
                 paths,
                 feedback: None,
                 health: None,
+                searches: None,
             })
             .into_string()
         };
@@ -520,8 +527,8 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_follows_the_verdict_and_says_what_is_missing() {
-        // #1062: the verdict beside the name, then the signals, where people
+    fn the_overview_shows_the_health_and_says_what_is_missing() {
+        // #1062: its missed targets beside the name, then the signals, where people
         // struggle, its pages and who uses it, in the mockup's order.
         use openlens_engine::feature_health::{self as fh, Measures};
         let p = ProjectInfo {
@@ -555,6 +562,7 @@ mod tests {
                 prev_users: 30,
                 active: 42,
                 prev_active: 42,
+                uses: 300,
                 success: None,
             },
             errors: fh::Errors {
@@ -585,7 +593,7 @@ mod tests {
             },
             ..Measures::default()
         };
-        let h = fh::judge("checkout", "Checkout", "production", m);
+        let h = fh::describe("checkout", "Checkout", "production", m);
         let ctx = openlens_engine::FeatureContext::default();
         let filters = Filters::default();
         let render = |tab, health| {
@@ -602,11 +610,12 @@ mod tests {
                 paths: None,
                 feedback: None,
                 health,
+                searches: None,
             })
             .into_string()
         };
         let html = render("overview", Some(&h));
-        assert!(html.contains("Used but painful"), "{html}");
+        assert!(html.contains("1 target missed"), "{html}");
         let at = |s: &str| {
             html.find(s)
                 .unwrap_or_else(|| panic!("{s} missing: {html}"))
@@ -624,10 +633,10 @@ mod tests {
         assert!(html.contains("the server takes 1.3 s"), "{html}");
         // The recordings were not read: said, never an empty clean list.
         assert!(html.contains("Not available right now"), "{html}");
-        // The other tabs keep the purpose and compute no verdict.
+        // The other tabs keep the purpose and read no health.
         let errors = render("errors", None);
-        assert!(errors.contains("Pay for the cart") && !errors.contains("Used but painful"));
-        // A verdict that failed says so.
+        assert!(errors.contains("Pay for the cart") && !errors.contains("1 target missed"));
+        // Health that could not be read says so.
         assert!(render("overview", None).contains("not available right now"));
     }
 }

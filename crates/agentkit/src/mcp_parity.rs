@@ -58,6 +58,15 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alerts.uptime", "alerts"),
     ("alerts.settings", "alerts"),
     ("alerts.set", "set_alerts"),
+    // Alert rules (#1139).
+    ("rules.list", "alert_rules"),
+    ("rules.history", "alert_rules"),
+    ("rules.set", "set_alert_rule"),
+    ("rules.pause", "set_alert_rule"),
+    ("rules.remove", "set_alert_rule"),
+    ("rules.restore", "set_alert_rule"),
+    // Standing orders (#1090): read here, proposed with `request_approval`.
+    ("orders.list", "standing_orders"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),
@@ -93,6 +102,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("explore.make_audience", "create_winback_flag"),
     ("explore.vitals", "vitals"),
     ("explore.audience", "audience"),
+    // The sessions browsing agents made (#1094).
+    ("visitors.agents", "agent_visitors"),
     ("explore.flows", "flows"),
     ("explore.live", "live"),
     // `GET /api/projects/{id}/board` runs it for a date range or a past
@@ -137,8 +148,14 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("jobs.set_availability", "set_jobs"),
     // What users say (#718).
     ("feedback.list", "feedback"),
+    // Searches with no result and help asked for (#1104).
+    ("searches.list", "searches"),
+    // What becomes of the AI features' answers (#1101).
+    ("ai.outcomes", "ai_outcomes"),
     // Account health (#719).
     ("accounts.list", "accounts"),
+    // Recurring revenue (#1102).
+    ("subscriptions.report", "recurring_revenue"),
     // API tokens and their owners (#807, D-127).
     ("tokens.list", "tokens"),
     ("tokens.create", "create_token"),
@@ -162,6 +179,19 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // What the data allow to say (#1095).
+    ("evidence.compare", "evidence_compare"),
+    ("evidence.chart", "evidence_chart"),
+    ("evidence.budget", "evidence_budget"),
+    // The app's rhythm (#1098).
+    ("use.rhythm", "rhythm"),
+    // The shape of use (#1105).
+    ("use.shape", "use_shape"),
+    // The impact of a change (#1089).
+    ("releases.impact", "change_impact"),
+    ("releases.arm", "arm_release"),
+    // The journeys people really take (#1093).
+    ("journeys.export", "real_journeys"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.
@@ -169,6 +199,10 @@ const PENDING: &[&str] = &[
     // Run by the deploy hook (`/hooks/deploy/<secret>`), which a platform
     // calls, not an agent.
     "deploys.record",
+    // Revenue is written by the app's own server, from its billing
+    // webhooks with its own token (#1102, D-251): an agent wires that call
+    // (docs/agents/wire.md), it does not write amounts itself.
+    "subscriptions.record",
     // Ask's own lookups, in Ask's fixed filters (D-057). Agents get the same
     // data from `board`/`insights`, `feature_context`, `errors`, `vitals`,
     // `goals` and `sql`, whose routes run other code.
@@ -196,6 +230,11 @@ const PENDING: &[&str] = &[
     // The mood check changes what the app's users see (#1083, D-177): an
     // agent files it with `request_approval`, a person approves it.
     "mood.set",
+    // What OpenLens may do alone (#1090, D-234): only an admin signed in
+    // to the dashboard switches an order on, stops it or undoes a run.
+    "orders.set",
+    "orders.revoke",
+    "orders.undo",
 ];
 
 /// Tools that are not engine commands yet: their logic still sits behind

@@ -8,7 +8,9 @@ use chrono::{Duration, Utc};
 use openlens_meta::{Meta, slug};
 
 mod alert_channels;
+mod alert_rules;
 mod self_usage;
+mod standing_orders;
 mod tokens;
 mod uptime_history;
 
@@ -865,4 +867,33 @@ fn a_release_keeps_the_map_version_first_recorded() {
     assert_eq!(v1.map_version, 1);
     assert_eq!(got.len(), 2);
     assert!(m.release_maps("p", "staging").unwrap().is_empty());
+}
+
+/// #1152: a store from before the per-project "Link to the app" opens with
+/// it off, so an upgrade publishes no address.
+#[test]
+fn a_status_page_from_before_the_app_link_opens_with_it_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("meta.db");
+    drop(Meta::open(&path).unwrap());
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(
+        "DROP TABLE status_pages;
+CREATE TABLE status_pages (project TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, \
+         enabled INTEGER NOT NULL DEFAULT 0, components TEXT NOT NULL DEFAULT '[]', \
+         updated_at INTEGER NOT NULL);
+INSERT INTO status_pages VALUES ('default', 'acme', 1, '[]', 7);",
+    )
+    .unwrap();
+    drop(c);
+    // Twice: the migration runs at every start.
+    drop(Meta::open(&path).unwrap());
+    let m = Meta::open(&path).unwrap();
+    let row = m.status_page("default").unwrap().unwrap();
+    assert!(row.enabled && !row.link, "{row:?}");
+    assert_eq!((row.slug.as_str(), row.updated_at), ("acme", 7));
+    let row = m
+        .save_status_page("default", "acme", true, "[]", true, 8)
+        .unwrap();
+    assert!(row.link);
 }

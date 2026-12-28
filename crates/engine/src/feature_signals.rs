@@ -104,8 +104,8 @@ pub fn expected_quiet(m: &openlens_featuremap::FeatureMap) -> Vec<(String, &'sta
 
 impl Board {
     /// The signals on `feature`'s row: the insight cards about it, and
-    /// "not used" for a declared feature nobody used in the period: a
-    /// warning, information for a monthly feature, and nothing for a
+    /// "not used" for a declared feature nobody used in the period, visitors
+    /// included: a warning, information for a monthly feature, and nothing for a
     /// retiring or occasional one (#1080, D-172).
     #[must_use]
     pub fn feature_signals(&self, feature: &FeatureUse) -> Vec<Signal> {
@@ -120,7 +120,7 @@ impl Board {
             .find(|(k, _)| *k == feature.key)
             .map(|(_, why)| *why);
         if feature.declared
-            && feature.users == 0
+            && feature.uses == 0
             && !matches!(quiet, Some("retiring" | "occasional"))
         {
             out.push(Signal {

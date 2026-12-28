@@ -34,7 +34,7 @@ mod tests;
 /// The version of the moment rules the cached frictions were derived
 /// with. Bump it when the digest's moments or [`spots`] change: every
 /// session's frictions are then derived again from its recording.
-pub const RULES: u32 = 5;
+pub const RULES: u32 = 6;
 /// The most recordings scanned per window, most recent first.
 pub const MAX_SCAN: usize = 300;
 /// The window, in days, when none is asked for.
@@ -76,7 +76,7 @@ const MAX_PAGES: usize = 100;
 
 /// The moment kinds that are frictions. An interrupted failed request
 /// (the visitor left or aborted it) is not one.
-pub const KINDS: [Kind; 7] = [
+pub const KINDS: [Kind; 9] = [
     Kind::DeadClick,
     Kind::Rage,
     Kind::UTurn,
@@ -84,6 +84,8 @@ pub const KINDS: [Kind; 7] = [
     Kind::Idle,
     Kind::Error,
     Kind::FailedRequest,
+    Kind::SearchNoResult,
+    Kind::Help,
 ];
 
 /// One friction moment of a session, as kept in its cache.
@@ -96,8 +98,8 @@ pub(crate) struct Spot {
     /// The page it happened on (a U-turn: the page left).
     pub page: Option<String>,
     /// The element: a click's label, a field's name, an error's message,
-    /// a failed request's method, path and status. None for idle and
-    /// U-turns.
+    /// a failed request's method, path and status. None for idle,
+    /// U-turns and searches with no result (their text is personal).
     pub element: Option<String>,
     /// A click's feature.
     pub feature: Option<String>,
@@ -185,7 +187,7 @@ pub(crate) fn spots(moments: &[Moment]) -> Derived {
             troubled = true;
         }
         let element = match m.kind {
-            Kind::DeadClick | Kind::Rage => m.label.clone(),
+            Kind::DeadClick | Kind::Rage | Kind::Help => m.label.clone(),
             Kind::Correction => m.field.clone(),
             Kind::Error => m.message.clone(),
             Kind::FailedRequest => {
@@ -438,7 +440,7 @@ pub struct Before {
 #[derive(Debug, Clone, Serialize)]
 pub struct Group {
     /// The friction: dead_click, rage, u_turn, correction, idle, error,
-    /// failed_request.
+    /// failed_request, search_no_result, help.
     pub kind: Kind,
     /// The page (a U-turn: the page left quickly), else the last page
     /// seen before the moment. Data from the app.
@@ -673,6 +675,8 @@ pub fn word(k: Kind) -> &'static str {
         Kind::Idle => "Long pauses",
         Kind::Error => "Errors",
         Kind::FailedRequest => "Failed requests",
+        Kind::SearchNoResult => "Searches with no result",
+        Kind::Help => "Help asked for",
         _ => "Frictions",
     }
 }
@@ -745,9 +749,14 @@ pub fn cards(groups: &[Group], days: i64) -> Vec<Insight> {
                 g.trend,
                 links.join(" ")
             ),
-            next_step: "Read the example sessions (session_digest), find why the element does not \
-                        answer as people expect, and fix it."
-                .to_owned(),
+            next_step: if g.kind == Kind::Help {
+                "Read the example sessions (session_digest), find what people were doing when \
+                 they asked for help, and make it clear on the page."
+            } else {
+                "Read the example sessions (session_digest), find why the element does not \
+                 answer as people expect, and fix it."
+            }
+            .to_owned(),
             score: card_score(g),
             subject,
             figure: Some(g.share),

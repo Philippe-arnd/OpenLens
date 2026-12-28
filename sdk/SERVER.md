@@ -20,6 +20,7 @@ What each SDK covers:
 | | Node | Python | Go | Ruby | PHP | Java |
 | --- | --- | --- | --- | --- | --- | --- |
 | Events, identify, flags, job check-ins | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
+| Subscriptions, for recurring revenue | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Release read from the host's commit | ✅ | ✅ | ✅ | ✅ | ✅ | you pass it |
 | Server errors, with the session and trace | ✅ | ✅ | ✅ | ✅ | ✅ | HTTP API |
 | Route stats and their exemplars | ✅ | over OTLP | over OTLP | over OTLP | over OTLP | over OTLP |
@@ -106,7 +107,17 @@ Any SDK or app that sends route stats can send the trace filter; it must compute
 - **Capacity:** after 10 000 ids, add no more and set `saturated: true`.
 - **Event:** `{"event": "$trace_filter", "distinct_id": "$server", "timestamp": <window start, RFC 3339>, "properties": {"$filter": "ol-bloom-1", "$window_s": 600, "bits": <the 16 384 bytes in standard base64 with padding>, "n": <ids added>, "saturated": <bool>}}`, in the same `POST /capture` batches as the route stats. Anything else in the properties is dropped; a filter of another shape, or not from `$server`, is not stored.
 
-Use the same `distinct_id` as the browser SDK's `identify()`, so server and browser events belong to the same person. Every SDK's `identify` also takes the account's creation date, its signup (#707): `created_at` in Node, Python (`created_at=`), Ruby (`created_at:`) and PHP (`['created_at' => …]`), `Traits{CreatedAt: t}` in Go, as a date or an RFC 3339 string; it is sent as `$created_at` on `$identify` (a raw `POST /capture` can send that property too). A date in the future or before 1990 is ignored, and the earliest valid one is kept. Success events sent from the server count for the feature map like any other event.
+Use the same `distinct_id` as the browser SDK's `identify()`, so server and browser events belong to the same person. Every SDK's `identify` also takes the account's creation date, its signup (#707): `created_at` in Node, Python (`created_at=`), Ruby (`created_at:`) and PHP (`['created_at' => …]`), `Traits{CreatedAt: t}` in Go, as a date or an RFC 3339 string; it is sent as `$created_at` on `$identify` (a raw `POST /capture` can send that property too). A date in the future or before 1990 is ignored, and the earliest valid one is kept. `seats` (`Traits{Seats: n}` in Go) is the number of seats the account pays, a whole number, sent as `$seats` (#1103). Success events sent from the server count for the feature map like any other event.
+
+## AI outcomes
+
+What became of one answer of an AI feature (#1101): `shown`, `accepted`, `edited`, `rejected`, `retried` or `abandoned`. Send labels only, never the prompt or the answer: capture drops every other field. With the session id of the request context, OpenLens also reads whether the feature's success event followed.
+
+```js
+ol.aiOutcome(userId, "summary", "accepted", { promptVersion: "v3", model: "large", id: answerId, sessionId: req.openlens.sessionId });
+```
+
+`ai_outcome(...)` in Python and Ruby (`prompt_version`, `model`, `id`, `session_id`), `AIOutcome(..., AIAnswer{...})` in Go, `aiOutcome(..., [...])` in PHP.
 
 ## Server errors in Python, Go, Ruby and PHP
 
@@ -163,6 +174,41 @@ In a web framework, call it from the framework's own error-reporting hook (one p
 - **Never in the way:** the call never raises or panics. The same exception object is reported once (Go errors are values: each call counts), and one message at most 5 times a minute.
 - **Crashes:** Python's own report, Ruby's exit status and PHP's fatal error are kept: OpenLens reports, sends at once, then lets the process fail as it would have. `CapturePanic` panics again with the same value, so `net/http`'s own recovery still answers 500.
 - **Route:** pass the template (`/entries/{id}`, `/entries/:id`), never the raw URL: a URL can carry ids and tokens.
+
+## Subscriptions
+
+For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server.
+
+```js
+const ol = new OpenLens({ host, key, token: process.env.OPENLENS_BILLING_TOKEN, project: "shop" });
+await ol.subscription({ account: "acme", subscription: "s_42", plan: "pro", amount: 49.9, currency: "EUR", status: "active", seats: 12 });
+```
+
+```python
+ol = OpenLens(host=host, key=key, token=os.environ["OPENLENS_BILLING_TOKEN"], project="shop")
+ol.subscription(account="acme", plan="pro", amount=49.9, currency="EUR", status="active")
+```
+
+```go
+ol, _ := openlens.New(openlens.Config{Host: host, Key: key, Token: os.Getenv("OPENLENS_BILLING_TOKEN"), Project: "shop"})
+ol.Subscription(ctx, openlens.SubscriptionChange{Account: "acme", Plan: "pro", Amount: 49.9, Currency: "EUR", Status: "active"})
+```
+
+```ruby
+OL = OpenLens::Client.new(host: host, key: key, token: ENV["OPENLENS_BILLING_TOKEN"], project: "shop")
+OL.subscription(account: "acme", plan: "pro", amount: 49.9, currency: "EUR", status: "active")
+```
+
+```php
+$ol = new \OpenLens\OpenLens($host, $key, ['token' => getenv('OPENLENS_BILLING_TOKEN'), 'project' => 'shop']);
+$ol->subscription(['account' => 'acme', 'plan' => 'pro', 'amount' => 49.9, 'currency' => 'EUR', 'status' => 'active']);
+```
+
+- **Amount:** what one `interval` (`month`, the default, `quarter` or `year`) costs, seats included, in units of the currency: 49.9, not 4990.
+- **Status:** `trialing`, `active`, `past_due`, `paused` or `canceled`. Only `active` and `past_due` count as revenue.
+- **Never a card, an address or a name:** any other field refuses the call.
+- **Environment:** the client's own, so a test environment stays out of production's numbers.
+- **Never in the way:** sent at once, false on any error, never throws. Sending the same state twice adds nothing, so a webhook can be retried.
 
 ## Job check-ins
 

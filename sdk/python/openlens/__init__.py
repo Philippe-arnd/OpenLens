@@ -30,7 +30,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Mapping, Optional
+from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 __all__ = ["OpenLens", "detect_release", "request_context", "SERVER_ID", "SESSION_HEADER"]
 __version__ = "0.1.0"
@@ -116,11 +116,17 @@ class OpenLens:
         flush_interval: float = 5.0,
         timeout: float = 5.0,
         on_error: Optional[Callable[[Exception], None]] = None,
+        token: Optional[str] = None,
+        project: str = "default",
     ) -> None:
         if not host or not key:
             raise ValueError("OpenLens: host and key are required")
         self.host = host.rstrip("/")
         self.key = key
+        # An API token with the `write` scope on this project, for
+        # `subscription()` only (#1102): a secret, unlike the key.
+        self.token = token
+        self.project = project
         # An explicit release wins; else what the host exposes (#495).
         self.release = release or detect_release(os.environ)
         self.environment = environment or os.environ.get("OPENLENS_ENVIRONMENT", "production")
@@ -165,6 +171,25 @@ class OpenLens:
         """Mark a use of a feature (a task start)."""
         self.capture(distinct_id, "$feature", {**(properties or {}), "$feature": key})
 
+    def ai_outcome(
+        self,
+        distinct_id: str,
+        feature: str,
+        outcome: str,
+        prompt_version: Optional[str] = None,
+        model: Optional[str] = None,
+        id: Optional[str] = None,
+        session_id: Optional[str] = None,
+    ) -> None:
+        """What became of one answer of an AI feature: shown, accepted,
+        edited, rejected, retried or abandoned. Never the prompt nor the
+        answer. `id` is your own id of the answer (its outcomes count once);
+        `session_id` comes from `request_context(headers)`.
+        """
+        labels = {"$about": feature, "$outcome": outcome, "$prompt_version": prompt_version, "$model": model, "$interaction": id}
+        sid = session_id if session_id and _SESSION_ID.match(session_id) else None
+        self._push(distinct_id, "$ai_outcome", {k: v for k, v in labels.items() if v is not None}, sid)
+
     def identify(
         self,
         distinct_id: str,
@@ -172,15 +197,18 @@ class OpenLens:
         account: Optional[str] = None,
         plan: Optional[str] = None,
         created_at: Any = None,
+        seats: Optional[int] = None,
     ) -> None:
         """Set the user's role (and account, plan): what OpenLens slices every KPI by.
 
         ``created_at`` (an RFC 3339 string or a ``datetime``) is when the account
         was created: its signup, so a user who signed up before the wiring is
-        not counted as new."""
-        p = {k: v for k, v in (("$role", role), ("$account", account), ("$plan", plan)) if v}
+        not counted as new. ``seats`` is how many the account pays."""
+        p: dict[str, Any] = {k: v for k, v in (("$role", role), ("$account", account), ("$plan", plan)) if v}
         if created_at:
             p["$created_at"] = created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at)
+        if isinstance(seats, int):
+            p["$seats"] = seats
         self.capture(distinct_id, "$identify", p)
 
     def is_enabled(
@@ -238,6 +266,51 @@ class OpenLens:
             if q:
                 url += f"?{urllib.parse.urlencode(q)}"
             req = urllib.request.Request(url, data=b"", method="POST", headers={"x-openlens-key": self.key})
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                r.read()
+            return True
+        except Exception as e:  # noqa: BLE001 - never raise into the app
+            self._fail(e)
+            return False
+
+    def subscription(
+        self,
+        account: str,
+        amount: float,
+        currency: str,
+        status: str,
+        subscription: Optional[str] = None,
+        plan: Optional[str] = None,
+        interval: Optional[str] = None,
+        seats: Optional[int] = None,
+        at: Optional[Union[str, datetime]] = None,
+    ) -> bool:
+        """What a subscription became (#1102): call it from your billing
+        webhooks. Sent at once with the client's `token`, never with the
+        public key. `amount` is what one `interval` ("month", "quarter" or
+        "year") costs, seats included, in units of the currency (49.9, not
+        4990); `status` is "trialing", "active", "past_due", "paused" or
+        "canceled". `at` as a datetime needs a time zone. No card and no
+        billing address. False on any error, never raises."""
+        try:
+            if not self.token:
+                raise ValueError("OpenLens: subscription() needs the client's token")
+            body = {
+                "account": account,
+                "subscription": subscription,
+                "plan": plan,
+                "amount": amount,
+                "currency": currency,
+                "interval": interval,
+                "status": status,
+                "seats": seats,
+                "at": at.isoformat() if isinstance(at, datetime) else at,
+                "environment": self.environment,
+            }
+            data = json.dumps({k: v for k, v in body.items() if v is not None}).encode()
+            url = f"{self.host}/api/projects/{urllib.parse.quote(self.project, safe='')}/subscriptions"
+            headers = {"content-type": "application/json", "authorization": f"Bearer {self.token}"}
+            req = urllib.request.Request(url, data=data, method="POST", headers=headers)
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 r.read()
             return True

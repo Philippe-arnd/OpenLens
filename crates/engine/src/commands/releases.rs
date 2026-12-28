@@ -122,15 +122,17 @@ async fn compare<H: Host>(
         Some((m, _)) => m.current_key(&k).map_or_else(|| k.clone(), str::to_owned),
         None => k,
     };
+    // What the deploy step recorded (#1089), then what the git host's list
+    // of files says (#576): the latter wins.
     let touched: HashMap<String, Vec<String>> =
-        crate::release_features::by_release(host.meta(), project, environment)
+        crate::impact::armed_features(host.meta(), project, environment)
             .into_iter()
-            .map(|(release, fs)| {
-                (
-                    release,
-                    fs.into_iter().map(|f| current_key(f.key)).collect(),
-                )
-            })
+            .chain(
+                crate::release_features::by_release(host.meta(), project, environment)
+                    .into_iter()
+                    .map(|(release, fs)| (release, fs.into_iter().map(|f| f.key).collect())),
+            )
+            .map(|(release, keys)| (release, keys.into_iter().map(&current_key).collect()))
             .collect();
     let scope = Scope {
         environment,
@@ -187,6 +189,7 @@ impl Command for List {
             .filter(|e| !e.is_empty())
             .unwrap_or(releases::PRODUCTION)
             .to_owned();
+        r.armed = crate::impact::armed(host.meta(), &p.id, &environment);
         let found = on_releases(host, &p.id, &r)?;
         if let Some(mut newest) = compare(host, &p.id, &environment, &r, None).await? {
             newest.set_finding(
@@ -213,7 +216,7 @@ impl Command for List {
                 .await,
             );
         }
-        for x in r.releases.iter_mut().filter(|x| x.users > 0) {
+        for x in r.releases.iter_mut().filter(|x| x.events > 0) {
             x.finding = findings::on(&found, Kind::Release, &x.release, &x.environment).cloned();
             (x.verdict, x.reasons) = verdict::concluded(x.finding.as_ref());
         }
@@ -303,7 +306,7 @@ impl Command for ReleaseReport {
         let known = |name: &str| {
             r.releases
                 .iter()
-                .any(|x| x.release == name && x.environment == env && x.users > 0)
+                .any(|x| x.release == name && x.environment == env && x.events > 0)
         };
         let named = match &against {
             Against::Release(w) => Some(w.as_str()),
@@ -320,6 +323,10 @@ impl Command for ReleaseReport {
         let mut report = compare(host, &p.id, &env, &r, Some((release.as_str(), &against)))
             .await?
             .ok_or_else(|| Error::Invalid(format!("No release {release} in {env}.")))?;
+        report.armed = crate::impact::armed(host.meta(), &p.id, &env)
+            .into_iter()
+            .find(|x| x.release == release)
+            .map(|x| x.armed);
         let found = on_releases(host, &p.id, &r)?;
         report.set_finding(findings::on(&found, Kind::Release, &release, &env).cloned());
         report.notes = Some(crate::release_git::notes(host, &p.id, &env, &release));
@@ -359,7 +366,7 @@ pub(crate) async fn concluded<H: Host>(
         f.environment == environment
             && r.releases
                 .iter()
-                .any(|x| x.environment == environment && x.release == f.subject && x.users > 0)
+                .any(|x| x.environment == environment && x.release == f.subject && x.events > 0)
     });
     Ok(all)
 }

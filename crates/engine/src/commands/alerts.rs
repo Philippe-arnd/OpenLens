@@ -25,7 +25,9 @@ use crate::maintenance::{PRODUCTION, counted, overlap_seconds, running_at};
 
 pub mod health;
 mod quiet;
+mod traffic;
 pub use quiet::{flush_queue, notify};
+pub use traffic::{Traffic, track_traffic, traffic_stopped, traffic_stopped_at};
 
 /// One project's alert settings (`project:<id>:alerts`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,8 +119,9 @@ impl Settings {
 /// The app's state for the status chip and the API.
 #[derive(Debug, Clone, Serialize)]
 pub struct Status {
-    /// `up`, `down`, `maintenance` (a planned window covers production
-    /// now, #563), `unknown` (no probe yet) or `off` (no address).
+    /// `up`, `down` (the probe says so; missing traffic never does,
+    /// D-196), `maintenance` (a planned window covers production now,
+    /// #563), `unknown` (no probe yet) or `off` (no address).
     pub state: &'static str,
     /// Since when (Unix seconds), when known.
     pub since: Option<i64>,
@@ -158,7 +161,7 @@ pub fn status(m: &Meta, project: &str) -> Status {
     let planned = running_at(&windows, PRODUCTION, now);
     let st = if planned.is_some() {
         "maintenance"
-    } else if open.iter().any(|o| o.0 == "down" || o.0 == "traffic") {
+    } else if open.iter().any(|o| o.0 == "down") {
         "down"
     } else if !has_url && last.is_empty() {
         "off"
@@ -170,9 +173,10 @@ pub fn status(m: &Meta, project: &str) -> Status {
     Status {
         state: st,
         since: planned.map(|w| w.starts_at).or_else(|| {
+            // Missing traffic says nothing about the app (#1151, D-196).
             open.iter()
-                .find(|o| o.0 == "down" || o.0 == "traffic")
-                .or(open.first())
+                .find(|o| o.0 == "down")
+                .or_else(|| open.iter().find(|o| o.0 != "traffic"))
                 .map(|o| o.1)
         }),
         maintenance: windows
@@ -545,6 +549,8 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
     let announce = announced(host, project, rule);
     // Planned maintenance holds it: recorded, not announced (#563).
     let held = crate::maintenance::holding(m, project, rule, now).is_some();
+    // An alert rule speaks in its own words (#1139).
+    let words = crate::rules::pass::title(m, project, rule);
     match (open, failing) {
         (None, true) => {
             let _ = m.start_incident(project, rule, now, cause);
@@ -555,7 +561,10 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
                 .map_or_else(String::new, |t| t.format("%Y-%m-%d %H:%M").to_string());
             if !notified && now - started >= wait {
                 let _ = m.incident_notified(id, now);
-                let title = format!("🔴 {name} {}", label(rule));
+                let title = words.map_or_else(
+                    || format!("🔴 {name} {}", label(rule)),
+                    |w| format!("🔴 {name}: {w}"),
+                );
                 let after = crate::maintenance::ended_between(m, project, rule, started, now)
                     .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
                     .map(|t| {
@@ -572,6 +581,7 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
                 && !budget(rule)
                 // A job's incident is announced once (#609, D-086).
                 && !rule.starts_with("job:")
+                && !rule.starts_with(crate::rules::PREFIX)
                 && m.incident_last_notified(id)
                     .ok()
                     .flatten()
@@ -594,18 +604,24 @@ pub async fn track_at<H: Host>(host: &H, project: &str, name: &str, seen: &Seen<
             let _ = m.end_incident(id, now);
             if notified {
                 let mins = (now - started).max(0) / 60;
-                let title = if budget(rule) {
-                    format!("✅ {name}: error budget back on track")
-                } else {
-                    format!("✅ {name} is back")
+                let title = match &words {
+                    Some(w) => format!("✅ {name}, over: {w}"),
+                    None if budget(rule) => format!("✅ {name}: error budget back on track"),
+                    None => format!("✅ {name} is back"),
                 };
-                let body = format!("The incident lasted {mins} min ({}).", label(rule));
+                let what = words.as_deref().unwrap_or_else(|| label(rule));
+                let body = format!("The incident lasted {mins} min ({what}).");
                 notify(host, project, &title, &body, rule, true).await;
             }
         }
         (None, false) => {}
     }
 }
+
+/// How old the check before may be to count as "in a row", in seconds:
+/// several minutes, so a late or skipped round does not hide an outage
+/// (#1158); past it, the app counts as not checked meanwhile.
+const IN_A_ROW: i64 = 600;
 
 /// Record a probe of production's app address and say whether it is
 /// down: after two failed checks in a row; up after one success.
@@ -619,7 +635,7 @@ pub fn record_probe(
 ) -> bool {
     let now = chrono::Utc::now().timestamp();
     let _ = meta.record_check(project, now, ok, code, ms, err);
-    let recent = meta.checks(project, now - 150).unwrap_or_default();
+    let recent = meta.checks(project, now - IN_A_ROW).unwrap_or_default();
     recent.len() >= 2 && recent.iter().rev().take(2).all(|c| !c.1)
 }
 
@@ -897,64 +913,6 @@ pub async fn failing_spike_at(
         format!(
             "{now_users} users hit failing requests or errors in 15 minutes (usually about {base:.1}){apart}"
         ),
-    ))
-}
-
-/// Has the traffic stopped for much longer than usual at this hour and
-/// weekday? None when there is not enough history (4 weeks, 12 events an
-/// hour at this time) to know.
-///
-/// `offline` is when the server itself was last without a network (Unix
-/// seconds, #1162): no event could arrive before, so the silence starts
-/// there.
-pub async fn traffic_stopped(
-    query: &QueryEngine,
-    project: &str,
-    offline: Option<i64>,
-) -> Option<(bool, String)> {
-    use chrono::{Datelike, Timelike};
-    let now = chrono::Utc::now();
-    let since = (now - chrono::Duration::days(29)).format("%Y-%m-%d");
-    let today = now.format("%Y-%m-%d");
-    let (h, dow) = (now.hour(), now.weekday().num_days_from_sunday());
-    let sql = format!(
-        "SELECT min(date) AS first, \
-         count(CASE WHEN date < '{today}' AND date_part('hour', timestamp) = {h} AND date_part('dow', timestamp) = {dow} THEN 1 END) AS same, \
-         CAST(max(timestamp) AS VARCHAR) AS last \
-         FROM raw_events WHERE date >= '{since}' AND environment <> 'bot' AND event NOT IN ('$request_stats', '$runtime_stats', '$client_stats', '$trace_filter')"
-    );
-    let r = query.sql(project, &sql).await.ok()?;
-    let row = r.rows.first()?;
-    let first = row.get("first")?.as_str()?.to_owned();
-    if first
-        > (now - chrono::Duration::days(27))
-            .format("%Y-%m-%d")
-            .to_string()
-    {
-        return None;
-    }
-    let per_hour = row
-        .get("same")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0) as f64
-        / 4.0;
-    if per_hour < 12.0 {
-        return None;
-    }
-    let window = (5.0 * 60.0 / per_hour).clamp(3.0, 120.0);
-    let last = row.get("last")?.as_str()?;
-    let last = chrono::NaiveDateTime::parse_from_str(
-        &last.replace('T', " ")[..19.min(last.len())],
-        "%Y-%m-%d %H:%M:%S",
-    )
-    .ok()?;
-    let last = offline
-        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-        .map_or(last, |back| last.max(back.naive_utc()));
-    let idle = (now.naive_utc() - last).num_seconds() as f64 / 60.0;
-    Some((
-        idle > window,
-        format!("no event for {idle:.0} min; usually about {per_hour:.0} an hour at this time"),
     ))
 }
 

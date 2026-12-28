@@ -4,7 +4,8 @@ use chrono::Datelike;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use crate::{Filters, Result, float, int, lit, source_from, text};
+use crate::ranges::Range;
+use crate::{Filters, Result, USER, float, int, lit, source_from, text};
 
 /// Time to complete one feature's tasks, last 30 days.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -92,7 +93,8 @@ pub(crate) async fn task_times(
 }
 
 /// Users active in the last 30 days whose previous active day was more than
-/// `churn` days earlier: they had churned and came back. `rows` is a table
+/// `churn` days earlier: they had churned and came back. Visitors who come
+/// back are not users ([`USER`], #1166). `rows` is a table
 /// of the last 90 days with `distinct_id`, `first_ts` and `last_ts`, one row
 /// per person and UTC day at most (the board's people rows, D-040, or
 /// [`event_rows`]): a UTC day spans at most two days of the reader's zone,
@@ -109,7 +111,7 @@ pub(crate) async fn resurrected(
     let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
     let today = f.local("now()")?;
     let sql = format!(
-        "WITH r AS (SELECT distinct_id, first_ts, last_ts FROM {rows}), \
+        "WITH r AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
          d AS (SELECT DISTINCT distinct_id, day FROM \
                (SELECT distinct_id, CAST({first} AS DATE) AS day FROM r \
                 UNION ALL SELECT distinct_id, CAST({last} AS DATE) AS day FROM r) x), \
@@ -157,7 +159,6 @@ pub(crate) async fn retention(
     project: &str,
     rows: &str,
     f: &Filters,
-    ident: &str,
 ) -> Result<Vec<RetentionRow>> {
     let q = &q.with_params(&f.params()?);
     // Weeks start on Monday in the reader's time zone (D-017).
@@ -165,7 +166,7 @@ pub(crate) async fn retention(
     let ts = f.local("act.ts")?;
     let now = f.local("now()")?;
     let sql = format!(
-        "WITH ev AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {ident}), \
+        "WITH ev AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
          fs AS (SELECT ev.distinct_id, date_trunc('week', {first}) AS cw \
                 FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          act AS (SELECT distinct_id, first_ts AS ts FROM ev UNION ALL SELECT distinct_id, last_ts AS ts FROM ev), \
@@ -244,8 +245,12 @@ pub struct RetentionTrend {
     pub week: usize,
     /// The oldest complete cohort's week (YYYY-MM-DD) and its week-N share.
     pub oldest: (String, f64),
+    /// The 95% range of that share (#1097, D-240).
+    pub oldest_range: Option<Range>,
     /// The newest complete cohort's week and its week-N share.
     pub newest: (String, f64),
+    /// The 95% range of that share.
+    pub newest_range: Option<Range>,
     /// None when both shares read the same at 0.1 %.
     pub trend: Option<Trend>,
 }
@@ -259,10 +264,10 @@ pub struct RetentionTrend {
 #[must_use]
 pub fn retention_trend(rows: &[RetentionRow]) -> Option<RetentionTrend> {
     (1..=TREND_WEEK).rev().find_map(|n| {
-        let done: Vec<(&str, f64)> = rows
+        let done: Vec<(&str, f64, i64)> = rows
             .iter()
             .filter(|r| r.users > 0 && r.weeks.len() > n)
-            .filter_map(|r| Some((r.week.as_str(), *r.weeks.get(n - 1)?)))
+            .filter_map(|r| Some((r.week.as_str(), *r.weeks.get(n - 1)?, r.users)))
             .collect();
         if done.len() < 2 {
             return None;
@@ -281,7 +286,9 @@ pub fn retention_trend(rows: &[RetentionRow]) -> Option<RetentionTrend> {
         Some(RetentionTrend {
             week: n,
             oldest: (oldest.0.to_owned(), oldest.1),
+            oldest_range: Range::of_share(oldest.1, oldest.2),
             newest: (newest.0.to_owned(), newest.1),
+            newest_range: Range::of_share(newest.1, newest.2),
             trend,
         })
     })

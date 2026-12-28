@@ -113,6 +113,22 @@ pub fn two_proportions_min(p1: f64, n1: i64, p2: f64, n2: i64, min: i64) -> Opti
     two_proportions_from(min, p1, n1, p2, n2)
 }
 
+/// The 95% interval of the difference of two shares, `k1` of `n1` less
+/// `k2` of `n2`: Newcombe's hybrid score method (1998, method 10), built
+/// from the two Wilson intervals, so it holds with small groups too. None
+/// without a trial on each side.
+#[must_use]
+pub fn difference(k1: i64, n1: i64, k2: i64, n2: i64) -> Option<(f64, f64)> {
+    let ((l1, u1), (l2, u2)) = (wilson(k1, n1)?, wilson(k2, n2)?);
+    let p1 = k1.clamp(0, n1) as f64 / n1 as f64;
+    let p2 = k2.clamp(0, n2) as f64 / n2 as f64;
+    let d = p1 - p2;
+    Some((
+        (d - (p1 - l1).hypot(u2 - p2)).max(-1.0),
+        (d + (u1 - p1).hypot(p2 - l2)).min(1.0),
+    ))
+}
+
 /// The 95% Wilson interval of `k` successes out of `n`: honest with a few
 /// dozen sessions, where the plain normal interval runs past 0 or 1. None
 /// without a trial. Quality targets draft their shares from its lower
@@ -131,23 +147,6 @@ pub fn wilson(k: i64, n: i64) -> Option<(f64, f64)> {
     Some((
         ((centre - margin) / d).clamp(0.0, 1.0),
         ((centre + margin) / d).clamp(0.0, 1.0),
-    ))
-}
-
-/// The 95% interval of the difference `k1/n1 - k2/n2` between two shares
-/// (Newcombe's hybrid of two [`wilson`] intervals, 1998): it stays within
-/// -1 and 1 and widens as the samples shrink, so 3 sessions say how little
-/// they show. None without a trial on either side (#1145, D-210).
-#[must_use]
-pub fn difference(k1: i64, n1: i64, k2: i64, n2: i64) -> Option<(f64, f64)> {
-    let (l1, u1) = wilson(k1, n1)?;
-    let (l2, u2) = wilson(k2, n2)?;
-    let p1 = k1.clamp(0, n1) as f64 / n1 as f64;
-    let p2 = k2.clamp(0, n2) as f64 / n2 as f64;
-    let d = p1 - p2;
-    Some((
-        (d - (p1 - l1).hypot(u2 - p2)).clamp(-1.0, 1.0),
-        (d + (u1 - p1).hypot(p2 - l2)).clamp(-1.0, 1.0),
     ))
 }
 

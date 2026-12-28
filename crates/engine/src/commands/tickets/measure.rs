@@ -28,6 +28,8 @@ pub(in crate::commands) async fn numbers<H: Host>(
     let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), &f)
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
+    let m = map.as_ref().map(|(m, _)| m);
+    let w = crate::commands::subscriptions::with_recurring(host, &p.id, m, &f, w);
     let (label, _, share) = goals::kpi_info(metric);
     let Some(now) = goals::kpi_values_with(&b, &w, metric).0 else {
         return Ok(Vec::new());

@@ -51,9 +51,9 @@ pub(crate) async fn compute(
         &history,
         Utc::now(),
     );
-    let (at_risk, goals) = crate::goals::snapshot(state, &project.id);
+    let (missed, goals) = crate::goals::snapshot(state, &project.id);
     d.goals = goals;
-    d.objectives_at_risk = at_risk;
+    d.objectives_missed = missed;
     // The week's production releases with the findings on them (#522, #1145);
     // the digest still goes out when they cannot be read.
     let input = ListInput {
@@ -65,7 +65,7 @@ pub(crate) async fn compute(
         d.releases = openlens_engine::release_lines(&r, now);
         d.release_week = openlens_engine::release_week(&r, now);
     }
-    // Where people struggled, accounts at risk and feedback (#1064).
+    // Where people struggled, accounts and feedback (#1064).
     openlens_engine::digest_week::add_week(state, &project.id, &mut d).await;
     let md =
         openlens_engine::digest_markdown(&project.name, &format!("{base}/p/{}", project.id), &d);

@@ -75,29 +75,11 @@ fn tasks(map: Option<(&FeatureMap, i64)>) -> Result<(Vec<(String, String)>, Stri
     Ok((successes, task))
 }
 
-/// How users are counted over sessions `s` (with their first id `uid`):
-/// people (#950, D-150), the identified ones as on the board, unless the
-/// project never identified anyone; the join that needs; and a session's
-/// person (null when it counts as nobody). The sessions are grouped
-/// first, so the join is one lookup per session, not per event.
-async fn users(
-    q: &QueryEngine,
-    project: &str,
-) -> Result<(&'static str, &'static str, &'static str)> {
-    Ok(if crate::any_person(q, project).await? {
-        (
-            "count(DISTINCT p.person)",
-            " LEFT JOIN persons p ON p.person = s.uid",
-            "p.person",
-        )
-    } else {
-        (
-            "count(DISTINCT CASE WHEN s.uid <> '$server' THEN s.uid END)",
-            "",
-            "CASE WHEN s.uid <> '$server' THEN s.uid END",
-        )
-    })
-}
+/// The user of a session, null when it has none (#950, D-150, D-191):
+/// [`crate::USER`] over the rows of one session, so a session that starts
+/// logged out, or that also holds server events, still counts its user.
+/// `count(DISTINCT s.uid)` is then the users of the sessions `s`.
+pub(crate) const SESSION_USER: &str = "min(CASE WHEN is_user(distinct_id) THEN distinct_id END)";
 
 /// The numbers of each release of `environment` over the last `days` days
 /// (at most 90), by release name.
@@ -132,17 +114,16 @@ async fn sides(
         // Task completion comes from the features query below.
         completion: None,
     };
-    let (users, people, _) = users(q, project).await?;
     let kpis_sql = format!(
-        "SELECT s.release AS release, {users} AS users, count(*) AS sessions, \
+        "SELECT s.release AS release, count(DISTINCT s.uid) AS users, count(*) AS sessions, \
          sum(CASE WHEN n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN errors > 0 THEN 1 ELSE 0 END) AS bad, \
          sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task, sum(tasks) AS tasks, \
          avg(CASE WHEN n > 1 THEN secs END) AS avg_secs \
-         FROM (SELECT release, session_id, min(distinct_id) AS uid, sum(n) AS n, \
+         FROM (SELECT release, session_id, {SESSION_USER} AS uid, sum(n) AS n, \
                date_part('epoch', max(last_ts)) - date_part('epoch', min(first_ts)) AS secs, \
                sum(errors) AS errors, sum(tasks) AS tasks \
-               FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s{people} \
+               FROM {rows} WHERE release IS NOT NULL GROUP BY release, session_id) s \
          GROUP BY s.release ORDER BY sessions DESC LIMIT {MAX_ROWS}",
         rows = sessions.rows(&f, Span::days(days))?
     );
@@ -499,7 +480,7 @@ fn ordered<'a>(
 ) -> Vec<(DateTime<Utc>, &'a Release)> {
     let mut ours: Vec<(DateTime<Utc>, &Release)> = releases
         .iter()
-        .filter(|r| r.environment == environment && r.users > 0)
+        .filter(|r| r.environment == environment && r.events > 0)
         .filter_map(|r| Some((crate::board_window::parse_local(&r.first_seen, tz)?, r)))
         .collect();
     ours.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.release.cmp(&b.1.release)));

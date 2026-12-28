@@ -226,12 +226,20 @@ pub struct UptimeView<'a> {
     pub incidents: Vec<(String, String, Option<String>, i64, String)>,
     /// The `before` of the next page of incidents, when there may be one.
     pub older: Option<i64>,
-    /// Whether this page of incidents is not the first.
-    pub paged: bool,
+    /// The `before` of this page of incidents, when it is not the first.
+    pub before: Option<i64>,
     /// The last checks, newest first: (time, ok, status, ms, error).
     pub last: Vec<CheckRow>,
     /// The last 90 UTC days, oldest first (#559).
     pub days: Vec<openlens_engine::commands::uptime::Day>,
+    /// The last 24 hours in slots of 15 minutes (#1153).
+    pub slots: Vec<openlens_engine::slo::views::Slot>,
+    /// Response times over the period asked for (#1154).
+    pub response: Option<openlens_engine::slo::views::ResponseTimes>,
+    /// The last 12 months, day by day (#1155).
+    pub calendar: Vec<openlens_engine::slo::views::Month>,
+    /// The reader's time zone.
+    pub tz: String,
     /// Availability over the days checked: time up over time measured,
     /// `None` until half of them is measured (D-145).
     pub days_avail: Option<f64>,
@@ -291,6 +299,8 @@ fn avail_texts(
 
 /// The Uptime page.
 pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
+    use openlens_engine::commands::status_page::PublicDay;
+    let days: Vec<PublicDay> = v.days.iter().map(PublicDay::of).collect();
     layout(
         "Uptime",
         Some(p),
@@ -314,24 +324,41 @@ pub fn uptime(p: &ProjectInfo<'_>, v: &UptimeView<'_>) -> Markup {
                     (tile("violet", "bolt", "Response time", &v.ms.0.map_or_else(|| "—".into(), |m| format!("{m} ms")), &v.ms.1.map_or_else(|| "p50, last 24 hours".into(), |m| format!("p50 · p95 {m} ms"))))
                 }
             }
+            @if v.url.is_some() && !v.slots.is_empty() {
+                section.card.wide {
+                    h2 { (icon("clock")) "Last 24 hours" }
+                    (crate::uptime_views::last_day(&v.slots, &v.tz))
+                }
+            }
+            @if let Some(r) = v.response.as_ref().filter(|_| v.url.is_some()) {
+                section.card.wide {
+                    h2 { (icon("bolt")) "Response time" }
+                    (crate::uptime_views::response_times(r, &v.tz, &|k| format!("/p/{}/uptime?range={k}{}", p.id, v.before.map_or_else(String::new, |b| format!("&before={b}")))))
+                }
+            }
             @if !v.days.is_empty() {
                 section.card.wide {
                     h2 { (icon("pulse")) "Last 90 days" }
-                    div.uptime-days role="img" aria-label=(format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| if v.days_measured > 0 { "measuring".to_owned() } else { "not checked yet".to_owned() }, |a| format!("{:.2}% available", a * 100.0)))) {
-                        @for d in &v.days { span class={ "uptime-day " (d.state) } title=(day_title(d)) {} }
-                    }
+                    (crate::uptime_views::day_bars(&days, &|k| v.days.get(k).map(day_title), &format!("Daily availability over {} days; {}", v.days.len(), v.days_avail.map_or_else(|| if v.days_measured > 0 { "measuring".to_owned() } else { "not checked yet".to_owned() }, |a| format!("{:.2}% available", a * 100.0)))))
                     p.muted.small {
                         @if let Some(a) = v.days_avail { strong { (format!("{:.2}%", a * 100.0)) } " available over the days checked. " }
                         @else if v.days_measured > 0 { "Measuring: " (openlens_engine::maintenance::length(v.days_measured)) " checked so far, too little for a figure. " }
-                        "Green: no down time. Amber: down less than an hour. Red: down an hour or more. Grey: not checked. Days are UTC; hover a day for its numbers."
                     }
+                    (crate::uptime_views::down_days(&days))
+                    (crate::uptime_views::legend())
+                }
+            }
+            @if v.url.is_some() && !v.calendar.is_empty() {
+                section.card.wide {
+                    h2 { (icon("grid")) "Last 12 months" }
+                    (crate::uptime_views::calendar(&v.calendar))
                 }
             }
             (check_ins_card(p, &v.jobs))
             @if let Some(a) = &v.availability { (a) }
             (crate::maintenance::maintenance_card(p.id, &v.maintenance))
             @if let Some(n) = &v.notices { (n) }
-            (crate::live_screens::incidents_table(p.id, &v.incidents, v.older, v.paged))
+            (crate::live_screens::incidents_table(p.id, &v.incidents, v.older, v.before.is_some()))
             @if !v.last.is_empty() {
                 section.card.wide {
                     h2 { (icon("clock")) "Latest checks" }

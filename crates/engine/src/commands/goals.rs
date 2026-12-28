@@ -53,15 +53,17 @@ pub struct GoalRow {
     pub share: bool,
     /// Value now.
     pub current: Option<f64>,
-    /// Projected value at the deadline.
+    /// The target less the value now, in KPI units.
+    pub gap: Option<f64>,
+    /// Projected value at the deadline: a straight line, not a promise.
     pub projected: Option<f64>,
     /// Per release (oldest first).
     pub series: Vec<(String, f64)>,
     /// Status label.
     pub status: String,
-    /// Reached or on track.
+    /// Reached.
     pub good: bool,
-    /// Off track.
+    /// Missed.
     pub bad: bool,
     /// Days to the deadline.
     pub days_left: i64,
@@ -98,9 +100,9 @@ pub struct ObjectiveRow {
     pub objective: Objective,
     /// Its status (the worst key result).
     pub status: String,
-    /// Reached or on track.
+    /// Every key result reached.
     pub good: bool,
-    /// At risk or off track.
+    /// A key result missed.
     pub bad: bool,
     /// Key results: (label, now, target, share, status).
     pub results: Vec<(String, Option<f64>, f64, bool, String)>,
@@ -144,7 +146,7 @@ impl Serialize for Evaluated {
             "goals": self.rows.iter().map(|r| {
                 let mut v = json!({
                     "goal": r.goal, "label": r.label, "current": r.current,
-                    "projected": r.projected, "status": r.status, "days_left": r.days_left,
+                    "gap": r.gap, "projected": r.projected, "status": r.status, "days_left": r.days_left,
                     "guardrails": r.guards.iter().map(|g| json!({
                         "label": g.label, "current": g.current, "limit": g.limit, "breached": g.breached,
                     })).collect::<Vec<_>>(),
@@ -188,9 +190,7 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
         .board(&p.id, &f, map.as_ref().map(|(m, v)| (m, *v)))
         .await
         .map_err(|e| Error::Unavailable(e.to_string()))?;
-    let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), &f)
-        .await
-        .unwrap_or_default();
+    let w = super::subscriptions::weekly(host, &p.id, map.as_ref().map(|(m, _)| m), &f).await;
     let today = chrono::Utc::now().date_naive();
     let releases: Vec<(String, String)> = b
         .releases
@@ -210,17 +210,6 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
             let (label, _, share) = goals::kpi_info(&g.kpi);
             let days_left = chrono::NaiveDate::parse_from_str(&g.deadline, "%Y-%m-%d")
                 .map_or(0, |d| (d - today).num_days());
-            // A KPI with no weekly series (#714) has no trend to judge,
-            // which is not the same as too few points yet.
-            let status = if st == Status::NotEnoughData
-                && current.is_some()
-                && days_left >= 0
-                && goals::without_trend(&g.kpi)
-            {
-                "no trend yet".to_owned()
-            } else {
-                st.label().to_owned()
-            };
             let guards = g
                 .guardrails
                 .iter()
@@ -244,10 +233,11 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
                 .cloned()
                 .collect();
             GoalRow {
-                status,
+                status: st.label().to_owned(),
                 state: st,
-                good: matches!(st, Status::Reached | Status::OnTrack),
-                bad: matches!(st, Status::OffTrack),
+                good: st == Status::Reached,
+                bad: st == Status::Missed,
+                gap: current.map(|c| g.target - c),
                 label,
                 share,
                 current,
@@ -314,8 +304,8 @@ pub async fn evaluate<H: Host>(host: &H, p: &Project, tz: &str) -> Result<Evalua
             let st = goals::objective_status(&krs.iter().map(|r| r.state).collect::<Vec<_>>());
             ObjectiveRow {
                 status: st.label().to_owned(),
-                good: matches!(st, Status::Reached | Status::OnTrack),
-                bad: matches!(st, Status::OffTrack | Status::AtRisk),
+                good: st == Status::Reached,
+                bad: st == Status::Missed,
                 results: krs
                     .iter()
                     .map(|r| {
@@ -406,8 +396,7 @@ fn refusal(ev: &Evaluated, kpi: &str) -> String {
     }
     if crate::not_great::is_kpi(kpi) {
         return format!(
-            "`{kpi}` has no value yet: it needs {} answers to the mood check in a week{} (#1124).",
-            crate::not_great::MIN_ANSWERS,
+            "`{kpi}` has no value yet: it needs an answer to the mood check{} (#1124).",
             if kpi.contains(':') {
                 ", on the pages of a feature of the map"
             } else {
@@ -757,7 +746,7 @@ pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
     if changed {
         let _ = save_objectives(meta, project, &objectives);
     }
-    let at_risk: Vec<String> = ev
+    let missed: Vec<String> = ev
         .objectives
         .iter()
         .filter(|o| o.objective.archived.is_none() && o.objective.end >= today && o.bad)
@@ -795,13 +784,14 @@ pub fn close_periods(meta: &Meta, project: &str, ev: &Evaluated) {
         target: c.suggested,
     });
     if let Ok(j) = serde_json::to_string(&json!({
-        "at_risk": at_risk, "goals": snapshot, "rows": rows, "suggestion": suggestion,
+        "missed": missed, "goals": snapshot, "rows": rows, "suggestion": suggestion,
     })) {
         let _ = meta.set_project_setting(project, "goals_snapshot", &j);
     }
 }
 
-/// The last hourly snapshot: (objectives at risk, goal lines with status).
+/// The last hourly snapshot: (objectives with a missed key result, goal
+/// lines with status).
 #[must_use]
 pub fn snapshot(meta: &Meta, project: &str) -> (Vec<String>, Vec<(String, String)>) {
     let v: serde_json::Value = meta
@@ -811,7 +801,7 @@ pub fn snapshot(meta: &Meta, project: &str) -> (Vec<String>, Vec<(String, String
         .and_then(|j| serde_json::from_str(&j).ok())
         .unwrap_or_default();
     (
-        serde_json::from_value(v["at_risk"].clone()).unwrap_or_default(),
+        serde_json::from_value(v["missed"].clone()).unwrap_or_default(),
         serde_json::from_value(v["goals"].clone()).unwrap_or_default(),
     )
 }
@@ -940,7 +930,7 @@ mod tests {
         // Its gap: the target is above the value it was set at.
         assert!(g.up && g.target > g.baseline, "{g:?}");
         let (st, projected) = goals::status(&g, Some(current), &series, today);
-        assert_ne!(st, Status::NotEnoughData, "revenue has a weekly trend");
-        assert!(projected.is_some());
+        assert_eq!(st, Status::Open);
+        assert!(projected.is_some(), "revenue has a weekly trend");
     }
 }

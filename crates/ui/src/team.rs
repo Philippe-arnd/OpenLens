@@ -379,7 +379,7 @@ fn task_row(
 /// in a few sentences (#1064), the key numbers as tiles, completed tasks
 /// as a table, the insights as the lead card and the ranked list, the
 /// releases, where people struggled, the Web Vitals that got worse, the
-/// accounts at risk, the feedback and the goals.
+/// accounts, the feedback and the goals.
 pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) -> Markup {
     layout(
         "Weekly digest",
@@ -459,7 +459,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                     section.card.pad {
                         h2 { (icon("star")) "Goals" }
                         ul.plain-list {
-                            @for o in &d.objectives_at_risk { li { span.tag.tone-bad { (icon("alert")) "objective at risk" } " " (o) } }
+                            @for o in &d.objectives_missed { li { span.tag.tone-bad { (icon("alert")) "objective missed" } " " (o) } }
                             @for (line, st) in &d.goals { li { (line) " — " strong { (st) } } }
                         }
                     }
@@ -747,7 +747,12 @@ fn asks(t: &openlens_flags::survey::Target) -> Markup {
         @match (t.cohort.as_str(), t.step.as_deref()) {
             ("abandoned", Some(step)) => { "people who stopped after " code { (step) } " in " code { (feature) } " without finishing" }
             ("abandoned", None) => { "people who left " code { (feature) } " unfinished" }
-            ("at_risk", _) => { "the users of accounts at risk" }
+            ("at_risk", _) => {
+                "the users of accounts"
+                @if let Some(d) = t.idle_days { " without activity for " (d) " days or more" }
+                @if t.idle_days.is_some() && t.min_drop.is_some() { " and" }
+                @if let Some(p) = t.min_drop { " whose share of active users fell by " (p) " points or more" }
+            }
             ("churned", _) => { "people who sent the churn event" }
             ("not_great", _) => { "people whose last mood answer was Not great" }
             (other, _) => { (other) }

@@ -30,6 +30,9 @@ fn what(g: &Group) -> Markup {
             (Kind::Error, Some(e)) => { "Hit an error: " b { (e) } },
             (Kind::FailedRequest, Some(e)) => { "A request failed: " b { (e) } },
             (Kind::Error | Kind::FailedRequest, None) => "Hit an error",
+            (Kind::SearchNoResult, _) => "Searched and found nothing",
+            (Kind::Help, Some(e)) => { "Asked for help: " b { (e) } },
+            (Kind::Help, None) => "Asked for help",
             _ => "Struggled",
         }
     }
@@ -47,6 +50,7 @@ pub(crate) fn headline(g: &Group) -> Markup {
             (Kind::Correction, Some(e)) => { "“" (e) "” corrected again and again on " (page) },
             (Kind::Error, Some(e)) => { "Error “" (e) "” on " (page) },
             (Kind::FailedRequest, Some(e)) => { "Request “" (e) "” fails on " (page) },
+            (Kind::Help, Some(e)) => { "Help asked for with “" (e) "” on " (page) },
             _ => { (what(g)) " on " (page) },
         }
     }

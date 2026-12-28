@@ -27,7 +27,7 @@ test("batches events with key, release and role, and checks flags", async () => 
     });
   });
   const ol = new OpenLens({ host: `http://localhost:${s.address().port}/`, key: "pk_t", release: "v9", flushInterval: 60000 });
-  ol.identify("u1", { role: "admin" });
+  ol.identify("u1", { role: "admin", seats: 12 });
   ol.capture("u1", "invoice_sent", { amount_bucket: "100-500" });
   ol.feature("u1", "export");
   await ol.shutdown();
@@ -36,6 +36,7 @@ test("batches events with key, release and role, and checks flags", async () => 
   const evs = got[0].body.batch;
   assert.deepEqual(evs.map((e) => e.event), ["$identify", "invoice_sent", "$feature"]);
   assert.equal(evs[0].properties.$role, "admin");
+  assert.equal(evs[0].properties.$seats, 12);
   assert.equal(evs[1].properties.$release, "v9");
   assert.equal(evs[2].properties.$feature, "export");
   assert.equal(await ol.isEnabled("beta", "u1", { role: "admin" }), true);
@@ -358,6 +359,39 @@ test("hostile trace and session headers are ignored", () => {
   assert.deepEqual(requestContext({ "x-openlens-session": "x".repeat(5000) }), {});
 });
 
+test("subscription posts with the token, without other fields, and never throws", async () => {
+  const got = [];
+  const s = await server((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      got.push({ url: req.url, headers: req.headers, body: JSON.parse(body) });
+      res.statusCode = got.length === 1 ? 200 : 422;
+      res.end("{}");
+    });
+  });
+  const errors = [];
+  const opts = { host: `http://localhost:${s.address().port}`, key: "pk_t", environment: "production", flushInterval: 60000, onError: (e) => errors.push(e) };
+  const ol = new OpenLens({ ...opts, token: "olt_t", project: "shop" });
+  const change = { account: "acme", plan: "pro", amount: 49.9, currency: "EUR", status: "active", seats: 3, at: new Date(0), card: "x" };
+  assert.equal(await ol.subscription(change), true);
+  assert.equal(got[0].url, "/api/projects/shop/subscriptions");
+  assert.equal(got[0].headers.authorization, "Bearer olt_t");
+  assert.equal(got[0].headers["x-openlens-key"], undefined);
+  assert.deepEqual(got[0].body, {
+    account: "acme", plan: "pro", amount: 49.9, currency: "EUR", status: "active", seats: 3,
+    at: "1970-01-01T00:00:00.000Z", environment: "production",
+  });
+  assert.equal(await ol.subscription(change), false, "a refusal resolves to false");
+  await ol.shutdown();
+  const bare = new OpenLens(opts);
+  assert.equal(await bare.subscription(change), false, "no token, nothing sent");
+  await bare.shutdown();
+  s.close();
+  assert.equal(got.length, 2);
+  assert.equal(errors.length, 2);
+});
+
 test("checkIn posts the slug with the key in a header, and never throws", async () => {
   const got = [];
   const s = await server((req, res) => {
@@ -383,4 +417,19 @@ test("checkIn posts the slug with the key in a header, and never throws", async 
   assert.equal(await down.checkIn("backup"), false);
   await down.shutdown();
   assert.ok(errors.length >= 2);
+});
+
+test("an AI outcome carries its labels, its session and no content", async () => {
+  const ol = new OpenLens({ host: "http://127.0.0.1:9", key: "pk_t", onError: () => {}, flushInterval: 60000 });
+  ol.aiOutcome("u1", "summary", "edited", { promptVersion: "v2", id: "a1", sessionId: "s-1", prompt: "SECRET" });
+  ol.aiOutcome("u1", "summary", "shown");
+  const [a, b] = JSON.parse(JSON.stringify(ol.queue));
+  assert.equal(a.event, "$ai_outcome");
+  assert.equal(a.session_id, "s-1");
+  assert.equal(a.properties.$outcome, "edited");
+  assert.equal(a.properties.$prompt_version, "v2");
+  assert.ok(!("$model" in a.properties));
+  assert.ok(!JSON.stringify(a).includes("SECRET"));
+  assert.equal(b.session_id, undefined);
+  await ol.shutdown();
 });

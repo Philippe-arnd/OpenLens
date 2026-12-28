@@ -6,7 +6,7 @@
 //! the handbook and nothing fresh is kept; the result is kept for an hour
 //! ([`crate::cache::Caches::handbook`]). Until then the handbook answers
 //! with the map's facts, the tickets and the releases, and says the
-//! verdicts are being read.
+//! health is being read.
 
 use std::sync::Arc;
 

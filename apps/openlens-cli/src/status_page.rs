@@ -38,6 +38,13 @@ pub(crate) enum StatusPageCmd {
         /// Show this component's response time; repeat for several.
         #[arg(long = "response-time")]
         response_time: Vec<String>,
+        /// Link the page's icon and name to the app address (public; off
+        /// by default).
+        #[arg(long, conflicts_with = "no_link")]
+        link: bool,
+        /// Remove that link.
+        #[arg(long)]
+        no_link: bool,
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
@@ -66,7 +73,7 @@ pub(crate) enum StatusPageCmd {
         /// replaces the current one.
         #[arg(long = "project")]
         projects: Vec<String>,
-        /// Link this project's section name to its app address (public;
+        /// Link this project's icon and name to its app address (public;
         /// off by default); repeat for several. Read with `--project`.
         #[arg(long = "link")]
         links: Vec<String>,
@@ -130,10 +137,14 @@ pub(crate) fn set_body(
     slug: Option<&str>,
     components: &[String],
     response_time: &[String],
+    link: Option<bool>,
 ) -> Result<Value, String> {
     let mut body = serde_json::Map::new();
     if on || off {
         body.insert("enabled".into(), json!(on));
+    }
+    if let Some(l) = link {
+        body.insert("link".into(), json!(l));
     }
     if let Some(s) = slug {
         body.insert("slug".into(), json!(s));
@@ -159,9 +170,12 @@ pub(crate) fn run(c: &Client, cmd: &StatusPageCmd) -> Result<bool, String> {
             slug,
             components,
             response_time,
+            link,
+            no_link,
             project,
         } => {
-            let body = set_body(*on, *off, slug.as_deref(), components, response_time)?;
+            let link = (*link || *no_link).then_some(*link);
+            let body = set_body(*on, *off, slug.as_deref(), components, response_time, link)?;
             c.call("PUT", &at(project), Some(Body::Json(body)))?
         }
         StatusPageCmd::Public { slug } => c.call("GET", &slug_path(slug)?, None)?,

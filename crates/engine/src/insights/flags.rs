@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::ERROR_COUNT;
+use crate::verdict_read::SESSION_USER;
 use openlens_featuremap::FeatureMap;
 
 /// Compare the sessions of each flag seen lately (at most 5) with the rest.
@@ -58,7 +59,9 @@ pub(crate) async fn flag_cohort(
     cohort_of(q, project, src, &w, key, map).await.map(Some)
 }
 
-/// The sessions with `key` on against the others, within `w`. `key` must
+/// The sessions with `key` on against the others, within `w`: all
+/// sessions, visitors' included, and how many users they hold (#1170,
+/// D-195). `key` must
 /// have passed [`valid_flag`]. The value number is task completion over
 /// the features of `map` with a success event
 /// ([`crate::board_sessions::success_features`]), else the share of
@@ -89,7 +92,7 @@ pub(super) async fn cohort_of(
          avg(CASE WHEN n > 1 THEN secs END) AS avg_secs, avg(CAST(tasks AS DOUBLE)) AS tps, stddev(CAST(tasks AS DOUBLE)) AS tps_sd, \
          avg(CASE WHEN errors > 0 THEN 1.0 ELSE 0.0 END) AS err, \
          sum(CASE WHEN tasks > 0 THEN 1 ELSE 0 END) AS with_task \
-         FROM (SELECT session_id, min(distinct_id) AS uid, \
+         FROM (SELECT session_id, {SESSION_USER} AS uid, \
                {has} AS has, \
                count(*) AS n, date_part('epoch', max(timestamp)) - date_part('epoch', min(timestamp)) AS secs, \
                sum({ERROR_COUNT}) AS errors, \

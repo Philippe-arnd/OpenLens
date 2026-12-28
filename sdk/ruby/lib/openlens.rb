@@ -81,11 +81,15 @@ module OpenLens
 
   class Client
     def initialize(host:, key:, release: nil, environment: nil, flush_at: 50,
-                   flush_interval: 5.0, timeout: 5.0, on_error: nil)
+                   flush_interval: 5.0, timeout: 5.0, on_error: nil, token: nil, project: "default")
       raise ArgumentError, "OpenLens: host and key are required" if host.to_s.empty? || key.to_s.empty?
 
       @host = host.to_s.chomp("/")
       @key = key
+      # An API token with the `write` scope on this project, for
+      # subscription only (#1102): a secret, unlike the key.
+      @token = token
+      @project = project
       # An explicit release wins; else what the host exposes (#495).
       @release = release || OpenLens.detect_release(ENV)
       @environment = environment || ENV.fetch("OPENLENS_ENVIRONMENT", "production")
@@ -182,12 +186,24 @@ module OpenLens
       capture(distinct_id, "$feature", (properties || {}).merge("$feature" => key))
     end
 
+    # What became of one answer of an AI feature: shown, accepted, edited,
+    # rejected, retried or abandoned. Never the prompt nor the answer. id: is
+    # your own id of the answer (its outcomes count once); session_id: comes
+    # from OpenLens.request_context(headers).
+    def ai_outcome(distinct_id, feature, outcome, prompt_version: nil, model: nil, id: nil, session_id: nil)
+      labels = { "$about" => feature, "$outcome" => outcome, "$prompt_version" => prompt_version,
+                 "$model" => model, "$interaction" => id }.compact
+      push(distinct_id, "$ai_outcome", labels, session_id.to_s.match?(SESSION_ID) ? session_id.to_s : nil)
+    end
+
     # Set the user's role (and account, plan): what OpenLens slices every KPI by.
     # created_at (a Time or an RFC 3339 string) is when the account was
     # created: its signup, so a user who signed up before the wiring is not new.
-    def identify(distinct_id, role: nil, account: nil, plan: nil, created_at: nil)
+    # seats: is how many the account pays.
+    def identify(distinct_id, role: nil, account: nil, plan: nil, created_at: nil, seats: nil)
       p = { "$role" => role, "$account" => account, "$plan" => plan }.compact
       p["$created_at"] = created_at.respond_to?(:iso8601) ? created_at.iso8601 : created_at.to_s if created_at
+      p["$seats"] = seats.to_i if seats
       capture(distinct_id, "$identify", p)
     end
 
@@ -221,6 +237,33 @@ module OpenLens
       return true if res.code.to_i < 300
 
       @on_error.call(RuntimeError.new("OpenLens: check-in returned #{res.code}"))
+      false
+    rescue StandardError => e
+      @on_error.call(e)
+      false
+    end
+
+    # What a subscription became (#1102): call it from your billing webhooks.
+    # Sent at once with the client's token:, never with the public key.
+    # amount: is what one interval: ("month", "quarter" or "year") costs,
+    # seats included, in units of the currency (49.9, not 4990); status: is
+    # "trialing", "active", "past_due", "paused" or "canceled". No card and no
+    # billing address. False on any error, never raises.
+    def subscription(account:, amount:, currency:, status:, subscription: nil, plan: nil, interval: nil,
+                     seats: nil, at: nil)
+      raise ArgumentError, "OpenLens: subscription needs the client's token:" if @token.to_s.empty?
+
+      body = { "account" => account, "subscription" => subscription, "plan" => plan, "amount" => amount,
+               "currency" => currency, "interval" => interval, "status" => status, "seats" => seats,
+               "at" => at.respond_to?(:iso8601) ? at.iso8601 : at, "environment" => @environment }.compact
+      uri = URI("#{@host}/api/projects/#{URI.encode_www_form_component(@project.to_s)}/subscriptions")
+      res = http(uri) do |h|
+        h.post(uri.request_uri, JSON.generate(body),
+               "content-type" => "application/json", "authorization" => "Bearer #{@token}")
+      end
+      return true if res.code.to_i < 300
+
+      @on_error.call(RuntimeError.new("OpenLens: subscription returned #{res.code}"))
       false
     rescue StandardError => e
       @on_error.call(e)

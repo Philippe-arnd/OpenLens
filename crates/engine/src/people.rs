@@ -2,24 +2,28 @@
 
 use super::*;
 
-/// Who the users are, from page views of the last 30 days (#225): distinct
-/// users per country, device class, browser, OS, language and screen
-/// width bucket. A user seen in two countries counts in both.
+/// Who comes, from page views of the last 30 days (#225): every visitor,
+/// logged in or not (#1168, D-193), per country, device class, browser,
+/// OS, language and screen width bucket. A visitor seen in two countries
+/// counts in both.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Audience {
-    /// (ISO country code, users).
+    /// (ISO country code, all visitors).
     pub countries: Vec<(String, i64)>,
-    /// (phone / tablet / desktop, users).
+    /// (phone / tablet / desktop, all visitors).
     pub devices: Vec<(String, i64)>,
-    /// (browser, users).
+    /// (browser, all visitors).
     pub browsers: Vec<(String, i64)>,
-    /// (OS, users).
+    /// (OS, all visitors).
     pub os: Vec<(String, i64)>,
-    /// (language, users), the first part of `$lang` (`fr`, `en`).
+    /// (language, all visitors), the first part of `$lang` (`fr`, `en`).
     pub languages: Vec<(String, i64)>,
-    /// (screen bucket, users).
+    /// (screen bucket, all visitors).
     pub screens: Vec<(String, i64)>,
-    /// Users with at least one page view in the window.
+    /// Everyone with at least one page view in the window, users and
+    /// anonymous visitors: what the lists above split.
+    pub all_visitors: i64,
+    /// Of them, the users (identified people, else every visitor, D-191).
     pub users: i64,
 }
 
@@ -32,7 +36,7 @@ pub async fn audience(
 ) -> Result<Audience> {
     let q = &q.with_params(&f.params()?);
     let src = source(map);
-    let w = f.clause(30)?;
+    let w = format!("{} AND {NOT_SERVER}", f.clause(30)?);
     let prop = |k: &str, re: &str| format!("regexp_match(properties, '\"\\${k}\":\"({re})\"')[1]");
     let one = |expr: String| {
         format!(
@@ -48,7 +52,7 @@ pub async fn audience(
           FROM {src} WHERE {w} AND event = '$pageview') WHERE w IS NOT NULL) GROUP BY v ORDER BY n DESC"
     );
     let total = format!(
-        "SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND event = '$pageview'"
+        "SELECT count(DISTINCT distinct_id) AS n, {USERS} AS u FROM {src} WHERE {w} AND event = '$pageview'"
     );
     let langs = format!(
         "lower(substr({}, 1, 2))",
@@ -76,6 +80,8 @@ pub async fn audience(
             .filter_map(|x| Some((text(x, "v")?, int(x, "n"))))
             .collect()
     };
+    let t = t?;
+    let total = |k: &str| t.rows.first().map_or(0, |r| int(r, k));
     Ok(Audience {
         countries: rows(c?),
         devices: rows(d?),
@@ -83,7 +89,8 @@ pub async fn audience(
         os: rows(o?),
         languages: rows(l?),
         screens: rows(sc?),
-        users: t?.rows.first().map_or(0, |r| int(r, "n")),
+        all_visitors: total("n"),
+        users: total("u"),
     })
 }
 

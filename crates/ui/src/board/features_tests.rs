@@ -190,3 +190,18 @@ fn each_feature_compares_its_users_with_the_days_before() {
     let grew = between(row(&html, "grew"), r#"<td class="num">"#, "</td>");
     assert!(grew.contains('—') && !grew.contains('↑'), "{grew}");
 }
+
+/// #1165: a feature only visitors use has uses and no user: it is neither
+/// in the list of what users use, nor called unused.
+#[test]
+fn a_feature_only_visitors_use_is_not_called_unused() {
+    let mut tour = used("tour", 0, 0);
+    tour.uses = 12;
+    let b = Board {
+        features: vec![used("export", 40, 10), tour],
+        ..full()
+    };
+    let html = features::features("p1", &Filters::default(), &b).into_string();
+    assert!(!html.contains("/features/tour"), "{html}");
+    assert!(!html.contains("Not used"), "{html}");
+}

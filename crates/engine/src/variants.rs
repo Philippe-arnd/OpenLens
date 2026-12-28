@@ -7,14 +7,15 @@ use super::*;
 pub struct VariantRow {
     /// Variant key.
     pub variant: String,
-    /// Users who got it.
-    pub users: i64,
+    /// Everyone who got it, logged in or not: an experiment can target
+    /// visitors (#1170, D-195).
+    pub all_visitors: i64,
     /// Share of them reaching a success event (any feature use without
     /// success events).
     pub value_rate: f64,
     /// Share of their sessions with an error.
     pub error_rate: f64,
-    /// Users who reached value.
+    /// Visitors who reached value.
     pub reached: i64,
     /// Their sessions.
     pub sessions: i64,
@@ -61,7 +62,7 @@ pub fn compare_variants(rows: &mut [VariantRow], order: &[String]) {
     let alpha = stats::ALPHA / others;
     let (bv, bu, be, bs) = (
         rows[b].value_rate,
-        rows[b].users,
+        rows[b].all_visitors,
         rows[b].error_rate,
         rows[b].sessions,
     );
@@ -69,7 +70,7 @@ pub fn compare_variants(rows: &mut [VariantRow], order: &[String]) {
         r.alpha = alpha;
         r.baseline = i == b;
         if i != b {
-            r.value_p = stats::two_proportions(r.value_rate, r.users, bv, bu);
+            r.value_p = stats::two_proportions(r.value_rate, r.all_visitors, bv, bu);
             r.error_p = stats::two_proportions(r.error_rate, r.sessions, be, bs);
         }
     }
@@ -116,10 +117,10 @@ pub async fn variant_readout(
     };
     let sql = format!(
         "WITH v AS (SELECT distinct_id, min(variant) AS variant FROM \
-           (SELECT distinct_id, regexp_match(properties, '\"\\$variants\":\"(?:[^\"]*,)?{flag}=([a-z0-9_-]+)')[1] AS variant FROM {src} WHERE {w}) \
+           (SELECT distinct_id, regexp_match(properties, '\"\\$variants\":\"(?:[^\"]*,)?{flag}=([a-z0-9_-]+)')[1] AS variant FROM {src} WHERE {w} AND {NOT_SERVER}) \
            WHERE variant IS NOT NULL GROUP BY distinct_id), \
          e AS (SELECT distinct_id, session_id, event, feature FROM {src} WHERE {w}) \
-         SELECT v.variant, count(DISTINCT v.distinct_id) AS users, \
+         SELECT v.variant, count(DISTINCT v.distinct_id) AS visitors, \
                 count(DISTINCT CASE WHEN {ok} THEN e.distinct_id END) AS reached, \
                 count(DISTINCT e.session_id) AS sessions, \
                 count(DISTINCT CASE WHEN e.event = '$error' THEN e.session_id END) AS err \
@@ -131,12 +132,12 @@ pub async fn variant_readout(
         .rows
         .iter()
         .filter_map(|r| {
-            let users = int(r, "users");
+            let all_visitors = int(r, "visitors");
             let sessions = int(r, "sessions");
             Some(VariantRow {
                 variant: text(r, "variant")?,
-                users,
-                value_rate: int(r, "reached") as f64 / users.max(1) as f64,
+                all_visitors,
+                value_rate: int(r, "reached") as f64 / all_visitors.max(1) as f64,
                 error_rate: int(r, "err") as f64 / sessions.max(1) as f64,
                 reached: int(r, "reached"),
                 sessions,
@@ -155,11 +156,11 @@ pub async fn variant_readout(
 mod variant_tests {
     use super::*;
 
-    fn row(variant: &str, users: i64, reached: i64, sessions: i64, err: i64) -> VariantRow {
+    fn row(variant: &str, all_visitors: i64, reached: i64, sessions: i64, err: i64) -> VariantRow {
         VariantRow {
             variant: variant.into(),
-            users,
-            value_rate: reached as f64 / users as f64,
+            all_visitors,
+            value_rate: reached as f64 / all_visitors as f64,
             error_rate: err as f64 / sessions as f64,
             reached,
             sessions,
@@ -185,7 +186,7 @@ mod variant_tests {
         assert!((rows[0].alpha - 0.025).abs() < 1e-12, "two arms share 0.05");
         assert!(rows[0].value_significant(), "30% vs 20% on 400 each");
         assert!(!rows[0].error_significant(), "same error rate");
-        assert_eq!(rows[2].value_p, None, "under 30 users: too small");
+        assert_eq!(rows[2].value_p, None, "under 30 visitors: too small");
         assert_eq!(rows[1].value_p, None);
         // No control: the flag's first variant.
         let mut rows = vec![row("a", 100, 10, 100, 1), row("b", 100, 10, 100, 1)];

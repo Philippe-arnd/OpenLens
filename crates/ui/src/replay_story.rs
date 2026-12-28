@@ -136,6 +136,8 @@ fn look(m: &Moment) -> (&'static str, &'static str) {
         Kind::FailedRequest => ("alert", "bad err"),
         Kind::Scroll => ("down", ""),
         Kind::End => ("logout", ""),
+        Kind::SearchNoResult => ("search", "warn"),
+        Kind::Help => ("info", "warn"),
     }
 }
 

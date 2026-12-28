@@ -35,7 +35,7 @@ class ClientTest(unittest.TestCase):
         srv = HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         ol = OpenLens(host=f"http://127.0.0.1:{srv.server_port}/", key="pk_t", release="v9", flush_interval=60)
-        ol.identify("u1", role="admin")
+        ol.identify("u1", role="admin", seats=12)
         ol.capture("u1", "invoice_sent")
         ol.feature("u1", "export")
         ol.shutdown()
@@ -44,6 +44,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(key, "pk_t")
         self.assertEqual([e["event"] for e in body["batch"]], ["$identify", "invoice_sent", "$feature"])
         self.assertEqual(body["batch"][0]["properties"]["$role"], "admin")
+        self.assertEqual(body["batch"][0]["properties"]["$seats"], 12)
         self.assertEqual(body["batch"][1]["properties"]["$release"], "v9")
         self.assertTrue(ol.is_enabled("beta", "u1", role="admin"))
         self.assertFalse(ol.is_enabled("beta", "u2", role="member"))
@@ -51,6 +52,17 @@ class ClientTest(unittest.TestCase):
         self.assertFalse(ol.is_enabled("pro-only", "u1", plan="free", properties={"seats": 12, "trial": True}))
         srv.shutdown()
         srv.server_close()
+
+    def test_ai_outcome_carries_labels_and_its_session(self):
+        ol = OpenLens(host="http://127.0.0.1:9", key="pk_t", on_error=lambda e: None, flush_interval=60, timeout=1)
+        ol.ai_outcome("u1", "summary", "edited", prompt_version="v2", session_id="s-1")
+        ev = ol._queue[0]
+        self.assertEqual(ev["event"], "$ai_outcome")
+        self.assertEqual(ev["session_id"], "s-1")
+        self.assertEqual(ev["properties"]["$about"], "summary")
+        self.assertEqual(ev["properties"]["$outcome"], "edited")
+        self.assertNotIn("$model", ev["properties"])
+        ol.shutdown()
 
     def test_never_raises_when_down(self):
         errors = []
@@ -63,6 +75,44 @@ class ClientTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SUBSCRIPTIONS = []
+
+
+class SubscriptionHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        SUBSCRIPTIONS.append((self.path, self.headers["authorization"], self.headers["x-openlens-key"], body))
+        self.send_response(200 if len(SUBSCRIPTIONS) == 1 else 422)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+class SubscriptionTest(unittest.TestCase):
+    def test_subscription_posts_with_the_token_and_never_raises(self):
+        srv = HTTPServer(("127.0.0.1", 0), SubscriptionHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        errors = []
+        host = f"http://127.0.0.1:{srv.server_port}"
+        ol = OpenLens(host=host, key="pk_t", environment="production", flush_interval=60, on_error=errors.append, token="olt_t", project="shop")
+        change = {"account": "acme", "amount": 49.9, "currency": "EUR", "status": "active", "seats": 3}
+        self.assertTrue(ol.subscription(**change))
+        self.assertEqual(
+            SUBSCRIPTIONS[0],
+            ("/api/projects/shop/subscriptions", "Bearer olt_t", None, {**change, "environment": "production"}),
+        )
+        self.assertFalse(ol.subscription(**change), "a refusal is False")
+        ol.shutdown()
+        bare = OpenLens(host=host, key="pk_t", flush_interval=60, on_error=errors.append)
+        self.assertFalse(bare.subscription(**change), "no token, nothing sent")
+        bare.shutdown()
+        self.assertEqual((len(SUBSCRIPTIONS), len(errors)), (2, 2))
+        srv.shutdown()
+        srv.server_close()
 
 
 CHECK_INS = []

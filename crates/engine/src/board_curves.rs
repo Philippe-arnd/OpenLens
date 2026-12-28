@@ -50,8 +50,14 @@ impl CurveDay {
         (self.sessions > 0).then_some(self.errored as f64 / self.sessions as f64)
     }
 
+    /// The 95% range of [`Self::error_rate`] (#1097, D-240).
+    #[must_use]
+    pub fn error_range(&self) -> Option<ranges::Range> {
+        ranges::Range::of(self.errored, self.sessions)
+    }
+
     /// The day's net score, −100 to +100 (D-178); none with fewer than
-    /// [`crate::mood_score::MIN_ANSWERS`] answers that day.
+    /// an answer that day.
     #[must_use]
     pub fn mood_net(&self) -> Option<f64> {
         let a = crate::mood_score::Answers {
@@ -112,8 +118,6 @@ pub const FEATURES: usize = 5;
 pub(crate) struct Reads<'a> {
     /// The board's event source.
     pub src: &'a str,
-    /// Who counts as a person (identified when anyone is).
-    pub ident: &'a str,
     /// The board's people rows.
     pub people: &'a board_people::People<'a>,
     /// The board's sessions rows.
@@ -213,12 +217,12 @@ pub(crate) async fn read(
         format!(
             "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {} GROUP BY 1",
             r.people.rows_in(f, plan.both)?,
-            r.ident
+            USER
         )
     } else {
         format!(
             "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {w} AND {} GROUP BY 1",
-            r.src, r.ident
+            r.src, USER
         )
     };
     let lcp_sql = format!(
@@ -274,8 +278,9 @@ pub(crate) async fn read(
     }))
 }
 
-/// The daily users of the features `keys` over the plan's days, and their
-/// users over the period before the window.
+/// The daily users (identified, as the active users are, #1165) of the
+/// features `keys` over the plan's days, and their users over the period
+/// before the window.
 pub(crate) async fn features(
     q: &QueryEngine,
     project: &str,
@@ -295,13 +300,13 @@ pub(crate) async fn features(
     let daily_sql = if plan.utc(&f.tz, r.now) {
         format!(
             "SELECT feature AS key, day AS date, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE feature IN ({list}) GROUP BY 1, 2",
+             WHERE feature IN ({list}) AND {USER} GROUP BY 1, 2",
             r.people.rows_in(f, plan.both)?
         )
     } else {
         format!(
             "SELECT feature AS key, {} AS date, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE {} AND feature IN ({list}) GROUP BY 1, 2",
+             WHERE {} AND feature IN ({list}) AND {USER} GROUP BY 1, 2",
             f.day()?,
             r.src,
             f.clause_span(plan.both, r.now)?
@@ -310,7 +315,7 @@ pub(crate) async fn features(
     let users = |span: Span| -> Result<String> {
         Ok(format!(
             "SELECT feature AS key, count(DISTINCT distinct_id) AS n FROM {} \
-             WHERE feature IN ({list}) GROUP BY 1",
+             WHERE feature IN ({list}) AND {USER} GROUP BY 1",
             r.people.rows_in(f, span)?
         ))
     };

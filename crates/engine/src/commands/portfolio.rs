@@ -4,7 +4,7 @@
 //! computed for this command: a project whose board is not kept yet says
 //! *computing*, with the last compute time, like D-073), the last hourly
 //! goals snapshot and the open incidents. Rows are ordered by what needs
-//! attention (a regressed release, goals off track, open incidents), then
+//! attention (a regressed release, goals missed, open incidents), then
 //! by activity. The top insight is the first card `insights` lists
 //! (#1012): the kept board's ranked cards and the friction cards, read
 //! from the frictions each recording keeps once derived.
@@ -193,11 +193,9 @@ pub struct Row {
     pub outcomes: Option<Outcomes>,
     /// The newest production release, when the board is kept.
     pub latest_release: Option<ReleaseLine>,
-    /// Goals at risk (last hourly snapshot).
-    pub goals_at_risk: usize,
-    /// Goals off track.
-    pub goals_off_track: usize,
-    /// The worst goal (off track first, else at risk): its line and status.
+    /// Goals missed at their deadline (last hourly snapshot).
+    pub goals_missed: usize,
+    /// The first goal missed: its line and status.
     pub worst_goal: Option<(String, String)>,
     /// Open incidents.
     pub open_incidents: usize,
@@ -213,7 +211,7 @@ impl Row {
             self.latest_release
                 .as_ref()
                 .is_some_and(ReleaseLine::regressed),
-            self.goals_off_track,
+            self.goals_missed,
             self.open_incidents,
             self.outcomes.as_ref().map_or(0, |o| o.reach),
         )
@@ -227,7 +225,7 @@ pub struct Portfolio {
     pub projects: Vec<Row>,
 }
 
-/// Order rows: a regressed release first, then goals off track, then open
+/// Order rows: a regressed release first, then goals missed, then open
 /// incidents, then activity (reach), then by name.
 pub fn order(rows: &mut [Row]) {
     rows.sort_by(|a, b| b.rank().cmp(&a.rank()).then_with(|| a.name.cmp(&b.name)));
@@ -246,9 +244,8 @@ pub fn row(
     top_insight: Option<String>,
 ) -> Row {
     let (_, goals) = super::goals::snapshot(meta, &p.id);
-    let off: Vec<&(String, String)> = goals.iter().filter(|g| g.1 == "off track").collect();
-    let risk: Vec<&(String, String)> = goals.iter().filter(|g| g.1 == "at risk").collect();
-    let worst = off.first().or_else(|| risk.first()).map(|g| (*g).clone());
+    let missed: Vec<&(String, String)> = goals.iter().filter(|g| g.1 == "missed").collect();
+    let worst = missed.first().map(|g| (*g).clone());
     let incidents = super::alerts::status(meta, &p.id).open.len();
     let board = cached.board.as_ref();
     Row {
@@ -262,8 +259,7 @@ pub fn row(
         latest_release: board
             .and_then(|(b, _)| b.latest_release.as_ref())
             .map(|l| ReleaseLine::of(meta, &p.id, l)),
-        goals_at_risk: risk.len(),
-        goals_off_track: off.len(),
+        goals_missed: missed.len(),
         worst_goal: worst,
         open_incidents: incidents,
         top_insight: board.and(top_insight),
@@ -327,8 +323,7 @@ mod tests {
                 verdict: verdict.into(),
                 reason: None,
             }),
-            goals_at_risk: 0,
-            goals_off_track: off,
+            goals_missed: off,
             worst_goal: None,
             open_incidents: incidents,
             top_insight: None,

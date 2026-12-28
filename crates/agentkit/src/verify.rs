@@ -85,6 +85,8 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
     // A monitor's probe counted as app traffic (#861): reported, not
     // required for `ok`.
     let probe = probe_dominated(&c.sql(project, &route_share_sql(recent))?);
+    // What OpenLens sees (#1099, D-241): a measure, required for nothing.
+    let seen = capture_coverage(c, project)?;
     let checks = json!([
         { "check": "events arrive", "ok": events > 0, "detail": events, "fix": "add the SDK snippet and load a page" },
         { "check": "users are identified", "ok": identified > 0, "detail": identified, "fix": "call openlens.identify(user.id, { role }) after login" },
@@ -108,7 +110,19 @@ pub fn verify_report<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, Str
         "setup": setup,
         "human_todo": human_todo,
         "robots_last_day": bots,
+        "capture_coverage": seen,
         "note": "features with 0 events have not been exercised yet; click through them once to confirm they fire" }))
+}
+
+/// Of the pages the server served in the last 7 days, the share a browser
+/// reported, as `kpi_report` gives it (#1099, D-241); unknown, with why,
+/// when it cannot be read.
+fn capture_coverage<A: Api + ?Sized>(c: &A, project: &str) -> Result<Value, String> {
+    let (status, v) = c.call("GET", &format!("/api/projects/{project}/kpi-report"), None)?;
+    Ok(match v.get("capture_coverage") {
+        Some(seen) if status == 200 && !seen.is_null() => seen.clone(),
+        _ => json!({ "share": null, "why": "The KPI report could not be read." }),
+    })
 }
 
 /// Requests a day's route stats need before one route's share is read as

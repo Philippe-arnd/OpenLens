@@ -10,7 +10,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, Result, any_person, identified, int, lit, source, text};
+use crate::{Filters, Result, USER, int, lit, source, text};
 
 /// Revenue figures in one currency.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -94,7 +94,6 @@ pub async fn revenue(
     }
     let src = source(map);
     let w = f.clause(30)?;
-    let ident = identified(any_person(q, project).await?);
     let list = successes
         .iter()
         .map(|(_, s)| lit(s))
@@ -107,7 +106,7 @@ pub async fn revenue(
          WHERE {w} AND event IN ({list}) AND {amount} IS NOT NULL LIMIT 500000"
     );
     let active_sql =
-        format!("SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {ident}");
+        format!("SELECT count(DISTINCT distinct_id) AS n FROM {src} WHERE {w} AND {USER}");
     let (rows, active) = futures::join!(q.sql(project, &sql), q.sql(project, &active_sql));
     let rows = rows?.rows;
     if rows.is_empty() {

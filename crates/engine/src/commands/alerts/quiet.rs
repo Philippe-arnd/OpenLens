@@ -13,10 +13,13 @@ use crate::environments::split_incident_rule;
 /// The longest queue of held messages per project.
 const MAX_QUEUE: usize = 100;
 
-/// Urgent rules are never held by quiet hours.
+/// Urgent rules are never held by quiet hours, nor is what a standing
+/// order changed (#1090).
 fn urgent(rule: &str) -> bool {
     let rule = split_incident_rule(rule).map_or(rule, |(_, c)| c);
-    rule == "down" || rule == "cert_expired" || rule == "test" || rule.starts_with("key:")
+    matches!(rule, "down" | "cert_expired" | "test")
+        || rule.starts_with("key:")
+        || rule.starts_with(crate::commands::orders::PREFIX)
 }
 
 /// Is it within the project's quiet hours now? Hours are UTC: a project
@@ -58,7 +61,8 @@ pub async fn notify<H: Host>(
     let meta = host.meta();
     let s = Settings::load(meta, project);
     let mut msg = message(project, title, body, rule, resolved);
-    if !urgent(rule) && quiet_now(&s) {
+    let urgent = urgent(rule) || crate::rules::pass::urgent(meta, project, rule);
+    if !urgent && quiet_now(&s) {
         let mut q: Vec<(String, String, String, bool)> = meta
             .project_setting(project, "alert_queue")
             .ok()

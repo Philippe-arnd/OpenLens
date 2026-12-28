@@ -1,7 +1,7 @@
 //! The people and data explorer as commands (#222, #507): a person's
 //! profile, the breakdown, acquisition, forms, churn, audience, flows,
 //! live and Web Vitals reports, read-only SQL for admins, and the win-back
-//! flag made from the users at risk (#269). Moved out of the server as is;
+//! flag made from the quiet users (#269). Moved out of the server as is;
 //! the pages, exports and REST answers are adapters over these.
 
 use openlens_featuremap::FeatureMap;
@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 
 use super::{Access, Caller, Command, Error, Host};
+use crate::churn::Quiet;
 use crate::forms::FormStats;
 use crate::{
     AcquisitionRow, Audience, BreakdownRow, ChurnReport, EngineError, EventRow, Filters, Flow,
@@ -375,6 +376,10 @@ pub struct ChurnInput {
     /// absent.
     #[serde(default)]
     pub filters: Option<Filters>,
+    /// Which users who have not churned to list (all of them, capped, when
+    /// absent).
+    #[serde(default)]
+    pub quiet: Quiet,
 }
 
 /// The churn report of `p`, with `f` or the defaults (UTC days).
@@ -382,13 +387,15 @@ async fn churn_report<H: Host>(
     host: &H,
     p: &Project,
     f: Option<Filters>,
+    quiet: Quiet,
 ) -> crate::Result<ChurnReport> {
     let f = f.unwrap_or_default();
     let map = map(host, &p.id).await;
-    crate::churn(host.query(), &p.id, map.as_ref(), &f).await
+    crate::churn(host.query(), &p.id, map.as_ref(), &f, quiet).await
 }
 
-/// `explore.churn`: who left, who is at risk now and why (#247).
+/// `explore.churn`: who left, what differs from those who stayed, and who is
+/// quiet now (#247).
 pub struct Churn;
 
 impl Command for Churn {
@@ -398,8 +405,9 @@ impl Command for Churn {
     type Output = ChurnReport;
 
     async fn run<H: Host>(host: &H, _: &Caller, input: ChurnInput) -> Result<ChurnReport, Error> {
+        input.quiet.check().map_err(Error::Invalid)?;
         let p = project(host, &input.project).await?;
-        churn_report(host, &p, input.filters)
+        churn_report(host, &p, input.filters, input.quiet)
             .await
             .map_err(unavailable)
     }
@@ -452,7 +460,7 @@ pub fn flag_audience(
 }
 
 /// `explore.flag_audiences`: the first five flags made from a list of
-/// users (the users at risk, #269), with how many were active lately.
+/// users (the quiet users, #269), with how many were active lately.
 pub struct FlagAudiences;
 
 impl Command for FlagAudiences {
@@ -519,6 +527,10 @@ pub struct MakeAudienceInput {
     /// most 50).
     #[serde(default)]
     pub holdout: Option<u8>,
+    /// Which users to list: at least one limit is needed, since OpenLens
+    /// has no rule of its own for who is about to leave (D-217).
+    #[serde(default)]
+    pub quiet: Quiet,
 }
 
 /// The flag made.
@@ -528,12 +540,12 @@ pub struct MadeFlag {
     pub key: String,
 }
 
-/// `explore.make_audience`: a flag, off, listing the users at risk now
-/// with a control group, for a win-back nudge behind
+/// `explore.make_audience`: a flag, off, listing the quiet users the
+/// caller's limits keep, with a control group, for a win-back nudge behind
 /// `openlens.isEnabled(key)` (#269).
 ///
 /// Errors: [`Error::Unavailable`] when the churn report cannot be
-/// computed, [`Error::Invalid`] when nobody is at risk, [`Error::Storage`]
+/// computed, [`Error::Invalid`] when no limit is given or nobody passes them, [`Error::Storage`]
 /// when the flag is refused or cannot be stored.
 pub struct MakeAudience;
 
@@ -548,26 +560,34 @@ impl Command for MakeAudience {
         _: &Caller,
         input: MakeAudienceInput,
     ) -> Result<MadeFlag, Error> {
+        input.quiet.check().map_err(Error::Invalid)?;
+        if input.quiet == Quiet::default() {
+            return Err(Error::Invalid(
+                "Say who to list: idle_days (days without activity), min_drop (active days lost against the window before), or both.".into(),
+            ));
+        }
         let p = project(host, &input.project).await?;
-        let Ok(c) = churn_report(host, &p, None).await else {
+        let Ok(c) = churn_report(host, &p, None, input.quiet).await else {
             return Err(Error::Unavailable(
                 "The churn report is unavailable.".into(),
             ));
         };
-        if c.at_risk.is_empty() {
-            return Err(Error::Invalid("No user is at risk right now.".into()));
+        if c.quiet.is_empty() {
+            return Err(Error::Invalid(
+                "No user passes these limits right now.".into(),
+            ));
         }
         let key = format!("win-back-{}", chrono::Utc::now().format("%y%m%d"));
         let flag = openlens_flags::Flag {
             key: key.clone(),
-            description: format!("Win-back nudge for {} users at risk", c.at_risk.len()),
+            description: format!("Win-back nudge for {} quiet users", c.quiet.len()),
             enabled: false,
             rollout: 100,
             roles: Vec::new(),
             accounts: Vec::new(),
             variants: Vec::new(),
             rules: Vec::new(),
-            users: c.at_risk.iter().map(|a| a.distinct_id.clone()).collect(),
+            users: c.quiet.iter().map(|a| a.distinct_id.clone()).collect(),
             holdout: input.holdout.unwrap_or(20).min(50),
         };
         flag.validate().map_err(Error::Storage)?;

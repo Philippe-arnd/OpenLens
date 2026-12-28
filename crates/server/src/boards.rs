@@ -473,7 +473,7 @@ async fn compute(
     let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
     let since = cache.inner.closed.mark();
     let started = Instant::now();
-    // The friction cards and the accounts at risk (#1060): read with the
+    // The friction cards and the accounts (#1060): read with the
     // board, so the page reads them from the cache too. They read the
     // last 14 and 30 days from now, so only for the default board page
     // (the rolling window, no role: neither is split by role); a range, a
@@ -515,9 +515,9 @@ async fn compute(
             if !page {
                 return None;
             }
-            openlens_engine::commands::accounts::at_risk(state, project, &f.environment)
+            openlens_engine::commands::accounts::tile(state, project, &f.environment)
                 .await
-                .inspect_err(|err| tracing::warn!(project, %err, "accounts at risk not read"))
+                .inspect_err(|err| tracing::warn!(project, %err, "accounts not read"))
                 .ok()
                 .flatten()
         })

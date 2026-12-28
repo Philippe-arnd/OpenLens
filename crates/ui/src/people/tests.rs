@@ -30,13 +30,14 @@ fn goal_row(current: f64) -> GoalRow {
         label: "Stickiness".into(),
         share: false,
         current: Some(current),
+        gap: Some(10.0 - current),
         projected: None,
         series: Vec::new(),
-        status: "on track".into(),
-        good: true,
+        status: "open".into(),
+        good: false,
         bad: false,
         days_left: 30,
-        state: openlens_engine::goals::Status::OnTrack,
+        state: openlens_engine::goals::Status::Open,
         guards: Vec::new(),
         moves: Vec::new(),
         marks: Vec::new(),
@@ -110,26 +111,70 @@ fn churn_page(last_place: Vec<(String, i64, f64, f64)>) -> String {
     ))
 }
 
+/// #1147 (D-217): the last places are rows with both shares and a session
+/// to watch; none is put forward as the finding.
 #[test]
-fn churn_leads_with_a_finding_only_when_a_last_place_stands_out() {
-    let usual = churn_page(vec![("home".into(), 20, 0.3, 0.28)]);
-    assert!(
-        !usual.contains("class=\"card lead\""),
-        "no finding, no lead card"
-    );
-    let none = churn_page(Vec::new());
-    assert!(!none.contains("class=\"card lead\""));
-    let standing = churn_page(vec![
+fn churn_lists_the_last_places_without_putting_one_forward() {
+    let html = churn_page(vec![
         ("home".into(), 20, 0.3, 0.28),
         ("billing".into(), 12, 0.4, 0.1),
     ]);
-    assert_eq!(standing.matches("class=\"card lead\"").count(), 1);
-    let lead = &standing[standing.find("class=\"card lead\"").unwrap()..];
-    let lead = &lead[..lead.find("</article>").unwrap()];
-    assert!(lead.contains("billing") && !lead.contains("home"), "{lead}");
-    assert!(lead.contains("/p/d/watch?churned_at=billing"));
-    // The lead comes before the key numbers.
-    assert!(standing.find("card lead") < standing.find("Key numbers"));
+    assert!(!html.contains("class=\"card lead\""), "{html}");
+    let at = html.find("The last thing they did").unwrap();
+    let places = &html[at..];
+    assert!(places.contains("40%") && places.contains("10%"), "{places}");
+    assert!(places.contains("/p/d/watch?churned_at=billing"), "{places}");
+    for word in ["At risk", "Top reasons", "more than usual"] {
+        assert!(!html.contains(word), "{word}: {html}");
+    }
+}
+
+/// The reader's limits are said, and a list without one offers neither the
+/// export nor the flag.
+#[test]
+fn quiet_users_are_listed_by_the_readers_limits() {
+    let page = |quiet_filter| {
+        let c = ChurnReport {
+            window: 30,
+            quiet: vec![openlens_engine::QuietUser {
+                distinct_id: "ana".into(),
+                role: None,
+                last_day: "2026-12-01".into(),
+                idle_days: 9,
+                recent_days: 2,
+                before_days: 10,
+            }],
+            quiet_matched: 140,
+            quiet_filter,
+            ..ChurnReport::default()
+        };
+        let x = ChurnExtras {
+            admin: true,
+            churn_event: None,
+            exit: Vec::new(),
+            audiences: Vec::new(),
+        };
+        render(churn(
+            &project(),
+            &Board::default(),
+            &Filters::default(),
+            &c,
+            &x,
+        ))
+    };
+    let all = page(openlens_engine::churn::Quiet::default());
+    assert!(all.contains("1 of 140 users"), "{all}");
+    assert!(!all.contains("Make the flag"), "{all}");
+    let some = page(openlens_engine::churn::Quiet {
+        idle_days: Some(8),
+        min_drop: None,
+    });
+    assert!(some.contains("no activity for 8 days or more"), "{some}");
+    assert!(some.contains("Make the flag"), "{some}");
+    assert!(
+        some.contains("/churn/quiet.csv?idle_days=8&amp;min_drop="),
+        "{some}"
+    );
 }
 
 #[test]
@@ -193,7 +238,8 @@ fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
     let a = openlens_engine::Audience {
         countries: vec![("FR".into(), 3), ("DE".into(), 1)],
         devices: vec![("desktop".into(), 3)],
-        users: 4,
+        all_visitors: 4,
+        users: 1,
         ..Default::default()
     };
     let html = render(audience(
@@ -207,6 +253,9 @@ fn the_audience_title_is_the_page_title_and_country_names_stay_in_the_map() {
     let first = html.find("<title>").unwrap();
     let head_title = &html[first..first + html[first..].find("</title>").unwrap()];
     assert!(head_title.contains("Audience"), "{head_title}");
+    // The difference with the board's Active users is said (#1168).
+    assert!(html.contains("4 visitors with a page view"), "{html}");
+    assert!(html.contains("1 of them are users"), "{html}");
     assert!(!head_title.contains("France") && !head_title.contains("Germany"));
     // Every other <title> is a country's, inside the map.
     let map = html.find("<svg class=\"world\"").unwrap();
@@ -250,7 +299,7 @@ fn people_pages_carry_no_style_attribute_and_no_script() {
         )),
         render(acquisition(&p, &b, &f, &[], "channel", false)),
         churn_page(vec![("billing".into(), 12, 0.4, 0.1)]),
-        render(revenue(&p, &b, &f, Some(&rev))),
+        render(revenue(&p, &b, &f, Some(&rev), None)),
         render(goals(
             &p,
             &rows,
@@ -282,6 +331,7 @@ fn revenue_without_payments_shows_the_snippet() {
         &project(),
         &Board::default(),
         &Filters::default(),
+        None,
         None,
     ));
     assert_eq!(html.matches("class=\"card empty\"").count(), 1);
@@ -317,8 +367,104 @@ fn retention_page() -> (Board, String) {
         median_days: Some(21),
         ..ChurnReport::default()
     };
-    let html = render(retention(&project(), &b, &Filters::default(), &c));
+    let html = render(retention(
+        &project(),
+        &b,
+        &Filters::default(),
+        &c,
+        None,
+        None,
+    ));
     (b, html)
+}
+
+/// #1098: the page says the rhythm, or that it is not known and why, and
+/// marks a feature used at another rhythm than the map expects.
+#[test]
+fn the_retention_tab_says_the_rhythm_or_why_it_is_not_known() {
+    use openlens_engine::rhythm::{ChurnInForce, FeatureRhythm, Interval, Rhythm, Windows};
+    let page = |app: Interval| {
+        let r = Rhythm {
+            environment: "production".into(),
+            days: 90,
+            windows: Windows::of(&app, None),
+            churn_in_force: ChurnInForce {
+                days: 14,
+                set: false,
+            },
+            features: vec![FeatureRhythm {
+                key: "report".into(),
+                name: Some("Report".into()),
+                declared: Some("daily".into()),
+                differs: app.rhythm.map(|_| true),
+                interval: app.clone(),
+            }],
+            unavailable_days: Vec::new(),
+            note: app.why.clone().unwrap_or_else(|| "The note.".into()),
+            app,
+        };
+        let c = ChurnReport::default();
+        let f = Filters::default();
+        render(retention(
+            &project(),
+            &Board::default(),
+            &f,
+            &c,
+            Some(&r),
+            None,
+        ))
+    };
+    let known = page(Interval::new(20, 12, 7.0, 6.0, 8.0));
+    assert!(
+        known.contains("<strong>Weekly</strong>") && known.contains(">differs<"),
+        "{known}"
+    );
+    let unknown = page(Interval::new(4, 2, 7.0, 6.0, 8.0));
+    assert!(unknown.contains("<strong>Not known</strong>") && unknown.contains("Not enough data"));
+    assert!(!unknown.contains(">differs<"));
+}
+
+/// #1105: the page shows who came and left, and says so when a part
+/// could not be read.
+#[test]
+fn the_retention_tab_shows_who_came_and_who_left() {
+    use openlens_engine::use_shape::{Growth, Shape};
+    let mut s = Shape {
+        environment: "production".into(),
+        feature: None,
+        account: None,
+        period_days: 7,
+        period_from: "rhythm",
+        people: 9,
+        active_days: vec![5, 1, 0, 0, 3, 0, 0],
+        growth: vec![Growth {
+            from: "2026-12-01".into(),
+            to: "2026-12-07".into(),
+            active: 9,
+            before: 11,
+            new: 2,
+            back: 1,
+            stayed: 6,
+            left: 5,
+            change: -2,
+            quick_ratio: Some(0.6),
+        }],
+        accounts: None,
+        roles: Vec::new(),
+        features: Vec::new(),
+        sentences: vec!["More people left than came.".into()],
+        unavailable_days: Vec::new(),
+        notes: Vec::new(),
+    };
+    let (c, f) = (ChurnReport::default(), Filters::default());
+    let b = Board::default();
+    let page = |s: &Shape| render(retention(&project(), &b, &f, &c, None, Some(s)));
+    let html = page(&s);
+    assert!(html.contains("More people left than came.") && html.contains("(-2)"));
+    assert!(html.contains("2026-12-01 to 2026-12-07"));
+    assert!(!html.contains(" style="));
+    s.growth.clear();
+    assert!(page(&s).contains("Nobody was active yet"));
 }
 
 #[test]

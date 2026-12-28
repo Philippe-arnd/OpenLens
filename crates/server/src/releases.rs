@@ -27,6 +27,9 @@ use serde::Deserialize;
 use crate::web::html_page;
 use crate::{AppState, auth};
 
+/// The impact of a change, before and after its merge (#1089).
+mod impact;
+
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/p/{project}/releases", get(page))
@@ -40,6 +43,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route("/p/{project}/releases/hook", post(rotate_page))
         .route("/api/projects/{project}/deploy-hook", post(rotate_api))
+        .merge(impact::routes())
 }
 
 #[derive(Deserialize, Default)]

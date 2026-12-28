@@ -2,12 +2,12 @@
 //! written from the feature map and what OpenLens knows of each feature.
 //! Per feature, grouped by area: its purpose, owner, the outcomes it
 //! serves, its stage, expected use and the users' words, its targets, its
-//! health in words (`features.health`, the feature page's own verdict),
+//! health in numbers (`features.health`, as the feature page says it),
 //! the latest releases that touched its code and the tickets that name it.
 //!
 //! Every feature's health is read by the host in the background, two at
 //! a time, and kept for an hour ([`read_health`]): the handbook answers at
-//! once with the rest and says when the verdicts were read, or that they
+//! once with the rest and says when the numbers were read, or that they
 //! are being read. Feedback is counts and the mean rating only, never the
 //! texts, whoever reads it (D-116).
 //!
@@ -28,7 +28,7 @@ use serde::Serialize;
 
 use crate::commands::tickets::Ticket;
 use crate::commands::{Caller, Command, Host};
-use crate::feature_health::{FeatureHealth, TargetCheck, Verdict, targets};
+use crate::feature_health::{FeatureHealth, TargetCheck, targets};
 
 /// Features whose health is read at once.
 pub const READ_AT_ONCE: usize = 2;
@@ -42,13 +42,7 @@ const MAX_PURPOSE: usize = 300;
 /// A feature's health as the handbook keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HealthBrief {
-    /// The verdict.
-    pub verdict: Verdict,
-    /// In words.
-    pub label: &'static str,
-    /// Its tone.
-    pub tone: &'static str,
-    /// One sentence: why.
+    /// One sentence: who uses it, and how it does against its targets.
     pub summary: String,
     /// People who used it, last 30 days.
     pub users: i64,
@@ -67,9 +61,6 @@ impl HealthBrief {
     #[must_use]
     pub fn of(h: &FeatureHealth) -> Self {
         Self {
-            verdict: h.verdict,
-            label: h.label,
-            tone: h.tone,
             summary: h.summary.clone(),
             users: h.measures.use_.users,
             active: h.measures.use_.active,
@@ -309,7 +300,7 @@ pub struct Handbook {
     pub owners_routed: usize,
     /// See [`Self::owners_routed`].
     pub owners_not_routed: usize,
-    /// When the verdicts were read (RFC 3339); none while being read.
+    /// When the numbers were read (RFC 3339); none while being read.
     pub health_read_at: Option<String>,
     /// What to know before reading it, in sentences.
     pub notes: Vec<String>,
@@ -389,11 +380,11 @@ pub fn build(s: &Sources<'_>) -> Handbook {
     let mut notes = Vec::new();
     match s.health {
         None => notes.push(
-            "The verdicts are being read in the background, two features at a time: reload in a minute."
+            "The health numbers are being read in the background, two features at a time: reload in a minute."
                 .to_owned(),
         ),
         Some(r) => notes.push(format!(
-            "Verdicts read {} UTC, as each feature's page judges it; they are read again after an hour.",
+            "Health read {} UTC, as each feature's page says it; it is read again after an hour.",
             r.at.format("%Y-%m-%d %H:%M")
         )),
     }
@@ -427,7 +418,7 @@ pub fn build(s: &Sources<'_>) -> Handbook {
 #[must_use]
 pub fn health_words(h: &Handbook, e: &Entry) -> String {
     match (&e.health, &h.health_read_at) {
-        (Some(x), _) => format!("{}. {}", x.label, x.summary),
+        (Some(x), _) => x.summary.clone(),
         (None, None) => "Being read.".to_owned(),
         (None, Some(_)) => "Could not be read right now: see its page.".to_owned(),
     }

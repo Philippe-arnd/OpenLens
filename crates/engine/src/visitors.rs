@@ -1,8 +1,11 @@
 //! The board's Visitors block (#709, D-111): the anonymous traffic of the
 //! window, per entry page and per channel, with the signup rate of each.
 //!
-//! - An **anonymous session** is one whose stored id is not a user's id,
-//!   so a visit made before login still counts after the id was linked.
+//! - An **anonymous session** is one that starts under an id that is not a
+//!   user's: its first event in time, on the stored ids. A visit made
+//!   before login still counts after the id was linked, and so does a visit
+//!   that ends in a signup or a login (#1164). A session that starts logged
+//!   in is not one.
 //! - Its **entry page** is the path of its first page view, its
 //!   **channel** that page view's landing channel.
 //! - A **bounce** is a session with at most one interaction (docs/kpis.md).
@@ -16,7 +19,7 @@ use chrono::{DateTime, Utc};
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::{Filters, INTERACTION, NOT_SERVER, Result, Span, before, int, text};
+use crate::{Filters, INTERACTION, NOT_SERVER, Result, Span, USER, before, int, text};
 
 /// One entry page or channel.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -82,12 +85,17 @@ pub(crate) async fn visitors(
     };
     // Sessions read on the stored ids (`raw_events`): a linked anonymous
     // id is still anonymous there. Landings read on the board's source,
-    // for the typed landing facts; a session id is the same on both.
+    // for the typed landing facts; a session id is the same on both. A
+    // session holds two stored ids once its visitor signs up: the first in
+    // time says how it started, the anonymous one when both are equal
+    // (#1164), never the first in alphabetical order.
     let with = format!(
-        "WITH ses AS (SELECT session_id, min(distinct_id) AS distinct_id, \
+        "WITH ses AS (SELECT session_id, \
+               first_value(distinct_id ORDER BY timestamp, \
+                 CASE WHEN {USER} THEN 1 ELSE 0 END, distinct_id) AS distinct_id, \
                sum(CASE WHEN {INTERACTION} THEN 1 ELSE 0 END) AS n FROM raw_events \
                WHERE {w} AND session_id IS NOT NULL AND {NOT_SERVER} GROUP BY session_id), \
-         anon AS (SELECT * FROM ses WHERE NOT (distinct_id IN (SELECT person FROM persons))), \
+         anon AS (SELECT * FROM ses WHERE NOT {USER}), \
          land AS (SELECT session_id, first_value(path ORDER BY timestamp) AS entry, \
                first_value(acq_channel ORDER BY timestamp) AS ch FROM {src} \
                WHERE {w} AND event = '$pageview' AND session_id IS NOT NULL GROUP BY session_id), \

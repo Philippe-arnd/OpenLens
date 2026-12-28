@@ -16,17 +16,26 @@ use clap::{Parser, Subcommand};
 use openlens_agentkit::{Api, Body, api_error, query_value, verify_report};
 use serde_json::{Value, json};
 
+mod agent_visitors;
+mod alert_rules;
 mod brief;
 mod commands;
+mod evidence;
 mod findings;
 mod frictions;
 mod handbook;
+mod impact;
+mod import;
+mod journeys;
 mod maintenance;
+mod orders;
 mod pages;
+mod recurring;
 mod release;
 mod session_digest;
 mod status_page;
 mod subtraction;
+mod usage;
 mod verify;
 mod views;
 mod voice;
@@ -379,7 +388,14 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::FeatureHealth(args) => frictions::health(&client()?, args),
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
+        Command::Signals(cmd) => commands::signals::run(&client()?, cmd),
+        Command::AgentVisitors(args) => agent_visitors::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
+        Command::Evidence { action } => evidence::run(&client()?, action),
+        Command::Rhythm(args) => usage::rhythm(&client()?, args),
+        Command::UseShape(args) => usage::shape(&client()?, args),
+        Command::Impact(args) => impact::run(&client()?, args),
+        Command::Journeys(args) => journeys::run(&client()?, args),
         Command::KpiReport {
             project,
             env,
@@ -401,76 +417,13 @@ fn run(cli: Cli) -> Result<bool, String> {
             release,
             dir,
         } => release::sourcemaps(&client()?, project, release, dir),
-        Command::Release {
-            name,
-            project,
-            commit,
-            from,
-            env,
-            sourcemaps,
-            wait,
-        } => release::release(
-            &client()?,
-            &release::Args {
-                project,
-                name,
-                commit: commit.as_deref(),
-                from: from.as_deref(),
-                env,
-                sourcemaps: sourcemaps.as_deref(),
-                wait: *wait,
-            },
-        ),
+        cmd @ Command::Release { .. } => release::run(&client()?, cmd),
         Command::Import {
             project,
             file,
             format,
             map,
-        } => {
-            let raw = std::fs::read_to_string(file)
-                .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-            let (text, conversion_errors) = match format {
-                Some(f) => {
-                    let (lines, errors) = convert::convert(&raw, f, &convert::mapping(map)?)?;
-                    (lines.join("\n"), errors)
-                }
-                None => (raw, Vec::new()),
-            };
-            let c = client()?;
-            let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-            let (mut events, mut persons, mut skipped, mut rejected) =
-                (0i64, 0i64, 0usize, Vec::new());
-            for chunk in lines.chunks(5_000) {
-                let (status, v) = c.call(
-                    "POST",
-                    &format!("/api/projects/{project}/import"),
-                    Some(Body::Raw(chunk.join("\n"))),
-                )?;
-                match status {
-                    200 => {
-                        events += v["accepted_events"].as_i64().unwrap_or(0);
-                        persons += v["persons"].as_i64().unwrap_or(0);
-                        rejected.extend(
-                            v["rejected"]
-                                .as_array()
-                                .cloned()
-                                .unwrap_or_default()
-                                .into_iter()
-                                .take(20),
-                        );
-                    }
-                    409 => skipped += 1,
-                    _ => return Err(format!("import failed ({status}): {v}")),
-                }
-            }
-            out(
-                &json!({ "events": events, "persons": persons, "chunks_already_imported": skipped,
-                "rejected_sample": rejected,
-                "unreadable_rows": conversion_errors.len(),
-                "unreadable_sample": conversion_errors.iter().take(20).collect::<Vec<_>>() }),
-            );
-            Ok(true)
-        }
+        } => import::run(&client, project, file, format.as_deref(), map),
         Command::Export {
             project,
             from,
@@ -633,6 +586,8 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::NextActions { project, state } => {
             findings::next_actions(&client()?, project, state.as_deref())
         }
+        Command::AlertRules { action } => alert_rules::run(&client()?, action),
+        Command::Orders { project } => orders::run(&client()?, project),
         Command::Findings { action } => findings::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),
@@ -644,9 +599,19 @@ fn run(cli: Cli) -> Result<bool, String> {
         } => voice::feedback(&client()?, project, feature.as_deref(), *days),
         Command::Accounts {
             project,
-            state,
+            sort,
+            idle_days,
+            min_drop,
             limit,
-        } => voice::accounts(&client()?, project, state.as_deref(), *limit),
+        } => voice::accounts(
+            &client()?,
+            project,
+            sort.as_deref(),
+            *idle_days,
+            *min_drop,
+            *limit,
+        ),
+        Command::RecurringRevenue(args) => recurring::run(&client()?, args),
         Command::Status { project } => {
             let (status, v) =
                 client()?.call("GET", &format!("/api/projects/{project}/status"), None)?;

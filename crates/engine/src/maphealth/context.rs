@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{FeatureHealth, Finding, Rung, measure};
 use crate::inforce::FeatureRelease;
-use crate::{Filters, OCCURRENCES, Result, int, source, text};
+use crate::{Filters, OCCURRENCES, Result, USER, int, source, text};
 
 /// One feature in depth (#240): its definition, health, numbers by role,
 /// top pages and where it sits on the ladder. Bounded, for agents.
@@ -142,7 +142,7 @@ pub async fn feature_context(
     );
     let flags = format!(
         "WITH y AS (SELECT distinct_id, event, unnest(string_to_array(flags, ',')) AS flag \
-           FROM {src} WHERE {w30} AND feature = {k} AND flags IS NOT NULL) \
+           FROM {src} WHERE {w30} AND {USER} AND feature = {k} AND flags IS NOT NULL) \
          SELECT flag, count(DISTINCT distinct_id) AS u, \
          count(DISTINCT CASE WHEN event = {ok} THEN distinct_id END) AS s \
          FROM y WHERE flag <> '' GROUP BY flag ORDER BY u DESC LIMIT 10"

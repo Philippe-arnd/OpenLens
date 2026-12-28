@@ -14,7 +14,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Filters, Result, TaskValue, int, text};
+use crate::{Filters, Result, TaskValue, USER, int, text};
 use openlens_query::QueryEngine;
 
 mod flags;
@@ -82,9 +82,9 @@ fn rows(
 /// `$identify` ever, so a returning user is not taken for a new one (their
 /// "first week" would be wrong); without identify, users already active on
 /// the window's first day are left out for the same reason.
-pub(crate) fn cohort_base(src: &str, w: &str, ident: &str, churn: i64) -> String {
+pub(crate) fn cohort_base(src: &str, w: &str, churn: i64) -> String {
     format!(
-        "WITH ev AS (SELECT distinct_id, timestamp, feature, event, path, release, session_id FROM {src} WHERE {w} AND {ident}), \
+        "WITH ev AS (SELECT distinct_id, timestamp, feature, event, path, release, session_id FROM {src} WHERE {w} AND {USER}), \
          users AS (SELECT ev.distinct_id, least(min(ev.timestamp), min(p.first_seen)) AS first_seen, max(ev.timestamp) AS last_seen \
                    FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          cohort AS (SELECT distinct_id, first_seen, last_seen, \
@@ -112,9 +112,9 @@ pub(crate) struct CardRows {
 /// [`cohort_base`] on the board's people rows (#452, D-059): `ev` has one
 /// row per person, feature and UTC day (with `events`, `first_ts` and
 /// `last_ts`), and a person's first and last seen are those of its rows.
-pub(crate) fn rolled_cohort_base(people: &str, ident: &str, churn: i64) -> String {
+pub(crate) fn rolled_cohort_base(people: &str, churn: i64) -> String {
     format!(
-        "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {ident}), \
+        "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {USER}), \
          users AS (SELECT ev.distinct_id, least(min(ev.first_ts), min(p.first_seen)) AS first_seen, max(ev.last_ts) AS last_seen \
                    FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          cohort AS (SELECT distinct_id, first_seen, last_seen, \
@@ -134,12 +134,11 @@ pub(crate) async fn compute(
     project: &str,
     tables: &CardRows,
     f: &Filters,
-    ident: &str,
     churn: i64,
     successes: &[(String, String)],
 ) -> Result<(Vec<Insight>, Readiness)> {
     let q = &q.with_params(&f.params()?);
-    let base = rolled_cohort_base(&tables.people90, ident, churn);
+    let base = rolled_cohort_base(&tables.people90, churn);
     let totals_sql = format!("{base} SELECT count(*) AS n, sum(retained) AS kept FROM cohort");
     let early_sql = format!(
         "{base}, early AS (SELECT e.distinct_id, e.feature, sum(e.events) AS uses FROM ev e JOIN cohort c ON e.distinct_id = c.distinct_id \
@@ -160,12 +159,12 @@ pub(crate) async fn compute(
     );
     let roles_sql = format!(
         "SELECT role, feature, count(DISTINCT distinct_id) AS users FROM {} \
-         WHERE role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature",
+         WHERE {USER} AND role IS NOT NULL AND feature IS NOT NULL GROUP BY role, feature",
         tables.roles30
     );
     let role_totals_sql = format!(
         "SELECT role, count(DISTINCT distinct_id) AS users FROM {} \
-         WHERE role IS NOT NULL GROUP BY role",
+         WHERE {USER} AND role IS NOT NULL GROUP BY role",
         tables.roles30
     );
     let release_sql = format!(
@@ -180,7 +179,7 @@ pub(crate) async fn compute(
         format!(
             "SELECT feature, count(DISTINCT distinct_id) AS started, \
              count(DISTINCT CASE WHEN successes > 0 THEN distinct_id END) AS succeeded \
-             FROM {} WHERE feature IS NOT NULL GROUP BY feature",
+             FROM {} WHERE {USER} AND feature IS NOT NULL GROUP BY feature",
             tables.people30
         )
     });
@@ -472,7 +471,7 @@ pub(crate) async fn compute(
             if rate < 0.5 {
                 cards.push(Insight {
                     kind: "friction",
-                    title: format!("Only {} of people who start {feat} finish it", pct(rate)),
+                    title: format!("Only {} of users who start {feat} finish it", pct(rate)),
                     evidence: format!(
                         "{done} of {started} users reached its success event in 30 days"
                     ),
@@ -557,7 +556,7 @@ pub struct Journey {
     pub share: f64,
 }
 
-/// Top 3 paths into the first success of each success event (at most 4
+/// Top 3 paths of users (#1170, D-195) into the first success of each success event (at most 4
 /// events; features sharing an event share its paths):
 /// the last three distinct features a user started in the day before
 /// reaching it for the first time. `sf` is the first use of each feature in
@@ -580,8 +579,10 @@ pub(crate) async fn journeys(
     f: &Filters,
     successes: &[(String, String)],
 ) -> Result<Vec<Journey>> {
+    // The first identified person changes who is a user (D-191): another key.
+    let anyone = crate::any_person(q, project).await?;
     let key = format!(
-        "{}\u{0}{project}\u{0}{f:?}\u{0}{successes:?}",
+        "{}\u{0}{project}\u{0}{anyone}\u{0}{f:?}\u{0}{successes:?}",
         q.root().display()
     );
     if let Some(kept) = journeys_kept(&key) {
@@ -666,7 +667,7 @@ async fn journeys_now(
         .join(", ");
     let rows = firsts.rows_in(f, crate::Span::days(30), &events)?;
     let sql = format!(
-        "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} GROUP BY distinct_id, event), \
+        "WITH firsts AS (SELECT distinct_id, event, min(first_ts) AS t FROM {rows} WHERE {USER} GROUP BY distinct_id, event), \
          sf AS (SELECT session_id, distinct_id, feature, first_ts FROM {sf}), \
          before AS (SELECT f.event AS ev, sf.distinct_id, sf.first_ts AS timestamp, sf.feature AS place FROM sf \
                     JOIN firsts f ON sf.distinct_id = f.distinct_id \
@@ -715,7 +716,8 @@ async fn journeys_now(
 /// Session KPIs of one side of a flag.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CohortStats {
-    /// Distinct users.
+    /// Distinct users of these sessions (identified people, else every
+    /// visitor, D-191); the sessions are everyone's.
     pub users: i64,
     /// Sessions.
     pub sessions: i64,
@@ -870,7 +872,7 @@ pub struct Funnel {
     pub steps: Vec<FunnelStep>,
 }
 
-/// Funnels for up to 4 features that declare 2–8 steps (success appended
+/// Funnels of users (#1170, D-195) for up to 4 features that declare 2–8 steps (success appended
 /// when it is not the last step already).
 pub(crate) async fn funnels(
     q: &QueryEngine,
@@ -888,7 +890,7 @@ pub(crate) async fn funnels(
         // Only the steps' events are read (#502): no step looks at others.
         let names = steps.iter().map(|s| lit(s)).collect::<Vec<_>>().join(", ");
         let mut ctes = vec![format!(
-            "ev AS (SELECT distinct_id, timestamp, event FROM {src} WHERE {w} AND event IN ({names})), \
+            "ev AS (SELECT distinct_id, timestamp, event FROM {src} WHERE {w} AND {USER} AND event IN ({names})), \
              s0 AS (SELECT distinct_id, min(timestamp) AS t, min(timestamp) AS t0 FROM ev WHERE event = {} GROUP BY distinct_id)",
             lit(&steps[0])
         )];

@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use super::SESSION_USER;
 use crate::board_people;
 use crate::board_sessions::SessionRows;
 use crate::verdict::{FeatureUse, Side, VitalP75};
@@ -64,10 +65,9 @@ pub(super) async fn read(
         completion: None,
     };
     let rows = sessions.rows(&f, Span::days(days))?;
-    let (users, people, _) = super::users(q, project).await?;
     // Each session with its first event.
     let started = format!(
-        "(SELECT d.session_id AS session_id, min(d.distinct_id) AS uid, \
+        "(SELECT d.session_id AS session_id, {SESSION_USER} AS uid, \
           min(d.first_ts) AS t0, sum(d.n) AS n, \
           date_part('epoch', max(d.last_ts)) - date_part('epoch', min(d.first_ts)) AS secs, \
           sum(d.errors) AS errors, sum(d.tasks) AS tasks \
@@ -76,12 +76,12 @@ pub(super) async fn read(
     let (lo, hi) = (at(from), at(to));
     let within = format!("s.t0 >= {lo} AND s.t0 < {hi}");
     let kpis_sql = format!(
-        "SELECT {users} AS users, count(*) AS sessions, \
+        "SELECT count(DISTINCT s.uid) AS users, count(*) AS sessions, \
          sum(CASE WHEN s.n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN s.errors > 0 THEN 1 ELSE 0 END) AS bad, \
          sum(CASE WHEN s.tasks > 0 THEN 1 ELSE 0 END) AS with_task, sum(s.tasks) AS tasks, \
          avg(CASE WHEN s.n > 1 THEN s.secs END) AS avg_secs \
-         FROM {started}{people} WHERE {within}"
+         FROM {started} WHERE {within}"
     );
     let w = f.clause_at(days, now)?;
     let events = format!("{w} AND timestamp >= {lo} AND timestamp < {hi} AND release IS NOT NULL");

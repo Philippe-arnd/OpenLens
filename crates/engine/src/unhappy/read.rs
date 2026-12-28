@@ -56,7 +56,8 @@ pub(crate) async fn cards<H: Host>(
         s.met = met(host.query(), &p.id, &src, f)
             .await
             .map_err(unavailable)?;
-        let (ids, frictions) = recorded(host, p, &src, version, &s.answered)
+        let help = crate::searches::help_sql(map.as_ref().map(|(m, _)| m));
+        let (ids, frictions) = recorded(host, p, (&src, &help), version, &s.answered)
             .await
             .unwrap_or_default();
         s.recorded = ids;
@@ -204,7 +205,7 @@ async fn met(
 async fn recorded<H: Host>(
     host: &H,
     p: &Project,
-    src: &str,
+    (src, help): (&str, &str),
     version: i64,
     answered: &[Answered],
 ) -> Result<(BTreeSet<String>, BTreeMap<String, Met>), Error> {
@@ -234,9 +235,10 @@ async fn recorded<H: Host>(
             ) else {
                 continue;
             };
-            let got = crate::session_digest::tracked_many(host.query(), &p.id, src, &names, lo, hi)
-                .await
-                .map_err(|e| Error::Unavailable(e.to_string()))?;
+            let got =
+                crate::session_digest::tracked_many(host.query(), &p.id, src, &names, lo, hi, help)
+                    .await
+                    .map_err(|e| Error::Unavailable(e.to_string()))?;
             events.extend(got);
         }
         let (r, pid, now) = (root, p.id.clone(), Utc::now());

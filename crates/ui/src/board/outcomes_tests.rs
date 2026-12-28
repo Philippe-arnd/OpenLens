@@ -75,6 +75,7 @@ fn a_tile_without_a_comparison_shows_no_delta() {
         active_at_start: 185,
         churned_recent: 41,
         median_days: Some(19),
+        ..openlens_engine::ChurnLine::default()
     };
     b.churn = Some(churn.clone());
     b.vitals = vec![openlens_engine::Vital {
@@ -225,11 +226,11 @@ fn the_retention_line_draws_every_complete_cohort_once_there_are_three() {
     assert!(!two.contains("spark cohorts"), "{two}");
 }
 
-/// #1118: the mood check's tile says the net score with its range, or
-/// *Not enough answers* with the count; better or worse only beyond
-/// chance; no tile when nobody was asked.
+/// #1118, #1147: the mood check's tile gives the net score with its range
+/// and its answers whatever their number, and the difference with its own
+/// range, never called good or bad; no tile when nobody was asked.
 #[test]
-fn how_people_feel_shows_its_range_or_says_there_are_not_enough_answers() {
+fn how_people_feel_shows_its_range_whatever_the_number_of_answers() {
     use openlens_engine::mood_score::{Answers, MoodScore};
     let mut b = full();
     assert!(
@@ -245,10 +246,8 @@ fn how_people_feel_shows_its_range_or_says_there_are_not_enough_answers() {
     );
     let html = page(&b);
     let few = outcome(&html, "How people feel");
-    assert!(
-        few.contains("Not enough answers: 6 of the 10 needed"),
-        "{few}"
-    );
+    assert!(few.contains("+33") && few.contains("6 answers"), "{few}");
+    assert!(few.contains("range −"), "{few}");
     assert!(few.contains("50.0% of those asked answered"), "{few}");
     b.mood = MoodScore::of(
         Answers {
@@ -265,7 +264,7 @@ fn how_people_feel_shows_its_range_or_says_there_are_not_enough_answers() {
     assert!(told.contains("+73") && told.contains("range +"), "{told}");
     assert!(told.contains("30 answers"), "{told}");
     assert!(
-        told.contains("delta good") && told.contains("was −53"),
+        told.contains("delta flat") && told.contains("was −53; the difference is +"),
         "{told}"
     );
     // Every answer the same: the range is still a range.

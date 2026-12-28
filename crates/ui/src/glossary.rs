@@ -17,6 +17,10 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "People whose signup falls in the period: the account's created_at when the app sends it with identify or the import, else their first identify ever.",
     ),
     (
+        "Invited",
+        "Accounts created in the period whose person accepted an invitation (invite_accepted) in it. Shown when the app sends it.",
+    ),
+    (
         "Activated",
         "Accounts created in the period that reached a success event of the feature map (the value moment).",
     ),
@@ -54,7 +58,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "How people feel",
-        "The mood check's answers to \"How's it going today?\" over the period: the share of Great minus the share of Not great, from −100 to +100, with the range it is likely in (95%). A score needs 10 answers; with fewer, the tile says how many came. It is compared with the period before only when both had 10 answers, and called better or worse only beyond chance. Counts only: no answer's text.",
+        "The mood check's answers to \"How's it going today?\" over the period: the share of Great minus the share of Not great, from −100 to +100, with the range it is likely in (95%). Few answers give a wide range. The change against the period before comes with its own range. Counts only: no answer's text.",
     ),
     (
         "Changes that moved their metric",
@@ -62,7 +66,7 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Deploy frequency",
-        "Changes shipped per week over the period: the deploy hook's succeeded deploys, else releases that reached live (95 % of a day's users) or were rolled back.",
+        "Changes shipped per week over the period: the deploy hook's succeeded deploys, else releases that reached live (95 % of a day's visitors) or were rolled back.",
     ),
     (
         "Lead time",
@@ -78,15 +82,15 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Active now",
-        "Distinct users with an event in the last 5 minutes.",
+        "Distinct users (identified people) with an event in the last 5 minutes; all visitors adds the people not logged in.",
     ),
     (
         "Last 30 minutes",
-        "Distinct users with an event in the last 30 minutes.",
+        "Distinct users (identified people) with an event in the last 30 minutes; all visitors adds the people not logged in.",
     ),
     (
         "Errors",
-        "Errors captured in the last 30 minutes, all users.",
+        "Errors captured in the last 30 minutes, for everyone.",
     ),
     (
         "Last 24 hours",
@@ -101,8 +105,8 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "Median (p50) response time of the uptime checks, last 24 hours.",
     ),
     (
-        "Accounts at risk",
-        "Of the accounts with 3 known users or more, those whose share of active users fell by a third against the 30 days before, or that lost a quarter of their users. Smaller accounts are never named.",
+        "Active accounts",
+        "Of the accounts with 3 known users or more, those with a user active in the last 30 days, and the largest falls of the share of active users against the 30 days before. Smaller accounts are never named.",
     ),
     (
         "Churn rate",
@@ -113,8 +117,8 @@ pub(crate) const KPI: &[(&str, &str)] = &[
         "New users + users back after a gap − users gone, over the window.",
     ),
     (
-        "At risk now",
-        "Users quiet for over half the churn window and less active than their own usual rhythm.",
+        "Quiet users",
+        "Users who have not churned and pass the limits chosen below the table: days since their last activity, and active days lost against the window before.",
     ),
     (
         "Median lifetime",
@@ -130,12 +134,15 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Users",
-        "Distinct people who used this feature in the last 30 days.",
+        "Distinct users who used this feature in the last 30 days: identified people, or every visitor when nobody was ever identified.",
     ),
-    ("Uses", "Times the feature was used in the last 30 days."),
+    (
+        "Uses",
+        "Times the feature was used in the last 30 days, by everyone, visitors included.",
+    ),
     (
         "Succeeded",
-        "Distinct people who reached its declared success event in the last 30 days.",
+        "Distinct users who reached its declared success event in the last 30 days.",
     ),
 ];
 
@@ -154,7 +161,15 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "All visitors",
-        "Everyone who came in the last 30 days, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
+        "Everyone who came over the page's window, logged in or not: the identified users plus the anonymous visitors. Robots and, unless ticked, the team are left out.",
+    ),
+    (
+        "Users (30 min)",
+        "Distinct users (identified people) in this row, over the last 30 minutes.",
+    ),
+    (
+        "All visitors (30 min)",
+        "Everyone in this row over the last 30 minutes, logged in or not. The team is left out.",
     ),
     // Declared events (#1079, D-175).
     (
@@ -167,7 +182,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Rank",
-        "Impact × confidence, from 0 to 1, with a fixed formula per kind of finding: a regressed release ranks highest, then goals off track, errors that hit many users, and insight cards.",
+        "Impact × confidence, from 0 to 1, with a fixed formula per kind of finding: a regressed release ranks highest, then missed goals, errors that hit many users, and insight cards.",
     ),
     (
         "Rage clicks",
@@ -183,7 +198,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Users",
-        "Distinct people in this row, over the page's window. Robots and, unless ticked, the team are left out.",
+        "Distinct users in this row, over the page's window: identified people, or every visitor when nobody was ever identified. Robots and, unless ticked, the team are left out.",
     ),
     (
         "Sessions",
@@ -191,7 +206,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Tasks",
-        "Feature uses (events tied to a feature of the map) in this row.",
+        "Feature uses (events tied to a feature of the map) in this row, by everyone, visitors included.",
     ),
     ("Errors", "Captured errors in this row."),
     (
@@ -217,11 +232,11 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ("Features", "Features declared in this area of the map."),
     (
         "Uses (30 d)",
-        "Times the features were used in the last 30 days.",
+        "Times the features were used in the last 30 days, by everyone, visitors included.",
     ),
     (
         "Uses (7 d)",
-        "Times the feature was used in the last 7 days.",
+        "Times the feature was used in the last 7 days, by everyone, visitors included.",
     ),
     (
         "Went on",
@@ -281,8 +296,36 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
         "Churned users whose last session ended here.",
     ),
     (
+        "Difference",
+        "The first group's share less the second's, in points, with the range it is likely in (95%). A range that holds 0 may be chance.",
+    ),
+    (
         "Users who stayed",
         "Users still active who also went through this place.",
+    ),
+    (
+        "Active in it",
+        "People, or accounts, with a page view, a click or another action in the period; in brackets, the change from the period before.",
+    ),
+    ("First time", "Active for the first time in this period."),
+    (
+        "Back again",
+        "Active in this period, not in the one before, and seen earlier.",
+    ),
+    ("In both", "Active in this period and in the one before."),
+    ("Left", "Active in the period before, and not in this one."),
+    ("One day only", "Active on a single day of the last period."),
+    (
+        "Half the days or more",
+        "Active on at least half of the days of the last period: the core.",
+    ),
+    (
+        "Days between uses",
+        "The middle value, over the people counted, of the mean number of days between two days with a use, with its 95% range.",
+    ),
+    (
+        "People counted",
+        "People active on 3 days or more in the last 90 days, of all who used it.",
     ),
     ("Quiet for", "Time since this user's last event."),
     (
@@ -291,7 +334,7 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "Window before",
-        "Distinct days with an event in the window before it: the drop is the risk.",
+        "Distinct days with an event in the window before it.",
     ),
     ("Nudged", "Users who saw this flag's nudge (flag on)."),
     (
@@ -387,7 +430,51 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     ),
     (
         "vs baseline",
-        "The difference with the baseline variant, and whether it is significant yet (p < 0.05, at least 30 users each).",
+        "The difference with the baseline variant, and whether it is significant yet (p < 0.05, at least 30 visitors each).",
+    ),
+    // Recurring revenue (#1102, docs/kpis.md).
+    ("Start", "Recurring revenue a month when the month started."),
+    ("New", "From accounts that never paid before."),
+    (
+        "Resurrected",
+        "From accounts that had stopped paying and pay again.",
+    ),
+    (
+        "Expansion",
+        "What accounts that already paid pay more: a higher plan, more seats.",
+    ),
+    ("Contraction", "What accounts that still pay pay less."),
+    (
+        "Churned revenue",
+        "What the accounts that stopped paying paid.",
+    ),
+    (
+        "End",
+        "Recurring revenue a month when the month ended, or now: the start and every movement.",
+    ),
+    (
+        "Paying accounts",
+        "Accounts with a subscription that pays at the end of the month.",
+    ),
+    (
+        "Quick ratio",
+        "What was won (new, resurrected, expansion) divided by what was lost (contraction, churned). None when nothing was lost.",
+    ),
+    (
+        "Net retention",
+        "What the accounts paying at the start pay at the end, divided by what they paid at the start. New accounts are left out.",
+    ),
+    (
+        "Gross retention",
+        "The same without expansion: how much of the revenue at the start was kept.",
+    ),
+    (
+        "A month now",
+        "What the account pays a month, yearly amounts spread over their months.",
+    ),
+    (
+        "A month 30 days ago",
+        "What the account paid a month 30 days ago.",
     ),
 ];
 
@@ -505,6 +592,7 @@ mod tests {
             include_str!("feature_page.rs"),
             include_str!("people/mod.rs"),
             include_str!("people/churn.rs"),
+            include_str!("people/usage.rs"),
             include_str!("tables.rs"),
             include_str!("live.rs"),
             include_str!("live_screens.rs"),

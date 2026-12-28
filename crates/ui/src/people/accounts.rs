@@ -1,68 +1,105 @@
-//! Accounts on People › Audience (#719): each account's health, at risk
-//! first, and the small accounts counted together. Nothing when the app
-//! sends no `account`. For an internal tool an account is a team; the
-//! label stays "Accounts".
+//! Accounts on People › Audience (#719, D-216): each account's numbers,
+//! sorted by the column the reader picks, and the small accounts counted
+//! together. No state: nothing here says an account is at risk. Nothing
+//! when the app sends no `account`. For an internal tool an account is a
+//! team; the label stays "Accounts".
 
 use crate::*;
-use openlens_engine::accounts::{AccountState, Accounts};
+use openlens_engine::accounts::{Accounts, Sort};
 use openlens_engine::mood_score::{GroupMood, show};
 
-/// The tone of a state's tag.
-fn tone(s: AccountState) -> &'static str {
-    match s {
-        AccountState::AtRisk => "bad",
-        AccountState::Inactive => "warn",
-        AccountState::Healthy => "good",
-    }
-}
-
-/// How an account's people feel (#1120): the score with its range, or
-/// how many answers it has. Under 3 people who answered there is no
-/// figure at all.
+/// How an account's people feel (#1120): the score with its range and the
+/// answers behind it. Under 3 people who answered there is no figure at
+/// all.
 fn felt(m: Option<&GroupMood>) -> Markup {
     html! {
-        @match m {
-            Some(GroupMood { net: Some(n), .. }) => {
-                (show(n.score)) " " span.muted.small { (show(n.low)) " to " (show(n.high)) }
+        @match m.and_then(|m| Some((m.net?, m.answers))) {
+            Some((n, answers)) => {
+                (show(n.score)) " " span.muted.small { (show(n.low)) " to " (show(n.high)) ", " (answers) " answers" }
             }
-            Some(m) => span.muted.small { (m.answers) " of " (m.needed) " answers" },
             None => span.muted { "—" },
         }
     }
 }
 
+/// A column header that sorts the list by `by` (its name in `Sort`), or
+/// says it is the one in use.
+fn sorter(pid: &str, f: &Filters, x: &Accounts, by: &str, label: &str, num: bool) -> Markup {
+    let on = Sort::parse(by) == Some(x.sort);
+    let order = if matches!(by, "users" | "churned") {
+        "descending"
+    } else {
+        "ascending"
+    };
+    let href = format!(
+        "{}#acc-h",
+        detail_url(pid, &format!("/audience?accounts_sort={by}"), f)
+    );
+    html! {
+        th.num[num] scope="col" aria-sort=[on.then_some(order)] {
+            @if on || shared() { (label) } @else { a href=(href) { (label) } }
+        }
+    }
+}
+
 /// The section, or nothing when there is no account.
-pub(super) fn section(x: &Accounts) -> Markup {
+pub(super) fn section(pid: &str, f: &Filters, x: &Accounts) -> Markup {
     if x.accounts.is_empty() && x.small.accounts == 0 {
         return html! {};
     }
-    let listed = x.at_risk + x.inactive + x.healthy;
     // The column only once an account's people answered (#1120).
     let asked = x.accounts.iter().any(|a| a.mood.is_some());
+    let points = |c: f64| {
+        let p = (c * 100.0).round() as i64;
+        match p {
+            0 => "=".to_owned(),
+            p if p > 0 => format!("+{p} pts"),
+            p => format!("−{} pts", -p),
+        }
+    };
+    // The column only when the app records subscriptions (#1102).
+    let paid = x.accounts.iter().any(|a| !a.recurring.is_empty());
     html! {
         section.card.pad.stack aria-labelledby="acc-h" {
             div.section-head {
                 h2 id="acc-h" { "Accounts" }
-                span.muted.small { (listed) " listed · " (x.at_risk) " at risk · " (x.inactive) " inactive" }
+                span.muted.small {
+                    (x.active) " of " (x.listed) " active"
+                    @if x.matched > x.accounts.len() { " · the first " (x.accounts.len()) " shown" }
+                }
             }
             @if !x.accounts.is_empty() {
                 div.scroll { table.plain {
                     thead { tr {
-                        th scope="col" { "Account" } th scope="col" { "State" }
-                        (th_num("Users")) (th_num("Active, 30 days")) (th_num("30 days before"))
-                        (th_num("Back the next week")) (th_num("Churned")) th scope="col" { "Plan" }
+                        (sorter(pid, f, x, "name", "Account", false))
+                        (sorter(pid, f, x, "users", "Users", true))
+                        (sorter(pid, f, x, "active", "Active, 30 days", true))
+                        (sorter(pid, f, x, "change", "Against 30 days before", true))
+                        (th_num("Back the next week"))
+                        (sorter(pid, f, x, "churned", "Users lost", true))
+                        (sorter(pid, f, x, "last_active", "Last activity", false))
+                        th scope="col" { "Plan" }
+                        @if paid { (th_num("A month now")) }
                         @if asked { (th_num("How people feel")) }
                     } }
                     tbody { @for a in &x.accounts {
                         tr {
                             th scope="row" { (a.account) }
-                            td { span class={ "tag tone-" (tone(a.state)) } { (a.state.label()) } }
                             td.num { (compact(a.users)) }
-                            td.num { (compact(a.active)) " " span.muted.small { (pct(a.active_share)) } }
-                            td.num.muted { (pct(a.previous_share)) }
-                            td.num { @match a.retention { Some(r) => { (pct(r)) }, None => span.muted { "—" } } }
-                            td.num { (compact(a.churned)) }
+                            td.num { (compact(a.active)) " " span.muted.small { (ranged(a.active_share, a.active_share_range)) } }
+                            td.num { (points(a.change)) " " span.muted.small { "from " (ranged(a.previous_share, a.previous_share_range)) } }
+                            td.num { @match a.retention { Some(r) => { (ranged(r, a.retention_range)) }, None => span.muted { "—" } } }
+                            td.num { (compact(a.churned)) " " span.muted.small { (ranged(a.churned_share, a.churned_share_range)) } }
+                            td.when { @match (&a.last_active, a.idle_days) {
+                                (Some(_), Some(0)) => { "today" },
+                                (Some(d), Some(n)) => { (d) " " span.muted.small { (n) @if n == 1 { " day ago" } @else { " days ago" } } },
+                                _ => span.muted { "over 60 days ago" },
+                            } }
                             td { (a.plan.as_deref().unwrap_or("—")) }
+                            @if paid { td.num {
+                                @if a.recurring.is_empty() { span.muted { "—" } }
+                                @for (i, l) in a.recurring.iter().enumerate() { @if i > 0 { " + " } (super::money(l.now, &l.currency)) }
+                            } }
                             @if asked { td.num { (felt(a.mood.as_ref())) } }
                         }
                     } }
@@ -76,7 +113,7 @@ pub(super) fn section(x: &Accounts) -> Markup {
                 }
             }
             @if x.truncated { p.muted.small { "Only part of the accounts could be read." } }
-            p.muted.small { "Last " (x.days) " days in " (x.environment) ". At risk: the share of active users fell by a third or more against the 30 days before, or a quarter of the users churned. Inactive: no active user for 14 days." }
+            p.muted.small { "Last " (x.days) " days in " (x.environment) ". Active: the share of an account's known users who used the app; the change is in points of that share. Users lost: active in the 30 days before and not since. Each share has its 95% range on hover, and accounts are ordered by what their size supports." }
             @if asked { p.muted.small { "How people feel: the mood check's net score with its range, shown once at least 3 different people in the account answered." } }
         }
     }
@@ -94,15 +131,40 @@ mod tests {
             users: 5,
             active: 3,
             active_share: 0.6,
-            previous_share: 0.6,
+            active_share_range: None,
+            previous_share: 0.8,
+            change: -0.2,
+            previous_share_range: None,
             retention: None,
+            retention_range: None,
             churned: 0,
             churned_share: 0.0,
+            churned_share_range: None,
             plan: None,
-            last_active: None,
-            state: AccountState::Healthy,
+            last_active: Some("2026-12-01".into()),
+            idle_days: Some(9),
             mood,
+            team: None,
+            recurring: Vec::new(),
         }
+    }
+
+    /// #1097: a share says how sure it is, on hover.
+    #[test]
+    fn an_accounts_share_carries_its_range() {
+        let mut a = account("acme", None);
+        a.active_share_range = openlens_engine::ranges::Range::of(a.active, a.users);
+        let x = Accounts {
+            accounts: vec![a.clone()],
+            healthy: 1,
+            ..Accounts::default()
+        };
+        let html = section(&x).into_string();
+        let words = range_words(a.active_share_range.unwrap());
+        assert!(
+            html.contains(&format!("title=\"95% range: {words}\"")),
+            "{html}"
+        );
     }
 
     #[test]
@@ -110,10 +172,25 @@ mod tests {
         // No account's people answered: no column.
         let quiet = Accounts {
             accounts: vec![account("acme", None)],
-            healthy: 1,
+            listed: 1,
+            active: 1,
             ..Accounts::default()
         };
-        assert!(!section(&quiet).into_string().contains("How people feel"));
+        let html = section("p1", &Filters::default(), &quiet).into_string();
+        assert!(!html.contains("How people feel"));
+        // Numbers and columns to sort by, no state (#1147).
+        assert!(
+            html.contains("−20 pts") && html.contains("9 days ago"),
+            "{html}"
+        );
+        assert!(html.contains("accounts_sort=change"), "{html}");
+        assert!(
+            !html.contains("accounts_sort=users"),
+            "the one in use: {html}"
+        );
+        for word in ["at risk", "inactive", "healthy", "tone-"] {
+            assert!(!html.contains(word), "{word}: {html}");
+        }
         let answers = |levels| Answers { levels, shown: 0 };
         let x = Accounts {
             accounts: vec![
@@ -121,15 +198,19 @@ mod tests {
                 account("duo", GroupMood::of(&answers([1, 1, 1]), 3)),
                 account("solo", GroupMood::of(&answers([0, 0, 2]), 2)),
             ],
-            healthy: 3,
+            listed: 3,
+            active: 3,
             ..Accounts::default()
         };
-        let html = section(&x).into_string();
+        let html = section("p1", &Filters::default(), &x).into_string();
         assert!(html.contains("How people feel"), "{html}");
         assert!(html.contains("+42"), "{html}");
-        assert!(html.contains("3 of 10 answers"), "{html}");
+        assert!(
+            html.contains("−100") && html.contains("3 answers"),
+            "{html}"
+        );
         // Two people answered in `solo`: no figure of theirs.
         let solo = &html[html.find("solo").unwrap()..];
-        assert!(!solo.contains("2 of 10"), "{html}");
+        assert!(!solo.contains("2 answers"), "{html}");
     }
 }

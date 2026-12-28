@@ -129,6 +129,9 @@ fn layers_only(v: &Value) -> Value {
 fn verify_lists_every_release_layer_as_active_on_a_wired_app() {
     let report = verify_report(&wired(), "app").unwrap();
     assert_eq!(report["ok"], true);
+    // Not read here: unknown and why, never a figure (#1099).
+    assert!(report["capture_coverage"]["share"].is_null(), "{report}");
+    assert!(report["capture_coverage"]["why"].is_string(), "{report}");
     assert_eq!(
         layers_only(&report["release_layers"]),
         json!([
@@ -569,7 +572,15 @@ fn verify_reports_the_checklist_and_the_human_steps_left() {
             ] },
         ] }),
     ));
+    fake.routes.push((
+        "GET",
+        "/api/projects/app/kpi-report",
+        200,
+        json!({ "capture_coverage": { "share": 0.7, "why": null } }),
+    ));
     let report = verify_report(&fake, "app").unwrap();
+    // #1099: what OpenLens sees, required for nothing.
+    assert_eq!(report["capture_coverage"]["share"], json!(0.7));
     assert_eq!(report["setup"]["id"], "app");
     assert_eq!(report["human_todo"], json!(["App address"]));
     assert!(fake.sent("GET", "/api/setup?project=app").is_some());

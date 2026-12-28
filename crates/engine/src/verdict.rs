@@ -381,6 +381,11 @@ pub struct Report {
     pub current: Side,
     /// The numbers before.
     pub previous: Option<Side>,
+    /// The guardrails recorded for its commit before it shipped (#1089,
+    /// D-247), each with its value then: read them first. Filled by
+    /// `releases.report`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armed: Option<crate::impact::Armed>,
     /// Every measure compared.
     pub checks: Vec<Check>,
     /// Runtime health next to what ran before (#610): RSS and its growth,

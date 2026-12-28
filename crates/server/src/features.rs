@@ -323,11 +323,21 @@ pub(crate) async fn feature_or_download(
             None
         }
     };
-    let (ctx, paths, said, health) = tokio::join!(
+    // Its searches with no result and the help asked for (#1104).
+    let searches = async {
+        if tab == "overview" {
+            let env = &f.environment;
+            crate::api::signals::searches_for(&state, &headers, &p.id, Some(&current), env).await
+        } else {
+            None
+        }
+    };
+    let (ctx, paths, said, health, searches) = tokio::join!(
         openlens_engine::feature_context(&state.query, &p.id, &m, &history, &f, &current),
         paths,
         said,
-        health
+        health,
+        searches
     );
     let mut ctx = match ctx {
         Ok(Some(c)) => {
@@ -403,6 +413,7 @@ pub(crate) async fn feature_or_download(
             paths: paths.as_ref(),
             feedback: said.as_ref(),
             health: health.as_ref(),
+            searches: searches.as_ref(),
         }),
     )
 }

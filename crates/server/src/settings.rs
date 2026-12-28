@@ -11,6 +11,7 @@ use serde::Deserialize;
 use openlens_engine::commands::alerts::{self, ProjectInput};
 use openlens_engine::commands::uptime;
 use openlens_engine::commands::{Caller, Command, Error};
+use openlens_engine::slo::views;
 
 use crate::AppState;
 use crate::web::html_page;
@@ -822,6 +823,8 @@ fn when(t: i64, tz: &str) -> String {
 #[derive(Debug, Deserialize)]
 pub(crate) struct UptimeQuery {
     before: Option<i64>,
+    /// The period of the response time chart (#1154).
+    range: Option<String>,
 }
 
 /// `GET /p/{id}/uptime` (#256): with the last 90 days and every incident,
@@ -854,6 +857,21 @@ pub(crate) async fn uptime(
     };
     let days = match uptime::GetDays::run(&state, &Caller::default(), days_input).await {
         Ok(d) => d,
+        Err(e) => return oops(&e.to_string()),
+    };
+    let clock = chrono::Utc::now();
+    let production = openlens_engine::maintenance::PRODUCTION;
+    let slots = match views::last_day(&state.meta, &p.id, production, clock) {
+        Ok(s) => s,
+        Err(e) => return oops(&e.to_string()),
+    };
+    let calendar = match views::calendar(&state.meta, &p.id, production, clock) {
+        Ok(c) => c,
+        Err(e) => return oops(&e.to_string()),
+    };
+    let range = views::range(q.range.as_deref());
+    let response = match views::response_times(&state.meta, &p.id, production, range, clock) {
+        Ok(r) => r,
         Err(e) => return oops(&e.to_string()),
     };
     let page_input = uptime::IncidentsInput {
@@ -906,12 +924,16 @@ pub(crate) async fn uptime(
             })
             .collect(),
         older: page.next,
-        paged: q.before.is_some(),
+        before: q.before,
         last: u
             .last
             .into_iter()
             .map(|c| (when(c.0, &tz), c.1, c.2, c.3, c.4))
             .collect(),
+        slots,
+        response: Some(response),
+        calendar,
+        tz: tz.clone(),
         days_avail: days.availability,
         days_measured: days.measured_seconds,
         days: days.days,
@@ -925,10 +947,14 @@ pub(crate) async fn uptime(
         key: &p.api_key,
     };
     let mut r = html_page(StatusCode::OK, openlens_ui::uptime(&info, &view));
-    // The refresh stays on the page of incidents being read (#1040).
-    let page_q = q
-        .before
-        .map_or_else(String::new, |b| format!("?before={b}"));
+    // The refresh stays on the page of incidents being read (#1040) and
+    // on the period chosen (#1154).
+    let page_q = match (q.before, q.range.is_some()) {
+        (Some(b), true) => format!("?range={range}&before={b}"),
+        (Some(b), false) => format!("?before={b}"),
+        (None, true) => format!("?range={range}"),
+        (None, false) => String::new(),
+    };
     if let Ok(v) = axum::http::HeaderValue::from_str(&format!("60;url=/p/{}/uptime{page_q}", p.id))
     {
         r.headers_mut().insert(axum::http::header::REFRESH, v);

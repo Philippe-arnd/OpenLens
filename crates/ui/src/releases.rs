@@ -138,7 +138,7 @@ pub fn releases(
                     head: html! {},
                     cols: &[
                         Col::Shown("Release"), Col::Shown("Environment"), Col::Shown("State"), Col::Num("Share"),
-                        Col::Num("Users"), Col::Signal("Finding"), Col::Shown("First seen"), Col::Shown("Last seen"),
+                        Col::Num("Users"), Col::Num("All visitors"), Col::Signal("Finding"), Col::Shown("First seen"), Col::Shown("Last seen"),
                         Col::Shown("Deployed"), Col::Shown("Time in staging"), Col::Shown("Board"),
                     ],
                     body: html! { @for (i, x) in r.releases.iter().enumerate() {
@@ -155,6 +155,7 @@ pub fn releases(
                                     }
                                 }
                             }
+                            td.num { (x.all_visitors) }
                             td.small {
                                 (crate::release_verdict::concluded(x.finding.as_ref()))
                                 (crate::release_runtime::compact_line(x.runtime.as_ref()))
@@ -177,7 +178,7 @@ pub fn releases(
                                 }
                             }
                             td {
-                                @if x.users > 0 {
+                                @if x.events > 0 {
                                     a href=(detail_url(p.id, "", &Filters {
                                         environment: x.environment.clone(),
                                         release: Some(x.release.clone()),
@@ -196,10 +197,11 @@ pub fn releases(
             @if let Some(l) = &r.latest {
                 (crate::release_verdict::latest(p.id, l, &r.timezone))
             }
+            (crate::release_impact::card(&r.armed))
             details.card.disclose {
                 summary { h2 { "How releases are compared" } (icon("chev")) }
                 div.body {
-                    p.muted.small { "A release's share is its part of the environment's distinct users per day. "
+                    p.muted.small { "A release's share is its part of the environment's distinct visitors per day, logged in or not, without the team (unless nobody else came, as in staging). Users are the people its verdict counts. "
                         strong { "Live" } ": at least 95 % on the latest day. "
                         strong { "Rolling out" } ": below that, not overtaken. "
                         strong { "Superseded" } ": a newer release took the majority. "
@@ -240,6 +242,7 @@ mod tests {
             first_seen: "2026-11-20 10:00".into(),
             last_seen: "2026-11-21 10:00".into(),
             users: 8,
+            all_visitors: 12,
             events: 8,
             staging_secs: Some(90_000),
             staged_as: Some("2026-11-19.1".into()),
@@ -254,6 +257,8 @@ mod tests {
             release: "v3".into(),
             state: State::Failed,
             users: 0,
+            all_visitors: 0,
+            events: 0,
             deployed_at: None,
             deploy: Some(Status::Failed),
             ..row.clone()
@@ -262,11 +267,12 @@ mod tests {
             audience: None,
             days: 90,
             timezone: "UTC".into(),
-            measure: "distinct users per day",
+            measure: "distinct visitors per day, logged in or not",
             releases: vec![row, failed],
             deploys: Vec::new(),
             deploy_hook: None,
             notes: Default::default(),
+            armed: Vec::new(),
             latest: None,
         };
         let hook = HookView {
@@ -307,6 +313,7 @@ mod tests {
             first_seen: "2026-11-10 10:00".into(),
             last_seen: "2026-11-20 10:00".into(),
             users: 10,
+            all_visitors: 15,
             events: 50,
             staging_secs: None,
             staged_as: None,
@@ -329,11 +336,12 @@ mod tests {
             audience: None,
             days: 90,
             timezone: "UTC".into(),
-            measure: "distinct users per day",
+            measure: "distinct visitors per day, logged in or not",
             releases: vec![new, old],
             deploys: Vec::new(),
             deploy_hook: None,
             notes: Default::default(),
+            armed: Vec::new(),
             latest: None,
         };
         let hook = HookView {
@@ -388,6 +396,7 @@ mod tests {
             first_seen: "2026-11-10 10:00".into(),
             last_seen: "2026-11-20 10:00".into(),
             users: 10,
+            all_visitors: 15,
             events: 50,
             staging_secs: None,
             staged_as: None,
@@ -418,11 +427,12 @@ mod tests {
                 audience: None,
                 days: 90,
                 timezone: "UTC".into(),
-                measure: "distinct users per day",
+                measure: "distinct visitors per day, logged in or not",
                 releases: vec![new.clone(), old.clone()],
                 deploys: Vec::new(),
                 deploy_hook: None,
                 notes: Default::default(),
+                armed: Vec::new(),
                 latest: Some(LatestCompared {
                     release: "v2".into(),
                     environment: "production".into(),

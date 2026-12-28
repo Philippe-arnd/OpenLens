@@ -306,6 +306,11 @@ pub(crate) struct SurveyForm {
     target_feature: String,
     #[serde(default)]
     target_step: String,
+    /// What makes an account at risk, as typed; empty is no limit.
+    #[serde(default)]
+    target_idle_days: String,
+    #[serde(default)]
+    target_min_drop: String,
 }
 
 /// `POST /p/{id}/surveys-edit`. A follow-up question (one with a target)
@@ -339,6 +344,13 @@ pub(crate) async fn survey_save(
             cohort: f.cohort.trim().to_owned(),
             feature: Some(f.target_feature.trim().to_owned()).filter(|x| !x.is_empty()),
             step: Some(f.target_step.trim().to_owned()).filter(|x| !x.is_empty()),
+            // An unreadable number is 0, which the check refuses.
+            idle_days: Some(f.target_idle_days.trim())
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse().unwrap_or(0)),
+            min_drop: Some(f.target_min_drop.trim())
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse().unwrap_or(0)),
         }),
     };
     let existing = crate::surveys::load(&state, &p.id).await;

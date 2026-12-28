@@ -1,6 +1,7 @@
 //! Goals on KPIs (#235): a target, a direction and a deadline on a board
 //! KPI; OpenLens suggests the target, shows the gap and progress, and
-//! projects the trend to the deadline (on track, at risk, off track).
+//! projects the trend to the deadline. *Reached* and *missed* are facts;
+//! whether an open goal will get there is the reader's to say (D-216).
 //! Part 2 (#272): weekly series for the KPIs releases do not give one,
 //! Web Vitals, guardrails, objectives with key results, deadlines in
 //! releases, and what moved a goal. Business outcomes (#714, D-119):
@@ -34,6 +35,12 @@ pub const KPIS: &[(&str, &str, bool, bool)] = &[
     ("inp_p75", "Interaction delay p75 (ms)", false, false),
     ("cls_p75", "Layout shift p75", false, false),
     ("revenue", "Revenue, last 30 days", true, false),
+    (
+        "recurring_revenue",
+        "Recurring revenue a month",
+        true,
+        false,
+    ),
     ("paid_conversion", "Free → paid conversion", true, true),
     ("signup_rate", "Visitor → account rate", true, true),
     ("weekly_retention", "Week-1 retention", true, true),
@@ -50,6 +57,7 @@ pub const RETIRED: &[&str] = &["tasks_per_session"];
 pub fn business_kpis(map: Option<&FeatureMap>) -> Vec<String> {
     let mut keys: Vec<String> = [
         "revenue",
+        "recurring_revenue",
         "paid_conversion",
         "signup_rate",
         "weekly_retention",
@@ -86,6 +94,11 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &Board, w: &Weekly) -> Op
                 }
             })
         }
+        "recurring_revenue" => w.recurring.refused.clone().or_else(|| {
+            (!has()).then(|| {
+                "the app's server has recorded no subscription (docs/agents/wire.md)".to_owned()
+            })
+        }),
         "paid_conversion" => {
             if !map.is_some_and(FeatureMap::knows_paid) {
                 return Some(
@@ -121,14 +134,6 @@ pub fn why_not(kpi: &str, map: Option<&FeatureMap>, b: &Board, w: &Weekly) -> Op
             (!has()).then(|| "no active user in the last 30 days".to_owned())
         }
     }
-}
-
-/// Is this KPI's value given by [`kpi_values`] or [`kpi_values_with`]
-/// without a trend (no weekly series)? The visitor → account rate (#714):
-/// a goal on it shows "no trend yet" (rule 11).
-#[must_use]
-pub fn without_trend(kpi: &str) -> bool {
-    kpi == "signup_rate"
 }
 
 /// The visitor → account rate of the last 30 days (the lifecycle's lower
@@ -223,17 +228,16 @@ pub struct Archived {
 #[must_use]
 pub fn objective_status(statuses: &[Status]) -> Status {
     let rank = |s: &Status| match s {
-        Status::OffTrack => 0,
-        Status::AtRisk => 1,
-        Status::NotEnoughData => 2,
-        Status::OnTrack => 3,
-        Status::Reached => 4,
+        Status::Missed => 0,
+        Status::NotMeasured => 1,
+        Status::Open => 2,
+        Status::Reached => 3,
     };
     statuses
         .iter()
         .copied()
         .min_by_key(rank)
-        .unwrap_or(Status::NotEnoughData)
+        .unwrap_or(Status::NotMeasured)
 }
 
 /// A deadline `n` releases from now: today plus `n` times the median gap
@@ -321,6 +325,8 @@ pub struct Weekly {
     pub vitals: BTreeMap<String, Vec<(String, f64)>>,
     /// Revenue of the 30 days ending each week (#714).
     pub revenue: RevenueWeeks,
+    /// Recurring revenue a month, now and at the end of each week (#1102).
+    pub recurring: RevenueWeeks,
     /// Per feature of the map: share of the week's active users who used
     /// it (#714).
     pub adoption: BTreeMap<String, Vec<(String, f64)>>,
@@ -513,9 +519,9 @@ pub async fn weekly(
     let src = source(map);
     let w = f.clause(112)?;
     let day = f.day()?;
-    let ident = crate::identified(crate::any_person(q, project).await?);
+    let user = crate::USER;
     let users = format!(
-        "SELECT distinct_id, {day} AS d FROM {src} WHERE {w} AND {ident} GROUP BY 1, 2 LIMIT 1000000"
+        "SELECT distinct_id, {day} AS d FROM {src} WHERE {w} AND {user} GROUP BY 1, 2 LIMIT 1000000"
     );
     let successes: Vec<String> = map
         .map(|m| {
@@ -565,11 +571,11 @@ pub async fn weekly(
         (
             Some(format!(
                 "SELECT {wk} AS wk, feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w} AND feature IS NOT NULL AND {ident} GROUP BY 1, 2 LIMIT 100000"
+                 WHERE {w} AND feature IS NOT NULL AND {user} GROUP BY 1, 2 LIMIT 100000"
             )),
             Some(format!(
                 "SELECT feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w30} AND feature IS NOT NULL AND {ident} GROUP BY feature LIMIT 10000",
+                 WHERE {w30} AND feature IS NOT NULL AND {user} GROUP BY feature LIMIT 10000",
                 w30 = f.clause(30)?,
             )),
         )
@@ -683,6 +689,7 @@ pub fn kpi_values_with(b: &Board, w: &Weekly, kpi: &str) -> (Option<f64>, Vec<(S
         "inp_p75" => (None, w.vitals.get("INP").cloned().unwrap_or_default()),
         "cls_p75" => (None, w.vitals.get("CLS").cloned().unwrap_or_default()),
         "revenue" => (w.revenue.now, w.revenue.series.clone()),
+        "recurring_revenue" => (w.recurring.now, w.recurring.series.clone()),
         "paid_conversion" => (
             None,
             b.plans
@@ -726,6 +733,7 @@ pub fn weekly_series(w: &Weekly, kpi: &str) -> Vec<(String, f64)> {
         "inp_p75" => w.vitals.get("INP").cloned().unwrap_or_default(),
         "cls_p75" => w.vitals.get("CLS").cloned().unwrap_or_default(),
         "revenue" => w.revenue.series.clone(),
+        "recurring_revenue" => w.recurring.series.clone(),
         k => match (
             k.strip_prefix("success:"),
             k.strip_prefix("feature_adoption:"),
@@ -769,16 +777,14 @@ pub struct Goal {
 /// Where a goal stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Status {
-    /// Reached already.
+    /// The value now is at the target or past it.
     Reached,
-    /// The trend reaches the target by the deadline.
-    OnTrack,
-    /// The trend misses by less than 10% of the target.
-    AtRisk,
-    /// The trend misses by more.
-    OffTrack,
-    /// Fewer than three points, or past the deadline without reaching it.
-    NotEnoughData,
+    /// The deadline is over and the target is not reached.
+    Missed,
+    /// Not reached, and the deadline is still ahead.
+    Open,
+    /// The KPI has no value now.
+    NotMeasured,
 }
 
 impl Status {
@@ -787,10 +793,9 @@ impl Status {
     pub fn label(self) -> &'static str {
         match self {
             Self::Reached => "reached",
-            Self::OnTrack => "on track",
-            Self::AtRisk => "at risk",
-            Self::OffTrack => "off track",
-            Self::NotEnoughData => "not enough data",
+            Self::Missed => "missed",
+            Self::Open => "open",
+            Self::NotMeasured => "not measured",
         }
     }
 }
@@ -927,8 +932,10 @@ pub fn suggest(current: f64, series: &[(String, f64)], up: bool, share: bool) ->
     (baseline, target)
 }
 
-/// Where a goal stands today: a straight line through the series (day
-/// numbers, values) projected to the deadline.
+/// Where a goal stands today, and the value at the deadline of a straight
+/// line through the series (day numbers, values): none when the goal is
+/// over or reached, or with fewer than the three points a line that is
+/// not just its two ends needs.
 #[must_use]
 pub fn status(
     goal: &Goal,
@@ -936,21 +943,22 @@ pub fn status(
     series: &[(String, f64)],
     today: NaiveDate,
 ) -> (Status, Option<f64>) {
-    let reached = |v: f64| {
-        if goal.up {
-            v >= goal.target
-        } else {
-            v <= goal.target
-        }
+    let Some(now) = current else {
+        return (Status::NotMeasured, None);
     };
-    if current.is_some_and(reached) {
-        return (Status::Reached, current);
+    let reached = if goal.up {
+        now >= goal.target
+    } else {
+        now <= goal.target
+    };
+    if reached {
+        return (Status::Reached, None);
     }
     let Ok(deadline) = NaiveDate::parse_from_str(&goal.deadline, "%Y-%m-%d") else {
-        return (Status::NotEnoughData, None);
+        return (Status::Open, None);
     };
     if deadline < today {
-        return (Status::NotEnoughData, None);
+        return (Status::Missed, None);
     }
     let pts: Vec<(f64, f64)> = series
         .iter()
@@ -961,7 +969,7 @@ pub fn status(
         })
         .collect();
     if pts.len() < 3 {
-        return (Status::NotEnoughData, None);
+        return (Status::Open, None);
     }
     let n = pts.len() as f64;
     let (mx, my) = (
@@ -975,15 +983,7 @@ pub fn status(
         0.0
     };
     let x = (deadline - today).num_days() as f64;
-    let projected = my + slope * (x - mx);
-    let st = if reached(projected) {
-        Status::OnTrack
-    } else if (projected - goal.target).abs() < 0.1 * goal.target.abs().max(f64::EPSILON) {
-        Status::AtRisk
-    } else {
-        Status::OffTrack
-    };
-    (st, Some(projected))
+    (Status::Open, Some(my + slope * (x - mx)))
 }
 
 #[cfg(test)]

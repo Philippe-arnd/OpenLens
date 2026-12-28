@@ -24,7 +24,7 @@ for ($i = 0; $i < 50 && @fsockopen('127.0.0.1', $port) === false; $i++) {
 }
 
 $ol = new OpenLens("http://127.0.0.1:$port/", 'pk_t', ['release' => 'v9']);
-$ol->identify('u1', ['role' => 'admin']);
+$ol->identify('u1', ['role' => 'admin', 'seats' => 12]);
 $ol->capture('u1', 'invoice_sent');
 $ol->feature('u1', 'export');
 $ol->flush();
@@ -34,11 +34,21 @@ $got = json_decode($lines[0], true);
 check($got['key'] === 'pk_t', 'key header');
 check(array_column($got['body']['batch'], 'event') === ['$identify', 'invoice_sent', '$feature'], 'event order');
 check($got['body']['batch'][0]['properties']['$role'] === 'admin', 'role');
+check($got['body']['batch'][0]['properties']['$seats'] === 12, 'seats');
 check($got['body']['batch'][1]['properties']['$release'] === 'v9', 'release');
 check($got['body']['batch'][1]['properties']['$lib'] === 'php', 'lib');
 check(preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $got['body']['batch'][0]['uuid']) === 1, 'uuid v4');
 check($ol->isEnabled('beta', 'u1', ['role' => 'admin']), 'flag on for admin');
 check(!$ol->isEnabled('beta', 'u2', ['role' => 'member']), 'flag off for member');
+
+$ai = new OpenLens("http://127.0.0.1:$port/", 'pk_t');
+$ai->aiOutcome('u1', 'summary', 'edited', ['promptVersion' => 'v2', 'sessionId' => 's-1', 'prompt' => 'SECRET']);
+$ai->flush();
+$aiLines = array_values(array_filter(explode("\n", (string) file_get_contents($log)), fn ($l) => str_contains($l, 'ai_outcome')));
+$aiEvent = json_decode($aiLines[0] ?? '{}', true)['body']['batch'][0] ?? [];
+check(($aiEvent['session_id'] ?? '') === 's-1', 'AI outcome session');
+check(($aiEvent['properties']['$prompt_version'] ?? '') === 'v2' && !array_key_exists('$model', $aiEvent['properties']), 'AI outcome labels');
+check(!str_contains($aiLines[0] ?? '', 'SECRET'), 'AI outcome without content');
 
 $ciErrors = [];
 $ci = new OpenLens("http://127.0.0.1:$port", 'pk_t', ['onError' => function (\Throwable $e) use (&$ciErrors): void {
@@ -51,6 +61,24 @@ check(count($checkIns) === 1 && $checkIns[0]['key'] === 'pk_t', 'check-in with t
 check(!str_contains($checkIns[0]['check_in'], 'pk_t'), 'key not in the URL');
 check($checkIns[0]['check_in'] === '/check-in/nightly-export?status=error&ms=1234&expectEvery=86400', 'check-in path and query');
 check(!$ci->checkIn('too-fast') && count($ciErrors) === 1, 'a refused check-in is false and reaches onError');
+
+// Subscriptions (#1102): the token, never the key; no other field.
+$subErrors = [];
+$subOpts = ['environment' => 'production', 'onError' => function (\Throwable $e) use (&$subErrors): void {
+    $subErrors[] = $e;
+}];
+$change = ['account' => 'acme', 'amount' => 49.9, 'currency' => 'EUR', 'status' => 'active', 'seats' => 3];
+$shop = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'shop']);
+check($shop->subscription($change + ['card' => 'x']), 'subscription sent');
+$entries = array_map(fn ($l) => json_decode($l, true), array_values(array_filter(explode("\n", (string) file_get_contents($log)))));
+$subs = array_values(array_filter($entries, fn ($e) => isset($e['subscription'])));
+check(count($subs) === 1 && $subs[0]['subscription'] === '/api/projects/shop/subscriptions', 'subscription path');
+check($subs[0]['auth'] === 'Bearer olt_t' && $subs[0]['key'] === '', 'subscription with the token, not the key');
+check($subs[0]['change'] == $change + ['environment' => 'production'], 'subscription body');
+$closed = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts + ['token' => 'olt_t', 'project' => 'closed']);
+check(!$closed->subscription($change) && count($subErrors) === 1, 'a refused subscription is false and reaches onError');
+$bare = new OpenLens("http://127.0.0.1:$port", 'pk_t', $subOpts);
+check(!$bare->subscription($change) && count($subErrors) === 2, 'no token, nothing sent');
 
 $errors = [];
 $down = new OpenLens('http://127.0.0.1:9', 'pk_t', ['timeout' => 1.0, 'onError' => function (\Throwable $e) use (&$errors): void {

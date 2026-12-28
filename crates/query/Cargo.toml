@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+openlens-event = { path = "../event" }
 openlens-storage = { path = "../storage" }
 openlens-sqlgen = { path = "../sqlgen" }
 datafusion.workspace = true
@@ -24,7 +25,6 @@ tracing.workspace = true
 chrono.workspace = true
 
 [dev-dependencies]
-openlens-event = { path = "../event" }
 tempfile.workspace = true
 
 [[test]]

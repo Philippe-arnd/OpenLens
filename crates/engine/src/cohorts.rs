@@ -8,7 +8,10 @@
 //! - `abandoned`: their last use of the feature (or their last step
 //!   event) is more than 30 minutes old and no success event came after
 //!   it: a task lasts 30 minutes at most (docs/kpis.md).
-//! - `at_risk`: every person seen on an account at risk (D-117).
+//! - `at_risk`: every person seen on an account that passes the limits the
+//!   question's author chose, days without activity and points of active
+//!   users lost (D-217). A question stored before it had limits asks
+//!   nobody, and says why.
 //! - `churned`: sent the map's `churn_event`.
 //! - `not_great`: their latest answer to the mood check is *Not great*.
 
@@ -19,7 +22,7 @@ use openlens_event::names::MOOD;
 use openlens_featuremap::FeatureMap;
 use openlens_flags::survey::Target;
 
-use crate::accounts::{self, AccountState};
+use crate::accounts::{self, Keep};
 use crate::commands::Host;
 use crate::{Filters, INTERACTION, NOT_SERVER, Result, before, bind, text};
 
@@ -125,6 +128,11 @@ fn cohort_sql(
             )
         }
         "at_risk" => {
+            if target.idle_days.is_none() && target.min_drop.is_none() {
+                return Ok(Err(
+                    "It does not say what makes an account at risk: edit the question and choose the days without activity, the points of active users lost, or both.".into(),
+                ));
+            }
             // An account name a query cannot carry is left out.
             let accounts: Vec<String> = at_risk
                 .iter()
@@ -183,10 +191,14 @@ pub async fn members<H: Host>(
             .account_plans(project)
             .map_err(|e| openlens_query::QueryError::Storage(e.to_string()))?;
         let (activity, _) = accounts::activity(host.query(), project, &f, now, None).await?;
-        accounts::assemble(&known, &activity)
+        let keep = Keep {
+            idle_days: target.idle_days.map(i64::from),
+            min_drop: target.min_drop.map(f64::from),
+        };
+        accounts::assemble(&known, &activity, now.date_naive())
             .0
             .into_iter()
-            .filter(|a| a.state == AccountState::AtRisk)
+            .filter(|a| keep.keeps(a))
             .map(|a| a.account)
             .collect()
     } else {
@@ -231,6 +243,8 @@ mod tests {
             cohort: cohort.into(),
             feature: feature.map(Into::into),
             step: step.map(Into::into),
+            idle_days: None,
+            min_drop: None,
         }
     }
 
@@ -269,10 +283,11 @@ mod tests {
                 .unwrap()
                 .contains("l = 1")
         );
-        assert!(
-            sql(None, &target("at_risk", None, None))
-                .unwrap()
-                .contains("account IN")
-        );
+        // At risk needs its author's limits (#1147).
+        let mut at_risk = target("at_risk", None, None);
+        let why = sql(None, &at_risk).unwrap_err();
+        assert!(why.contains("what makes an account at risk"), "{why}");
+        at_risk.min_drop = Some(30);
+        assert!(sql(None, &at_risk).unwrap().contains("account IN"));
     }
 }

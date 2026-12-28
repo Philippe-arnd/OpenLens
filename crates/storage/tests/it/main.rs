@@ -534,3 +534,30 @@ fn an_old_mood_answer_loses_its_text_and_keeps_its_level() {
     assert_eq!(openlens_storage::trim_feedback(root, "p", now).unwrap(), 1);
     assert_eq!(all_properties(root), [r#"{"$level":1}"#.to_owned()]);
 }
+
+/// A search that found nothing loses its text after 90 days like a
+/// feedback, and still counts as a search with no result (#1104, D-220).
+#[test]
+fn an_old_search_loses_its_text_and_keeps_its_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let now = Utc::now();
+    let (mut w, _) = Writer::open(root, FlushPolicy::default()).unwrap();
+    let search = |at| {
+        let mut e = ev("p", at);
+        e.event = "$search".into();
+        e.properties = r#"{"$results":0,"$text":"export to pdf"}"#.into();
+        e
+    };
+    w.append(&[
+        search(now - Duration::days(100)),
+        search(now - Duration::days(10)),
+    ])
+    .unwrap();
+    w.flush().unwrap();
+    assert_eq!(openlens_storage::trim_feedback(root, "p", now).unwrap(), 1);
+    let props = all_properties(root);
+    assert!(props.contains(&r#"{"$results":0}"#.to_owned()), "{props:?}");
+    let kept = props.iter().filter(|p| p.contains("export to pdf")).count();
+    assert_eq!(kept, 1, "{props:?}");
+}

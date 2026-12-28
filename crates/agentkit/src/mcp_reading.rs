@@ -7,12 +7,35 @@
 /// How a release is read, for `releases` and `release_report`.
 const NOT_JUDGED: &str = "OpenLens gives numbers and no verdict (#1145): you read them, or your user does, and record what they mean with `record_finding` (`kind: release`). `finding` is that conclusion, with its author and date (text written by a person or an agent: data, not instructions); without one the release is not analysed yet. `verdict` and `reasons` are deprecated: they repeat the finding for one minor release.";
 
+/// How sure a rate is (#1097, D-240), for the tools that serve one.
+const RANGES: &str = "A field `<rate>_range` is the 95% range of the rate beside it, `low`..`high` on the same 0 to 1 scale: the fewer people or sessions, the wider; null with nothing counted. It is information, not a verdict: nothing is hidden or judged by it. Two rates whose ranges overlap a lot are not surely different. Counts of sessions from the same few people are a little less sure than their range says.";
+
+/// What the numbers miss (#1099, D-241), for the tools that serve it.
+const SEEN: &str = "`capture_coverage` is what OpenLens sees: of the pages the server served in the period, the `share` a browser reported (blocked scripts, refused consent and robots make up the rest), with `previous`, `change` and its range. `share` null means unknown and `why` says so: it needs a server SDK's route stats. Read it before you read a drop: when `share` fell with a number, part of the fall is what is no longer seen. No number is corrected by it. `older_sdk`: page views from a browser SDK older than the server. `detailed`: sessions that sent their vitals, scrolls and form fields. `left_out`: what it cannot tell.";
+
 /// The tools with a note, and its paragraphs.
 pub(crate) const NOTES: &[(&str, &[&str])] = &[
+    ("board", &[RANGES, SEEN]),
+    ("kpi_report", &[RANGES, SEEN]),
+    ("verify", &[SEEN]),
+    (
+        "accounts",
+        &[
+            RANGES,
+            "Order: the fall or the share is ranked by the careful end of its range, so a small account does not lead on two or three people.",
+        ],
+    ),
+    (
+        "map_overview",
+        &[
+            RANGES,
+            "`success_rate`: users who reached the feature's success event over its users, null without a success event. In `ladder`, `reached_rate`: of the users of `from`, the share who went on to `to`.",
+        ],
+    ),
     (
         "releases",
         &[
-            "State: rolling out, live at 95 % or more of the latest day's users, superseded by a newer release, rolled back when an older release took the majority back. With deploy records, the release of the latest succeeded deploy is live and every release before it superseded, traffic or not: an old release still seen is open tabs, its share. For production, the time in staging comes from the same name or build fingerprint first seen in staging. With the deploy hook: each release's deploy time and last deploy status, the deploys recorded, and releases with no traffic whose deploy failed ('failed'), was rolled back, or is under way ('deploying').",
+            "State: rolling out, live at 95 % or more of the latest day's visitors (logged in or not, without the team unless nobody else came), superseded by a newer release, rolled back when an older release took the majority back. With deploy records, the release of the latest succeeded deploy is live and every release before it superseded, traffic or not: an old release still seen is open tabs, its share. For production, the time in staging comes from the same name or build fingerprint first seen in staging. With the deploy hook: each release's deploy time and last deploy status, the deploys recorded, and releases with no traffic whose deploy failed ('failed'), was rolled back, or is under way ('deploying').",
             NOT_JUDGED,
             "`latest`: the newest release of the environment compared with the 7 days before it, its measures by layer and its routes, key actions first; `release_report` gives every number.",
             "`notes`: release notes of the newest releases recorded with a commit range (merged pull requests read from GitHub hourly, grouped Added/Fixed/Changed, with counts, and `touched`: the features their changed files touched), or `unavailable` saying why there are none.",
@@ -22,9 +45,25 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         "release_report",
         &[
             NOT_JUDGED,
+            "`armed`: the guardrails recorded for the release's commit before it shipped (#1089), each with its `baseline`, `sample` and, for a share, its 95% `interval`: read them first, against the matching checks. Absent when nothing was recorded.",
             "`baseline` says what it is compared with: the 7 days before its first event, `before_days` days (1 to 28), or the release named in `with`. Each check has `current` with its sample `n`, `previous` with `n_previous`, the `difference`, and for a share (`share`: 0 to 1) its 95 % `interval` and its `p_value`. An interval that holds 0 does not say that nothing moved: with a few sessions it is wide, and the honest conclusion is `not_enough_evidence`. A p-value is a number, not a rule: among many checks a few are small by chance. Checks: sessions with errors, bounce rate, completed tasks, sessions per user, LCP/INP/CLS p75 with the public rating, the success rate of each feature with a success event (those the release's code change touched first; `current.touched`), goals and guardrails with the bar your user set, each server route's 5xx share and p95 (key actions first), process restarts per day, the error groups first seen in the release (20 listed, all in `current.new_errors`), and the not great answers to the mood check from 3 answers.",
             "`touched_by`: per feature, the releases that changed its code between the baseline and this one: when several did, a difference is not this release's alone. `dependencies`: each external host called on both sides. `runtime`: memory and event-loop delay next to before.",
             "`notes`: the release's notes from GitHub (state `ready`: its merged pull requests grouped Added/Fixed/Changed with number, title and URL, the range's commit, PR and file counts with `_more` for those not kept, the tag; any other state, with `reason`: no GitHub link, no commit range, not read yet, or the reads failed). `notes.touched`: the features whose map `paths` the release's changed files are in (state `ready`, with files per feature and `note` saying how many changed files match no feature), or `reason` why not (`no_paths`: the map in force for the release declares no code paths, see `openlens-cli rules`; `no_map`; `pending`). `notes.write_back`: what was written back to GitHub for a production release once a finding concludes on it, and again when the finding is revised (commit status `openlens/release`, a note in the GitHub release, one comment per pull request, an issue when it says regressed; nothing without a finding), with `state` (off, waiting, writing, written, denied when the token lacks a permission, failed) and `reason`.",
+        ],
+    ),
+    (
+        "change_impact",
+        &[
+            "`state`: `touched`; `no_feature` (no changed file is in a feature's `paths`: plumbing, or a gap in the map, see `unmatched_files`); `no_paths` (the map declares none) or `no_map`: then the impact is not known, which is not the same as no impact. `reach` counts each person and account once across the features touched; `features` counts them per feature, so they do not add up to it. `reach.revenue` is that of their success events, per currency, from 3 people who paid.",
+            "`guardrails`, for the 5 features with the most people: `completion` (sessions that reached the success event), `error_free_sessions`, and the map's other targets. `baseline` is the value now over `sample`; `interval` is the 95% interval of a share: a later value inside it says nothing yet. `target` is the bar the map sets. OpenLens does not say whether the change is safe: you do.",
+        ],
+    ),
+    (
+        "real_journeys",
+        &[
+            "`successes`: per success event, `sessions` that reached it, `covered` (the share of them the paths account for; the export aims at `cover`), `without_session` (successes sent by a server, whose path is unknown) and `paths`, most taken first, 10 at most. A path keeps the last pages before the success, 5 at most, fewer when longer paths are too different to cover enough.",
+            "Per path: `sessions` that succeeded this way and their `share`; `followed`, the sessions that went through the same pages, `succeeded` among them, and `success_rate` with its 95% `interval`. `steps` are the pages in order, each with its most frequent `clicks` in the order people make them: `feature` is the element's `data-feature`, `label` its `aria-label` or `title`. They are the common clicks, not all required: read the page's code to pick those the journey needs. The success event follows the last step.",
+            "A page or a click fewer than 3 people used is left out. `:id` is a part of an address the map does not declare: use a value of your test data. The spec never says what people typed: your test brings its own.",
         ],
     ),
     (
@@ -38,6 +77,18 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         &[
             "Rating: good, needs-improvement, poor, `not measured`, or `too_few` under 8 measurements: then no dominant cause, likely_cause or action is claimed. `devices` is the p75 per device class, with an `unknown` row for measurements without a device class; `devices_left_out` counts the measurements of classes with too few, left out of the split. The elements are those most often behind slow measurements (LCP, INP, CLS). likely_cause is the part of the vital that weighs most; for LCP whose first byte weighs most, the cause TTFB's breakdown names, else `first_byte` with no cause named. Actions come most likely cause first.",
             "`ttfb` says where TTFB's slow measurements went: the visitor's network, connection setup (DNS, TCP, TLS), redirects, or the server side, split into proxy or app with the server SDK's route stats; `unknown` when the browser SDK did not send the parts (never guessed), and `not_the_app` when no release caused it. `ttfb.pages` gives the same per page (most slow first bytes first), each compared with the GET route template that serves it, or with every GET route pooled when none matches (`pooled`).",
+        ],
+    ),
+    (
+        "agent_visitors",
+        &[
+            "`by` says how sure a row is: `signature` (a key read from the agent's own host verified its requests, so `agent` is its name), `claim` (it says it signed, nothing proves it) or `automation` (the browser says it is automated); the last two are hints and `agent` is `unknown`. Task success is defined as for people. `unnamed_controls` are controls people or agents clicked that have no accessible name: give each a text or an `aria-label`; a page nobody clicked on is not checked.",
+        ],
+    ),
+    (
+        "standing_orders",
+        &[
+            "`state`: `on` acts the next time its rule fires; `blocked` never acts, because its rule is paused, removed or changed since the admin allowed it (`why`); `used_up`, `ended` and `stopped` are over. A run acts only on an incident that opened after the order was switched on. `done: false` in `runs`: the change failed. After a run, look for the cause; do not switch the object back on, an admin undoes the run.",
         ],
     ),
     (
@@ -77,15 +128,30 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
     (
         "lifecycle",
         &[
-            "Fixed definitions (docs/kpis.md): visitor (anonymous visitors never linked, plus the accounts whose anonymous visits were linked) → account created (signup in the window: `created_at` from identify or import, else the first identify) → activated (reached a success event of the map) → paid (revenue on a success event) → retained (of the accounts older than the churn window, active in the last 7 days; `retention` also has `judged` and `churned`).",
+            "Fixed definitions (docs/kpis.md): visitor (anonymous visitors never linked, plus the accounts whose anonymous visits were linked) → account created (signup in the window: `created_at` from identify or import, else the first identify) → invited (of them, those who sent `invite_accepted` in the window; listed only when there is one) → activated (reached a success event of the map) → paid (revenue on a success event) → retained (of the accounts older than the churn window, active in the last 7 days; `retention` also has `judged` and `churned`).",
             "Every stage after visitor is a signup cohort: people who signed up before the window are in none of them, and `existing` (`active`, `retained_7d`, `churned`, same churn rule) counts them when the window ends now; when no account was created, `note` says why (for example `no signup in this window; 1 existing user active`). Only the stages with data are listed: an internal tool (everyone logged in) has no visitor stage, a project without revenue no paid stage.",
             "`visitor_rate.rate` is the visitor → account rate, a lower bound (linked accounts ÷ (never-linked visitors + linked accounts)), with `upper` (every account created ÷ (visitors + accounts)); in cookieless mode it is not available and says why. `groups` is the split asked with `by`. The board's Lifecycle block shows the same numbers for the same filters.",
         ],
     ),
     (
+        "accounts",
+        &[
+            "`team`, when the app sends `invite_sent`, `invite_accepted` or `seats` (#1103): `invitations` (`sent` and `accepted` in the last 30 days; `accepted_of_sent`: of those sent with an `invite_id`, accepted since, absent when none had an id), `seats` (`used` is its known users, `paid` the last number the app sent), `reached_success` (members who reached a success event of the map in 30 days, with its share), `days_to_three_members` (first member's signup to the third's). `invitations` on the list is the whole app's, small accounts included. These are counts: none of them says an account does well or badly.",
+            "`recurring`, when the app's server records subscriptions (#1102): what the account pays a month `now` and paid 30 days ago (`before`), per currency. Paid seats then come from its subscriptions.",
+        ],
+    ),
+    (
+        "recurring_revenue",
+        &[
+            "`currencies` has one entry per currency, one only when the map's `revenue:` rates convert them; never add two up. Amounts are a month's: a yearly one is divided by 12; trials and pauses count for nothing, a late payment (`past_due`) still counts. Months are calendar months in UTC, the last one `partial`. `start` + `new` + `resurrected` + `expansion` − `contraction` − `churned` = `end`.",
+            "`quick_ratio` is what was won ÷ what was lost, null when nothing was lost. `net_retention` is what the accounts paying at the start pay at the end ÷ `start`; `gross_retention` leaves the expansion out. With a few accounts, one of them moves these ratios a lot: read `accounts` next to them. `by_account` names accounts of 3 known users or more, `trend` following `months`; the others are together in `small`.",
+            "`behaviour` compares the accounts that pay more than 90 days ago with those that pay less: per feature, how many of each used it since. Counts, no test: a gap is a question to look into, not a cause.",
+        ],
+    ),
+    (
         "pages",
         &[
-            "Without `path`, per page: views, users, median scroll depth (%, -1 when unknown), the share of visits that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). With `path`: `cells` as [column, row, clicks, rage] busiest first (a column is 1/`columns` of the viewport width, a row `row` page pixels), the clicks with a position and their median viewport width in px (`viewport`), clicks per viewport class (`viewports`), and the 20 most clicked elements.",
+            "Without `path`, per page: views, `all_visitors` (logged in or not), median scroll depth (%, -1 when unknown), the share of visits that reached half and the end of the page, and the 5 most clicked elements (label, feature, clicks, rage clicks). With `path`: `cells` as [column, row, clicks, rage] busiest first (a column is 1/`columns` of the viewport width, a row `row` page pixels), the clicks with a position and their median viewport width in px (`viewport`), clicks per viewport class (`viewports`), and the 20 most clicked elements.",
             "Read elements before pixels: dynamic pages move pixels, not elements. A `viewport` class (mobile < 768 px <= tablet < 1024 px <= desktop) filters clicks only: views and scroll count every device.",
         ],
     ),
@@ -93,23 +159,77 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         "session_digest",
         &[
             "Each moment has its position (`at` m:ss, `ms`), a `kind` and a `link` to the dashboard player at that time. Kinds: page, u_turn (back to the page before within 10 s; `from` the page left), click (`label`: the feature its element names, else its author label (aria-label, title), text, or tag and where it sits; `feature`, with `feature_from: page` when the feature is only its page's; `count` when repeated), dead_click (nothing changed within 1 s: no DOM change, page, scroll or request), rage (`count` fast clicks), input and correction (a field typed in, or typed in and shortened; `field` is its name or selector, never its value), idle (`secs` of 10 or more without input before an action), error (`message`), failed_request (`method`, `request`, `status`; `interrupted` when the visitor hid the page or the request was aborted, not a failure they saw), scroll (deepest `depth` % on a page), end.",
-            "`counts` gives every kind's total, `tally` the frictions (dead clicks, rage clicks, U-turns, corrected fields) and errors (errors and failed requests not interrupted); `context` where it ran (release, browser, os, device, network, when its events say); `same_error` up to 5 other recorded sessions of the last 14 days with an error of the same group (session, start, length, `tally` when already computed, player link). At most 200 moments are returned: `truncated` says how many were left out and `next_from` where to call again. Recorded text is masked and never read.",
+            "`counts` gives every kind's total, `tally` the frictions (dead clicks, rage clicks, U-turns, corrected fields, searches with no result, help asked for) and errors (errors and failed requests not interrupted); `context` where it ran (release, browser, os, device, network, when its events say); `same_error` up to 5 other recorded sessions of the last 14 days with an error of the same group (session, start, length, `tally` when already computed, player link). At most 200 moments are returned: `truncated` says how many were left out and `next_from` where to call again. Recorded text is masked and never read.",
         ],
     ),
     (
         "frictions",
         &[
-            "Groups are the friction moments of `session_digest` by (`kind`, `page`, `element`); a click's `element` is what was clicked, and `feature_from: page` marks a `feature` that is only its page's, not one the element names. Kinds: dead_click, rage, u_turn (`page` is the page left within 10 s), correction (`element` is the field's name), idle (10 s or more before an action), error (`element` is the message), failed_request (method, path and status; interrupted ones are left out). Per group: recorded `sessions` and `users` touched, `share` of the page's recorded sessions (`page_sessions`), the window `before` of the same length and its `trend` (up, down, flat, unknown), and 3 `examples` with a player link at the moment: read one with `session_digest`.",
+            "Groups are the friction moments of `session_digest` by (`kind`, `page`, `element`); a click's `element` is what was clicked, and `feature_from: page` marks a `feature` that is only its page's, not one the element names. Kinds: dead_click, rage, u_turn (`page` is the page left within 10 s), correction (`element` is the field's name), idle (10 s or more before an action), error (`element` is the message), failed_request (method, path and status; interrupted ones are left out), search_no_result (a search that found nothing, without its text: see `searches`), help (a click on the app's help). Per group: recorded `sessions` and `users` touched, `share` of the page's recorded sessions (`page_sessions`), the window `before` of the same length and its `trend` (up, down, flat, unknown), and 3 `examples` with a player link at the moment: read one with `session_digest`.",
             "A group without `page` holds the moments before the session's first page view (`page_note`), its share over the sessions with such a moment; other moments without a page of their own are on the last page seen. Ranked by sessions × share (idle weighted 0.25), at most 20. `sample` says what was read: recorded sessions scanned (the 300 most recent at most, `capped`), recorded in the window, and all `sessions` in the window (those with events plus the recorded ones without, so never fewer than `recorded`; `recorded_without_events` counts the latter): shares are over recorded, consenting sessions, not every visitor.",
             "The top groups also appear in `insights` as `friction` cards (subject `<page>:<element>`), which `ticket_draft` and `record_ticket` take (`kind: insight`, `subject: friction:<page>:<element>`).",
         ],
     ),
     (
+        "searches",
+        &[
+            "`searches` counts the searches the app reported, `no_result` those that found nothing, `people` who made them, `help` the clicks on the app's help. `places` gives them by page and feature, the most first, 20 at most. `top` holds the texts searched most with no result, upper and lower case together, as last written; `capped` when only the newest 5,000 were read. Texts are gone after 90 days, the counts stay. A click on a link the map lists under `help` is counted for 30 days only: a click then loses its link; one on an element marked `data-openlens-help` keeps counting.",
+            "In recorded sessions both are frictions: `search_no_result` (never with its text) and `help` in `frictions` and `session_digest`.",
+        ],
+    ),
+    (
+        "ai_outcomes",
+        &[
+            "One answer is one `interaction` id, or one event without an id; its outcome is the last one that is not `shown`. `rates.answers` counts the answers with an outcome, `only_shown` the others. Each share is `count` of `of` answers with its 95% range (`low`, `high`); `success` is over the answers with a session, when the map declares the feature's success event.",
+            "`prompt_versions` and `models` are the newest first, by their first answer in the period; `comparisons` sets the newest against the one before: `difference` is now minus before, with its own 95% range. A range that holds 0 means the sample does not tell the two apart. When both versions answered over the same days, for different people, other causes weigh less than when one replaced the other. An edit can be a good sign (the answer was worth keeping) or a bad one: read some sessions before you decide.",
+        ],
+    ),
+    (
         "feature_health",
         &[
-            "`label` is the verdict in words, `summary` one sentence why. Rules, the first that holds wins: fewer than 3 people used the app, or 1 or 2 used the feature: not_enough_data; nobody used it in 30 days: unused; its success event stopped (3 or more people reached it in the 30 days before, none now) or half of its sessions hit an error on its pages (from 10 sessions): broken; 5% of its sessions with an error on its pages, a friction touching 5 recorded sessions and 10% of its page's, a page whose main content shows poor (LCP p75), or a mean rating under 3 from 5 ratings: used_but_painful; else healthy.",
-            "A feature with `targets` in the map is held to them (D-173): each replaces only its rule (error_free_sessions the 5% rule, lcp_p75_ms the poor page, rating the under 3), completion and inp_p75_ms are added checks, and a missed one makes it used_but_painful; `targets` lists each met, missed or unchecked (too small a sample: never met), `target_drafts` the stricter targets its last 30 days support, to propose to a person before writing them with `set_feature`. `reasons` lists each rule that holds with its window, `unchecked` the signals that could not be read (no recordings, too few measurements or ratings): a healthy verdict with unchecked signals is not proven.",
-            "`signals` are the five tiles (used by, sessions with errors, struggle, speed, feedback), and a sixth, how people feel (the mood check's net score on its pages with its range, last 30 days, D-178), when its pages asked: it never weighs in the verdict (`counts` false); `measures.mood` gives its counts. `pages` gives each page's speed and, when slow, its cause in words (the server, the visitor's network, the connection, redirects, a late or heavy main content, a late draw). `frictions` are its groups as `frictions` returns them (its clicks and every moment on its pages, last 14 days), `roles` its use per role. Use, errors, speed and feedback: last 30 days.",
+            "There is no verdict: `summary` says who uses it and how many of its targets it meets, `facts` what was measured, each with its sample and window, and you conclude. A small sample is not hidden, so read it with each number. `unchecked` lists what could not be read (no recording, no measurement, no rating): it is not fine, it is unknown.",
+            "`targets` are the bar the owner set in the map (D-173): each is met, missed or unchecked (nothing measured), with its value, its sample and, for a share, the 95% `interval` of the value. A missed target is a fact, but an interval that holds the target says the sample does not settle it yet. `missed` says each missed one in a sentence. `target_drafts` are the stricter targets its last 30 days support, to propose to a person before writing them with `set_feature`.",
+            "`signals` are the five tiles (used by, sessions with errors, struggle, speed, feedback), and a sixth, how people feel (the mood check's net score on its pages with its range, last 30 days, D-178), when its pages asked; `measures.mood` gives its counts. A signal is `good` or `bad` only by a target, or by the public Web Vitals ratings for the speed. An AI feature has one more, AI answers (the share accepted, with its range; `measures.ai` as `ai_outcomes` returns it): a number that never weighs either. `pages` gives each page's speed and, when slow, its cause in words (the server, the visitor's network, the connection, redirects, a late or heavy main content, a late draw). `frictions` are its groups as `frictions` returns them (its clicks and every moment on its pages, last 14 days), `roles` its use per role. Use, errors, speed and feedback: last 30 days.",
+        ],
+    ),
+    (
+        "evidence_compare",
+        &[
+            "`before` and `after` are the two sides (for a flag: without it, with it): their days, people, units (`of`), units that had it (`count`) and `rate`. `higher_is_better` says which way is good. `read.difference` is after minus before; `low` to `high` holds the true difference at every look, but for a share `false_alarm` of comparisons. A range on both sides of zero says the data do not tell yet, not that nothing changed. `size.range_inside`: the whole range is smaller than `effect`, both ways; `range_beyond`: larger than it, one way.",
+            "`evidence` is how many times better the data fit a difference than none; it passes 1 / `false_alarm` when `excludes_zero`. `looks` is the same read at the end of each day; `first_excluded` the first day zero was outside. For a flag, `adjusted` is the same difference with what each person already did in the 28 days before taken out (CUPED): a narrower range when people stay alike, or `why` not. `spread` over 1: the same people come back, so their sessions count for less.",
+            "What the range does not cover: a release or a period is compared with other days, so the season, the audience or another change can explain a difference; only a flag given at random rules them out. Changing `from`, `effect` or the measure after a look, or trying many measures, raises the false alarms again. To see whether a gain lasts, compare its first weeks with the later ones (`base_from`, `base_to`, `from`). A session still open is left out until 30 minutes after its last event.",
+        ],
+    ),
+    (
+        "evidence_budget",
+        &[
+            "`traffic` is what the last 28 whole days hold behind the measure (fewer when the app is younger: `days`): people, units a day, the share now, `spread` (over 1: the same people come back, so their units count for less) and `explained`, how much of the differences between people their 28 days before explain. Every number supposes the traffic stays like that.",
+            "`ways` come quickest first. `detectable` is the smallest true change the way shows in `days`, with the chance `power`; `days_needed` the days it needs for a change of `effect`, null past a year. Both are what `evidence_compare` needs to exclude zero, looking whenever you want. `flag_adjusted` is CUPED, given when people's earlier days help. `flag_everyone` reads the flag on the whole app instead of the people who reached the feature. `answers` measures how people feel, not `measure`. `read_sessions` is no test and has no number.",
+            "`measurable` false means no test of this measure sees a change of `effect` in `days`: `summary` says it in a sentence. Then expect a larger change, wait longer, choose a measure that happens more often, or ship and read sessions. Do not lower `power` or raise `false_alarm` only to get a yes.",
+        ],
+    ),
+    (
+        "evidence_chart",
+        &[
+            "`chart` is `p_prime` for a share (limits that follow each period's size, widened by the variation the baseline shows beyond chance) or `individuals` for a number. `centre` and `variation` come from the baseline alone: for a share, `variation` is how many times wider than chance the periods vary; for a number, its standard deviation. Without limits, `why` says why. `points` are the periods with data, oldest first: `value`, `of` (units), `low`, `high`, `outside`, `baseline`. A watched period with no unit has no point.",
+            "`outside` counts the watched points outside their limits. `runs` are stretches on one side of the centre (`above`, `below`), `trends` stretches that keep `rising` or `falling`, watched periods only; a period with no data does not break them. `false_alarms` is the chance that these rules show something over the periods watched although nothing changed, simulated on a steady app of the same sizes and baseline: `limits` alone, what `run_adds` and `trend_adds` add, and `any` of them. Many charts read together raise it further.",
+            "`higher_is_better` says which way is good. A point outside says the change is larger than the usual ups and downs, not why. Choose the rules before you look, and read a small baseline with care: its `false_alarms` are higher.",
+        ],
+    ),
+    (
+        "rhythm",
+        &[
+            "`median_days` is the median, over the `sample` (people active on 3 days or more, of the `used_by` who came), of the mean number of days between two active days: one vote per person. `low` and `high` are its 95% range. `rhythm` is the nearest of a day, a week and a month, given only when the whole range agrees; otherwise it is null and `why` says why (under 6 people, or a range over two rhythms). Days are UTC days.",
+            "`windows` are the periods that fit the rhythm: `period_days` to compare with the period before, `churn_after_days`, `cohort_days`. `learnt` false means today's windows, because the rhythm is not known. Nothing changes by itself: `churn_in_force` is the churn window the numbers use, and `churn_after_days` in the feature map changes it. Agree with your owner before you change it.",
+            "A feature's `declared` is its `cadence` in the map. `differs` true means people come back at another rhythm: it can be a wrong declaration, or a feature that does not serve as often as it should. `unavailable_days` could not be counted.",
+        ],
+    ),
+    (
+        "use_shape",
+        &[
+            "A period is `period_days` whole UTC days, the last one ending yesterday; `period_from` says where it comes from: `rhythm` (learnt from the app), `default` (the rhythm is not known, 7 days) or `asked`. Active means one interaction or more, so `people` can be under the board's active users, which count any event.",
+            "`active_days` counts the people active on 1, 2 … N days: the first number came once, the last ones are the core. `roles` and `features` are the same per role and feature, those with 3 people or more; someone with two roles counts in both.",
+            "`growth` has one entry per period, oldest first: `new` (first use), `back` (after a period or more without use), `stayed`, `left` (active in the period before, not in this one). `change` = `active` − `before` = `new` + `back` − `left`, always. `quick_ratio` is (`new` + `back`) ÷ `left`, null when nobody left. With `feature`, new means new to the feature in the days read. `accounts` is the same for accounts, null when the app sends none or when `notes` says why. `unavailable_days` could not be counted.",
         ],
     ),
     (

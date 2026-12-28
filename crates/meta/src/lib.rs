@@ -65,6 +65,8 @@ mod access;
 /// Alert channels and their delivery log (#800, D-128).
 pub mod alert_channels;
 pub use alert_channels::{AlertChannel, AlertDelivery};
+/// Alert rules, their last check and their history (#1139, D-201).
+pub mod alert_rules;
 /// Status announcements and their updates (#562).
 pub mod announcements;
 mod collab;
@@ -73,6 +75,8 @@ mod config;
 pub mod findings;
 mod forget;
 mod identity;
+/// Standing orders and their runs (#1090, D-234).
+pub mod standing_orders;
 pub use identity::{Identified, IdentityTables, PersonIdentity};
 pub use projects::{Seen, plan_at};
 /// Deploys reported by the deploy hook, and its secret (#504).
@@ -85,6 +89,8 @@ pub mod maintenance;
 mod projects;
 /// The features each release touched, from its changed files (#576).
 pub mod release_features;
+/// The impact of a change, recorded against its commit (#1089, D-247).
+pub mod release_impacts;
 /// The feature map version each release shipped with (#483).
 pub mod release_maps;
 /// What the git host said about each recorded release (#574, D-093).
@@ -103,6 +109,9 @@ pub mod setup_notes;
 pub use board_visits::BoardVisit;
 /// The public status page's settings (#561, D-079).
 pub mod status_page;
+/// The app's subscriptions, change by change (#1102).
+pub mod subscriptions;
+mod team_growth;
 mod totp;
 mod uptime;
 /// Uptime history: daily rows, and checks kept around incidents (#559).
@@ -774,16 +783,20 @@ impl Meta {
         conn.execute_batch(maintenance::SCHEMA)?;
         migrate(&conn)?;
         conn.execute_batch(announcements::SCHEMA)?;
-        conn.execute_batch(status_page::SCHEMA)?;
+        status_page::migrate(&conn)?;
         conn.execute_batch(jobs::SCHEMA)?;
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;
+        conn.execute_batch(release_impacts::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
+        conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(standing_orders::SCHEMA)?;
         conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
+        conn.execute_batch(subscriptions::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         let readers = (0..READERS)
             .map(|_| {
@@ -823,16 +836,20 @@ impl Meta {
         conn.execute_batch(maintenance::SCHEMA)?;
         migrate(&conn)?;
         conn.execute_batch(announcements::SCHEMA)?;
-        conn.execute_batch(status_page::SCHEMA)?;
+        status_page::migrate(&conn)?;
         conn.execute_batch(jobs::SCHEMA)?;
         conn.execute_batch(release_reads::SCHEMA)?;
         conn.execute_batch(release_features::SCHEMA)?;
+        conn.execute_batch(release_impacts::SCHEMA)?;
         conn.execute_batch(release_writes::SCHEMA)?;
         conn.execute_batch(alert_channels::SCHEMA)?;
+        conn.execute_batch(alert_rules::SCHEMA)?;
+        conn.execute_batch(standing_orders::SCHEMA)?;
         conn.execute_batch(findings::SCHEMA)?;
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
+        conn.execute_batch(subscriptions::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),

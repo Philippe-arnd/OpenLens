@@ -306,6 +306,7 @@ pub(super) fn full() -> Board {
         tasks_per_user_day: 2.0,
         tasks_per_session: 2.48,
         value: TaskValue::new(600, 450, true),
+        ..Sessions::default()
     };
     Board {
         total_events: 100,
@@ -333,6 +334,7 @@ pub(super) fn full() -> Board {
                     tasks_per_user_day: 2.0,
                     tasks_per_session: 2.6,
                     value: TaskValue::new(700, 560, true),
+                    ..Sessions::default()
                 },
             },
             ..BoardWindow::default()
@@ -347,23 +349,27 @@ pub(super) fn full() -> Board {
                 release: "v2".into(),
                 first_seen: "2026-11-16T20:49:31Z".into(),
                 users: 144,
+                all_visitors: 200,
                 sessions: 623,
                 error_rate: 0.334,
                 avg_secs: 237.0,
                 bounce_rate: 0.0,
                 tasks_per_session: 2.48,
                 value: TaskValue::new(623, 467, true),
+                ..ReleaseRow::default()
             },
             ReleaseRow {
                 release: "v1".into(),
                 first_seen: "2026-09-03T10:00:00Z".into(),
                 users: 300,
+                all_visitors: 420,
                 sessions: 4814,
                 error_rate: 0.029,
                 avg_secs: 272.0,
                 bounce_rate: 0.032,
                 tasks_per_session: 2.76,
                 value: TaskValue::new(4814, 3851, true),
+                ..ReleaseRow::default()
             },
         ],
         retention_trend: openlens_engine::retention_trend(&cohorts()),
@@ -758,13 +764,13 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     assert!(all[1].contains("Release v2") && all[1].contains("Healthy"));
     // Trouble: each cell says it in words, not only in red.
     let bad = Board {
-        alerts: Some(status("down", &["traffic", "job:backup:failed"])),
+        alerts: Some(status("down", &["down", "job:backup:failed"])),
         latest_release: Some(found(80, "regressed")),
         setup: Some((1, 3)),
         ..fine.clone()
     };
     let all = cells(&page(&bad));
-    let words = ["Traffic stopped", "Regressed", "2 open", "1 of 3 done"];
+    let words = ["Down", "Regressed", "2 open", "1 of 3 done"];
     for (c, w) in all.iter().zip(words) {
         assert!(!c.starts_with("good"), "{c}");
         assert!(
@@ -805,6 +811,24 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
             .contains("grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr))")
     );
     assert!(crate::CSS.contains(".now { grid-template-columns: repeat(2, minmax(0, 1fr)); }"));
+}
+
+/// Missing traffic is not an outage (#1151, D-196): the app stays up, and
+/// the open incident is a warning, not an alarm.
+#[test]
+fn an_app_without_traffic_is_up_with_an_open_incident() {
+    let b = Board {
+        alerts: Some(status("up", &["traffic"])),
+        ..full()
+    };
+    let all = cells(&page(&b));
+    let app = all.iter().find(|c| c.contains("Its checks pass"));
+    assert!(app.is_some_and(|c| c.starts_with("good")), "{all:?}");
+    let open = all.iter().find(|c| c.contains("1 open"));
+    assert!(
+        open.is_some_and(|c| c.starts_with("warn") && c.contains("Traffic stopped")),
+        "{all:?}"
+    );
 }
 
 #[test]

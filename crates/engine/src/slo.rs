@@ -42,6 +42,8 @@ use crate::commands::{Error, Host};
 use crate::environments::incident_rule;
 use crate::maintenance::{PRODUCTION, covers};
 
+pub mod views;
+
 /// The SLO's rolling window, in days.
 pub const SLO_DAYS: i64 = 30;
 /// The lowest target `uptime.set_target` takes.
@@ -391,6 +393,21 @@ impl Data {
         })
     }
 
+    /// The spans of `[from, to)`, within the raw checks: time measured
+    /// (planned maintenance left out), its down time, and the maintenance.
+    fn raw_spans(&self, from: i64, to: i64) -> (Vec<Span>, Vec<Span>, Vec<Span>) {
+        let maintenance = clip(&self.maintenance, from, to);
+        let covered = self
+            .checks
+            .iter()
+            .filter(|c| c.0 >= from && c.0 < to)
+            .map(|c| (c.0, (c.0 + PROBE_SECS).min(to)))
+            .collect();
+        let measured = subtract(&merge(covered), &maintenance);
+        let down = intersect(&clip(&self.down, from, to), &measured);
+        (measured, down, maintenance)
+    }
+
     /// Seconds measured and down over `[from, to)`, and the response times
     /// as (value, weight) pairs.
     fn tally(&self, from: i64, to: i64) -> (i64, i64, Vec<(i64, f64)>) {
@@ -398,19 +415,16 @@ impl Data {
         // The raw checks, to the second.
         let (rf, rt) = (from.max(self.raw_from), to);
         if rf < rt {
-            let maint = clip(&self.maintenance, rf, rt);
-            let mut covered = Vec::new();
+            let (counted, down_counted, maint) = self.raw_spans(rf, rt);
             for &(at, v) in self.checks.iter().filter(|c| c.0 >= rf && c.0 < rt) {
-                covered.push((at, (at + PROBE_SECS).min(rt)));
                 if let Some(v) = v
                     && !maint.iter().any(|(a, b)| *a <= at && at < *b)
                 {
                     ms.push((v, 1.0));
                 }
             }
-            let counted = subtract(&merge(covered), &maint);
             measured += total(&counted);
-            down += total(&intersect(&clip(&self.down, rf, rt), &counted));
+            down += total(&down_counted);
         }
         // The daily rows, a day cut by the window pro rata.
         let (sf, st) = (from, to.min(self.raw_from));
