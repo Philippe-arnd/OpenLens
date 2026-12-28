@@ -124,6 +124,7 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
             project: "default".into(),
             filters: map_filters.clone(),
             feature: feature.map(str::to_owned),
+            pick: openlens_engine::relations::Pick::default(),
         };
         let engine = views::MapRelations::run(&h.state, &caller, input)
             .await
@@ -136,11 +137,38 @@ async fn each_view_tool_answers_what_its_engine_command_returns() {
         assert_eq!(mcp, engine, "feature_relations {feature:?}");
     }
 
-    let engine = views::Insights::run(&h.state, &caller, filtered(&board_filters))
-        .await
-        .unwrap();
-    let mcp = over_mcp(&h, &token, "insights", serde_json::json!({})).await;
-    assert_eq!(mcp, engine, "insights");
+    // The caller's limits reach the command (#1149): no pair was used
+    // together in 1,000 sessions.
+    let args = serde_json::json!({"min_together": 1000, "sort": "lift"});
+    let none = over_mcp(&h, &token, "feature_relations", args).await;
+    assert_eq!(none["matched"], 0, "{none}");
+    assert_eq!(none["limits"]["min_together"], 1000, "{none}");
+    assert!(none["relations"].as_array().unwrap().is_empty(), "{none}");
+    for bad in ["min_together=x", "min_difference=2", "limit=0", "sort=best"] {
+        let path = format!("/api/projects/default/feature-map/relations?{bad}");
+        let r = get(&h, &path, None, true).await;
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    for limit in [None, Some(1)] {
+        let input = views::InsightsInput {
+            project: "default".into(),
+            filters: board_filters.clone(),
+            pick: openlens_engine::candidates::Pick {
+                limit,
+                ..openlens_engine::candidates::Pick::default()
+            },
+        };
+        let engine = views::Insights::run(&h.state, &caller, input)
+            .await
+            .unwrap();
+        let args = limit.map_or_else(
+            || serde_json::json!({}),
+            |n| serde_json::json!({"limit": n}),
+        );
+        let mcp = over_mcp(&h, &token, "insights", args).await;
+        assert_eq!(mcp, engine, "insights, limit {limit:?}");
+    }
 
     for by in [None, Some("role")] {
         let input = views::KpiInput {

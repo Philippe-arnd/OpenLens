@@ -222,11 +222,17 @@ fn ranking_puts_wide_and_frequent_frictions_first() {
         ));
     }
     let now = count(&sessions, &Filter::default());
-    let (groups, cut) = rank(&now, &Counted::default(), "/p/app/replays");
-    assert_eq!(cut, 0);
+    let r = rank(
+        &now,
+        &Counted::default(),
+        "/p/app/replays",
+        &Pick::default(),
+    );
+    let groups = r.groups;
+    assert_eq!((r.left_out, r.found), (0, 3));
     assert_eq!(groups.len(), 3);
-    let scores: Vec<f64> = groups.iter().map(|g| g.sessions as f64 * g.share).collect();
-    assert!(scores.windows(2).all(|w| w[0] >= w[1]), "{scores:?}");
+    let touched: Vec<usize> = groups.iter().map(|g| g.sessions).collect();
+    assert!(touched.windows(2).all(|w| w[0] >= w[1]), "{touched:?}");
     assert_eq!(groups[0].page.as_deref(), Some("/a"));
     assert_eq!(groups.last().unwrap().page.as_deref(), Some("/b"));
     for g in &groups {
@@ -238,7 +244,7 @@ fn ranking_puts_wide_and_frequent_frictions_first() {
                 .iter()
                 .all(|e| e.link.starts_with("/p/app/replays/"))
         );
-        assert_eq!(g.trend, Trend::Unknown, "nothing before");
+        assert!(g.difference.is_none() && g.p.is_none(), "nothing before");
     }
 }
 
@@ -249,23 +255,64 @@ fn ranking_is_bounded_in_groups_and_bytes() {
         .map(|i| spot(Kind::DeadClick, "/a", &format!("{long}{i}")))
         .collect();
     let sessions = vec![session("s", "u", &["/a"], spots)];
-    let (groups, cut) = rank(
+    let r = rank(
         &count(&sessions, &Filter::default()),
         &Counted::default(),
         "/r",
+        &Pick::default(),
     );
+    let groups = r.groups;
     assert!(groups.len() <= MAX_GROUPS);
-    assert_eq!(groups.len() + cut, MAX_GROUPS * 3);
+    assert_eq!(groups.len() + r.left_out, MAX_GROUPS * 3);
     assert!(serde_json::to_string(&groups).unwrap().len() <= MAX_BYTES + groups.len());
 }
 
 #[test]
-fn the_trend_compares_shares_with_the_window_before() {
-    assert_eq!(trend(None, 0.5), Trend::Unknown);
-    assert_eq!(trend(Some(0.1), 0.1 + TREND_POINTS * 2.0), Trend::Up);
-    assert_eq!(trend(Some(0.5), 0.5 - TREND_POINTS * 2.0), Trend::Down);
-    assert_eq!(trend(Some(0.3), 0.3 + TREND_POINTS / 2.0), Trend::Flat);
+fn the_caller_sets_the_limits_and_the_order_and_pauses_come_last_by_default() {
+    let sessions: Vec<Session> = (0..10)
+        .map(|i| {
+            let mut spots = vec![Spot {
+                element: None,
+                ..spot(Kind::Idle, "/a", "x")
+            }];
+            if i < 6 {
+                spots.push(spot(Kind::DeadClick, "/a", "help"));
+            }
+            if i < 1 {
+                spots.push(spot(Kind::Rage, "/b", "y"));
+            }
+            session(&format!("s{i}"), &format!("u{i}"), &["/a", "/b"], spots)
+        })
+        .collect();
+    let now = count(&sessions, &Filter::default());
+    let list = |p: &Pick| rank(&now, &Counted::default(), "/r", p);
+    let kinds = |p: &Pick| -> Vec<Kind> { list(p).groups.iter().map(|g| g.kind).collect() };
+    assert_eq!(
+        kinds(&Pick::default()),
+        [Kind::DeadClick, Kind::Rage, Kind::Idle]
+    );
+    let by_sessions = Pick {
+        sort: Sort::Sessions,
+        ..Pick::default()
+    };
+    assert_eq!(kinds(&by_sessions)[0], Kind::Idle);
+    // The cards' former limits as filters.
+    let r = list(&Pick {
+        min_sessions: Some(CARD_SESSIONS),
+        min_share: Some(CARD_SHARE),
+        limit: 1,
+        ..Pick::default()
+    });
+    assert_eq!((r.found, r.groups.len(), r.left_out), (3, 1, 1));
+    // As candidates, with the subject a ticket takes.
+    let all = candidates(&list(&Pick::default()).groups, 7);
+    assert_eq!(all[0].subject, "/a:help");
+    assert_eq!((all[0].size(), all[0].b.n), (10, 0));
+    assert!((all[0].difference - 0.6).abs() < 1e-9, "{:?}", all[0]);
+}
 
+#[test]
+fn each_group_gives_its_change_with_its_interval() {
     let touched = |n: usize, of: usize| -> Vec<Session> {
         (0..of)
             .map(|i| {
@@ -280,12 +327,14 @@ fn the_trend_compares_shares_with_the_window_before() {
     };
     let f = Filter::default();
     let (now, before) = (count(&touched(6, 10), &f), count(&touched(1, 10), &f));
-    let (g, _) = rank(&now, &before, "/r");
-    assert_eq!(g[0].trend, Trend::Up);
+    let g = rank(&now, &before, "/r", &Pick::default()).groups;
+    assert_eq!(g[0].difference, Some(0.5));
+    assert!(g[0].interval.is_some_and(|(low, _)| low > 0.0), "{g:?}");
+    assert!(g[0].p.is_some_and(|p| p < 0.05), "{g:?}");
     assert!(g[0].before.sessions < g[0].sessions);
     assert!(g[0].before.share.unwrap() < g[0].share);
-    let (g, _) = rank(&before, &now, "/r");
-    assert_eq!(g[0].trend, Trend::Down);
+    let g = rank(&before, &now, "/r", &Pick::default()).groups;
+    assert_eq!(g[0].difference, Some(-0.5));
 }
 
 #[test]
@@ -418,11 +467,13 @@ fn cards_need_enough_sessions_and_keep_labels_out_of_the_words() {
             vec![spot(Kind::Rage, "/rare", "Go")],
         ));
     }
-    let (groups, _) = rank(
+    let groups = rank(
         &count(&sessions, &Filter::default()),
         &Counted::default(),
         "/r",
-    );
+        &Pick::default(),
+    )
+    .groups;
     let cards = cards(&groups, DEFAULT_DAYS);
     assert_eq!(cards.len(), 1, "{cards:?}");
     let c = &cards[0];
@@ -449,11 +500,13 @@ fn card_evidence_counts_one_person_in_the_singular() {
                 )
             })
             .collect();
-        let (groups, _) = rank(
+        let groups = rank(
             &count(&sessions, &Filter::default()),
             &Counted::default(),
             "/r",
-        );
+            &Pick::default(),
+        )
+        .groups;
         cards(&groups, DEFAULT_DAYS)
             .first()
             .map(|c| c.evidence.clone())
@@ -653,11 +706,13 @@ fn clicks_falling_back_to_their_page_feature_group_by_element() {
         &pages.iter().map(String::as_str).collect::<Vec<_>>(),
         s,
     )];
-    let (groups, _) = rank(
+    let groups = rank(
         &count(&sessions, &Filter::default()),
         &Counted::default(),
         "/r",
-    );
+        &Pick::default(),
+    )
+    .groups;
     let dead: Vec<&Group> = groups
         .iter()
         .filter(|g| g.kind == Kind::DeadClick)
@@ -703,11 +758,13 @@ fn idle_ranks_below_a_dead_click_of_similar_size() {
             session(&format!("s{i}"), &format!("u{i}"), &["/a"], spots)
         })
         .collect();
-    let (groups, _) = rank(
+    let groups = rank(
         &count(&sessions, &Filter::default()),
         &Counted::default(),
         "/r",
-    );
+        &Pick::default(),
+    )
+    .groups;
     let at = |k: Kind| groups.iter().position(|g| g.kind == k).unwrap();
     let (i, d) = (at(Kind::Idle), at(Kind::DeadClick));
     assert!(groups[i].sessions > groups[d].sessions);
@@ -781,7 +838,7 @@ fn moments_without_a_page_go_to_the_page_before_or_a_labelled_group() {
         sessions.push(s);
     }
     let now = count(&sessions, &Filter::default());
-    let (groups, _) = rank(&now, &Counted::default(), "/r");
+    let groups = rank(&now, &Counted::default(), "/r", &Pick::default()).groups;
     let early = groups
         .iter()
         .find(|g| g.kind == Kind::DeadClick && g.page.is_none())

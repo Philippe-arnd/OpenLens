@@ -299,22 +299,9 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// The board's insights, paths to value, readiness and role gaps
-    /// (JSON).
-    Insights {
-        /// Project id.
-        #[arg(long, default_value = "default")]
-        project: String,
-        /// Environment (default production).
-        #[arg(long)]
-        env: Option<String>,
-        /// Only this role.
-        #[arg(long)]
-        role: Option<String>,
-        /// Only this release.
-        #[arg(long)]
-        release: Option<String>,
-    },
+    /// The candidates: every comparison made, with its numbers and no
+    /// verdict; paths to value, readiness and role gaps (JSON).
+    Insights(crate::views::InsightsArgs),
     /// Where people look and click (#961), last 30 days (JSON): the most
     /// viewed pages with scroll depth and hotspots; with --path, that
     /// page's click map and most clicked elements.
@@ -861,12 +848,5 @@ pub(super) enum FeaturesCmd {
     },
     /// Relations inferred between features from 30 days of sessions
     /// (JSON).
-    Relations {
-        /// Project id.
-        #[arg(long, default_value = "default")]
-        project: String,
-        /// Only the relations of this feature key.
-        #[arg(long)]
-        feature: Option<String>,
-    },
+    Relations(crate::views::RelationsArgs),
 }

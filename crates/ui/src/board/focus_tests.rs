@@ -4,7 +4,7 @@
 use super::tests::{between, full, page};
 use super::*;
 use openlens_engine::board_focus::AccountsTile;
-use openlens_engine::frictions::{Before, Example, Group, Trend};
+use openlens_engine::frictions::{Before, Example, Group};
 use openlens_engine::session_digest::Kind;
 
 /// A dead click on "<b>Continue</b>" in 34 of 90 recorded sessions of
@@ -25,14 +25,16 @@ fn friction() -> Group {
         before: Before {
             sessions: 0,
             share: Some(0.0),
+            page_sessions: 90,
         },
-        trend: Trend::Up,
+        difference: Some(0.2),
+        interval: Some((0.1, 0.3)),
+        p: Some(0.001),
         examples: vec![Example {
             session: "s-1".into(),
             at: "0:42".into(),
             link: "https://elsewhere.example/p/p1/replays/s-1?t=42000".into(),
         }],
-        score: 0.0,
     }
 }
 

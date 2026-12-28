@@ -1,5 +1,6 @@
 //! What unhappy sessions have in common (#1085, D-181): the `unhappy`
-//! insight cards.
+//! insight cards, and everything they compare ([`found`], for `insights`,
+//! #1149, D-218), without the cards' limits.
 //!
 //! The mood check's answers (#1083) split the people who answered over
 //! the last [`DAYS`] days in two: those whose latest answer was *Not
@@ -29,6 +30,7 @@ use crate::Insight;
 use crate::insights::MIN_GROUP;
 use crate::stats::{FDR, discovered, fdr_cutoff, two_proportions_from};
 
+pub(crate) mod found;
 pub(crate) mod read;
 
 /// The window the answers are read over, in days.

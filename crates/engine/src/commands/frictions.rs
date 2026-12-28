@@ -12,7 +12,7 @@ use openlens_meta::Project;
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::frictions::{self, Filter, Group, Sample, Session, derive};
+use crate::frictions::{self, Filter, Group, Pick, Sample, Session, derive};
 
 /// The longest `feature`, `path` or `release` taken, in bytes.
 const MAX_FILTER: usize = 2048;
@@ -45,6 +45,82 @@ pub struct ListInput {
     /// environment when absent.
     #[serde(default)]
     pub environment: Option<String>,
+    /// Only the groups of this kind ([`frictions::KINDS`]).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Only the groups that touched this many sessions (#1149).
+    #[serde(default)]
+    pub min_sessions: Option<usize>,
+    /// Only the groups with this share of their page's sessions, 0 to 1.
+    #[serde(default)]
+    pub min_share: Option<f64>,
+    /// Only the groups whose share moved by this much, 0 to 1, up or down.
+    #[serde(default)]
+    pub min_difference: Option<f64>,
+    /// The order, one of [`frictions::Sort::NAMES`]. When absent, the most
+    /// sessions first, the long pauses after the others.
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// Groups listed, 1 to [`frictions::MAX_LIMIT`]
+    /// ([`frictions::MAX_GROUPS`]).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// The groups `input` keeps, checked.
+fn pick_of(input: &ListInput) -> Result<Pick, Error> {
+    let bad = |m: String| Err(Error::Invalid(m));
+    let share = |v: Option<f64>, name: &str| match v {
+        Some(x) if !(0.0..=1.0).contains(&x) => {
+            Err(Error::Invalid(format!("{name} must be between 0 and 1")))
+        }
+        x => Ok(x),
+    };
+    let kind = match opt(input.kind.as_deref(), "kind")? {
+        None => None,
+        Some(k) => {
+            let found: Option<crate::session_digest::Kind> =
+                serde_json::from_value(serde_json::Value::String(k)).ok();
+            match found.filter(|k| frictions::KINDS.contains(k)) {
+                Some(k) => Some(k),
+                None => {
+                    return bad(
+                        "kind must be one of dead_click, rage, u_turn, correction, idle, \
+                         error, failed_request, search_no_result, help"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    };
+    let sort = match opt(input.sort.as_deref(), "sort")? {
+        None => frictions::Sort::Default,
+        Some(s) => match frictions::Sort::parse(&s) {
+            Some(s) => s,
+            None => {
+                return bad(format!(
+                    "sort must be one of {}",
+                    frictions::Sort::NAMES.join(", ")
+                ));
+            }
+        },
+    };
+    let limit = input.limit.unwrap_or(frictions::MAX_GROUPS);
+    if !(1..=frictions::MAX_LIMIT).contains(&limit) {
+        return bad(format!(
+            "limit must be between 1 and {}",
+            frictions::MAX_LIMIT
+        ));
+    }
+    Ok(Pick {
+        kind,
+        min_sessions: input.min_sessions,
+        min_share: share(input.min_share, "min_share")?,
+        min_difference: share(input.min_difference, "min_difference")?,
+        sort,
+        limit,
+        ..Pick::default()
+    })
 }
 
 /// Where people struggle across recorded sessions.
@@ -52,10 +128,14 @@ pub struct ListInput {
 pub struct Frictions {
     /// What the result was computed over.
     pub sample: Sample,
-    /// The groups, ranked by sessions touched × share (idle weighted
-    /// [`frictions::IDLE_WEIGHT`]), at most 20.
+    /// The limits applied.
+    #[serde(rename = "limits")]
+    pub filters: Pick,
+    /// Groups found, before any limit: that many comparisons.
+    pub compared: usize,
+    /// The groups the limits keep, in the order asked.
     pub groups: Vec<Group>,
-    /// Groups left out to stay within the bounds.
+    /// Groups the limits keep, not listed to stay within the bounds.
     pub truncated: usize,
     /// The sample, in words, and how to read the result.
     pub note: String,
@@ -348,7 +428,7 @@ async fn compute_with<H: Host>(
     let before = frictions::count(&then_s, f);
     let base = host.public_url().unwrap_or_default();
     let replays = format!("{}/p/{}/replays", base.trim_end_matches('/'), p.id);
-    let (groups, truncated) = frictions::rank(&counted, &before, &replays);
+    let ranked = frictions::rank(&counted, &before, &replays, &f.pick);
     let all = if count_all {
         // With release or segment, the recordings they keep: only the
         // scanned ones can be checked.
@@ -392,8 +472,10 @@ async fn compute_with<H: Host>(
     kinds.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     Ok(Frictions {
         sample,
-        groups,
-        truncated,
+        filters: f.pick.clone(),
+        compared: ranked.found,
+        groups: ranked.groups,
+        truncated: ranked.left_out,
         note,
         seen: counted.seen,
         touched: counted.touched,
@@ -422,10 +504,40 @@ pub(crate) async fn try_cards<H: Host>(
 ) -> Result<Vec<crate::Insight>, Error> {
     let f = Filter {
         release: release.map(str::to_owned),
+        pick: card_limits(),
         ..Filter::default()
     };
     let r = compute(host, p, frictions::DEFAULT_DAYS, &f, false).await?;
     Ok(frictions::cards(&r.groups, frictions::DEFAULT_DAYS))
+}
+
+/// The limits of the cards of the board page, as filters.
+fn card_limits() -> Pick {
+    Pick {
+        min_sessions: Some(frictions::CARD_SESSIONS),
+        min_share: Some(frictions::CARD_SHARE),
+        ..Pick::default()
+    }
+}
+
+/// Every friction group of the default window as a candidate (#1149), of
+/// `release` when given.
+pub(crate) async fn candidates<H: Host>(
+    host: &H,
+    p: &Project,
+    release: Option<&str>,
+) -> Result<Vec<crate::candidates::Candidate>, Error> {
+    let f = Filter {
+        release: release.map(str::to_owned),
+        pick: Pick {
+            compared: true,
+            ..Pick::default()
+        },
+        ..Filter::default()
+    };
+    let days = frictions::DEFAULT_DAYS;
+    let r = compute(host, p, days, &f, false).await?;
+    Ok(frictions::candidates(&r.groups, days))
 }
 
 /// The friction groups the board ranks among its insights (#1060).
@@ -443,6 +555,7 @@ fn board_filter(environment: &str, release: Option<&str>) -> Filter {
     Filter {
         release: release.map(str::to_owned),
         environment: Some(environment.to_owned()),
+        pick: card_limits(),
         ..Filter::default()
     }
 }
@@ -557,6 +670,7 @@ impl Command for List {
             }
         };
         let f = Filter {
+            pick: pick_of(&input)?,
             feature: opt(input.feature.as_deref(), "feature")?,
             path: opt(input.path.as_deref(), "path")?,
             release: opt(input.release.as_deref(), "release")?,

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use super::*;
-use crate::frictions::{Before, Trend};
+use crate::frictions::Before;
 
 /// A feature most people use, with nothing wrong and every signal read.
 fn fine() -> Measures {
@@ -67,10 +67,12 @@ fn group(kind: Kind, sessions: usize, share: f64) -> Group {
         before: Before {
             sessions: 0,
             share: Some(0.0),
+            page_sessions: 90,
         },
-        trend: Trend::Up,
+        difference: Some(0.2),
+        interval: Some((0.1, 0.3)),
+        p: Some(0.001),
         examples: Vec::new(),
-        score: 0.0,
     }
 }
 

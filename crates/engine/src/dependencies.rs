@@ -70,7 +70,7 @@ pub struct DependencyStat {
 
 impl DependencyStat {
     /// The histogram as a route's, whose quantile rule applies.
-    fn histogram(&self) -> RouteStat {
+    pub(crate) fn histogram(&self) -> RouteStat {
         RouteStat {
             requests: self.calls,
             errors: self.errors,

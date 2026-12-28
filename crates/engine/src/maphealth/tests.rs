@@ -257,8 +257,8 @@ fn a_solo_audience_has_no_dead_feature_and_no_relation_claim() {
     assert!(solo.findings.iter().all(|f| f.kind != "dead"));
     assert!(solo.audience_note.is_some() && normal.audience_note.is_none());
     let rel = |h: &MapHealth| h.relations.first().cloned().unwrap();
-    assert!(rel(&normal).lift.is_some() && rel(&normal).leads_to_value.is_some());
-    assert!(rel(&solo).lift.is_none() && rel(&solo).leads_to_value.is_none());
+    assert!(rel(&normal).lift.is_some() && rel(&solo).lift.is_none());
+    assert!(rel(&solo).difference.is_none() && rel(&solo).p.is_none());
     assert_eq!(rel(&solo).together, rel(&normal).together, "counts kept");
 }
 

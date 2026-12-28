@@ -45,7 +45,8 @@
   no verdict: say what they mean with `record_finding` (`kind: release`; `not_enough_evidence` is an
   answer). When it regressed, fix the cause or roll back, and say so in the change that follows. Do
   not ship further features on top of a regressed release.
-- Remove the flags that the MCP tool `stale_flags` reports in `ready_to_remove`: the flag in OpenLens
+- Read the MCP tool `stale_flags`: it gives, per settled flag, the page views that still carry it.
+  Remove those nobody needs any more: the flag in OpenLens
   (`openlens-cli flags delete <key>`) and its `isEnabled` branch in the code, keeping the path users
   now get (on for everyone) or dropping it (off).
 - `openlens-cli verify` lists the release layers that are active; keep them all active.

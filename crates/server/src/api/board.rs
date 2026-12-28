@@ -86,21 +86,27 @@ fn view_answer(r: Result<Value, openlens_engine::commands::Error>) -> Response {
 }
 
 /// `GET /api/projects/{id}/insights`: `board.insights`, with the board's
-/// parameters (#690).
+/// parameters (#690) and the caller's limits (#1149).
 async fn insights(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(project): Path<String>,
     axum::extract::Query(q): axum::extract::Query<BoardQuery>,
+    axum::extract::Query(limits): axum::extract::Query<super::limits::LimitsQuery>,
 ) -> Response {
     use openlens_engine::commands::{Caller, Command, views};
     let (p, filters, _) = match board_checks(&state, &headers, &project, &q).await {
         Ok(x) => x,
         Err(r) => return *r,
     };
-    let input = views::FilteredInput {
+    let pick = match limits.candidates() {
+        Ok(pick) => pick,
+        Err(e) => return err(StatusCode::BAD_REQUEST, &e),
+    };
+    let input = views::InsightsInput {
         project: p.id,
         filters,
+        pick,
     };
     view_answer(views::Insights::run(&state, &Caller::default(), input).await)
 }

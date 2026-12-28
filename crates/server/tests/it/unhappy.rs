@@ -1,12 +1,13 @@
 //! #1085: what unhappy sessions have in common (D-181). The people whose
 //! latest mood-check answer was *Not great* met a help link nothing
-//! answers before answering; the others did not. `insights` names that
-//! friction first, as an `unhappy` card with three of their recorded
-//! sessions; `next_actions` lists it and `ticket_draft` drafts it. With
-//! fewer than 8 people on a side, no card shows, and
-//! `insights.readiness.unhappy` says why.
+//! answers before answering; the others did not. `insights` gives that
+//! friction as an `unhappy` candidate with both shares and three of their
+//! recorded sessions; `next_actions` lists its card and `ticket_draft`
+//! drafts it. Everything is compared from 3 people on a side (#1149);
+//! under that, `insights.readiness.unhappy` says why nothing is.
 
 use openlens_engine::Filters;
+use openlens_engine::candidates::Pick;
 use openlens_engine::commands::actions::{self, NextInput};
 use openlens_engine::commands::{Caller, Command, tickets, views};
 
@@ -70,9 +71,14 @@ async fn answered(h: &Harness, prefix: &str, n: usize, dead: bool, level: i64) {
 }
 
 async fn insights(h: &Harness) -> serde_json::Value {
-    let input = views::FilteredInput {
+    let input = views::InsightsInput {
         project: "default".into(),
         filters: Filters::default(),
+        pick: Pick {
+            kind: Some("unhappy".into()),
+            limit: Some(100),
+            ..Pick::default()
+        },
     };
     views::Insights::run(&h.state, &Caller::default(), input)
         .await
@@ -92,26 +98,25 @@ async fn the_friction_unhappy_sessions_met_is_named_first_with_their_sessions() 
     assert_eq!(ready["recorded_not_great"], 10, "{ready}");
     assert_eq!(ready["recorded_others"], 10, "{ready}");
     assert!(ready.get("why").is_none(), "{ready}");
-    let unhappy: Vec<&serde_json::Value> = v["insights"]
-        .as_array()
-        .unwrap()
+    let unhappy = v["candidates"].as_array().unwrap();
+    let first = unhappy
         .iter()
-        .filter(|c| c["kind"] == "unhappy")
-        .collect();
-    let first = unhappy.first().expect("an unhappy card");
+        .find(|c| {
+            c["subject"]
+                .as_str()
+                .unwrap()
+                .starts_with("friction:dead_click:/notes")
+        })
+        .expect("the dead link as a candidate");
     let subject = first["subject"].as_str().unwrap();
-    assert!(
-        subject.starts_with("friction:dead_click:/notes"),
-        "{unhappy:?}"
-    );
-    let title = first["title"].as_str().unwrap();
-    assert!(
-        title.contains("in 100% of Not great sessions, 0% of the others"),
-        "{title}"
-    );
-    let evidence = first["evidence"].as_str().unwrap();
-    assert!(evidence.contains("10 of 10 people"), "{evidence}");
-    assert!(evidence.contains("0 of 10 who answered"), "{evidence}");
+    assert_eq!(first["kind"], "unhappy");
+    assert_eq!(first["a"]["value"], 1.0, "{first}");
+    assert_eq!(first["a"]["n"], 10, "{first}");
+    assert_eq!(first["b"]["value"], 0.0, "{first}");
+    assert_eq!(first["b"]["n"], 10, "{first}");
+    assert_eq!(first["difference"], 1.0, "{first}");
+    assert!(first["p"].as_f64().unwrap() < 0.01, "{first}");
+    assert!(first["interval"][0].as_f64().unwrap() > 0.5, "{first}");
     let sessions: Vec<&str> = first["sessions"]
         .as_array()
         .unwrap()
@@ -173,25 +178,33 @@ async fn the_friction_unhappy_sessions_met_is_named_first_with_their_sessions() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_fewer_than_eight_people_on_a_side_no_card_shows_and_readiness_says_why() {
+async fn five_people_are_compared_and_two_are_not_and_readiness_says_why() {
     let h = harness();
     answered(&h, "sad", 5, true, 1).await;
     answered(&h, "fine", 12, false, 2).await;
 
     let v = insights(&h).await;
-    assert!(
-        !v["insights"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|c| c["kind"] == "unhappy"),
-        "{v}"
-    );
     let ready = &v["readiness"]["unhappy"];
     assert_eq!(ready["not_great"], 5, "{ready}");
     assert_eq!(ready["others"], 12, "{ready}");
-    assert_eq!(ready["needed"], 8, "{ready}");
+    assert!(ready.get("why").is_none(), "{ready}");
+    let found = v["candidates"].as_array().unwrap();
+    assert!(
+        !found.is_empty(),
+        "too few for a card, not for a number: {v}"
+    );
+    assert!(found.iter().all(|c| c["a"]["n"] == 5), "{v}");
+
+    // Two people: an answer is never tied to one or two of them, whatever
+    // the filters.
+    let h = harness();
+    answered(&h, "sad", 2, true, 1).await;
+    answered(&h, "fine", 12, false, 2).await;
+    let v = insights(&h).await;
+    assert!(v["candidates"].as_array().unwrap().is_empty(), "{v}");
+    assert!(!v.to_string().contains("sad-"), "{v}");
+    let ready = &v["readiness"]["unhappy"];
+    assert_eq!(ready["needed"], 3, "{ready}");
     let why = ready["why"].as_str().unwrap_or_default();
-    assert!(why.contains("5 people answered Not great"), "{ready}");
-    assert!(why.contains("each side needs 8 people"), "{ready}");
+    assert!(why.contains("each side needs 3"), "{ready}");
 }

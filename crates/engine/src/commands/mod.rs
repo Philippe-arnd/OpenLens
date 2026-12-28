@@ -43,6 +43,7 @@ pub mod goto;
 pub mod impact;
 pub mod in_flight;
 mod input;
+pub mod insights;
 pub mod instance_status_page;
 pub mod jobs;
 pub mod journeys;
