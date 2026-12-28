@@ -14,6 +14,7 @@
 //! The blocks that count people per day of the reader's zone (the daily
 //! active series, the features' active days, the daily curves) read the
 //! same days, in every zone, through [`People::days_in`] (#1197, D-262).
+//! The release states do so too, through [`on_local_days`] (D-267).
 
 use chrono::{DateTime, NaiveDate, Offset, TimeZone, Utc};
 
@@ -78,10 +79,7 @@ impl People<'_> {
     /// day.
     ///
     /// It starts from one row per person and UTC day, chosen as in
-    /// [`People::rows_in`]. A UTC day touches at most two days of a zone,
-    /// one after the other, so the row's events are on the day of its first
-    /// one, on the day of its last one, or on both: it counts on these days
-    /// and no other. Its events are all put on the first, to count once.
+    /// [`People::rows_in`], and put on its local days by [`on_local_days`].
     pub(crate) fn days_in(&self, f: &Filters, span: Span, by_feature: bool) -> Result<String> {
         let (skip, rolled) = split_span(&self.rolled, self.now, span, f, &self.role);
         let feature = if by_feature { ", feature" } else { "" };
@@ -99,20 +97,40 @@ impl People<'_> {
             ));
         }
         let ago = |secs| (self.now - Duration::seconds(secs)).date_naive();
-        if utc_days(&f.tz, ago(span.start), ago(span.end)) {
-            return Ok(format!("({rows}) AS days"));
-        }
-        let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
-        Ok(format!(
-            "(SELECT distinct_id{feature}, CAST(day AS VARCHAR) AS day, \
-             CASE WHEN day = first_day THEN events ELSE 0 END AS events FROM \
-             (SELECT distinct_id{feature}, events, first_day, \
-              unnest(make_array(first_day, nullif(last_day, first_day))) AS day FROM \
-              (SELECT distinct_id{feature}, events, CAST({first} AS DATE) AS first_day, \
-               CAST({last} AS DATE) AS last_day FROM ({rows}) AS r) AS d) AS u \
-             WHERE day IS NOT NULL) AS days"
-        ))
+        let keys = format!("distinct_id{feature}");
+        on_local_days(f, (ago(span.start), ago(span.end)), &keys, &rows)
     }
+}
+
+/// The table `days` of who was there on each day of the reader's zone:
+/// `keys`, `day` (`YYYY-MM-DD`) and `events`, which adds up over the days
+/// `from` to `to` (UTC) the rows cover, not per day. `rows` selects `keys`,
+/// `day` (a UTC day), `events`, `first_ts` and `last_ts`, one row or more
+/// per person and UTC day.
+///
+/// A UTC day touches at most two days of a zone, one after the other, so
+/// the row's events are on the day of its first one, on the day of its last
+/// one, or on both: it counts on these days and no other. Its events are all
+/// put on the first, to count once (D-262).
+pub(crate) fn on_local_days(
+    f: &Filters,
+    (from, to): (NaiveDate, NaiveDate),
+    keys: &str,
+    rows: &str,
+) -> Result<String> {
+    if utc_days(&f.tz, from, to) {
+        return Ok(format!("({rows}) AS days"));
+    }
+    let (first, last) = (f.local("first_ts")?, f.local("last_ts")?);
+    Ok(format!(
+        "(SELECT {keys}, CAST(day AS VARCHAR) AS day, \
+         CASE WHEN day = first_day THEN events ELSE 0 END AS events FROM \
+         (SELECT {keys}, events, first_day, \
+          unnest(make_array(first_day, nullif(last_day, first_day))) AS day FROM \
+          (SELECT {keys}, events, CAST({first} AS DATE) AS first_day, \
+           CAST({last} AS DATE) AS last_day FROM ({rows}) AS r) AS d) AS u \
+         WHERE day IS NOT NULL) AS days"
+    ))
 }
 
 /// The closed days a per-day rollup `table` (`person_day`, `session_day`)
@@ -258,7 +276,7 @@ pub(crate) fn split_span(
 /// Whether every day from `from` to `to` starts and ends on a UTC
 /// midnight in the zone `tz`, so its days are the UTC days of the rollup
 /// (D-040): a row's day is then its `date`, with nothing to work out
-/// ([`People::days_in`]). A zone with an offset, or a day with a change of
+/// ([`on_local_days`]). A zone with an offset, or a day with a change of
 /// offset, is not.
 fn utc_days(tz: &str, from: NaiveDate, to: NaiveDate) -> bool {
     if tz == "UTC" {
@@ -351,7 +369,7 @@ mod tests {
         assert!(!utc_days("not a zone", from, to));
     }
 
-    /// What [`People::days_in`] rests on (D-262). It is a property of the
+    /// What [`on_local_days`] rests on (D-262). It is a property of the
     /// zones' rules, which change with `chrono-tz`: a day an hour short that
     /// starts just after a UTC midnight, or a clock set back over a midnight
     /// already passed, would break it.

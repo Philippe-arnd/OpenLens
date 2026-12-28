@@ -376,112 +376,141 @@ pub async fn releases(
     builds: &[ReleaseBuild],
     deploys: &[Deploy],
 ) -> Result<Releases> {
+    let traffic = traffic(q, project, tz, environment).await?;
+    Ok(traffic.releases(builds, deploys))
+}
+
+/// One release of one environment over the window.
+#[derive(Debug, Clone)]
+struct Total {
+    environment: String,
+    release: String,
+    users: i64,
+    all_visitors: i64,
+    events: i64,
+    /// Its first and last events, in seconds since 1970.
+    first: f64,
+    last: f64,
+}
+
+/// What the stored events say of the releases: the part of [`releases`]
+/// that takes time, in a row per release and one per release and day.
+/// Builds and deploys are added to it by [`Traffic::releases`].
+#[derive(Debug, Clone)]
+pub struct Traffic {
+    /// The zone of the days and times.
+    tz: String,
+    /// The environment read, or all of them.
+    environment: Option<String>,
+    totals: Vec<Total>,
+    /// Per environment, the latest days first.
+    daily: HashMap<String, Vec<Daily>>,
+    /// [`Releases::read_from`].
+    read_from: Option<String>,
+}
+
+/// Read the releases of `project`, as [`releases`] does.
+///
+/// Closed days with `person_day` rows come from the rollup (#729): a
+/// release's users, events and first and last events per person and UTC day
+/// are in it, whatever the feature map, so any rolled day counts, and in any
+/// zone (D-262, D-267). Today, open days and days not rolled up read their
+/// events.
+///
+/// # Errors
+/// An invalid time zone or environment, or a failed query.
+pub async fn traffic(
+    q: &QueryEngine,
+    project: &str,
+    tz: &str,
+    environment: Option<&str>,
+) -> Result<Traffic> {
     let f = Filters {
         tz: tz.to_owned(),
         ..Filters::default()
     };
-    let day = f.day()?;
     let now = Utc::now();
+    let since = (now - chrono::Duration::days(WINDOW_DAYS + 1)).date_naive();
     let mut params = openlens_sqlgen::Params::new();
-    let mut w = format!(
-        "date >= '{}' AND timestamp >= now() - INTERVAL '{WINDOW_DAYS} days' \
-         AND release IS NOT NULL AND release <> '' AND environment NOT IN ('bot', 'agent') \
-         AND distinct_id <> '$server'",
-        (now - chrono::Duration::days(WINDOW_DAYS + 1)).format("%Y-%m-%d")
-    );
     let mut env = String::new();
     if let Some(e) = environment {
         let p = params
             .set("env", e)
             .map_err(|_| EngineError::InvalidFilter("environment"))?;
         env = format!(" AND environment = {p}");
-        w.push_str(&env);
     }
     let q = q.with_params(&params);
-    // Closed days with `person_day` rows come from the rollup (#729): a
-    // release's users, events and first and last events per person and
-    // UTC day are in it, whatever the feature map, so any rolled day
-    // counts. Today, open days and days not rolled up read their events.
-    let rolled = rolled_days(&q, project, now).await?;
-    let (skip, from_rollup) = if rolled.is_empty() {
-        (String::new(), None)
+    let list = rolled_days(&q, project, now)
+        .await?
+        .iter()
+        .map(|d| format!("'{}'", d.format("%Y-%m-%d")))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // One row or more per environment, release, person and UTC day.
+    let skip = if list.is_empty() {
+        String::new()
     } else {
-        let list = rolled
-            .iter()
-            .map(|d| format!("'{}'", d.format("%Y-%m-%d")))
-            .collect::<Vec<_>>()
-            .join(", ");
-        (
-            format!(" AND date NOT IN ({list})"),
-            Some(format!(
-                "date IN ({list}) AND release IS NOT NULL AND release <> '' \
-                 AND environment NOT IN ('bot', 'agent') AND person <> '$server'{env}"
-            )),
-        )
+        format!(" AND date NOT IN ({list})")
     };
-    let rows = match &from_rollup {
-        Some(r) => format!(
-            "(SELECT environment, release, distinct_id, count(*) AS events, \
-             min(timestamp) AS first_ts, max(timestamp) AS last_ts \
-             FROM events WHERE {w}{skip} GROUP BY 1, 2, 3 \
-             UNION ALL SELECT environment, release, person AS distinct_id, events, first_ts, last_ts \
-             FROM person_day WHERE {r}) AS r"
-        ),
-        None => format!(
-            "(SELECT environment, release, distinct_id, count(*) AS events, \
-             min(timestamp) AS first_ts, max(timestamp) AS last_ts \
-             FROM events WHERE {w} GROUP BY 1, 2, 3) AS r"
-        ),
-    };
-    let totals = format!(
-        "SELECT environment, release, count(DISTINCT CASE WHEN {USER} AND {OUTSIDE} THEN distinct_id END) AS users, \
-         {VISITORS}, sum(events) AS events, \
-         date_part('epoch', min(first_ts)) AS first, date_part('epoch', max(last_ts)) AS last \
-         FROM {rows} GROUP BY 1, 2 ORDER BY last DESC LIMIT {MAX_RELEASES}"
+    let released = "release IS NOT NULL AND release <> '' AND environment NOT IN ('bot', 'agent')";
+    let mut rows = format!(
+        "SELECT environment, release, distinct_id, date AS day, count(*) AS events, \
+         min(timestamp) AS first_ts, max(timestamp) AS last_ts FROM events \
+         WHERE date >= '{since}' AND timestamp >= now() - INTERVAL '{WINDOW_DAYS} days' \
+         AND {released} AND distinct_id <> '$server'{env}{skip} \
+         GROUP BY environment, release, distinct_id, date"
     );
-    // The rollup's days are UTC days: another zone's days read the events.
-    let daily = match &from_rollup {
-        Some(r) if day == "date" => format!(
-            "SELECT environment, release, day, {VISITORS}, count(DISTINCT distinct_id) AS everyone FROM \
-             (SELECT environment, release, date AS day, distinct_id FROM events WHERE {w}{skip} \
-              UNION ALL SELECT environment, release, date AS day, person AS distinct_id \
-              FROM person_day WHERE {r}) AS d \
-             GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {ASK}"
-        ),
-        _ => format!(
-            "SELECT environment, release, {day} AS day, {VISITORS}, count(DISTINCT distinct_id) AS everyone \
-             FROM events WHERE {w} GROUP BY 1, 2, 3 ORDER BY day DESC LIMIT {ASK}"
-        ),
-    };
-    let (totals, daily) = futures::join!(q.sql(project, &totals), q.sql(project, &daily));
-    let (totals, daily) = (totals?, daily?);
+    if !list.is_empty() {
+        rows.push_str(&format!(
+            " UNION ALL SELECT environment, release, person AS distinct_id, date AS day, events, \
+             first_ts, last_ts FROM person_day \
+             WHERE date IN ({list}) AND {released} AND person <> '$server'{env}"
+        ));
+    }
+    // A person is first put on one row per release (and day), then counted.
+    // Grouping goes to disk when memory runs short; the people that a
+    // `count(DISTINCT …)` holds for one release have to fit in it (D-267).
+    let totals = format!(
+        "SELECT environment, release, \
+         sum(CASE WHEN {USER} AND {OUTSIDE} THEN 1 ELSE 0 END) AS users, \
+         sum(CASE WHEN {OUTSIDE} THEN 1 ELSE 0 END) AS visitors, sum(events) AS events, \
+         date_part('epoch', min(first_ts)) AS first, date_part('epoch', max(last_ts)) AS last \
+         FROM (SELECT environment, release, distinct_id, sum(events) AS events, \
+               min(first_ts) AS first_ts, max(last_ts) AS last_ts FROM ({rows}) AS r \
+               GROUP BY environment, release, distinct_id) AS p \
+         GROUP BY environment, release ORDER BY last DESC LIMIT {MAX_RELEASES}"
+    );
+    let days = crate::board_people::on_local_days(
+        &f,
+        (since, now.date_naive()),
+        "environment, release, distinct_id",
+        &rows,
+    )?;
+    let daily = format!(
+        "SELECT environment, release, day, \
+         sum(CASE WHEN {OUTSIDE} THEN 1 ELSE 0 END) AS visitors, count(*) AS everyone \
+         FROM (SELECT environment, release, day, distinct_id FROM {days} \
+               GROUP BY environment, release, day, distinct_id) AS p \
+         GROUP BY environment, release, day ORDER BY day DESC LIMIT {ASK}"
+    );
+    let (totals, daily) = futures::try_join!(q.sql(project, &totals), q.sql(project, &daily))?;
     // The latest days first: a cut read lacks the oldest ones.
-    let (daily, cut) = whole(daily, "day");
+    let (rows, cut) = whole(daily, "day");
     let read_from = cut
-        .then(|| daily.last().and_then(|r| text(r, "day")))
+        .then(|| rows.last().and_then(|r| text(r, "day")))
         .flatten();
-
-    let visited = visited(&daily);
-    let mut per_env: HashMap<String, Vec<Daily>> = HashMap::new();
-    for row in &daily {
+    let visited = visited(&rows);
+    let mut daily: HashMap<String, Vec<Daily>> = HashMap::new();
+    for row in &rows {
         let env = text(row, "environment").unwrap_or_default();
         let visitors = visitors_of(row, &env, &visited);
-        per_env.entry(env).or_default().push(Daily {
+        daily.entry(env).or_default().push(Daily {
             day: text(row, "day").unwrap_or_default(),
             release: text(row, "release").unwrap_or_default(),
             visitors,
         });
     }
-    struct Total {
-        environment: String,
-        release: String,
-        users: i64,
-        all_visitors: i64,
-        events: i64,
-        first: f64,
-        last: f64,
-    }
-    let totals: Vec<Total> = totals
+    let totals = totals
         .rows
         .iter()
         .map(|row| Total {
@@ -494,100 +523,117 @@ pub async fn releases(
             last: float(row, "last"),
         })
         .collect();
-    // Oldest first, per environment.
-    let mut order: HashMap<&str, Vec<(f64, String)>> = HashMap::new();
-    for t in &totals {
-        order
-            .entry(t.environment.as_str())
-            .or_default()
-            .push((t.first, t.release.clone()));
-    }
-    let mut state: HashMap<&str, HashMap<String, (State, f64)>> = HashMap::new();
-    for (env, mut o) in order {
-        o.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        let o: Vec<String> = o.into_iter().map(|x| x.1).collect();
-        let d = per_env.get(env).map(Vec::as_slice).unwrap_or_default();
-        let mut s = states(d, &o);
-        if cut && let Some((_, older)) = o.split_last() {
-            // Seen only on the missing days, with newer releases since.
-            for r in older {
-                s.entry(r.clone()).or_insert((State::Superseded, 0.0));
-            }
-        }
-        state.insert(env, s);
-    }
-    let prod: Vec<(String, i64)> = totals
-        .iter()
-        .filter(|t| t.environment == PRODUCTION)
-        .map(|t| (t.release.clone(), t.first as i64))
-        .collect();
-    let staged: HashMap<String, i64> = totals
-        .iter()
-        .filter(|t| t.environment == STAGING)
-        .map(|t| (t.release.clone(), t.first as i64))
-        .collect();
-    let promoted = staging(&prod, &staged, builds);
-
-    let mut releases: Vec<Release> = totals
-        .iter()
-        .map(|t| {
-            let (st, share) = state
-                .get(t.environment.as_str())
-                .and_then(|s| s.get(&t.release))
-                .copied()
-                .unwrap_or((State::RollingOut, 0.0));
-            let promo = (t.environment == PRODUCTION)
-                .then(|| promoted.get(&t.release))
-                .flatten();
-            Release {
-                release: t.release.clone(),
-                environment: t.environment.clone(),
-                state: st,
-                share,
-                first_seen: local(t.first, tz),
-                last_seen: local(t.last, tz),
-                users: t.users,
-                all_visitors: t.all_visitors,
-                events: t.events,
-                staging_secs: promo.map(|p| p.0),
-                staged_as: promo.map(|p| p.1.clone()),
-                deployed_at: None,
-                deploy: None,
-                verdict: None,
-                reasons: Vec::new(),
-                finding: None,
-                runtime: None,
-            }
-        })
-        .collect();
-    let seen: Vec<Seen> = totals
-        .iter()
-        .map(|t| Seen {
-            environment: t.environment.clone(),
-            release: t.release.clone(),
-            first: t.first as i64,
-        })
-        .collect();
-    let rows = with_deploys(&mut releases, deploys, &seen, environment, tz);
-    releases.sort_by(|a, b| {
-        env_rank(&a.environment)
-            .cmp(&env_rank(&b.environment))
-            .then_with(|| b.first_seen.cmp(&a.first_seen))
-            .then_with(|| a.release.cmp(&b.release))
-    });
-    Ok(Releases {
-        audience: None,
-        days: WINDOW_DAYS,
-        timezone: tz.to_owned(),
-        measure: "distinct visitors per day, logged in or not",
-        releases,
-        deploys: rows,
-        deploy_hook: None,
-        notes: crate::release_git::ListedNotes::default(),
-        armed: Vec::new(),
-        latest: None,
+    Ok(Traffic {
+        tz: tz.to_owned(),
+        environment: environment.map(str::to_owned),
+        totals,
+        daily,
         read_from,
     })
+}
+
+impl Traffic {
+    /// The releases, with the `builds` and the `deploys` recorded for the
+    /// project (see [`releases`]).
+    #[must_use]
+    pub fn releases(&self, builds: &[ReleaseBuild], deploys: &[Deploy]) -> Releases {
+        let (totals, tz) = (&self.totals, self.tz.as_str());
+        // Oldest first, per environment.
+        let mut order: HashMap<&str, Vec<(f64, String)>> = HashMap::new();
+        for t in totals {
+            order
+                .entry(t.environment.as_str())
+                .or_default()
+                .push((t.first, t.release.clone()));
+        }
+        let mut state: HashMap<&str, HashMap<String, (State, f64)>> = HashMap::new();
+        for (env, mut o) in order {
+            o.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let o: Vec<String> = o.into_iter().map(|x| x.1).collect();
+            let d = self.daily.get(env).map(Vec::as_slice).unwrap_or_default();
+            let mut s = states(d, &o);
+            if self.read_from.is_some()
+                && let Some((_, older)) = o.split_last()
+            {
+                // Seen only on the missing days, with newer releases since.
+                for r in older {
+                    s.entry(r.clone()).or_insert((State::Superseded, 0.0));
+                }
+            }
+            state.insert(env, s);
+        }
+        let first_in = |environment: &str| {
+            totals
+                .iter()
+                .filter(move |t| t.environment == environment)
+                .map(|t| (t.release.clone(), t.first as i64))
+                .collect::<Vec<_>>()
+        };
+        let staged = first_in(STAGING).into_iter().collect();
+        let promoted = staging(&first_in(PRODUCTION), &staged, builds);
+
+        let mut releases: Vec<Release> = totals
+            .iter()
+            .map(|t| {
+                let (st, share) = state
+                    .get(t.environment.as_str())
+                    .and_then(|s| s.get(&t.release))
+                    .copied()
+                    .unwrap_or((State::RollingOut, 0.0));
+                let promo = (t.environment == PRODUCTION)
+                    .then(|| promoted.get(&t.release))
+                    .flatten();
+                Release {
+                    release: t.release.clone(),
+                    environment: t.environment.clone(),
+                    state: st,
+                    share,
+                    first_seen: local(t.first, tz),
+                    last_seen: local(t.last, tz),
+                    users: t.users,
+                    all_visitors: t.all_visitors,
+                    events: t.events,
+                    staging_secs: promo.map(|p| p.0),
+                    staged_as: promo.map(|p| p.1.clone()),
+                    deployed_at: None,
+                    deploy: None,
+                    verdict: None,
+                    reasons: Vec::new(),
+                    finding: None,
+                    runtime: None,
+                }
+            })
+            .collect();
+        let seen: Vec<Seen> = totals
+            .iter()
+            .map(|t| Seen {
+                environment: t.environment.clone(),
+                release: t.release.clone(),
+                first: t.first as i64,
+            })
+            .collect();
+        let environment = self.environment.as_deref();
+        let rows = with_deploys(&mut releases, deploys, &seen, environment, tz);
+        releases.sort_by(|a, b| {
+            env_rank(&a.environment)
+                .cmp(&env_rank(&b.environment))
+                .then_with(|| b.first_seen.cmp(&a.first_seen))
+                .then_with(|| a.release.cmp(&b.release))
+        });
+        Releases {
+            audience: None,
+            days: WINDOW_DAYS,
+            timezone: self.tz.clone(),
+            measure: "distinct visitors per day, logged in or not",
+            releases,
+            deploys: rows,
+            deploy_hook: None,
+            notes: crate::release_git::ListedNotes::default(),
+            armed: Vec::new(),
+            latest: None,
+            read_from: self.read_from.clone(),
+        }
+    }
 }
 
 /// Add the deploys to the releases: each release's deploy time and last
