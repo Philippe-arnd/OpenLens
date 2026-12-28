@@ -38,6 +38,7 @@ mod measure;
 mod plan;
 mod record;
 pub use self::hourly::hourly;
+#[cfg(test)]
 use self::learning::save;
 pub(crate) use self::learning::stored;
 pub use self::learning::{
