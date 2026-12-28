@@ -420,6 +420,8 @@ pub(crate) async fn with_revenue(
     if let Some(l) = &mut b.latest_release {
         openlens_engine::commands::releases::attach_finding(&state.meta, project, l);
     }
+    // And every finding of the environment (#1148, D-212).
+    b.read_findings(&state.meta, project, &f.environment, &f.tz);
     Ok((b, (*e.revenue).clone()))
 }
 
@@ -473,7 +475,7 @@ async fn compute(
     let kept = closed.and_then(|days| cache.inner.closed.get(&key, days));
     let since = cache.inner.closed.mark();
     let started = Instant::now();
-    // The friction cards and the accounts (#1060): read with the
+    // The frictions and the accounts (#1060): read with the
     // board, so the page reads them from the cache too. They read the
     // last 14 and 30 days from now, so only for the default board page
     // (the rolling window, no role: neither is split by role); a range, a
@@ -496,7 +498,10 @@ async fn compute(
     };
     // The newest release compared, for the status strip and the lead (#614,
     // #615): read with the board, so the page reads it from the cache too.
-    let (board, revenue, latest, frictions, accounts) = tokio::join!(
+    // The app's status too, for its last event: read on every page, it cost
+    // a cached board page a query over the day's events, as the feedback
+    // did (#791). The page reads the rest of the status again.
+    let (board, revenue, latest, frictions, accounts, status) = tokio::join!(
         Box::pin(openlens_engine::board_reusing(
             &state.query,
             project,
@@ -520,7 +525,10 @@ async fn compute(
                 .inspect_err(|err| tracing::warn!(project, %err, "accounts not read"))
                 .ok()
                 .flatten()
-        })
+        }),
+        Box::pin(openlens_engine::commands::alerts::status_now(
+            state, project
+        ))
     );
     let revenue = revenue.map_err(|err| {
         tracing::warn!(project, %err, "revenue not computed");
@@ -568,11 +576,12 @@ async fn compute(
     }
     board.frictions = frictions.map(|fr| fr.groups);
     board.accounts = accounts;
-    // The week's feedback per feature for the insight cards (#718), read
-    // only when there are cards to carry it. Kept with the board, as the
+    board.alerts = Some(status);
+    // The week's feedback per feature for the findings (#718), read only
+    // when a map names features. Kept with the board, as the
     // revenue is (#480): read on every page, it made a cached board page
     // as slow as a query (#791).
-    if !board.insights.is_empty() {
+    if map.is_some() {
         board.feedback_week = crate::feedback::week(state, project, f).await;
     }
     let entry = Entry {

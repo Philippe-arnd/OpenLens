@@ -28,7 +28,7 @@ Use **Settings → AI** (admins), or set environment variables. Environment vari
 
 ## What the model sees
 
-- **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs and the latest releases, the top insights, and the goals.
+- **Every request:** fixed rules, the tool list, and a project brief rebuilt daily and whenever the map changes. The brief holds the feature map (keys, names, areas, success events, cadences, stages and the words users call each feature, within a fixed budget, D-172), the headline KPIs, the latest releases and the goals. What was concluded about the app is read with the `findings` tool: the agent's label is given, never a person's name, and no finding about an account.
 - **Your question,** plus the previous six questions and answers as plain text (no tool results).
 - **Tool results,** as compact tables of at most 20 rows. Available tools: KPIs, insights, one feature's context, error groups, goals, and read-only SQL.
 - **Never** (Ask): event properties, page URLs, replays, emails, user or session ids. SQL runs on an aggregate-only view: people are counted with `count(DISTINCT user_key)` (a keyed hash), never listed, and groups of fewer than 5 people are left out (D-021). An admin can allow person-level detail for one project on the Ask page.
@@ -54,4 +54,3 @@ A local model (Ollama) keeps the texts on your network.
 - Every question and every applied change is in the audit log.
 - Conversations are kept 30 days per person and project. *Export* gives them as Markdown, and *Forget this conversation* deletes them.
 
-Card rewording on the board (D-016) still uses only `OPENLENS_LLM_API_KEY` with Anthropic.

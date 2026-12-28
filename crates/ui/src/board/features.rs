@@ -1,7 +1,7 @@
 //! What people use most (#618, #1059): the five most used features, each
 //! with its share of the active users, its curve over the window and the
-//! days before it, its change against the days before and the first
-//! signal the engine derives from the insights (`Board::feature_signals`);
+//! days before it, its change against the days before and what the open
+//! finding on it concludes (`Board::feature_signals`, #1148);
 //! beside it, the most done tasks (the features with a success event)
 //! and how often they succeed. Every length is an SVG attribute (the CSP
 //! forbids `style`).
@@ -135,7 +135,7 @@ pub(super) fn features(pid: &str, f: &Filters, b: &Board) -> Markup {
                                 th scope="col" { (used_by(b)) }
                                 th scope="col" { (curve_days(b)) }
                                 th.num scope="col" { "vs before" }
-                                th scope="col" { "Worth knowing" }
+                                th scope="col" { "Finding" }
                             } }
                             tbody {
                                 @for (i, (x, signals)) in top.iter().enumerate() {
@@ -223,7 +223,7 @@ fn tasks(pid: &str, f: &Filters, b: &Board) -> Markup {
                 @let row = html! {
                     b { (name) }
                     span.small.muted.num { (compact(x.completed)) " done" }
-                    span class={ "delta " (if rate >= 0.8 { "good" } else { "warn" }) }
+                    span class="delta flat"
                         title=[b.task_time(&x.key).map(|t| format!("Task time: median {}, p90 {}", duration(t.median_secs), duration(t.p90_secs)))] {
                         (share(rate))
                     }

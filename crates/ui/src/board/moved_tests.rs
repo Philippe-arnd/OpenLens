@@ -81,7 +81,6 @@ fn the_shed_blocks_are_gone_and_each_page_that_holds_one_is_a_click_away() {
         &b,
         &Filters::default(),
         "h",
-        &[],
         Some(&revenue),
         &[],
     )
@@ -111,34 +110,26 @@ fn the_shed_blocks_are_gone_and_each_page_that_holds_one_is_a_click_away() {
     }
 }
 
-/// A feature's insight card says how much feedback it got this week and
-/// links to it (#718); a card without feedback, or a role's, says nothing.
+/// A finding on a feature says how much feedback the feature got this week
+/// and links to it (#718); one without feedback, or on a release of the
+/// same name, says nothing.
 #[test]
-fn feature_cards_link_the_week_feedback() {
-    let card = |kind: &'static str, subject: &str| openlens_engine::Insight {
-        kind,
-        title: format!("{kind} on {subject}"),
-        evidence: "evidence".into(),
-        next_step: "next".into(),
-        score: 1.0,
-        subject: subject.into(),
-        figure: None,
-        app_outcomes: Vec::new(),
-        sessions: Vec::new(),
-    };
+fn a_finding_on_a_feature_links_the_week_feedback() {
+    use crate::analysed::finding;
+    use openlens_engine::findings::Kind;
+    let said = vec![
+        finding(Kind::Feature, "export", "painful"),
+        finding(Kind::Feature, "search", "healthy"),
+        finding(Kind::Release, "search", "healthy"),
+    ];
     let quiet = Board {
-        insights: vec![card("friction", "export"), card("stick_driver", "search")],
+        analysed: openlens_engine::analysed::Analysed::of(said, "production"),
         ..full()
     };
     assert!(!super::tests::page(&quiet).contains("feedback this week"));
     let heard = Board {
-        insights: vec![
-            card("friction", "export"),
-            card("stick_driver", "search"),
-            card("role_blind_spot", "search"),
-        ],
         feedback_week: vec![("search".into(), 3)],
-        ..full()
+        ..quiet
     };
     let html = super::tests::page(&heard);
     assert_eq!(html.matches("3 feedback this week").count(), 1, "{html}");

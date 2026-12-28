@@ -1010,18 +1010,8 @@
   .card.lead { padding: 24px; display: flex; flex-direction: column; gap: 18px; overflow: visible; }
   .lead-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .lead-text { display: flex; flex-direction: column; gap: 8px; }
-  .lead h2 { display: block; font-size: var(--step-3); font-weight: 600; line-height: 1.18; letter-spacing: -.025em; text-wrap: balance; }
+  .lead :is(h2, h3) { display: block; font-size: var(--step-3); font-weight: 600; line-height: 1.18; letter-spacing: -.025em; text-wrap: balance; }
   .lead .evidence { margin: 0; color: var(--muted); }
-  .compare { display: grid; grid-template-columns: minmax(52px, auto) minmax(0, 1fr) minmax(64px, auto); align-items: center;
-    gap: 10px 12px; margin: 0; font-size: 13px; }
-  .compare dt { color: var(--muted); font: 12.5px/1.3 var(--mono); }
-  .compare dd { margin: 0; }
-  .compare svg { display: block; width: 100%; height: 10px; }
-  .compare .bg { fill: var(--line-2); }
-  .compare .fg { fill: color-mix(in oklab, var(--ink) 30%, var(--line)); }
-  .compare .fg.bad { fill: var(--bad); } .compare .fg.good { fill: var(--good); }
-  .compare .v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .compare .v small { display: block; color: var(--muted); font-weight: 400; font-size: 12.5px; }
   .next { display: flex; gap: 12px; padding: 14px 16px; border-radius: var(--r); background: var(--raised); border: 1px solid var(--line-2); }
   .next strong { display: block; margin-bottom: 2px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
   .next p { margin: 0; color: var(--ink-2); }
@@ -1031,7 +1021,7 @@
   .row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 4px 12px; padding: 14px; border-radius: var(--r); }
   .row + .row { border-top: 1px solid var(--line-2); }
   .row:hover { background: var(--raised); }
-  .row .rank { padding-top: 3px; }
+  .row.finding { grid-template-columns: minmax(0, 1fr); }
   .row h3 { font-size: var(--step-1); font-weight: 550; line-height: 1.35; letter-spacing: -.01em; }
   .row .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; font-size: 12.5px; color: var(--muted); }
   .row .step { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); }
@@ -1065,8 +1055,6 @@
   .delta { display: inline-flex; align-items: center; gap: 3px; font-weight: 550; font-variant-numeric: tabular-nums; }
   .delta.bad { color: var(--bad); } .delta.good { color: var(--good); } .delta.flat { color: var(--muted); }
   .delta .icon { width: 13px; height: 13px; }
-  .kpi.is-alert { border-color: color-mix(in oklab, var(--bad) 45%, var(--line)); }
-  .kpi.is-alert .kpi-value { color: var(--bad); }
   .kpi-value .at-risk { color: var(--warn); }
   .kpi-slot > .info { position: absolute; top: 14px; right: 12px; z-index: 1; display: inline-grid; place-items: center;
     width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: help; }
@@ -1235,7 +1223,7 @@
     .spark .bar:nth-child(n+14) { animation-delay: 260ms; }
     @keyframes grow-y { from { scale: 1 0; } }
 
-    .barcell .fg, .compare .fg, .fill rect, svg.progress .bar, svg.budget-meter .fill {
+    .barcell .fg, .fill rect, svg.progress .bar, svg.budget-meter .fill {
       transform-box: fill-box; transform-origin: left; animation: grow-x 700ms 200ms var(--ease-out) both;
     }
     @keyframes grow-x { from { scale: 0 1; } }
@@ -1246,12 +1234,7 @@
     .heat tbody tr:nth-child(n+6) .hc { animation-delay: 300ms; }
     @keyframes fade { from { opacity: 0; } }
 
-    /* Emphasis: the alerting number rings twice, its arrow nudges once */
-    .kpi.is-alert { animation: alert-ring 1.6s 600ms var(--ease-out) 2; }
-    @keyframes alert-ring {
-      0% { box-shadow: var(--shadow), 0 0 0 0 color-mix(in oklab, var(--bad) 35%, transparent); }
-      100% { box-shadow: var(--shadow), 0 0 0 10px color-mix(in oklab, var(--bad) 0%, transparent); }
-    }
+    /* Emphasis: a number's arrow nudges once */
     .kpi .delta .icon { animation: nudge 500ms 650ms var(--ease-spring) both; }
     @keyframes nudge { from { opacity: 0; translate: 0 3px; } }
 

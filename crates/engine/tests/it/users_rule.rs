@@ -381,12 +381,13 @@ async fn a_feature_has_the_same_users_on_every_surface() {
 
     // 2 of the 10 users finish; with the visitors most people would.
     let b = board(q, "p", &f, Some((&m, 1))).await.unwrap();
-    let card = b
-        .insights
+    let all = b.comparisons();
+    let c = all
         .iter()
-        .find(|c| c.kind == "friction" && c.subject == "search")
+        .find(|c| c.kind == "finish" && c.subject == "search")
         .unwrap();
-    assert!(card.evidence.starts_with("2 of 10 users"), "{card:?}");
+    assert_eq!(c.a.n, 10, "{c:?}");
+    assert!((c.a.value - 0.2).abs() < 1e-9, "{c:?}");
 }
 
 /// #1167: without anyone identified the visitors are the users, never

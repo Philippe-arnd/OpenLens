@@ -41,7 +41,7 @@ impl Command for AskMore {
             return Err(Error::Invalid("Say what you need to decide.".into()));
         }
         let p = project(host, &input.project).await?;
-        let (all, _, _) = everything(host, &p).await?;
+        let Everything { all, .. } = everything(host, &p).await;
         let a = find(all, &input.id)?;
         let undecided = |s: State| {
             if matches!(s, State::New | State::Proposed | State::NeedsEvidence) {

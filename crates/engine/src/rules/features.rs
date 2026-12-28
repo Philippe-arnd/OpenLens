@@ -7,6 +7,11 @@
 //! The rules read them ([`figures`], [`series`]), and the weekly digest
 //! lists the targets missed ([`below`]).
 //!
+//! A session counts for a task once it has been quiet for 30 minutes
+//! (D-252). A window of [`Measure::Completion`] is therefore read 30
+//! minutes late, so that a short one still holds sessions that are over,
+//! and a session that went on after it is left out ([`Parts::over`]).
+//!
 //! One difference with feature health: a rating counts for the feature it
 //! names, else for its page's. The words of its text are not looked at.
 
@@ -18,10 +23,11 @@ use openlens_query::QueryEngine;
 use openlens_sqlgen::Params;
 use serde::Serialize;
 
-use super::read::{Ask, Got, Slot, within};
+use super::read::{Ask, Got, Grid, Slot, within};
 use super::{Condition, Measure};
 use crate::feature_health::{MAX_PAGES, targets};
-use crate::{EngineError, Result, bind, float, int, text};
+use crate::session_over::SESSION_OVER_SECS;
+use crate::{EngineError, Result, before, bind, float, int, text};
 
 /// Shares and ratings closer than this are equal.
 const EPSILON: f64 = 1e-9;
@@ -34,6 +40,71 @@ struct Row {
     /// Out of how many.
     s: i64,
     page: Option<String>,
+}
+
+/// The windows of one read.
+struct Parts {
+    /// Per read of the events: an expression that names the window of a
+    /// row, and the condition of the rows.
+    reads: Vec<(String, String)>,
+    /// For [`Measure::Completion`]: whether the session of a run (`part`,
+    /// `last_ts` its last event there, `next_ts` its first event in a
+    /// later window) was over 30 minutes after the end of its window, when
+    /// that window is judged. The rows read go up to that instant.
+    over: String,
+}
+
+/// How late the windows of `m` are read, in seconds.
+fn late(m: Measure) -> i64 {
+    if m == Measure::Completion {
+        SESSION_OVER_SECS
+    } else {
+        0
+    }
+}
+
+impl Parts {
+    /// Each of `slots`, by its place.
+    fn slots(m: Measure, slots: &[Slot]) -> Self {
+        let whens: Vec<String> = slots
+            .iter()
+            .enumerate()
+            .map(|(i, s)| format!("WHEN '{i}' THEN {}", before(s.to, late(m))))
+            .collect();
+        Self {
+            reads: slots
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    let from = s.back(late(m)).from;
+                    Some((format!("'{i}'"), within(&[Slot { from, to: s.to }])?))
+                })
+                .collect(),
+            over: format!("last_ts < CASE part {} END", whens.join(" ")),
+        }
+    }
+
+    /// The windows of `g`, by their number.
+    fn grid(m: Measure, g: &Grid) -> Self {
+        let read = Grid {
+            origin: g.origin - Duration::seconds(late(m)),
+            ..*g
+        };
+        let from = read.origin;
+        let to = g.all().to;
+        Self {
+            reads: within(&[Slot { from, to }])
+                .map(|w| (format!("CAST({} AS VARCHAR)", read.sql()), w))
+                .into_iter()
+                .collect(),
+            over: format!(
+                "(next_ts IS NULL OR date_part('epoch', next_ts) >= \
+                 {}.0 + (CAST(part AS BIGINT) + 1) * {}.0)",
+                g.origin.timestamp(),
+                g.step
+            ),
+        }
+    }
 }
 
 /// The measure of the map's target `name`, and when it is missed.
@@ -87,22 +158,24 @@ fn feature<'a>(
     Ok(f)
 }
 
-/// The rows of `features` in each part: an expression that names it and
-/// the condition of its rows.
+/// The rows of `features` in each part.
 async fn rows(
     q: &QueryEngine,
     project: &str,
     map: &FeatureMap,
     m: Measure,
     features: &[&Feature],
-    parts: &[(String, String)],
+    parts: &Parts,
 ) -> Result<HashMap<usize, Vec<Row>>> {
-    if features.is_empty() || parts.is_empty() {
+    if features.is_empty() || parts.reads.is_empty() {
         return Ok(HashMap::new());
     }
     let src = crate::source(Some(map));
     let (cols, only) = match m {
-        Measure::Completion => ("session_id, event, feature", "session_id IS NOT NULL"),
+        Measure::Completion => (
+            "session_id, event, feature, timestamp",
+            "session_id IS NOT NULL",
+        ),
         Measure::Rating => (
             "event, feature, properties",
             "event = '$feedback' AND properties IS NOT NULL",
@@ -117,6 +190,7 @@ async fn rows(
         ),
     };
     let e = parts
+        .reads
         .iter()
         .map(|(part, w)| {
             format!(
@@ -161,10 +235,16 @@ async fn rows(
                 }
             }
             format!(
-                "WITH e AS ({e}) SELECT part, feature, count(DISTINCT session_id) AS s, \
-                 count(DISTINCT CASE WHEN {} THEN session_id END) AS v \
-                 FROM e WHERE feature IN ({list}) GROUP BY part, feature",
-                done.join(" OR ")
+                "WITH e AS ({e}), \
+                 r AS (SELECT part, feature, session_id, min(timestamp) AS first_ts, \
+                   max(timestamp) AS last_ts, max(CASE WHEN {} THEN 1 ELSE 0 END) AS ok \
+                   FROM e WHERE feature IN ({list}) GROUP BY part, feature, session_id), \
+                 n AS (SELECT part, feature, ok, last_ts, lead(first_ts) \
+                   OVER (PARTITION BY feature, session_id ORDER BY first_ts) AS next_ts FROM r) \
+                 SELECT part, feature, count(*) AS s, sum(ok) AS v FROM n WHERE {} \
+                 GROUP BY part, feature",
+                done.join(" OR "),
+                parts.over
             )
         }
         Measure::ErrorFreeSessions => format!(
@@ -280,11 +360,7 @@ pub(crate) async fn figures(
 ) -> Result<Vec<Got>> {
     let slots: BTreeSet<Slot> = asks.iter().map(|a| a.slot).collect();
     let slots: Vec<Slot> = slots.into_iter().collect();
-    let parts: Vec<(String, String)> = slots
-        .iter()
-        .enumerate()
-        .filter_map(|(i, s)| Some((format!("'{i}'"), within(&[*s])?)))
-        .collect();
+    let parts = Parts::slots(measure, &slots);
     let named: Vec<_> = asks
         .iter()
         .map(|a| feature(map, measure, a.subject.as_deref().unwrap_or_default()))
@@ -315,8 +391,7 @@ pub(crate) async fn figures(
         .collect())
 }
 
-/// The figure of `ask` in each of the `n` windows that `part` numbers, for
-/// the rows of `w`.
+/// The figure of `ask` in each window of `g`.
 ///
 /// # Errors
 /// A failed query, or a feature that cannot be measured.
@@ -325,8 +400,7 @@ pub(crate) async fn series(
     project: &str,
     map: Option<&FeatureMap>,
     ask: &Ask,
-    (part, w): (String, String),
-    n: usize,
+    g: &Grid,
 ) -> Result<Vec<Got>> {
     let key = ask.subject.as_deref().unwrap_or_default();
     let (Some(map), Ok(f)) = (map, feature(map, ask.measure, key)) else {
@@ -334,8 +408,9 @@ pub(crate) async fn series(
             "the feature is not in the map, or has no success event there",
         ));
     };
-    let by = rows(q, project, map, ask.measure, &[f], &[(part, w)]).await?;
-    Ok((0..n)
+    let parts = Parts::grid(ask.measure, g);
+    let by = rows(q, project, map, ask.measure, &[f], &parts).await?;
+    Ok((0..usize::try_from(g.n).unwrap_or(0))
         .map(|i| {
             let rows = by.get(&i).map(Vec::as_slice).unwrap_or_default();
             got(ask, &f.key, rows)
@@ -389,7 +464,8 @@ impl BelowTarget {
 
 /// The targets of the map missed over the 7 days before `now`, in the
 /// map's order, each with its sample, however small, as feature health
-/// does. A map without targets reads nothing.
+/// does. A map without targets reads nothing. Task completion is read as a
+/// rule over 7 days reads it: its window ended 30 minutes before `now`.
 pub async fn below(
     q: &QueryEngine,
     project: &str,
@@ -447,7 +523,7 @@ pub async fn below(
                     BelowTarget {
                         feature: f.key.clone(),
                         name: f.name.clone(),
-                        measure: *name,
+                        measure: name,
                         label: targets::label(name),
                         target: *target,
                         value,

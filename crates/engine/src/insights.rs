@@ -1,18 +1,12 @@
-//! Insight cards for the Focus board (docs/method.md, step 3).
+//! The comparisons made with the board (docs/method.md, step 3): who
+//! stays, where people leave, what a role never uses, how a release and a
+//! flag compare with the rest ([`found`], #1149, D-218). Each is a
+//! candidate with both sizes and the uncertainty: no conclusion, no next
+//! step, no limit. `insights` lists them and `tickets.draft` writes a
+//! ticket from the one it is asked for (#1148, D-212).
 //!
-//! Each card is computed by one SQL pass over the (map-resolved) events,
-//! carries the cohort sizes behind its numbers, a suggested next step, and
-//! a score used to rank the board. Cards below the minimum cohort sizes are
-//! not shown: no insight is better than a misleading one.
-//!
-//! A family that tests every feature, role or flag at once (stick drivers,
-//! role blind spots, flag regressions, flag wins) shows a card only when
-//! its p-value passes the family's Benjamini–Hochberg cutoff at a 5% false
-//! discovery rate ([`crate::stats::fdr_cutoff`], D-109), on top of its
-//! size and lift thresholds: the more candidates, the stricter the test.
-//!
-//! The cards are the board page's. `insights` lists every comparison they
-//! are drawn from instead, without these limits ([`found`], #1149, D-218).
+//! Also what the board reads beside them: the journeys, the flag cohorts
+//! and the funnels.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -22,59 +16,17 @@ use openlens_query::QueryEngine;
 
 mod flags;
 pub mod found;
-mod pages;
 pub(crate) use self::flags::*;
-pub(crate) use self::pages::slow_pages;
 use crate::candidates::Candidate;
 
-/// Smallest group size an insight may rest on.
+/// Smallest group size a comparison of the measures may rest on.
 pub const MIN_GROUP: i64 = 8;
 
-/// One insight card.
-#[derive(Debug, Clone, Serialize)]
-pub struct Insight {
-    /// Kind: stick_driver, value_moment, churn_point, friction, role_blind_spot, release_regression, slow_pages, conversion_driver (#713), subtraction (#1082: the server's board page adds it), unhappy (#1085: `insights` and `next_actions` add it).
-    pub kind: &'static str,
-    /// Headline in plain language.
-    pub title: String,
-    /// The numbers behind it.
-    pub evidence: String,
-    /// What to do about it.
-    pub next_step: String,
-    /// Ranking score (higher first).
-    pub score: f64,
-    /// Feature, role or release the card is about.
-    pub subject: String,
-    /// The card's number for a tag on the board's Features table (#618):
-    /// a stick driver's retention lift (none when nobody without the
-    /// feature stays), a churn point's share of the churned users, a
-    /// blind spot role's adoption, a friction card's finish rate.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub figure: Option<f64>,
-    /// The app outcomes behind the card's feature (#1077, D-171), named
-    /// once the board is computed ([`crate::outcomes::tag`]); none when the
-    /// map declares none or the card is about no feature.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub app_outcomes: Vec<crate::outcomes::Named>,
-    /// Example sessions, at most three: their ids, for their replays and
-    /// `session_digest`. An `unhappy` card's are recorded sessions whose
-    /// latest answer was *Not great* (#1085, D-181); none for the other
-    /// kinds.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub sessions: Vec<String>,
-}
-
-/// Why the board has no (or few) insights yet.
+/// How many people retention can be judged on.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Readiness {
     /// Users old enough to judge retention (first seen before the churn window).
     pub judged_users: i64,
-    /// Needed for retention insights.
-    pub needed: i64,
-}
-
-fn pct(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
 }
 
 fn rows(
@@ -101,11 +53,11 @@ pub(crate) fn cohort_base(src: &str, w: &str, churn: i64) -> String {
     )
 }
 
-/// The tables the board's insight cards read (#452, D-059): the board's
+/// The tables the board's comparisons read (#452, D-059): the board's
 /// people rows (`person_day` for the closed days, the events for the rest,
-/// D-040) and its per-session-day rows (`session_day`, D-047), so no card
+/// D-040) and its per-session-day rows (`session_day`, D-047), so none
 /// scans 90 days of events.
-pub(crate) struct CardRows {
+pub(crate) struct ComparedRows {
     /// People rows of the last 90 days.
     pub people90: String,
     /// People rows of the last 30 days.
@@ -131,19 +83,19 @@ pub(crate) fn rolled_cohort_base(people: &str, churn: i64) -> String {
     )
 }
 
-/// Compute the board's insight cards from its rollup-backed rows (#452,
+/// Compare people and releases from the board's rollup-backed rows (#452,
 /// D-059). Places are features: a person's first week counts the uses of
 /// the days whose first use of the feature falls within 7 days of their
 /// first visit, and a churned user's last place is the feature of their
-/// last event. Also every comparison behind the cards ([`found`]).
+/// last event.
 pub(crate) async fn compute(
     q: &QueryEngine,
     project: &str,
-    tables: &CardRows,
+    tables: &ComparedRows,
     f: &Filters,
     churn: i64,
     successes: &[(String, String)],
-) -> Result<(Vec<Insight>, Readiness, Vec<Candidate>)> {
+) -> Result<(Readiness, Vec<Candidate>)> {
     let q = &q.with_params(&f.params()?);
     let base = rolled_cohort_base(&tables.people90, churn);
     let totals_sql = format!("{base} SELECT count(*) AS n, sum(retained) AS kept FROM cohort");
@@ -208,301 +160,32 @@ pub(crate) async fn compute(
         friction_fut,
     );
 
-    let mut cards = Vec::new();
     let t = rows(totals)?;
     let n_all = t.first().map_or(0, |r| int(r, "n"));
     let kept_all = t.first().map_or(0, |r| int(r, "kept"));
     let readiness = Readiness {
         judged_users: n_all,
-        needed: 2 * MIN_GROUP,
     };
     let early = rows(early)?;
     let mut compared = found::retention(&early, n_all, kept_all);
 
-    // Stick drivers and the value moment. Every feature with both groups
-    // large enough is tested; the drivers are those of the features
-    // passing the family's false discovery cutoff (D-109).
-    if n_all >= 2 * MIN_GROUP {
-        let mut tested: Vec<f64> = Vec::new();
-        let mut found: Vec<(f64, Vec<Insight>)> = Vec::new();
-        let mut features: Vec<String> = early.iter().filter_map(|r| text(r, "feature")).collect();
-        features.sort();
-        features.dedup();
-        for feat in features {
-            let at_least = |k: i64| -> (i64, i64) {
-                early
-                    .iter()
-                    .filter(|r| {
-                        text(r, "feature").as_deref() == Some(feat.as_str())
-                            && int(r, "bucket") >= k
-                    })
-                    .fold((0, 0), |(u, kept), r| {
-                        (u + int(r, "users"), kept + int(r, "kept"))
-                    })
-            };
-            let (with, kept_with) = at_least(1);
-            let (without, kept_without) = (n_all - with, kept_all - kept_with);
-            if with < MIN_GROUP || without < MIN_GROUP {
-                continue;
-            }
-            let (ra, rb) = (
-                kept_with as f64 / with as f64,
-                kept_without as f64 / without as f64,
-            );
-            let Some(p) = crate::stats::two_proportions_from(MIN_GROUP, ra, with, rb, without)
-            else {
-                continue;
-            };
-            tested.push(p);
-            if ra > rb + 0.1 {
-                let mut these = Vec::new();
-                let lift = if rb > 0.0 {
-                    format!("{:.1}×", ra / rb)
-                } else {
-                    "far".into()
-                };
-                these.push(Insight {
-                    kind: "stick_driver",
-                    title: format!("Users who use {feat} in their first week stay {lift} more"),
-                    evidence: format!(
-                        "{} stay with it ({with} users) vs {} without ({without} users)",
-                        pct(ra),
-                        pct(rb)
-                    ),
-                    next_step: format!(
-                        "Bring new users to {feat} during onboarding, and make it easy to find."
-                    ),
-                    score: (ra - rb) * (with.min(without) as f64).sqrt() * 2.0,
-                    subject: feat.clone(),
-                    figure: (rb > 0.0).then_some(ra / rb),
-                    app_outcomes: Vec::new(),
-                    sessions: Vec::new(),
-                });
-                // Value moment: the repetition threshold with the best gap.
-                let mut best: Option<(i64, f64, f64, i64)> = None;
-                for k in [2, 3, 5] {
-                    let (wk, kk) = at_least(k);
-                    let (ok, okk) = (n_all - wk, kept_all - kk);
-                    if wk < MIN_GROUP || ok < MIN_GROUP {
-                        continue;
-                    }
-                    let (a, b) = (kk as f64 / wk as f64, okk as f64 / ok as f64);
-                    if best.is_none_or(|(_, ba, bb, _)| a - b > ba - bb) {
-                        best = Some((k, a, b, wk));
-                    }
-                }
-                if let Some((k, a, b, wk)) = best
-                    && a - b > ra - rb
-                {
-                    these.push(Insight {
-                        kind: "value_moment",
-                        title: format!("Value moment: {feat} {k}+ times in week 1"),
-                        evidence: format!(
-                            "{} of those {wk} users stay, vs {} of everyone else",
-                            pct(a),
-                            pct(b)
-                        ),
-                        next_step: format!(
-                            "Design the first week so new users reach {feat} {k} times."
-                        ),
-                        score: (a - b) * (wk as f64).sqrt() * 2.2,
-                        subject: feat.clone(),
-                        figure: None,
-                        app_outcomes: Vec::new(),
-                        sessions: Vec::new(),
-                    });
-                }
-                found.push((p, these));
-            }
-        }
-        let cut = crate::stats::fdr_cutoff(&tested, crate::stats::FDR);
-        for (p, these) in found {
-            if crate::stats::discovered(cut, p) {
-                cards.extend(these);
-            }
-        }
-    }
-
-    // Churn points: where churned users were last seen, against how many users visit it at all.
+    // Where churned users were last seen, against how many users visit it at all.
     let churned = rows(churned)?;
     let reach = rows(reach)?;
-    let n_churned = n_all - kept_all;
-    compared.extend(found::last_place(&churned, n_churned, &reach));
-    let n_users: i64 = reach.first().map_or(0, |r| int(r, "everyone")).max(1);
-    if n_churned >= MIN_GROUP
-        && let Some(top) = churned.first()
-    {
-        let place = text(top, "place").unwrap_or_default();
-        let share = int(top, "users") as f64 / n_churned as f64;
-        let visits = reach
-            .iter()
-            .find(|r| text(r, "place").as_deref() == Some(place.as_str()))
-            .map_or(0, |r| int(r, "users"));
-        let base_share = visits as f64 / n_users as f64;
-        if share >= 0.25 && share > base_share * 1.2 && int(top, "users") >= MIN_GROUP {
-            cards.push(Insight {
-                kind: "churn_point",
-                title: format!("{} of churned users were last seen in {place}", pct(share)),
-                evidence: format!(
-                    "{} of {n_churned} churned users; only {} of all users ever go there",
-                    int(top, "users"),
-                    pct(base_share)
-                ),
-                next_step: format!(
-                    "Look at what happens in {place}: errors, confusing steps, or a pricing wall."
-                ),
-                score: share * (n_churned as f64).sqrt() * 1.8,
-                subject: place,
-                figure: Some(share),
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            });
-        }
-    }
-
-    // Role blind spots: a feature most roles adopt, one role never touches.
+    compared.extend(found::last_place(&churned, n_all - kept_all, &reach));
+    // Each role against the others, per feature.
     let roles = rows(roles)?;
     let role_users: Vec<(String, i64)> = rows(role_totals)?
         .iter()
         .filter_map(|r| Some((text(r, "role")?, int(r, "users"))))
         .collect();
     compared.extend(found::role_use(&roles, &role_users));
-    let total_role_users: i64 = role_users.iter().map(|(_, n)| n).sum();
-    let mut feats: Vec<String> = roles.iter().filter_map(|r| text(r, "feature")).collect();
-    feats.sort();
-    feats.dedup();
-    // Every role and feature pair is tested; the blind spots are those
-    // passing the family's false discovery cutoff (D-109).
-    let mut tested: Vec<f64> = Vec::new();
-    let mut found: Vec<(f64, Insight)> = Vec::new();
-    for feat in &feats {
-        let used = |role: &str| {
-            roles
-                .iter()
-                .find(|r| {
-                    text(r, "role").as_deref() == Some(role)
-                        && text(r, "feature").as_deref() == Some(feat.as_str())
-                })
-                .map_or(0, |r| int(r, "users"))
-        };
-        let overall: i64 = role_users.iter().map(|(r, _)| used(r)).sum();
-        for (role, n) in &role_users {
-            if *n < MIN_GROUP || role.starts_with("unmatched:") {
-                continue;
-            }
-            let others = total_role_users - n;
-            let others_used = overall - used(role);
-            if others < MIN_GROUP {
-                continue;
-            }
-            let (mine, theirs) = (
-                used(role) as f64 / *n as f64,
-                others_used as f64 / others as f64,
-            );
-            let Some(p) = crate::stats::two_proportions_from(MIN_GROUP, mine, *n, theirs, others)
-            else {
-                continue;
-            };
-            tested.push(p);
-            if theirs >= 0.3 && mine <= theirs * 0.2 {
-                found.push((p, Insight {
-                    kind: "role_blind_spot",
-                    title: format!("{role}s almost never use {feat}"),
-                    evidence: format!("{} of {n} {role}s vs {} of other users", pct(mine), pct(theirs)),
-                    next_step: format!("Do {role}s need {feat}? If yes, surface it in their screens; if no, hide it for them."),
-                    score: (theirs - mine) * (*n as f64).sqrt() * 1.2,
-                    subject: format!("{role}:{feat}"),
-                    figure: Some(mine),
-                    app_outcomes: Vec::new(),
-                    sessions: Vec::new(),
-                }));
-            }
-        }
-    }
-    let cut = crate::stats::fdr_cutoff(&tested, crate::stats::FDR);
-    cards.extend(
-        found
-            .into_iter()
-            .filter(|(p, _)| crate::stats::discovered(cut, *p))
-            .map(|(_, card)| card),
-    );
-
-    // Release regression.
-    let rel = rows(releases)?;
-    compared.extend(found::release(&rel));
-    if let [new, old] = rel.as_slice() {
-        let rate = |r: &Map<String, Value>| int(r, "bad") as f64 / int(r, "sessions").max(1) as f64;
-        let (rn, ro) = (rate(new), rate(old));
-        // The release comparison's error rule, shared with the verdict
-        // (#522, D-067).
-        if crate::verdict::errors_regressed(
-            int(new, "sessions"),
-            int(new, "bad"),
-            int(old, "sessions"),
-            int(old, "bad"),
-        ) {
-            let name = text(new, "release").unwrap_or_default();
-            cards.push(Insight {
-                kind: "release_regression",
-                title: format!(
-                    "Release {name}: sessions with errors went from {} to {}",
-                    pct(ro),
-                    pct(rn)
-                ),
-                evidence: format!(
-                    "{} sessions on {name}, {} on {}",
-                    int(new, "sessions"),
-                    int(old, "sessions"),
-                    text(old, "release").unwrap_or_default()
-                ),
-                next_step: format!(
-                    "Check the errors introduced by {name} (Events page, filter by release)."
-                ),
-                score: (rn - ro) * (int(new, "sessions") as f64).sqrt() * 2.5,
-                subject: name,
-                figure: None,
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            });
-        }
-    }
-
-    // Friction: started a feature, rarely reached its success event.
+    compared.extend(found::release(&rows(releases)?));
+    // The people who start a feature and reach its success event.
     if let Some(fr) = friction {
-        let fr = fr?.rows;
-        compared.extend(found::finish(&fr, successes));
-        for r in fr {
-            let (feat, started, done) = (
-                text(&r, "feature").unwrap_or_default(),
-                int(&r, "started"),
-                int(&r, "succeeded"),
-            );
-            if !successes.iter().any(|(k, _)| *k == feat) || started < MIN_GROUP {
-                continue;
-            }
-            let rate = done as f64 / started as f64;
-            if rate < 0.5 {
-                cards.push(Insight {
-                    kind: "friction",
-                    title: format!("Only {} of users who start {feat} finish it", pct(rate)),
-                    evidence: format!(
-                        "{done} of {started} users reached its success event in 30 days"
-                    ),
-                    next_step: format!(
-                        "Walk through {feat} as a new user: find the step where people give up."
-                    ),
-                    score: (1.0 - rate) * (started as f64).sqrt(),
-                    subject: feat,
-                    figure: Some(rate),
-                    app_outcomes: Vec::new(),
-                    sessions: Vec::new(),
-                });
-            }
-        }
+        compared.extend(found::finish(&fr?.rows, successes));
     }
-
-    cards.sort_by(|a, b| b.score.total_cmp(&a.score));
-    Ok((cards, readiness, compared))
+    Ok((readiness, compared))
 }
 
 /// A frequent path into a success event.
@@ -725,95 +408,6 @@ pub(crate) fn valid_flag(k: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
-/// Cards for flags whose cohort clearly differs from everyone else. The
-/// error p-values of the flags shown are one family and their task
-/// p-values another, each held to its false discovery cutoff (D-109).
-pub(crate) fn flag_cards(cohorts: &[FlagCohort]) -> Vec<Insight> {
-    let mut cards = Vec::new();
-    let judged: Vec<&FlagCohort> = cohorts
-        .iter()
-        .filter(|c| c.with.users >= MIN_GROUP && c.without.users >= MIN_GROUP)
-        .collect();
-    let cutoff = |pick: fn(&FlagCohort) -> Option<f64>| {
-        let ps: Vec<f64> = judged.iter().filter_map(|c| pick(c)).collect();
-        crate::stats::fdr_cutoff(&ps, crate::stats::FDR)
-    };
-    let (cut_errors, cut_value) = (cutoff(|c| c.p_errors), cutoff(|c| c.p_value));
-    let sig =
-        |cut: Option<f64>, p: Option<f64>| p.is_some_and(|p| crate::stats::discovered(cut, p));
-    for c in judged {
-        let (w, o) = (&c.with, &c.without);
-        if w.error_rate > o.error_rate * 1.5
-            && w.error_rate - o.error_rate > 0.03
-            && sig(cut_errors, c.p_errors)
-        {
-            cards.push(Insight {
-                kind: "flag_regression",
-                title: format!(
-                    "Flag {}: sessions with errors {} vs {} without it",
-                    c.flag,
-                    pct(w.error_rate),
-                    pct(o.error_rate)
-                ),
-                evidence: format!(
-                    "{} users / {} sessions with the flag, {} / {} without (p = {:.3})",
-                    w.users,
-                    w.sessions,
-                    o.users,
-                    o.sessions,
-                    c.p_errors.unwrap_or(1.0)
-                ),
-                next_step: format!(
-                    "Hold the {} rollout and check its errors (Events, filter $error).",
-                    c.flag
-                ),
-                score: (w.error_rate - o.error_rate) * (w.sessions as f64).sqrt() * 2.5,
-                subject: c.flag.clone(),
-                figure: None,
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            });
-        } else if let (Some(wr), Some(or)) = (w.value.rate, o.value.rate)
-            && wr - or >= crate::verdict::MIN_MOVE
-            && sig(cut_value, c.p_value)
-        {
-            // The value number (D-165): more started tasks completed, or
-            // more sessions with a completed task without success events.
-            let what = if w.value.completion {
-                "task completion"
-            } else {
-                "sessions with a completed task"
-            };
-            cards.push(Insight {
-                kind: "flag_win",
-                title: format!(
-                    "Flag {}: {what} {} vs {} without it",
-                    c.flag,
-                    pct(wr),
-                    pct(or)
-                ),
-                evidence: format!(
-                    "{} of {} vs {} of {} ({} vs {} users, p = {:.3})",
-                    w.value.completed,
-                    w.value.started,
-                    o.value.completed,
-                    o.value.started,
-                    w.users,
-                    o.users,
-                    c.p_value.unwrap_or(1.0)
-                ),
-                next_step: format!("Widen the {} rollout and keep watching errors.", c.flag),
-                score: (wr - or) * (w.users as f64).sqrt() * 2.5,
-                subject: c.flag.clone(),
-                figure: None,
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            });
-        }
-    }
-    cards
-}
-
 /// One step of a funnel.
 #[derive(Debug, Clone, Serialize)]
 pub struct FunnelStep {
@@ -910,49 +504,4 @@ pub(crate) async fn funnels(
         out.push(Funnel { feature, steps });
     }
     Ok(out)
-}
-
-/// A card for the biggest drop-off in a funnel with enough users.
-pub(crate) fn funnel_cards(funnels: &[Funnel]) -> Vec<Insight> {
-    let mut cards = Vec::new();
-    for fun in funnels {
-        let Some(first) = fun.steps.first() else {
-            continue;
-        };
-        if first.users < MIN_GROUP {
-            continue;
-        }
-        let worst = fun
-            .steps
-            .windows(2)
-            .map(|w| {
-                (
-                    w[1].event.clone(),
-                    w[0].event.clone(),
-                    if w[0].users > 0 {
-                        1.0 - w[1].users as f64 / w[0].users as f64
-                    } else {
-                        0.0
-                    },
-                    w[0].users,
-                )
-            })
-            .max_by(|a, b| a.2.total_cmp(&b.2));
-        if let Some((to, from, drop, base)) = worst
-            && drop >= 0.4
-        {
-            cards.push(Insight {
-                kind: "funnel_drop",
-                title: format!("{}: {} of users stop between {from} and {to}", fun.feature, pct(drop)),
-                evidence: format!("{base} reached {from}; {} of the {} who started finished", pct(fun.steps.last().map_or(0.0, |s| s.conversion)), first.users),
-                next_step: format!("Look at the {from} → {to} step of {}: what is missing, slow or confusing there?", fun.feature),
-                score: drop * (base as f64).sqrt() * 1.4,
-                subject: format!("{}:{to}", fun.feature),
-                figure: None,
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            });
-        }
-    }
-    cards
 }

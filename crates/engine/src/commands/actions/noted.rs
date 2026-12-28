@@ -7,7 +7,8 @@ use openlens_featuremap::FeatureMap;
 use openlens_meta::Meta;
 
 use super::Finding;
-use crate::findings::{self, Kind, Priority};
+use crate::commands::tickets::Parts;
+use crate::findings::{self, Kind};
 
 /// The kind of these actions.
 pub(crate) const KIND: &str = "finding";
@@ -69,12 +70,8 @@ pub(super) fn all(
                 title,
                 evidence,
                 links: vec![page(pid, f)],
-                impact: match f.latest.said.priority {
-                    Some(Priority::High) => 1.0,
-                    Some(Priority::Medium) => 0.6,
-                    Some(Priority::Low) | None => 0.3,
-                },
-                confidence: 1.0,
+                priority: f.latest.said.priority,
+                written: Some(f.latest.at.clone()),
                 app_outcomes: outcomes(map, f),
             }
         })
@@ -87,27 +84,53 @@ pub(crate) fn feature(meta: &Meta, pid: &str, id: &str) -> Option<String> {
     (f.kind == Kind::Feature).then_some(f.subject)
 }
 
+/// What `tickets.draft` writes for release `release` of `env`, from the
+/// open finding that says it regressed: any release, the newest or not.
+pub(crate) fn regressed(
+    meta: &Meta,
+    pid: &str,
+    base: &str,
+    (env, release): (&str, &str),
+) -> Result<Parts, String> {
+    let all = findings::open(meta, pid)?;
+    let f = findings::on(&all, Kind::Release, release, env).ok_or(
+        "No open finding is about this release. Record what you conclude with `record_finding` (kind `release`, conclusion `regressed`), then draft again.",
+    )?;
+    if f.latest.said.conclusion != "regressed" {
+        return Err(format!(
+            "The open finding on this release says {}, not regressed. Draft it with kind `finding` and subject {}, or revise it first.",
+            findings::words(&f.latest.said.conclusion),
+            f.id
+        ));
+    }
+    let (headline, evidence) = said(f);
+    let step = f.latest.said.next_step.as_deref();
+    Ok((
+        format!("Fix the regression of {release}"),
+        headline,
+        evidence,
+        vec![
+            format!("Releases: {base}/releases?env={env}"),
+            format!("Focus board: {base}"),
+        ],
+        None,
+        format!(
+            "If we fix what {release} broke{}, the finding no longer holds and can be closed.",
+            step.map_or_else(String::new, |s| format!(" ({s})"))
+        ),
+    ))
+}
+
 /// What `tickets.draft` writes for the finding `id`: title, problem,
 /// evidence, links, metric and hypothesis. `base` is the project's
 /// address.
-#[allow(clippy::type_complexity)]
 pub(crate) fn draft(
     meta: &Meta,
     pid: &str,
     map: &Option<(FeatureMap, i64)>,
     base: &str,
     id: &str,
-) -> Result<
-    (
-        String,
-        String,
-        Vec<String>,
-        Vec<String>,
-        Option<String>,
-        String,
-    ),
-    String,
-> {
+) -> Result<Parts, String> {
     let gone = || "This finding is not open any more.".to_owned();
     let f = findings::one(meta, pid, id.parse().map_err(|_| gone())?)?
         .filter(|f| f.closed.is_none())

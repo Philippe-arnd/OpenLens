@@ -42,11 +42,11 @@ pub(crate) const KPI: &[(&str, &str)] = &[
     ),
     (
         "Task completion",
-        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. Against the same length before, or the previous release when one release is picked. Tasks per session is shown on the Releases page, not judged (D-165).",
+        "Started tasks that were completed, over the board's period (the last 7 days by default): a session that uses a feature with a success event starts one task, completed when it reaches that event. A session counts 30 minutes after its last event. Against the same length before, or the previous release when one release is picked. Tasks per session is shown on the Releases page, not judged (D-165).",
     ),
     (
         "Sessions with a completed task",
-        "Share of the board's period's sessions (the last 7 days by default) with a feature use. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
+        "Share of the board's period's sessions (the last 7 days by default) with a feature use. A session counts 30 minutes after its last event. Shown instead of task completion when the feature map declares no success event: add one to a feature to measure completion.",
     ),
     (
         "Sessions with errors",
@@ -179,10 +179,6 @@ pub(crate) const COLUMNS: &[(&str, &str)] = &[
     (
         "Signup rate",
         "Accounts created out of visitors and accounts: a lower bound, since a visitor who signs up on another device is not linked.",
-    ),
-    (
-        "Rank",
-        "Impact × confidence, from 0 to 1, with a fixed formula per kind of finding: a regressed release ranks highest, then missed goals, errors that hit many users, and insight cards.",
     ),
     (
         "Rage clicks",
@@ -577,7 +573,7 @@ mod tests {
     fn every_tile_has_a_definition() {
         let sources = [
             include_str!("board/mod.rs"),
-            include_str!("board/focus.rs"),
+            include_str!("board/findings.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
             include_str!("vitals.rs"),
@@ -622,7 +618,7 @@ mod tests {
                     );
                 }
             }
-            // (kpi_to(&detail_url(.., "/path", f), "Label", "Question", k, alert)): the board (#543, #616)
+            // (kpi_to(&detail_url(.., "/path", f), "Label", "Question", k, curve)): the board (#543, #616)
             for call in src.split("(kpi_to(").skip(1) {
                 let label = call
                     .split('"')
@@ -678,7 +674,7 @@ mod tests {
     fn every_metric_column_has_a_definition() {
         let sources = [
             include_str!("board/mod.rs"),
-            include_str!("board/focus.rs"),
+            include_str!("board/findings.rs"),
             include_str!("board/tiles.rs"),
             include_str!("board/charts.rs"),
             include_str!("vitals.rs"),

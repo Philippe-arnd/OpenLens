@@ -198,7 +198,7 @@ impl Command for Propose {
     async fn run<H: Host>(host: &H, _: &Caller, input: ProposeInput) -> Result<Action, Error> {
         let options = options(&input.options)?;
         let p = project(host, &input.project).await?;
-        let (all, tracked, _) = everything(host, &p).await?;
+        let Everything { all, tracked, .. } = everything(host, &p).await;
         let a = find(all, &input.id)?;
         if a.state == State::Dismissed {
             return Err(Error::Invalid(

@@ -78,7 +78,8 @@ pub enum Measure {
     /// A job's last run, in percent of its usual duration.
     JobTime,
     /// Share of the sessions that used a feature and reached its success
-    /// event, in percent.
+    /// event, in percent. Read 30 minutes late: a session counts once it is
+    /// over (D-252).
     Completion,
     /// Share of the sessions that used a feature and met no error on its
     /// pages, in percent.

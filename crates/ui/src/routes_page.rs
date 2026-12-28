@@ -244,7 +244,7 @@ pub fn routes_page(p: &ProjectInfo<'_>, b: &Board, f: &Filters, r: &Routes) -> M
                     strong { (compact(r.requests)) } " requests · "
                     strong { (pct(r.errors as f64 / r.requests.max(1) as f64)) } " answered 5xx · "
                     @match previous {
-                        Some(prev) => "each next to its value in " (prev),
+                        Some(prev) => { "each next to its value in " (prev) }
                         None => span.muted { "no earlier release with route stats to compare with" },
                     }
                 }

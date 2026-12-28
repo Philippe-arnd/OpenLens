@@ -61,20 +61,42 @@ pub(crate) async fn compute(
         project: project.id.clone(),
         environment: Some("production".into()),
     };
-    if let Ok(r) = List::run(state, &Caller::default(), input).await {
+    let releases = List::run(state, &Caller::default(), input).await.ok();
+    if let Some(r) = &releases {
         let now = Utc::now();
-        d.releases = openlens_engine::release_lines(&r, now);
-        d.release_week = openlens_engine::release_week(&r, now);
+        d.releases = openlens_engine::release_lines(r, now);
+        d.release_week = openlens_engine::release_week(r, now);
     }
-    // Where people struggled, accounts and feedback (#1064).
+    // What the owner and their agent concluded (#1148, D-212), with what
+    // changed since when the releases could be read.
+    let (meta, id) = (state.meta.clone(), project.id.clone());
+    let production = openlens_engine::releases::PRODUCTION;
+    let mut said = tokio::task::spawn_blocking(move || {
+        openlens_engine::analysed::read(&meta, &id, production)
+    })
+    .await
+    .unwrap_or_else(|e| openlens_engine::analysed::Analysed {
+        unavailable: Some(e.to_string()),
+        ..Default::default()
+    });
+    if let Some(r) = &releases {
+        let seen: Vec<(String, String)> = r
+            .releases
+            .iter()
+            .filter(|x| x.environment == production && x.events > 0)
+            .map(|x| (x.release.clone(), x.first_seen.clone()))
+            .collect();
+        openlens_engine::findings::set_changed(&mut said.findings, production, &seen, &r.timezone);
+    }
+    d.set_findings(said, Utc::now());
+    // The frictions, accounts and feedback (#1064).
     openlens_engine::digest_week::add_week(state, &project.id, &mut d).await;
     let md =
         openlens_engine::digest_markdown(&project.name, &format!("{base}/p/{}", project.id), &d);
     Ok((d, md))
 }
 
-/// The caller's projects in the portfolio's order (#717): what needs
-/// attention first, then activity.
+/// The caller's projects in the portfolio's order (#717).
 pub(crate) async fn ordered(
     state: &AppState,
     caller: &Caller,

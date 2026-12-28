@@ -445,7 +445,7 @@ pub async fn feedback(
 }
 
 /// Feedbacks of the last 7 days per feature key, the most first: the
-/// "N feedback this week" of the board's insight cards.
+/// "N feedback this week" of the board's findings.
 pub async fn feedback_week(
     q: &QueryEngine,
     project: &str,

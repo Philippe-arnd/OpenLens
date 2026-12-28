@@ -12,6 +12,7 @@ use openlens_query::QueryEngine;
 use super::SESSION_USER;
 use crate::board_people;
 use crate::board_sessions::SessionRows;
+use crate::session_over::still;
 use crate::verdict::{FeatureUse, Side, VitalP75};
 use crate::{Filters, Result, Span, float, int, lookups, source, text};
 
@@ -70,8 +71,9 @@ pub(super) async fn read(
         "(SELECT d.session_id AS session_id, {SESSION_USER} AS uid, \
           min(d.first_ts) AS t0, sum(d.n) AS n, \
           date_part('epoch', max(d.last_ts)) - date_part('epoch', min(d.first_ts)) AS secs, \
-          sum(d.errors) AS errors, sum(d.tasks) AS tasks \
-          FROM {rows} WHERE d.release IS NOT NULL GROUP BY d.session_id) s"
+          sum(d.errors) AS errors, sum(d.tasks) AS tasks, {still} AS still \
+          FROM {rows} WHERE d.release IS NOT NULL GROUP BY d.session_id) s",
+        still = still("d.last_ts", now)
     );
     let (lo, hi) = (at(from), at(to));
     let within = format!("s.t0 >= {lo} AND s.t0 < {hi}");
@@ -79,7 +81,8 @@ pub(super) async fn read(
         "SELECT count(DISTINCT s.uid) AS users, count(*) AS sessions, \
          sum(CASE WHEN s.n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN s.errors > 0 THEN 1 ELSE 0 END) AS bad, \
-         sum(CASE WHEN s.tasks > 0 THEN 1 ELSE 0 END) AS with_task, sum(s.tasks) AS tasks, \
+         sum(CASE WHEN s.still = 0 THEN 1 ELSE 0 END) AS ended, \
+         sum(CASE WHEN s.tasks > 0 AND s.still = 0 THEN 1 ELSE 0 END) AS with_task, sum(s.tasks) AS tasks, \
          avg(CASE WHEN s.n > 1 THEN s.secs END) AS avg_secs \
          FROM {started} WHERE {within}"
     );
@@ -105,7 +108,7 @@ pub(super) async fn read(
              sum(CASE WHEN {task} THEN 1 ELSE 0 END) AS ok, {still} AS still \
              FROM {src} WHERE {w}{skip} AND session_id IS NOT NULL \
              AND feature IS NOT NULL GROUP BY session_id, release, feature, date",
-            still = super::still(now)
+            still = still("timestamp", now)
         );
         if let Some(rw) = rolled {
             fr.push_str(&format!(

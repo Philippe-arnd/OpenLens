@@ -21,6 +21,8 @@ pub mod adjust;
 pub mod agent_visitors;
 /// What becomes of the AI features' answers (#1101, D-221).
 pub mod ai_outcomes;
+/// The findings as pages show them (#1148, D-212).
+pub mod analysed;
 /// Comparisons that may be read at any time (#1095, D-243).
 pub mod anytime;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
@@ -150,11 +152,13 @@ pub mod runtime;
 pub mod searches;
 /// One recorded session as a short list of moments (#961, D-154).
 pub mod session_digest;
+mod session_over;
 mod sim;
 pub mod slo;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).
 pub mod subtraction;
+mod task_value;
 mod tasks;
 pub mod teams;
 pub mod tracking;
@@ -181,7 +185,7 @@ pub use board_window::{BoardWindow, Period, ReleaseMarker};
 pub use churn::{ChurnLine, ChurnReport, QuietUser, churn};
 pub use digest::{
     Delta, Digest, DigestSection, MapChange, MapStatus, RELEASE_LINES, digest, digest_markdown,
-    digests_markdown, mark_map_changes, release_lines, release_week,
+    digests_markdown, mark_map_changes, older_findings, release_lines, release_week,
 };
 pub use errors::{
     ErrorGroup, FailedRequests, LINKED_MAX, LinkedSession, Origin, ReachSplit, error_groups,
@@ -193,7 +197,7 @@ pub use feature_paths::{FeaturePaths, RoleMatrix, feature_paths, role_matrix};
 pub use feature_signals::{FeatureRow, Signal};
 pub use flows::{Flow, FlowLink, FlowQuery, flows};
 pub use inforce::{History, MapAt};
-pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Insight, Journey, Readiness};
+pub use insights::{CohortStats, FlagCohort, Funnel, FunnelStep, Journey, Readiness};
 pub use mapdays::feature_relations;
 pub use maphealth::{FeatureContext, MapHealth, feature_context, map_health, map_health_in};
 pub use pages::{
@@ -206,6 +210,7 @@ pub use reads::MapLive;
 pub use relations::Relation;
 pub use replay_rate::{ReplayRate, replay_rate};
 pub use revenue::{Money, Revenue, revenue};
+pub use task_value::TaskValue;
 pub use tasks::{RetentionRow, RetentionTrend, TaskTime, Trend, retention_trend};
 pub use variants::*;
 pub use vital_parts::{Culprit, DeviceVital};
@@ -502,57 +507,6 @@ pub struct Sessions {
     pub value: TaskValue,
 }
 
-/// The value number of a period or a release (#1034, D-165).
-///
-/// With success events in the map, it is the **task completion rate**: a
-/// task is started by a session that uses a feature with a success event
-/// (one per session and feature), and completed when that session reaches
-/// the feature's success event. Without success events, it is the **share
-/// of sessions with a completed task** (any feature use), the release
-/// verdict's unit. Both are proportions, judged with the two-proportion
-/// test.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
-pub struct TaskValue {
-    /// Tasks started, or sessions without success events.
-    pub started: i64,
-    /// Of those, completed (sessions with a completed task without success
-    /// events).
-    pub completed: i64,
-    /// Whether this is the task completion rate (the map declares success
-    /// events) rather than the share of sessions with a completed task.
-    pub completion: bool,
-    /// `completed / started`; none with nothing started.
-    pub rate: Option<f64>,
-    /// The 95% range of `rate` (#1097, D-240).
-    pub rate_range: Option<ranges::Range>,
-}
-
-impl TaskValue {
-    /// From its counts.
-    #[must_use]
-    pub fn new(started: i64, completed: i64, completion: bool) -> Self {
-        let started = started.max(0);
-        let completed = completed.clamp(0, started);
-        Self {
-            started,
-            completed,
-            completion,
-            rate: (started > 0).then_some(completed as f64 / started as f64),
-            rate_range: ranges::Range::of(completed, started),
-        }
-    }
-
-    /// What it is, as a tile or a check names it.
-    #[must_use]
-    pub fn label(&self) -> &'static str {
-        if self.completion {
-            "Task completion"
-        } else {
-            "Sessions with a completed task"
-        }
-    }
-}
-
 /// One Web Vital at p75.
 #[derive(Debug, Clone, Serialize)]
 pub struct Vital {
@@ -638,7 +592,7 @@ pub struct ReleaseRow {
     pub value: TaskValue,
 }
 
-/// Everything the Focus board shows (M1 subset; insight cards come in M3).
+/// Everything the Focus board shows.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Board {
     /// Solo (2 identified users at most over 30 days) or normal (#1002, D-160).
@@ -718,14 +672,13 @@ pub struct Board {
     /// the card next to the usage chart.
     #[serde(skip)]
     pub in_flight: commands::in_flight::InFlight,
-    /// Set by the server (#718): feedbacks of the last 7 days per feature
-    /// key, for "N feedback this week" on the insight cards. Counts only.
+    /// Set at each serving (#1148): the open findings and last analysis.
+    pub analysed: analysed::Analysed,
+    /// Set by the server (#718): feedbacks of the last 7 days per feature.
     #[serde(skip)]
     pub feedback_week: Vec<(String, i64)>,
     /// Set by the server with the board (#1060): the friction groups
-    /// across recorded sessions of the last 14 days that rank among the
-    /// insights (D-155, [`frictions::card_groups`]); none when they were
-    /// not read (not the same as none found).
+    /// ([`commands::frictions::board_groups`]); none when they were not read.
     #[serde(skip)]
     pub frictions: Option<Vec<frictions::Group>>,
     /// Set by the server with the board (#1060): the active accounts,
@@ -739,8 +692,8 @@ pub struct Board {
     /// Environments seen; the server keeps the ones to offer
     /// ([`environments::offered`], #802).
     pub environments: Vec<String>,
-    /// Every comparison behind the insight cards, without their limits,
-    /// for `insights` (#1149, D-218).
+    /// Every comparison made with the board, for `insights` and
+    /// `tickets.draft` (#1149, D-218).
     #[serde(skip)]
     pub compared: candidates::Compared,
     /// Set by the server (#802): hosts stored as `unknown` that no rule
@@ -766,9 +719,7 @@ pub struct Board {
     /// tag of the Features table reads it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quiet: Vec<(String, &'static str)>,
-    /// Ranked insight cards (at most 7).
-    pub insights: Vec<Insight>,
-    /// How close the project is to retention insights.
+    /// How many people retention can be judged on.
     pub readiness: Readiness,
     /// Frequent paths into each feature's success event.
     pub journeys: Vec<Journey>,

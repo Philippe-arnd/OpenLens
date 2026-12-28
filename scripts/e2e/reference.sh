@@ -9,7 +9,7 @@
 # a shields.io endpoint badge to $RUNNER_TEMP/badges/wiring.json that Pages
 # publishes for the README: seconds from `init` to a pushed, lint-clean map
 # (the agent's part), seconds to a green `verify`, features wired, and
-# insight cards on the board's first display.
+# comparisons ready at first login.
 set -euo pipefail
 CLI=./target/debug/openlens-cli
 port=3101
@@ -36,18 +36,20 @@ for app in notes-ssr tasks-spa; do
   jq -e '.ok == true and ([.features[] | .events_last_day > 0] | all)' <<<"$report" > /dev/null \
     || { echo "::error::$app: verify is not green"; echo "$report"; exit 1; }
   green=$(date +%s)
-  insights=$(curl -fs -H "authorization: Bearer $OPENLENS_TOKEN" \
-    "$OPENLENS_SERVER/api/projects/$project/board" | jq '.insights | length')
+  comparisons=$(curl -fs -H "authorization: Bearer $OPENLENS_TOKEN" \
+    "$OPENLENS_SERVER/api/projects/$project/insights" | jq '.compared')
   results+=("$(jq -cn --arg app "$app" --argjson wire $((wired - start)) --argjson verify $((green - start)) \
-    --argjson insights "$insights" --argjson report "$report" \
-    '{app: $app, wire_seconds: $wire, verify_seconds: $verify, features: ($report.features | length), insights: $insights}')")
+    --argjson comparisons "$comparisons" --argjson report "$report" \
+    '{app: $app, wire_seconds: $wire, verify_seconds: $verify, features: ($report.features | length), comparisons: $comparisons}')")
   port=$((port + 1))
 done
+# The journeys exported from the app, walked as its own tests (#1093).
+node --test examples/notes-ssr/e2e/journeys.test.mjs
 echo "reference apps: green"
 printf '%s\n' "${results[@]}" | jq -s --arg date "$(date -u +%F)" --arg commit "${GITHUB_SHA:-local}" \
   '{date: $date, commit: $commit, apps: .}' > "$RUNNER_TEMP/reference.json"
 mkdir -p "$RUNNER_TEMP/badges"
 jq '{schemaVersion: 1, label: "agent wiring",
-     message: "\(([.apps[].wire_seconds] | max)) s · \([.apps[].features] | add) features · \([.apps[].insights] | min) insights at first login",
+     message: "\(([.apps[].wire_seconds] | max)) s · \([.apps[].features] | add) features · \([.apps[].comparisons] | min) comparisons at first login",
      color: "brightgreen"}' "$RUNNER_TEMP/reference.json" > "$RUNNER_TEMP/badges/wiring.json"
 jq -c . "$RUNNER_TEMP/reference.json"

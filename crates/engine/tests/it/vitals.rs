@@ -69,13 +69,19 @@ async fn vitals_rank_the_worst_page_and_lead_with_its_cause() {
     let fcp = v.iter().find(|r| r.name == "FCP").unwrap();
     assert!(fcp.p75.is_none() && fcp.worst_pages.is_empty() && !fcp.actions.is_empty());
 
-    // The board explains the same vital, and the card names its first action.
+    // The board explains the same vital, with the same first action.
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
     let why = b.vitals_why.iter().find(|r| r.name == "LCP").unwrap();
     assert_eq!(why.first_action(), lcp.first_action());
     assert!(b.vitals_why.iter().all(|r| r.rating != "good"));
-    let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
-    assert!(card.next_step.contains(lcp.first_action().unwrap()));
+    // Its p75 is compared with the public limit of poor.
+    let on = b.comparisons();
+    let c = on
+        .iter()
+        .find(|c| c.kind == "vital" && c.subject == "LCP")
+        .unwrap();
+    let p75 = b.vitals.iter().find(|v| v.name == "LCP").unwrap().p75;
+    assert_eq!((c.a.value, c.b.value), (p75, 4000.0), "{c:?}");
 }
 
 /// A new SDK: `/pricing`'s hero image starts downloading late (the server
@@ -117,9 +123,6 @@ async fn a_late_hero_image_is_named_with_preload_first() {
     // Phones are slower than desktops here.
     assert_eq!(lcp.devices[0].device, "phone");
     assert!(lcp.devices[0].p75 > lcp.devices.last().unwrap().p75);
-    // The card points at the element too.
-    let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
-    assert!(card.next_step.contains("img.cover"), "{}", card.next_step);
 }
 
 /// Half the LCPs carry no device class (#1008): they get an `unknown` row
@@ -180,7 +183,7 @@ async fn a_page_painted_only_when_shown_does_not_move_the_p75() {
 }
 
 /// Slow first bytes spent setting up cold connections (#958): the largest
-/// part is the connection, and the card says it with its numbers. An older
+/// part is the connection, and the board says it with its numbers. An older
 /// SDK without the parts gets no part at all, only "unknown".
 #[tokio::test]
 async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
@@ -200,12 +203,9 @@ async fn a_slow_first_byte_on_cold_connections_is_not_blamed_on_the_app() {
     assert_eq!(b.networks[0].network, "4g");
     assert_eq!(b.median_rtt_ms, Some(50.0));
     let b = board(&q, "p", &Filters::default(), None).await.unwrap();
-    let card = b.insights.iter().find(|i| i.kind == "slow_pages").unwrap();
-    assert!(
-        card.evidence.contains("connection setup"),
-        "{}",
-        card.evidence
-    );
+    let why = b.vitals_why.iter().find(|r| r.name == "TTFB").unwrap();
+    let said = why.ttfb.as_ref().unwrap().sentence();
+    assert!(said.contains("connection setup"), "{said}");
 
     let (_o, old) = seed(&[("/", &[("TTFB", 2500.0, "")])]);
     let v = openlens_engine::vitals(&old, "p", &Filters::default(), None)

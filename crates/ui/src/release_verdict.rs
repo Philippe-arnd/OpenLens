@@ -1,6 +1,6 @@
 //! A release compared, by layer (#615, #623, #1145): the measures of
 //! Browser, Backend and Features, each before and now with its interval
-//! and its samples, on the board's lead and on the Releases page; and on
+//! and its samples, beside the board's finding on it and on the Releases page; and on
 //! the Releases page, what the owner or their agent concluded, and the
 //! routes with their top server error and the browser sessions that made
 //! the request (#593 C). Nothing here says a measure is better or worse.
@@ -15,9 +15,10 @@ use openlens_engine::verdict_backend::{ComparedRoute, LatestCompared};
 /// A conclusion as a tag: the word, a tone, and an icon so that the colour
 /// is never the only signal.
 pub(crate) fn conclusion_tag(word: &str) -> Markup {
-    let (class, glyph) = match word {
-        "healthy" => ("tag tone-good", Some("task")),
-        "regressed" => ("tag tone-bad", Some("down")),
+    let (class, glyph) = match openlens_engine::analysed::tone(word) {
+        "good" => ("tag tone-good", Some("task")),
+        "bad" => ("tag tone-bad", Some("down")),
+        "warn" => ("tag tone-warn", None),
         _ => ("tag", None),
     };
     html! { span class=(class) { @if let Some(g) = glyph { (icon(g)) } (word.replace('_', " ")) } }

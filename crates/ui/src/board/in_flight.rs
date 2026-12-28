@@ -244,7 +244,7 @@ fn confidence(p: Option<f64>) -> Markup {
 mod tests {
     use super::*;
     use openlens_engine::commands::in_flight::Suggestion;
-    use openlens_engine::{CohortStats, FlagCohort, Insight};
+    use openlens_engine::{CohortStats, FlagCohort};
 
     /// The card's three rows, in order.
     fn rows(html: &str) -> Vec<String> {
@@ -271,25 +271,7 @@ mod tests {
         }
         assert_eq!(r.matches(r#"class="btn sm""#).count(), 3, "{r}");
         assert!(!r.contains('%') && !r.contains("<ul"), "{r}");
-        // With a card on the board, nothing offers to create a ticket
-        // (D-166): the agent files it.
-        let b = Board {
-            insights: vec![Insight {
-                kind: "churn_point",
-                title: "t".into(),
-                evidence: String::new(),
-                next_step: String::new(),
-                score: 1.0,
-                subject: "billing".into(),
-                figure: None,
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            }],
-            ..Board::default()
-        };
-        let html = card(&b);
-        let rs = rows(&html);
-        let r = &rs[0];
+        // Nothing offers to create a ticket (D-166): the agent files it.
         assert!(!r.contains("/tickets/new"), "{r}");
         // A share link keeps the sentence and drops the actions.
         let shared = render_shared(|| in_flight("p1", &b)).into_string();

@@ -323,8 +323,8 @@ pub(super) enum Command {
     Handbook(crate::handbook::HandbookArgs),
     /// The subtraction review (#1082, JSON): what each feature costs (the
     /// releases that changed its code) against what it gives (use,
-    /// success, accounts, revenue), the features to retire or simplify
-    /// first.
+    /// success, accounts, revenue, who stayed) and what was concluded of
+    /// it. No verdict.
     Subtraction(crate::subtraction::SubtractionArgs),
     #[command(flatten)]
     Signals(signals::SignalsCmd),
@@ -383,9 +383,10 @@ pub(super) enum Command {
     /// Where this server's setup stands (#779): the Get started steps, each
     /// project's wiring, the next step and what to propose to the user.
     Onboarding,
-    /// What to work on next (#715): findings ranked by impact ×
-    /// confidence, each with its id and state (new, proposed,
-    /// needs_evidence, approved, shipped, learned).
+    /// What to work on next (#715): the findings that call for an action,
+    /// by the priority their author gave, each with its id and state (new,
+    /// proposed, needs_evidence, approved, shipped, learned), and when the
+    /// app was last analysed.
     NextActions {
         /// Project id.
         #[arg(long, default_value = "default")]

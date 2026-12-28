@@ -1,17 +1,42 @@
-//! `board.insights` (#1149, D-218): the comparisons behind the board's
-//! cards, the frictions of the recorded sessions, what the *Not great*
+//! `board.insights` (#1149, D-218): the comparisons made with the
+//! board, the frictions of the recorded sessions, what the *Not great*
 //! sessions met, and the server routes and outgoing hosts over the weeks.
 //! Every one is a candidate with its numbers; the caller filters and
 //! judges. The rules are in [`crate::candidates`].
 
+use openlens_meta::Project;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::views::{as_value, board_of, insights};
 use super::{Access, Caller, Command, Error, Host};
-use crate::Filters;
 use crate::candidates::{Candidate, Compared, Pick, pick};
 use crate::insights::found::{KINDS, PEOPLE};
+use crate::{Board, Filters};
+
+/// The comparisons of `kind` ([`KINDS`]) on `subject`, over the default
+/// windows of production, the least likely by chance first: `b` is its
+/// board. Only what the kind comes from is read.
+pub(super) async fn on<H: Host>(
+    host: &H,
+    p: &Project,
+    b: &Board,
+    (kind, subject): (&str, &str),
+) -> Result<Vec<Candidate>, Error> {
+    let f = Filters::default();
+    let all = match kind {
+        "friction" => super::frictions::candidates(host, p, &f.environment, None).await?,
+        "unhappy" => crate::unhappy::read::candidates(host, p, &f).await?.0,
+        "route" | "dependency" => {
+            crate::routes::drift::candidates(host.query(), &p.id, &f.environment)
+                .await
+                .map_err(|e| Error::Unavailable(e.to_string()))?
+        }
+        _ => b.comparisons().into_iter().cloned().collect(),
+    };
+    let on = |c: &Candidate| c.kind == kind && c.subject == subject;
+    Ok(Compared::of(all.into_iter().filter(on).collect()).list)
+}
 
 /// The input of `board.insights`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,8 +124,6 @@ impl Command for Insights {
             }
         }
         if let Some(r) = v["readiness"].as_object_mut() {
-            // What the board's cards need is not a limit here.
-            r.remove("needed");
             r.insert("unhappy".to_owned(), as_value(&ready)?);
         }
         if !unavailable.is_empty() {

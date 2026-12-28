@@ -1,4 +1,5 @@
-//! The next action of a route slowing down over weeks (#771, D-121).
+//! What a ticket about a route slowing down over weeks says (#771,
+//! D-121).
 
 use super::Finding;
 use crate::routes::RouteStat;
@@ -88,8 +89,8 @@ pub fn from_drift(pid: &str, env: &str, d: &Drift) -> Finding {
         ),
         evidence,
         links,
-        impact: if r.key_of.is_some() { 0.9 } else { 0.7 },
-        confidence: 0.7,
+        priority: None,
+        written: None,
         app_outcomes: Vec::new(),
     }
 }
@@ -163,10 +164,8 @@ mod tests {
     }
 
     #[test]
-    fn a_key_action_outranks_another_route_and_measured_stores_replace_the_hint() {
+    fn measured_stores_replace_the_hint() {
         let plain = from_drift("p", "production", &drift(None, Vec::new()));
-        let key = from_drift("p", "production", &drift(Some("checkout"), Vec::new()));
-        assert!(key.rank() > plain.rank());
         let unmeasured = |f: &Finding| {
             f.evidence
                 .iter()

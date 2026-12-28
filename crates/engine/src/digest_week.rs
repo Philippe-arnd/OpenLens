@@ -1,7 +1,9 @@
-//! The weekly digest as a short story (#1064): where people struggled
-//! (`frictions.list`, D-155), the Web Vitals that got worse, the accounts
-//! and the feedback, each read from the view that already
-//! computes it, and a few sentences that open the digest.
+//! The weekly digest as a short story (#1064): the frictions of the
+//! recorded sessions (`frictions.list`, D-155), the Web Vitals, the
+//! accounts and the feedback, each read from the view that already
+//! computes it, and a few sentences that open the digest. They say the
+//! numbers and their change, never whether that is good (#1148, D-212):
+//! the findings beside them do.
 //!
 //! Privacy (docs/privacy.md, D-015): accounts with fewer than
 //! [`crate::accounts::MIN_USERS`] users are never named, no feedback text
@@ -11,6 +13,7 @@
 use serde::Serialize;
 
 use crate::accounts::{Accounts, MIN_USERS};
+use crate::analysed::Analysed;
 use crate::commands::{Caller, Command, Host};
 use crate::digest::Digest;
 use crate::feedback::FeedbackReport;
@@ -26,11 +29,8 @@ const TEXT: usize = 60;
 const FRICTIONS: usize = 3;
 /// Accounts whose active users fell the digest names.
 const ACCOUNTS: usize = 3;
-/// A Web Vital that is not good and whose p75 grew by this factor or
-/// more is worse, even within its rating.
-const WORSE: f64 = 1.2;
 
-/// One place people struggled this week.
+/// One friction group of this week's recorded sessions.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FrictionLine {
     /// The friction in words (*Dead clicks*, *Rage clicks*…).
@@ -47,17 +47,34 @@ pub struct FrictionLine {
     pub before: usize,
 }
 
-/// One Web Vital worse than the week before.
+/// One Web Vital this week, against the week before.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VitalChange {
     /// LCP, INP or CLS.
     pub name: String,
-    /// p75 the week before.
-    pub before: f64,
+    /// p75 the week before; none without a measure then.
+    pub before: Option<f64>,
     /// p75 this week.
     pub now: f64,
-    /// This week's rating: `good`, `needs-improvement` or `poor`.
+    /// This week's rating by the Web Vitals thresholds: `good`,
+    /// `needs-improvement` or `poor`.
     pub rating: String,
+    /// Measures this week.
+    pub samples: i64,
+    /// Measures the week before.
+    pub samples_before: i64,
+}
+
+impl VitalChange {
+    /// `2.0 s → 2.4 s`, or this week's value alone.
+    #[must_use]
+    pub fn change(&self) -> String {
+        let now = vitals::show(&self.name, self.now);
+        match self.before {
+            Some(b) => format!("{} → {now}", vitals::show(&self.name, b)),
+            None => now,
+        }
+    }
 }
 
 /// The decisions waiting on the Next actions page (#1091, D-236).
@@ -165,16 +182,14 @@ pub fn releases_week<'a>(
     (w.shipped > 0).then_some(w)
 }
 
-/// The friction groups the digest names: the first [`FRICTIONS`] of the
-/// ranking that touched at least [`crate::frictions::CARD_SESSIONS`]
-/// sessions. Errors and failed requests are left out: the digest counts
+/// The friction groups the digest names: the first [`FRICTIONS`] of
+/// `frictions.list`, the most sessions first. Errors and failed requests are left out: the digest counts
 /// them already.
 #[must_use]
 pub fn friction_lines(groups: &[Group]) -> Vec<FrictionLine> {
     groups
         .iter()
         .filter(|g| !matches!(g.kind, Kind::Error | Kind::FailedRequest))
-        .filter(|g| g.sessions >= crate::frictions::CARD_SESSIONS)
         .take(FRICTIONS)
         .map(|g| FrictionLine {
             what: crate::frictions::word(g.kind).to_owned(),
@@ -187,35 +202,27 @@ pub fn friction_lines(groups: &[Group]) -> Vec<FrictionLine> {
         .collect()
 }
 
-/// A vital's rating as a rank: 0 good, 1 needs improvement, 2 poor.
-fn rank(name: &str, v: f64) -> u8 {
-    match vitals::rating(name, v) {
-        "good" => 0,
-        "needs-improvement" => 1,
-        _ => 2,
-    }
-}
-
-/// The Web Vitals (LCP, INP, CLS) worse this week than the week before,
-/// each measured [`crate::insights::MIN_GROUP`] times or more in both:
-/// rated worse, or not good and [`WORSE`] times the p75 or more.
+/// The Web Vitals (LCP, INP, CLS) measured this week, with the week
+/// before's when it was measured too: every one, whatever it did.
 #[must_use]
 pub fn vital_changes(now: &[Vital], before: &[Vital]) -> Vec<VitalChange> {
-    let min = crate::insights::MIN_GROUP;
+    let measured = |all: &[Vital], name: &str| {
+        all.iter()
+            .find(|v| v.name == name && v.samples > 0)
+            .map(|v| (v.p75, v.samples))
+    };
     crate::verdict::VITALS
         .iter()
         .filter_map(|name| {
-            let n = now.iter().find(|v| v.name == *name && v.samples >= min)?;
-            let b = before
-                .iter()
-                .find(|v| v.name == *name && v.samples >= min)?;
-            let (rn, rb) = (rank(name, n.p75), rank(name, b.p75));
-            let worse = rn > rb || (rn > 0 && b.p75 > 0.0 && n.p75 >= b.p75 * WORSE);
-            worse.then(|| VitalChange {
+            let (p75, samples) = measured(now, name)?;
+            let was = measured(before, name);
+            Some(VitalChange {
                 name: (*name).to_owned(),
-                before: b.p75,
-                now: n.p75,
-                rating: vitals::rating(name, n.p75).to_owned(),
+                before: was.map(|(v, _)| v),
+                now: p75,
+                rating: vitals::rating(name, p75).to_owned(),
+                samples,
+                samples_before: was.map_or(0, |(_, n)| n),
             })
         })
         .collect()
@@ -387,10 +394,8 @@ fn mood_sentence(m: &MoodScore) -> Option<String> {
     ))
 }
 
-/// The digest in a few sentences, most telling first: users, who came
-/// and who left, releases,
-/// how people feel, where they struggled, Web Vitals, accounts,
-/// feedback. A part with nothing to say says nothing.
+/// The digest in a few sentences: users, who came and who left, releases,
+/// how people feel, frictions, Web Vitals, accounts, feedback. A part with nothing to say says nothing.
 #[must_use]
 pub fn story(d: &Digest) -> Vec<String> {
     let mut s = vec![users_sentence(d)];
@@ -410,27 +415,19 @@ pub fn story(d: &Digest) -> Vec<String> {
             .as_deref()
             .map_or_else(String::new, |p| format!(" on {p}"));
         s.push(format!(
-            "People struggled most with {}{page}: {:.0}% of its recorded sessions.",
+            "The friction seen in the most recorded sessions: {}{page}, {} ({:.0}% of the page's).",
             f.what.to_lowercase(),
+            count(f.sessions as i64, "session", "sessions"),
             f.share * 100.0
         ));
     }
-    match d.vitals.as_slice() {
-        [] => {}
-        [v] => s.push(format!(
-            "{} got worse: {} → {}.",
-            v.name,
-            vitals::show(&v.name, v.before),
-            vitals::show(&v.name, v.now)
-        )),
-        many => s.push(format!(
-            "{} Web Vitals got worse: {}.",
-            many.len(),
-            many.iter()
-                .map(|v| v.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
+    if !d.vitals.is_empty() {
+        let each: Vec<String> = d
+            .vitals
+            .iter()
+            .map(|v| format!("{} {}", v.name, v.change()))
+            .collect();
+        s.push(format!("Web Vitals (p75): {}.", each.join(", ")));
     }
     if let Some(a) = &d.accounts {
         let falls: Vec<String> = a
@@ -463,10 +460,20 @@ pub fn story(d: &Digest) -> Vec<String> {
 
 impl Digest {
     /// What a share link shows (#229): no decision, no account names, no clicked
-    /// element, no feedback (as the shared board). How people feel stays:
-    /// counts only, no answer's text (#1118).
+    /// element, no feedback (as the shared board), and of a finding only
+    /// what it concludes and when. How people feel stays: counts only, no
+    /// answer's text (#1118).
     pub fn for_share(&mut self) {
         self.decisions = None;
+        let mut said = Analysed {
+            last_analysis: self.last_analysis.take(),
+            findings: std::mem::take(&mut self.findings),
+            unavailable: self.findings_unavailable.take(),
+        };
+        said.for_share();
+        self.last_analysis = said.last_analysis;
+        self.findings = said.findings;
+        self.findings_unavailable = said.unavailable;
         if let Some(a) = &mut self.accounts {
             a.falls.clear();
         }
@@ -508,23 +515,29 @@ mod tests {
         assert!(long.chars().count() < 500, "{long}");
     }
 
+    /// #1148: every vital measured this week, whatever it did.
     #[test]
-    fn a_vital_is_worse_when_its_rating_drops_or_it_slows_while_not_good() {
-        let min = crate::insights::MIN_GROUP;
-        let before = [vital("LCP", 2000.0, min), vital("INP", 300.0, min)];
-        // Same ratings, small moves: nothing.
-        let same = [vital("LCP", 2100.0, min), vital("INP", 310.0, min)];
-        assert!(vital_changes(&same, &before).is_empty());
-        // LCP rated worse; INP much slower within its rating.
-        let worse = [vital("LCP", 3000.0, min), vital("INP", 450.0, min)];
-        let names: Vec<String> = vital_changes(&worse, &before)
-            .into_iter()
-            .map(|v| v.name)
+    fn the_vitals_give_both_weeks_and_no_verdict() {
+        let before = [vital("LCP", 2000.0, 40), vital("INP", 300.0, 0)];
+        let now = [vital("LCP", 2100.0, 9), vital("INP", 310.0, 3)];
+        let v = vital_changes(&now, &before);
+        let seen: Vec<_> = v
+            .iter()
+            .map(|v| (v.name.as_str(), v.before, v.samples, v.samples_before))
             .collect();
-        assert_eq!(names, ["LCP", "INP"]);
-        // Too few measurements on one side: not judged.
-        let few = [vital("LCP", 3000.0, min - 1)];
-        assert!(vital_changes(&few, &before).is_empty());
+        assert_eq!(
+            seen,
+            [("LCP", Some(2000.0), 9, 40), ("INP", None, 3, 0)],
+            "no measure the week before: no value before"
+        );
+        let said = story(&Digest {
+            vitals: v,
+            ..Digest::default()
+        })
+        .join(" ");
+        assert!(said.contains("Web Vitals"), "{said}");
+        assert!(!said.contains("worse"), "{said}");
+        assert!(vital_changes(&[], &before).is_empty());
     }
 
     fn account(name: &str, users: i64) -> AccountHealth {

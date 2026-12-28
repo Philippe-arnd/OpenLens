@@ -28,7 +28,7 @@ Last updated: 2026-11-28, against v0.7.0 (latest stable) and the closed issues o
 | Replay | Recording, masking, player, links from insights | M5 | ● |
 | Errors | Grouping, source maps, linked replays | M5 | ● |
 | Heatmaps | Clicks, rage clicks, scroll depth; visual click density over a recorded visit of the page | M5, M7 | ● |
-| Insights | ★ Weekly digest (page, MCP, optional email) and optional LLM rewording of cards | M7 | ● |
+| Insights | ★ Weekly digest (page, MCP, optional email) | M7 | ● |
 | Platform | Retention, backups, benchmarks | M6 | ● |
 | Platform | Users and roles (admin / viewer, per-project access), OIDC single sign-on | M7 | ● |
 | Platform | S3 | M7, M10 | ● (a copy of closed days, rollups and metadata; an optional cold tier for event days older than 120 days, off until an admin turns it on, #326, #417) |

@@ -35,7 +35,6 @@ use crate::anytime::{self, Counts, DEFAULT_EFFECT, DEFAULT_FALSE_ALARM};
 use crate::audience::Audience;
 use crate::findings::Finding;
 use crate::goals::{Goal, kpi_info};
-use crate::insights::MIN_GROUP;
 use crate::vitals;
 
 mod sides;
@@ -44,9 +43,6 @@ pub use sides::{server_side, set_stages};
 /// Days before a release it is compared with when the caller names
 /// nothing.
 pub const BASELINE_DAYS: i64 = 7;
-/// Smallest move of the bounce rate a role's insight card needs; the
-/// insights' own (#1149).
-pub const MIN_MOVE: f64 = 0.05;
 /// The vitals compared.
 pub const VITALS: [&str; 3] = ["LCP", "INP", "CLS"];
 /// New error groups listed one by one in [`Report::checks`]; every one is
@@ -106,7 +102,10 @@ pub struct Side {
     pub bounced: i64,
     /// Sessions with an error.
     pub error_sessions: i64,
-    /// Sessions with a completed task.
+    /// Sessions quiet for 30 minutes: those the share with a completed
+    /// task is taken of (D-252).
+    pub ended_sessions: i64,
+    /// Of those, sessions with a completed task.
     pub task_sessions: i64,
     /// Completed tasks.
     pub tasks: i64,
@@ -169,10 +168,10 @@ impl Side {
     pub fn bounce_rate(&self) -> f64 {
         share(self.bounced, self.sessions)
     }
-    /// Share of sessions with a completed task.
+    /// Share of the sessions that are over with a completed task.
     #[must_use]
     pub fn task_rate(&self) -> f64 {
-        share(self.task_sessions, self.sessions)
+        share(self.task_sessions, self.ended_sessions)
     }
     /// Completed tasks per session.
     #[must_use]
@@ -190,7 +189,7 @@ impl Side {
                 true,
             )
         } else {
-            crate::TaskValue::new(self.sessions, self.task_sessions, false)
+            crate::TaskValue::new(self.ended_sessions, self.task_sessions, false)
         }
     }
     fn vital(&self, name: &str) -> Option<&VitalP75> {
@@ -450,16 +449,6 @@ pub fn concluded(f: Option<&Finding>) -> (Option<String>, Vec<String>) {
         ),
         None => (None, vec![NOT_ANALYSED.to_owned()]),
     }
-}
-
-/// The board's *release regression* card (#227), the insights' own rule
-/// (#1149): the newer release has at least 16 sessions, and its share of
-/// sessions with an error is more than 1.5 times the older one's and 3
-/// points above it. No comparison here uses it.
-#[must_use]
-pub fn errors_regressed(new_sessions: i64, new_bad: i64, old_sessions: i64, old_bad: i64) -> bool {
-    let (rn, ro) = (share(new_bad, new_sessions), share(old_bad, old_sessions));
-    new_sessions >= 2 * MIN_GROUP && rn > ro * 1.5 && rn - ro > 0.03
 }
 
 /// The check key of a value number (D-165): `task_completion`, else

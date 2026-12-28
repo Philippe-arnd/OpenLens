@@ -14,7 +14,7 @@ pub use super::insights::{Insights, InsightsInput};
 
 use super::explore::{Breakdown, BreakdownInput, breakdown_report};
 use super::{Access, Caller, Command, Error, Host};
-use crate::{Board, EngineError, Filters, Insight, Window};
+use crate::{Board, EngineError, Filters, Window};
 
 /// The suggestions `featuremap.suggestions` lists when no limit is asked.
 pub const DEFAULT_SUGGESTIONS: u64 = 10;
@@ -123,39 +123,6 @@ pub(super) async fn board_of<H: Host>(
 /// The board as JSON, as `GET …/board` answers it.
 async fn board<H: Host>(host: &H, project_id: &str, f: &Filters) -> Result<Value, Error> {
     as_value(&board_of(host, project_id, f).await?.1)
-}
-
-/// The ranked cards of board `b` ([`Board::ranked_insights`]) with the
-/// `extra` cards, highest score first; on a tie the board's come first.
-#[must_use]
-pub fn rank(b: &Board, extra: Vec<Insight>) -> Vec<Insight> {
-    let mut cards: Vec<Insight> = b
-        .ranked_insights()
-        .into_iter()
-        .map(|(_, c)| c.clone())
-        .collect();
-    cards.extend(extra);
-    cards.sort_by(|x, y| y.score.total_cmp(&x.score));
-    cards
-}
-
-/// The ranked cards of project `p` (#1012): the board's ranked
-/// cards and the `friction` cards across recorded sessions (#961, D-155,
-/// of `release` when given), highest score first. The board's alone when
-/// the frictions cannot be computed: they are extra, never a reason to
-/// fail. `portfolio`'s top insight is the first of them.
-pub(crate) async fn ranked_cards<H: Host>(
-    host: &H,
-    p: &Project,
-    b: &Board,
-    release: Option<&str>,
-) -> Vec<Insight> {
-    let mut extra = super::frictions::cards(host, p, release).await;
-    // The board's cards name their app outcomes already (#1077, D-171).
-    if let Some((m, _)) = host.feature_map(&p.id).await {
-        crate::outcomes::tag(&m, &mut extra);
-    }
-    rank(b, extra)
 }
 
 /// The overview of map health `h`: coverage, warnings, features, areas and
@@ -431,41 +398,11 @@ mod tests {
         );
     }
 
-    /// The friction cards rank among the board's by score (#1012), so the
-    /// top card can be a friction card, and the board's own order holds.
-    #[test]
-    fn friction_cards_rank_among_the_boards_by_score() {
-        let card = |kind: &'static str, title: &str, score: f64| Insight {
-            kind,
-            title: title.into(),
-            evidence: String::new(),
-            next_step: String::new(),
-            score,
-            subject: title.into(),
-            figure: None,
-            app_outcomes: Vec::new(),
-            sessions: Vec::new(),
-        };
-        let b = Board {
-            insights: vec![
-                card("stick_driver", "a", 0.9),
-                card("churn_point", "b", 0.4),
-            ],
-            ..Board::default()
-        };
-        let titles = |extra: Vec<Insight>| -> Vec<String> {
-            rank(&b, extra).into_iter().map(|c| c.title).collect()
-        };
-        assert_eq!(titles(vec![]), ["a", "b"]);
-        assert_eq!(titles(vec![card("friction", "f", 0.6)]), ["a", "f", "b"]);
-        assert_eq!(titles(vec![card("friction", "f", 1.5)])[0], "f");
-    }
-
     /// A solo audience (#1002, D-160) leads the insights, and its
-    /// readiness is null, not "1 user of 16": not enough people to tell.
+    /// readiness is null, not "1 user": not enough people to tell.
     #[test]
     fn a_solo_audience_has_no_readiness() {
-        let b = |a: &str| json!({"audience": a, "readiness": {"judged_users": 1, "needed": 16}});
+        let b = |a: &str| json!({"audience": a, "readiness": {"judged_users": 1}});
         let solo = insights(&b("solo"));
         assert!(solo["readiness"].is_null(), "{solo}");
         assert!(
