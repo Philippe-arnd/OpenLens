@@ -366,6 +366,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
             input_schema: json!({"type":"object","properties":with(json!({
                 "feature":{"description":"One feature key of the map (default: every feature)","type":"string"},
                 "days":{"description":"Days of the period, 1 to 90 (default: 30)","type":"integer","minimum":1,"maximum":90},
+                "env":{"type":"string"},
                 "limit":{"description":"Latest texts listed, 1 to 200 (default: 20)","type":"integer","minimum":1,"maximum":200}
             }))}),
         },
@@ -410,6 +411,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                 "sort":{"description":"Column to sort by: users (default, most first), active (lowest share first), change (largest fall first), churned (highest share first), last_active (longest ago first) or name","type":"string","enum":["users","active","change","churned","last_active","name"]},
                 "idle_days":{"description":"Only the accounts without activity for this many days or more, 0 to 60","type":"integer","minimum":0,"maximum":60},
                 "min_drop":{"description":"Only the accounts whose share of active users fell by this many points or more, 0 to 100","type":"number","minimum":0,"maximum":100},
+                "env":{"type":"string"},
                 "limit":{"description":"Accounts listed, 1 to 500 (default: 50)","type":"integer","minimum":1,"maximum":500}
             }))}),
         },
