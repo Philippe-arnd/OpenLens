@@ -6,6 +6,9 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Added
 - **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.
+- **Findings** (#1144, D-209): the agent and the owner record what the numbers mean. A finding is about a release, a ticket, a feature, an account or the app. It holds a conclusion from a short list, a reason, an optional priority and next step, its author and its date.
+  - The author names the reads it rests on, and OpenLens reads and keeps the numbers itself. A revision keeps the earlier versions, and a finding says what changed since it was written.
+  - `findings`, `record_finding` and `close_finding` in MCP, `openlens-cli findings`, and `/api/projects/{id}/findings`. A read token lists them and records nothing. A text with an email address is refused, and an account under 3 people is never named.
 - **The change brief** (#1088, D-188): before it changes a feature or a set of files, a coding agent reads in one call what the feature's users meet. The MCP tool `change_brief`, `openlens-cli brief` and `GET /api/projects/{id}/brief?feature=&path=` take a feature, the files of the change (100 at most) or both, and find the features through the map's `paths`.
   - Per feature, five in full: its purpose, owner and outcomes, its health in counts, the top frictions with a session to read, the releases that changed its code, its tickets, the flags active while it was used, its goals, and what the release verdict will watch.
   - Files that belong to no feature are listed. Counts only: no user, account, feedback text or error message.

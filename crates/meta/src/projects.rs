@@ -177,6 +177,8 @@ impl Meta {
                 "job_runs",
                 "alert_channels",
                 "alert_deliveries",
+                "findings",
+                "finding_versions",
                 "setup_notes",
                 "board_visits",
             ] {

@@ -13,6 +13,7 @@ mod mcp_approvals;
 mod mcp_commands;
 mod mcp_environments;
 mod mcp_files;
+mod mcp_findings;
 mod mcp_maintenance;
 mod mcp_profile;
 mod mcp_reading;

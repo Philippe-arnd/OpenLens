@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 mod brief;
 mod commands;
+mod findings;
 mod frictions;
 mod handbook;
 mod maintenance;
@@ -630,14 +631,9 @@ fn run(cli: Cli) -> Result<bool, String> {
             Ok(status == 200)
         }
         Command::NextActions { project, state } => {
-            let mut path = format!("/api/projects/{project}/next-actions");
-            if let Some(s) = state {
-                path.push_str(&format!("?state={s}"));
-            }
-            let (status, v) = client()?.call("GET", &path, None)?;
-            out(&v);
-            Ok(status == 200)
+            findings::next_actions(&client()?, project, state.as_deref())
         }
+        Command::Findings { action } => findings::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),
         Command::StatusPage { action } => status_page::run(&client()?, action),

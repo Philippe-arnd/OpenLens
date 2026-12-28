@@ -27,8 +27,10 @@ use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::Filters;
 use crate::goals;
 
+mod measure;
 mod record;
 mod verdict;
+pub(super) use self::measure::numbers;
 use self::record::{Follow, follow};
 pub use self::record::{Record, RecordInput};
 pub use self::verdict::*;

@@ -376,6 +376,12 @@ pub(super) enum Command {
         #[arg(long, value_parser = ["new", "proposed", "approved", "shipped", "learned", "dismissed"])]
         state: Option<String>,
     },
+    /// What the agents and the owner concluded (#1144): list the findings,
+    /// record or revise one, close one.
+    Findings {
+        #[command(subcommand)]
+        action: crate::findings::FindingsCmd,
+    },
     /// Status announcements and incident updates (#562): list, post,
     /// update, edit, close, delete, and whether they go to the alert
     /// channels.

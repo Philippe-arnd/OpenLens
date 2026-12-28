@@ -198,6 +198,30 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "GET",
+        "/api/projects/{project}/findings",
+        "read",
+        "What the agents and the owner concluded (#1144), by the priority they gave, then the latest: conclusion, reason, numbers read when it was written, author, date, and what changed since. `id` gives one with every version, `kind` and `subject` filter, `closed=true` adds the closed ones, `limit` 1 to 200 (default 50). `last_analysis` says when and by whom.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/findings",
+        "write",
+        "Record a conclusion (`kind`: release, ticket, feature, account or app; `subject`, `environment`, `conclusion`, `reason`, optional `priority`, `next_step`, `reads`). OpenLens reads the numbers itself from the `reads` named. One open finding per release, ticket, feature and account.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/findings/{finding}/revise",
+        "write",
+        "Write a new version of an open finding (`conclusion`, `reason`, optional `priority`, `next_step`, `reads`), with its numbers read again. The earlier versions stay.",
+    ),
+    (
+        "POST",
+        "/api/projects/{project}/findings/{finding}/close",
+        "write",
+        "Close a finding, with its `reason`. It stays readable.",
+    ),
+    (
+        "GET",
         "/api/projects/{project}/next-actions",
         "read",
         "Next actions: findings ranked by impact × confidence, each with its state (new, proposed, approved, shipped, learned); `state` keeps one state.",

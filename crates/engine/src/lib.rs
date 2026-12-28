@@ -67,6 +67,8 @@ pub mod feedback_behaviour;
 /// Feedback themes: what the configured model grouped each feature's
 /// texts into, while a project admin has it on (#1127, D-184).
 pub mod feedback_themes;
+/// Findings: the conclusions the agent and the owner record (#1144, D-209).
+pub mod findings;
 pub mod flows;
 pub mod forms;
 /// The session digest's friction moments grouped across recorded

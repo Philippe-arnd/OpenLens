@@ -67,6 +67,11 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("alert_channels.test", "set_alerts"),
     ("alert_channels.inherit", "set_alerts"),
     ("tickets.target", "set_ticket_target"),
+    // Findings (#1144, D-209): `record_finding` with an id revises.
+    ("findings.list", "findings"),
+    ("findings.record", "record_finding"),
+    ("findings.revise", "record_finding"),
+    ("findings.close", "close_finding"),
     // Next actions (#715, D-114).
     ("actions.next", "next_actions"),
     ("actions.propose", "propose_action"),
