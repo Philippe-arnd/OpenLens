@@ -5,9 +5,10 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use openlens_engine::candidates::{Candidate, Compared};
 use openlens_engine::commands::actions::{self, ApproveInput, NextInput, ProposeInput, State};
 use openlens_engine::commands::{Caller, Change, Command, Host, alerts, tickets};
-use openlens_engine::{Board, Filters, Insight};
+use openlens_engine::{Board, Filters};
 use openlens_featuremap::FeatureMap;
 use openlens_meta::findings::{FindingSubject, FindingVersion};
 use openlens_meta::{Meta, Project};
@@ -17,7 +18,7 @@ use openlens_query::{Limits, QueryEngine};
 pub(super) const NOTED: &str = "1";
 
 /// A host with one open finding, on the feature `checkout`, whose board
-/// has one card and whose GitHub keeps the calls.
+/// has one comparison and whose GitHub keeps the calls.
 pub(super) struct Shop {
     dir: tempfile::TempDir,
     meta: Meta,
@@ -103,17 +104,17 @@ impl Host for Shop {
                 .unwrap();
         }
         Ok(Board {
-            insights: vec![Insight {
-                kind: "friction",
-                title: "Half of the checkouts are abandoned".into(),
-                evidence: "120 of 240 started checkouts finish".into(),
-                next_step: "Watch the replays of the abandoned ones".into(),
-                score: 4.0,
-                subject: "checkout".into(),
-                figure: None,
-                app_outcomes: Vec::new(),
-                sessions: Vec::new(),
-            }],
+            compared: Compared::of(
+                Candidate::step(
+                    "finish",
+                    "checkout",
+                    "people who reached its success event, in 30 days",
+                    ("started it", 240),
+                    ("reached its success event", 120),
+                )
+                .into_iter()
+                .collect(),
+            ),
             ..Board::default()
         })
     }
@@ -313,8 +314,77 @@ async fn the_action_and_a_ticket_name_the_outcome_of_the_feature() {
         d.markdown
     );
     assert_eq!(d.app_outcomes.len(), 1);
+    // The name of before 0.19 finds the comparison that replaced the card
+    // (#1148): its numbers, and no conclusion.
+    assert_eq!(d.ticket.metric.as_deref(), Some("success:checkout"));
+    for says in ["50.0% (n = 240)", "95% interval", "concludes nothing"] {
+        assert!(d.markdown.contains(says), "{says}: {}", d.markdown);
+    }
+    let now = tickets::draft(&h, &p, "insight", "finish:checkout", "", None).await;
+    assert_eq!(now.unwrap().ticket.title, d.ticket.title);
+    // Nothing compared, or no such kind: refused, with what to read.
+    for (subject, says) in [
+        ("finish:nothing", "`insights`"),
+        ("nope:x", "The kinds are"),
+    ] {
+        let e = tickets::draft(&h, &p, "insight", subject, "", None)
+            .await
+            .unwrap_err();
+        assert!(e.contains(says), "{subject}: {e}");
+    }
     // #1100: every drafted ticket states a method and a time.
     for says in ["**Method:**", "**Time:**"] {
         assert!(d.markdown.contains(says), "{says}: {}", d.markdown);
+    }
+}
+
+/// The ticket of a release comes from the open finding that says it
+/// regressed, the newest release or not, and names no person (#1148).
+#[tokio::test]
+async fn a_release_ticket_is_drafted_from_its_finding() {
+    let (h, p) = Shop::new();
+    let conclude = |release: &str, conclusion: &str| {
+        let said = serde_json::json!({
+            "conclusion": conclusion,
+            "reason": "The export fails.",
+            "next_step": "Read its stack.",
+        });
+        h.meta
+            .record_finding(
+                &p.id,
+                FindingSubject {
+                    kind: "release",
+                    subject: release,
+                    environment: "production",
+                    alone: true,
+                },
+                &FindingVersion {
+                    at: chrono::Utc::now().timestamp(),
+                    author: "Ada Lovelace".into(),
+                    json: said.to_string(),
+                },
+            )
+            .unwrap();
+    };
+    conclude("v1", "regressed");
+    conclude("v2", "healthy");
+    let d = tickets::draft(&h, &p, "release", "production:v1", "", None)
+        .await
+        .unwrap();
+    assert_eq!(d.ticket.title, "Fix the regression of v1");
+    assert_eq!(d.ticket.metric, None);
+    for says in ["The export fails.", "Next step: Read its stack."] {
+        assert!(d.markdown.contains(says), "{says}: {}", d.markdown);
+    }
+    assert!(!d.markdown.contains("Ada"), "{}", d.markdown);
+    for (subject, says) in [
+        ("production:v2", "says healthy"),
+        ("production:v3", "record_finding"),
+        ("staging:v1", "record_finding"),
+    ] {
+        let e = tickets::draft(&h, &p, "release", subject, "", None)
+            .await
+            .unwrap_err();
+        assert!(e.contains(says), "{subject}: {e}");
     }
 }

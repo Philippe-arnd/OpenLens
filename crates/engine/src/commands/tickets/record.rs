@@ -6,7 +6,8 @@ use chrono::NaiveDate;
 use openlens_meta::Meta;
 use serde::{Deserialize, Serialize};
 
-use super::{Draft, GitHub, MAX_TICKETS, MAX_URL, Ticket, draft, load, project, save};
+use super::learning::edit;
+use super::{Draft, GitHub, MAX_TICKETS, MAX_URL, Ticket, draft, load, project};
 use crate::commands::actions::{self, Tracked};
 use crate::commands::learnings::predictions::{self, Prediction};
 use crate::commands::{Access, Caller, Command, Error, Host, short_hash};
@@ -152,7 +153,17 @@ pub(super) fn record(
     closed: Option<String>,
     today: NaiveDate,
 ) -> Result<Ticket, String> {
-    let mut all = load(meta, project);
+    edit(meta, project, |all| put(all, d, issue, closed, today))
+}
+
+/// [`record`] in the tickets `all` (pure).
+fn put(
+    all: &mut Vec<Ticket>,
+    d: Draft,
+    issue: (u64, String),
+    closed: Option<String>,
+    today: NaiveDate,
+) -> Result<Ticket, String> {
     // Still the same ticket when nothing was concluded, or when it is the
     // same issue (a closing day recorded after the finding).
     let open = all.iter_mut().find(|t| {
@@ -193,7 +204,7 @@ pub(super) fn record(
             t.clone()
         }
         None => {
-            if followed(&all) >= MAX_TICKETS {
+            if followed(all) >= MAX_TICKETS {
                 return Err(format!(
                     "This project already follows {MAX_TICKETS} tickets; no more can be recorded until a finding concludes on some."
                 ));
@@ -218,7 +229,6 @@ pub(super) fn record(
             t
         }
     };
-    save(meta, project, &all);
     Ok(t)
 }
 

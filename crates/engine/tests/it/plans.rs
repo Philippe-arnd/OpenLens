@@ -70,8 +70,8 @@ async fn a_move_from_free_to_pro_counts_once_as_an_upgrade_on_its_release() {
     assert!(on("v1").is_none(), "nobody moved on v1: {plans:?}");
 }
 
-/// The planted conversion driver ranks first among the conversion
-/// drivers, and the plan nobody declared is a plan gap.
+/// The planted conversion driver is the least likely by chance of the
+/// features compared on conversion, and the plan nobody declared is a plan gap.
 #[tokio::test]
 async fn the_planted_conversion_driver_ranks_first() {
     let (_d, q) = engine(&openlens_testkit::plans_dataset("p"));
@@ -79,22 +79,17 @@ async fn the_planted_conversion_driver_ranks_first() {
     let b = board(&q, "p", &Filters::default(), Some((&map, 1)))
         .await
         .unwrap();
-    let kinds: Vec<_> = b
-        .insights
+    let all = b.comparisons();
+    let first = all
         .iter()
-        .map(|i| (i.kind, i.subject.as_str()))
-        .collect();
-    let first = b
-        .insights
-        .iter()
-        .find(|i| i.kind == "conversion_driver")
-        .unwrap_or_else(|| panic!("no conversion driver in {kinds:?}"));
-    assert_eq!(
-        first.subject,
-        openlens_testkit::CONVERSION_DRIVER,
-        "{kinds:?}"
+        .find(|c| c.kind == "conversion")
+        .unwrap_or_else(|| panic!("no conversion in {all:?}"));
+    assert_eq!(first.subject, openlens_testkit::CONVERSION_DRIVER);
+    assert!(
+        first.difference.unwrap() > 0.0 && first.p.unwrap() < 0.05,
+        "{first:?}"
     );
-    assert!(first.evidence.contains("free users"), "{}", first.evidence);
+    assert!(first.measure.contains("free users"), "{}", first.measure);
     let plans = b.plans.unwrap();
     assert!(plans.upgrades + plans.prev_upgrades > plans.downgrades + plans.prev_downgrades);
     assert!(
@@ -121,7 +116,7 @@ async fn an_app_without_plans_sees_nothing_new() {
     for m in [Some((&map, 1)), None] {
         let b = board(&q, "p", &Filters::default(), m).await.unwrap();
         assert!(b.plans.is_none());
-        assert!(b.insights.iter().all(|i| i.kind != "conversion_driver"));
+        assert!(b.comparisons().iter().all(|c| c.kind != "conversion"));
         let v = serde_json::to_value(&b).unwrap();
         assert!(v.get("plans").is_none(), "no plans key in the board");
     }

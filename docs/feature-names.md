@@ -6,14 +6,14 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | --- | --- |
 | Focus board | Home screen: the measures, then the findings recorded by the owner or their agent, by the priority they gave (#1148, D-212) |
 | Feature map | `openlens.features.yaml`, the declared features and roles of an app |
-| Value moment | The early behaviour that best predicts a user staying |
-| Stick drivers | Features ranked by how much they lift retention |
+| Value moment | The early behaviour of those who stay: the `retention` comparisons of `insights`, for one use of a feature or several |
+| Retention comparisons | Kind `retention` of `insights`: who stayed among those who used a feature in their first week, against the others. Called *stick drivers* before 0.19 |
 | Visitors | The board's block for anonymous traffic, shown only when there is some: entry pages and channels with bounce and signup rate |
 | All visitors | Everyone who came, logged in or not, shown beside the users in the digest, the portfolio, *Breakdown* and *Live*, and what *Audience* and *Pages* count (#950, D-150, #1168, D-193) |
 | Lifecycle | `lifecycle` and the board: visitor → account created → invited → activated → paid → retained, only the stages the data shows, with the visitor → account rate as a lower bound, and the existing users (signed up before the window, active in it) next to the signup cohort |
-| Churn points | Last features and steps seen before users go inactive |
+| Last places | Kind `last_place` of `insights`: the last feature people used before they left, against how many of everyone go there. Called *churn points* before 0.19 |
 | Role gap | A raw role value that the feature map does not match yet |
-| Conversion drivers | Features used in free users' first week that lift the share who move to a paid plan within 30 days (#713) |
+| Conversion comparisons | Kind `conversion` of `insights`: the free users who moved to a paid plan within 30 days, those who used a feature in their first week against the others (#713). Called *conversion drivers* before 0.19 |
 | Plan gap | A raw plan value that the feature map's `plans:` does not match yet (#712) |
 | Used with | On a feature page: the features used in the same sessions, which comes first, and how often the second succeeds with and without the first |
 | Automatic release | A release named `YYYY-MM-DD.N` by the server when a new build fingerprint arrives with no release |
@@ -43,7 +43,7 @@ Plain words first. Generic category terms (funnel, retention, heatmap, feature f
 | Release markers | On the board's daily active users chart: a dashed line on the day each release of the period went out, its tooltip naming them, and the count under the title ("3 releases in this period", D-161) |
 | Board job | A long period of the board computed in the background after *Run it*: its own page, progress and Cancel, kept an hour for whoever started it |
 | Features (board) | One row per feature: adoption, users, completion, uses per user, a mini bar per role and its signals; the unused features too (#618) |
-| Signals | On a feature's row: what the open finding on it concludes, in its author's word, and *Not used in 30 days*, which is a count (D-212) |
+| Signals | On a feature's row of the board: what the finding on it concludes, else "not used" |
 | Do they come back? | Weekly retention cohorts |
 | Came back | Resurrected users: active again after a gap longer than the churn window |
 | Why and what to do | Under a Web Vital that is not good: its worst pages, the likely cause and what to fix first |

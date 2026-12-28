@@ -1,6 +1,6 @@
 //! What the *Not great* sessions met more or less often than the others,
 //! as candidates (#1149, D-218): everything compared, with both sizes and
-//! the uncertainty, and none of the cards' limits.
+//! the uncertainty.
 //!
 //! One floor stays, for the people who answered: nothing is compared with
 //! fewer than [`MIN_PEOPLE`] people on a side, and example sessions are
@@ -145,7 +145,7 @@ mod tests {
             assert!(c.interval.is_some() && c.p.is_some_and(|p| p < 0.01));
             assert_eq!(c.sessions.len(), EXAMPLES);
         }
-        // A gap no card would show is a candidate too, and one person's
+        // A small gap is a candidate too, and one person's
         // session is never its example.
         let (all, _) = candidates(&sample(5, 5, 1, 1));
         assert!(all.iter().all(|c| c.difference == Some(0.0)), "{all:?}");
