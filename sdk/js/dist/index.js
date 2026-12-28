@@ -87,6 +87,9 @@ function authorLabel(up) {
   }
   return "";
 }
+function unnamed(el2, name) {
+  return !name && !el2.matches("[aria-labelledby]") && !el2.querySelector("[aria-label],[title],[alt]");
+}
 function selector(el2) {
   const h = hidden(el2);
   if (!el2 || h > 1) return "";
@@ -527,6 +530,9 @@ function due(last, now) {
 }
 
 // src/signals.ts
+function aiProps(feature2, outcome, a = {}) {
+  return { $about: feature2, $outcome: outcome, $prompt_version: a.promptVersion, $model: a.model, $interaction: a.id };
+}
 function searchProps(query, results) {
   return { $results: results, $text: results === 0 ? query : void 0 };
 }
@@ -635,6 +641,7 @@ function base() {
   if (state.dims.account) p.$account = state.dims.account;
   if (state.dims.plan) p.$plan = state.dims.plan;
   if (state.dims.internal) p.$internal = true;
+  if (navigator.webdriver) p.$agent = "unknown";
   if (activeFlags.length) p.$flags = activeFlags.join(",");
   const vs = Object.entries(activeVariants);
   if (vs.length) p.$variants = vs.map(([k, v]) => `${k}=${v}`).join(",");
@@ -734,6 +741,9 @@ function maybeSurvey(event) {
 }
 function search(query, opts) {
   track("$search", searchProps(query, opts.results));
+}
+function aiOutcome(feature2, outcome, answer) {
+  track("$ai_outcome", aiProps(feature2, outcome, answer));
 }
 function feature(key, props) {
   track("$feature", { ...props, $feature: key });
@@ -949,12 +959,13 @@ function describe(el2, path) {
   if (el2.id) p.$id = el2.id;
   const isInput = el2 instanceof HTMLInputElement || el2 instanceof HTMLTextAreaElement;
   const masked = up.some((x) => x.hasAttribute("data-openlens-mask"));
+  const text = (el2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
   if (!isInput && !masked) {
-    const text = (el2.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (text && (f || !personal(text))) p.$text = text;
   }
   const label = authorLabel(up);
   if (label) p.$label = label;
+  if (!isInput && unnamed(el2, text + label)) p.$unnamed = selector(el2);
   const href = masked ? null : el2.getAttribute("href");
   if (href) p.$href = (_a = href.split("?")[0]) == null ? void 0 : _a.slice(0, 200);
   return p;
@@ -1259,6 +1270,7 @@ function shutdown() {
 }
 var index_default = { init, identify, track, feature, feedback, search, isEnabled, variant, reset, flush, setConsent, shutdown };
 export {
+  aiOutcome,
   index_default as default,
   feature,
   feedback,

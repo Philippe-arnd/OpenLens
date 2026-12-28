@@ -8,6 +8,7 @@
  */
 import type { Bridge } from "./replay";
 import { type MoodBridge } from "./mood-rules";
+import { type AiAnswer, type AiOutcome } from "./signals";
 declare global {
     interface Window {
         __openlensReplay?: Bridge;
@@ -70,6 +71,13 @@ export declare function track(event: string, props?: Props): void;
 export declare function search(query: string, opts: {
     results: number;
 }): void;
+/**
+ * What became of one answer of an AI feature (#1101). Never the prompt nor
+ * the answer. An import of the npm package only, not a method of the default
+ * export: the script-tag bundle has no room for it, and sends the same event
+ * with `openlens.track("$ai_outcome", { feature, outcome, prompt_version, model, interaction })`.
+ */
+export declare function aiOutcome(feature: string, outcome: AiOutcome, answer?: AiAnswer): void;
 /** Mark a use of a feature (a task start), for features without a data-feature control. */
 export declare function feature(key: string, props?: Props): void;
 /** What the user says (#718): a free text (1,000 characters kept), optionally about a feature
