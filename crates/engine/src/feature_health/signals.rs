@@ -42,8 +42,8 @@ pub(super) fn signals(
     };
 
     // Used by: share of active users, and how it moved in points.
-    let share = (u.active > 0).then(|| u.users as f64 / u.active as f64);
-    let prev = (u.prev_active > 0).then(|| u.prev_users as f64 / u.prev_active as f64);
+    let share = (u.active > 0).then_some(u.users as f64 / u.active as f64);
+    let prev = (u.prev_active > 0).then_some(u.prev_users as f64 / u.prev_active as f64);
     let (change, tone) = match (share, prev) {
         (Some(s), Some(p)) => {
             let d = ((s - p) * 100.0).round();

@@ -47,7 +47,7 @@ impl CurveDay {
     /// The share of the day's sessions with an error; none without one.
     #[must_use]
     pub fn error_rate(&self) -> Option<f64> {
-        (self.sessions > 0).then(|| self.errored as f64 / self.sessions as f64)
+        (self.sessions > 0).then_some(self.errored as f64 / self.sessions as f64)
     }
 
     /// The day's net score, −100 to +100 (D-178); none with fewer than
