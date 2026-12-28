@@ -19,6 +19,8 @@ mod acquisition;
 pub mod agent_visitors;
 /// What becomes of the AI features' answers (#1101, D-221).
 pub mod ai_outcomes;
+/// Comparisons that may be read at any time (#1095, D-243).
+pub mod anytime;
 /// Who uses a project: solo (2 identified users at most) or normal (#1002, D-160).
 pub mod audience;
 mod board;
@@ -46,10 +48,14 @@ pub mod capacity;
 /// The share of the pages served that a browser reported (#1099, D-241).
 pub mod capture_coverage;
 pub mod churn;
+/// How much a share varies between people (#1095, D-243).
+pub mod clusters;
 /// The people a follow-up question asks: a cohort chosen by behaviour
 /// (#1131, D-186).
 pub mod cohorts;
 pub mod commands;
+/// Control charts for small and uneven samples (#1096, D-244).
+pub mod control_chart;
 pub mod delivery;
 /// Outgoing dependencies per external host (#608, D-090).
 pub mod dependencies;
@@ -60,6 +66,9 @@ mod drift;
 pub mod environments;
 mod errors;
 mod events;
+/// What the data allow to say, for an agent that concludes itself (#1095,
+/// D-243).
+pub mod evidence;
 mod explore;
 /// A feature's health in words (#1062, D-169).
 pub mod feature_health;
@@ -135,6 +144,7 @@ pub mod runtime;
 pub mod searches;
 /// One recorded session as a short list of moments (#961, D-154).
 pub mod session_digest;
+mod sim;
 pub mod slo;
 pub mod stats;
 /// What each feature costs against what it gives (#1082, D-176).

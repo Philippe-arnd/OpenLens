@@ -345,6 +345,12 @@ pub(super) enum Command {
     /// a set of files: who uses it, its health and frictions, what was
     /// tried, and what the release verdict will watch.
     Brief(crate::brief::BriefArgs),
+    /// What the data allow to say (JSON): a comparison you may read at any
+    /// time (#1095), and a control chart (#1096). Numbers, never a verdict.
+    Evidence {
+        #[command(subcommand)]
+        action: crate::evidence::EvidenceCmd,
+    },
     /// How often people come back to the app and to each feature (#1098,
     /// JSON): daily, weekly, monthly or not known, with the range, the
     /// sample and the windows that fit. It changes nothing by itself.

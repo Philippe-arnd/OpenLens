@@ -176,6 +176,22 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "evidence_compare",
+        &[
+            "`before` and `after` are the two sides (for a flag: without it, with it): their days, people, units (`of`), units that had it (`count`) and `rate`. `higher_is_better` says which way is good. `read.difference` is after minus before; `low` to `high` holds the true difference at every look, but for a share `false_alarm` of comparisons. A range on both sides of zero says the data do not tell yet, not that nothing changed. `size.range_inside`: the whole range is smaller than `effect`, both ways; `range_beyond`: larger than it, one way.",
+            "`evidence` is how many times better the data fit a difference than none; it passes 1 / `false_alarm` when `excludes_zero`. `looks` is the same read at the end of each day; `first_excluded` the first day zero was outside. `spread` over 1: the same people come back, so their sessions count for less.",
+            "What the range does not cover: a release or a period is compared with other days, so the season, the audience or another change can explain a difference; only a flag given at random rules them out. Changing `from`, `effect` or the measure after a look, or trying many measures, raises the false alarms again. To see whether a gain lasts, compare its first weeks with the later ones (`base_from`, `base_to`, `from`). A session still open is left out until 30 minutes after its last event.",
+        ],
+    ),
+    (
+        "evidence_chart",
+        &[
+            "`chart` is `p_prime` for a share (limits that follow each period's size, widened by the variation the baseline shows beyond chance) or `individuals` for a number. `centre` and `variation` come from the baseline alone: for a share, `variation` is how many times wider than chance the periods vary; for a number, its standard deviation. Without limits, `why` says why. `points` are the periods with data, oldest first: `value`, `of` (units), `low`, `high`, `outside`, `baseline`. A watched period with no unit has no point.",
+            "`outside` counts the watched points outside their limits. `runs` are stretches on one side of the centre (`above`, `below`), `trends` stretches that keep `rising` or `falling`, watched periods only; a period with no data does not break them. `false_alarms` is the chance that these rules show something over the periods watched although nothing changed, simulated on a steady app of the same sizes and baseline: `limits` alone, what `run_adds` and `trend_adds` add, and `any` of them. Many charts read together raise it further.",
+            "`higher_is_better` says which way is good. A point outside says the change is larger than the usual ups and downs, not why. Choose the rules before you look, and read a small baseline with care: its `false_alarms` are higher.",
+        ],
+    ),
+    (
         "rhythm",
         &[
             "`median_days` is the median, over the `sample` (people active on 3 days or more, of the `used_by` who came), of the mean number of days between two active days: one vote per person. `low` and `high` are its 95% range. `rhythm` is the nearest of a day, a week and a month, given only when the whole range agrees; otherwise it is null and `why` says why (under 6 people, or a range over two rhythms). Days are UTC days.",

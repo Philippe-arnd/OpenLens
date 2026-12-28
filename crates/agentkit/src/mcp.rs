@@ -365,6 +365,8 @@ impl<A: Api> OpenLensTools<A> {
         ];
         // Tools over the commands only a page ran before (#525).
         tools.extend(crate::mcp_commands::specs());
+        // What the data allow to say (#1095).
+        tools.extend(crate::mcp_evidence::specs());
         // Planned maintenance (#563).
         tools.extend(crate::mcp_maintenance::specs());
         tools.extend(crate::mcp_findings::specs());
@@ -890,6 +892,7 @@ impl<A: Api> Tools for OpenLensTools<A> {
             }
             // Tools over the commands only a page ran before (#525).
             _ => crate::mcp_commands::call(c, name, args)
+                .or_else(|| crate::mcp_evidence::call(c, name, args))
                 .or_else(|| crate::mcp_maintenance::call(c, name, args))
                 .or_else(|| crate::mcp_findings::call(c, name, args))
                 .or_else(|| crate::mcp_change::call(c, name, args))

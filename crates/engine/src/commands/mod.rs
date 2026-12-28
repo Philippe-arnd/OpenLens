@@ -31,6 +31,7 @@ pub mod capacity;
 pub mod delivery;
 pub mod dependencies;
 pub mod deploys;
+pub mod evidence;
 pub mod explore;
 pub mod features;
 pub mod feedback;
@@ -293,6 +294,9 @@ pub const REGISTRY: &[Spec] = &[
     spec::<features::Subtraction>(),
     // The change brief (#1088).
     spec::<features::Brief>(),
+    // What the data allow to say (#1095).
+    spec::<evidence::Compare>(),
+    spec::<evidence::Chart>(),
     // The app's rhythm (#1098).
     spec::<usage::Rhythm>(),
     // The shape of use (#1105).

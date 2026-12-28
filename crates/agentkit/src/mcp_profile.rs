@@ -48,6 +48,8 @@ pub(crate) const PRODUCT_TOOLS: &[&str] = &[
     "digest",
     "manage_environments",
     "errors",
+    "evidence_compare",
+    "evidence_chart",
     "feature_context",
     "feature_health",
     "findings",
