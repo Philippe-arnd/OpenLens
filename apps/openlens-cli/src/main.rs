@@ -21,6 +21,7 @@ mod alert_rules;
 mod brief;
 mod commands;
 mod evidence;
+mod export;
 mod findings;
 mod frictions;
 mod handbook;
@@ -163,21 +164,30 @@ impl Client {
         }
     }
 
+    /// The address of a call: a project read gets the zone of `--tz`,
+    /// unless its path names one already (the server refuses two).
+    fn url(&self, method: &str, path: &str) -> String {
+        let mut url = format!("{}{path}", self.server);
+        let query = path.split_once('?').map(|(_, q)| q);
+        if let Some(tz) = &self.tz
+            && method == "GET"
+            && path.starts_with("/api/projects/")
+            && !query.is_some_and(|q| q.split('&').any(|p| p.starts_with("tz=")))
+        {
+            url.push(if query.is_some() { '&' } else { '?' });
+            url.push_str("tz=");
+            url.push_str(&query_value(tz));
+        }
+        url
+    }
+
     pub(crate) fn call(
         &self,
         method: &str,
         path: &str,
         body: Option<Body>,
     ) -> Result<(u16, Value), String> {
-        let mut url = format!("{}{path}", self.server);
-        if let Some(tz) = &self.tz
-            && method == "GET"
-            && path.starts_with("/api/projects/")
-        {
-            url.push(if path.contains('?') { '&' } else { '?' });
-            url.push_str("tz=");
-            url.push_str(&tz.replace('+', "%2B"));
-        }
+        let url = self.url(method, path);
         let auth = format!("Bearer {}", self.token);
         let who = self.client_header();
         let resp = match (method, body) {
@@ -415,46 +425,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             from,
             to,
             out: path,
-        } => {
-            use std::io::Write;
-            let parse = |d: &str| {
-                let p: Vec<u32> = d.split('-').filter_map(|x| x.parse().ok()).collect();
-                match p.as_slice() {
-                    [y, m, dd] if (1..=12).contains(m) && (1..=31).contains(dd) => {
-                        Ok((*y as i32, *m, *dd))
-                    }
-                    _ => Err(format!("{d} is not YYYY-MM-DD")),
-                }
-            };
-            let (from, to) = (parse(from)?, parse(to)?);
-            let days = days_between(from, to)?;
-            let c = client()?;
-            let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-            let (mut rows, mut truncated) = (0usize, Vec::new());
-            for day in days {
-                let (status, v) = c.call(
-                    "GET",
-                    &format!("/api/projects/{project}/export?date={day}"),
-                    None,
-                )?;
-                if status != 200 {
-                    return Err(format!("export of {day} failed: {}", api_error(status, &v)));
-                }
-                let text = match &v {
-                    Value::String(s) => s.clone(),
-                    other => format!("{other}\n"),
-                };
-                if text.lines().count() >= 500_000 {
-                    truncated.push(day.clone());
-                }
-                rows += text.lines().filter(|l| !l.is_empty()).count();
-                file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-            }
-            out(
-                &json!({ "rows": rows, "file": path.display().to_string(), "days_truncated": truncated }),
-            );
-            Ok(true)
-        }
+        } => export::run(&client()?, project, from, to, path),
         Command::Annotate { project, note, day } => {
             let path = format!("/api/projects/{project}/timeline");
             let (status, v) = match note {
