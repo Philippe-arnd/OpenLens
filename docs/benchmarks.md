@@ -172,12 +172,20 @@ It is deterministic. Its size is derived from these numbers, not chosen: about *
 | generation and rollups | 775 s to write the 90 days, of which 170 s of rollups (perf build, 4 vCPU) |
 | ingestion (`xtask bench`, events/s) | 96,100 events/s, capture p99 6.0 ms, 16.0 ms while boards are read (the run's `ingestion and board` job, standard bench data) |
 | data on disk, total and per day | 4,152 MB, about 46 MB a day |
-| cold board (3 runs), 2 GiB cap | 39.9 / 47.4 / 46.2 s (warm 43–51 s); role-filtered board 92 s; 4 filtered boards at once 126 s |
-| cold board (3 runs), 4 GiB cap | 44.3 / 75.9 / 70.2 s (warm 46–116 s); role-filtered board 82 s; 4 filtered boards at once 164 s |
-| server CPU for the board | 156–183 s (2 GiB), 174–297 s (4 GiB) |
-| server peak memory | 1,833–1,902 MB (2 GiB), 1,574–1,859 MB (4 GiB) |
+| default board | **never computed**, under either cap |
+| wait before the default board's page said it failed (3 runs) | 39.9 / 47.4 / 46.2 s (2 GiB), 44.3 / 75.9 / 70.2 s (4 GiB) |
+| `role=admin` board, asked for alone | failed after 92 s (2 GiB) and 82 s (4 GiB) |
+| 4 role boards asked for at once | `guest` computed in 71 s and `owner` in 126 s (2 GiB), 98 s and 64 s (4 GiB); `member` and `viewer` failed under both caps |
+| server CPU during the failed default board | 156–183 s (2 GiB), 174–297 s (4 GiB) |
+| server peak memory, before the role boards | 1,833–1,902 MB (2 GiB), 1,574–1,859 MB (4 GiB) |
 
-Measured on 2026-11-29, `main` at `b8af3ae` (v0.9.0 code), [run 46270121945](https://github.com/Philippe-arnd/OpenLens/actions/runs/46270121945). Every board answered (HTTP 200) under both caps, and none ran out of memory. **The board is about ten times over its 4 s target (D-097) at this size, and memory is not what limits it:** with twice the memory the peak stays under 1.9 GB and the board is no faster. It is CPU-bound, at 3 to 4 vCPU for 40 s or more. A second request is not faster than the first, so the board's cache does not help here either (the same observation as the 4 M rows above). Both are #748's to fix. Under 1 GiB the persona size was not measured: 4 M events already exceed it (#748).
+Measured on 2026-11-29, `main` at `b8af3ae` (v0.9.0 code), [run 46270121945](https://github.com/Philippe-arnd/OpenLens/actions/runs/46270121945), whose `server.log` (in the `scale-68000000-2G` and `scale-68000000-4G` artifacts) gives the reasons. **At this size the default board does not finish, so it has no compute time to compare with a target.** This section first gave the waits above as the board's times and said that every board had answered: the page answers HTTP 200 even when its board failed, since it streams, and the run's own warnings (*the board failed, see server.log*) were missed.
+
+- **Why they fail:** nearly always because one query ran past the 15 s limit: 73 of the 75 failed boards logged under 2 GiB, and 34 of 36 under 4 GiB. The other two under each cap needed more memory than the query pool allows. Several boards that ended on the time limit had first run out of memory and been computed again alone (D-074).
+- **Why the second request was no faster:** a failed board is not cached (D-071), so each request computed it again. This run says nothing about the cache.
+- **Read the times with care:** the server was also trying the default board again in the background during part of the run (D-072), and the four role boards ran together. The server used nearly all of the 4 vCPU while it computed.
+
+Making this size work is #748's. Under 1 GiB the persona size was not measured: 4 M events already exceed it (#748).
 
 ## How to run
 
