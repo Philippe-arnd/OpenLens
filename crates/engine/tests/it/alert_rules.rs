@@ -315,7 +315,7 @@ async fn the_figures_come_from_production_and_say_when_the_sample_is_small() {
                 "$error",
                 &who,
                 t,
-                r#"{"message":"boom","source":"/app.js:1:2"}"#,
+                r#"{"$message":"boom","$source":"/app.js:1:2"}"#,
             ));
         }
         if i < 3 {
@@ -324,7 +324,7 @@ async fn the_figures_come_from_production_and_say_when_the_sample_is_small() {
                 "$vital",
                 &who,
                 t,
-                r#"{"name":"LCP","value":4000,"rating":"poor"}"#,
+                r#"{"$name":"LCP","$value":4000,"$rating":"poor"}"#,
             ));
         }
     }

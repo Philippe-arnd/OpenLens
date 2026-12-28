@@ -250,7 +250,7 @@ fn got(a: &Ask, key: &str, rows: &[Row]) -> Got {
             |r| Got {
                 value: Some(r.v),
                 sample: r.s,
-                note: r.page.clone(),
+                note: r.page.as_deref().map(crate::digest_week::clean),
             },
         );
     }

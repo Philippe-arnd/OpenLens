@@ -64,6 +64,9 @@ pub struct Check {
     pub sample: i64,
     /// The same, in words.
     pub text: String,
+    /// The feature it watches, or its success event, left the map.
+    #[serde(skip)]
+    pub gone: bool,
 }
 
 /// The windows a rule reads at `now`: the one it judges, and the one it
@@ -132,6 +135,7 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
         (None, _) => got.sample,
     };
     if rule.measure.sample().is_some() && got.sample == 0 {
+        c.gone = rule.measure.by_feature() && got.note.is_some();
         c.outcome = Outcome::NoData;
         c.text = got
             .note
@@ -208,11 +212,12 @@ pub(crate) fn judge(rule: &Rule, got: &Got, base: Option<&Got>) -> Check {
 /// nothing (`None`: the incident stays as it is). With no request, session
 /// or period to compare with, a problem seen before is not over: an app
 /// that is fully down also has none. A subject that is gone (its success
-/// event, the availability target, the job) ends it.
+/// event, the availability target, the job, the feature) ends it.
 pub(crate) fn holds(rule: &Rule, c: &Check) -> Option<bool> {
     match c.outcome {
         Outcome::Firing => Some(true),
         Outcome::Ok => Some(false),
+        Outcome::NoData if c.gone => Some(false),
         // A job rule reads what OpenLens keeps: with no job left to judge,
         // its subject is gone.
         Outcome::NoData
