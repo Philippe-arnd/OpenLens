@@ -182,7 +182,7 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
     (
         "insights",
         &[
-            "A candidate is one comparison: `a` and `b` (`who`, `value`, `n` the people, sessions or measurements behind it; `n` 0: a fixed limit, or nothing measured), `difference` (a less b, in `unit`), its 95% `interval` and `p`, how likely a difference this large is by chance alone; null when it cannot be computed. `sessions` are examples to read with `session_digest`. A small sample gives a wide interval: it is listed all the same.",
+            "A candidate is one comparison: `a` and `b` (`who`, `value`, `n` the people, sessions or measurements behind it; `n` 0: a fixed limit, or nothing measured), `difference` (a less b, in `unit`), its 95% `interval` and `p`, how likely a difference this large is by chance alone; null when it cannot be computed (`difference` too, when nothing was measured in `b`). `sessions` are examples to read with `session_digest`. A small sample gives a wide interval: it is listed all the same.",
             "Many comparisons at once always give some small `p` by chance. `families` says how many were made per kind, and `false_discovery_cutoff`: of the comparisons with a `p` at or under it, about 5% are chance; null when none is. It is information: nothing is hidden by it.",
             "`compared` were made, `matched` pass your `limits`, `left_out` of them are not listed: raise `limit` or narrow. `audience` is `solo` (2 identified users at most over 30 days) or `normal`; with a solo audience the comparisons between people are left out and `readiness` is null. `readiness.unhappy` gives the size of both groups of the mood check, and `why` when a side has under 3 answers. `unavailable` names what could not be read.",
         ],

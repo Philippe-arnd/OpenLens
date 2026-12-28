@@ -49,8 +49,9 @@ pub struct Candidate {
     pub a: Group,
     /// The group it is compared with.
     pub b: Group,
-    /// The value of `a` less the value of `b`.
-    pub difference: f64,
+    /// The value of `a` less the value of `b`; none when nothing was
+    /// measured in `b`.
+    pub difference: Option<f64>,
     /// The 95% interval of the difference; none when it cannot be computed.
     pub interval: Option<(f64, f64)>,
     /// How likely a difference this large is by chance alone (two-sided);
@@ -93,7 +94,7 @@ impl Candidate {
                 value: b,
                 n: nb,
             },
-            difference: a - b,
+            difference: Some(a - b),
             interval: stats::difference(ka, na, kb, nb),
             p: stats::two_proportions_from(1, a, na, b, nb),
             sessions: Vec::new(),
@@ -116,7 +117,7 @@ impl Candidate {
             subject: subject.into(),
             measure: measure.into(),
             unit,
-            difference: a.value - b.value,
+            difference: Some(a.value - b.value),
             a,
             b,
             interval: None,
@@ -154,6 +155,20 @@ impl Candidate {
         );
         c.interval = Some((low - 1.0, high - 1.0));
         Some(c)
+    }
+
+    /// The value of `a` alone: nothing was measured on the other side, so
+    /// there is no difference to give.
+    #[must_use]
+    pub fn alone(mut self) -> Self {
+        self.difference = None;
+        self.untested()
+    }
+
+    /// The size of the difference, up or down; under every other when
+    /// there is none.
+    fn moved(&self) -> f64 {
+        self.difference.map_or(-1.0, f64::abs)
     }
 
     /// The same numbers without their test: the two groups overlap or do
@@ -279,7 +294,7 @@ impl Pick {
             // A hair of tolerance: 0.6 - 0.5 is a little under 0.1.
             && self
                 .min_difference
-                .is_none_or(|d| c.difference.abs() >= d - 1e-9)
+                .is_none_or(|d| c.difference.is_some_and(|x| x.abs() >= d - 1e-9))
     }
 }
 
@@ -350,7 +365,7 @@ pub fn pick(all: Compared, f: &Pick) -> Listed {
     match f.sort {
         Sort::P => {}
         Sort::Difference => {
-            list.sort_by(|x, y| y.difference.abs().total_cmp(&x.difference.abs()));
+            list.sort_by(|x, y| y.moved().total_cmp(&x.moved()));
         }
         Sort::Size => list.sort_by_key(|c| std::cmp::Reverse(c.size())),
     }
@@ -383,7 +398,7 @@ pub fn sort_by_p(list: &mut [Candidate]) {
     list.sort_by(|x, y| {
         x.p.unwrap_or(f64::INFINITY)
             .total_cmp(&y.p.unwrap_or(f64::INFINITY))
-            .then_with(|| y.difference.abs().total_cmp(&x.difference.abs()))
+            .then_with(|| y.moved().total_cmp(&x.moved()))
             .then_with(|| x.subject.cmp(&y.subject))
     });
 }
@@ -396,7 +411,7 @@ mod tests {
     #[test]
     fn two_shares_give_the_difference_its_interval_and_its_p_value() {
         let c = Candidate::shares("k", "s", "m", ("a", 40, 100), ("b", 10, 100)).unwrap();
-        assert!((c.difference - 0.3).abs() < 1e-9, "{c:?}");
+        assert!((c.difference.unwrap() - 0.3).abs() < 1e-9, "{c:?}");
         let (lo, hi) = c.interval.unwrap();
         assert!(lo > 0.15 && lo < 0.3 && hi > 0.3 && hi < 0.45, "{c:?}");
         assert!(c.p.unwrap() < 0.001, "{c:?}");
@@ -419,7 +434,7 @@ mod tests {
     #[test]
     fn a_step_gives_the_share_lost_and_a_fixed_limit_is_not_a_group() {
         let c = Candidate::step("s", "x", "m", ("start", 20), ("end", 8)).unwrap();
-        assert!((c.difference + 0.6).abs() < 1e-9, "{c:?}");
+        assert!((c.difference.unwrap() + 0.6).abs() < 1e-9, "{c:?}");
         let (low, high) = c.interval.unwrap();
         assert!(low < -0.6 && high > -0.6 && c.p.is_none(), "{c:?}");
         assert!(Candidate::step("s", "x", "m", ("start", 0), ("end", 0)).is_none());
@@ -436,7 +451,7 @@ mod tests {
             group("now", 4_500.0, 40),
             group("the limit", 4_000.0, 0),
         );
-        assert_eq!((v.size(), v.difference), (40, 500.0));
+        assert_eq!((v.size(), v.difference), (40, Some(500.0)));
     }
 
     #[test]
