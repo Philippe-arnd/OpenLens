@@ -154,6 +154,8 @@ pub const REGISTRY: &[Spec] = &[
     spec::<rules::GetDrafts>(),
     spec::<rules::GetReplay>(),
     spec::<rules::Dismiss>(),
+    // The owner wants no rule (#1142, D-203).
+    spec::<rules::Decline>(),
     spec::<releases::List>(),
     spec::<releases::ReleaseReport>(),
     // A release's notes from the git host (#574).

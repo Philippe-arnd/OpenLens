@@ -199,6 +199,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
         Api,
     ),
     ("GET", "/api/projects/{project}/alert-rule-history", Api),
+    ("PUT", "/api/projects/{project}/alert-rules-declined", Api),
     ("GET", "/api/projects/{project}/alert-rule-drafts", Api),
     ("GET", "/api/projects/{project}/alert-rule-replay", Api),
     (
@@ -518,6 +519,7 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
     ("GET", "/p/{project}/rules", Read),
     ("POST", "/p/{project}/rules", Write),
     ("GET", "/p/{project}/rules/edit", Write),
+    ("POST", "/p/{project}/rules/decline", Write),
     ("POST", "/p/{project}/rules/{key}/{action}", Write),
     ("POST", "/p/{project}/feedback/themes", Write),
     ("GET", "/p/{project}/feedback/sent", Write),

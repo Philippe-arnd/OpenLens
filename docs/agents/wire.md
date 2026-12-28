@@ -137,6 +137,18 @@ Errors are JSON: `{"code": "...", "message": "..."}`. Act on `code`, which is on
    - `status` is `trialing`, `active`, `past_due`, `paused` or `canceled`; map the billing service's own states to these. `at` is when it changed, so past changes can be sent too, oldest first or not. Sending one twice adds nothing.
    - Send no card, address, name or email: any other field refuses the call. Without a server SDK: `POST /api/projects/<id>/subscriptions` with the same fields and `authorization: Bearer <token>`.
    - Check it with `recurring_revenue`.
+8h. **Alert rules, with your user.** OpenLens holds no threshold of its own (D-200): it warns on the rules your user and you choose, and on facts (the app does not answer, a certificate expires, a job fails). The best moment to choose is now, while you are talking. This step does not block *App wired*.
+   - **Read the drafts first:** `alert_rules { view: "drafts", tz: "<your user's zone>" }`. Each one says the numbers behind it and how many times it would have fired over the last 28 days. A new app has no history, so its drafts have no value.
+   - **Ask your user, with a proposed answer for each question,** from the drafts or from what the app does:
+     1. When is the app used, and when is silence normal (nights, weekends, holidays)?
+     2. After how long is silence a problem?
+     3. Which actions must never fail?
+     4. Who should be told, where, and when may it wait?
+   - **Never invent an answer.** Without one, the draft stays a draft (`fields: {"state": "draft"}`): it sends nothing, and you ask again later.
+   - **Set each rule they confirm** with `set_alert_rule`, their answer as the `reason`. Try a value with `view: "replay"` before you set it. An alert needs a channel to reach someone: propose one if there is none.
+   - **Read back in plain words what is now watched** (the `words` of each rule), and where to see it: the project's *Alert rules* page.
+   - **They want no alert?** Record it: `set_alert_rule { action: "decline", reason: "<their words>" }`. The step is then done, and nobody asks again.
+   - **Rules are not final.** Change one when the app's use changes or when it is too noisy, and always give your reason. The page shows your user who changed what and why, with an *Undo*.
 9. **Hand over.** Tell the operator what was wired and anything you could not do; they follow it on the dashboard's *Get started* card. When the operator has no account yet and gave you the admin token, `openlens-cli login-link` returns a one-time link: send it to them with that note. Inviting people is an admin-token call, so ask the operator first; to invite people with limited access, use `openlens-cli login-link --email <email> --role viewer|maintainer|admin [--projects <id,id>]`. Viewers can look but not change anything; App maintainers wire their projects (app address, host rules, feature map, releases, flags, surveys) and hold their own `write` token, which may also create a project for them; admins also manage alerts, the status page and the team (`/users`).
 
 ## Querying with SQL
@@ -184,6 +196,7 @@ Once the app is wired, every release should be measured without anyone asking. `
 - **Deploy hook.** `init` makes the URL (the MCP tool `rotate_deploy_hook` makes a new one later, and the old one then stops working). Store it as a secret of the platform or the CI and paste it where the platform sends deploy notifications (step 5c).
 - **Release step.** Add `openlens-cli release` (or the `openlens-release` GitHub Action) to the deploy step, after the build, with the release name the SDK sends.
 - **Rules.** Add the block printed by `openlens-cli rules` to the app's `AGENTS.md`. It tells the app's agents to read `change_brief` before they change a mapped feature (#1088), to keep the feature map and its code paths (routes, `data-feature` controls, success events) current, to keep the release step, to read `release_report` through MCP after each deploy and act on a `regressed` verdict, and to remove the flags `stale_flags` reports in `ready_to_remove`.
+- **Alert rules.** Keep them true to the app (step 8h): when its use changes, or a rule fires for nothing, change it with `set_alert_rule` and say why. Read its history first.
 - **Status announcements.** Around a risky deploy, post what users should know and resolve it after: `openlens-cli announce post "Deploying v2.3" --level degraded`, then `openlens-cli announce close <id>` (MCP `announce`, `post_announcement_note`, `close_announcement` with `--profile ops`; a write token). The text is plain; markup is shown as text.
 - **Check.** `openlens-cli verify --project <id>` (MCP `verify`) lists the release layers under `release_layers`, each `active` or not, with its `detail` and a `fix`:
 

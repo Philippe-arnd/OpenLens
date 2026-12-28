@@ -3,7 +3,7 @@
 use axum::Json;
 use serde_json::{Map, Value, json};
 
-use super::{ROUTES, agents};
+use super::{ROUTES, agents, rules};
 
 fn params(path: &str) -> Vec<Value> {
     path.split('/')
@@ -15,7 +15,7 @@ fn params(path: &str) -> Vec<Value> {
 /// The OpenAPI 3.1 document of [`ROUTES`], relative to `/api/v1`.
 pub(crate) fn document() -> Value {
     let mut paths: Map<String, Value> = Map::new();
-    for (method, path, scope, summary) in ROUTES.iter().chain(agents::ROUTES) {
+    for (method, path, scope, summary) in ROUTES.iter().chain(agents::ROUTES).chain(rules::ROUTES) {
         let rel = path.strip_prefix("/api").unwrap_or(path);
         let mut op = json!({
             "summary": summary,

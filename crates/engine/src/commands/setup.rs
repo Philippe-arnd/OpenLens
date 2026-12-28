@@ -505,6 +505,18 @@ fn suggestions<H: Host>(host: &H, w: &Wiring) -> Vec<Suggestion> {
         needs_operator,
     };
     [
+        // First: the best moment to choose is while the agent and its
+        // owner are talking (#1142).
+        (
+            w.f.rules_settled(),
+            s(
+                "rules",
+                "Agree with your user on what deserves an alert, and propose an answer to each question from the drafts (`view: drafts`): when is the app used, and when is silence normal? After how long is silence a problem? Which actions must never fail? Who is told, where, and what may wait? Without an answer, a draft stays a draft; if they want none, record it (`action: decline`).",
+                Some("alert_rules"),
+                None,
+                true,
+            ),
+        ),
         (
             w.f.deploys,
             s(
