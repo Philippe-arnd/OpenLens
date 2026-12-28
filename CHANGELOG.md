@@ -287,7 +287,7 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 - **Agents see every argument a tool reads** (#1188): the MCP tools `accounts` and `feedback` declare `env`, and `record_release` declares `dry_run`.
 - **Ask always reads a feature's health** (#1189): a long feature or Web Vitals result leaves out whole list items and says how many, instead of being cut in the middle.
 - **Ask runs at most 8 tool calls per question** (#1189): only the rounds were limited before.
-- **CLI commands encode the project id in their addresses** (#1187), so a mistyped id cannot change the address.
+- **CLI commands encode every id and key in their addresses** (#1187): the project, a user, a session, a flag or a survey, so a mistyped one cannot change the address.
 - **The 68 M event benchmark gave failed boards as results.** The default board does not finish at that size: `docs/benchmarks.md` now says so, and why.
 - **An import the server could not store is taken again**: a chunk was marked as imported before it was stored, so after a failure `openlens-cli import` skipped it as already done and its events were lost. A refused line is now counted from the start of the file.
 - **`openlens-cli export` writes days of any size**: a day over 16 MB, or 30 seconds, stopped the whole export.
@@ -340,11 +340,11 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
 
 ### Security
 
-- **The PHP and Python SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to `onError` / `on_error`. Give the server's final address as the host. If your configured host answered with a redirect to another host, revoke that token and create a new one.
+- **The PHP, Python and Go SDKs send the subscription token to no other address**: a redirect answered to `subscription()` is now an error, given to the error handler. Give the server's final address as the host. If your configured host answered with a redirect to another host, or to plain `http`, revoke that token and create a new one.
 - **A shared board shows less of what is private**, as a shared digest already did (D-212): not the text of clicked elements, nor the reason or the author of a finding on a ticket in flight, nor the name of an account (*Active accounts* only counts them).
 - **A feedback theme that loses a text to an erasure is removed** even when no AI model is set any more (D-184).
-- **Words that come from the app make no mention and no named link** in Slack, Discord, Teams, Google Chat and Mattermost alerts.
-- **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too (D-189).
+- **Words that come from the app make no mention and no named link** in Slack, Discord, Teams, Google Chat, Mattermost and Telegram alerts.
+- **Masking the secrets of an error takes a time that follows its length**, whatever the text holds. A value cut by the start of a key block is now masked too, also after `Bearer` or `Basic` (D-189).
 - **The icon fetcher, the uptime probe and the alert webhooks refuse more private addresses**: those behind a network's own IPv6 to IPv4 translation.
 - **Standing orders say who can start them** (D-234): an app's public key is enough to send the events a rule reads, so put in an order only what may safely be switched off.
 - **Secrets in captured errors are masked before they are stored** (#1161, D-189): private keys, signed tokens, tokens with a known prefix, `Bearer` and `Basic` credentials, passwords in an address, card numbers and the value after a name such as `password` or `api_key` become `[masked]` in an `$error`, whichever SDK sent it. The rest of the message and the stack positions stay. Errors already stored are not rewritten.

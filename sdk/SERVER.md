@@ -179,7 +179,7 @@ In a web framework, call it from the framework's own error-reporting hook (one p
 
 ## Subscriptions
 
-For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token is not sent to another host when the answer is a redirect.
+For an app that sells subscriptions (#1102). Call it from your billing webhooks each time a subscription starts, changes or ends, and OpenLens shows recurring revenue month by month. It needs an **API token** with the `write` scope, best limited to the project (Settings → API tokens). The project key is public, so it cannot write revenue. Keep the token on the server, and give the server's final address as `host`: the token does not follow a redirect to another host.
 
 ```js
 const ol = new OpenLens({ host, key, token: process.env.OPENLENS_BILLING_TOKEN, project: "shop" });
