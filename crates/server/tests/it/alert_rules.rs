@@ -125,3 +125,32 @@ async fn a_wrong_rule_is_refused_in_words() {
     .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn drafts_and_replays_are_read_and_a_read_token_dismisses_nothing() {
+    let h = harness();
+    let (read, write) = (token(&h, "read").await, token(&h, "write").await);
+    let none = serde_json::Value::Null;
+    let uri = "/api/projects/default/alert-rule-drafts?tz=Europe/Paris";
+    let (s, v) = call(&h, "GET", uri, &read, none.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let drafts = v["drafts"].as_array().unwrap();
+    assert!(!drafts.is_empty());
+    assert!(drafts.iter().all(|d| d["rule"]["value"].is_null()), "{v}");
+    let replay = "/api/projects/default/alert-rule-replay?fields=";
+    let fields = "%7B%22measure%22:%22events%22,%22value%22:5%7D";
+    let (s, v) = call(&h, "GET", &format!("{replay}{fields}"), &read, none.clone()).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["replay"]["read"], false, "no history: {v}");
+    for wrong in ["%5B%5D", "%7B%22query%22:%22x%22%7D", &"a".repeat(5000)] {
+        let (s, _) = call(&h, "GET", &format!("{replay}{wrong}"), &read, none.clone()).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let one = format!("{RULES}/errors/dismiss");
+    let body = serde_json::json!({"reason": "no"});
+    let (s, _) = call(&h, "POST", &one, &read, body.clone()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, v) = call(&h, "POST", &one, &write, body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["state"], "dismissed");
+}

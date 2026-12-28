@@ -182,6 +182,13 @@ pub(super) const ROUTES: &[(&str, &str, Access)] = &[
         Api,
     ),
     ("GET", "/api/projects/{project}/alert-rule-history", Api),
+    ("GET", "/api/projects/{project}/alert-rule-drafts", Api),
+    ("GET", "/api/projects/{project}/alert-rule-replay", Api),
+    (
+        "POST",
+        "/api/projects/{project}/alert-rules/{key}/dismiss",
+        Api,
+    ),
     ("GET", "/api/projects/{project}/maintenance", Api),
     ("POST", "/api/projects/{project}/maintenance", Api),
     (

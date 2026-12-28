@@ -65,6 +65,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("rules.pause", "set_alert_rule"),
     ("rules.remove", "set_alert_rule"),
     ("rules.restore", "set_alert_rule"),
+    ("rules.drafts", "alert_rules"),
+    ("rules.replay", "alert_rules"),
+    ("rules.dismiss", "set_alert_rule"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),

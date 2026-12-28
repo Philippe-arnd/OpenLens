@@ -415,7 +415,7 @@ async fn read_all<H: Host>(
 }
 
 /// The error budget of production: the days left at the last day's rate.
-fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>) -> Check {
+pub(crate) fn budget(meta: &Meta, project: &str, rule: &Rule, now: DateTime<Utc>) -> Check {
     let Some(target) = crate::slo::target(meta, project, crate::maintenance::PRODUCTION) else {
         return Check {
             outcome: Outcome::NoData,

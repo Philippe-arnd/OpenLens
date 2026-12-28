@@ -139,6 +139,10 @@ pub const REGISTRY: &[Spec] = &[
     spec::<rules::Remove>(),
     spec::<rules::GetHistory>(),
     spec::<rules::Restore>(),
+    // Drafts from the app's history, and their replay (#1141, D-202).
+    spec::<rules::GetDrafts>(),
+    spec::<rules::GetReplay>(),
+    spec::<rules::Dismiss>(),
     spec::<releases::List>(),
     spec::<releases::ReleaseReport>(),
     // A release's notes from the git host (#574).

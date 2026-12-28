@@ -6,14 +6,17 @@
 //! window, and optionally hours, days and their time zone ([`hours`]).
 //! There is no SQL in a rule: [`read`] builds one read per measure from
 //! the rules due, [`pass`] runs them every five minutes and opens or
-//! closes the incident `rule:<key>`. The commands are
+//! closes the incident `rule:<key>`. [`replay`] says how often a rule would
+//! have fired over the history, and [`drafts`] proposes rules from it. The commands are
 //! [`crate::commands::rules`].
 
 use serde::{Deserialize, Serialize};
 
+pub mod drafts;
 pub mod hours;
 pub mod pass;
 pub(crate) mod read;
+pub mod replay;
 pub mod words;
 
 #[cfg(test)]

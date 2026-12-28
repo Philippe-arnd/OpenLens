@@ -81,6 +81,46 @@ pub(crate) enum AlertRulesCmd {
         #[arg(long, default_value = "default")]
         project: String,
     },
+    /// Rules to choose from, made from the app's last 28 days, with how
+    /// often each would have fired.
+    Drafts {
+        /// The dismissed ones too.
+        #[arg(long)]
+        dismissed: bool,
+        /// Time zone of the hours and dates (default: UTC).
+        #[arg(long)]
+        tz: Option<String>,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
+    /// How often a rule would have fired over the last 28 days:
+    /// `alert-rules replay --key errors value=5`.
+    Replay {
+        /// `field=value` to try over the rule.
+        #[arg(value_parser = field)]
+        fields: Vec<(String, Value)>,
+        /// The rule or draft to start from (a new rule without it).
+        #[arg(long)]
+        key: Option<String>,
+        /// Time zone of the dates (default: UTC).
+        #[arg(long)]
+        tz: Option<String>,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
+    /// Refuse a draft: it is not proposed again.
+    Dismiss {
+        /// The draft's key.
+        key: String,
+        /// Why.
+        #[arg(long)]
+        reason: String,
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+    },
     /// Undo a change of a rule: the last one, or `--change`.
     Restore {
         /// The rule's key.
@@ -120,6 +160,10 @@ fn field(raw: &str) -> Result<(String, Value), String> {
 pub(crate) fn run(c: &Client, cmd: &AlertRulesCmd) -> Result<bool, String> {
     let at = |project: &str, tail: &str| format!("/api/projects/{}/{tail}", query_value(project));
     let one = |key: &str| format!("alert-rules/{}", query_value(key));
+    let zone = |tz: &Option<String>| {
+        tz.as_deref()
+            .map_or_else(String::new, |t| format!("&tz={}", query_value(t)))
+    };
     let set = |project: &str, key: &str, mut body: Map<String, Value>, reason: &str| {
         body.insert("reason".into(), json!(reason));
         c.call(
@@ -175,6 +219,38 @@ pub(crate) fn run(c: &Client, cmd: &AlertRulesCmd) -> Result<bool, String> {
                 .map_or_else(String::new, |k| format!("?key={}", query_value(k)));
             c.call("GET", &at(project, &format!("alert-rule-history{q}")), None)?
         }
+        AlertRulesCmd::Drafts {
+            dismissed,
+            tz,
+            project,
+        } => {
+            let q = format!("alert-rule-drafts?dismissed={dismissed}{}", zone(tz));
+            c.call("GET", &at(project, &q), None)?
+        }
+        AlertRulesCmd::Replay {
+            fields,
+            key,
+            tz,
+            project,
+        } => {
+            let fields: Map<String, Value> = fields.iter().cloned().collect();
+            let q = format!(
+                "alert-rule-replay?key={}&fields={}{}",
+                query_value(key.as_deref().unwrap_or_default()),
+                query_value(&Value::Object(fields).to_string()),
+                zone(tz)
+            );
+            c.call("GET", &at(project, &q), None)?
+        }
+        AlertRulesCmd::Dismiss {
+            key,
+            reason,
+            project,
+        } => c.call(
+            "POST",
+            &at(project, &format!("{}/dismiss", one(key))),
+            Some(Body::Json(json!({ "reason": reason }))),
+        )?,
         AlertRulesCmd::Restore {
             key,
             change,

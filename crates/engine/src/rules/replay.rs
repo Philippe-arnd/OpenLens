@@ -1,0 +1,421 @@
+//! How often a rule would have fired over the last weeks (#1141, D-202):
+//! what a person reads before accepting a value. It stores nothing and
+//! sends nothing.
+//!
+//! One grouped read gives the rule's figure in windows side by side; the
+//! same judgement as the live pass then runs over them. Silence is
+//! replayed every five minutes, as it is watched. The other rules are
+//! replayed on windows that do not overlap, so a live rule, checked every
+//! five minutes, may fire a little more often.
+
+use chrono::{DateTime, Duration, Utc};
+use openlens_featuremap::FeatureMap;
+use openlens_meta::Project;
+use serde::Serialize;
+
+use super::hours::Hours;
+use super::pass::{Outcome, budget, judge, watching};
+use super::read::{self, Ask, Got, Grid, Slot};
+use super::{Against, Condition, Measure, Rule};
+use crate::commands::Host;
+
+/// Days replayed at most: four whole weeks.
+pub const DAYS: i64 = 28;
+/// The most windows one read holds (the query's rows).
+const MAX_WINDOWS: i64 = 9_900;
+/// Firings listed at most, the latest.
+pub const MAX_LISTED: usize = 50;
+/// How often silence is watched, in seconds.
+const STEP: i64 = 300;
+
+/// One time the rule would have fired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Firing {
+    /// When it would have been announced (Unix seconds).
+    pub start: i64,
+    /// When it would have ended; none while it still fires.
+    pub end: Option<i64>,
+    /// The same in words, in the rule's zone (`Sat 28 Mar, 02:00 to …`).
+    pub when: String,
+}
+
+/// What the replay of a rule says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Replay {
+    /// It was read. False: `note` says why, and `times` says nothing.
+    pub read: bool,
+    /// First instant replayed (Unix seconds).
+    pub from: i64,
+    /// Whole days replayed.
+    pub days: i64,
+    /// How many windows had a verdict; those outside its hours, or with
+    /// too small a sample, have none.
+    pub checked: usize,
+    /// How many times it would have fired.
+    pub times: usize,
+    /// Those times, the latest first, at most [`MAX_LISTED`].
+    pub firings: Vec<Firing>,
+    /// Why it was not read, or what limits it.
+    pub note: Option<String>,
+}
+
+impl Replay {
+    fn unread(why: &str) -> Self {
+        Self {
+            note: Some(why.to_owned()),
+            ..Self::default()
+        }
+    }
+
+    /// `3 times over 28 days`, or why it is not known.
+    #[must_use]
+    pub fn words(&self) -> String {
+        if !self.read {
+            return self
+                .note
+                .clone()
+                .unwrap_or_else(|| "not replayed".to_owned());
+        }
+        let times = match self.times {
+            0 => "It would not have fired".to_owned(),
+            1 => "It would have fired once".to_owned(),
+            n => format!("It would have fired {n} times"),
+        };
+        match self.days {
+            0 => format!("{times} since the first event, less than a day ago"),
+            1 => format!("{times} over the last day"),
+            n => format!("{times} over the last {n} days"),
+        }
+    }
+}
+
+/// The windows of a rule's history and its figure in each.
+pub(crate) struct History {
+    pub grid: Grid,
+    pub got: Vec<Got>,
+    /// The first instant the rule may be judged at.
+    pub from: DateTime<Utc>,
+    /// The first event read, which may be older: what a change compares
+    /// with starts there at the earliest.
+    first: DateTime<Utc>,
+}
+
+/// The length of the windows a rule is replayed on.
+fn step(rule: &Rule) -> i64 {
+    if rule.condition != Condition::Nothing {
+        return i64::from(rule.window_minutes) * 60;
+    }
+    // Statistics come in windows of ten minutes at most.
+    if rule.measure == Measure::RouteRequests {
+        2 * STEP
+    } else {
+        STEP
+    }
+}
+
+/// How long before a window the one it is compared with starts.
+fn back(rule: &Rule) -> i64 {
+    match (rule.condition.compares(), rule.against) {
+        (false, _) => 0,
+        (true, Against::Previous) => i64::from(rule.window_minutes) * 60,
+        (true, Against::Day) => 86_400,
+        (true, Against::Week) => 7 * 86_400,
+    }
+}
+
+/// Read the history of `rule` before `now`, at most [`DAYS`] days, once.
+/// None: production sent nothing then.
+pub(crate) async fn history<H: Host>(
+    host: &H,
+    p: &Project,
+    map: Option<&FeatureMap>,
+    rule: &Rule,
+    now: DateTime<Utc>,
+) -> crate::Result<Option<History>> {
+    let step = step(rule);
+    if back(rule) % step != 0 {
+        return Err(crate::EngineError::InvalidFilter(
+            "its window does not divide the day or the week it compares with",
+        ));
+    }
+    let oldest = now - Duration::seconds(DAYS * 86_400 + back(rule));
+    let Some(first) = read::first_event(host.query(), &p.id, oldest, now).await? else {
+        return Ok(None);
+    };
+    // Windows start with the hours the rule watches, or end now.
+    let end = Hours::of(rule).last_opening(now).unwrap_or(now);
+    let after = (now - end).num_seconds() / step;
+    let end = end + Duration::seconds(after * step);
+    let n = ((end - oldest).num_seconds() / step).clamp(1, MAX_WINDOWS);
+    let grid = Grid {
+        origin: end - Duration::seconds(n * step),
+        step,
+        n,
+    };
+    let ask = Ask {
+        measure: rule.measure,
+        subject: rule.subject.clone(),
+        slot: Slot {
+            from: grid.origin,
+            to: end,
+        },
+        floor: i64::from(rule.min_sample),
+        lowest: rule.condition == Condition::Below,
+    };
+    let got = read::series(host.query(), &p.id, map, &ask, &grid).await?;
+    let from = first.max(grid.origin).max(now - Duration::days(DAYS));
+    Ok(Some(History {
+        grid,
+        got,
+        from,
+        first,
+    }))
+}
+
+/// When the rule would have fired, as spans of announced time.
+struct Fired {
+    spans: Vec<(DateTime<Utc>, Option<DateTime<Utc>>)>,
+    wait: Duration,
+    since: Option<DateTime<Utc>>,
+    checked: usize,
+}
+
+impl Fired {
+    fn new(rule: &Rule) -> Self {
+        Self {
+            spans: Vec::new(),
+            wait: Duration::minutes(i64::from(rule.wait_minutes)),
+            since: None,
+            checked: 0,
+        }
+    }
+
+    /// The rule fires (`Some(true)`), does not (`Some(false)`), or gives
+    /// no verdict at `t`.
+    fn see(&mut self, t: DateTime<Utc>, fires: Option<bool>) {
+        self.checked += usize::from(fires.is_some());
+        match fires {
+            Some(true) => {
+                let since = *self.since.get_or_insert(t);
+                let open = self.spans.last().is_some_and(|s| s.1.is_none());
+                if !open && t - since >= self.wait {
+                    self.spans.push((t, None));
+                }
+            }
+            Some(false) => {
+                self.since = None;
+                if let Some(s) = self.spans.last_mut()
+                    && s.1.is_none()
+                {
+                    s.1 = Some(t);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// Run `rule` over its history, up to `now`.
+fn run(rule: &Rule, h: &History, now: DateTime<Utc>) -> Fired {
+    if rule.condition == Condition::Nothing {
+        return silence(rule, h, now);
+    }
+    let mut fired = Fired::new(rule);
+    let hours = Hours::of(rule);
+    let shift = back(rule) / h.grid.step.max(1);
+    for i in 0..h.grid.n {
+        let (start, end) = (h.grid.at(i), h.grid.at(i + 1));
+        if start < h.from || end > now {
+            continue;
+        }
+        let get = |i: i64| usize::try_from(i).ok().and_then(|i| h.got.get(i));
+        let Some(got) = get(i) else { continue };
+        let base = if rule.condition.compares() {
+            // Compared with a time before the first event: no verdict.
+            let j = i - shift;
+            let Some(b) = get(j).filter(|_| h.grid.at(j) >= h.first) else {
+                continue;
+            };
+            Some(b)
+        } else {
+            None
+        };
+        // Within the hours for the whole window, or, for a day or more,
+        // when it ends within them.
+        let on = hours.always()
+            || if h.grid.step >= 86_400 {
+                watching(rule, end)
+            } else {
+                hours.open_at(start).is_some_and(|(_, close)| end <= close)
+            };
+        let verdict = match judge(rule, got, base).outcome {
+            Outcome::Firing if on => Some(true),
+            Outcome::Ok | Outcome::NoData => Some(false),
+            _ => None,
+        };
+        fired.see(end, verdict);
+    }
+    fired
+}
+
+/// Silence, watched every step: nothing since the instant that leaves the
+/// rule's window of watched time.
+fn silence(rule: &Rule, h: &History, now: DateTime<Utc>) -> Fired {
+    let mut fired = Fired::new(rule);
+    let hours = Hours::of(rule);
+    let window = i64::from(rule.window_minutes) * 60;
+    // The end of the last window with something in it.
+    let mut heard = h.from;
+    for (i, got) in h.got.iter().enumerate() {
+        let i = i as i64;
+        let t = h.grid.at(i + 1);
+        if t > now || t <= h.from {
+            continue;
+        }
+        if got.value.is_some_and(|v| v > 0.0) {
+            heard = t;
+            fired.see(t, Some(false));
+            continue;
+        }
+        if !watching(rule, t) {
+            continue;
+        }
+        // Not silent long enough: nothing fires, and nothing ends.
+        let silent = (t - heard).num_seconds() >= window
+            && hours.since(t, window).is_some_and(|s| heard <= s);
+        if silent {
+            fired.see(t, Some(true));
+        } else {
+            fired.checked += 1;
+        }
+    }
+    fired
+}
+
+/// Days from `from` to `now`; a busy app's first event comes minutes after
+/// the start of the read, which is not a day less.
+pub(crate) fn whole_days(from: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
+    (now - from + Duration::hours(1)).num_days()
+}
+
+/// A firing in words, in the zone `tz`.
+fn when(start: DateTime<Utc>, end: Option<DateTime<Utc>>, tz: chrono_tz::Tz) -> String {
+    let say = |t: DateTime<Utc>| t.with_timezone(&tz).format("%a %-d %b, %H:%M").to_string();
+    match end {
+        Some(e) => format!("{} to {}", say(start), say(e)),
+        None => format!("{}, still now", say(start)),
+    }
+}
+
+fn told(
+    rule: &Rule,
+    tz: chrono_tz::Tz,
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+    f: Fired,
+) -> Replay {
+    let tz = rule
+        .tz
+        .as_deref()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(tz);
+    if f.checked == 0 {
+        return Replay::unread(
+            "Nothing to judge in the history: no full window, or too small a sample",
+        );
+    }
+    Replay {
+        read: true,
+        checked: f.checked,
+        from: from.timestamp(),
+        days: whole_days(from, now),
+        times: f.spans.len(),
+        firings: f
+            .spans
+            .into_iter()
+            .rev()
+            .take(MAX_LISTED)
+            .map(|(a, b)| Firing {
+                start: a.timestamp(),
+                end: b.map(|b| b.timestamp()),
+                when: when(a, b, tz),
+            })
+            .collect(),
+        note: None,
+    }
+}
+
+/// The replay of `rule` from a history already read.
+pub(crate) fn over(rule: &Rule, h: &History, tz: chrono_tz::Tz, now: DateTime<Utc>) -> Replay {
+    if rule.value.is_none() && rule.condition != Condition::Nothing {
+        return Replay::unread("No value yet: choose one to see how often it would have fired");
+    }
+    told(rule, tz, h.from, now, run(rule, h, now))
+}
+
+/// The replay of `rule` over the last [`DAYS`] days before `now`; its
+/// dates in the rule's zone, else in `tz`.
+pub async fn replay<H: Host>(
+    host: &H,
+    p: &Project,
+    rule: &Rule,
+    tz: chrono_tz::Tz,
+    now: DateTime<Utc>,
+) -> Replay {
+    if rule.value.is_none() && rule.condition != Condition::Nothing {
+        return Replay::unread("No value yet: choose one to see how often it would have fired");
+    }
+    let since = now - Duration::days(DAYS);
+    match rule.measure {
+        Measure::ErrorBudget => {
+            let mut f = Fired::new(rule);
+            for back in (0..DAYS).rev() {
+                let t = now - Duration::days(back);
+                let c = budget(host.meta(), &p.id, rule, t);
+                f.see(
+                    t,
+                    match c.outcome {
+                        Outcome::Firing => Some(true),
+                        Outcome::Ok | Outcome::NoData => Some(false),
+                        _ => None,
+                    },
+                );
+            }
+            told(rule, tz, since, now, f)
+        }
+        Measure::NewError => {
+            let window = i64::from(rule.window_minutes) * 60;
+            let first = read::first_event(host.query(), &p.id, since, now).await;
+            let errors = read::first_errors(host.query(), &p.id, since, now, window).await;
+            let (Ok(Some(first)), Ok(list)) = (first, errors) else {
+                return Replay::unread("No history could be read");
+            };
+            let limit = rule.value.unwrap_or(f64::NAN);
+            let mut at: Vec<DateTime<Utc>> = list
+                .iter()
+                .filter(|e| e.users as f64 > limit)
+                .filter_map(|e| DateTime::from_timestamp(e.first, 0))
+                .collect();
+            at.sort();
+            let mut f = Fired::new(rule);
+            f.checked = list.len().max(1);
+            f.spans = at.into_iter().map(|t| (t, Some(t))).collect();
+            told(rule, tz, first.max(since), now, f)
+        }
+        _ => {
+            let map = if rule.measure == Measure::SuccessEvent {
+                host.feature_map(&p.id).await.map(|(m, _)| m)
+            } else {
+                None
+            };
+            match history(host, p, map.as_ref(), rule, now).await {
+                Ok(Some(h)) => over(rule, &h, tz, now),
+                Ok(None) => Replay::unread("No history yet: production sent no event"),
+                Err(crate::EngineError::InvalidFilter(why)) => {
+                    Replay::unread(&format!("Not replayed ({why})"))
+                }
+                Err(_) => Replay::unread("The history could not be read"),
+            }
+        }
+    }
+}
