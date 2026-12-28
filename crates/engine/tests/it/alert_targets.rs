@@ -69,7 +69,7 @@ pub(crate) fn sessions(t: DateTime<Utc>, bad: bool) -> Vec<Event> {
 }
 
 #[tokio::test]
-async fn a_missed_target_is_named_with_its_value_and_a_small_sample_is_not() {
+async fn a_missed_target_is_named_with_its_value_and_its_sample() {
     let (h, p) = TestHost::new();
     let now = Utc::now();
     store(&h, &sessions(now - Duration::days(1), true));
@@ -78,8 +78,13 @@ async fn a_missed_target_is_named_with_its_value_and_a_small_sample_is_not() {
         .iter()
         .map(|b| (b.feature.as_str(), b.words()))
         .collect();
-    assert_eq!(said.len(), 4, "{said:?}");
-    assert!(said.iter().all(|s| s.0 == "checkout"), "{said:?}");
+    assert_eq!(said.len(), 5, "{said:?}");
+    assert!(said[..4].iter().all(|s| s.0 == "checkout"), "{said:?}");
+    // Three sessions are few, and the line says so.
+    assert_eq!(
+        (said[4].0, said[4].1.as_str()),
+        ("search", "Task completion 0%, target 90% (3 sessions)")
+    );
     assert_eq!(said[0].1, "Task completion 60%, target 80% (10 sessions)");
     assert_eq!(
         said[1].1,
@@ -158,7 +163,7 @@ async fn a_target_is_a_draft_then_a_rule_that_opens_once_and_closes_on_recovery(
             .any(|m| m.0.contains("60%, of 10") || m.1.contains("60%, of 10")),
         "{sent:?}"
     );
-    // Three sessions are no verdict, and no measurement is none either.
+    // Three sessions are under the rule's own minimum, and inp has none.
     let search = view(&h, &p, "target-completion-search").await;
     assert_eq!(search.check.unwrap().outcome, Outcome::SmallSample);
     let inp = view(&h, &p, "target-inp-p75-ms-checkout").await;

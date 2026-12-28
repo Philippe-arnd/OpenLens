@@ -20,8 +20,7 @@ use serde::Serialize;
 
 use super::read::{Ask, Got, Slot, within};
 use super::{Condition, Measure};
-use crate::feature_health::{MAX_PAGES, MIN_RATINGS, MIN_SESSIONS, targets};
-use crate::insights::MIN_GROUP;
+use crate::feature_health::{MAX_PAGES, targets};
 use crate::{EngineError, Result, bind, float, int, text};
 
 /// Shares and ratings closer than this are equal.
@@ -49,12 +48,14 @@ pub(crate) fn of_target(name: &str) -> Option<(Measure, Condition)> {
     })
 }
 
-/// The sample feature health asks for before it judges the target.
+/// The `min_sample` a draft proposes for the target's rule, which whoever
+/// accepts it can change: ratings are rarer than sessions. The digest has
+/// none, it says the sample (D-215).
 pub(crate) fn needed(m: Measure) -> i64 {
     match m {
-        Measure::FeatureLcp | Measure::FeatureInp => MIN_GROUP,
-        Measure::Rating => MIN_RATINGS,
-        _ => MIN_SESSIONS,
+        Measure::FeatureLcp | Measure::FeatureInp => 8,
+        Measure::Rating => 5,
+        _ => 10,
     }
 }
 
@@ -387,8 +388,8 @@ impl BelowTarget {
 }
 
 /// The targets of the map missed over the 7 days before `now`, in the
-/// map's order; those with too small a sample are left out, as feature
-/// health does. A map without targets reads nothing.
+/// map's order, each with its sample, however small, as feature health
+/// does. A map without targets reads nothing.
 pub async fn below(
     q: &QueryEngine,
     project: &str,
@@ -407,7 +408,7 @@ pub async fn below(
                     measure,
                     subject: Some(f.key.clone()),
                     slot,
-                    floor: needed(measure),
+                    floor: 1,
                     lowest: false,
                 };
                 wanted.push((f, name, target, ask));
@@ -440,7 +441,7 @@ pub async fn below(
                 Some((_, Condition::Above)) => value > *target,
                 _ => value < *target - EPSILON,
             };
-            if missed && g.sample >= needed(m) {
+            if missed {
                 out.push((
                     i,
                     BelowTarget {
