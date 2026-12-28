@@ -55,6 +55,7 @@ mod maintenance;
 mod manage;
 pub mod mcp_http;
 mod metrics;
+mod network;
 mod next_actions;
 mod oidc;
 mod openapi;
@@ -822,6 +823,15 @@ pub(crate) async fn record_release_maps(
 #[doc(hidden)]
 pub async fn alert_tick(state: &AppState, minute: u64) {
     alerts::tick(state, minute).await;
+}
+
+/// Make `reach` say whether the server has a network (tests).
+#[doc(hidden)]
+pub fn network_for_tests(state: &mut AppState, reach: fn() -> bool) {
+    state.caches = Arc::new(cache::Caches {
+        network: network::Network::asking(reach),
+        ..cache::Caches::default()
+    });
 }
 
 /// Run one feedback themes pass now (tests; the server runs it every 10
