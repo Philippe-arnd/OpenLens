@@ -114,7 +114,7 @@ impl AccountsTile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frictions::{Before, Trend};
+    use crate::frictions::Before;
     use crate::session_digest::Kind;
 
     fn insight(subject: &str, score: f64) -> Insight {
@@ -149,10 +149,12 @@ mod tests {
             before: Before {
                 sessions: 0,
                 share: None,
+                page_sessions: 90,
             },
-            trend: Trend::Up,
+            difference: Some(0.2),
+            interval: Some((0.1, 0.3)),
+            p: Some(0.001),
             examples: Vec::new(),
-            score: 0.0,
         }
     }
 

@@ -4,8 +4,8 @@
 //! text is read (D-178).
 //!
 //! A goal reads its weekly series and its value now ([`values`]), from
-//! the first answer (D-215); a ticket's verdict counts answers, not
-//! sessions ([`answers`]), with the floor of D-179 ([`MIN_ANSWERS`]).
+//! the first answer (D-215); a ticket on it counts answers, not
+//! sessions ([`answers`]).
 
 use std::collections::BTreeMap;
 
@@ -18,8 +18,6 @@ use crate::{Filters, Result, int, text};
 
 /// The KPI's key for the whole app; `not_great:<feature>` per feature.
 pub const KPI: &str = "not_great";
-/// Answers a side of a ticket's verdict needs to be judged (D-179).
-pub const MIN_ANSWERS: i64 = 3;
 /// The days the value now reads: the board's 7 days (D-161).
 pub const NOW_DAYS: i64 = 7;
 /// The weeks the series covers, as the other weekly KPIs (16 weeks).

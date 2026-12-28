@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Draft, GitHub, MAX_TICKETS, MAX_URL, Ticket, draft, load, project, save};
 use crate::commands::actions::{self, Tracked};
+use crate::commands::learnings::predictions::{self, Prediction};
 use crate::commands::{Access, Caller, Command, Error, Host, short_hash};
 
 /// The issue's number, from its address: the last path segment when it is
@@ -265,6 +266,10 @@ pub struct RecordInput {
     /// the project's GitHub repository).
     #[serde(default)]
     pub closed: Option<String>,
+    /// What the agent expects of the change (#1092, D-235), before it is
+    /// closed.
+    #[serde(default)]
+    pub prediction: Option<Prediction>,
     /// The app's public address, for the links of the draft kept with it.
     #[serde(default)]
     pub host: String,
@@ -333,8 +338,20 @@ impl Command for Record {
                 d
             }
         };
+        if input.prediction.is_some() && closed.is_some() {
+            return Err(Error::Invalid(
+                "prediction: this change is already closed. Predict before it ships.".into(),
+            ));
+        }
+        let expected = predictions::ready(
+            host.meta(),
+            &p.id,
+            &d.ticket.fp,
+            predictions::Author::Agent,
+            input.prediction.as_ref(),
+        )?;
         let today = chrono::Utc::now().date_naive();
-        record(
+        let t = record(
             host.meta(),
             &p.id,
             d,
@@ -342,6 +359,8 @@ impl Command for Record {
             closed,
             today,
         )
-        .map_err(Error::Invalid)
+        .map_err(Error::Invalid)?;
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
+        Ok(t)
     }
 }

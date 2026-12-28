@@ -738,6 +738,10 @@ pub struct Board {
     /// Environments seen; the server keeps the ones to offer
     /// ([`environments::offered`], #802).
     pub environments: Vec<String>,
+    /// Every comparison behind the insight cards, without their limits,
+    /// for `insights` (#1149, D-218).
+    #[serde(skip)]
+    pub compared: candidates::Compared,
     /// Set by the server (#802): hosts stored as `unknown` that no rule
     /// classifies yet, shown on the `unknown` entry of the selector.
     #[serde(skip)]

@@ -162,6 +162,10 @@ pub(crate) fn routes() -> Router<AppState> {
             post(crate::next_actions::approve),
         )
         .route(
+            "/p/{project}/actions/{action}/ask",
+            post(crate::next_actions::ask_more),
+        )
+        .route(
             "/p/{project}/actions/{action}/dismiss",
             post(crate::next_actions::dismiss),
         )

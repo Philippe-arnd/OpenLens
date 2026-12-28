@@ -303,6 +303,12 @@ fn silence_is_not_read_while_openlens_could_not_hear() {
     assert!(heard(&r, now, None));
     assert!(!heard(&r, now, Some(now - 3600)), "an hour of two");
     assert!(heard(&r, now, Some(now - 7200)));
+    // Down over Friday's last watched hour: Monday at 9:00 only one hour
+    // of the two was heard, however long the week-end.
+    let ts = |s: &str| at(s).timestamp();
+    let friday = Some(ts("2026-03-27T18:10:00Z"));
+    assert!(!heard(&r, ts("2026-03-30T07:00:00Z"), friday));
+    assert!(heard(&r, ts("2026-03-30T08:00:00Z"), friday));
     let route = Rule {
         measure: Measure::RouteRequests,
         ..r

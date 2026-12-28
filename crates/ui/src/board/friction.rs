@@ -6,29 +6,18 @@
 //! 14 days: recordings are kept 30.
 
 use crate::*;
-use openlens_engine::frictions::{Group, MAX_DAYS, Trend};
+use openlens_engine::frictions::{Group, MAX_DAYS};
 
-/// How the sessions touched moved against the 14 days before, in a word
-/// or two; none when that is not known.
-fn change(g: &Group) -> Option<String> {
-    match g.trend {
-        Trend::Up if g.before.sessions == 0 => Some("new".into()),
-        Trend::Up if g.sessions >= 2 * g.before.sessions => {
-            Some(format!("×{}", g.sessions / g.before.sessions.max(1)))
-        }
-        Trend::Up => Some("up".into()),
-        Trend::Down => Some("down".into()),
-        Trend::Flat => Some("as before".into()),
-        Trend::Unknown => None,
-    }
-}
-
-/// "34 sessions, new".
+/// "34 sessions, new", or with the share now and in the 14 days before.
 fn figure(g: &Group) -> Markup {
     html! {
         strong.num { (compact(g.sessions as i64)) }
         @if g.sessions == 1 { " session" } @else { " sessions" }
-        @if let Some(c) = change(g) { ", " (c) }
+        @match g.before.share {
+            Some(_) if g.before.sessions == 0 => ", new",
+            Some(b) => { ", " (pct(g.share)) " of its page's, was " (pct(b)) }
+            None => {}
+        }
     }
 }
 
@@ -63,7 +52,7 @@ pub(super) fn lead(pid: &str, f: &Filters, g: &Group) -> Markup {
                     " recorded sessions of " (page) " (" (pct(g.share)) "), "
                     (compact(g.users as i64)) @if g.users == 1 { " person" } @else { " people" }
                     ", in the last " (MAX_DAYS) " days"
-                    @if let Some(c) = change(g) { "; " (c) " against the " (MAX_DAYS) " days before" }
+                    @if let Some(b) = g.before.share { "; " (pct(b)) " in the " (MAX_DAYS) " days before" }
                     "."
                 }
             }

@@ -18,7 +18,9 @@ type Line = (i64, i64, Option<i64>);
 /// The line's numbers and the Churn page's, side by side.
 async fn line_and_page(q: &QueryEngine) -> (Line, Line) {
     let f = Filters::default();
-    let page = openlens_engine::churn(q, "p", None, &f).await.unwrap();
+    let page = openlens_engine::churn(q, "p", None, &f, openlens_engine::churn::Quiet::default())
+        .await
+        .unwrap();
     let l = board(q, "p", &f, None).await.unwrap().churn.unwrap();
     (
         (l.active_at_start, l.churned_recent, l.median_days),

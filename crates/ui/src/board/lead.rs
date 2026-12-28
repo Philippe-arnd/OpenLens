@@ -28,17 +28,18 @@ pub(super) fn card(pid: &str, f: &Filters, l: &Lead) -> Markup {
             }
             div.lead-text {
                 h2 { span.sr-only { "Finding 1: " } (l.headline) } // no_detail: the actions below
-                p.evidence { (l.evidence) }
+                @if !shared() { p.evidence { (l.evidence) } }
             }
             (crate::release_verdict::layers(&l.layers))
-            div.next {
-                (icon("idea"))
-                div {
-                    strong { "Next step" }
-                    p { (l.next_step) }
-                }
-            }
+            // A shared board says the conclusion, never who wrote what.
             @if !shared() {
+                div.next {
+                    (icon("idea"))
+                    div {
+                        strong { "Next step" }
+                        p { (l.next_step) }
+                    }
+                }
                 div.actions {
                     a.btn.primary href=(detail_url(pid, "/errors", &on)) { "Errors on " (rel) }
                     a.btn.ghost href={ "/p/" (pid) "/releases?env=" (url_enc(&f.environment)) } { "Full comparison" }

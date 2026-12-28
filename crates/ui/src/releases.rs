@@ -201,7 +201,7 @@ pub fn releases(
             details.card.disclose {
                 summary { h2 { "How releases are compared" } (icon("chev")) }
                 div.body {
-                    p.muted.small { "A release's share is its part of the environment's distinct visitors per day, logged in or not, without the team (unless nobody else came, as in staging). Users are the people its verdict counts. "
+                    p.muted.small { "A release's share is its part of the environment's distinct visitors per day, logged in or not, without the team (unless nobody else came, as in staging). Users are the people its numbers count. "
                         strong { "Live" } ": at least 95 % on the latest day. "
                         strong { "Rolling out" } ": below that, not overtaken. "
                         strong { "Superseded" } ": a newer release took the majority. "

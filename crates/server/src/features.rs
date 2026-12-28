@@ -529,23 +529,30 @@ pub(crate) struct RelationsQuery {
 
 /// `GET /api/projects/{id}/feature-map/relations[?feature=]`: the
 /// relations inferred between features from 30 days of sessions (#483),
-/// on their own, or those of one feature (`featuremap.relations`).
+/// on their own, or those of one feature (`featuremap.relations`), within
+/// the caller's limits (#1149).
 pub(crate) async fn api_relations(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(q): Query<crate::api::FilterQuery>,
     Query(only): Query<RelationsQuery>,
+    Query(limits): Query<crate::api::limits::LimitsQuery>,
 ) -> Response {
     use openlens_engine::commands::{Caller, Command, views};
     let (p, _, _) = match api_guard(&state, &headers, &id).await {
         Ok(x) => x,
         Err(r) => return *r,
     };
+    let pick = match limits.relations() {
+        Ok(pick) => pick,
+        Err(e) => return crate::apierr::json(StatusCode::BAD_REQUEST, e),
+    };
     let input = views::RelationsInput {
         filters: q.filters("UTC"),
         project: p.id,
         feature: only.feature,
+        pick,
     };
     view_answer(views::MapRelations::run(&state, &Caller::default(), input).await)
 }

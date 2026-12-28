@@ -103,7 +103,9 @@ async fn told(q: &QueryEngine) -> String {
             );
         }
     }
-    let churn = openlens_engine::churn(q, "p", None, &f).await.unwrap();
+    let churn = openlens_engine::churn(q, "p", None, &f, openlens_engine::churn::Quiet::default())
+        .await
+        .unwrap();
     let feature = openlens_engine::feature_context(q, "p", &map, &Default::default(), &f, "search")
         .await
         .unwrap();
@@ -153,7 +155,9 @@ async fn old_files_without_fact_columns_and_new_ones_say_the_same() {
 async fn the_board_churn_line_agrees_with_the_churn_page() {
     let (_d, q) = seed();
     let f = Filters::default();
-    let page = openlens_engine::churn(&q, "p", None, &f).await.unwrap();
+    let page = openlens_engine::churn(&q, "p", None, &f, openlens_engine::churn::Quiet::default())
+        .await
+        .unwrap();
     let b = openlens_engine::board(&q, "p", &f, None).await.unwrap();
     let line = b.churn.unwrap();
     assert!(page.churned_recent > 0, "the seed has users who left");
@@ -195,7 +199,9 @@ async fn the_board_churn_line_is_reused_until_it_is_an_hour_old() {
         .collect();
     w.append(&back).unwrap();
     w.flush().unwrap();
-    let page = openlens_engine::churn(&q, "p", None, &f).await.unwrap();
+    let page = openlens_engine::churn(&q, "p", None, &f, openlens_engine::churn::Quiet::default())
+        .await
+        .unwrap();
     assert!(page.churned_recent < first.churned_recent, "c0 is back");
     let again = openlens_engine::board(&q, "p", &f, None)
         .await
@@ -251,9 +257,15 @@ async fn boards_filtered_by_role_share_one_churn_line() {
         |l: &openlens_engine::ChurnLine| (l.active_at_start, l.churned_recent, l.median_days);
     let mut pages = Vec::new();
     for role in [None, Some("member"), Some("admin"), Some("nobody")] {
-        let page = openlens_engine::churn(&q, "p", None, &by(role))
-            .await
-            .unwrap();
+        let page = openlens_engine::churn(
+            &q,
+            "p",
+            None,
+            &by(role),
+            openlens_engine::churn::Quiet::default(),
+        )
+        .await
+        .unwrap();
         pages.push((
             role,
             (page.active_at_start, page.churned_recent, page.median_days),

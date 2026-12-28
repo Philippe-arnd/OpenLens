@@ -138,6 +138,10 @@ fn the_rules_name_only_commands_and_tools_that_exist() {
         "set_feature",
         "stale_flags",
         "release_report",
+        "findings",
+        "record_finding",
+        "alert_rules",
+        "set_alert_rule",
     ] {
         assert!(super::RULES_SNIPPET.contains(&format!("`{t}`")), "{t}");
         // `release_report` is the tool of #522, built alongside.

@@ -69,8 +69,8 @@ pub struct ServerLine {
     pub previous_errors: i64,
     /// Features with key actions in the map.
     pub declared: usize,
-    /// Those with a request in the window or before: the
-    /// lowest success rate first.
+    /// Those with a request in the window or before: the lowest success
+    /// rate first, by the high end of its 95% range.
     pub key_actions: Vec<KeyAction>,
 }
 
@@ -153,8 +153,8 @@ pub fn line(current: &[RouteStat], previous: &[RouteStat], map: Option<&FeatureM
         })
         .collect();
     key_actions.sort_by(|a, b| {
-        // The careful end of each rate (#1097, D-240): one failed request out
-        // of one does not come before 60 out of 100.
+        // The careful end of each rate (#1097, D-240): one failed
+        // request out of one does not come before 60 out of 100.
         crate::ranges::at_most(a.requests - a.errors, a.requests)
             .total_cmp(&crate::ranges::at_most(b.requests - b.errors, b.requests))
             .then(a.feature.cmp(&b.feature))

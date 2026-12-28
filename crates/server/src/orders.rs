@@ -76,6 +76,7 @@ pub(crate) fn view(
         rules,
         choices: cmd::choices(&state.meta, project)?,
         admin: cmd::signed_admin(&caller).is_ok(),
+        unavailable: None,
     })
 }
 

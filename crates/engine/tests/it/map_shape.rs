@@ -116,13 +116,24 @@ async fn sessions_suggest_splits_merges_order_and_drift() {
         .iter()
         .map(|f| (f.kind, f.feature.as_deref()))
         .collect();
-    for want in [
-        ("too_big", Some("billing")),
-        ("too_small", Some("checkout")),
-        ("step_order", Some("cart")),
-        ("drift", None),
+    assert!(kinds.contains(&("drift", None)), "{kinds:?}");
+    // #1149: a split, a merge and an order are candidates with their
+    // numbers, not findings.
+    for (kind, feature) in [
+        ("split", "billing"),
+        ("merge", "checkout"),
+        ("step_order", "cart"),
     ] {
-        assert!(kinds.contains(&want), "{want:?} missing from {kinds:?}");
+        let c = h
+            .candidates
+            .iter()
+            .find(|c| c.kind == kind && c.feature == feature);
+        assert!(
+            c.is_some_and(|c| c.users >= 20 && c.interval.is_some()),
+            "{kind} {feature} missing from {:?}",
+            h.candidates
+        );
+        assert!(kinds.iter().all(|(k, _)| *k != kind), "{kinds:?}");
     }
     let drift = h.findings.iter().find(|f| f.kind == "drift").unwrap();
     assert!(drift.message.contains("/reports/:id") && drift.message.contains("v2"));
@@ -132,7 +143,6 @@ async fn sessions_suggest_splits_merges_order_and_drift() {
             .iter()
             .any(|f| f.kind == "coverage" && f.message.contains("/reports"))
     );
-    assert!(!kinds.contains(&("too_big", Some("cart"))), "{kinds:?}");
 
     // Relations: cart and checkout always together, cart first; searching
     // first leads to paying.
@@ -151,7 +161,9 @@ async fn sessions_suggest_splits_merges_order_and_drift() {
         .find(|r| r.first == "search" && r.then == "checkout")
         .unwrap();
     assert!(sc.success_after > sc.success_without, "{sc:?}");
-    assert_eq!(sc.leads_to_value, Some(true), "{sc:?}");
+    assert!(sc.difference.is_some_and(|d| d > 0.0), "{sc:?}");
+    assert!(sc.interval.is_some_and(|(low, _)| low > 0.0), "{sc:?}");
+    assert!(sc.p.is_some_and(|p| p < 0.05), "{sc:?}");
     // A release filter gives the relations of that release only.
     let v1 = Filters {
         release: Some("v1".into()),

@@ -43,9 +43,11 @@ pub mod goto;
 pub mod impact;
 pub mod in_flight;
 mod input;
+pub mod insights;
 pub mod instance_status_page;
 pub mod jobs;
 pub mod journeys;
+pub mod learnings;
 pub mod maintenance;
 pub mod mood;
 pub mod orders;
@@ -173,8 +175,11 @@ pub const REGISTRY: &[Spec] = &[
     // Next actions (#715, D-114).
     spec::<actions::Next>(),
     spec::<actions::Propose>(),
+    spec::<actions::AskMore>(),
     spec::<actions::Approve>(),
     spec::<actions::Dismiss>(),
+    // Product memory: what was tried, dismissed and predicted (#1092).
+    spec::<learnings::List>(),
     spec::<deploys::RotateHook>(),
     spec::<deploys::Record>(),
     // A release recorded by its deploy step (#521).

@@ -478,6 +478,7 @@ pub async fn draft<H: Host>(
                 ),
             )
         }
+        "finding" => super::actions::noted::draft(host.meta(), &p.id, &map, &base, subject)?,
         _ => return Err("Unknown kind of finding.".into()),
     };
     let (current, n) = match metric.as_deref() {

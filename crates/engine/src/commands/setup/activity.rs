@@ -420,7 +420,9 @@ pub async fn project_activity<H: Host>(host: &H, s: &ProjectSetup, now: DateTime
     let last_write = audit.last().map(|(at, _)| *at);
     let pending = crate::commands::actions::load(meta, &s.id)
         .iter()
-        .filter(|t| t.proposed.is_some() && t.approved.is_none() && t.dismissed.is_none())
+        .filter(|t| t.proposed.is_some() && t.approved.is_none())
+        // Dismissed, or waiting for the agent's answer (#1091).
+        .filter(|t| t.dismissed.is_none() && t.asked.is_none())
         .count();
     now_line(Signals {
         s,

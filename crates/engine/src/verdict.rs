@@ -529,6 +529,7 @@ pub fn compare(
         age_hours,
         current: c.clone(),
         previous: p.cloned(),
+        armed: None,
         checks,
         runtime: c
             .runtime

@@ -115,7 +115,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/insights",
         "read",
-        "The project's audience (`solo`: 2 identified users at most over 30 days, or `normal`), the board's insights, paths to value, readiness (null when solo) and role gaps, with the board's parameters.",
+        "The project's audience (`solo`: 2 identified users at most over 30 days, or `normal`), paths to value, readiness (null when solo), role gaps and the `candidates` (#1149): every comparison made, each with both groups and their sizes, the difference, its 95% interval and p; no verdict. `kind`, `min_size`, `min_difference`, `sort` (p, difference, size) and `limit` (30, at most 100) filter them; `left_out` counts the rest. Also the board's parameters.",
     ),
     (
         "GET",
@@ -151,13 +151,13 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/feature-map/health",
         "read",
-        "Map health: score and defects, each with a YAML fix, and the events the map declares with what arrived in 30 days (`declared_events`).",
+        "Map health: score and defects, each with a YAML fix, the ways to cut the features that usage suggests (`candidates`, numbers without a verdict), and the events the map declares with what arrived in 30 days (`declared_events`).",
     ),
     (
         "GET",
         "/api/projects/{project}/feature-map/relations",
         "read",
-        "Relations inferred between features from 30 days of sessions: lift, which comes first, leads to value (lift and leads to value null with a `solo` audience). `feature` keeps the relations of one feature.",
+        "Relations inferred between features from 30 days of sessions: lift, which comes first, and the success of the second with and without the first (difference, 95% interval, p; null with a `solo` audience). `feature`, `min_together`, `min_difference`, `sort` (together, lift, difference, p) and `limit` (50, at most 200) filter them.",
     ),
     (
         "GET",
@@ -199,19 +199,19 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "POST",
         "/api/projects/{project}/tickets",
         "write",
-        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
+        "Record the issue an agent filed for a finding (`kind`, `subject`, `url`, optional `number`, `flag`, `closed`, `prediction`), so OpenLens follows it to its release and can measure it. OpenLens opens no issue.",
     ),
     (
         "GET",
         "/api/projects/{project}/next-actions",
         "read",
-        "Next actions: findings ranked by impact × confidence, each with its state (new, proposed, approved, shipped, learned); `state` keeps one state.",
+        "Next actions: findings ranked by impact × confidence, each with its state (new, proposed, needs_evidence, approved, shipped, learned); `state` keeps one state.",
     ),
     (
         "POST",
         "/api/projects/{project}/next-actions/{action}/propose",
         "read",
-        "Propose to work on a next action (`note`): its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
+        "Propose to work on a next action (`note`, `options` of `what` and `cost`, `recommendation`, `paths` the change touches, and a `prediction` with a `write` token), or answer one a person `asked` more about: its ticket is drafted and kept, nothing is posted. A person approves it on the Next actions page.",
     ),
     (
         "GET",
@@ -812,7 +812,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/frictions",
         "read",
-        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the trend against the window before and 3 example sessions with player links. `feature`, `path`, `release`, `env` narrow it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
+        "Where people struggle across recorded sessions (#961): the session digest's friction moments (dead clicks, rage clicks, U-turns, corrected fields, idle stretches, errors, failed requests) of the recordings of the last `days` (default 7, 1 to 14; at most the 300 most recent), grouped by kind, page and element, with sessions and people touched, the share of the page's recorded sessions, the same share in the window before with the difference, its 95% interval and p, and 3 example sessions with player links. `feature`, `path`, `release`, `env`, `kind`, `min_sessions`, `min_share`, `min_difference` narrow it, `sort` (sessions, share, difference, p) and `limit` (20, at most 100) order and cut it; `segment=errors` keeps sessions with an error or a failed request. `sample` states what was read: shares are over recorded, consenting sessions.",
     ),
     (
         "GET",
@@ -824,7 +824,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "GET",
         "/api/projects/{project}/handbook",
         "read",
-        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page judges it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
+        "The product handbook (#1081): every feature of the map grouped by area, with its purpose, owner (mapped to a team member's display name, or why not), the outcomes it serves, stage, expected use, the users' words, targets, its health as the feature page gives it (read in the background and kept an hour; `health_read_at` is empty while it is being read), the latest releases that touched its code and the tickets that name it. Feedback is counts and the mean rating, never the texts. `markdown` says the same. `env` picks the environment (production by default).",
     ),
     (
         "GET",

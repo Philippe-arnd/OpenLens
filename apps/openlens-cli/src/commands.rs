@@ -299,22 +299,9 @@ pub(super) enum Command {
         #[arg(long, default_value = "default")]
         project: String,
     },
-    /// The board's insights, paths to value, readiness and role gaps
-    /// (JSON).
-    Insights {
-        /// Project id.
-        #[arg(long, default_value = "default")]
-        project: String,
-        /// Environment (default production).
-        #[arg(long)]
-        env: Option<String>,
-        /// Only this role.
-        #[arg(long)]
-        role: Option<String>,
-        /// Only this release.
-        #[arg(long)]
-        release: Option<String>,
-    },
+    /// The candidates: every comparison made, with its numbers and no
+    /// verdict; paths to value, readiness and role gaps (JSON).
+    Insights(crate::views::InsightsArgs),
     /// Where people look and click (#961), last 30 days (JSON): the most
     /// viewed pages with scroll depth and hotspots; with --path, that
     /// page's click map and most clicked elements.
@@ -397,14 +384,14 @@ pub(super) enum Command {
     /// project's wiring, the next step and what to propose to the user.
     Onboarding,
     /// What to work on next (#715): findings ranked by impact ×
-    /// confidence, each with its id and state (new, proposed, approved,
-    /// shipped, learned).
+    /// confidence, each with its id and state (new, proposed,
+    /// needs_evidence, approved, shipped, learned).
     NextActions {
         /// Project id.
         #[arg(long, default_value = "default")]
         project: String,
         /// Only the actions in this state.
-        #[arg(long, value_parser = ["new", "proposed", "approved", "shipped", "learned", "dismissed"])]
+        #[arg(long, value_parser = ["new", "proposed", "needs_evidence", "approved", "shipped", "learned", "dismissed"])]
         state: Option<String>,
     },
     /// What the agents and the owner concluded (#1144): list the findings,
@@ -490,6 +477,23 @@ pub(super) enum Command {
     AlertRules {
         #[command(subcommand)]
         action: crate::alert_rules::AlertRulesCmd,
+    },
+    /// What the project learned (#1092, JSON): the changes tried with
+    /// their conclusion, the ideas dismissed and why, the decisions taken,
+    /// the features retired. Read it before proposing an idea.
+    Learnings {
+        /// Project id.
+        #[arg(long, default_value = "default")]
+        project: String,
+        /// Only what is about this feature.
+        #[arg(long)]
+        feature: Option<String>,
+        /// Only what is about the features serving this app outcome.
+        #[arg(long)]
+        outcome: Option<String>,
+        /// Only what holds this text.
+        #[arg(long)]
+        search: Option<String>,
     },
     /// The standing orders (#1090, JSON): what an admin allowed OpenLens
     /// to switch off by itself when an alert rule fires, and each run.
@@ -844,12 +848,5 @@ pub(super) enum FeaturesCmd {
     },
     /// Relations inferred between features from 30 days of sessions
     /// (JSON).
-    Relations {
-        /// Project id.
-        #[arg(long, default_value = "default")]
-        project: String,
-        /// Only the relations of this feature key.
-        #[arg(long)]
-        feature: Option<String>,
-    },
+    Relations(crate::views::RelationsArgs),
 }

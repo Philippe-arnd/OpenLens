@@ -15,6 +15,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
+use crate::candidates::Candidate;
 use crate::insights::{Insight, MIN_GROUP};
 use crate::{Filters, Result, int, text};
 
@@ -87,23 +88,24 @@ impl Conversion {
 }
 
 /// The board's plan blocks: the moves and the conversion drivers cards,
-/// or nothing without plans in the map.
+/// or nothing without plans in the map; and the comparisons behind the
+/// cards.
 pub(crate) async fn read(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
     map: Option<&FeatureMap>,
     people90: &str,
-) -> Result<(Option<PlanMoves>, Vec<Insight>)> {
+) -> Result<(Option<PlanMoves>, Vec<Insight>, Vec<Candidate>)> {
     let Some(m) = map.filter(|m| !m.plans.is_empty()) else {
-        return Ok((None, Vec::new()));
+        return Ok((None, Vec::new(), Vec::new()));
     };
-    let (mut moved, (conversion, cards)) = futures::try_join!(
+    let (mut moved, (conversion, cards, compared)) = futures::try_join!(
         moves(q, project, f, m),
         conversion_drivers(q, project, f, m, people90)
     )?;
     moved.conversion = conversion;
-    Ok((Some(moved), cards))
+    Ok((Some(moved), cards, compared))
 }
 
 /// Upgrades and downgrades over the last 90 days, from each user's
@@ -199,16 +201,17 @@ pub(crate) async fn moves(
 /// their first visit. The stick drivers' cohort and minimums (8 users per
 /// group), with a two-proportion test; shown only when the map tells free
 /// from paid plans and at least 8 free users converted. Also returns the
-/// conversion itself, per week of first visit (#714).
+/// conversion itself, per week of first visit (#714), and every feature
+/// compared, without the cards' limits (#1149).
 pub(crate) async fn conversion_drivers(
     q: &QueryEngine,
     project: &str,
     f: &Filters,
     m: &FeatureMap,
     people90: &str,
-) -> Result<(Option<Conversion>, Vec<Insight>)> {
+) -> Result<(Option<Conversion>, Vec<Insight>, Vec<Candidate>)> {
     let Some(paid) = m.plan_paid_sql() else {
-        return Ok((None, Vec::new()));
+        return Ok((None, Vec::new(), Vec::new()));
     };
     let first_week = f.local("c.first_seen")?;
     let q = &q.with_params(&f.params()?);
@@ -257,16 +260,14 @@ pub(crate) async fn conversion_drivers(
         }
     }
     let (n_all, conv_all) = (conversion.free_users, conversion.converted);
-    let cards = conversion_cards(
-        n_all,
-        conv_all,
-        &early?
-            .rows
-            .iter()
-            .filter_map(|r| Some((text(r, "feature")?, int(r, "users"), int(r, "conv"))))
-            .collect::<Vec<_>>(),
-    );
-    Ok(((n_all > 0).then_some(conversion), cards))
+    let early: Vec<(String, i64, i64)> = early?
+        .rows
+        .iter()
+        .filter_map(|r| Some((text(r, "feature")?, int(r, "users"), int(r, "conv"))))
+        .collect();
+    let cards = conversion_cards(n_all, conv_all, &early);
+    let compared = crate::insights::found::conversion(n_all, conv_all, &early);
+    Ok(((n_all > 0).then_some(conversion), cards, compared))
 }
 
 fn pct(r: f64) -> String {

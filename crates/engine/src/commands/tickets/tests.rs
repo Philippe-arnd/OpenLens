@@ -226,6 +226,12 @@ fn the_comment_names_its_author_and_escapes_their_text() {
         "nothing concluded, nothing said"
     );
     let mut f = said(5, 1, "f", NO_CHANGE);
+    let mut member = f.clone();
+    member.latest.author = "Ada Lovelace".into();
+    let mut theirs = all.clone();
+    attach(&mut theirs, &[member]);
+    let c = comment(&theirs[0]).unwrap();
+    assert!(c.contains("a team member") && !c.contains("Ada"), "{c}");
     f.latest.said.reason = "See <img src=x> @team".into();
     attach(&mut all, &[f]);
     let c = comment(&all[0]).unwrap();
@@ -440,9 +446,11 @@ fn a_finding_gone_falls_back_to_its_ticket_or_its_proposal() {
                 markdown: "md".into(),
                 app_outcomes: Vec::new(),
             },
+            case: Default::default(),
         }),
         approved: None,
         dismissed: None,
+        asked: None,
     };
     let tickets = [followed, measured];
     let props = [proposal];

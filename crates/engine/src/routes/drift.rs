@@ -36,6 +36,7 @@ use super::{
     MAX_ROUTES, MIN_REQUESTS, P95_MIN_MS, P95_RATIO, RouteStat, attach, exemplars_sql, picked,
     ranked_key_actions, row_stat, stats_sql_stores,
 };
+use crate::candidates::{Candidate, Group};
 use crate::dependencies::{self, DependencyChange};
 use crate::{EngineError, Result, text};
 
@@ -191,6 +192,107 @@ fn periods(env: &str) -> String {
          AND (timestamp >= now() - INTERVAL '{RECENT_DAYS} days' \
               OR timestamp < now() - INTERVAL '{BEFORE_TO_DAYS} days')"
     )
+}
+
+/// Per kind and name: the numbers of the recent and the earlier period.
+type Sides = HashMap<(&'static str, String), [Option<RouteStat>; 2]>;
+
+/// Every route and every outgoing host measured in both periods, compared
+/// (#1149): the share of failed answers, with its test, and the mean and
+/// the p95 of the durations. The mean is exact; the p95 is the upper bound
+/// of its bucket. The durations keep no spread per request, so they have
+/// no p-value. Health checks and the SDKs' `(unmatched)` names are left
+/// out, as everywhere.
+///
+/// # Errors
+/// A bad environment or a failed query.
+pub async fn candidates(
+    q: &QueryEngine,
+    project: &str,
+    environment: &str,
+) -> Result<Vec<Candidate>> {
+    let mut params = openlens_sqlgen::Params::new();
+    let env = params
+        .set("env", environment)
+        .map_err(|_| EngineError::InvalidFilter("environment"))?;
+    let w = periods(&env);
+    let q = q.with_params(&params);
+    let routes = stats_sql_stores(&w, Some(PART), MAX_ROUTES * 2);
+    let hosts = dependencies::stats_sql(&w, Some(PART), dependencies::MAX_HOSTS * 2);
+    let (r, d) = futures::join!(q.sql(project, &routes), q.sql(project, &hosts));
+    let keys = HashMap::new();
+    let mut sides: Sides = HashMap::new();
+    let mut add = |kind: &'static str, name: String, part: Option<String>, s: RouteStat| {
+        let i = match part.as_deref() {
+            Some("recent") => 0,
+            Some("before") => 1,
+            _ => return,
+        };
+        if let Some(side) = sides.entry((kind, name)).or_default().get_mut(i) {
+            *side = Some(s);
+        }
+    };
+    for x in &r?.rows {
+        if let Some(s) = row_stat(x, &keys)
+            && !super::unnamed(&s.route)
+            && !super::health::is_health_check(&s.route, None)
+        {
+            add("route", s.name(), text(x, "part"), s);
+        }
+    }
+    for x in &d?.rows {
+        if let Some(s) = dependencies::row_stat(x) {
+            add("dependency", s.host.clone(), text(x, "part"), s.histogram());
+        }
+    }
+    let mut out: Vec<Candidate> = sides
+        .into_iter()
+        .filter_map(|((kind, name), side)| match side {
+            [Some(recent), Some(before)] => Some(compared(kind, &name, &recent, &before)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    out.sort_by(|a, b| (a.kind, &a.subject, &a.measure).cmp(&(b.kind, &b.subject, &b.measure)));
+    Ok(out)
+}
+
+/// One route or host in both periods (pure).
+fn compared(
+    kind: &'static str,
+    name: &str,
+    recent: &RouteStat,
+    before: &RouteStat,
+) -> Vec<Candidate> {
+    let now = format!("the last {RECENT_DAYS} days");
+    let then = format!("days {} to {BEFORE_FROM_DAYS} ago", BEFORE_TO_DAYS + 1);
+    let time = |measure: &str, value: fn(&RouteStat) -> f64| {
+        let side = |who: &str, s: &RouteStat| Group {
+            who: who.to_owned(),
+            value: value(s),
+            n: s.requests,
+        };
+        Candidate::values(
+            kind,
+            name,
+            measure,
+            "ms",
+            side(&now, recent),
+            side(&then, before),
+        )
+    };
+    let mut out = vec![
+        time("mean duration", RouteStat::mean_ms),
+        time("p95, the upper bound of its bucket", RouteStat::p95),
+    ];
+    out.extend(Candidate::shares(
+        kind,
+        name,
+        "answers that failed (5xx or no answer)",
+        (now.as_str(), recent.errors, recent.requests),
+        (then.as_str(), before.errors, before.requests),
+    ));
+    out
 }
 
 /// The runtime of both periods where `w` holds.
@@ -461,6 +563,35 @@ mod tests {
         let busy = |name: &str, ms: f64| (name.to_owned(), vec![stat("/api/x", 200, ms, ms * 0.8)]);
         let jump = [busy("a", 100.0), busy("b", 1000.0)];
         assert!(regressed(&jump).contains("GET /api/x"));
+    }
+
+    /// #1149: the former limits of a slowing route (50 requests, 200 ms)
+    /// find it again, and what they hid is there too.
+    #[test]
+    fn a_route_is_compared_whatever_its_traffic_and_found_with_the_former_limits() {
+        use crate::candidates::{Compared, Pick, pick};
+        let mut all = compared(
+            "route",
+            "GET /api/x",
+            &stat("/api/x", 200, 1000.0, 800.0),
+            &stat("/api/x", 200, 250.0, 200.0),
+        );
+        all.extend(compared(
+            "route",
+            "GET /api/rare",
+            &stat("/api/rare", 4, 100.0, 90.0),
+            &stat("/api/rare", 3, 100.0, 80.0),
+        ));
+        assert_eq!(all.len(), 6, "{all:?}");
+        let former = Pick {
+            min_size: Some(MIN_REQUESTS),
+            min_difference: Some(P95_MIN_MS),
+            ..Pick::default()
+        };
+        let got = pick(Compared::of(all), &former);
+        assert_eq!((got.compared, got.matched), (6, 2));
+        assert!(got.candidates.iter().all(|c| c.subject == "GET /api/x"));
+        assert!(got.candidates.iter().all(|c| c.p.is_none()));
     }
 
     #[test]

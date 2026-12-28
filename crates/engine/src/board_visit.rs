@@ -291,10 +291,12 @@ mod tests {
             before: crate::frictions::Before {
                 sessions: 0,
                 share: None,
+                page_sessions: 90,
             },
-            trend: crate::frictions::Trend::Up,
+            difference: Some(0.2),
+            interval: Some((0.1, 0.3)),
+            p: Some(0.001),
             examples: Vec::new(),
-            score: 0.0,
         }
     }
 

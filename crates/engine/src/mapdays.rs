@@ -18,7 +18,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use crate::relations::{Counts, MAX_PER_SESSION, MIN_TOGETHER, Pair, Relation};
+use crate::relations::{Counts, MAX_PAIRS, MAX_PER_SESSION, Pair, Relation};
 use crate::{Filters, Result, USER, USERS, board_people, int, lit, lookups, source, text};
 
 /// The closed days the map's numbers can read from the rollups.
@@ -222,8 +222,8 @@ impl MapDays {
              sum(CASE WHEN b.t <= a.t THEN a.ok ELSE 0 END) AS x_after, \
              sum(a.ok) AS x_ok, sum(b.ok) AS y_ok \
              FROM k a JOIN k b ON a.session_id = b.session_id AND a.feature < b.feature \
-             GROUP BY a.feature, b.feature HAVING count(*) >= {MIN_TOGETHER} \
-             ORDER BY n DESC LIMIT 5000"
+             GROUP BY a.feature, b.feature \
+             ORDER BY n DESC, x, y LIMIT {MAX_PAIRS}"
         );
         let (t, p, x) = futures::join!(
             q.sql(project, &total),

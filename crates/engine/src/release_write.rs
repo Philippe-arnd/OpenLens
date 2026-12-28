@@ -107,7 +107,7 @@ impl Found {
             conclusion: said.conclusion.clone(),
             reason: said.reason.clone(),
             next_step: said.next_step.clone(),
-            byline: f.byline(),
+            byline: f.public_byline(),
             at: DateTime::parse_from_rfc3339(&f.latest.at).map_or(0, |t| t.timestamp()),
             version: (f.id, f.versions_count),
         }

@@ -446,7 +446,7 @@ fn verdict(
         Some("retiring") => {
             return (
                 "retiring",
-                "Already retiring: its ticket's verdict says what hiding it changed.".to_owned(),
+                "Already retiring: `measure_ticket` says what hiding it changed.".to_owned(),
             );
         }
         Some("beta") => {
@@ -520,8 +520,8 @@ fn plan(f: &Feature) -> Option<RetirePlan> {
             format!("Set `stage: retiring` on `{}` in the map, and push it.", f.key),
             format!("Create the flag `{flag}`, off, and hide the feature in the code when it is on."),
             format!("Turn `{flag}` on for a share of users (for example 20%), and record a ticket that names the flag (`ticket_draft` with kind `retire`)."),
-            "Read the ticket's verdict: task completion (without this feature) and sessions with errors, on the flag's cohorts. Retention and feedback are not measured: read what users say too.".to_owned(),
-            format!("When nothing got worse, turn `{flag}` on for everyone, then remove the feature, its code and the flag."),
+            "Measure the ticket when you want (`measure_ticket`): task completion (without this feature) and sessions with errors, on the flag's cohorts. Retention and feedback are not measured: read what users say too.".to_owned(),
+            format!("When the numbers are enough for you to say that nothing got worse, record it as a finding on the ticket, turn `{flag}` on for everyone, then remove the feature, its code and the flag."),
         ],
         flag,
     })

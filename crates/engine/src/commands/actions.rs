@@ -5,14 +5,15 @@
 //! the map health errors and the routes slowing down over weeks (#771)
 //! are ranked, deduplicated and given a state:
 //!
-//! `new` → `proposed` → `approved` → `shipped` → `learned`, or `dismissed`.
+//! `new` → `proposed` → `approved` → `shipped` → `learned`, or `dismissed`,
+//! or `needs_evidence` while a person waits for the agent (#1091).
 //!
 //! The state comes from the data that already exists: a finding with a
 //! recorded ticket is `approved`, its issue closed and seen in a release is
 //! `shipped`, and once a finding on its ticket says what it did it is
-//! `learned` (#1146, D-211). What this module stores is what no other data says: an agent's proposal (a
-//! ticket drafted, never posted), a person's approval, and a person's
-//! dismissal (hidden for [`DISMISS_DAYS`] days). A finding that leaves the
+//! `learned` (#1146, D-211). What this module stores is what no other data
+//! says: an agent's proposal (a ticket drafted, never posted), a person's
+//! approval, and a person's dismissal (hidden for [`DISMISS_DAYS`] days). A finding that leaves the
 //! board while `new` leaves the list; one that went further stays until
 //! it is learned.
 //!
@@ -27,13 +28,21 @@ use chrono::NaiveDate;
 use openlens_meta::{Meta, Project};
 use serde::{Deserialize, Serialize};
 
+use super::learnings::{self, Choice, predictions};
 use super::tickets::{self, Draft, Ticket};
 use super::{Access, Caller, Command, Error, Host, short_hash};
 use crate::board_verdict::Lead;
 use crate::goals::Status;
 use crate::{Board, ErrorGroup, Filters, Insight};
 
+mod ask_more;
+mod inbox;
+pub(crate) mod noted;
+mod propose;
 mod route;
+pub use ask_more::{AskInput, AskMore, Asked};
+pub use inbox::{Decision, INBOX, Inbox, inbox};
+pub use propose::{Case, MAX_OPTIONS, Offer, Propose, ProposeInput, Touches};
 pub use route::from_drift;
 
 /// Actions a list gives at most.
@@ -50,12 +59,14 @@ const MAX_TEXT: usize = 500;
 
 /// Where an action stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     /// Seen, nobody acted on it yet.
     New,
     /// An agent proposes to work on it: its ticket is drafted, not filed.
     Proposed,
+    /// A person asked the agent for more before deciding (#1091).
+    NeedsEvidence,
     /// A person approved it, or its issue's link is recorded
     /// (`tickets.record`, D-166).
     Approved,
@@ -75,11 +86,18 @@ impl State {
         match self {
             Self::New => "new",
             Self::Proposed => "proposed",
+            Self::NeedsEvidence => "needs_evidence",
             Self::Approved => "approved",
             Self::Shipped => "shipped",
             Self::Learned => "learned",
             Self::Dismissed => "dismissed",
         }
+    }
+
+    /// The word as a page shows it (`needs evidence`).
+    #[must_use]
+    pub fn label(self) -> String {
+        self.word().replace('_', " ")
     }
 
     /// The state named `s`.
@@ -88,6 +106,7 @@ impl State {
         [
             Self::New,
             Self::Proposed,
+            Self::NeedsEvidence,
             Self::Approved,
             Self::Shipped,
             Self::Learned,
@@ -101,8 +120,8 @@ impl State {
 /// A finding as it is now, ranked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
-    /// `insight`, `release`, `error`, `goal`, `map`, `route` or `retire` (the kinds of
-    /// `tickets.draft`).
+    /// `finding`, `insight`, `release`, `error`, `goal`, `map`, `route` or
+    /// `retire` (the kinds of `tickets.draft`).
     pub kind: String,
     /// The finding within its kind, as `tickets.draft` takes it.
     pub subject: String,
@@ -141,6 +160,9 @@ pub struct Proposal {
     pub note: String,
     /// The ticket, drafted then, not filed.
     pub draft: Draft,
+    /// What to choose between, what it advises and what it would touch.
+    #[serde(flatten)]
+    pub case: Case,
 }
 
 /// A person's dismissal.
@@ -170,6 +192,9 @@ pub struct Tracked {
     /// The dismissal, while it lasts or until it is replaced.
     #[serde(default)]
     pub dismissed: Option<Dismissal>,
+    /// What a person asked before deciding, until the agent answers.
+    #[serde(default)]
+    pub asked: Option<Asked>,
 }
 
 /// The ticket of an action, as the Tickets page shows it.
@@ -179,10 +204,9 @@ pub struct TicketLink {
     pub url: Option<String>,
     /// The release that shipped it.
     pub shipped_in: Option<String>,
-    /// `improved`, `worse` or `inconclusive` (or `no metric`), with its
-    /// evidence.
+    /// What the finding on it concludes, with its reason (#1146).
     pub outcome: Option<(String, String)>,
-    /// How the outcome was judged.
+    /// How OpenLens judged the outcome, before 0.19.
     pub method: Option<String>,
 }
 
@@ -203,6 +227,12 @@ pub struct Action {
     pub current: bool,
     /// The agent's proposal: day and note.
     pub proposed: Option<(String, String)>,
+    /// The options, the advice and the reach of the proposal (#1091).
+    #[serde(flatten)]
+    pub case: Case,
+    /// What a person asked before deciding: answer with a new proposal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Asked>,
     /// The drafted ticket of a proposal, in Markdown, until the issue's
     /// link is recorded: what the agent files.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -416,6 +446,7 @@ pub fn state_of(t: Option<&Tracked>, ticket: Option<&Ticket>, today: NaiveDate) 
         Some(k) if k.shipped_in.is_some() => State::Shipped,
         Some(_) => State::Approved,
         None if t.is_some_and(|t| t.approved.is_some()) => State::Approved,
+        None if t.is_some_and(|t| t.asked.is_some()) => State::NeedsEvidence,
         None if t.is_some_and(|t| t.proposed.is_some()) => State::Proposed,
         None => State::New,
     }
@@ -437,6 +468,10 @@ fn action(
         state,
         current,
         proposed: proposal.map(|p| (p.day.clone(), p.note.clone())),
+        case: proposal.map(|p| p.case.clone()).unwrap_or_default(),
+        asked: t
+            .and_then(|t| t.asked.clone())
+            .filter(|_| state == State::NeedsEvidence),
         draft: proposal
             .filter(|_| state == State::Proposed || (state == State::Approved && ticket.is_none()))
             .map(|p| p.draft.markdown.clone()),
@@ -638,6 +673,11 @@ async fn findings<H: Host>(host: &H, p: &Project) -> Result<(Vec<Finding>, Vec<S
         Ok((cards, _)) => out.extend(cards.iter().map(|c| from_card(&p.id, c))),
         Err(e) => unavailable.push(format!("unhappy sessions: {e}")),
     }
+    // What the agent and the owner concluded and want acted on (#1144).
+    match noted::all(host.meta(), &p.id, map.as_ref().map(|(m, _)| m)) {
+        Ok(all) => out.extend(all),
+        Err(e) => unavailable.push(format!("findings: {e}")),
+    }
     // The app outcomes behind each finding (#1077, D-171); a goal's come
     // with its row.
     if let Some((m, _)) = &map {
@@ -710,6 +750,7 @@ fn record(a: &Action, tracked: &[Tracked]) -> Tracked {
             proposed: None,
             approved: None,
             dismissed: None,
+            asked: None,
         })
 }
 
@@ -749,7 +790,8 @@ impl Command for Next {
         {
             Some(s) => Some(State::parse(s).ok_or_else(|| {
                 Error::Invalid(
-                    "state is new, proposed, approved, shipped, learned or dismissed.".into(),
+                    "state is new, proposed, needs_evidence, approved, shipped, learned or dismissed."
+                        .into(),
                 )
             })?),
             None => None,
@@ -757,76 +799,6 @@ impl Command for Next {
         let p = project(host, &input.project).await?;
         let (all, _, unavailable) = everything(host, &p).await?;
         Ok(list(all, state, unavailable))
-    }
-}
-
-/// The input of `actions.propose`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProposeInput {
-    /// Project id.
-    pub project: String,
-    /// The action's id.
-    pub id: String,
-    /// What the agent plans to do.
-    #[serde(default)]
-    pub note: Option<String>,
-    /// The app's public address, for the links of the drafted ticket.
-    #[serde(default)]
-    pub host: String,
-}
-
-/// `actions.propose`: an agent proposes to work on an action. Its ticket
-/// is drafted and kept with the action, never posted. An action already
-/// proposed or further is given back unchanged; a dismissed one, or one
-/// not on the list, is [`Error::Invalid`].
-pub struct Propose;
-
-impl Command for Propose {
-    const NAME: &'static str = "actions.propose";
-    const ACCESS: Access = Access::Read;
-    type Input = ProposeInput;
-    type Output = Action;
-
-    async fn run<H: Host>(host: &H, _: &Caller, input: ProposeInput) -> Result<Action, Error> {
-        let p = project(host, &input.project).await?;
-        let (all, tracked, _) = everything(host, &p).await?;
-        let a = find(all, &input.id)?;
-        match a.state {
-            State::New => {}
-            State::Dismissed => {
-                return Err(Error::Invalid(
-                    "A person dismissed this action; it comes back when the dismissal ends.".into(),
-                ));
-            }
-            _ => return Ok(a),
-        }
-        let draft = tickets::draft(
-            host,
-            &p,
-            &a.finding.kind,
-            &a.finding.subject,
-            &input.host,
-            None,
-        )
-        .await
-        .map_err(Error::Invalid)?;
-        let mut t = record(&a, &tracked);
-        t.finding = a.finding.clone();
-        t.proposed = Some(Proposal {
-            day: ymd(today()),
-            note: bounded(input.note.as_deref().unwrap_or("")),
-            draft,
-        });
-        let out = action(
-            a.id.clone(),
-            a.finding.clone(),
-            a.current,
-            Some(&t),
-            None,
-            today(),
-        );
-        store(host, &p.id, tracked, t)?;
-        Ok(out)
     }
 }
 
@@ -841,6 +813,9 @@ pub struct ApproveInput {
     /// OpenLens filed); kept so older callers still work.
     #[serde(default)]
     pub host: String,
+    /// What the person expects of the change (#1092, D-235).
+    #[serde(default)]
+    pub prediction: Option<predictions::Prediction>,
 }
 
 /// `actions.approve`: a person approves an action, so the agent may file
@@ -859,12 +834,22 @@ impl Command for Approve {
         let p = project(host, &input.project).await?;
         let (all, tracked, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
-        if !matches!(a.state, State::New | State::Proposed | State::Dismissed) {
+        let expected = predictions::ready(
+            host.meta(),
+            &p.id,
+            &a.id,
+            predictions::Author::Person,
+            input.prediction.as_ref(),
+        )?;
+        if matches!(a.state, State::Approved | State::Shipped | State::Learned) {
+            predictions::keep(host.meta(), &p.id, expected.as_ref())?;
             return Ok(a);
         }
         let mut t = record(&a, &tracked);
+        let was = t.clone();
         t.approved = Some(ymd(today()));
         t.dismissed = None;
+        t.asked = None;
         let k = tickets::load(host.meta(), &p.id);
         let recorded = tickets_by_fp(&k).get(a.id.as_str()).copied();
         let out = action(
@@ -875,7 +860,9 @@ impl Command for Approve {
             recorded,
             today(),
         );
+        predictions::keep(host.meta(), &p.id, expected.as_ref())?;
         store(host, &p.id, tracked, t)?;
+        learnings::journal(host, &p, &was, &out, Choice::Approved, "").await?;
         Ok(out)
     }
 }
@@ -910,11 +897,13 @@ impl Command for Dismiss {
         let (all, tracked, _) = everything(host, &p).await?;
         let a = find(all, &input.id)?;
         let mut t = record(&a, &tracked);
+        let was = t.clone();
         let today = today();
         t.dismissed = Some(Dismissal {
             until: ymd(today + chrono::Duration::days(DISMISS_DAYS)),
-            reason,
+            reason: reason.clone(),
         });
+        t.asked = None;
         let k = tickets::load(host.meta(), &p.id);
         let ticket = tickets_by_fp(&k).get(a.id.as_str()).copied().cloned();
         let out = action(
@@ -926,6 +915,7 @@ impl Command for Dismiss {
             today,
         );
         store(host, &p.id, tracked, t)?;
+        learnings::journal(host, &p, &was, &out, Choice::Dismissed, &reason).await?;
         Ok(out)
     }
 }

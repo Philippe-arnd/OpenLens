@@ -74,6 +74,8 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("rules.dismiss", "set_alert_rule"),
     // The owner wants no rule (#1142).
     ("rules.decline", "set_alert_rule"),
+    // Product memory (#1092).
+    ("learnings.list", "learnings"),
     ("alerts.test", "set_alerts"),
     // Alert channels (#800): listed by `alerts`, changed by `set_alerts`.
     ("alert_channels.list", "alerts"),
@@ -230,6 +232,9 @@ const PENDING: &[&str] = &[
     // proposes (`propose_action`), an admin approves or dismisses it on
     // the Next actions page.
     "actions.approve",
+    // Asked on the same page (#1091): the agent reads it in `next_actions`
+    // and answers with `propose_action`.
+    "actions.ask_more",
     "actions.dismiss",
     // A person approves or declines a request on the project's Setup
     // progress page (#804, D-130): no agent decides.
@@ -399,6 +404,9 @@ fn every_reading_note_belongs_to_a_tool() {
     let tools = served(Profile::All);
     for (name, _) in crate::mcp_reading::NOTES {
         assert!(tools.contains(name), "`{name}` has a note but is no tool");
+        // Only the first note of a tool is sent.
+        let notes = crate::mcp_reading::NOTES.iter().filter(|(n, _)| n == name);
+        assert_eq!(notes.count(), 1, "`{name}` has two notes");
     }
 }
 
@@ -473,9 +481,9 @@ fn a_tool_is_read_only_exactly_when_the_commands_it_runs_only_read() {
 
 /// The verbs a tool that changes something starts with (#689).
 const VERBS: &[&str] = &[
-    "announce", "check", "close", "create", "delete", "edit", "init", "list", "lint", "manage",
-    "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set", "suggest",
-    "update", "verify",
+    "announce", "arm", "check", "close", "create", "delete", "edit", "init", "list", "lint",
+    "manage", "post", "propose", "push", "record", "request", "revoke", "rotate", "run", "set",
+    "suggest", "update", "verify",
 ];
 
 /// #689: one naming style in `tools/list`. A tool that changes something

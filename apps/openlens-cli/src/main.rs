@@ -27,6 +27,7 @@ mod handbook;
 mod impact;
 mod import;
 mod journeys;
+mod learnings;
 mod maintenance;
 mod orders;
 mod pages;
@@ -364,24 +365,9 @@ fn run(cli: Cli) -> Result<bool, String> {
             views::get(&client()?, project, "feature-map/suggestions", &q)
         }
         Command::Features {
-            action: FeaturesCmd::Relations { project, feature },
-        } => {
-            let q = [("feature", feature.as_deref())];
-            views::get(&client()?, project, "feature-map/relations", &q)
-        }
-        Command::Insights {
-            project,
-            env,
-            role,
-            release,
-        } => {
-            let q = [
-                ("env", env.as_deref()),
-                ("role", role.as_deref()),
-                ("release", release.as_deref()),
-            ];
-            views::get(&client()?, project, "insights", &q)
-        }
+            action: FeaturesCmd::Relations(args),
+        } => views::relations(&client()?, args),
+        Command::Insights(args) => views::insights(&client()?, args),
         Command::Pages(args) => pages::run(&client()?, args),
         Command::SessionDigest(args) => session_digest::run(&client()?, args),
         Command::Frictions(args) => frictions::run(&client()?, args),
@@ -588,6 +574,20 @@ fn run(cli: Cli) -> Result<bool, String> {
         }
         Command::AlertRules { action } => alert_rules::run(&client()?, action),
         Command::Orders { project } => orders::run(&client()?, project),
+        Command::Learnings {
+            project,
+            feature,
+            outcome,
+            search,
+        } => learnings::run(
+            &client()?,
+            project,
+            [
+                ("feature", feature.as_deref()),
+                ("outcome", outcome.as_deref()),
+                ("search", search.as_deref()),
+            ],
+        ),
         Command::Findings { action } => findings::run(&client()?, action),
         Command::Maintenance { action } => maintenance::run(&client()?, action),
         Command::Announce { action } => announce::run(&client()?, action),

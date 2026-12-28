@@ -156,10 +156,11 @@ mod tests {
         a.active_share_range = openlens_engine::ranges::Range::of(a.active, a.users);
         let x = Accounts {
             accounts: vec![a.clone()],
-            healthy: 1,
+            listed: 1,
+            active: 1,
             ..Accounts::default()
         };
-        let html = section(&x).into_string();
+        let html = section("p1", &Filters::default(), &x).into_string();
         let words = range_words(a.active_share_range.unwrap());
         assert!(
             html.contains(&format!("title=\"95% range: {words}\"")),

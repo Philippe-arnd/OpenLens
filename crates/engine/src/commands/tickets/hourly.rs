@@ -11,7 +11,7 @@ use super::record::{Follow, follow};
 use super::{GitHub, Ticket, load, save};
 use crate::Filters;
 use crate::commands::Host;
-use crate::findings::{MAX_REASON, words};
+use crate::findings::{MAX_REASON, public_byline, words};
 use crate::release_write::escape;
 
 /// Whether the ticket still waits for its issue to close or for a release.
@@ -27,9 +27,11 @@ fn to_say(t: &Ticket) -> Option<(i64, i64)> {
 }
 
 /// The comment: the finding's conclusion, author, days and reason, every
-/// outside text escaped (pure).
+/// outside text escaped, and no person named: the repository may be public
+/// (pure).
 pub(super) fn comment(t: &Ticket) -> Option<String> {
     let ((word, why), c) = (t.outcome.as_ref()?, t.concluded.as_ref()?);
+    let by = public_byline(&c.by, c.at.as_deref()?);
     let shipped = t.shipped_in.as_deref().map_or_else(String::new, |s| {
         let release = s.split('|').next().unwrap_or("");
         format!(" Shipped in {}.", escape(release, 100))
@@ -40,7 +42,7 @@ pub(super) fn comment(t: &Ticket) -> Option<String> {
     Some(format!(
         "**OpenLens: {}**, {}.{shipped}{days}\n\n{}",
         escape(&words(word), 60),
-        escape(&c.byline(), 160),
+        escape(&by, 160),
         escape(why, MAX_REASON)
     ))
 }

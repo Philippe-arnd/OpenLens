@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use serde_json::{Value, json};
 
-use crate::agent_kit::{judge, keep_it_running, proposal, release_layers, tool};
+use crate::agent_kit::{keep_it_running, measured, proposal, release_layers, tool};
 use crate::{Api, Body, verify_report};
 
 /// Canned answers by method and path prefix (the first that matches), SQL
@@ -343,6 +343,34 @@ fn init_makes_the_deploy_hook_and_lists_the_steps_that_keep_it_running() {
     );
     assert!(steps[3]["do"].as_str().unwrap().contains("--project app"));
 
+    // #1150: the guide served at /agents.md, the analysis guide, the
+    // findings' note and this step say the same thing.
+    let rules = steps[2]["do"].as_str().unwrap().to_owned();
+    for (place, text) in [
+        ("keep_it_running", rules),
+        (
+            "wire.md",
+            include_str!("../../../docs/agents/wire.md").to_owned(),
+        ),
+        (
+            "analyze.md",
+            include_str!("../../../docs/agents/analyze.md").to_owned(),
+        ),
+        ("the note", crate::mcp_reading::note("findings").unwrap()),
+    ] {
+        for said in [
+            "not_enough_evidence",
+            "on a schedule and after each release",
+        ] {
+            assert!(text.contains(said), "{place} does not say `{said}`");
+        }
+        let wakes = text.to_lowercase();
+        assert!(
+            wakes.contains("nothing wakes"),
+            "{place}: who starts the agent?"
+        );
+    }
+
     // A hook that cannot be made says how to make it, and shows no URL.
     let refused = Fake::new(Vec::new(), |_| Vec::new());
     let steps = keep_it_running(&refused, &json!({ "id": "app" }));
@@ -493,38 +521,34 @@ fn set_feature_updates_one_entry_and_pushes_a_map_that_reads_back() {
 }
 
 #[test]
-fn a_flag_is_ready_to_remove_only_once_settled() {
-    let v = judge(
+fn each_settled_flag_comes_with_its_page_views_and_no_verdict() {
+    let v = measured(
         &[
             ("gone", "off"),
             ("draft", "off"),
-            ("lingering", "off"),
-            ("shipped", "on_for_everyone"),
             ("half", "on_for_everyone"),
         ],
-        &[(0, 40), (0, 0), (3, 40), (196, 4), (150, 0)],
+        &[(0, 40), (0, 0), (150, 0)],
         200,
         &["beta"],
     );
-    let keys = |k: &str| -> Vec<String> {
-        v[k].as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|f| f["key"].as_str().map(str::to_owned))
-            .collect()
-    };
-    assert_eq!(keys("ready_to_remove"), ["gone", "shipped"]);
-    assert_eq!(keys("never_seen"), ["draft"]);
-    assert_eq!(keys("not_yet"), ["lingering", "half"]);
+    let flags = v["flags"].as_array().unwrap();
+    assert_eq!(flags.len(), 3, "every settled flag, whatever its use: {v}");
+    assert_eq!(
+        (&flags[0]["recent_views"], &flags[0]["earlier_views"]),
+        (&json!(0), &json!(40))
+    );
+    assert_eq!(flags[1]["earlier_views"], 0);
+    assert_eq!(flags[2]["recent_share"], 0.75);
+    assert_eq!(v["page_views"], 200);
     assert_eq!(v["in_rollout"], json!(["beta"]));
-
-    // Too few page views to judge a flag on for everyone.
-    let small = judge(&[("shipped", "on_for_everyone")], &[(20, 0)], 20, &[]);
-    assert_eq!(small["ready_to_remove"], json!([]));
+    // No page view: no share, not a share of zero.
+    let quiet = measured(&[("gone", "off")], &[(0, 0)], 0, &[]);
+    assert!(quiet["flags"][0]["recent_share"].is_null(), "{quiet}");
 }
 
 #[test]
-fn stale_flags_judges_only_settled_flags_from_production_page_views() {
+fn stale_flags_measures_only_settled_flags_from_production_page_views() {
     let fake = Fake::new(
         vec![(
             "GET",
@@ -544,13 +568,13 @@ fn stale_flags_judges_only_settled_flags_from_production_page_views() {
         },
     );
     let v = tool(&fake, "stale_flags", &json!({ "project": "app" })).unwrap();
-    let ready: Vec<&str> = v["ready_to_remove"]
+    let settled: Vec<&str> = v["flags"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|f| f["key"].as_str())
         .collect();
-    assert_eq!(ready, ["old-editor", "new-nav"]);
+    assert_eq!(settled, ["old-editor", "new-nav"]);
     assert_eq!(v["in_rollout"], json!(["beta", "ramp"]));
 }
 

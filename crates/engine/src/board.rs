@@ -681,7 +681,7 @@ pub async fn board_reusing(
         rolled: &people.rolled,
     };
     let (
-        (mut cards, readiness),
+        (mut cards, readiness, mut compared),
         journeys,
         cohorts,
         funnels,
@@ -691,7 +691,7 @@ pub async fn board_reusing(
         churn_line,
         server,
         coverage,
-        (plan_moves, conversion),
+        (plan_moves, conversion, converted),
         audience,
         feature_curves,
         agent_visitors,
@@ -738,6 +738,12 @@ pub async fn board_reusing(
         cards.extend(conversion);
         cards.sort_by(|a, b| b.score.total_cmp(&a.score));
     }
+    // Every comparison behind the cards, for `insights` (#1149).
+    compared.extend(converted);
+    compared.extend(insights::found::funnel_steps(&funnels));
+    compared.extend(insights::found::flags(&cohorts));
+    compared.extend(insights::found::vitals(&b.vitals));
+    b.compared = crate::candidates::Compared::of(compared);
     b.server = Some(server);
     b.capture_coverage = Some(coverage);
     b.churn = Some(churn_line);
