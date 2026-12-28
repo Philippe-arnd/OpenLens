@@ -165,7 +165,7 @@ fn the_review_sets_cost_against_value_and_concludes_nothing() {
     );
     assert_eq!(one(&s, "reports").users_share, Some(0.04));
     let kept = one(&s, "editor").retention.as_ref().unwrap();
-    assert!(kept.difference > 0.0 && kept.interval.is_some());
+    assert!(kept.difference.is_some_and(|d| d > 0.0) && kept.interval.is_some());
     let json = serde_json::to_value(&s).unwrap();
     for word in ["verdict", "why", "retire", "candidates"] {
         assert!(json["features"][0].get(word).is_none(), "{word}: {json}");

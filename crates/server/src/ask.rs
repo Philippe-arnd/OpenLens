@@ -337,7 +337,7 @@ async fn run_tool(
                     );
                     for c in b.comparisons().iter().take(MAX_ROWS) {
                         t.push_str(&format!(
-                            "\n{}\t{}\t{} ({})\t{}\t{:.3}\t{}\t{}\t{:.3}\t{}\t{:+.3}\t{}\t{}",
+                            "\n{}\t{}\t{} ({})\t{}\t{:.3}\t{}\t{}\t{:.3}\t{}\t{}\t{}\t{}",
                             c.kind,
                             c.subject,
                             c.measure,
@@ -348,7 +348,8 @@ async fn run_tool(
                             c.b.who,
                             c.b.value,
                             c.b.n,
-                            c.difference,
+                            c.difference
+                                .map_or_else(|| "not computed".to_owned(), |d| format!("{d:+.3}")),
                             c.interval.map_or_else(
                                 || "not computed".to_owned(),
                                 |(lo, hi)| format!("{lo:+.3} to {hi:+.3}")
