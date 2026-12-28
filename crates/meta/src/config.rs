@@ -103,6 +103,18 @@ impl Meta {
         })
     }
 
+    /// Take back an import chunk that could not be stored, so that sending
+    /// it again imports it instead of being refused as done.
+    pub fn forget_import(&self, project: &str, sha: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM imports WHERE project = ?1 AND sha = ?2",
+                params![project, sha],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Create or replace a flag definition (stored as JSON).
     pub fn save_flag(&self, project: &str, key: &str, json: &str) -> Result<()> {
         self.with(|c| {
