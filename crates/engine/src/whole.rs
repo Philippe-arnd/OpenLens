@@ -15,6 +15,9 @@ pub(crate) const ROWS: usize = 10_000;
 /// The `LIMIT` of a read that may meet it: one more row than [`ROWS`], so
 /// that a read that fits is told from one that was cut.
 pub(crate) const ASK: usize = ROWS + 1;
+/// Characters of keys of the map, as SQL literals, one query holds at most
+/// beside the rest of its text (a query is at most 20,000 characters).
+pub(crate) const MAX_KEYS: usize = 12_000;
 
 /// Whether rows are missing from a read made with `LIMIT` [`ASK`].
 pub(crate) fn cut(r: &QueryResult) -> bool {

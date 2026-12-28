@@ -16,7 +16,7 @@ use openlens_featuremap::{FeatureMap, RevenueSettings};
 use openlens_query::QueryEngine;
 use serde::{Deserialize, Serialize};
 
-use crate::whole::{self, ASK};
+use crate::whole::{self, ASK, MAX_KEYS};
 use crate::{Board, Filters, Result, float, int, source, text};
 
 mod users;
@@ -458,12 +458,18 @@ pub async fn weekly(
         .map(|s| crate::lit(s))
         .collect::<Result<Vec<_>>>()?
         .join(", ");
+    // On a map too large for its keys to fit in a query, any name is read.
+    let known = if keys.len() + succ_list.len() > MAX_KEYS {
+        "feature IS NOT NULL".to_owned()
+    } else {
+        format!("feature IN ({keys})")
+    };
     let success = (!successes.is_empty()).then(|| {
         format!(
             "SELECT wk, feature, count(*) AS users, sum(s) AS ok FROM \
              (SELECT {wk} AS wk, feature, distinct_id, \
               max(CASE WHEN event IN ({succ_list}) THEN 1 ELSE 0 END) AS s \
-              FROM {src} WHERE {w} AND feature IN ({keys}) GROUP BY 1, 2, 3) u \
+              FROM {src} WHERE {w} AND {known} GROUP BY 1, 2, 3) u \
              GROUP BY wk, feature ORDER BY wk DESC LIMIT {ASK}"
         )
     });
@@ -492,12 +498,13 @@ pub async fn weekly(
         (
             Some(format!(
                 "SELECT {wk} AS wk, feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w} AND feature IN ({keys}) AND {user} GROUP BY 1, 2 \
+                 WHERE {w} AND {known} AND {user} GROUP BY 1, 2 \
                  ORDER BY wk DESC LIMIT {ASK}"
             )),
             Some(format!(
                 "SELECT feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w30} AND feature IN ({keys}) AND {user} GROUP BY feature",
+                 WHERE {w30} AND {known} AND {user} GROUP BY feature \
+                 ORDER BY users DESC LIMIT {ASK}",
                 w30 = f.clause(30)?,
             )),
             Some(format!(

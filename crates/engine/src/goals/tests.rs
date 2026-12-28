@@ -233,6 +233,28 @@ async fn weekly_users_are_right_past_the_row_limit() {
     }
 }
 
+/// The keys of the largest map do not fit in a query: the series are read
+/// all the same (#1184).
+#[tokio::test]
+async fn the_largest_map_has_its_weekly_series() {
+    use crate::whole::tests::{engine, event};
+    let key = |i: usize| format!("feature-with-a-long-name-{i:03}");
+    let mut yaml = String::from("features:\n");
+    for i in 0..openlens_featuremap::MAX_FEATURES {
+        yaml.push_str(&format!(
+            "  - key: {}\n    name: F{i}\n    success: done-{i}\n    entry: {{ routes: ['/f{i}'] }}\n",
+            key(i)
+        ));
+    }
+    let map = openlens_featuremap::parse(&yaml).map.unwrap();
+    let (_dir, q) = engine(&[event("u1", "s1", "done-7")], 100);
+    let w = weekly(&q, "p", Some(&map), &Filters::default())
+        .await
+        .unwrap();
+    assert!((w.adoption_now[&key(7)] - 1.0).abs() < 1e-9);
+    assert!((w.success[&key(7)][0].1 - 1.0).abs() < 1e-9);
+}
+
 /// A week under way is averaged over its days so far, and the weeks with
 /// nobody in their four weeks are left out.
 #[test]
