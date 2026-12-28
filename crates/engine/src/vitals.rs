@@ -579,7 +579,7 @@ fn likely(g: &VitalGuide, d: Option<&Dominant>, elements: &[Culprit]) -> Option<
         }) => format!(
             "{} is {} of {} in its slow measurements: {}",
             capital(p.label),
-            pct(p.share),
+            crate::shares::words(p.share),
             g.name,
             lower(what)
         ),
@@ -589,7 +589,7 @@ fn likely(g: &VitalGuide, d: Option<&Dominant>, elements: &[Culprit]) -> Option<
             ..
         }) => format!(
             "The first byte is {} of {} on its worst pages: {}",
-            pct(*t),
+            crate::shares::words(*t),
             g.name,
             lower(what)
         ),
@@ -613,10 +613,6 @@ fn likely(g: &VitalGuide, d: Option<&Dominant>, elements: &[Culprit]) -> Option<
         ));
     }
     (!s.is_empty()).then_some(s)
-}
-
-fn pct(r: f64) -> String {
-    format!("{:.0}%", r * 100.0)
 }
 
 fn capital(s: &str) -> String {

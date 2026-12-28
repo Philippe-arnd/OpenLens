@@ -69,8 +69,8 @@ pub(crate) fn parts(pid: &str, d: &Digest) -> Markup {
                     tr {
                         th scope="row" { @if links { a href={ "/p/" (pid) "/features/" (url_enc(&b.feature)) } { (b.name) } } @else { (b.name) } }
                         td { (b.label) @if let Some(p) = &b.page { " " code { (p) } } }
-                        td.num { strong { (openlens_engine::feature_health::targets::show(b.measure, b.value)) } }
-                        td.num.muted { (openlens_engine::feature_health::targets::show(b.measure, b.target)) }
+                        td.num { strong { (openlens_engine::feature_health::targets::show_beside(b.measure, b.value, b.target)) } }
+                        td.num.muted { (openlens_engine::feature_health::targets::show_target(b.measure, b.target)) }
                         td.num.muted { (b.sample) " " (b.unit) }
                     }
                 } },

@@ -164,9 +164,18 @@ pub struct GitHub {
 
 fn fmt(v: f64, share: bool) -> String {
     if share {
-        format!("{:.1}%", v * 100.0)
+        crate::shares::words(v)
     } else {
         format!("{v:.2}")
+    }
+}
+
+/// A goal's target, as it was written.
+fn limit(v: f64, share: bool) -> String {
+    if share {
+        crate::shares::limit(v)
+    } else {
+        fmt(v, false)
     }
 }
 
@@ -280,20 +289,20 @@ pub async fn draft<H: Host>(
                 .ok_or("No such goal.")?;
             let (label, _, share) = goals::kpi_info(&g.kpi);
             (
-                format!("Move {label} to {}", fmt(g.target, share)),
+                format!("Move {label} to {}", limit(g.target, share)),
                 format!("The goal on {label} is not reached yet."),
                 vec![format!(
                     "from {} when set ({}), target {} by {}",
                     fmt(g.baseline, share),
                     g.created,
-                    fmt(g.target, share),
+                    limit(g.target, share),
                     g.deadline
                 )],
                 vec![format!("Goals: {base}/goals")],
                 Some(g.kpi.clone()),
                 format!(
                     "If we ship the change, {label} moves toward {}.",
-                    fmt(g.target, share)
+                    limit(g.target, share)
                 ),
             )
         }
@@ -436,7 +445,11 @@ pub async fn draft<H: Host>(
     if let (Some(c), Some(t)) = (current, target) {
         md.push_str(&format!(
             "\n## Success metric\n\n- **{label}:** {} now → target {} ({} is better)\n- Measured by OpenLens whenever you ask (`measure_ticket`), from the release that ships the fix, once this issue's link is recorded in OpenLens. It says nothing by itself: conclude with `record_finding` (kind `ticket`) when the evidence is enough for you.\n",
-            fmt(c, share),
+            if share {
+                crate::shares::beside(c, t)
+            } else {
+                fmt(c, false)
+            },
             fmt(t, share),
             if up { "higher" } else { "lower" }
         ));

@@ -522,8 +522,8 @@ pub fn assess(m: &FeatureMap, u: &Usage) -> MapHealth {
             None,
             format!("`{route}` is used but belongs to no feature"),
             format!(
-                "{n} pages and clicks in 30 days ({:.0}% of all)",
-                100.0 * *n as f64 / total as f64
+                "{n} pages and clicks in 30 days ({} of all)",
+                crate::shares::words(*n as f64 / total as f64)
             ),
             Some(format!(
                 "# Add the route to the feature it belongs to, or declare it:\n- key: {key}\n  name: {}\n  entry:\n    routes: [\"{route}\"]",

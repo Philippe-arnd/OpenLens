@@ -6,9 +6,10 @@
 //! ratings: OpenLens does not judge the other numbers.
 
 use super::targets::{self, TargetCheck};
-use super::{DAYS, FRICTION_DAYS, Measures, Signal, Unread, pct, pct1};
+use super::{DAYS, FRICTION_DAYS, Measures, Signal, Unread};
 use crate::frictions;
 use crate::mood_score::MoodScore;
+use crate::shares::words;
 
 /// The tone of the target on `measure` among `checks`: met, missed, or
 /// none of them.
@@ -64,7 +65,7 @@ pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
     } else {
         tile(
             "Used by",
-            share.map_or_else(|| "—".to_owned(), pct),
+            share.map_or_else(|| "—".to_owned(), words),
             change,
             format!("{} of {} active users", u.users, u.active),
             "muted",
@@ -87,12 +88,12 @@ pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
                 if (s - p).abs() < 0.005 {
                     "= same".to_owned()
                 } else {
-                    format!("{} from {}", if s > p { "↑" } else { "↓" }, pct1(p))
+                    format!("{} from {}", if s > p { "↑" } else { "↓" }, words(p))
                 }
             });
             tile(
                 "Sessions with errors",
-                pct1(s),
+                words(s),
                 change,
                 format!(
                     "{} of {} sessions",
@@ -244,7 +245,7 @@ pub(super) fn signals(m: &Measures, checks: &[TargetCheck]) -> Vec<Signal> {
 /// with its range. A number, never a judgement: no tone.
 fn ai(x: &crate::ai_outcomes::AiFeature) -> Signal {
     let r = &x.rates;
-    let pct = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), |v| format!("{:.0}%", v * 100.0));
+    let pct = |v: Option<f64>| v.map_or_else(|| "—".to_owned(), words);
     Signal {
         label: "AI answers",
         value: pct(r.accepted.share),

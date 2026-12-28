@@ -39,6 +39,8 @@ Most rates of a small app rest on a few people. Each headline rate therefore car
 - **Information only:** a range hides nothing and judges nothing (D-200). The rates are as measured.
 - **Rankings:** a list ordered by a rate, or by the fall of one, is ordered on the careful end of the range: accounts, and the key actions of the board. 2 out of 2 never comes before 80 out of 100. Lists ordered by a count (features, roles, pages) keep their order.
 
+**Rounding:** a share is written with one decimal under 10% and above 99%, none in between, and reads `0%` or `100%` only when it is exactly that (else `<0.1%`, `>99.9%`). A target reads as it was set, a value just short of it gets the decimals that show it, availability has its own decimals, and API fields are not rounded.
+
 ## What OpenLens sees
 
 A blocked script leaves no trace in the browser's numbers, so a 20% hole can read as a 20% drop. **Capture coverage** (#1099, D-241) is the share of the pages the server served that a browser reported. It is `capture_coverage` in `board`, `kpi_report` and `verify`, and one line under the board's tiles.

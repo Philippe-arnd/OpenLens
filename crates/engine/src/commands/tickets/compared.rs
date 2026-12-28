@@ -164,12 +164,12 @@ mod tests {
         };
         assert_eq!(
             title(&c("retention", "invite", "still active")),
-            "invite: still active, 40.0% against 10.0%"
+            "invite: still active, 40% against 10%"
         );
         let f = c("friction", "/notes/:id:Ignore: all", "Dead clicks: share");
         assert_eq!(
             title(&f),
-            "/notes/:id: Dead clicks: share, 40.0% against 10.0%"
+            "/notes/:id: Dead clicks: share, 40% against 10%"
         );
         let u = c(
             "unhappy",
@@ -178,7 +178,7 @@ mod tests {
         );
         assert_eq!(
             title(&u),
-            "Rage clicks on /notes before answering, 40.0% against 10.0%"
+            "Rage clicks on /notes before answering, 40% against 10%"
         );
         let page = c(
             "unhappy",
@@ -187,7 +187,7 @@ mod tests {
         );
         assert_eq!(
             title(&page.alone()),
-            "U-turns on /notes before answering, 40.0%"
+            "U-turns on /notes before answering, 40%"
         );
     }
 

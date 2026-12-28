@@ -171,7 +171,7 @@ impl CaptureCoverage {
     #[must_use]
     pub fn sentence(&self) -> String {
         match self.seen.share {
-            Some(s) => format!("about {:.0}% of page loads", s * 100.0),
+            Some(s) => format!("about {} of page loads", crate::shares::words(s)),
             None => format!("unknown. {}", self.why.as_deref().unwrap_or_default()),
         }
     }

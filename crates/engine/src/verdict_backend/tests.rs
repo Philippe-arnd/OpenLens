@@ -80,8 +80,8 @@ fn the_backend_group_gives_the_key_route_first_with_its_numbers_and_samples() {
     let g = backend_layer(&r).unwrap();
     let first = &g.rows[0];
     assert!(first.key && first.label.contains("POST /api/auth/sign-in"));
-    assert_eq!(first.from.as_deref(), Some("0.0%"));
-    assert_eq!(first.to, "100.0%");
+    assert_eq!(first.from.as_deref(), Some("0%"));
+    assert_eq!(first.to, "100%");
     assert_eq!(first.sample.as_deref(), Some("300 → 300"));
     assert!(first.interval.is_some(), "{first:?}");
     assert!(

@@ -191,10 +191,10 @@ impl FeatureCost {
         }
         if let Some(c) = &self.retention {
             out.push(format!(
-                "Still active in the churn window: {:.0}% of the {} who used it in their first week, {:.0}% of the {} others",
-                c.a.value * 100.0,
+                "Still active in the churn window: {} of the {} who used it in their first week, {} of the {} others",
+                crate::shares::words(c.a.value),
                 c.a.n,
-                c.b.value * 100.0,
+                crate::shares::words(c.b.value),
                 c.b.n
             ));
         }

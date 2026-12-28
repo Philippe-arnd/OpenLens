@@ -286,16 +286,12 @@ pub fn url_enc(s: &str) -> String {
         .collect()
 }
 
-/// Format a ratio as a percentage.
+/// A share in words, by the one rounding rule (docs/kpis.md, *Rounding*).
 pub fn pct(r: f64) -> String {
-    if r > 0.0 && r < 0.001 {
-        "<0.1%".into()
-    } else {
-        format!("{:.1}%", r * 100.0)
-    }
+    openlens_engine::shares::words(r)
 }
 
-/// A 95% range in words (#1097): "61.0% to 78.0%".
+/// A 95% range in words (#1097): "61% to 78%".
 pub(crate) fn range_words(r: openlens_engine::ranges::Range) -> String {
     format!("{} to {}", pct(r.low), pct(r.high))
 }

@@ -36,6 +36,7 @@ use crate::analysed::{Analysed, LastAnalysis};
 use crate::findings::Priority;
 use crate::goals::Status;
 use crate::releases::PRODUCTION;
+use crate::shares;
 
 mod ask_more;
 mod inbox;
@@ -271,10 +272,10 @@ pub fn id_of(project: &str, kind: &str, subject: &str) -> String {
     short_hash(&format!("{project}|{kind}|{subject}"))
 }
 
-/// A KPI value as people read it: a share as a percentage.
-fn shown(v: f64, share: bool) -> String {
-    if share {
-        format!("{:.1}%", v * 100.0)
+/// A KPI value as people read it: a share as `share` writes it.
+fn shown(v: f64, share: Option<impl Fn(f64) -> String>) -> String {
+    if let Some(share) = share {
+        share(v)
     } else {
         format!("{v:.2}")
     }
@@ -292,9 +293,11 @@ pub fn from_goal(pid: &str, r: &super::goals::GoalRow) -> Option<Finding> {
         title: format!("The goal on {} is {}", r.label, r.status),
         evidence: vec![format!(
             "{} now, target {} by {} ({} days left)",
-            r.current
-                .map_or_else(|| "—".to_owned(), |v| shown(v, r.share)),
-            shown(r.goal.target, r.share),
+            r.current.map_or_else(
+                || "—".to_owned(),
+                |v| { shown(v, r.share.then_some(|v| shares::beside(v, r.goal.target))) }
+            ),
+            shown(r.goal.target, r.share.then_some(shares::limit)),
             r.goal.deadline,
             r.days_left.max(0)
         )],
