@@ -750,6 +750,10 @@ pub struct Board {
     /// number of the board; none without any, or outside production.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_visitors: Option<agent_visitors::AgentVisitors>,
+    /// Set at each serving (D-264): when these numbers were computed, once
+    /// newer events have waited for over a minute. None: they are live.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub computed_at: Option<chrono::DateTime<Utc>>,
     /// Closed UTC days the board reads that it cannot count (#489, D-070):
     /// their events are gone (cold tier, retention) and their rollups were
     /// not made with the map in force, so they count nobody. Oldest first.

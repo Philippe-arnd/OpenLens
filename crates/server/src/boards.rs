@@ -11,7 +11,12 @@
 //!   most [`MAX_AGE`] in any case;
 //! - after new data, the previous result is still served for [`STALE`] while
 //!   one recomputation runs in the background, so a captured event shows on
-//!   the board within about 20 s (10 s flush + [`STALE`]);
+//!   the board within about 20 s (10 s flush + [`STALE`]). A board that
+//!   takes long to compute rests before that ([`rest_of`], D-264), is
+//!   served meanwhile ([`served_for`]), and says when it was computed once
+//!   that is over a minute ago ([`LIVE`]);
+//! - after an erasure, nothing computed before it is served
+//!   ([`BoardCache::forget`]);
 //! - concurrent requests for the same key wait for the same computation;
 //! - boards of different keys are computed side by side: none holds a
 //!   copy of its events in memory any more (#502, D-051), so their number
@@ -28,7 +33,9 @@
 //!   ([`prewarm`], D-072): after startup, and after new data while its
 //!   boards were asked for in the last [`WATCHED`], so the page is served
 //!   from the cache instead of computing for seconds. One that failed
-//!   waits there before it is tried again ([`Failure`]).
+//!   waits there before it is tried again ([`Failure`]). The background
+//!   jobs ask for boards too, and do not count
+//!   ([`BoardCache::for_jobs`], D-264).
 //! - how long each key took to compute last is kept ([`ready`], D-073),
 //!   so a cold board page can say how long it will wait.
 
@@ -42,7 +49,8 @@ use openlens_featuremap::FeatureMap;
 
 use crate::AppState;
 
-/// How long a result outlives new data while it is recomputed.
+/// How long a result outlives new data while it is recomputed, at least
+/// ([`served_for`]). Also how often new data lands (the flush).
 const STALE: Duration = Duration::from_secs(10);
 /// Longest a result is reused, even with no new data (settings may change).
 const MAX_AGE: Duration = Duration::from_secs(300);
@@ -51,12 +59,14 @@ const CAPACITY: usize = 64;
 /// How long after a project's board was last asked for its default board
 /// is still computed ahead of new data (D-072).
 const WATCHED: Duration = Duration::from_secs(900);
-/// How many times as long as its failed attempt ran a board is left alone
-/// by [`prewarm`] (D-072): a board that cannot be computed takes at most a
-/// fifth of the time, instead of all of it.
-const FAILED_REST: u32 = 4;
-/// The shortest such wait, for a board that failed at once.
+/// How many times as long as its last attempt ran a board is left alone
+/// before the server computes it again by itself (D-072, D-264): it then
+/// takes at most a fifth of the time, whether it succeeds or fails.
+const REST: u32 = 4;
+/// The shortest such wait after a failure, for a board that failed at once.
 const FAILED_FLOOR: Duration = Duration::from_secs(60);
+/// Behind the data for longer, a board says when it was computed (D-264).
+const LIVE: Duration = Duration::from_secs(60);
 
 type Key = (String, String, i64);
 
@@ -67,10 +77,52 @@ pub(crate) type RevenueResult = Result<Option<Revenue>, String>;
 struct Entry {
     generation: u64,
     at: Instant,
+    /// How long it took to compute: what it rests for ([`rest_of`]).
+    took: Duration,
     board: Arc<Board>,
     /// Computed with the board, so a page that shows both is served from
     /// the cache as a whole (#480).
     revenue: Arc<RevenueResult>,
+}
+
+impl Entry {
+    /// How long new data still leaves it alone (D-264); zero once it can
+    /// be computed again.
+    fn rest_left(&self) -> Duration {
+        rest_of(self.took).saturating_sub(self.at.elapsed())
+    }
+
+    fn rests(&self) -> bool {
+        !self.rest_left().is_zero()
+    }
+
+    /// When it was computed, once it has been behind the data for longer
+    /// than [`LIVE`].
+    fn behind_since(&self, generation: u64) -> Option<chrono::DateTime<chrono::Utc>> {
+        let age = self.at.elapsed();
+        if self.generation == generation || age < LIVE {
+            return None;
+        }
+        chrono::Utc::now().checked_sub_signed(chrono::Duration::from_std(age).ok()?)
+    }
+}
+
+/// How long a board that took `took` to compute rests before new data has
+/// it computed again (D-264). One light enough to be computed each time
+/// new data lands does not rest.
+fn rest_of(took: Duration) -> Duration {
+    let rest = took.saturating_mul(REST);
+    if rest <= STALE {
+        Duration::ZERO
+    } else {
+        rest.min(MAX_AGE)
+    }
+}
+
+/// How long it is served once new data landed: while it rests, and as long
+/// again, for the computation that follows.
+fn served_for(took: Duration) -> Duration {
+    rest_of(took).saturating_mul(2).clamp(STALE, MAX_AGE)
 }
 
 /// The last attempt at a board, when it failed (D-072).
@@ -86,7 +138,7 @@ impl Failure {
     /// Whether it is too early at `now` to compute the board ahead again.
     /// A page that asks for it never waits.
     fn rests(&self, now: Instant) -> bool {
-        let rest = self.ran.saturating_mul(FAILED_REST).max(FAILED_FLOOR);
+        let rest = self.ran.saturating_mul(REST).max(FAILED_FLOOR);
         now.saturating_duration_since(self.at) < rest
     }
 }
@@ -95,11 +147,22 @@ impl Failure {
 #[derive(Clone)]
 pub struct BoardCache {
     inner: Arc<Inner>,
+    /// Held by the background jobs ([`BoardCache::for_jobs`]).
+    jobs: bool,
+}
+
+/// How far the data of a project has moved.
+#[derive(Debug, Clone, Copy, Default)]
+struct Generation {
+    /// Bumped each time new data lands or files are rewritten.
+    now: u64,
+    /// The oldest one whose boards may be kept: the last erasure.
+    oldest: u64,
 }
 
 struct Inner {
     /// Data generation per project (#420); unknown projects are at 0.
-    generations: Mutex<HashMap<String, u64>>,
+    generations: Mutex<HashMap<String, Generation>>,
     computed: AtomicU64,
     entries: Mutex<HashMap<Key, Entry>>,
     /// One lock per key being computed: the others wait on it.
@@ -143,6 +206,7 @@ impl Default for BoardCache {
                 failed: Mutex::new(HashMap::new()),
                 deriving: Mutex::new(std::collections::HashSet::new()),
             }),
+            jobs: false,
         }
     }
 }
@@ -160,11 +224,38 @@ impl std::fmt::Debug for BoardCache {
 }
 
 impl BoardCache {
-    /// New data landed in `project` (flush, compaction, erasure,
-    /// retention, rewrite): only its cached boards go stale.
+    /// The same cache, for the background jobs: a board that a job asks for
+    /// is nobody looking at it, so it is not computed ahead afterwards
+    /// (D-264). The goals read every hour used to keep the default board of
+    /// every project computed for a quarter of each hour, with no reader.
+    pub(crate) fn for_jobs(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            jobs: true,
+        }
+    }
+
+    /// New data landed in `project` (flush, compaction, retention): only
+    /// its cached boards go stale.
     pub fn bump(&self, project: &str) {
         if let Ok(mut m) = self.inner.generations.lock() {
-            *m.entry(project.to_owned()).or_default() += 1;
+            m.entry(project.to_owned()).or_default().now += 1;
+        }
+    }
+
+    /// Events of `project` were erased, or moved to another environment
+    /// (D-264): none of its boards computed before now is served again,
+    /// even one whose computation ends later.
+    pub fn forget(&self, project: &str) {
+        if let Ok(mut m) = self.inner.generations.lock() {
+            let g = m.entry(project.to_owned()).or_default();
+            g.now += 1;
+            g.oldest = g.now;
+        }
+        // Marked first: a board put just before is still removed here, and
+        // one put after is refused ([`Self::put`]).
+        if let Ok(mut m) = self.inner.entries.lock() {
+            m.retain(|(p, ..), _| p != project);
         }
     }
 
@@ -179,7 +270,16 @@ impl BoardCache {
         self.inner
             .generations
             .lock()
-            .map_or(0, |m| m.get(project).copied().unwrap_or(0))
+            .map_or(0, |m| m.get(project).map_or(0, |g| g.now))
+    }
+
+    /// Whether a board computed at `generation` is from before the last
+    /// erasure of `project`.
+    fn erased_since(&self, project: &str, generation: u64) -> bool {
+        self.inner
+            .generations
+            .lock()
+            .is_ok_and(|m| m.get(project).is_some_and(|g| generation < g.oldest))
     }
 
     /// Results kept now.
@@ -215,6 +315,10 @@ impl BoardCache {
         let Ok(mut map) = self.inner.entries.lock() else {
             return;
         };
+        // Its computation started before an erasure ([`Self::forget`]).
+        if self.erased_since(&key.0, entry.generation) {
+            return;
+        }
         if map.len() >= CAPACITY
             && !map.contains_key(&key)
             && let Some(oldest) = map.iter().min_by_key(|(_, e)| e.at).map(|(k, _)| k.clone())
@@ -288,7 +392,7 @@ fn fresh(e: &Entry, generation: u64) -> bool {
 }
 
 fn servable(e: &Entry, generation: u64) -> bool {
-    fresh(e, generation) || (e.at.elapsed() < STALE && e.at.elapsed() < MAX_AGE)
+    fresh(e, generation) || e.at.elapsed() < served_for(e.took)
 }
 
 /// The cache key of a board.
@@ -308,8 +412,9 @@ fn key_of(project: &str, f: &Filters, map: Option<(&FeatureMap, i64)>) -> Key {
 /// (D-137: a project owns no zone). It is skipped while a rollup
 /// pass runs ([`BoardCache::exclusive`]) or while that board is already
 /// being computed, and when it is fresh; the next call tries again. A
-/// board that failed waits longer ([`Failure::rests`]), since each attempt
-/// takes the processor and the query memory from the other pages.
+/// board that takes long, or that failed, waits longer ([`Entry::rests`],
+/// [`Failure::rests`]), since each attempt takes the processor and the
+/// query memory from the other pages.
 /// Projects are taken one at a time. Run every few seconds by the
 /// background jobs.
 pub(crate) async fn prewarm(state: &AppState) {
@@ -358,7 +463,10 @@ pub(crate) async fn prewarm(state: &AppState) {
                 s.insert(p.id.clone());
             }
         };
-        if cache.get(&key).is_some_and(|e| fresh(&e, generation)) {
+        if cache
+            .get(&key)
+            .is_some_and(|e| fresh(&e, generation) || e.rests())
+        {
             done(cache);
             continue;
         }
@@ -480,6 +588,7 @@ pub(crate) async fn with_revenue(
 ) -> openlens_engine::Result<(Board, RevenueResult)> {
     let e = cached(state, project, f, map).await?;
     let mut b = (*e.board).clone();
+    b.computed_at = e.behind_since(state.boards.generation(project));
     crate::environments::offer(state, project, &mut b, &f.environment).await;
     // The finding on the newest release (#1145), as it stands now: it may
     // be newer than the kept board.
@@ -499,7 +608,9 @@ async fn cached(
 ) -> openlens_engine::Result<Entry> {
     let cache = &state.boards;
     let key = key_of(project, f, map);
-    if let Ok(mut m) = cache.inner.viewed.lock() {
+    if !cache.jobs
+        && let Ok(mut m) = cache.inner.viewed.lock()
+    {
         if m.len() > CAPACITY * 4 {
             m.retain(|_, (t, _)| t.elapsed() < WATCHED);
         }
@@ -509,8 +620,10 @@ async fn cached(
     if let Some(e) = cache.get(&key)
         && servable(&e, generation)
     {
-        if !fresh(&e, generation) {
-            refresh_later(state, key, f.clone(), map.map(|(m, v)| (m.clone(), v)));
+        // Behind the page of a reader: a job has no next page.
+        if !cache.jobs && !fresh(&e, generation) && !cache.rests(&key) {
+            let map = map.map(|(m, v)| (m.clone(), v));
+            refresh_later(state, key, f.clone(), map, e.rest_left());
         }
         return Ok(e);
     }
@@ -651,14 +764,15 @@ async fn compute(
     if map.is_some() {
         board.feedback_week = crate::feedback::week(state, project, f).await;
     }
+    let took = started.elapsed();
     let entry = Entry {
         generation,
         at: Instant::now(),
+        took,
         board: Arc::new(board),
         revenue: Arc::new(revenue),
     };
     cache.inner.computed.fetch_add(1, Ordering::Relaxed);
-    let took = started.elapsed();
     cache.set_took(key.clone(), took);
     cache.clear_failed(&key);
     // How long a board took, computed for a page or ahead (D-072): the
@@ -722,8 +836,15 @@ fn out_of_memory(err: &openlens_engine::EngineError) -> bool {
     }
 }
 
-/// Recompute a stale result in the background, once per key at a time.
-fn refresh_later(state: &AppState, key: Key, f: Filters, map: Option<(FeatureMap, i64)>) {
+/// Recompute a stale result in the background once it has rested for
+/// `rest` more (D-264), once per key at a time.
+fn refresh_later(
+    state: &AppState,
+    key: Key,
+    f: Filters,
+    map: Option<(FeatureMap, i64)>,
+    rest: Duration,
+) {
     let Ok(mut busy) = state.boards.inner.refreshing.lock() else {
         return;
     };
@@ -733,12 +854,13 @@ fn refresh_later(state: &AppState, key: Key, f: Filters, map: Option<(FeatureMap
     drop(busy);
     let state = state.clone();
     tokio::spawn(async move {
+        tokio::time::sleep(rest).await;
         let lock = state.boards.flight(&key);
         let _computing = lock.lock().await;
         let project = key.0.clone();
         let generation = state.boards.generation(&project);
         let done = match state.boards.get(&key) {
-            Some(e) if fresh(&e, generation) => Ok(()),
+            Some(e) if fresh(&e, generation) || e.rests() => Ok(()),
             _ => compute(
                 &state,
                 &project,
@@ -782,6 +904,14 @@ mod tests {
             disk_space: crate::disk_space,
             session_gen: Default::default(),
             caches: Default::default(),
+        }
+    }
+
+    /// Make the boards kept now look as if they took `d` to compute,
+    /// however slow the machine that runs the test.
+    fn set_took(state: &crate::AppState, d: std::time::Duration) {
+        for e in state.boards.inner.entries.lock().unwrap().values_mut() {
+            e.took = d;
         }
     }
 
@@ -868,6 +998,7 @@ mod tests {
         assert_eq!((state.boards.computed(), failures()), (1, 0));
 
         // After a success, new data is computed ahead as before.
+        set_took(&state, std::time::Duration::ZERO);
         state.boards.bump(&p.id);
         super::prewarm(&state).await;
         assert_eq!(state.boards.computed(), 2);
@@ -894,6 +1025,106 @@ mod tests {
         }
         assert!(c.inner.failed.lock().unwrap().len() < many);
         assert!(c.rests(&key(many - 1)), "the newest is kept");
+    }
+
+    /// D-264: a light board follows every batch of new data. A heavy one
+    /// rests in proportion, and is served until it can be computed again.
+    #[test]
+    fn a_board_rests_in_proportion_to_its_compute_time() {
+        use std::time::Duration;
+        let light = Duration::from_millis(100);
+        assert!(super::rest_of(light).is_zero());
+        assert_eq!(super::served_for(light), super::STALE);
+        let mut last = Duration::ZERO;
+        for took in [3, 15, 30].map(Duration::from_secs) {
+            let rest = super::rest_of(took);
+            assert!(rest >= took * 4 && rest > last, "{took:?}: {rest:?}");
+            assert!(super::served_for(took) > rest + took, "{took:?}");
+            last = rest;
+        }
+        let endless = Duration::from_secs(86_400);
+        assert!(super::served_for(endless) <= super::MAX_AGE);
+    }
+
+    /// D-264: neither the server nor a page has a heavy board computed
+    /// again as soon as new data lands; the kept one is served.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_heavy_board_is_served_while_it_rests() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("Large", None).unwrap();
+        let state = state_in(dir.path(), meta);
+        let f = crate::board_query::BoardQuery::default()
+            .filters("UTC")
+            .unwrap();
+        super::board(&state, &p.id, &f, None).await.unwrap();
+        set_took(&state, Duration::from_secs(20));
+        state.boards.bump(&p.id);
+        super::prewarm(&state).await;
+        super::board(&state, &p.id, &f, None).await.unwrap();
+        assert_eq!(state.boards.computed(), 1, "it rests");
+        // The page asked for the next one, which waits for its turn.
+        let waiting = state.boards.inner.refreshing.lock().unwrap().len();
+        assert_eq!(waiting, 1);
+
+        // The same board, had it been light.
+        set_took(&state, Duration::ZERO);
+        super::prewarm(&state).await;
+        assert_eq!(state.boards.computed(), 2);
+    }
+
+    /// D-264: the goals read every hour ask for a board, and nobody looks
+    /// at it: it is not computed ahead of new data for that.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_board_that_a_job_asks_for_is_not_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let p = meta.create_project("Quiet", None).unwrap();
+        let state = state_in(dir.path(), meta);
+        let jobs = crate::AppState {
+            boards: state.boards.for_jobs(),
+            ..state.clone()
+        };
+        let watched = || {
+            let viewed = state.boards.inner.viewed.lock().unwrap();
+            viewed.contains_key(&p.id)
+        };
+        crate::goals::hourly(&jobs, &p).await;
+        assert!(state.boards.computed() > 0, "it asked for a board");
+        assert!(!watched(), "a job is not a reader");
+        crate::goals::hourly(&state, &p).await;
+        assert!(watched(), "the same read, for a page");
+    }
+
+    /// D-264: after an erasure, nothing computed before it is served, nor
+    /// kept when its computation ends later. Other projects keep theirs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_erasure_empties_the_kept_boards_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = openlens_meta::Meta::in_memory().unwrap();
+        let a = meta.create_project("Erased", None).unwrap();
+        let b = meta.create_project("Other", None).unwrap();
+        let state = state_in(dir.path(), meta);
+        let f = crate::board_query::BoardQuery::default()
+            .filters("UTC")
+            .unwrap();
+        let warm = |project: &str| super::warm(&state, project, &f, None);
+        for p in [&a, &b] {
+            super::board(&state, &p.id, &f, None).await.unwrap();
+        }
+        let before = state.boards.generation(&a.id);
+        state.boards.forget(&a.id);
+        assert!(!warm(&a.id) && warm(&b.id));
+
+        // A computation that had started before the erasure ends now.
+        let key = super::key_of(&a.id, &f, None);
+        super::compute(&state, &a.id, &f, None, before, key)
+            .await
+            .unwrap();
+        assert!(!warm(&a.id), "it may have read what was erased");
+        super::board(&state, &a.id, &f, None).await.unwrap();
+        assert!(warm(&a.id));
     }
 
     /// D-074: only a board out of memory is computed again, alone.
