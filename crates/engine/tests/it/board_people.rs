@@ -347,6 +347,52 @@ async fn a_day_rolled_with_an_older_map_is_read_from_its_events() {
     assert!(b1.unavailable_days.is_empty());
 }
 
+/// What the board shows from each of the tables it reads closed days from.
+async fn from_every_table(root: &std::path::Path) -> String {
+    let (q, m) = (QueryEngine::new(root, Limits::default()), map(1));
+    let b = board(&q, "p", &Filters::default(), Some((&m, 1)))
+        .await
+        .unwrap();
+    let mut completed: Vec<_> = b
+        .features
+        .iter()
+        .map(|f| (f.key.clone(), f.completed, f.completed_users))
+        .collect();
+    completed.sort();
+    format!("{}\ncompleted {completed:?}", people(&b))
+}
+
+/// The tables of a day are written one by one, and boards are computed in
+/// between (#1196, D-261). Each block takes a day from its own table when
+/// that table has it, whatever the other tables have, so the numbers stay
+/// the same. Here every closed day has one of the board's tables only.
+#[tokio::test]
+async fn a_board_computed_between_two_tables_of_a_day_has_the_same_numbers() {
+    let dir = seed();
+    let root = dir.path();
+    let events_only = from_every_table(root).await;
+    let tables = [
+        "person_day",
+        "session_day",
+        "session_feature_day",
+        "success_day",
+    ];
+    let q = QueryEngine::new(root, Limits::default());
+    let m = map(1);
+    let features = day_features(Some((&m, 1)));
+    let days = rollup::missing(root, "p", Utc::now()).unwrap();
+    assert!(days.len() > tables.len(), "every table has a day");
+    for (day, table) in days.iter().zip(tables.iter().cycle()) {
+        let label = day.format("%Y-%m-%d").to_string();
+        let batches = q
+            .rollup_day("p", &label, Some(&[*table]), &features)
+            .await
+            .unwrap();
+        assert!(rollup::write(root, "p", *day, rollup::generation(), &batches).unwrap());
+    }
+    assert_eq!(from_every_table(root).await, events_only);
+}
+
 /// The value number (#1034, D-165): with a success event, task
 /// completion counts one task per session and feature with a success
 /// event, and only some complete; without one, it is the share of

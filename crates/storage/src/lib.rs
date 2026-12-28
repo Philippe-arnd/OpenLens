@@ -633,19 +633,28 @@ pub fn erase(root: &Path, project: &str, ids: &HashSet<String>) -> Result<usize>
     if ids.is_empty() {
         return Ok(0);
     }
-    let removed = rewrite_files(root, project, |b| {
-        let Some(col) = b
-            .column_by_name("distinct_id")
-            .and_then(|c| c.as_any().downcast_ref::<arrow::array::StringArray>())
-        else {
-            return Ok((b.clone(), 0));
-        };
-        let keep: arrow::array::BooleanArray = (0..col.len())
-            .map(|i| Some(col.is_null(i) || !ids.contains(col.value(i))))
-            .collect();
-        let gone = b.num_rows() - keep.true_count();
-        Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
-    })?;
+    let pdir = project_dir(root, project)?;
+    let mut removed = 0;
+    if pdir.is_dir() {
+        for date in fs::read_dir(&pdir)? {
+            let date = date?.path();
+            if !date.is_dir() {
+                continue;
+            }
+            let day = segments::day_of(&date);
+            removed += rewrite_day(&date, &mut |b: &RecordBatch| {
+                let (kept, gone) = without_people(b, ids)?;
+                // Before the events: a crash in between leaves no count of
+                // them.
+                if gone > 0
+                    && let Some(day) = day
+                {
+                    rollup::forget_partial(root, project, day)?;
+                }
+                Ok((kept, gone))
+            })?;
+        }
+    }
     // The rollups hold these people too, also past retention (D-026).
     let days = rollup::erase(root, project, ids)?;
     if removed > 0 || days > 0 {
@@ -666,23 +675,26 @@ pub fn erase_day(
     if ids.is_empty() || !dir.is_dir() {
         return Ok(0);
     }
-    let removed = rewrite_day(&dir, &mut |b: &RecordBatch| {
-        let Some(col) = b
-            .column_by_name("distinct_id")
-            .and_then(|c| c.as_any().downcast_ref::<arrow::array::StringArray>())
-        else {
-            return Ok((b.clone(), 0));
-        };
-        let keep: arrow::array::BooleanArray = (0..col.len())
-            .map(|i| Some(col.is_null(i) || !ids.contains(col.value(i))))
-            .collect();
-        let gone = b.num_rows() - keep.true_count();
-        Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
-    })?;
+    let removed = rewrite_day(&dir, &mut |b: &RecordBatch| without_people(b, ids))?;
     if removed > 0 {
         rollup::bump();
     }
     Ok(removed)
+}
+
+/// `b` without the events of `ids`, and how many they were.
+fn without_people(b: &RecordBatch, ids: &HashSet<String>) -> Result<(RecordBatch, usize)> {
+    let Some(col) = b
+        .column_by_name("distinct_id")
+        .and_then(|c| c.as_any().downcast_ref::<arrow::array::StringArray>())
+    else {
+        return Ok((b.clone(), 0));
+    };
+    let keep: arrow::array::BooleanArray = (0..col.len())
+        .map(|i| Some(col.is_null(i) || !ids.contains(col.value(i))))
+        .collect();
+    let gone = b.num_rows() - keep.true_count();
+    Ok((arrow::compute::filter_record_batch(b, &keep)?, gone))
 }
 
 /// Clean the page URL of every stored event with
