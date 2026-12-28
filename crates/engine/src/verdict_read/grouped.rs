@@ -16,6 +16,7 @@ use chrono::{DateTime, Duration, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use super::SESSION_USER;
 use crate::board_people;
 use crate::board_sessions::SessionRows;
 use crate::stats::MIN_SESSIONS;
@@ -120,13 +121,12 @@ pub(super) async fn grouped(
         completion: None,
     };
     let rows = sessions.rows(&f, Span::days(days))?;
-    let (users, people, _) = super::users(q, project).await?;
     let m = groups.table()?;
     let per_session = "sum(d.n) AS n, \
          date_part('epoch', max(d.last_ts)) - date_part('epoch', min(d.first_ts)) AS secs, \
          sum(d.errors) AS errors, sum(d.tasks) AS tasks";
     let totals = format!(
-        "{users} AS users, count(*) AS sessions, \
+        "count(DISTINCT s.uid) AS users, count(*) AS sessions, \
          sum(CASE WHEN s.n <= 1 THEN 1 ELSE 0 END) AS bounced, \
          sum(CASE WHEN s.errors > 0 THEN 1 ELSE 0 END) AS bad, \
          sum(CASE WHEN s.tasks > 0 THEN 1 ELSE 0 END) AS with_task, sum(s.tasks) AS tasks, \
@@ -151,9 +151,9 @@ pub(super) async fn grouped(
             format!(
                 "SELECT s.gid AS gid, {totals} \
                  FROM (SELECT m.mid AS gid, d.session_id AS session_id, \
-                       min(d.distinct_id) AS uid, {per_session} \
+                       {SESSION_USER} AS uid, {per_session} \
                        FROM {rows} JOIN {m} ON d.release = m.mrel \
-                       GROUP BY m.mid, d.session_id) s{people} \
+                       GROUP BY m.mid, d.session_id) s \
                  GROUP BY s.gid LIMIT {MAX_ROWS}"
             ),
             vitals_of("release = m.mrel"),
@@ -162,7 +162,7 @@ pub(super) async fn grouped(
         // A period: each session in the periods its first event falls in.
         Groups::Windows(_) => {
             let starts = format!(
-                "(SELECT d.session_id AS session_id, min(d.distinct_id) AS uid, \
+                "(SELECT d.session_id AS session_id, {SESSION_USER} AS uid, \
                   min(d.first_ts) AS t0, {per_session} \
                   FROM {rows} WHERE d.release IS NOT NULL GROUP BY d.session_id) s"
             );
@@ -195,7 +195,7 @@ pub(super) async fn grouped(
             (
                 format!(
                     "SELECT m.mid AS gid, {totals} FROM {starts} \
-                     JOIN {m} ON s.t0 >= m.mfrom AND s.t0 < m.mto{people} \
+                     JOIN {m} ON s.t0 >= m.mfrom AND s.t0 < m.mto \
                      GROUP BY m.mid LIMIT {MAX_ROWS}"
                 ),
                 vitals_of("timestamp >= m.mfrom AND timestamp < m.mto"),

@@ -23,10 +23,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::board_people::People;
-use crate::{
-    Filters, NOT_SERVER, Result, Span, any_person, before, identified, int, lit, lookups, source,
-    text,
-};
+use crate::{Filters, NOT_SERVER, Result, Span, USER, before, int, lit, lookups, source, text};
 
 /// What the lifecycle is split by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,8 +293,6 @@ fn line(value: String, c: &Counts, p: Present) -> LifecycleLine {
 pub(crate) struct Reads<'a> {
     /// The event source (the map's roles and features).
     pub src: &'a str,
-    /// Who is a user (`identified`).
-    pub ident: &'a str,
     /// The board's people rows.
     pub people: &'a People<'a>,
     /// The declared success events, as SQL literals joined by commas
@@ -323,7 +318,7 @@ pub(crate) async fn compute(
 ) -> Result<Lifecycle> {
     let rows = r.people.rows_in(f, span)?;
     let w = f.clause_span(span, now)?;
-    let (src, ident) = (r.src, r.ident);
+    let src = r.src;
     let start = before(now, span.start);
     let until = if span.end > 0 {
         format!(" AND s.signup < {}", before(now, span.end))
@@ -386,7 +381,7 @@ pub(crate) async fn compute(
     };
     let accounts_sql = format!(
         "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts, sum(successes) AS successes{in_rows} \
-         FROM {rows} WHERE {ident} GROUP BY distinct_id){keyed}, \
+         FROM {rows} WHERE {USER} GROUP BY distinct_id){keyed}, \
          s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons), \
          l AS (SELECT DISTINCT a.person FROM (SELECT DISTINCT distinct_id FROM raw_events \
                WHERE {w} AND distinct_id IN (SELECT anon FROM person_aliases)) r \
@@ -409,7 +404,7 @@ pub(crate) async fn compute(
     let existing_sql = (span.end == 0).then(|| {
         format!(
             "WITH x AS (SELECT distinct_id, max(last_ts) AS last_ts{in_rows} \
-             FROM {rows} WHERE {ident} GROUP BY distinct_id){keyed}, \
+             FROM {rows} WHERE {USER} GROUP BY distinct_id){keyed}, \
              s AS (SELECT person, COALESCE(signed_up, first_seen) AS signup FROM persons) \
              SELECT {key} AS g, count(*) AS active, \
              sum(CASE WHEN x.last_ts >= {week} THEN 1 ELSE 0 END) AS retained, \
@@ -422,7 +417,7 @@ pub(crate) async fn compute(
     // anonymous id its user); the server's daily cookieless ids start
     // with `ck_` (#273).
     let visitors_sql = format!(
-        "WITH x AS (SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({ident}) AND {NOT_SERVER} \
+        "WITH x AS (SELECT distinct_id{in_rows} FROM {rows} WHERE NOT ({USER}) AND {NOT_SERVER} \
          GROUP BY distinct_id){keyed} \
          SELECT {key} AS g, count(*) AS visitors, \
          sum(CASE WHEN starts_with(x.distinct_id, 'ck_') THEN 1 ELSE 0 END) AS cookieless \
@@ -554,7 +549,6 @@ pub async fn lifecycle(
     let back = (span.start / 86_400 + 2).max(90);
     let m = map.map(|(m, _)| m);
     let src = source(m);
-    let ident = identified(any_person(q, project).await?);
     let rolled = crate::board_people::rolled_days_back(
         q,
         project,
@@ -591,7 +585,6 @@ pub async fn lifecycle(
     };
     let reads = Reads {
         src: &src,
-        ident,
         people: &people,
         success_list: &success_list,
         churn_days: m.map_or(14, |m| i64::from(m.churn_days())),

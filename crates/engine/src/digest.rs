@@ -10,9 +10,7 @@ use serde::Serialize;
 
 use crate::inforce::MapAt;
 
-use crate::{
-    ERROR_COUNT, Filters, NOT_SERVER, Result, any_person, identified, int, lit, source, text,
-};
+use crate::{ERROR_COUNT, Filters, NOT_SERVER, Result, USER, int, lit, source, text};
 
 /// One number, this week and last week.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -288,12 +286,11 @@ pub async fn digest(
     let w = f.clause(14)?;
     let now = "timestamp >= now() - INTERVAL '7 days'";
     // Users are people (#950, D-150): the board's rule, in a query of
-    // their own (a `persons` lookup cannot sit in a CASE).
-    let ident = identified(any_person(q, project).await?);
+    // their own.
     let users_sql = format!(
         "SELECT count(DISTINCT CASE WHEN {now} THEN distinct_id END) AS u1, \
                 count(DISTINCT CASE WHEN NOT ({now}) THEN distinct_id END) AS u0 \
-         FROM {src} WHERE {w} AND {ident}"
+         FROM {src} WHERE {w} AND {USER}"
     );
     let sql = format!(
         "SELECT count(DISTINCT CASE WHEN {now} AND {NOT_SERVER} THEN distinct_id END) AS v1, \

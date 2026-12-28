@@ -14,7 +14,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Filters, Result, TaskValue, int, text};
+use crate::{Filters, Result, TaskValue, USER, int, text};
 use openlens_query::QueryEngine;
 
 mod flags;
@@ -82,9 +82,9 @@ fn rows(
 /// `$identify` ever, so a returning user is not taken for a new one (their
 /// "first week" would be wrong); without identify, users already active on
 /// the window's first day are left out for the same reason.
-pub(crate) fn cohort_base(src: &str, w: &str, ident: &str, churn: i64) -> String {
+pub(crate) fn cohort_base(src: &str, w: &str, churn: i64) -> String {
     format!(
-        "WITH ev AS (SELECT distinct_id, timestamp, feature, event, path, release, session_id FROM {src} WHERE {w} AND {ident}), \
+        "WITH ev AS (SELECT distinct_id, timestamp, feature, event, path, release, session_id FROM {src} WHERE {w} AND {USER}), \
          users AS (SELECT ev.distinct_id, least(min(ev.timestamp), min(p.first_seen)) AS first_seen, max(ev.timestamp) AS last_seen \
                    FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          cohort AS (SELECT distinct_id, first_seen, last_seen, \
@@ -112,9 +112,9 @@ pub(crate) struct CardRows {
 /// [`cohort_base`] on the board's people rows (#452, D-059): `ev` has one
 /// row per person, feature and UTC day (with `events`, `first_ts` and
 /// `last_ts`), and a person's first and last seen are those of its rows.
-pub(crate) fn rolled_cohort_base(people: &str, ident: &str, churn: i64) -> String {
+pub(crate) fn rolled_cohort_base(people: &str, churn: i64) -> String {
     format!(
-        "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {ident}), \
+        "WITH ev AS (SELECT distinct_id, feature, events, first_ts, last_ts FROM {people} WHERE {USER}), \
          users AS (SELECT ev.distinct_id, least(min(ev.first_ts), min(p.first_seen)) AS first_seen, max(ev.last_ts) AS last_seen \
                    FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          cohort AS (SELECT distinct_id, first_seen, last_seen, \
@@ -134,12 +134,11 @@ pub(crate) async fn compute(
     project: &str,
     tables: &CardRows,
     f: &Filters,
-    ident: &str,
     churn: i64,
     successes: &[(String, String)],
 ) -> Result<(Vec<Insight>, Readiness)> {
     let q = &q.with_params(&f.params()?);
-    let base = rolled_cohort_base(&tables.people90, ident, churn);
+    let base = rolled_cohort_base(&tables.people90, churn);
     let totals_sql = format!("{base} SELECT count(*) AS n, sum(retained) AS kept FROM cohort");
     let early_sql = format!(
         "{base}, early AS (SELECT e.distinct_id, e.feature, sum(e.events) AS uses FROM ev e JOIN cohort c ON e.distinct_id = c.distinct_id \

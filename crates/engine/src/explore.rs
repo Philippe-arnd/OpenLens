@@ -38,8 +38,7 @@ pub async fn churned_sessions(
     let q = &q.with_params(&params);
     let src = source(map);
     let churn = map.map_or(14, |m| i64::from(m.churn_days()));
-    let ident = identified(any_person(q, project).await?);
-    let base = insights::cohort_base(&src, &f.clause(90)?, ident, churn);
+    let base = insights::cohort_base(&src, &f.clause(90)?, churn);
     let sql = format!(
         "{base}, churned AS (SELECT distinct_id, last_seen FROM cohort WHERE retained = 0) \
          SELECT e.session_id AS sid, CAST(e.timestamp AS VARCHAR) AS ts FROM ev e \

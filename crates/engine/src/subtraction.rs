@@ -575,10 +575,8 @@ pub async fn read<H: Host>(
 async fn value<H: Host>(host: &H, project: &str, m: &FeatureMap, f: &Filters) -> Result<Value> {
     let q = &host.query().with_params(&f.params()?);
     let w = f.clause(VALUE_DAYS)?;
-    let ident = crate::identified(crate::any_person(q, project).await?);
     let src = crate::source(Some(m));
-    let active =
-        format!("SELECT count(DISTINCT distinct_id) AS n FROM events WHERE {w} AND {ident}");
+    let active = format!("SELECT {} AS n FROM events WHERE {w}", crate::USERS);
     let accounts = format!(
         "SELECT feature, count(DISTINCT account) AS n FROM {src} WHERE {w} \
          AND feature IS NOT NULL AND account IS NOT NULL GROUP BY feature"

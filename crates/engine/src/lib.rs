@@ -864,32 +864,38 @@ pub(crate) fn lookups(m: &FeatureMap) -> (String, String) {
     )
 }
 
-/// Only identified users (`persons`), unless the project never identified
-/// anyone, in which case every visitor counts. User KPIs (DAU/WAU/MAU,
-/// retention, cohorts) use it, so a visitor who never logged in is not a
-/// user (docs/kpis.md); anonymous visitors are counted on their own. The
-/// `$server` pseudo user of server events (#593 D) is never a user: it is
-/// not in `persons`, and the other case leaves it out by name.
+/// Whether `distinct_id` is a user (#1163, D-150, D-191): the one rule of
+/// every number called "users". A user is an identified person (`persons`);
+/// a project that never identified anyone outside its team counts every
+/// visitor. The `$server` pseudo user of server events (#593 D) is never a
+/// user. The team is left out by the filters' clause, unless it is asked
+/// for ([`Filters::internal`]).
 ///
-/// Decided here, from the `persons` count, rather than in SQL: DataFusion
-/// cannot plan `IN (…) OR NOT EXISTS (…)` as a semi-join (20× slower), and
-/// a scalar-subquery form returned rows out of `ORDER BY` order (#159).
-pub(crate) fn identified(any_person: bool) -> &'static str {
-    if any_person {
-        "distinct_id IN (SELECT person FROM persons)"
-    } else {
-        NOT_SERVER
-    }
-}
+/// `is_user` is a function of the query layer, which holds the rule, so it
+/// also works inside an aggregate (see [`USERS`]). It is a lookup, not
+/// `IN (SELECT person FROM persons)`: with a fallback that form was 20×
+/// slower, or returned rows out of order (#159).
+pub(crate) const USER: &str = "is_user(distinct_id)";
+
+/// How many users the rows hold, beside events, sessions or visitors that
+/// are counted on all traffic (#1163, D-191).
+pub(crate) const USERS: &str =
+    "count(DISTINCT CASE WHEN is_user(distinct_id) THEN distinct_id END)";
 
 /// Not the `$server` pseudo user (`openlens_event::names::SERVER_ID`,
 /// #593 D): server events tied to no user are no visitor either.
 pub(crate) const NOT_SERVER: &str = "distinct_id <> '$server'";
 
-/// Whether the project identified anyone (the `persons` table is cached).
+/// Whether the project identified anyone outside its team (the `persons`
+/// table is cached): `openlens-cli verify` identifies a test person marked
+/// internal, which must not end the fallback of [`USER`] (#1163). Only for
+/// what depends on the answer itself; to count users, use [`USER`].
 pub(crate) async fn any_person(q: &QueryEngine, project: &str) -> Result<bool> {
     let rows = q
-        .sql(project, "SELECT count(*) AS n FROM persons")
+        .sql(
+            project,
+            "SELECT count(*) AS n FROM persons WHERE NOT internal",
+        )
         .await?
         .rows;
     Ok(rows.first().map_or(0, |r| int(r, "n")) > 0)

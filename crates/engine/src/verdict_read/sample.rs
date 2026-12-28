@@ -19,6 +19,7 @@ use chrono::{DateTime, Duration, Utc};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use super::SESSION_USER;
 use crate::board_people;
 use crate::board_sessions::SessionRows;
 use crate::releases::Release;
@@ -66,7 +67,6 @@ pub(super) async fn samples(
         completion: None,
     }
     .rows(&f, Span::days(days))?;
-    let (users, people, person) = super::users(q, project).await?;
     // Each release with the end of its share: the next release's first
     // event (read to the minute, so a minute more), or now.
     let mut ends = Vec::with_capacity(ours.len());
@@ -84,12 +84,12 @@ pub(super) async fn samples(
     );
     let shared = format!(
         "(SELECT d.release AS release, d.session_id AS session_id, \
-           min(d.distinct_id) AS uid, min(d.first_ts) AS t0 \
+           {SESSION_USER} AS uid, min(d.first_ts) AS t0 \
            FROM {rows} WHERE d.release IS NOT NULL GROUP BY d.release, d.session_id) s \
-         JOIN {m} ON s.release = m.mrel AND s.t0 < m.mto{people}"
+         JOIN {m} ON s.release = m.mrel AND s.t0 < m.mto"
     );
     let counts_sql = format!(
-        "SELECT s.release AS release, {users} AS users, count(*) AS sessions \
+        "SELECT s.release AS release, count(DISTINCT s.uid) AS users, count(*) AS sessions \
          FROM {shared} GROUP BY s.release LIMIT {MAX_ROWS}"
     );
     let mut out: HashMap<String, Sample> = HashMap::new();
@@ -115,16 +115,16 @@ pub(super) async fn samples(
     }
     let sessions_sql = (!few_sessions.is_empty()).then(|| {
         format!(
-            "SELECT s.release AS release, s.session_id AS sid, {person} AS person \
+            "SELECT s.release AS release, s.session_id AS sid, s.uid AS person \
              FROM {shared} WHERE s.release IN ({}) LIMIT {MAX_ROWS}",
             few_sessions.join(", ")
         )
     });
     let people_sql = (!few_people.is_empty()).then(|| {
         format!(
-            "SELECT s.release AS release, {person} AS person FROM {shared} \
-             WHERE s.release IN ({}) AND {person} IS NOT NULL \
-             GROUP BY s.release, {person} LIMIT {MAX_ROWS}",
+            "SELECT s.release AS release, s.uid AS person FROM {shared} \
+             WHERE s.release IN ({}) AND s.uid IS NOT NULL \
+             GROUP BY s.release, s.uid LIMIT {MAX_ROWS}",
             few_people.join(", ")
         )
     });

@@ -94,14 +94,13 @@ pub(crate) async fn read(
     f: &Filters,
     map: Option<&FeatureMap>,
     people90: &str,
-    ident: &str,
 ) -> Result<(Option<PlanMoves>, Vec<Insight>)> {
     let Some(m) = map.filter(|m| !m.plans.is_empty()) else {
         return Ok((None, Vec::new()));
     };
     let (mut moved, (conversion, cards)) = futures::try_join!(
         moves(q, project, f, m),
-        conversion_drivers(q, project, f, m, people90, ident)
+        conversion_drivers(q, project, f, m, people90)
     )?;
     moved.conversion = conversion;
     Ok((Some(moved), cards))
@@ -207,7 +206,6 @@ pub(crate) async fn conversion_drivers(
     f: &Filters,
     m: &FeatureMap,
     people90: &str,
-    ident: &str,
 ) -> Result<(Option<Conversion>, Vec<Insight>)> {
     let Some(paid) = m.plan_paid_sql() else {
         return Ok((None, Vec::new()));
@@ -221,7 +219,7 @@ pub(crate) async fn conversion_drivers(
     }
     .clause(90)?;
     // Users first seen 30 to 89 days ago: their 30 days are over.
-    let base = crate::insights::rolled_cohort_base(people90, ident, CONVERSION_DAYS);
+    let base = crate::insights::rolled_cohort_base(people90, CONVERSION_DAYS);
     let free = format!(
         "{base}, plan_marks AS (SELECT distinct_id, timestamp, {paid} AS paid FROM events \
                                 WHERE {w} AND event = '$identify' AND plan IS NOT NULL), \

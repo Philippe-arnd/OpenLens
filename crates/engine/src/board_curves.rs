@@ -112,8 +112,6 @@ pub const FEATURES: usize = 5;
 pub(crate) struct Reads<'a> {
     /// The board's event source.
     pub src: &'a str,
-    /// Who counts as a person (identified when anyone is).
-    pub ident: &'a str,
     /// The board's people rows.
     pub people: &'a board_people::People<'a>,
     /// The board's sessions rows.
@@ -213,12 +211,12 @@ pub(crate) async fn read(
         format!(
             "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {} GROUP BY 1",
             r.people.rows_in(f, plan.both)?,
-            r.ident
+            USER
         )
     } else {
         format!(
             "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {w} AND {} GROUP BY 1",
-            r.src, r.ident
+            r.src, USER
         )
     };
     let lcp_sql = format!(

@@ -8,16 +8,17 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
 use super::{ChurnLine, median_days};
-use crate::{Filters, INTERACTION, Result, int, text};
+use crate::{Filters, INTERACTION, Result, USER, int, text};
 
 /// Where the board's churn line reads its users (#937): the board's event
-/// source and identified-user condition, and `person_day` for the closed
+/// source, and `person_day` for the closed
 /// days rolled up with the map in force.
 pub(crate) struct Reads<'a> {
     /// The board's event source.
     pub src: &'a str,
-    /// The identified-user condition, on `distinct_id`.
-    pub ident: &'a str,
+    /// Whether the project identified anyone outside its team: until then
+    /// every visitor is a user ([`USER`]), so the kept lines differ.
+    pub anyone: bool,
     /// The canonical role of `person_day`'s raw `role`.
     pub role: &'a str,
     /// Closed days whose `person_day` was rolled with the map in force.
@@ -39,8 +40,8 @@ pub(crate) struct Reads<'a> {
 /// role's events only.
 ///
 /// The lines are kept for [`LINE_FOR`] per data root, project, filters
-/// but the role, churn window, churn event, source and identified-user
-/// condition (#748): two numbers that move by the day were paid again on
+/// but the role, churn window, churn event, source and whether anyone was
+/// identified (#748): two numbers that move by the day were paid again on
 /// every recompute of every board. Boards computed at once wait for the
 /// first instead of each running the query.
 pub(crate) async fn line(
@@ -50,7 +51,7 @@ pub(crate) async fn line(
     f: &Filters,
     r: &Reads<'_>,
 ) -> Result<ChurnLine> {
-    let (src, ident) = (r.src, r.ident);
+    let (src, anyone) = (r.src, r.anyone);
     let c = map.map_or(14, |m| i64::from(m.churn_days()));
     let event = map.and_then(|m| m.churn_event.as_deref());
     let every = Filters {
@@ -58,7 +59,7 @@ pub(crate) async fn line(
         ..f.clone()
     };
     let key = format!(
-        "{}\u{0}{project}\u{0}{every:?}\u{0}{c}\u{0}{event:?}\u{0}{src}\u{0}{ident}",
+        "{}\u{0}{project}\u{0}{every:?}\u{0}{c}\u{0}{event:?}\u{0}{src}\u{0}{anyone}",
         q.root().display(),
     );
     let none = || ChurnLine {
@@ -201,13 +202,13 @@ fn user_rows(
     now: DateTime<Utc>,
     cancel: &str,
 ) -> Result<String> {
-    let (src, ident) = (r.src, r.ident);
+    let src = r.src;
     let w = f.clause_at(90, now)?;
     let (skip, from_rollup) = crate::board_people::split(rolled, now, 90, f, r.role);
     let mut sql = format!(
         "SELECT distinct_id, role, {fd} AS fd, {ld} AS ld, \
          max(CASE WHEN {cancel} THEN 1 ELSE 0 END) AS cancelled \
-         FROM {src} WHERE {w} AND {ident} AND ({INTERACTION} OR {cancel}){skip} \
+         FROM {src} WHERE {w} AND {USER} AND ({INTERACTION} OR {cancel}){skip} \
          GROUP BY distinct_id, role",
         fd = epoch_day(&format!("min(CASE WHEN {INTERACTION} THEN timestamp END)")),
         ld = epoch_day(&format!("max(CASE WHEN {INTERACTION} THEN timestamp END)")),
@@ -218,7 +219,7 @@ fn user_rows(
     sql.push_str(&format!(
         " UNION ALL SELECT distinct_id, role, fd, ld, 0 AS cancelled FROM \
          (SELECT person AS distinct_id, {role} AS role, {fd} AS fd, {ld} AS ld \
-          FROM person_day WHERE {rw} AND last_interaction_ts IS NOT NULL) p WHERE {ident}",
+          FROM person_day WHERE {rw} AND last_interaction_ts IS NOT NULL) p WHERE {USER}",
         role = r.role,
         fd = epoch_day("first_interaction_ts"),
         ld = epoch_day("last_interaction_ts"),
@@ -227,7 +228,7 @@ fn user_rows(
         sql.push_str(&format!(
             " UNION ALL SELECT distinct_id, role, CAST(NULL AS BIGINT) AS fd, \
              CAST(NULL AS BIGINT) AS ld, 1 AS cancelled \
-             FROM {src} WHERE {w} AND {ident} AND {cancel}"
+             FROM {src} WHERE {w} AND {USER} AND {cancel}"
         ));
     }
     Ok(sql)

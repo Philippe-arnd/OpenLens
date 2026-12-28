@@ -4,7 +4,7 @@ use chrono::Datelike;
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
-use crate::{Filters, Result, float, int, lit, source_from, text};
+use crate::{Filters, Result, USER, float, int, lit, source_from, text};
 
 /// Time to complete one feature's tasks, last 30 days.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -157,7 +157,6 @@ pub(crate) async fn retention(
     project: &str,
     rows: &str,
     f: &Filters,
-    ident: &str,
 ) -> Result<Vec<RetentionRow>> {
     let q = &q.with_params(&f.params()?);
     // Weeks start on Monday in the reader's time zone (D-017).
@@ -165,7 +164,7 @@ pub(crate) async fn retention(
     let ts = f.local("act.ts")?;
     let now = f.local("now()")?;
     let sql = format!(
-        "WITH ev AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {ident}), \
+        "WITH ev AS (SELECT distinct_id, first_ts, last_ts FROM {rows} WHERE {USER}), \
          fs AS (SELECT ev.distinct_id, date_trunc('week', {first}) AS cw \
                 FROM ev LEFT JOIN persons p ON ev.distinct_id = p.person GROUP BY ev.distinct_id), \
          act AS (SELECT distinct_id, first_ts AS ts FROM ev UNION ALL SELECT distinct_id, last_ts AS ts FROM ev), \

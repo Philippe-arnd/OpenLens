@@ -132,7 +132,6 @@ pub async fn board_reusing(
     // declared success events.
     let src = source(map.map(|(m, _)| m));
     let anyone = any_person(q, project).await?;
-    let ident = identified(anyone);
     // The people blocks read `person_day` for the closed days rolled up
     // with the map in force, the events for the rest (#492, D-040).
     // The sessions block and the releases table do the same with
@@ -267,13 +266,13 @@ pub async fn board_reusing(
     let users_sql = format!(
         "SELECT count(DISTINCT CASE WHEN last_ts >= now() - INTERVAL '1 day' THEN distinct_id END) AS dau, \
          count(DISTINCT CASE WHEN last_ts >= now() - INTERVAL '7 days' THEN distinct_id END) AS wau, \
-         count(DISTINCT distinct_id) AS mau FROM {p30} WHERE {ident}"
+         count(DISTINCT distinct_id) AS mau FROM {p30} WHERE {USER}"
     );
-    let known_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {ident}");
+    let known_sql = format!("SELECT count(DISTINCT distinct_id) AS n FROM {p90} WHERE {USER}");
     // Visitors who never logged in; the `$server` pseudo user is none
     // (#593 D).
     let anonymous_sql = format!(
-        "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({ident}) AND {NOT_SERVER}"
+        "SELECT count(DISTINCT distinct_id) AS n FROM {p30} WHERE NOT ({USER}) AND {NOT_SERVER}"
     );
     // Task completion (D-165) reads the features with a success event;
     // without them, the value is the share of sessions with a task.
@@ -329,12 +328,12 @@ pub async fn board_reusing(
     };
     let dau_sql = if utc_days(14) {
         format!(
-            "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {ident} GROUP BY 1 ORDER BY 1",
+            "SELECT day AS date, count(DISTINCT distinct_id) AS n FROM {} WHERE {USER} GROUP BY 1 ORDER BY 1",
             people.rows_in(f, span(14))?
         )
     } else {
         format!(
-            "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {src} WHERE {w14} AND {ident} GROUP BY 1 ORDER BY 1"
+            "SELECT {day} AS date, count(DISTINCT distinct_id) AS n FROM {src} WHERE {w14} AND {USER} GROUP BY 1 ORDER BY 1"
         )
     };
     let vitals_sql = vitals::p75_sql(&src, &w7);
@@ -364,7 +363,6 @@ pub async fn board_reusing(
     // the same reads as the `lifecycle` command, so both agree.
     let life_reads = crate::lifecycle::Reads {
         src: &src,
-        ident,
         people: &people,
         success_list: &success_list,
         churn_days: map.map_or(14, |(m, _)| i64::from(m.churn_days())),
@@ -407,7 +405,7 @@ pub async fn board_reusing(
         Some(w) if !reuse => {
             let users = |s: Span| -> Result<String> {
                 Ok(format!(
-                    "SELECT count(DISTINCT distinct_id) AS n FROM {} WHERE {ident}",
+                    "SELECT count(DISTINCT distinct_id) AS n FROM {} WHERE {USER}",
                     people.rows_in(f, s)?
                 ))
             };
@@ -435,7 +433,6 @@ pub async fn board_reusing(
         board_curves::Plan::of(win.as_ref().map(|w| (w.current, w.window.days)), &f.tz, now)?;
     let curve_reads = board_curves::Reads {
         src: &src,
-        ident,
         people: &people,
         sessions: &sessions,
         now,
@@ -682,7 +679,7 @@ pub async fn board_reusing(
         .collect();
     let churn_reads = crate::churn::Reads {
         src: &src,
-        ident,
+        anyone,
         role: &people.role,
         rolled: &people.rolled,
     };
@@ -700,24 +697,17 @@ pub async fn board_reusing(
         audience,
         feature_curves,
     ) = futures::try_join!(
-        insights::compute(q, project, &card_rows, f, ident, churn, &successes),
+        insights::compute(q, project, &card_rows, f, churn, &successes),
         insights::journeys(q, project, &success_reads, &journey_rows, f, &successes),
         insights::flag_cohorts(q, project, &src, map.map(|(m, _)| m), f),
         insights::funnels(q, project, &src, f, &funnel_defs),
         tasks::task_times(q, project, map.map(|(m, _)| m), f, &successes),
         tasks::resurrected(q, project, &p90, f, churn),
-        tasks::retention(q, project, &p90, f, ident),
+        tasks::retention(q, project, &p90, f),
         crate::churn::line(q, project, map.map(|(m, _)| m), f, &churn_reads),
         crate::board_backend::read(q, project, f, server_spans, map.map(|(m, _)| m), now),
         // Plans (#712, #713, D-113): nothing without `plans:` in the map.
-        crate::plans::read(
-            q,
-            project,
-            f,
-            map.map(|(m, _)| m),
-            &card_rows.people90,
-            ident
-        ),
+        crate::plans::read(q, project, f, map.map(|(m, _)| m), &card_rows.people90),
         crate::audience::read(q, project, now),
         board_curves::features(
             q,

@@ -17,7 +17,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Filters, INTERACTION, Result, any_person, identified, int, source, text};
+use crate::{Filters, INTERACTION, Result, USER, int, source, text};
 
 mod line;
 pub(crate) use line::{Reads, line};
@@ -331,7 +331,8 @@ impl ChurnLine {
     }
 }
 
-/// One row per identified user over the window `w`: `distinct_id`,
+/// One row per person of `ident` (the condition on `distinct_id`: [`USER`],
+/// or `true` for one known person) over the window `w`: `distinct_id`,
 /// `role`, `first` and `last` (interactions only), and the active days in
 /// the last churn window `c` (`recent`) and in the one before (`before`).
 pub(crate) fn users_sql(src: &str, w: &str, ident: &str, c: i64) -> String {
@@ -439,19 +440,18 @@ pub async fn churn(
     let q = &q.with_params(&f.params()?);
     let src = source(map);
     let w = f.clause(90)?;
-    let ident = identified(any_person(q, project).await?);
     let c = map.map_or(14, |m| i64::from(m.churn_days()));
-    let users_sql = users_sql(&src, &w, ident, c);
+    let users_sql = users_sql(&src, &w, USER, c);
     let days_sql = format!(
-        "SELECT distinct_id, date, max(release) AS rel, min(feature) AS feat FROM {src} WHERE {w} AND {ident} AND {INTERACTION} \
+        "SELECT distinct_id, date, max(release) AS rel, min(feature) AS feat FROM {src} WHERE {w} AND {USER} AND {INTERACTION} \
          GROUP BY distinct_id, date ORDER BY distinct_id, date LIMIT 500000"
     );
     let adopt_sql = format!(
         "SELECT distinct_id, feature, CAST(min(timestamp) AS VARCHAR) AS t FROM {src} \
-         WHERE {w} AND {ident} AND feature IS NOT NULL GROUP BY distinct_id, feature LIMIT 500000"
+         WHERE {w} AND {USER} AND feature IS NOT NULL GROUP BY distinct_id, feature LIMIT 500000"
     );
     let friction_sql = format!(
-        "WITH l AS (SELECT distinct_id, max(date) AS d FROM {src} WHERE {w} AND {ident} AND {INTERACTION} GROUP BY distinct_id) \
+        "WITH l AS (SELECT distinct_id, max(date) AS d FROM {src} WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
          SELECT e.distinct_id, \
                 max(CASE WHEN e.event = '$click' AND e.click_rage THEN 1 ELSE 0 END) AS rage, \
                 max(CASE WHEN e.event = '$request_failed' AND NOT e.intr THEN 1 ELSE 0 END) AS failed, \
@@ -463,11 +463,11 @@ pub async fn churn(
     );
     let release_sql = format!(
         "SELECT distinct_id, first_value(release ORDER BY timestamp) AS rel FROM {src} \
-         WHERE {w} AND {ident} AND release IS NOT NULL GROUP BY distinct_id"
+         WHERE {w} AND {USER} AND release IS NOT NULL GROUP BY distinct_id"
     );
     let active_rows = crate::tasks::event_rows(&src, f)?;
     let last_sql = format!(
-        "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} WHERE {w} AND {ident} AND {INTERACTION} GROUP BY distinct_id) \
+        "WITH l AS (SELECT distinct_id, max(timestamp) AS t FROM {src} WHERE {w} AND {USER} AND {INTERACTION} GROUP BY distinct_id) \
          SELECT e.distinct_id, max(coalesce(e.feature, e.path)) AS place, \
                 max(CASE WHEN ev.event = '$error' THEN 1 ELSE 0 END) AS err \
          FROM (SELECT distinct_id, timestamp, date, feature, path FROM {src} WHERE {w}) e \

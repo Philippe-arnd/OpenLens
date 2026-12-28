@@ -22,7 +22,7 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use crate::relations::Relation;
-use crate::{Result, any_person, before, identified};
+use crate::{Result, USER, before};
 
 /// Most identified users over [`DAYS`] for the audience to be solo.
 pub const SOLO_MAX_USERS: i64 = 2;
@@ -101,12 +101,11 @@ pub fn hide(a: Audience, relations: &mut [Relation]) {
 /// users of the last [`DAYS`] days, stopped at one more than
 /// [`SOLO_MAX_USERS`].
 pub async fn read(q: &QueryEngine, project: &str, now: DateTime<Utc>) -> Result<Audience> {
-    let ident = identified(any_person(q, project).await?);
     let secs = DAYS * 86_400;
     let since = (now - chrono::Duration::seconds(secs)).format("%Y-%m-%d");
     let sql = format!(
         "SELECT DISTINCT distinct_id FROM events WHERE date >= '{since}' AND timestamp >= {} \
-         AND NOT is_internal(distinct_id) AND {ident} LIMIT {}",
+         AND NOT is_internal(distinct_id) AND {USER} LIMIT {}",
         before(now, secs),
         SOLO_MAX_USERS + 1
     );

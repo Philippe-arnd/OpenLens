@@ -513,9 +513,9 @@ pub async fn weekly(
     let src = source(map);
     let w = f.clause(112)?;
     let day = f.day()?;
-    let ident = crate::identified(crate::any_person(q, project).await?);
+    let user = crate::USER;
     let users = format!(
-        "SELECT distinct_id, {day} AS d FROM {src} WHERE {w} AND {ident} GROUP BY 1, 2 LIMIT 1000000"
+        "SELECT distinct_id, {day} AS d FROM {src} WHERE {w} AND {user} GROUP BY 1, 2 LIMIT 1000000"
     );
     let successes: Vec<String> = map
         .map(|m| {
@@ -565,11 +565,11 @@ pub async fn weekly(
         (
             Some(format!(
                 "SELECT {wk} AS wk, feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w} AND feature IS NOT NULL AND {ident} GROUP BY 1, 2 LIMIT 100000"
+                 WHERE {w} AND feature IS NOT NULL AND {user} GROUP BY 1, 2 LIMIT 100000"
             )),
             Some(format!(
                 "SELECT feature, count(DISTINCT distinct_id) AS users FROM {src} \
-                 WHERE {w30} AND feature IS NOT NULL AND {ident} GROUP BY feature LIMIT 10000",
+                 WHERE {w30} AND feature IS NOT NULL AND {user} GROUP BY feature LIMIT 10000",
                 w30 = f.clause(30)?,
             )),
         )
