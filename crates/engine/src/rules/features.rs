@@ -447,7 +447,7 @@ pub async fn below(
                     BelowTarget {
                         feature: f.key.clone(),
                         name: f.name.clone(),
-                        measure: *name,
+                        measure: name,
                         label: targets::label(name),
                         target: *target,
                         value,
