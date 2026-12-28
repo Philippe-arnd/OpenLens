@@ -281,6 +281,18 @@ pub(crate) const ROUTES: &[(&str, &str, &str, &str)] = &[
         "Record a release from the deploy step (`{release, commit?, from?, environment?, first_commit_at?, dry_run?}`; `openlens-cli release`): a succeeded deploy with its commit range, from `from` or the environment's previous deployed commit to `commit`. Idempotent: the same commit recorded again in the same environment adds nothing and answers `duplicate: true` with the stored release.",
     ),
     (
+        "POST",
+        "/api/projects/{project}/impact",
+        "read",
+        "The impact of a change before its merge (`{paths, environment?}`; `openlens-cli impact`, #1089): the features its files touch, found through the map's `paths`; the people, accounts and revenue behind them over 30 days, each counted once; and `guardrails`, the measures to read first once it ships, each with its value now, its sample, the 95% interval of a share and the map's target. `state`: touched, no_feature, no_paths or no_map. `markdown` says the same, for the app's CI to post on the pull request. Numbers, never a verdict; no person or account is named. Up to 3,000 files; those past it are in `skipped`.",
+    ),
+    (
+        "PUT",
+        "/api/projects/{project}/impact/{commit}",
+        "write",
+        "Record the impact of a change (`{paths, environment?}`) against the commit that ships it (7 to 64 hex digits); `openlens-cli release` does it from the deploy step. The release recorded with that commit then lists the guardrails first, in `armed`. The server reads the numbers itself. Recorded once per commit and environment: a second call answers `duplicate: true` with the first one, whose values are from before the release. The last 200 are kept, for 90 days.",
+    ),
+    (
         "GET",
         "/api/projects/{project}/delivery",
         "read",

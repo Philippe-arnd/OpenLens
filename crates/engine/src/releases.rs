@@ -157,6 +157,11 @@ pub struct Releases {
     /// releases recorded with a commit range, or why there are none.
     /// Filled by `releases.list`.
     pub notes: crate::release_git::ListedNotes,
+    /// The guardrails recorded for a release's commit before it shipped
+    /// (#1089, D-247), for the releases of the environment judged, newest
+    /// first. Set by `releases.list`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub armed: Vec<crate::impact::ArmedRelease>,
     /// The newest judged release's verdict by layer, with the routes that
     /// got worse (#623): set by `releases.list`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -527,6 +532,7 @@ pub async fn releases(
         deploys: rows,
         deploy_hook: None,
         notes: crate::release_git::ListedNotes::default(),
+        armed: Vec::new(),
         latest: None,
     })
 }

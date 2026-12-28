@@ -157,6 +157,9 @@ const TOOL_OF: &[(&str, &str)] = &[
     ("features.subtraction", "subtraction_review"),
     // The change brief (#1088).
     ("features.brief", "change_brief"),
+    // The impact of a change (#1089).
+    ("releases.impact", "change_impact"),
+    ("releases.arm", "arm_release"),
 ];
 
 /// Commands deliberately without an MCP tool, each with its reason.

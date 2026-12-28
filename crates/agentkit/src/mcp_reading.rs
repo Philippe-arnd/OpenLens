@@ -21,8 +21,16 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         "release_report",
         &[
             VERDICTS,
+            "`armed`: the guardrails recorded for the release's commit before it shipped (#1089), each with its `baseline`, `sample` and, for a share, its 95% `interval`: read them first, against the matching checks. Absent when nothing was recorded.",
             "`previous_release` names the days compared with. Every check has its outcome (worse, better, same, too_few, info): sessions with errors, bounce rate, sessions with a completed task, sessions per user, error groups first seen in the release (2 users or more), LCP/INP/CLS p75 ratings, success rate of each feature with a success event (the features the release's code change touched come first, before every other check, and one that cannot be compared says so; `current.touched` lists them), goal guardrails (breached by this release and not the one before), goals (shown, not judged) and, when the mood check got answers, the share of not great answers (`kind: mood`, #1119): under 3 answers a side it is not judged (too_few, said in the reasons), up to 30 a rise of 10 points gives at most regressed_low_confidence, at once, and from 30 a side a rise of 10 points that is significant makes the release regressed; `current.mood` and `previous.mood` are the answers per level (not great, okay, great).",
             "`notes`: the release's notes from GitHub (state `ready`: its merged pull requests grouped Added/Fixed/Changed with number, title and URL, the range's commit, PR and file counts with `_more` for those not kept, the tag; any other state, with `reason`: no GitHub link, no commit range, not read yet, or the reads failed). `notes.touched`: the features whose map `paths` the release's changed files are in (state `ready`, with files per feature and `note` saying how many changed files match no feature), or `reason` why not (`no_paths`: the map in force for the release declares no code paths, see `openlens-cli rules`; `no_map`; `pending`). `notes.write_back`: what was written back to GitHub for a production release once its verdict is healthy or regressed (commit status `openlens/release`, a note in the GitHub release, one comment per pull request, an issue when regressed), with `state` (off, waiting, writing, written, denied when the token lacks a permission, failed) and `reason`.",
+        ],
+    ),
+    (
+        "change_impact",
+        &[
+            "`state`: `touched`; `no_feature` (no changed file is in a feature's `paths`: plumbing, or a gap in the map, see `unmatched_files`); `no_paths` (the map declares none) or `no_map`: then the impact is not known, which is not the same as no impact. `reach` counts each person and account once across the features touched; `features` counts them per feature, so they do not add up to it. `reach.revenue` is that of their success events, per currency, from 3 people who paid.",
+            "`guardrails`, for the 5 features with the most people: `completion` (sessions that reached the success event), `error_free_sessions`, and the map's other targets. `baseline` is the value now over `sample`; `interval` is the 95% interval of a share: a later value inside it says nothing yet. `target` is the bar the map sets. OpenLens does not say whether the change is safe: you do.",
         ],
     ),
     (

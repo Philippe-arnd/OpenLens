@@ -341,6 +341,10 @@ pub(super) enum Command {
     /// a set of files: who uses it, its health and frictions, what was
     /// tried, and what the release verdict will watch.
     Brief(crate::brief::BriefArgs),
+    /// The impact of a change before its merge (#1089, JSON; --markdown
+    /// for the pull request): the features the files changed since --base
+    /// touch, who uses them, and the measures to read first once it ships.
+    Impact(crate::impact::ImpactArgs),
     /// The board's KPIs trimmed for an agent: users, sessions, vitals, the
     /// top features, roles and releases, plans when the map declares
     /// them, and with --by a breakdown (JSON).

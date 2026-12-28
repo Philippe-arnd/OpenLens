@@ -20,6 +20,7 @@ mod brief;
 mod commands;
 mod frictions;
 mod handbook;
+mod impact;
 mod maintenance;
 mod pages;
 mod release;
@@ -379,6 +380,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::Handbook(args) => handbook::run(&client()?, args),
         Command::Subtraction(args) => subtraction::run(&client()?, args),
         Command::Brief(args) => brief::run(&client()?, args),
+        Command::Impact(args) => impact::run(&client()?, args),
         Command::KpiReport {
             project,
             env,
@@ -400,26 +402,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             release,
             dir,
         } => release::sourcemaps(&client()?, project, release, dir),
-        Command::Release {
-            name,
-            project,
-            commit,
-            from,
-            env,
-            sourcemaps,
-            wait,
-        } => release::release(
-            &client()?,
-            &release::Args {
-                project,
-                name,
-                commit: commit.as_deref(),
-                from: from.as_deref(),
-                env,
-                sourcemaps: sourcemaps.as_deref(),
-                wait: *wait,
-            },
-        ),
+        cmd @ Command::Release { .. } => release::run(&client()?, cmd),
         Command::Import {
             project,
             file,

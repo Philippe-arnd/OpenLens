@@ -14,9 +14,15 @@
 # tag), checks it against the release's SHA256SUMS, and runs
 # `openlens-cli release`. Linux runners only. Check out with `fetch-depth: 0`:
 # the CLI reads when the release's first commit was made from the git
-# history, for its lead time (#633).
+# history, for its lead time (#633), and which files the release changed,
+# for the measures it lists first (#1089).
+#
+# On a pull request, `impact: true` reads the impact of the change instead
+# (#1089): nothing is recorded, and a read token is enough. The Markdown
+# goes to the job's summary and to the file named by the output `markdown`,
+# for the workflow to post with its own token (docs/agents/wire.md).
 name: OpenLens release
-description: Record an app release in OpenLens with its commit range, upload its source maps, and optionally wait for its verdict.
+description: Record an app release in OpenLens with its commit range, upload its source maps, and optionally wait for its verdict. On a pull request, read the impact of the change instead.
 branding:
   icon: activity
   color: blue
@@ -25,11 +31,12 @@ inputs:
     description: The OpenLens server URL (https).
     required: true
   token:
-    description: An OpenLens API token with the write scope. Pass it from a secret.
+    description: An OpenLens API token with the write scope, or the read scope with `impact`. Pass it from a secret.
     required: true
   release:
-    description: The release name, the same the SDK sends.
-    required: true
+    description: The release name, the same the SDK sends. Not used with `impact`.
+    required: false
+    default: ""
   project:
     description: The OpenLens project id.
     required: false
@@ -46,6 +53,14 @@ inputs:
     description: Wait up to 30 minutes for the release's verdict, and fail the step when it is regressed or does not come.
     required: false
     default: "false"
+  impact:
+    description: Read the impact of the pull request's change instead of recording a release.
+    required: false
+    default: "false"
+outputs:
+  markdown:
+    description: With `impact`, the file that holds the impact as Markdown. Empty when it was skipped.
+    value: ${{ steps.impact.outputs.markdown }}
 runs:
   using: composite
   steps:
@@ -85,7 +100,33 @@ runs:
         (cd "$dir" && grep -F "  $asset" SHA256SUMS | sha256sum -c -)
         tar -xzf "$dir/$asset" -C "$dir" --strip-components=1 "openlens-$tag-$arch-linux/openlens-cli"
         echo "OPENLENS_CLI=$dir/openlens-cli" >> "$GITHUB_ENV"
+    - name: Read the impact of the change
+      id: impact
+      if: inputs.impact == 'true'
+      shell: bash
+      env:
+        OPENLENS_SERVER: ${{ inputs.server }}
+        OPENLENS_TOKEN: ${{ inputs.token }}
+        PROJECT: ${{ inputs.project }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -euo pipefail
+        if [ -z "$BASE" ]; then
+          echo "::error::impact reads a pull request: run it on the pull_request event"; exit 1
+        fi
+        if [ -z "$OPENLENS_TOKEN" ]; then
+          # A pull request from a fork gets no secret.
+          echo "::notice::no OpenLens token here (a fork's pull request gets no secret): impact skipped"
+          exit 0
+        fi
+        file="$RUNNER_TEMP/openlens-impact.md"
+        "$OPENLENS_CLI" impact --project "$PROJECT" --env "$ENVIRONMENT" --base "$BASE" --head "$HEAD" --markdown > "$file"
+        cat "$file" >> "$GITHUB_STEP_SUMMARY"
+        echo "markdown=$file" >> "$GITHUB_OUTPUT"
     - name: Record the release
+      if: inputs.impact != 'true'
       shell: bash
       env:
         OPENLENS_SERVER: ${{ inputs.server }}
@@ -98,6 +139,9 @@ runs:
         COMMIT: ${{ github.sha }}
       run: |
         set -euo pipefail
+        if [ -z "$RELEASE" ]; then
+          echo "::error::release is required: the release name the SDK sends"; exit 1
+        fi
         args=(release "$RELEASE" --project "$PROJECT" --env "$ENVIRONMENT" --commit "$COMMIT")
         if [ -n "$SOURCEMAPS" ]; then args+=(--sourcemaps "$SOURCEMAPS"); fi
         if [ "$WAIT" = true ]; then args+=(--wait); fi
