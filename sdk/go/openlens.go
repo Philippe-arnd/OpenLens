@@ -423,7 +423,10 @@ func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
 	}
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("authorization", "Bearer "+c.cfg.Token)
-	resp, err := c.http.Do(req)
+	// The token goes to the host given, nowhere else: a redirect is an error.
+	direct := *c.http
+	direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := direct.Do(req)
 	if err != nil {
 		c.cfg.OnError(err)
 		return false

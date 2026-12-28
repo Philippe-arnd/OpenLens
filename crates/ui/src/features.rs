@@ -143,7 +143,7 @@ pub(crate) fn table_card(
 
 /// A finding's message, its `backticked` words as code (the engine
 /// writes them for agents, in Markdown).
-fn ticks(text: &str) -> Markup {
+pub(crate) fn ticks(text: &str) -> Markup {
     html! {
         @for (i, part) in text.split('`').enumerate() {
             @if i % 2 == 1 { code { (part) } } @else { (part) }
@@ -214,6 +214,7 @@ pub(crate) fn map_health(pid: &str, h: &openlens_engine::MapHealth) -> Markup {
                         p.evidence { "of " (compact(h.interactions)) " pages and clicks belong to a feature." }
                     }
                     (crate::cost::unavailable_note(&h.unavailable_days))
+                    @for x in &h.partial { p.muted.small { (ticks(x)) "." } }
                     div.next {
                         (icon("idea"))
                         div {

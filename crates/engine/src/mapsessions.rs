@@ -8,11 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 
+use crate::whole::{ASK, whole_before};
 use crate::{Filters, Result, source, text};
-
-/// Rows read at most (one per session, feature and page or event). The
-/// engine may cut a read before: see [`whole_before`].
-const MAX_ROWS: usize = 300_000;
 
 /// One feature inside one session.
 #[derive(Debug, Clone, Default)]
@@ -38,13 +35,14 @@ pub struct Session {
 /// Session id → what it did.
 pub type Sessions = HashMap<String, Session>;
 
-/// Read the sessions of the last 30 days that used a feature.
+/// Read the sessions of the last 30 days that used a feature, whole ones
+/// only, and whether some were left out (#1184).
 pub(crate) async fn load(
     q: &QueryEngine,
     project: &str,
     m: &FeatureMap,
     f: &Filters,
-) -> Result<Sessions> {
+) -> Result<(Sessions, bool)> {
     let src = source(Some(m));
     let w30 = f.clause(30)?;
     let units = format!(
@@ -52,7 +50,7 @@ pub(crate) async fn load(
          CASE WHEN event = '$pageview' THEN path WHEN event NOT LIKE '$%' THEN event END AS unit, \
          date_part('epoch', min(timestamp)) AS t \
          FROM {src} WHERE {w30} AND feature IS NOT NULL AND session_id IS NOT NULL \
-         GROUP BY session_id, feature, 4 ORDER BY session_id LIMIT {MAX_ROWS}"
+         GROUP BY session_id, feature, 4 ORDER BY session_id LIMIT {ASK}"
     );
     let successes: Vec<String> = m
         .features
@@ -64,7 +62,7 @@ pub(crate) async fn load(
         .collect();
     let mut out = Sessions::new();
     let read = q.sql(project, &units).await?;
-    let mut cuts = vec![whole_before(&read)];
+    let mut cuts = vec![whole_before(&read, "session_id")];
     for r in &read.rows {
         let (Some(sid), Some(feat)) = (text(r, "session_id"), text(r, "feature")) else {
             continue;
@@ -95,11 +93,11 @@ pub(crate) async fn load(
     if !successes.is_empty() && !out.is_empty() {
         let sql = format!(
             "SELECT session_id, event FROM {src} WHERE {w30} AND session_id IS NOT NULL \
-             AND event IN ({}) GROUP BY 1, 2 ORDER BY session_id LIMIT {MAX_ROWS}",
+             AND event IN ({}) GROUP BY 1, 2 ORDER BY session_id LIMIT {ASK}",
             successes.join(", ")
         );
         let read = q.sql(project, &sql).await?;
-        cuts.push(whole_before(&read));
+        cuts.push(whole_before(&read, "session_id"));
         for r in &read.rows {
             if let (Some(sid), Some(e)) = (text(r, "session_id"), text(r, "event"))
                 && let Some(s) = out.get_mut(&sid)
@@ -108,19 +106,13 @@ pub(crate) async fn load(
             }
         }
     }
+    // A session read in part would seem not to have used, or not to have
+    // finished, what it did.
+    let partial = cuts.iter().any(Option::is_some);
     for cut in cuts.into_iter().flatten() {
         out.retain(|sid, _| *sid < cut);
     }
-    Ok(out)
-}
-
-/// Where a read in session order was cut: only the sessions before this
-/// one have all their rows. None when nothing was cut. A session read in
-/// part would seem not to have used, or not to have finished, what it did.
-fn whole_before(r: &openlens_query::QueryResult) -> Option<String> {
-    (r.truncated || r.rows.len() >= MAX_ROWS)
-        .then(|| r.rows.last().and_then(|x| text(x, "session_id")))
-        .flatten()
+    Ok((out, partial))
 }
 
 #[cfg(test)]
@@ -172,10 +164,11 @@ mod tests {
             let q = q.with_params(&f.params().unwrap());
             load(&q, "p", &map, &f).await.unwrap()
         };
-        assert_eq!(read(100).await.len(), 4);
+        let (all, partial) = read(100).await;
+        assert_eq!((all.len(), partial), (4, false));
         // Five rows: two whole sessions, and half of the third.
-        let cut = read(5).await;
-        assert_eq!(cut.len(), 2);
+        let (cut, partial) = read(5).await;
+        assert_eq!((cut.len(), partial), (2, true));
         assert!(cut.values().all(|s| s.features.len() == 2), "{cut:?}");
     }
 }

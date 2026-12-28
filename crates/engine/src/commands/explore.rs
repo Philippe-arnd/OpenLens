@@ -479,13 +479,16 @@ impl Command for FlagAudiences {
         input: FlagAudiencesInput,
     ) -> Result<Vec<FlagAudience>, Error> {
         let project = input.project.as_str();
-        // The filters' values and the columns they are compared with.
+        // The filters' values and the columns they are compared with, the
+        // role as the map names it, as in the report.
         let (mut kept, mut only) = (openlens_sqlgen::Params::new(), String::new());
+        let mut src = crate::source(None);
         if let Some(f) = &input.filters {
             kept = f.params().map_err(unavailable)?;
             only.push_str(" AND environment = $env");
             if f.role.is_some() {
                 only.push_str(" AND role = $role");
+                src = crate::source(map(host, project).await.as_ref());
             }
             if f.release.is_some() {
                 only.push_str(" AND release = $release");
@@ -509,7 +512,7 @@ impl Command for FlagAudiences {
             }
             let since = (chrono::Utc::now() - chrono::Duration::days(7)).format("%Y-%m-%d");
             let sql = format!(
-                "SELECT DISTINCT distinct_id FROM events WHERE date >= '{since}'{only} AND distinct_id IN ({})",
+                "SELECT DISTINCT distinct_id FROM {src} WHERE date >= '{since}'{only} AND distinct_id IN ({})",
                 ids.join(", ")
             );
             let active: std::collections::HashSet<String> = host

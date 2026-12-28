@@ -6,7 +6,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 
 ## Adding a decision
 
-1. Take the next free number: one more than the highest in the index (today D-259). Never reuse a gap.
+1. Take the next free number: one more than the highest in the index (today D-265). Never reuse a gap.
 2. Create `D-0xx.md` in this folder: `# D-0xx (YYYY-MM-DD, who, for #issue) Title`, a blank line, `Status: accepted`, a blank line, then **Decision**, **Why** and **Consequences**.
 3. Add its row at the end of the table below.
 4. When it amends or supersedes an earlier decision, say so in its text, then update the earlier file's `Status:` line and its row here. Leave the earlier text as it is.
@@ -107,7 +107,7 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-093](D-093.md) | 2026-11-27 | Git host link, read side: each recorded release's commits, merged pull requests and files, read hourly from GitHub and kept | accepted |
 | [D-095](D-095.md) | 2026-11-27 | Features touched by a release: matched once with the map in force, stored, and compared first by the verdict | accepted |
 | [D-096](D-096.md) | 2026-11-27 | Git host link, write side: a production release's final verdict written back to GitHub, once, from the hourly pass | amended by [D-166](D-166.md) and [D-210](D-210.md) |
-| [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md) and [D-156](D-156.md) |
+| [D-097](D-097.md) | 2026-11-28 | OpenLens stays under 1 GiB: the query pool stops at 768 MiB, and the footprint has measured targets | amended by [D-133](D-133.md), [D-156](D-156.md) and [D-265](D-265.md) |
 | [D-107](D-107.md) | 2026-11-28 | A daily event budget: distribution-only events from a sample of sessions, errors and identify sent once | accepted |
 | [D-108](D-108.md) | 2026-11-28 | Ticket verdicts: the flag's cohorts when there is one, else a control chart of the weekly series; inside normal variation is inconclusive | amended by [D-166](D-166.md), [D-200](D-200.md) and [D-211](D-211.md) |
 | [D-109](D-109.md) | 2026-11-28 | Insight cards: Benjamini–Hochberg at a 5% false discovery rate within each card family | amended by [D-200](D-200.md), [D-218](D-218.md) and [D-253](D-253.md) |
@@ -239,3 +239,4 @@ Status is `accepted`, `amended by D-…` (a later decision changes part of it) o
 | [D-254](D-254.md) | 2026-12-28 | An instance admin sets the GitHub repository of a project, since every project shares the token; an agent files `tickets.target` as an approval request; amends D-130, D-166 | accepted |
 | [D-255](D-255.md) | 2026-12-28 | A proposal made with a `read` token takes the place of nothing: a `write` token replaces it, and only a `write` token answers what a person asked; amends D-114, D-236 | accepted |
 | [D-259](D-259.md) | 2026-12-28 | A ticket's closing day may be one day ahead of UTC, the agent's local day; it is kept as today in UTC; amends D-166 | accepted |
+| [D-265](D-265.md) | 2026-12-28 | OpenLens aims to hold an app of 30,000 daily active users (68 M events in 90 days) on 1 vCPU and 1 GB, with exact numbers; a weekly test measures it, and the promise at 4 M events stays until it holds; amends D-097 | accepted |

@@ -67,7 +67,7 @@ fn release(pid: &str, r: Option<&ReleaseLine>) -> Markup {
 fn goals(pid: &str, r: &Row) -> Markup {
     html! {
         @if r.goals_unavailable.is_some() {
-            span.muted { "They could not be read now" }
+            span.muted { "The goals could not be read now" }
         } @else if r.goals_missed == 0 {
             span.muted { "None missed" }
         } @else {

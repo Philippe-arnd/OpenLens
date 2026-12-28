@@ -23,6 +23,9 @@ pub struct FeatureContext {
     /// The splits, merges and step orders to weigh that it is part of
     /// (#1149).
     pub candidates: Vec<crate::mapshape::Shape>,
+    /// What was measured on part of the 30 days only, in words (#1184).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub partial: Vec<String>,
     /// (canonical role, users, success users), last 30 days.
     pub roles: Vec<(String, i64, i64)>,
     /// (path, events), top 10, last 30 days.
@@ -174,6 +177,7 @@ pub async fn feature_context(
             .filter(|x| x.feature == key || x.with.as_deref() == Some(key.as_str()))
             .cloned()
             .collect(),
+        partial: health.partial.clone(),
         roles: r?
             .rows
             .iter()

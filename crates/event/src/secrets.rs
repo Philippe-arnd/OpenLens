@@ -251,7 +251,7 @@ fn credentials(b: &[u8], word: &[u8], end: usize) -> Span {
     if start == end {
         return None;
     }
-    let stop = run(b, start, |c| {
+    let stop = value_end(b, start, |c| {
         is_word(c) || matches!(c, b'+' | b'/' | b'=' | b'~')
     });
     let value = &b[start..stop];

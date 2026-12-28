@@ -17,7 +17,7 @@ An alert channel (D-128, #800) is a webhook address or an ntfy topic, set for th
 | `pagerduty` | `https://events.pagerduty.com/v2/enqueue` | `events.pagerduty.com` | Events API v2: `trigger`, then `resolve` on the same `dedup_key` | the integration's routing key (required) |
 | `opsgenie` | `https://api.opsgenie.com` or `https://api.eu.opsgenie.com` | those hosts | Alert API: create under an alias, then close by that alias | an API key (required), sent as `Authorization: GenieKey …` |
 
-Long texts are cut to each service's published limits. Words that come from the app, such as an error's message, make no mention and no named link in Slack, Discord, Teams, Google Chat or Mattermost: an invisible space after `<`, `@` and `]` keeps them as text.
+Long texts are cut to each service's published limits. Words that come from the app, such as an error's message, make no mention and no named link in Slack, Discord, Teams, Google Chat, Mattermost or Telegram: an invisible space after `<`, `@` and `]` keeps them as text.
 
 **Incidents.** PagerDuty and Opsgenie get the same key for an alert and its resolution: `openlens.<project>.<rule>` (anything but letters, digits, `-`, `_` and `.` becomes `-`). The severity is `critical` for *down* and an expired certificate, `info` for a test, a breached goal guardrail, planned maintenance and an announcement, `warning` otherwise, alert rules included (Opsgenie: P1, P5, P3); a channel's routing reads the same scale. A channel's **test** opens a test incident (`openlens.<project>.test`, severity `info`): close it by hand.
 
