@@ -37,9 +37,6 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - It compares a release with the days before it, a flag's sessions with the others, or two periods. The caller chooses the period, the size of change that matters and the false alarm rate accepted.
   - It covers sessions with an error, tasks completed, *Not great* answers, and LCP, INP and CLS over their *good* limit. The sessions of one person count for less than those of many.
   - It gives numbers and never a verdict.
-- **The app's rhythm** (#1098, D-226): `rhythm` (MCP), `openlens-cli rhythm`, `GET /api/projects/{id}/rhythm` and People › Retention say how often people come back to the app and to each feature: daily, weekly, monthly, or not known and why. It is learnt from the last 90 days, with a 95% range and the number of people behind it, and needs no setting.
-  - It gives the windows that fit the rhythm, and changes no number by itself: `churn_after_days` stays the way to change churn. With too little evidence it gives today's windows and says so.
-  - A feature's declared `cadence` is shown next to the learnt one.
 - **Control charts for small apps** (#1096, D-244): the MCP tool `evidence_chart`, `openlens-cli evidence chart` and `GET /api/projects/{id}/evidence/chart` give a measure period by period, with the limits of its normal variation. For a share the limits follow each period's size, so a quiet week is not mistaken for a change.
   - The caller chooses the period, the baseline and the rules: points outside the limits, points in a row on one side, points that keep rising or falling. The period follows the app's rhythm when none is given.
   - The answer says how likely these rules are to show something when nothing changed, rule by rule. It judges no ticket and no goal.
@@ -62,7 +59,6 @@ All notable changes to OpenLens are recorded here. The format follows [Keep a Ch
   - An agent has a name only when OpenLens verified the signature of its requests. A signature that could not be verified, or a browser that says it is automated, is shown as a hint. An agent that gives neither still counts as a person.
   - `agent_visitors` (MCP), `openlens-cli agent-visitors` and `GET /api/projects/{id}/agent-visitors` also list the clicked controls with no accessible name, which agents and screen readers cannot use.
   - Automated tests on the production app now count as agents. Staging and local environments are unchanged.
-- **OpenLens measures, the agent judges** (#1138, D-200): the decision behind this milestone. OpenLens gives numbers, differences and sample sizes, and runs the rules it is given. The owner and their agent decide what the numbers mean. The decision lists every limit that still judges in the code and the issue that removes it. Nothing changes in behaviour with this line alone.
 - **Alert rules** (#1139, D-201): say what to be warned about, in values you choose. "No event for 2 h, Mon to Fri, 8 to 19 (Europe/Paris)" is a rule.
   - A rule names a measure (events, active users, sessions with an error, failed requests, a route's 5xx share, p95 or requests, a dependency's failures, a feature's success, a Web Vital, the error budget, a new error), a condition, a window, and optionally a minimum sample, hours, days and a wait.
   - You or your agent write them: `rules.*` over `/api/projects/{id}/alert-rules`, `openlens-cli alert-rules`, and the MCP tools `alert_rules` and `set_alert_rule`, both in the default profile. A read token reads them only.
