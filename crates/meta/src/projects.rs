@@ -184,6 +184,7 @@ impl Meta {
                 "finding_versions",
                 "setup_notes",
                 "board_visits",
+                "subscriptions",
             ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE project = ?1"), [id])?;
             }

@@ -359,6 +359,39 @@ test("hostile trace and session headers are ignored", () => {
   assert.deepEqual(requestContext({ "x-openlens-session": "x".repeat(5000) }), {});
 });
 
+test("subscription posts with the token, without other fields, and never throws", async () => {
+  const got = [];
+  const s = await server((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      got.push({ url: req.url, headers: req.headers, body: JSON.parse(body) });
+      res.statusCode = got.length === 1 ? 200 : 422;
+      res.end("{}");
+    });
+  });
+  const errors = [];
+  const opts = { host: `http://localhost:${s.address().port}`, key: "pk_t", environment: "production", flushInterval: 60000, onError: (e) => errors.push(e) };
+  const ol = new OpenLens({ ...opts, token: "olt_t", project: "shop" });
+  const change = { account: "acme", plan: "pro", amount: 49.9, currency: "EUR", status: "active", seats: 3, at: new Date(0), card: "x" };
+  assert.equal(await ol.subscription(change), true);
+  assert.equal(got[0].url, "/api/projects/shop/subscriptions");
+  assert.equal(got[0].headers.authorization, "Bearer olt_t");
+  assert.equal(got[0].headers["x-openlens-key"], undefined);
+  assert.deepEqual(got[0].body, {
+    account: "acme", plan: "pro", amount: 49.9, currency: "EUR", status: "active", seats: 3,
+    at: "1970-01-01T00:00:00.000Z", environment: "production",
+  });
+  assert.equal(await ol.subscription(change), false, "a refusal resolves to false");
+  await ol.shutdown();
+  const bare = new OpenLens(opts);
+  assert.equal(await bare.subscription(change), false, "no token, nothing sent");
+  await bare.shutdown();
+  s.close();
+  assert.equal(got.length, 2);
+  assert.equal(errors.length, 2);
+});
+
 test("checkIn posts the slug with the key in a header, and never throws", async () => {
   const got = [];
   const s = await server((req, res) => {

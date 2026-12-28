@@ -107,6 +107,8 @@ pub mod setup_notes;
 pub use board_visits::BoardVisit;
 /// The public status page's settings (#561, D-079).
 pub mod status_page;
+/// The app's subscriptions, change by change (#1102).
+pub mod subscriptions;
 mod team_growth;
 mod totp;
 mod uptime;
@@ -791,6 +793,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
+        conn.execute_batch(subscriptions::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         let readers = (0..READERS)
             .map(|_| {
@@ -842,6 +845,7 @@ impl Meta {
         conn.execute_batch(setup_notes::SCHEMA)?;
         conn.execute_batch(self_usage::SCHEMA)?;
         conn.execute_batch(board_visits::SCHEMA)?;
+        conn.execute_batch(subscriptions::SCHEMA)?;
         alert_channels::migrate(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),

@@ -26,4 +26,3 @@ The vision ([vision.md](vision.md), D-170) plans to close these gaps. Each one h
 - **The feature map says what the app is, not what it is for** (M12, #1077–#1082). It has no outcomes, quality targets, declared events, cadence or stage.
 - **Agents read OpenLens after a release** (M14, #1088–#1093). They do not read it before they code or merge, and they cannot react to a breach without a person.
 - **Some browsing agents still count as people** (#1094, D-233). An agent that signs its requests, or whose browser says it is automated, is counted apart. One that does neither looks like an ordinary browser: it counts as the person it acts for, or as a visitor.
-- **Not captured yet** (M16, #1101–#1104): the outcomes of AI features, recurring revenue, invitations and seats, and searches with no result.

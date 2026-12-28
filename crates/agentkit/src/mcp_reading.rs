@@ -129,6 +129,15 @@ pub(crate) const NOTES: &[(&str, &[&str])] = &[
         "accounts",
         &[
             "`team`, when the app sends `invite_sent`, `invite_accepted` or `seats` (#1103): `invitations` (`sent` and `accepted` in the last 30 days; `accepted_of_sent`: of those sent with an `invite_id`, accepted since, absent when none had an id), `seats` (`used` is its known users, `paid` the last number the app sent), `reached_success` (members who reached a success event of the map in 30 days, with its share), `days_to_three_members` (first member's signup to the third's). `invitations` on the list is the whole app's, small accounts included. These are counts: none of them says an account does well or badly.",
+            "`recurring`, when the app's server records subscriptions (#1102): what the account pays a month `now` and paid 30 days ago (`before`), per currency. Paid seats then come from its subscriptions.",
+        ],
+    ),
+    (
+        "recurring_revenue",
+        &[
+            "`currencies` has one entry per currency, one only when the map's `revenue:` rates convert them; never add two up. Amounts are a month's: a yearly one is divided by 12; trials and pauses count for nothing, a late payment (`past_due`) still counts. Months are calendar months in UTC, the last one `partial`. `start` + `new` + `resurrected` + `expansion` − `contraction` − `churned` = `end`.",
+            "`quick_ratio` is what was won ÷ what was lost, null when nothing was lost. `net_retention` is what the accounts paying at the start pay at the end ÷ `start`; `gross_retention` leaves the expansion out. With a few accounts, one of them moves these ratios a lot: read `accounts` next to them. `by_account` names accounts of 3 known users or more, `trend` following `months`; the others are together in `small`.",
+            "`behaviour` compares the accounts that pay more than 90 days ago with those that pay less: per feature, how many of each used it since. Counts, no test: a gap is a question to look into, not a cause.",
         ],
     ),
     (

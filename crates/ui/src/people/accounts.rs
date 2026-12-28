@@ -57,6 +57,8 @@ pub(super) fn section(pid: &str, f: &Filters, x: &Accounts) -> Markup {
             p => format!("−{} pts", -p),
         }
     };
+    // The column only when the app records subscriptions (#1102).
+    let paid = x.accounts.iter().any(|a| !a.recurring.is_empty());
     html! {
         section.card.pad.stack aria-labelledby="acc-h" {
             div.section-head {
@@ -77,6 +79,7 @@ pub(super) fn section(pid: &str, f: &Filters, x: &Accounts) -> Markup {
                         (sorter(pid, f, x, "churned", "Users lost", true))
                         (sorter(pid, f, x, "last_active", "Last activity", false))
                         th scope="col" { "Plan" }
+                        @if paid { (th_num("A month now")) }
                         @if asked { (th_num("How people feel")) }
                     } }
                     tbody { @for a in &x.accounts {
@@ -93,6 +96,10 @@ pub(super) fn section(pid: &str, f: &Filters, x: &Accounts) -> Markup {
                                 _ => span.muted { "over 60 days ago" },
                             } }
                             td { (a.plan.as_deref().unwrap_or("—")) }
+                            @if paid { td.num {
+                                @if a.recurring.is_empty() { span.muted { "—" } }
+                                @for (i, l) in a.recurring.iter().enumerate() { @if i > 0 { " + " } (super::money(l.now, &l.currency)) }
+                            } }
                             @if asked { td.num { (felt(a.mood.as_ref())) } }
                         }
                     } }
@@ -138,6 +145,7 @@ mod tests {
             idle_days: Some(9),
             mood,
             team: None,
+            recurring: Vec::new(),
         }
     }
 

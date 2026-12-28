@@ -526,6 +526,7 @@ mod tests {
             idle_days: None,
             mood: None,
             team: None,
+            recurring: Vec::new(),
         }
     }
 

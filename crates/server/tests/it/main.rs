@@ -57,6 +57,7 @@ mod privacy;
 mod probes;
 mod reach;
 mod real_journeys;
+mod recurring;
 mod release_impact;
 mod releases;
 mod replay_csp;

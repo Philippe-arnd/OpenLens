@@ -92,6 +92,7 @@ mod status_page;
 mod storage;
 mod stored_urls;
 mod streamed;
+mod subscriptions;
 mod subtraction;
 mod surveys;
 mod tickets;
@@ -227,6 +228,7 @@ pub fn router(state: AppState) -> Router {
         .merge(feedback::routes())
         .merge(findings::routes())
         .merge(accounts::routes())
+        .merge(subscriptions::routes())
         // Pages, the API, the scripts and the assets go out gzip or Brotli
         // compressed when the client asks (#674). The ingestion routes are
         // merged after this layer, so their responses stay as they were.

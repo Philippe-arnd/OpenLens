@@ -125,12 +125,17 @@ export class OpenLens {
   /**
    * @param {{ host: string, key: string, release?: string, environment?: string,
    *   flushAt?: number, flushInterval?: number, onError?: (e: unknown) => void,
-   *   fetch?: typeof fetch, statsWindowSeconds?: number }} opts
+   *   fetch?: typeof fetch, statsWindowSeconds?: number,
+   *   token?: string, project?: string }} opts
    */
   constructor(opts) {
     if (!opts || !opts.host || !opts.key) throw new Error("OpenLens: host and key are required");
     this.host = opts.host.replace(/\/$/, "");
     this.key = opts.key;
+    // An API token with the `write` scope on this project, for
+    // `subscription()` only (#1102): a secret, unlike the key.
+    this.token = opts.token;
+    this.project = opts.project ?? "default";
     // An explicit release wins; else what the host exposes (#495).
     this.release = opts.release || detectRelease(process.env);
     this.environment = opts.environment ?? process.env.NODE_ENV ?? "production";
@@ -856,6 +861,34 @@ export class OpenLens {
         { method: "POST", headers: { "x-openlens-key": this.key } },
       );
       if (!r.ok) this.onError(new Error(`OpenLens check-in failed: HTTP ${r.status}`));
+      return r.ok;
+    } catch (e) {
+      this.onError(e);
+      return false;
+    }
+  }
+
+  /**
+   * What a subscription became (#1102): call it from your billing webhooks.
+   * It is sent at once with the `token` option, never with the public key.
+   * `amount` is what one `interval` costs, seats included, in units of the
+   * currency (49.9, not 4990). Never pass a card or a billing address: the
+   * call is refused. False on any error, never throws.
+   */
+  async subscription(change) {
+    try {
+      if (!this.token) throw new Error("OpenLens: subscription() needs the `token` option");
+      const { account, subscription, plan, amount, currency, interval, status, seats, at } = change;
+      const r = await this.fetch(`${this.host}/api/projects/${encodeURIComponent(this.project)}/subscriptions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${this.token}` },
+        body: JSON.stringify({
+          account, subscription, plan, amount, currency, interval, status, seats,
+          at: at instanceof Date ? at.toISOString() : at,
+          environment: this.environment,
+        }),
+      });
+      if (!r.ok) this.onError(new Error(`OpenLens subscription failed: HTTP ${r.status}`));
       return r.ok;
     } catch (e) {
       this.onError(e);

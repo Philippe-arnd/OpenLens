@@ -106,6 +106,11 @@ type Config struct {
 	Timeout       time.Duration // default 5 s
 	OnError       func(error)
 	HTTPClient    *http.Client
+	// Token is an API token with the write scope on Project, for
+	// Subscription only (#1102): a secret, unlike Key.
+	Token string
+	// Project is the project's id, for Subscription. Default "default".
+	Project string
 }
 
 // Traits are what OpenLens slices every KPI by.
@@ -365,6 +370,64 @@ func (c *Client) CheckIn(ctx context.Context, slug string, o CheckInOptions) boo
 	resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		c.cfg.OnError(fmt.Errorf("openlens: check-in returned %d", resp.StatusCode))
+		return false
+	}
+	return true
+}
+
+// SubscriptionChange is what a subscription became (#1102). It has no field
+// for a card or a billing address: never put one in a text.
+type SubscriptionChange struct {
+	Account      string `json:"account"`                // as Identify names it
+	Subscription string `json:"subscription,omitempty"` // default: the account
+	Plan         string `json:"plan,omitempty"`
+	// Amount is what one Interval costs, seats included, in units of the
+	// currency (49.9, not 4990).
+	Amount   float64    `json:"amount"`
+	Currency string     `json:"currency"`           // ISO 4217 code
+	Interval string     `json:"interval,omitempty"` // "month" (default), "quarter" or "year"
+	Status   string     `json:"status"`             // "trialing", "active", "past_due", "paused" or "canceled"
+	Seats    int        `json:"seats,omitempty"`
+	At       *time.Time `json:"at,omitempty"` // default: now
+}
+
+// Subscription records what a subscription became: call it from your billing
+// webhooks. It is sent at once with Config.Token, never with the public key,
+// and returns false on any error; it never panics.
+func (c *Client) Subscription(ctx context.Context, s SubscriptionChange) bool {
+	if c.cfg.Token == "" {
+		c.cfg.OnError(errors.New("openlens: Subscription needs Config.Token"))
+		return false
+	}
+	project := c.cfg.Project
+	if project == "" {
+		project = "default"
+	}
+	body, err := json.Marshal(struct {
+		SubscriptionChange
+		Environment string `json:"environment"`
+	}{s, c.cfg.Environment})
+	if err != nil {
+		c.cfg.OnError(err)
+		return false
+	}
+	u := c.host + "/api/projects/" + url.PathEscape(project) + "/subscriptions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		c.cfg.OnError(err)
+		return false
+	}
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("authorization", "Bearer "+c.cfg.Token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.cfg.OnError(err)
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		c.cfg.OnError(fmt.Errorf("openlens: subscription returned %d", resp.StatusCode))
 		return false
 	}
 	return true

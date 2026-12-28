@@ -129,6 +129,8 @@ async fn kpis<H: Host>(host: &H, p: &Project, f: &Filters) -> Result<(Board, Wee
     let w = goals::weekly(host.query(), &p.id, map.as_ref().map(|(m, _)| m), f)
         .await
         .map_err(unavailable)?;
+    let m = map.as_ref().map(|(m, _)| m);
+    let w = crate::commands::subscriptions::with_recurring(host, &p.id, m, f, w);
     Ok((b, w))
 }
 

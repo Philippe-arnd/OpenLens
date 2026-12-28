@@ -111,6 +111,10 @@ pub mod names {
     /// A search in the app (#1104, D-220): `$results`, and `$text` only
     /// when it is 0. See [`crate::search`].
     pub const SEARCH: &str = "$search";
+    /// Reserved (#1102, D-251): a subscription is recorded by the app's
+    /// server with an API token (`subscriptions.record`), never as an
+    /// event, since the capture key is public. Capture refuses the name.
+    pub const SUBSCRIPTION: &str = "$subscription";
     /// Distinct id of server events tied to no user (#593): left out of
     /// release shares.
     pub const SERVER_ID: &str = "$server";
@@ -439,6 +443,10 @@ fn normalize_event(
     // one forges one with the public key.
     if name == names::FEEDBACK_RECORDED {
         return Err(EventError::Reserved(names::FEEDBACK_RECORDED));
+    }
+    // Revenue is never written with the public key (#1102).
+    if name == names::SUBSCRIPTION {
+        return Err(EventError::Reserved(names::SUBSCRIPTION));
     }
     // Before `$feature` is promoted: a feedback names its feature as a
     // property, it is no use of it (#718).

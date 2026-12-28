@@ -210,7 +210,7 @@ Shown only when the app sends `account` (`identify(id, { account })`): People �
 | **Small accounts** | Accounts with fewer than 3 known users are not listed by name: they are counted together (accounts, users, active users), for privacy and because a share of 1 or 2 people is noise. |
 | **How people feel** | The mood check's answers of the last 30 days sent with the account: the people who answered, the answers and the net score with its range (D-178). Shown only when at least 3 different people in the account answered (D-180): under 3, no figure at all. |
 | **Invitations** | `invite_sent` and `invite_accepted` of the last 30 days, counted once per `invite_id`, on the account they were sent from (#1103, D-250). **Accepted of those sent**: of the invitations sent in these 30 days with an `invite_id`, those accepted since; not available when none carried an id. The app's total counts small accounts too. |
-| **Seats** | Used: the known users. Paid: the last `seats` the app sent with `identify` in the last 90 days. |
+| **Seats** | Used: the known users. Paid: the seats of the account's paying subscriptions (#1102), else the last `seats` the app sent with `identify` in the last 90 days. |
 | **Reached a success event** | Known users who reached a success event of the feature map in the last 30 days, and their share of the known users. |
 | **Days to 3 members** | From the signup of the account's first member to the signup of its third; none under 3 identified members. |
 
@@ -229,6 +229,20 @@ How a project ships, per environment, over a period (the last 90 days by default
 | **Change failure rate** | Failed changes ÷ changes. A change fails when its deploy fails, a later deploy reports a rollback, an older release takes the users back (rolled back), or its release's verdict is *regressed*. Verdicts are those of the Releases list, judged in one environment at a time: the environment asked for, else production. Short releases are judged together, in a batch (D-162): a regressed batch of several releases is one failed change, at its earliest candidate release (the release its new error group first appeared in, or that touched the feature that got worse; else the batch's first). |
 | **Time to restore** | Median time from a failed change to the rollback that put the previous release back, else to the next shipped change that did not fail. Failures with neither are counted as *not restored yet*. |
 
+## Recurring revenue
+
+Shown only when the app's server records its subscriptions (#1102, D-251): People › Revenue, `GET /api/projects/{id}/recurring-revenue`, `openlens-cli recurring-revenue` and the MCP `recurring_revenue` tool. Production by default. Currencies follow the map's fixed rates; those that do not convert stay apart.
+
+| KPI | Definition |
+| --- | --- |
+| **Recurring revenue** | What the subscriptions that pay (`active` or `past_due`) bring in a month: the amount of one interval ÷ its months. Trials, pauses and canceled subscriptions count for nothing. |
+| **Movements** | Per calendar month (UTC), per account, what it paid a month at the end of the month against the start. **New**: it never paid before. **Resurrected**: it had stopped. **Expansion** and **contraction**: it pays more, or less. **Churned**: it stopped. Start + new + resurrected + expansion − contraction − churned = end. An account that starts and stops inside one month is in none. |
+| **Quick ratio** | (new + resurrected + expansion) ÷ (contraction + churned). None when nothing was lost. |
+| **Net revenue retention** | (start + expansion − contraction − churned) ÷ start. None when nobody paid at the start. |
+| **Gross revenue retention** | (start − contraction − churned) ÷ start. |
+| **Per account** | What it pays a month now, 30 days ago and at each month's end. Named from 3 known users; the others are counted together. |
+| **Features of accounts that pay more, and less** | Of the accounts that paid 90 days ago, those that pay more now and those that pay less: how many of each used each feature in those 90 days. Counts, no test. |
+
 ## Goals
 
 A goal targets one of the KPIs below (#235, #272). Goals read the fixed windows, and their trend is a straight line through the KPI per release when releases give it, else per week (the last 12 weeks), projected to the deadline once there are 3 points. A goal shows its value, target, gap, days left and projection; its status is a fact: *reached*, *missed* (the deadline passed without reaching it), *open* or *not measured* (D-216). The business KPIs (#714, D-119) are offered, in the Goals page, `set_goal` and `goals.set`, **only when their data exists** for the project; otherwise `goals` lists them under `not_available` with why, and setting one is refused with that reason. Higher is better for all of them.
@@ -237,6 +251,7 @@ A goal targets one of the KPIs below (#235, #272). Goals read the fixed windows,
 | --- | --- | --- |
 | Engagement and technical | Sessions with errors, bounce rate, average session, task completion (D-165; goals set on tasks per session before it keep it, new ones cannot), stickiness, DAU, MAU, LCP, INP and CLS at p75, and `success:<feature>` (the share of a feature's users who reach its success event), as defined above. | Per release, else per week. |
 | **Revenue** (`revenue`) | Revenue (see Users) of the last 30 days, in the map's display currency, or in the single currency events use. Refused when amounts come in several currencies that the map's `revenue:` rates do not convert into one, and when no success event carries an amount. | The revenue of the 30 days ending each week (16 weeks read, plus 30 days). |
+| **Recurring revenue** (`recurring_revenue`, #1102) | What the subscriptions that pay bring in a month, as defined above, in one currency. Refused when several currencies are not converted into one, and when the app's server recorded no subscription. | At the end of each week, from the first subscription. |
 | **Free → paid conversion** (`paid_conversion`) | The free → paid conversion of the Plans section. Needs `plans:` with a free plan and a paid one, and a free user old enough to judge. | Per week of first visit: the share of that week's free users who converted. |
 | **Visitor → account rate** (`signup_rate`) | The lifecycle's visitor → account rate over the last 30 days, its lower bound. Needs anonymous traffic, and is refused in cookieless mode. | None: a goal on it shows its gap and *no trend yet*. |
 | **Week-1 retention** (`weekly_retention`) | The board's weekly retention cohorts: the share of a weekly cohort of new users active again the week after; the value is the newest cohort whose week 1 is over. Needs one such cohort. | Per cohort week. |

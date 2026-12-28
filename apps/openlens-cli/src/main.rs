@@ -29,6 +29,7 @@ mod import;
 mod journeys;
 mod maintenance;
 mod pages;
+mod recurring;
 mod release;
 mod session_digest;
 mod status_page;
@@ -608,6 +609,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             *min_drop,
             *limit,
         ),
+        Command::RecurringRevenue(args) => recurring::run(&client()?, args),
         Command::Status { project } => {
             let (status, v) =
                 client()?.call("GET", &format!("/api/projects/{project}/status"), None)?;
