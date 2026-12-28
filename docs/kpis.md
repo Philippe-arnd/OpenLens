@@ -206,6 +206,8 @@ A goal targets one of the KPIs below (#235, #272). Goals read the fixed windows,
 ## What the data allow to say
 - **Comparison at any time** (`evidence_compare`, #1095, D-243): the difference between two shares, and the range that holds the true difference however often it is read. The shares are sessions with an error, tasks completed (one task per session and feature with a success event), *Not great* answers, and measurements of LCP, INP or CLS over the *good* limit. Units are counted on all traffic but the team and `$server`; a session counts on its first day, 30 minutes after its last event.
 - **Control chart** (`evidence_chart`, #1096, D-244): the same shares per period on a p′ chart, or the users active in each period on an individuals chart. The limits come from the baseline alone. Only whole periods count, from a Monday.
+- **Evidence budget** (`evidence_budget`, #1100, D-245): from the traffic of the last 28 whole days, the smallest change a test shows in a number of days, and the days it needs for a given change, with a chance of 80% unless asked otherwise.
+- **Adjusted difference** (`adjusted` of a flag's comparison, #1100, D-245): the difference less the part each person's own 28 days before explain (CUPED).
 - **Spread**: how many times more a share varies than independent sessions would, because the same people come back. 1 when they do not.
 
 ## Where they show up

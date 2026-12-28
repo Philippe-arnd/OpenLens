@@ -267,4 +267,8 @@ async fn the_action_and_its_ticket_name_the_outcome_of_the_cards_feature() {
         d.markdown
     );
     assert_eq!(d.app_outcomes.len(), 1);
+    // #1100: every drafted ticket states a method and a time.
+    for says in ["**Method:**", "**Time:**"] {
+        assert!(d.markdown.contains(says), "{says}: {}", d.markdown);
+    }
 }

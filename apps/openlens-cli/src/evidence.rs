@@ -1,4 +1,4 @@
-//! `openlens-cli evidence` (#1095, #1096): what the data allow to say,
+//! `openlens-cli evidence` (#1095, #1096, #1100): what the data allow to say,
 //! through the REST API, as the MCP `evidence_*` tools read it. It prints
 //! numbers and never a verdict.
 
@@ -15,6 +15,10 @@ pub(crate) enum EvidenceCmd {
     /// A control chart (#1096): a measure per period, the limits of its
     /// normal variation, and what the rules cost in false alarms.
     Chart(ChartArgs),
+    /// What the traffic can teach about a change before it ships (#1100):
+    /// for each way to measure it, the smallest change it shows and the
+    /// days it needs.
+    Budget(BudgetArgs),
 }
 
 /// The arguments of `openlens-cli evidence compare`.
@@ -97,6 +101,38 @@ pub(crate) struct ChartArgs {
     env: Option<String>,
 }
 
+/// The arguments of `openlens-cli evidence budget`.
+#[derive(clap::Args, Debug)]
+pub(crate) struct BudgetArgs {
+    /// Project id.
+    #[arg(long, default_value = "default")]
+    project: String,
+    /// errors, task_completion, not_great, lcp, inp or cls.
+    #[arg(long)]
+    measure: String,
+    /// The feature the change touches.
+    #[arg(long)]
+    feature: Option<String>,
+    /// The size of change you expect: 0.05 is 5 points (the default).
+    #[arg(long)]
+    effect: Option<f64>,
+    /// The days you have (default: 28, 365 at most).
+    #[arg(long)]
+    days: Option<i64>,
+    /// The rate of false alarms you accept (default: 0.05).
+    #[arg(long)]
+    false_alarm: Option<f64>,
+    /// The chance to see a real change of that size (default: 0.8).
+    #[arg(long)]
+    power: Option<f64>,
+    /// The share of people who would get the flag (default: 0.5).
+    #[arg(long)]
+    rollout: Option<f64>,
+    /// The environment (production when absent).
+    #[arg(long)]
+    env: Option<String>,
+}
+
 /// `GET /api/projects/{project}/evidence/{read}`, printed.
 fn get(
     c: &Client,
@@ -156,6 +192,22 @@ pub(crate) fn run(c: &Client, action: &EvidenceCmd) -> Result<bool, String> {
                 ("env", a.env.as_deref()),
             ];
             get(c, &a.project, "chart", &q)
+        }
+        EvidenceCmd::Budget(a) => {
+            let days = a.days.map(|d| d.to_string());
+            let (effect, false_alarm) = (number(a.effect), number(a.false_alarm));
+            let (power, rollout) = (number(a.power), number(a.rollout));
+            let q = [
+                ("measure", Some(a.measure.as_str())),
+                ("feature", a.feature.as_deref()),
+                ("effect", effect.as_deref()),
+                ("days", days.as_deref()),
+                ("false_alarm", false_alarm.as_deref()),
+                ("power", power.as_deref()),
+                ("rollout", rollout.as_deref()),
+                ("env", a.env.as_deref()),
+            ];
+            get(c, &a.project, "budget", &q)
         }
     }
 }
