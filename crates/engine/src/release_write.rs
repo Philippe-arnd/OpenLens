@@ -1,37 +1,41 @@
-//! The git host link, write side (#575, part of #237, D-096): once a
-//! production release has a final verdict (D-067: healthy or regressed,
-//! never inconclusive), it is written back to GitHub, where the app's
-//! agents already look:
+//! The git host link, write side (#575, part of #237, D-096): once the
+//! owner or their agent recorded a finding on a production release (#1144,
+//! #1145, D-210), it is written back to GitHub, where the app's agents
+//! already look. OpenLens concludes nothing itself: without a finding,
+//! nothing is written.
 //!
 //! - a **commit status** on the deployed commit, context [`CONTEXT`]:
-//!   `success` when healthy, `failure` when regressed, linking to the
-//!   Releases page when the server knows its public address;
+//!   `success` when healthy, `failure` when regressed, `pending` for the
+//!   conclusions between them, linking to the Releases page when the
+//!   server knows its public address;
 //! - a **note in the GitHub release** named like the release, when the
 //!   read (#574) found one: a block between two markers in its body,
 //!   replaced on the next write (GitHub releases take no comments);
 //! - a **comment on each shipped pull request** (at most
-//!   [`MAX_PR_COMMENTS`]), edited when the verdict changes, never repeated.
+//!   [`MAX_PR_COMMENTS`]), edited when the finding is revised, never
+//!   repeated.
 //!
-//! OpenLens opens no issue (D-166): the coding agent files one with its
-//! own tools and records its link (`tickets.record`). An issue opened by
-//! an earlier version on a regressed verdict still gets one comment when
-//! the release turns healthy.
+//! Each names the finding's author and date. OpenLens opens no issue
+//! (D-166): the coding agent files one with its own tools and records its
+//! link (`tickets.record`). An issue opened by an earlier version on a
+//! regressed verdict still gets one comment when the release is found
+//! healthy.
 //!
 //! - **When:** only from the server's hourly pass ([`pass`]), right after
-//!   the read; never on a page request. A release is written once its
-//!   verdict is final, and again only when the verdict changes.
+//!   the read; never on a page request. A finding is written once, and
+//!   again only when it is revised.
 //! - **Idempotent:** what was written (status, note, comment ids)
 //!   is kept in the metadata store (`openlens_meta::release_writes`) and
 //!   read before each write.
 //! - **Bounds:** [`RELEASES_PER_PASS`] releases and [`COMMENTS_PER_PASS`]
-//!   comments per project and pass, releases younger than [`WRITE_DAYS`].
+//!   comments per project and pass, findings younger than [`WRITE_DAYS`].
 //! - **Failures:** a refusal (403, 404: the token lacks a permission) is
 //!   kept and shown, and the other parts are still tried; a rate limit or
 //!   an outage ends the pass. A release is tried at most [`MAX_ATTEMPTS`]
-//!   times per verdict.
+//!   times per version of its finding.
 //! - **Safety:** every text sent is built from our own data; anything
-//!   that came from outside (release names, pull request titles, error
-//!   messages, feature names) is cut and escaped ([`escape`]) so it cannot
+//!   that came from outside (release names, the finding's words and its
+//!   author's name) is cut and escaped ([`escape`]) so it cannot
 //!   format, link, mention anyone or reference an issue. Every URL is the
 //!   configured GitHub API base plus our own path. The token is never put
 //!   in a message.
@@ -44,9 +48,9 @@ use serde_json::json;
 
 use crate::commands::Host;
 use crate::commands::tickets::GitHub;
+use crate::findings::{self, Finding};
 use crate::release_git::{self, segment};
 use crate::releases::PRODUCTION;
-use crate::verdict::{Report, Verdict};
 
 /// The commit status context.
 pub const CONTEXT: &str = "openlens/release";
@@ -57,17 +61,15 @@ pub const MAX_PR_COMMENTS: usize = release_git::MAX_PRS;
 pub const COMMENTS_PER_PASS: usize = 30;
 /// Releases written per project and pass.
 pub const RELEASES_PER_PASS: usize = 3;
-/// Failed passes of one release and verdict before giving up on it
-/// (until the verdict changes).
+/// Failed passes of one version of a finding before giving up on it
+/// (until it is revised).
 pub const MAX_ATTEMPTS: i64 = 5;
-/// Releases older than this (days since their first event) are not
-/// written: a verdict on an old release is no news for its pull requests.
+/// Findings whose latest version is older than this (days) are not
+/// written: linking a repository does not send it old news.
 pub const WRITE_DAYS: i64 = 7;
 /// Largest GitHub release body edited, in bytes (GitHub's limit is
 /// 125 000 characters).
 const MAX_RELEASE_BODY: usize = 100_000;
-/// Reasons listed in a comment.
-const SHOWN_REASONS: usize = 3;
 /// The markers around our block in a GitHub release's body.
 const MARK_START: &str = "<!-- openlens:verdict -->";
 const MARK_END: &str = "<!-- /openlens:verdict -->";
@@ -76,54 +78,52 @@ const MARK_COMMENT: &str = "<!-- openlens:release -->";
 /// The only environment written back.
 const ENVIRONMENT: &str = PRODUCTION;
 
-/// What is written for a release: its final verdict and the evidence.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Judged {
+/// What is written for a release: the finding on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
     /// Release name.
     pub release: String,
-    /// The release it was compared with.
-    pub previous: Option<String>,
-    /// Healthy or regressed.
-    pub verdict: Verdict,
-    /// Solo: written with an explicit solo confidence (#1002, D-160).
-    pub audience: crate::audience::Audience,
-    /// Why, the worst first.
-    pub reasons: Vec<String>,
-    /// Error groups first seen in the release.
-    pub new_errors: usize,
-    /// Hours since its first event.
-    pub age_hours: i64,
-    /// Its sessions.
-    pub sessions: i64,
-    /// The releases judged with it (#1031, D-162), oldest first.
-    pub batch: Vec<String>,
-    /// Of those, the releases a regression can come from.
-    pub candidates: Vec<String>,
+    /// The conclusion, as in the API (`healthy`, `not_enough_evidence`).
+    pub conclusion: String,
+    /// Why, in the author's words.
+    pub reason: String,
+    /// What to do next, in the author's words.
+    pub next_step: Option<String>,
+    /// Who and when: `by agent \"wiring\", 27 Dec 2026`.
+    pub byline: String,
+    /// When its latest version was written (Unix seconds).
+    pub at: i64,
+    /// The finding and its version: a revision is written again.
+    pub version: (i64, i64),
 }
 
-impl Judged {
-    /// The final verdict of a report; `None` while it is not judged,
-    /// inconclusive or of low confidence (#952, D-151: nothing is written
-    /// to GitHub on a handful of sessions). A solo project's verdict, on
-    /// its sessions, is written, saying so (#1002, D-160).
+impl Found {
+    /// What is written for `f`.
     #[must_use]
-    pub fn of(r: &Report) -> Option<Self> {
-        let verdict = r
-            .verdict
-            .filter(|v| matches!(v, Verdict::Healthy | Verdict::Regressed))?;
-        Some(Self {
-            release: r.release.clone(),
-            previous: r.previous_release.clone(),
-            verdict,
-            audience: r.audience,
-            reasons: r.reasons.clone(),
-            new_errors: r.current.new_errors.len(),
-            age_hours: r.age_hours,
-            sessions: r.current.sessions,
-            batch: batch::releases(r),
-            candidates: r.batch.clone().map(|b| b.candidates).unwrap_or_default(),
-        })
+    pub fn of(f: &Finding) -> Self {
+        let said = &f.latest.said;
+        Self {
+            release: f.subject.clone(),
+            conclusion: said.conclusion.clone(),
+            reason: said.reason.clone(),
+            next_step: said.next_step.clone(),
+            byline: f.byline(),
+            at: DateTime::parse_from_rfc3339(&f.latest.at).map_or(0, |t| t.timestamp()),
+            version: (f.id, f.versions_count),
+        }
     }
+
+    /// What the store keeps of what was written: the conclusion with the
+    /// finding's id and version (`regressed@12.2`).
+    fn key(&self) -> String {
+        format!("{}@{}.{}", self.conclusion, self.version.0, self.version.1)
+    }
+}
+
+/// The conclusion of a stored key; what an earlier version stored is the
+/// word alone.
+fn word(key: &str) -> &str {
+    key.split_once('@').map_or(key, |(w, _)| w)
 }
 
 /// Text from outside, made inert for GitHub Markdown (pure): control
@@ -175,27 +175,18 @@ fn releases_page(base: &str) -> String {
     format!("{base}/releases?env={ENVIRONMENT}")
 }
 
-/// The verdict line and its reasons, in Markdown, every outside string
-/// escaped.
-fn summary(j: &Judged, base: Option<&str>) -> String {
-    let rel = escape(&j.release, 100);
-    let against = j
-        .previous
-        .as_deref()
-        .map_or_else(String::new, |p| format!(" against {}", escape(p, 100)));
+/// The finding in Markdown, every outside string escaped.
+fn summary(j: &Found, base: Option<&str>) -> String {
     let mut md = format!(
-        "**OpenLens:** shipped in {rel} ({ENVIRONMENT}), judged **{}**{against}.\n\n",
-        j.audience.judged(j.verdict.label())
+        "**OpenLens:** shipped in {} ({ENVIRONMENT}), found **{}** {}.\n\n- {}\n",
+        escape(&j.release, 100),
+        escape(&findings::words(&j.conclusion), 60),
+        escape(&j.byline, 160),
+        escape(&j.reason, findings::MAX_REASON),
     );
-    for r in j.reasons.iter().take(SHOWN_REASONS) {
-        md.push_str(&format!("- {}\n", escape(r, 200)));
+    if let Some(n) = &j.next_step {
+        md.push_str(&format!("- Next: {}\n", escape(n, findings::MAX_NEXT_STEP)));
     }
-    md.push_str(&batch::summary_line(j));
-    md.push_str(&match j.new_errors {
-        0 => "- No new error.\n".to_owned(),
-        1 => "- 1 new error group.\n".to_owned(),
-        n => format!("- {n} new error groups.\n"),
-    });
     if let Some(b) = base {
         md.push_str(&format!(
             "\n[The release in OpenLens]({})\n",
@@ -205,9 +196,9 @@ fn summary(j: &Judged, base: Option<&str>) -> String {
     md
 }
 
-fn pr_comment(j: &Judged, base: Option<&str>) -> String {
+fn pr_comment(j: &Found, base: Option<&str>) -> String {
     format!(
-        "{MARK_COMMENT}\n{}\n<sub>Edited by OpenLens when the verdict changes.</sub>\n",
+        "{MARK_COMMENT}\n{}\n<sub>Edited by OpenLens when the finding is revised.</sub>\n",
         summary(j, base)
     )
 }
@@ -231,30 +222,19 @@ pub fn splice(body: &str, block: &str) -> String {
 }
 
 /// The commit status: state and description (plain text, 140 at most).
-fn status(j: &Judged) -> (&'static str, String) {
-    match j.verdict {
-        Verdict::Regressed => (
-            "failure",
-            plain(
-                &format!(
-                    "{}: {}",
-                    j.audience.judged("regressed"),
-                    j.reasons.first().map_or("see OpenLens", String::as_str)
-                ),
-                140,
-            ),
-        ),
-        _ => (
-            "success",
-            plain(
-                &j.previous.as_deref().map_or_else(
-                    || j.audience.judged("healthy"),
-                    |p| format!("{} against {p}", j.audience.judged("healthy")),
-                ),
-                140,
-            ),
-        ),
-    }
+/// Neither healthy nor regressed stays `pending`: green or red would say
+/// more than the author did.
+fn status(j: &Found) -> (&'static str, String) {
+    let state = match j.conclusion.as_str() {
+        "healthy" => "success",
+        "regressed" => "failure",
+        _ => "pending",
+    };
+    let words = findings::words(&j.conclusion);
+    (
+        state,
+        plain(&format!("{words} {}: {}", j.byline, j.reason), 140),
+    )
 }
 
 /// GitHub refused the call (403 or 404 but a rate limit): the token lacks
@@ -273,19 +253,20 @@ fn transient(e: &str) -> bool {
 }
 
 /// An issue opened by an earlier version on a regressed verdict (D-096,
-/// before D-166) is told once that the release looks healthy now. No
-/// issue is opened any more.
+/// before D-166) is told once that the release is found healthy. No issue
+/// is opened any more.
 fn issue_todo(w: &ReleaseWrite, v: &str) -> bool {
-    v != Verdict::Regressed.label()
+    word(v) == "healthy"
         && w.issue.is_some()
-        && w.issue_verdict.as_deref() == Some(Verdict::Regressed.label())
+        && w.issue_verdict.as_deref().map(word) == Some("regressed")
 }
 
 fn comment_todo(p: &GitPr, comments: &[PrComment], v: &str) -> bool {
     !comments.iter().any(|c| c.pr == p.number && c.verdict == v)
 }
 
-/// Whether anything of the release is still to write for verdict `v`.
+/// Whether anything of the release is still to write for the finding `v`
+/// ([`Found::key`]).
 fn todo(
     w: &ReleaseWrite,
     v: &str,
@@ -330,7 +311,7 @@ impl Wrote {
 struct One<'a> {
     gh: &'a GitHub,
     project: &'a str,
-    j: &'a Judged,
+    j: &'a Found,
     sha: &'a str,
     read: &'a GitRead,
     prs: &'a [&'a GitPr],
@@ -357,7 +338,8 @@ async fn write_one<H: Host>(
         base,
     } = *one;
     let GitHub { api, repo, token } = gh;
-    let v = j.verdict.label();
+    let key = j.key();
+    let v = key.as_str();
     let mut out = Wrote::default();
 
     // The commit status.
@@ -419,15 +401,13 @@ async fn write_one<H: Host>(
         return out;
     }
 
-    // The news that a release is healthy now, on the issue an earlier
+    // The news that a release is found healthy, on the issue an earlier
     // version opened when it regressed (OpenLens opens none since D-166).
     if issue_todo(w, v) {
-        if batch::left_to_last(host, project, j, w) {
-            w.issue_verdict = Some(v.to_owned());
-        } else if let Some((n, _)) = w.issue.clone() {
+        if let Some((n, _)) = w.issue.clone() {
             let u = format!("{api}/repos/{repo}/issues/{n}/comments");
             let body = format!(
-                "{}\nThis release no longer looks regressed; close this issue once you agree.\n",
+                "{}\nThis release is found healthy; close this issue once you agree.\n",
                 summary(j, base)
             );
             match host
@@ -446,7 +426,8 @@ async fn write_one<H: Host>(
         return out;
     }
 
-    // One comment per shipped pull request, edited when the verdict changes.
+    // One comment per shipped pull request, edited when the finding is
+    // revised.
     let text = pr_comment(j, base);
     let mut commented = 0;
     let left: Vec<&GitPr> = prs
@@ -523,9 +504,9 @@ async fn write_one<H: Host>(
 }
 
 /// The hourly pass for one project (a schedule, not a command: the
-/// server's job calls it right after [`release_git::pass`]): judge the
-/// production releases and write the final verdicts back. Gives the
-/// failures, for the caller to log.
+/// server's job calls it right after [`release_git::pass`]): write the
+/// findings on production's releases back. Gives the failures, for the
+/// caller to log.
 pub async fn pass<H: Host>(host: &H, project: &str) -> Vec<String> {
     if host.github(project).is_none() {
         return Vec::new();
@@ -538,19 +519,19 @@ pub async fn pass<H: Host>(host: &H, project: &str) -> Vec<String> {
         Ok(_) => return Vec::new(),
         Err(e) => return vec![format!("could not list the recorded releases: {e}")],
     }
-    let reports = match crate::commands::releases::judged(host, project, ENVIRONMENT).await {
-        Ok(r) => r,
-        Err(e) => return vec![format!("could not judge the releases: {e}")],
+    let all = match crate::commands::releases::concluded(host, project, ENVIRONMENT).await {
+        Ok(all) => all,
+        Err(e) => return vec![format!("could not read the findings on releases: {e}")],
     };
-    let judged: Vec<Judged> = reports.iter().filter_map(Judged::of).collect();
-    write(host, project, &judged).await
+    let found: Vec<Found> = all.iter().map(Found::of).collect();
+    write(host, project, &found).await
 }
 
-/// Write the final verdicts in `judged` back to GitHub (the pass, once
-/// the releases are judged): up to [`RELEASES_PER_PASS`] recorded
+/// Write the findings in `found` back to GitHub (the pass, once they are
+/// read): up to [`RELEASES_PER_PASS`] recorded
 /// production releases, newest first, whose range was read and that have
 /// something left to write. Gives the failures, for the caller to log.
-pub async fn write<H: Host>(host: &H, project: &str, judged: &[Judged]) -> Vec<String> {
+pub async fn write<H: Host>(host: &H, project: &str, found: &[Found]) -> Vec<String> {
     let Some(gh) = host.github(project) else {
         return Vec::new();
     };
@@ -569,10 +550,10 @@ pub async fn write<H: Host>(host: &H, project: &str, judged: &[Judged]) -> Vec<S
         if written >= RELEASES_PER_PASS {
             break;
         }
-        let Some(j) = judged.iter().find(|j| j.release == r.release) else {
+        let Some(j) = found.iter().find(|j| j.release == r.release) else {
             continue;
         };
-        if j.age_hours > WRITE_DAYS * 24 {
+        if Utc::now().timestamp() - j.at > WRITE_DAYS * 86_400 {
             continue;
         }
         let Some(sha) = crate::deploys::commit(&r.to) else {
@@ -601,7 +582,8 @@ pub async fn write<H: Host>(host: &H, project: &str, judged: &[Judged]) -> Vec<S
                 continue;
             }
         };
-        let v = j.verdict.label();
+        let key = j.key();
+        let v = key.as_str();
         let mut w = stored.unwrap_or_default();
         if w.target != v {
             w = ReleaseWrite {
@@ -656,8 +638,9 @@ pub async fn write<H: Host>(host: &H, project: &str, judged: &[Judged]) -> Vec<S
                 Some(project),
                 "release.write_back",
                 &format!(
-                    "{} ({ENVIRONMENT}): {v}: {}",
+                    "{} ({ENVIRONMENT}): {}: {}",
                     plain(&r.release, 100),
+                    j.conclusion,
                     out.parts.join(", ")
                 ),
             );
@@ -676,11 +659,11 @@ pub async fn write<H: Host>(host: &H, project: &str, judged: &[Judged]) -> Vec<S
 pub enum WriteState {
     /// Nothing is written back: no GitHub link, or not production.
     Off,
-    /// Nothing written yet: waiting for a final verdict and the read.
+    /// Nothing written yet: waiting for a finding and the read.
     Waiting,
     /// Partly written; the rest on the next pass.
     Writing,
-    /// Everything written for the verdict.
+    /// Everything written for the finding.
     Written,
     /// GitHub refused a write: the token lacks a permission.
     Denied,
@@ -695,13 +678,13 @@ pub struct WriteBack {
     pub state: WriteState,
     /// In plain words.
     pub reason: String,
-    /// The verdict written, or being written.
+    /// The conclusion written, or being written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<String>,
-    /// The commit status set (`healthy` or `regressed`).
+    /// The conclusion the commit status says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// Whether the GitHub release carries the verdict.
+    /// Whether the GitHub release carries the finding.
     pub release_note: bool,
     /// Pull requests commented.
     pub comments: i64,
@@ -758,13 +741,13 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
     let Some(w) = w else {
         return off(
             WriteState::Waiting,
-            "Nothing written to GitHub yet: the verdict is written back once it is healthy or regressed and the pull requests are read (hourly).".into(),
+            "Not analysed yet: once a finding is recorded on this release (`record_finding`) and its pull requests are read, it is written to GitHub (hourly).".into(),
         );
     };
     let n = comments.iter().filter(|c| c.verdict == w.target).count() as i64;
     let mut parts = Vec::new();
     if let Some((v, _)) = &w.status {
-        parts.push(format!("commit status {CONTEXT} ({v})"));
+        parts.push(format!("commit status {CONTEXT} ({})", word(v)));
     }
     if w.note.is_some() {
         parts.push("the GitHub release's notes".into());
@@ -781,7 +764,7 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
         parts.join(", ")
     };
     let tries = if w.attempts >= MAX_ATTEMPTS {
-        format!("Gave up after {MAX_ATTEMPTS} tries, until the verdict changes.")
+        format!("Gave up after {MAX_ATTEMPTS} tries, until the finding is revised.")
     } else {
         format!(
             "Tried {} of {MAX_ATTEMPTS} times; tried again next hour.",
@@ -801,13 +784,13 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
         ),
         None if w.written_at.is_some() => (
             WriteState::Written,
-            format!("Written to GitHub ({}): {parts}.", w.target),
+            format!("Written to GitHub ({}): {parts}.", word(&w.target)),
         ),
         None if w.status.is_some() || w.note.is_some() || n > 0 => (
             WriteState::Writing,
             format!(
                 "Partly written to GitHub ({}): {parts}; the rest next hour.",
-                w.target
+                word(&w.target)
             ),
         ),
         None => (WriteState::Waiting, "Nothing written to GitHub yet.".into()),
@@ -815,8 +798,8 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
     WriteBack {
         state,
         reason,
-        verdict: Some(w.target.clone()),
-        status: w.status.map(|s| s.0),
+        verdict: Some(word(&w.target).to_owned()),
+        status: w.status.map(|s| word(&s.0).to_owned()),
         release_note: w.note.is_some(),
         comments: n,
         issue_url: w.issue.map(|i| i.1).filter(|u| !u.is_empty()),
@@ -826,8 +809,6 @@ pub fn shown<H: Host>(host: &H, project: &str, environment: &str, release: &str)
             .map(|d| d.to_rfc3339()),
     }
 }
-
-mod batch;
 
 #[cfg(test)]
 mod tests;

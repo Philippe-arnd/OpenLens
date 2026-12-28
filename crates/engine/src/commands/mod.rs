@@ -378,7 +378,7 @@ pub trait Host: Sync {
         }
     }
     /// The project's GitHub repository, when a repository and a token are
-    /// set: recorded issues on it are followed, release verdicts written.
+    /// set: recorded issues on it are followed, release findings written.
     fn github(&self, project: &str) -> Option<tickets::GitHub>;
     /// One call to GitHub's REST API (`GET`, `POST` or `PATCH` on `url`),
     /// with `token`: the answer, or why it failed (a status of 300 or more

@@ -215,11 +215,11 @@ pub(crate) async fn tick(state: &AppState, minute: u64) {
                 tracing::warn!(project = %p.id, "release notes not read: {e}");
             }
         }
-        // Write-back (#575): a production release's final verdict to
+        // Write-back (#575): the finding on a production release to
         // GitHub, right after the read; a refusal is kept and shown.
         if minute % 60 == 6 {
             for e in Box::pin(openlens_engine::release_write::pass(state, &p.id)).await {
-                tracing::warn!(project = %p.id, "release verdict not written back: {e}");
+                tracing::warn!(project = %p.id, "release finding not written back: {e}");
             }
         }
         if s.cert

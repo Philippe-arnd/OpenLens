@@ -27,8 +27,8 @@ pub struct SinceVisit {
     pub new_cards: usize,
     /// Releases first listed since.
     pub releases: usize,
-    /// Of them, the newest when its verdict is worse (0 or 1: only the
-    /// newest release is judged on the board).
+    /// Of them, the newest when its finding says it regressed (0 or 1: the
+    /// board reads the newest release's only).
     pub worse: usize,
     /// Goals reached since (their KPI labels).
     pub goals: Vec<String>,

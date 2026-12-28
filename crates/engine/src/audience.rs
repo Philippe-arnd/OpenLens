@@ -3,10 +3,9 @@
 //! days (a personal or internal tool, or someone trying OpenLens on their
 //! own app), else **normal**. Decided on read, with no setting.
 //!
-//! It is the first thing the verdicts, insights, map health, relations
-//! and map statuses say, and it changes what they claim:
-//! - a release verdict needs no user minimum: it is judged on sessions
-//!   ([`crate::stats::MIN_SESSIONS`] per side) and says so;
+//! It is the first thing the release comparisons, insights, map health,
+//! relations and map statuses say. It changes no measure (#1145), only
+//! what may be claimed about people:
 //! - per-person numbers (a relation's lift and *leads to value*, the
 //!   insights' readiness) are null, "not enough people to tell", never
 //!   `false` or 0;
@@ -68,21 +67,10 @@ impl Audience {
         self.is_solo().then(|| {
             format!(
                 "Solo audience: {SOLO_MAX_USERS} identified users at most over the last {DAYS} \
-                 days. Release verdicts are judged on one person's sessions; per-person numbers \
+                 days. The numbers are one or two people's; per-person numbers \
                  (lift, leads to value, readiness) are null: {NOT_ENOUGH_PEOPLE}."
             )
         })
-    }
-
-    /// A verdict word (`healthy`, `regressed`) as written to GitHub: with
-    /// an explicit solo confidence when the audience is solo.
-    #[must_use]
-    pub fn judged(self, word: &str) -> String {
-        if self.is_solo() {
-            format!("{word} (solo confidence: judged on one person's sessions)")
-        } else {
-            word.to_owned()
-        }
     }
 }
 

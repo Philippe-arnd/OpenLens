@@ -188,6 +188,12 @@ pub(super) fn leaves(read: &str, path: &str, v: &Value, out: &mut Vec<Number>) {
     }
 }
 
+/// Whether a check holds a value: an error group is counted, and a changed
+/// feature without a rate has only a note.
+fn valued(c: &crate::verdict::Check) -> bool {
+    c.kind != "errors" && (c.kind != "feature" || c.n.is_some())
+}
+
 /// The comparison of a release, as numbers.
 pub(super) fn of_release(read: &str, r: &crate::verdict::Report) -> Vec<Number> {
     let before = r.previous.as_ref();
@@ -201,15 +207,12 @@ pub(super) fn of_release(read: &str, r: &crate::verdict::Report) -> Vec<Number> 
             ..Number::of(read, "Users", r.current.users as f64)
         },
     ];
-    out.extend(r.checks.iter().filter(|c| c.kind != "errors").map(|c| {
-        let share = matches!(c.kind, "kpi" | "feature" | "mood") && c.key != "sessions_per_user";
-        Number {
-            before: c.previous,
-            n: Some(r.current.sessions).filter(|_| c.kind == "kpi"),
-            n_before: before.map(|p| p.sessions).filter(|_| c.kind == "kpi"),
-            share,
-            ..Number::of(read, c.label.clone(), c.current)
-        }
+    out.extend(r.checks.iter().filter(|c| valued(c)).map(|c| Number {
+        before: c.previous,
+        n: c.n,
+        n_before: c.n_previous,
+        share: c.share,
+        ..Number::of(read, c.label.clone(), c.current)
     }));
     out.push(Number::of(
         read,
@@ -262,6 +265,7 @@ pub(super) async fn numbers<H: Host>(
                     project: p.id.clone(),
                     release: about.subject.clone(),
                     environment: Some(about.environment.clone()),
+                    ..Default::default()
                 };
                 let report =
                     crate::commands::releases::ReleaseReport::run(host, caller, input).await?;

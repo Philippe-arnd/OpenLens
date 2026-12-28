@@ -87,7 +87,7 @@ async fn render(
         project: p.id.clone(),
         environment: env.clone(),
     };
-    // The delivery card (#523), read from the same list so the verdicts
+    // The delivery card (#523), read from the same list so the findings
     // that fail its changes (#611) are read once: left out when it cannot
     // be computed.
     let delivery = DeliveryInput {
@@ -137,14 +137,24 @@ pub(crate) async fn api(
     }
 }
 
-/// `GET /api/projects/{id}/releases/{release}/report[?env=]` (bearer):
-/// `releases.report`, the release compared with the one before it in the
-/// environment (production by default), with its verdict (#522, D-067).
+/// What a release report is asked: its environment and what the release is
+/// compared with (#1145).
+#[derive(Deserialize, Default)]
+pub(crate) struct ReportQuery {
+    env: Option<String>,
+    before_days: Option<i64>,
+    with: Option<String>,
+}
+
+/// `GET /api/projects/{id}/releases/{release}/report[?env=][&before_days=|&with=]`
+/// (bearer): `releases.report`, the release compared with the days before
+/// it, or with another release, in the environment (production by default):
+/// numbers, and its finding (#522, #1145, D-210).
 pub(crate) async fn report_api(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((id, release)): Path<(String, String)>,
-    Query(q): Query<EnvQuery>,
+    Query(q): Query<ReportQuery>,
 ) -> Response {
     if !auth::has_bearer(&state, &headers) {
         return crate::apierr::json(StatusCode::UNAUTHORIZED, "admin bearer token required");
@@ -153,6 +163,8 @@ pub(crate) async fn report_api(
         project: id,
         release,
         environment: q.env,
+        before_days: q.before_days,
+        with: q.with,
     };
     match ReleaseReport::run(&state, &Caller::default(), input).await {
         Ok(r) => Json(r).into_response(),

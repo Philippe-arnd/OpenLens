@@ -1,30 +1,35 @@
-//! The backend of a release verdict, ready to show (#623): its **Backend**
-//! group (routes worse than the release before, new server error groups,
-//! the routes that did not move) and the **routes that got worse**, each
-//! with its top server error and the browser sessions that made the
-//! request (#593 C, #624).
+//! The backend of a release's comparison, ready to show (#623, #1145): its
+//! **Backend** group (routes, new server error groups, restarts, outgoing
+//! dependencies) and the **routes**, each with its numbers before and now,
+//! its top server error and the browser sessions that made the request
+//! (#593 C, #624). Key actions come first, then the most requested:
+//! nothing here says which one got worse.
 //!
-//! Everything but the errors and sessions comes from the verdict itself
+//! Everything but the errors and sessions comes from the comparison itself
 //! ([`crate::verdict::Report`]): the group adds no query, and a release
-//! without server stats has no Backend group and keeps its verdict
-//! (#594 A). The errors and sessions are one query of the release's server
-//! errors and one of their linked sessions, read only when a route got
-//! worse.
+//! without server stats has no Backend group (#594 A). The errors and
+//! sessions are one query of the release's server errors and one of their
+//! linked sessions.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::board_verdict::{Layer, Row};
+use crate::board_verdict::{Layer, Row, points};
+use crate::findings::Finding;
 use crate::routes::{Exemplar, RouteStat};
-use crate::verdict::{Check, Outcome, Report, Verdict};
-use crate::{EngineError, Result, int, text};
+use crate::verdict::{Check, Report};
+use crate::{EngineError, Result, int, stats, text};
 
-/// Worse routes a group or the table shows at most.
-pub const MAX_WORSE: usize = 8;
+/// Routes the table shows at most.
+pub const MAX_ROUTES: usize = 8;
+/// Routes the group shows at most, each with its 5xx share and its p95.
+const GROUP_ROUTES: usize = 4;
 /// New server errors the group shows at most.
 const MAX_NEW_ERRORS: usize = 3;
+/// Outgoing dependencies the group shows at most.
+const MAX_HOSTS: usize = 3;
 /// Browser sessions shown per route at most.
 pub const MAX_SESSIONS: usize = 3;
 
@@ -36,68 +41,38 @@ fn route_of(c: &Check) -> Option<(&str, &str)> {
     c.key.split_once(':')
 }
 
-/// A route check's value as shown.
-pub(crate) fn shown(kind: &str, v: f64) -> String {
-    if kind == "5xx" {
-        format!("{:.1}%", v * 100.0)
-    } else {
-        format!("{v:.0} ms")
-    }
-}
-
 fn stat<'a>(list: &'a [RouteStat], name: &str) -> Option<&'a RouteStat> {
     list.iter().find(|s| s.name() == name)
 }
 
-/// Whether the route `name` is a key action on this release.
-fn key_of(r: &Report, name: &str) -> Option<String> {
-    stat(&r.current.routes, name).and_then(|s| s.key_of.clone())
-}
-
-/// The routes worse than the release before, key actions first, then by
-/// requests.
-fn worse_names(r: &Report) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for c in &r.checks {
-        if let Some((_, n)) = route_of(c)
-            && c.judged
-            && c.outcome == Outcome::Worse
-            && !names.iter().any(|x| x == n)
-        {
-            names.push(n.to_owned());
+/// The routes compared, in the comparison's order: key actions first, then
+/// most requests.
+fn names(r: &Report) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    for (_, n) in r.checks.iter().filter_map(route_of) {
+        if !names.contains(&n) {
+            names.push(n);
         }
     }
-    let requests = |n: &str| stat(&r.current.routes, n).map_or(0, |s| s.requests);
-    names.sort_by(|a, b| {
-        key_of(r, b)
-            .is_some()
-            .cmp(&key_of(r, a).is_some())
-            .then(requests(b).cmp(&requests(a)))
-    });
     names
 }
 
-/// The Backend group of a verdict; none when the release sent no server
-/// stats, no runtime stats, has no new server error and no dependency
-/// that got worse. A crash loop (restarts per day up significantly, #610)
-/// leads it (#631).
+/// The Backend group of a comparison; none when the release sent no server
+/// stats, no runtime stats, has no new server error and called no
+/// dependency.
 #[must_use]
 pub fn backend_layer(r: &Report) -> Option<Layer> {
-    let worse = worse_names(r);
+    let names = names(r);
     let mut rows = Vec::new();
-    for name in worse.iter().take(MAX_WORSE) {
-        let key = key_of(r, name).is_some();
-        for c in r.checks.iter().filter(|c| c.outcome == Outcome::Worse) {
-            let Some((kind, n)) = route_of(c) else {
-                continue;
-            };
-            if n == name {
+    for name in names.iter().take(GROUP_ROUTES) {
+        let key = stat(&r.current.routes, name).is_some_and(|s| s.key_of.is_some());
+        for c in &r.checks {
+            if let Some((kind, n)) = route_of(c)
+                && n == *name
+            {
                 rows.push(Row {
-                    label: format!("{name} {kind}"),
-                    from: c.previous.map(|p| shown(kind, p)),
-                    to: shown(kind, c.current),
-                    outcome: Outcome::Worse,
                     key,
+                    ..Row::of(format!("{name} {kind}"), c)
                 });
             }
         }
@@ -115,83 +90,35 @@ pub fn backend_layer(r: &Report) -> Option<Layer> {
             .find(|e| e.fingerprint == c.key)
             .map(|e| e.sample.chars().take(60).collect::<String>())
             .unwrap_or_default();
-        rows.push(Row {
-            label: format!("New server error: {sample}"),
-            from: None,
-            to: format!("{:.0} users", c.current),
-            outcome: Outcome::Worse,
-            key: false,
-        });
+        rows.push(Row::of(format!("New server error: {sample}"), c));
     }
-    // The other judged routes: better, or unchanged.
-    let judged: BTreeSet<&str> = r
-        .checks
-        .iter()
-        .filter_map(route_of)
-        .map(|(_, n)| n)
-        .filter(|n| !worse.iter().any(|w| w == n))
-        .collect();
-    let better = judged
-        .iter()
-        .filter(|n| {
-            r.checks
-                .iter()
-                .any(|c| route_of(c).is_some_and(|x| x.1 == **n) && c.outcome == Outcome::Better)
-        })
-        .count();
-    let routes = |n: usize| if n == 1 { "route" } else { "routes" };
-    let other = if worse.is_empty() { "" } else { "other " };
-    if better > 0 {
-        rows.push(Row {
-            label: format!("{better} {other}{}", routes(better)),
-            from: None,
-            to: "better".to_owned(),
-            outcome: Outcome::Better,
-            key: false,
-        });
-    }
-    let same = judged.len() - better;
-    if same > 0 {
-        rows.push(Row {
-            label: format!("{same} {other}{}", routes(same)),
-            from: None,
-            to: "unchanged".to_owned(),
-            outcome: Outcome::Same,
-            key: false,
-        });
-    }
-    // Stats, but no route with enough requests on both releases.
-    if rows.is_empty() && !r.current.routes.is_empty() {
-        let n = r.current.routes.len();
-        rows.push(Row {
-            label: format!("{n} {}", routes(n)),
-            from: None,
-            to: "too few requests to judge".to_owned(),
-            outcome: Outcome::TooFew,
-            key: false,
-        });
-    }
-    // Restarts per day (#610, #631): the runtime's only judged number.
+    // Restarts per day (#610, #631).
     if let Some(c) = r.checks.iter().find(|c| c.kind == "runtime") {
-        let row = Row {
-            label: c.label.clone(),
-            from: c.previous.map(|p| format!("{p:.1}")),
-            to: format!("{:.1}", c.current),
-            outcome: c.outcome,
-            key: false,
-        };
-        if c.outcome == Outcome::Worse {
-            rows.insert(0, row);
-        } else {
-            rows.push(row);
-        }
+        rows.push(Row::of(c.label.clone(), c));
     }
-    // Outgoing dependencies (#630): shown, never judged.
-    let (deps, deps_more) = outgoing::rows(r);
-    rows.extend(deps);
-    let more = worse.len().saturating_sub(MAX_WORSE)
+    // Outgoing dependencies (#630).
+    for d in r.dependencies.iter().take(MAX_HOSTS) {
+        let sample = Some(format!("{} → {}", d.previous_calls, d.calls));
+        let share = |v: f64| format!("{:.1}%", v * 100.0);
+        rows.push(Row {
+            label: format!("{} failed calls", d.host),
+            from: Some(share(d.previous_error_rate)),
+            to: share(d.error_rate),
+            interval: d.interval.map(points),
+            sample: sample.clone(),
+            key: false,
+        });
+        rows.push(Row {
+            label: format!("{} p95", d.host),
+            from: Some(format!("{:.0} ms", d.previous_p95_ms)),
+            to: format!("{:.0} ms", d.p95_ms),
+            sample,
+            ..Row::default()
+        });
+    }
+    let more = names.len().saturating_sub(GROUP_ROUTES)
         + new_errors.len().saturating_sub(MAX_NEW_ERRORS)
-        + deps_more;
+        + r.dependencies.len().saturating_sub(MAX_HOSTS);
     (!rows.is_empty()).then_some(Layer {
         name: "Backend",
         rows,
@@ -226,9 +153,9 @@ pub struct RouteSession {
     pub replay: bool,
 }
 
-/// A route worse than on the release before.
+/// A route of the release, next to what it was before.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct WorseRoute {
+pub struct ComparedRoute {
     /// `GET`, `POST`…
     pub method: String,
     /// Route template.
@@ -241,31 +168,30 @@ pub struct WorseRoute {
     pub shared_with: Vec<String>,
     /// Requests on the release.
     pub requests: i64,
+    /// Requests before.
+    pub previous_requests: Option<i64>,
     /// Share answered 5xx.
     pub error_rate: f64,
-    /// On the release before.
+    /// Before.
     pub previous_error_rate: Option<f64>,
-    /// Its 5xx check got worse.
-    pub errors_worse: bool,
+    /// The 95% interval of the difference between the two shares.
+    pub interval: Option<(f64, f64)>,
     /// p95, ms.
     pub p95_ms: f64,
-    /// On the release before.
+    /// Before.
     pub previous_p95_ms: Option<f64>,
-    /// Its p95 check got worse.
-    pub p95_worse: bool,
     /// Its most frequent server error on the release, by users.
     pub top_error: Option<TopError>,
     /// Browser sessions that made the request, latest first, at most
     /// [`MAX_SESSIONS`].
     pub sessions: Vec<RouteSession>,
-    /// Its slowest request on the release when its p95 got worse: the
-    /// p95 check's exemplar (#607), its replay marked (#629). Never the
-    /// user.
+    /// Its slowest request on the release (#607), its replay marked
+    /// (#629). Never the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slowest: Option<Exemplar>,
 }
 
-impl WorseRoute {
+impl ComparedRoute {
     /// Every feature whose key action it is, in words (`complete-task,
     /// move-task`); none when it is no key action (#999).
     #[must_use]
@@ -281,22 +207,19 @@ impl WorseRoute {
     }
 }
 
-/// The routes worse than the release before, at most [`MAX_WORSE`],
-/// without their errors and sessions yet.
+/// The routes of the release, key actions first, then the most requested,
+/// at most [`MAX_ROUTES`], without their errors and sessions yet.
 #[must_use]
-pub fn worse_routes(r: &Report) -> Vec<WorseRoute> {
+pub fn routes(r: &Report) -> Vec<ComparedRoute> {
     let previous = r.previous.as_ref().map(|p| p.routes.as_slice());
-    worse_names(r)
+    names(r)
         .into_iter()
-        .take(MAX_WORSE)
+        .take(MAX_ROUTES)
         .filter_map(|name| {
-            let s = stat(&r.current.routes, &name)?;
-            let p = previous.and_then(|l| stat(l, &name));
-            let worse = |kind: &str| {
-                r.checks.iter().any(|c| {
-                    route_of(c) == Some((kind, name.as_str())) && c.outcome == Outcome::Worse
-                })
-            };
+            let s = stat(&r.current.routes, name)?;
+            let p = previous
+                .and_then(|l| stat(l, name))
+                .filter(|p| p.requests > 0);
             // The exemplars' sessions first: they made the request.
             let sessions = [&s.first_5xx, &s.slowest]
                 .into_iter()
@@ -309,50 +232,48 @@ pub fn worse_routes(r: &Report) -> Vec<WorseRoute> {
                     })
                 })
                 .collect();
-            Some(WorseRoute {
+            Some(ComparedRoute {
                 method: s.method.clone(),
                 route: s.route.clone(),
                 key_of: s.key_of.clone(),
                 shared_with: s.shared_with.clone(),
                 requests: s.requests,
+                previous_requests: p.map(|p| p.requests),
                 error_rate: s.error_rate(),
                 previous_error_rate: p.map(RouteStat::error_rate),
-                errors_worse: worse("5xx"),
+                interval: p
+                    .and_then(|p| stats::difference(s.errors, s.requests, p.errors, p.requests)),
                 p95_ms: s.p95(),
                 previous_p95_ms: p.map(RouteStat::p95),
-                p95_worse: worse("p95"),
                 top_error: None,
                 sessions,
-                slowest: r
-                    .checks
-                    .iter()
-                    .find(|c| {
-                        route_of(c) == Some(("p95", name.as_str())) && c.outcome == Outcome::Worse
-                    })
-                    .and_then(|c| c.exemplar.clone()),
+                slowest: s.slowest.clone(),
             })
         })
         .collect()
 }
 
-/// The verdict of the newest judged release, by layer, with the routes
-/// that got worse (the Releases page, #623).
+/// The newest release compared with the days before it, by layer, with its
+/// routes (the Releases page, #623).
 #[derive(Debug, Clone, Serialize)]
-pub struct LatestVerdict {
+pub struct LatestCompared {
     /// The release.
     pub release: String,
     /// Its environment.
     pub environment: String,
-    /// The release it is compared with.
+    /// What it is compared with.
     pub previous_release: Option<String>,
-    /// Its verdict; none while it is measured.
-    pub verdict: Option<Verdict>,
-    /// Its checks by layer (Browser, Backend, Features).
+    /// **Deprecated** (#1145, removed in 0.20): the finding's conclusion.
+    pub verdict: Option<String>,
+    /// What the owner or their agent concluded on it (#1144).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Finding>,
+    /// Its measures by layer (Browser, Backend, Features).
     pub layers: Vec<Layer>,
     /// The release sent server route stats.
     pub backend: bool,
-    /// Routes worse than the release before.
-    pub routes: Vec<WorseRoute>,
+    /// Its routes, key actions first.
+    pub routes: Vec<ComparedRoute>,
     /// Runtime health next to the release before (#610, #631): none when
     /// the release sent no runtime stats.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -366,16 +287,7 @@ pub struct LatestVerdict {
 /// Per route name: its top server error and its linked sessions.
 type RouteErrors = HashMap<String, (Option<TopError>, Vec<RouteSession>)>;
 
-/// The releases a verdict's routes were measured on: its batch's (#1031,
-/// D-162: their route stats are merged), else its release.
-fn measured(r: &Report) -> Vec<String> {
-    match &r.batch {
-        Some(b) if b.releases.len() > 1 => b.releases.clone(),
-        _ => vec![r.release.clone()],
-    }
-}
-
-/// The server errors of `releases` in `environment` per route (their
+/// The server errors of `release` in `environment` per route (their
 /// `http.route` and `http.request.method`), with the browser sessions
 /// linked to them as on the Errors page (#624), over the releases'
 /// window. Bounded: 500 (route, group) pairs, 1000 sessions.
@@ -383,28 +295,19 @@ async fn route_errors(
     q: &QueryEngine,
     project: &str,
     environment: &str,
-    releases: &[String],
+    release: &str,
 ) -> Result<RouteErrors> {
     let mut params = openlens_sqlgen::Params::new();
     let env = params
         .set("env", environment)
         .map_err(|_| EngineError::InvalidFilter("environment"))?;
-    // A batch holds MAX_BATCH releases at most; one parameter each.
-    let mut rels = Vec::with_capacity(releases.len());
-    for (i, release) in releases.iter().take(crate::verdict::MAX_BATCH).enumerate() {
-        // Parameter names are lowercase letters: `rel_aa`, `rel_ab`…
-        let letter = |k: usize| char::from(b'a' + (k % 26) as u8);
-        let name = format!("rel_{}{}", letter(i / 26), letter(i));
-        rels.push(
-            params
-                .set(&name, release)
-                .map_err(|_| EngineError::InvalidFilter("release"))?,
-        );
-    }
+    let rel = params
+        .set("rel", release)
+        .map_err(|_| EngineError::InvalidFilter("release"))?;
     let since = (chrono::Utc::now() - chrono::Duration::days(crate::releases::WINDOW_DAYS))
         .format("%Y-%m-%d");
     let browser = format!("date >= '{since}' AND environment = {env}");
-    let w = format!("{browser} AND release IN ({})", rels.join(", "));
+    let w = format!("{browser} AND release = {rel}");
     let method = crate::routes::attr_sql("http\\.request\\.method", "\"([A-Z]{1,10})\"");
     let route = crate::routes::attr_sql("http\\.route", "\"((?:[^\"\\\\]|\\\\.){1,300})\"");
     let base = format!(
@@ -455,7 +358,7 @@ async fn route_errors(
     Ok(out)
 }
 
-/// [`LatestVerdict`] of the report `r` of `environment`: its sessions
+/// [`LatestCompared`] of the report `r` of `environment`: its sessions
 /// marked when a recording of them is kept under `data_dir`.
 pub async fn latest(
     q: &QueryEngine,
@@ -463,11 +366,11 @@ pub async fn latest(
     project: &str,
     environment: &str,
     r: &Report,
-) -> LatestVerdict {
-    let mut routes = worse_routes(r);
+) -> LatestCompared {
+    let mut routes = routes(r);
     let mut note = None;
     if !routes.is_empty() {
-        match route_errors(q, project, environment, &measured(r)).await {
+        match route_errors(q, project, environment, &r.release).await {
             Ok(found) => {
                 for w in &mut routes {
                     if let Some((top, linked)) = found.get(&format!("{} {}", w.method, w.route)) {
@@ -496,11 +399,12 @@ pub async fn latest(
             }
         }
     }
-    LatestVerdict {
+    LatestCompared {
         release: r.release.clone(),
         environment: environment.to_owned(),
         previous_release: r.previous_release.clone(),
-        verdict: r.verdict,
+        verdict: r.verdict.clone(),
+        finding: r.finding.clone(),
         layers: crate::board_verdict::layers(r),
         backend: !r.current.routes.is_empty(),
         routes,
@@ -509,6 +413,5 @@ pub async fn latest(
     }
 }
 
-mod outgoing;
 #[cfg(test)]
 mod tests;

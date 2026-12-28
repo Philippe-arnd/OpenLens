@@ -113,32 +113,26 @@ pub struct Release {
     pub deployed_at: Option<String>,
     /// The status of its latest deploy in the environment (deploy hook).
     pub deploy: Option<Status>,
-    /// Healthy, regressed or inconclusive, its batch's against the days
-    /// before it (#522, D-067, #1031, D-162); none until it has enough traffic or is a day old,
-    /// and for the environments not judged (`releases.list` judges
-    /// production, or the one environment asked for).
-    pub verdict: Option<crate::verdict::Verdict>,
-    /// Why, in plain words (also why there is no verdict yet).
+    /// **Deprecated** (#1145, removed in 0.20): the conclusion of
+    /// `finding`, none without one.
+    pub verdict: Option<String>,
+    /// **Deprecated** (#1145, removed in 0.20): the finding's reason; for
+    /// a release with traffic and no finding, that it is not analysed yet.
     pub reasons: Vec<String>,
-    /// Runtime health next to the release before (#610, #631), from its
-    /// verdict: none when it sent no runtime stats or is not judged.
+    /// What the owner or their agent concluded on it (#1144).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding: Option<crate::findings::Finding>,
+    /// Runtime health next to the days before (#610, #631), on the newest
+    /// release with traffic: none when it sent no runtime stats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<crate::runtime::RuntimeShown>,
-    /// The releases judged together with it, from its verdict (#1031,
-    /// D-162): none when it is not judged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub batch: Option<crate::verdict::Batch>,
-    /// The days its batch was compared with, from its verdict (#1031,
-    /// D-162): none when it is not judged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub baseline: Option<crate::verdict::Baseline>,
 }
 
 /// The releases of a project.
 #[derive(Debug, Clone, Serialize)]
 pub struct Releases {
-    /// Solo or normal (#1002, D-160), from the verdicts: a solo project's
-    /// releases are judged on sessions alone. None when none was judged.
+    /// Solo or normal (#1002, D-160): who makes the numbers. None when no
+    /// release was compared.
     pub audience: Option<crate::audience::Audience>,
     /// Days read.
     pub days: i64,
@@ -157,10 +151,10 @@ pub struct Releases {
     /// releases recorded with a commit range, or why there are none.
     /// Filled by `releases.list`.
     pub notes: crate::release_git::ListedNotes,
-    /// The newest judged release's verdict by layer, with the routes that
-    /// got worse (#623): set by `releases.list`.
+    /// The newest release compared with the days before it, by layer, with
+    /// its routes (#623): set by `releases.list`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub latest: Option<crate::verdict_backend::LatestVerdict>,
+    pub latest: Option<crate::verdict_backend::LatestCompared>,
 }
 
 /// Users of one release on one day of one environment.
@@ -497,9 +491,8 @@ pub async fn releases(
                 deploy: None,
                 verdict: None,
                 reasons: Vec::new(),
+                finding: None,
                 runtime: None,
-                batch: None,
-                baseline: None,
             }
         })
         .collect();
@@ -627,9 +620,8 @@ fn with_deploys(
             deploy: Some(st),
             verdict: None,
             reasons: Vec::new(),
+            finding: None,
             runtime: None,
-            batch: None,
-            baseline: None,
         });
     }
     by_deploys(releases, &ds, &tied, seen, tz);
@@ -819,9 +811,8 @@ mod tests {
             deploy: None,
             verdict: None,
             reasons: Vec::new(),
+            finding: None,
             runtime: None,
-            batch: None,
-            baseline: None,
         };
         let dep = |release: Option<&str>, status: Status, at: i64| Deploy {
             environment: PRODUCTION.into(),
@@ -883,9 +874,8 @@ mod tests {
             deploy: None,
             verdict: None,
             reasons: Vec::new(),
+            finding: None,
             runtime: None,
-            batch: None,
-            baseline: None,
         };
         let dep = |release: &str, at: i64| Deploy {
             environment: PRODUCTION.into(),

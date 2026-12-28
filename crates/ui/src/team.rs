@@ -449,7 +449,7 @@ pub fn digest(p: &ProjectInfo<'_>, d: &openlens_engine::Digest, mailed: bool) ->
                     (crate::features::table_card(
                         "Releases this week",
                         html! { h2 { (icon("release")) "Releases this week" } },
-                        html! { th scope="col" { "Release" } th scope="col" { "Verdict" } },
+                        html! { th scope="col" { "Release" } th scope="col" { "Finding" } },
                         html! { @for (name, line) in &d.releases { tr { th scope="row" { code { (name) } } td { (line) } } } },
                         html! {},
                     ))

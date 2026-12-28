@@ -1,14 +1,13 @@
 //! Errors › Dependencies (#630, D-090): the external hosts the backend
 //! calls, from `dependencies.list`: calls, share of failed calls, p95, and
-//! the release before's value when it moved. The engine sorts them
-//! (failing first, then the largest change). Only hosts: the engine never
+//! the release before's value next to it (#1145). The most called first. Only hosts: the engine never
 //! reads back a path or a query. Without client stats, how to send them.
 
 use openlens_engine::commands::dependencies::{Dependencies, Dependency};
 use openlens_engine::commands::routes::Routes;
 
 use super::*;
-use crate::routes_page::{moved, ms};
+use crate::routes_page::{ms, with_before};
 use crate::tables::Col;
 
 /// What the Errors page shows of the backend besides its error groups:
@@ -26,19 +25,17 @@ pub struct ErrorsBackend<'a> {
 
 fn row(x: &Dependency, previous: Option<&str>) -> Markup {
     let c = x.change.as_ref();
-    let fails = c.filter(|c| c.fails_more);
-    let slower = c.filter(|c| c.slower);
     html! {
         tr {
             th scope="row" { code { (x.stat.host) } }
             td.num { (compact(x.stat.calls)) }
             td.num {
-                (moved(pct(x.error_rate), fails.is_some(), fails.map(|c| pct(c.previous_error_rate)), previous))
+                (with_before(pct(x.error_rate), c.map(|c| pct(c.previous_error_rate)), previous))
                 @if x.stat.no_response > 0 {
                     br; span.muted.small { (compact(x.stat.no_response)) " without a response" }
                 }
             }
-            td.num { (moved(ms(x.p95_ms), slower.is_some(), slower.map(|c| ms(c.previous_p95_ms)), previous)) }
+            td.num { (with_before(ms(x.p95_ms), c.map(|c| ms(c.previous_p95_ms)), previous)) }
         }
     }
 }
@@ -76,10 +73,7 @@ pub(crate) fn dependencies(d: &Dependencies) -> Markup {
             body: html! { @for x in &d.hosts { (row(x, previous)) } },
             foot: html! { div.pager { span {
                 (d.hosts.len()) " " (if d.hosts.len() == 1 { "host" } else { "hosts" })
-                " · failing first, then the largest change since the release before"
-                @if d.worse > 0 {
-                    " · " (d.worse) " got worse; that is shown, not judged, and usually not the release's fault"
-                }
+                " · most called first"
             } } },
         }
         .render())

@@ -1,6 +1,6 @@
 //! `openlens-cli release` (#521, part 4 of #237, D-066): record a release
 //! from the deploy step with its commit range, upload its source maps, and
-//! wait for its verdict when asked. Also `openlens-cli sourcemaps`, the
+//! wait for the finding on it when asked. Also `openlens-cli sourcemaps`, the
 //! upload on its own.
 
 use std::path::Path;
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{Body, Client, api_error, out, query_value};
 
-/// How long `--wait` polls for the verdict.
+/// How long `--wait` polls for the finding.
 const WAIT: Duration = Duration::from_secs(30 * 60);
 /// Time between two polls.
 const POLL: Duration = Duration::from_secs(30);
@@ -91,9 +91,10 @@ pub(crate) struct Args<'a> {
 }
 
 /// Record the release (`releases.record`), upload its source maps, and
-/// with `wait` poll the releases list until its verdict is there. Prints
-/// one JSON document; `Ok(false)` when an upload failed, the verdict is
-/// regressed, or it did not come in time.
+/// with `wait` poll the releases list until someone, a person or an agent,
+/// recorded a finding on it (#1145). Prints one JSON document; `Ok(false)`
+/// when an upload failed, the finding says it regressed, or none came in
+/// time.
 ///
 /// With a commit, it first asks the server where the range starts (unless
 /// `--from` says it), then reads from the local git history when the
@@ -172,17 +173,19 @@ pub(crate) fn release(c: &Client, a: &Args<'_>) -> Result<bool, String> {
         // The name and environment as the server kept them.
         let name = recorded["release"].as_str().unwrap_or(a.name);
         let env = recorded["environment"].as_str().unwrap_or(a.env);
-        match wait_for_verdict(c, a.project, name, env)? {
-            Some(v) => {
-                ok &= !regressed(&v);
-                report["verdict"] = v;
+        match wait_for_finding(c, a.project, name, env)? {
+            Some(f) => {
+                ok &= !regressed(&f);
+                report["verdict"] = conclusion(&f).clone();
+                report["finding"] = f;
             }
             None => {
                 ok = false;
                 report["verdict"] = Value::Null;
                 report["note"] = json!(format!(
-                    "no verdict after {} minutes: it needs enough users of the release, or 24 hours. \
-                     Read it later with MCP `releases` (or GET /api/projects/{}/releases).",
+                    "no finding on it after {} minutes: OpenLens gives no verdict, a person or an \
+                     agent records it (MCP `release_report`, then `record_finding`). Read it later \
+                     with MCP `releases` (or GET /api/projects/{}/releases).",
                     WAIT.as_secs() / 60,
                     a.project
                 ));
@@ -233,9 +236,9 @@ fn oldest(log: &str) -> Option<i64> {
     log.lines().filter_map(|l| l.trim().parse().ok()).min()
 }
 
-/// Poll the project's releases until `name` in `env` has a verdict, for
+/// Poll the project's releases until `name` in `env` has a finding, for
 /// at most [`WAIT`].
-fn wait_for_verdict(
+fn wait_for_finding(
     c: &Client,
     project: &str,
     name: &str,
@@ -254,8 +257,8 @@ fn wait_for_verdict(
                 api_error(status, &v)
             ));
         }
-        if let Some(verdict) = verdict_of(&v, name, env) {
-            return Ok(Some(verdict));
+        if let Some(f) = finding_of(&v, name, env) {
+            return Ok(Some(f));
         }
         if Instant::now() + POLL > deadline {
             return Ok(None);
@@ -264,21 +267,24 @@ fn wait_for_verdict(
     }
 }
 
-/// The verdict of `name` in `env` in a releases list, once it has one.
-fn verdict_of(list: &Value, name: &str, env: &str) -> Option<Value> {
+/// The finding on `name` in `env` in a releases list, once it has one.
+fn finding_of(list: &Value, name: &str, env: &str) -> Option<Value> {
     list["releases"]
         .as_array()?
         .iter()
         .find(|r| r["release"] == name && r["environment"] == env)
-        .map(|r| r["verdict"].clone())
-        .filter(|v| !v.is_null())
+        .map(|r| r["finding"].clone())
+        .filter(|f| !conclusion(f).is_null())
 }
 
-/// Whether a verdict says the release regressed: the word itself, or an
-/// object whose `verdict`, `status` or `state` is.
-fn regressed(v: &Value) -> bool {
-    let word = |x: &Value| x.as_str() == Some("regressed");
-    word(v) || ["verdict", "status", "state"].iter().any(|k| word(&v[*k]))
+/// What a finding concludes.
+fn conclusion(f: &Value) -> &Value {
+    &f["conclusion"]
+}
+
+/// Whether a finding says the release regressed.
+fn regressed(f: &Value) -> bool {
+    conclusion(f).as_str() == Some("regressed")
 }
 
 #[cfg(test)]
@@ -358,30 +364,20 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_stops_on_this_release_s_verdict_only() {
+    fn the_wait_stops_on_this_release_s_finding_only() {
         let list = json!({"releases": [
-            {"release": "v2", "environment": "production", "verdict": null},
-            {"release": "v2", "environment": "staging", "verdict": "healthy"},
-            {"release": "v1", "environment": "production", "verdict": {"verdict": "regressed"}},
-            {"release": "v3", "environment": "production"},
+            {"release": "v2", "environment": "production"},
+            {"release": "v2", "environment": "staging",
+             "finding": {"conclusion": "healthy", "author": "agent"}},
+            {"release": "v1", "environment": "production",
+             "finding": {"conclusion": "regressed", "author": "agent"}},
         ]});
-        assert_eq!(verdict_of(&list, "v2", "production"), None, "not yet");
-        assert_eq!(
-            verdict_of(&list, "v3", "production"),
-            None,
-            "no verdict field"
-        );
-        assert_eq!(
-            verdict_of(&list, "v9", "production"),
-            None,
-            "not listed yet"
-        );
-        let staged = verdict_of(&list, "v2", "staging").unwrap();
+        assert_eq!(finding_of(&list, "v2", "production"), None, "not yet");
+        assert_eq!(finding_of(&list, "v9", "production"), None, "not listed");
+        let staged = finding_of(&list, "v2", "staging").unwrap();
         assert!(!regressed(&staged));
-        let old = verdict_of(&list, "v1", "production").unwrap();
+        let old = finding_of(&list, "v1", "production").unwrap();
         assert!(regressed(&old));
-        // A low-confidence regression (#952, D-151) is a lead, not a
-        // failed deploy.
-        assert!(!regressed(&serde_json::json!("regressed_low_confidence")));
+        assert_eq!(conclusion(&old), "regressed");
     }
 }

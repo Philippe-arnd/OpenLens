@@ -651,9 +651,6 @@ fn server_routes(pid: &str, r: &openlens_engine::commands::routes::Routes) -> Ma
         section.card { p {
             (icon("route")) " Server: " strong { (pct(r.errors as f64 / r.requests.max(1) as f64)) }
             " of " (compact(r.requests)) " requests answered 5xx over the last " (r.days) " days"
-            @if r.worse > 0 {
-                ", " strong { (r.worse) } " " (if r.worse == 1 { "route" } else { "routes" }) " worse than the release before"
-            }
             ". " a href={ "/p/" (pid) "/routes" } { "Routes →" }
         } }
     }

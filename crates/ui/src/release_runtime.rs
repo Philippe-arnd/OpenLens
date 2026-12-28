@@ -1,8 +1,7 @@
 //! A release's **Runtime** line (#631, the UI of #610): its largest RSS
 //! and growth, its typical event-loop delay p99 and its restarts per day,
-//! each next to the release before. Every number comes from the verdict
-//! (`RuntimeShown`); memory and loop delay are shown, never judged, and a
-//! crash loop is judged in the Backend group. Without runtime stats there
+//! each next to the release before. Every number comes from the comparison
+//! (`RuntimeShown`); restarts are also in the Backend group. Without runtime stats there
 //! is no line, and on the Release page one line says how to get them.
 
 use super::*;
@@ -59,7 +58,7 @@ pub(crate) fn line(rt: &RuntimeShown, previous: Option<&str>) -> Markup {
                 }
                 (part("Restarts", restarts, rt.previous_restarts_per_day.map(per_day), previous))
             }
-            p.muted.small { "Memory and event-loop delay are shown, not judged: they follow uptime and load. Only restarts going up sharply (a crash loop) make a release regressed." }
+            p.muted.small { "Memory and event-loop delay follow uptime and load. Restarts are the processes started again after the rollout." }
         }
     }
 }
@@ -97,7 +96,7 @@ pub(crate) fn compact_line(rt: Option<&RuntimeShown>) -> Markup {
     }
     html! {
         @if !parts.is_empty() {
-            div.muted.small title="Runtime: memory and loop delay shown, not judged" { "Runtime: " (parts.join(" · ")) }
+            div.muted.small title="Runtime" { "Runtime: " (parts.join(" · ")) }
         }
     }
 }

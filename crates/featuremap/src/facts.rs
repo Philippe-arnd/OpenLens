@@ -17,15 +17,15 @@ pub const MAX_SAYS: usize = 10;
 pub const MAX_SAY_CHARS: usize = 40;
 
 impl Feature {
-    /// Whether it is in beta: its regressions alone give a low-confidence
-    /// release verdict.
+    /// Whether it is in beta: a release's comparison says so beside its
+    /// success rate.
     #[must_use]
     pub fn is_beta(&self) -> bool {
         self.stage.as_deref() == Some("beta")
     }
 
-    /// Whether it is on its way out: its fall in use is expected, and its
-    /// success rate is shown in release verdicts, not judged.
+    /// Whether it is on its way out: its fall in use is expected, and a
+    /// release's comparison says so beside its success rate.
     #[must_use]
     pub fn is_retiring(&self) -> bool {
         self.stage.as_deref() == Some("retiring")

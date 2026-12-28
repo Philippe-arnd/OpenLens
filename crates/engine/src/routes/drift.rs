@@ -33,11 +33,10 @@ use openlens_query::QueryEngine;
 use serde::Serialize;
 
 use super::{
-    MAX_ROUTES, MIN_REQUESTS, P95_MIN_MS, P95_RATIO, RouteStat, attach, checks, exemplars_sql,
-    picked, ranked_key_actions, row_stat, stats_sql_stores,
+    MAX_ROUTES, MIN_REQUESTS, P95_MIN_MS, P95_RATIO, RouteStat, attach, exemplars_sql, picked,
+    ranked_key_actions, row_stat, stats_sql_stores,
 };
 use crate::dependencies::{self, DependencyChange};
-use crate::verdict::Outcome;
 use crate::{EngineError, Result, text};
 
 /// Days of the recent period, up to now.
@@ -166,18 +165,16 @@ pub fn slowing(recent: &[RouteStat], before: &[RouteStat]) -> Vec<(RouteStat, Ro
     out
 }
 
-/// The route names the verdict judged slower between two consecutive
+/// The route names that got slower ([`super::slower`]) between two consecutive
 /// releases of `releases` (oldest first, each with its routes) (pure).
 #[must_use]
 pub fn regressed(releases: &[(String, Vec<RouteStat>)]) -> HashSet<String> {
     releases
         .windows(2)
         .flat_map(|w| match w {
-            [(_, prev), (_, cur)] => checks(cur, prev),
+            [(_, prev), (_, cur)] => super::slower(cur, prev),
             _ => Vec::new(),
         })
-        .filter(|c| c.outcome == Outcome::Worse)
-        .filter_map(|c| c.key.strip_prefix("p95:").map(str::to_owned))
         .collect()
 }
 

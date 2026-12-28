@@ -8,20 +8,18 @@
 //! - **Requests, 5xx and duration** per route, the duration as a merged
 //!   histogram: p50 and p95 are the upper bound of the bucket that holds
 //!   them (the last bucket reads the largest duration seen).
-//! - **In the verdict** ([`checks`]): a route with at least
-//!   [`MIN_REQUESTS`] requests on both releases is worse when its 5xx share
-//!   goes up significantly by at least [`MIN_5XX_MOVE`], or when its p95 is
-//!   at least [`P95_RATIO`] times the one before and [`P95_MIN_MS`] above
-//!   it. A release with no stats keeps the verdict it had.
+//! - **Against what ran before** ([`checks`]): each route's 5xx share, with
+//!   the interval of the difference, and its p95: numbers, never a verdict
+//!   (#1145, D-210).
 //! - **Hourly** ([`failing_routes`]): a route whose 5xx share over the
 //!   last hour is far above its previous seven days.
-//! - **Key actions:** a feature map's `server:` routes. Their regression is
+//! - **Key actions:** a feature map's `server:` routes. They are
 //!   named as such, and their alert is urgent (quiet hours never hold it).
 //! - **Exemplars** (#607, D-089): a point may carry real requests
 //!   (`exemplars`, OpenTelemetry's shape). Per route, the slowest of the
 //!   period and its first 5xx are returned ([`Exemplar`]), with their
 //!   session when known, so a page can open the replay at that time; a
-//!   slower route's p95 check carries its slowest.
+//!   route's p95 check carries its slowest.
 //!
 //! - **Health checks** ([`health`], #726, D-110): the route stats of
 //!   health probes are dropped at ingestion, so none of these reads sees
@@ -42,7 +40,7 @@ use openlens_featuremap::FeatureMap;
 use openlens_query::QueryEngine;
 use serde::Serialize;
 
-use crate::verdict::{Check, Outcome};
+use crate::verdict::{Check, Value};
 use crate::{EngineError, Result, int, stats, text};
 
 pub mod drift;
@@ -65,11 +63,14 @@ pub const BOUNDS_MS: [f64; 14] = [
 ];
 /// Buckets per histogram.
 pub const BUCKETS: usize = BOUNDS_MS.len() + 1;
-/// Requests a route needs on both releases to be judged.
+/// Requests a route needs on both sides for the slowing-down finding
+/// ([`drift`]).
 pub const MIN_REQUESTS: i64 = 50;
-/// Smallest rise of a route's 5xx share that counts as worse.
+/// Smallest rise of a failed share the slowing-down finding names
+/// ([`crate::dependencies::changes`]).
 pub const MIN_5XX_MOVE: f64 = 0.02;
-/// Ratio of p95 from which a route counts as slower…
+/// Ratio of p95 from which the slowing-down finding counts a route as
+/// slower…
 pub const P95_RATIO: f64 = 1.5;
 /// …when it is also this many milliseconds slower.
 pub const P95_MIN_MS: f64 = 200.0;
@@ -732,58 +733,75 @@ pub async fn latest_releases(
     Ok(Some(out))
 }
 
-/// How one route moved from the previous release to the latest one, by
-/// the verdict's rules ([`checks`]).
+/// One route in two releases: numbers, and no word on what they mean
+/// (#1145).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Change {
+    /// Requests in the latest release.
+    pub requests: i64,
+    /// Requests in the release before.
+    pub previous_requests: i64,
     /// 5xx share in the latest release.
     pub error_rate: f64,
     /// 5xx share in the release before.
     pub previous_error_rate: f64,
+    /// The 95% interval of the difference between the two shares.
+    pub interval: Option<(f64, f64)>,
     /// p95 in the latest release, ms.
     pub p95_ms: f64,
     /// p95 in the release before, ms.
     pub previous_p95_ms: f64,
-    /// The 5xx share moved enough to count (worse or better).
-    pub errors_moved: bool,
-    /// The p95 moved enough to count.
-    pub p95_moved: bool,
-    /// Worse on either.
-    pub worse: bool,
-    /// Size of the larger move, in units of its threshold: 1 is a move
-    /// just large enough to count.
-    pub size: f64,
 }
 
-/// Each judged route's [`Change`] between `previous` and `current`, by
-/// route name. Routes with too few requests on either side are left out.
+/// The routes named and used on both sides, `(now, before)`.
+fn pairs<'a>(
+    current: &'a [RouteStat],
+    previous: &'a [RouteStat],
+) -> impl Iterator<Item = (&'a RouteStat, &'a RouteStat)> {
+    current
+        .iter()
+        .filter(|c| c.requests > 0 && !unnamed(&c.route))
+        .filter_map(move |c| {
+            previous
+                .iter()
+                .find(|p| p.requests > 0 && p.method == c.method && p.route == c.route)
+                .map(|p| (c, p))
+        })
+}
+
+/// Each route of both `previous` and `current` ([`Change`]), by route
+/// name.
 #[must_use]
 pub fn changes(current: &[RouteStat], previous: &[RouteStat]) -> HashMap<String, Change> {
-    let mut out: HashMap<String, Change> = HashMap::new();
-    for c in checks(current, previous) {
-        let Some((kind, name)) = c.key.split_once(':') else {
-            continue;
-        };
-        let moved = matches!(c.outcome, Outcome::Worse | Outcome::Better);
-        let e = out.entry(name.to_owned()).or_default();
-        e.worse |= c.outcome == Outcome::Worse;
-        let before = c.previous.unwrap_or(0.0);
-        if kind == "5xx" {
-            e.error_rate = c.current;
-            e.previous_error_rate = before;
-            e.errors_moved = moved;
-        } else {
-            e.p95_ms = c.current;
-            e.previous_p95_ms = before;
-            e.p95_moved = moved;
-        }
-    }
-    for e in out.values_mut() {
-        let errors = (e.error_rate - e.previous_error_rate).abs() / MIN_5XX_MOVE;
-        let p95 = (e.p95_ms.max(1.0) / e.previous_p95_ms.max(1.0)).ln().abs() / P95_RATIO.ln();
-        e.size = errors.max(p95);
-    }
-    out
+    pairs(current, previous)
+        .map(|(c, p)| {
+            let change = Change {
+                requests: c.requests,
+                previous_requests: p.requests,
+                error_rate: c.error_rate(),
+                previous_error_rate: p.error_rate(),
+                interval: stats::difference(c.errors, c.requests, p.errors, p.requests),
+                p95_ms: c.p95(),
+                previous_p95_ms: p.p95(),
+            };
+            (c.name(), change)
+        })
+        .collect()
+}
+
+/// The routes whose p95 is at least [`P95_RATIO`] times and [`P95_MIN_MS`]
+/// above the one before, on [`MIN_REQUESTS`] requests on both sides: the
+/// rule of the slowing-down finding ([`drift`], #771), by route name.
+#[must_use]
+pub fn slower(current: &[RouteStat], previous: &[RouteStat]) -> Vec<String> {
+    pairs(current, previous)
+        .filter(|(c, p)| c.requests >= MIN_REQUESTS && p.requests >= MIN_REQUESTS)
+        .filter(|(c, p)| {
+            let (pc, pp) = (c.p95(), p.p95());
+            pc >= pp * P95_RATIO && pc - pp >= P95_MIN_MS
+        })
+        .map(|(c, _)| c.name())
+        .collect()
 }
 
 fn label(s: &RouteStat) -> String {
@@ -794,94 +812,50 @@ fn label(s: &RouteStat) -> String {
 }
 
 /// A route name the SDKs give when no template is known, `(unmatched)`,
-/// `(static)` or `(regex)` (#861): shown, never judged. Monitor probes and
+/// `(static)` or `(regex)` (#861): listed, never
+/// compared. Monitor probes and
 /// static files land there.
 #[must_use]
 pub fn unnamed(route: &str) -> bool {
     route.starts_with('(')
 }
 
-/// The verdict's backend checks: each named route with enough requests on
-/// both releases, its 5xx share and its p95. The 5xx tests of all the
-/// routes compared are one family, held to its Benjamini–Hochberg cutoff
-/// at a 5% false discovery rate (D-109).
+/// The routes in a comparison: each named route the release answered, its
+/// 5xx share and its p95 next to `previous`'s, when it had the route. Key
+/// actions first, then most requests.
 #[must_use]
 pub fn checks(current: &[RouteStat], previous: &[RouteStat]) -> Vec<Check> {
-    let pairs: Vec<(&RouteStat, &RouteStat)> = current
+    let mut named: Vec<&RouteStat> = current
         .iter()
-        .filter(|c| !unnamed(&c.route))
-        .filter_map(|c| {
-            let p = previous
-                .iter()
-                .find(|p| p.method == c.method && p.route == c.route)?;
-            (c.requests >= MIN_REQUESTS && p.requests >= MIN_REQUESTS).then_some((c, p))
-        })
+        .filter(|c| c.requests > 0 && !unnamed(&c.route))
         .collect();
-    let ps: Vec<f64> = pairs
-        .iter()
-        .filter_map(|(c, p)| {
-            stats::two_proportions(c.error_rate(), c.requests, p.error_rate(), p.requests)
-        })
-        .collect();
-    let cut = stats::fdr_cutoff(&ps, stats::FDR);
-    let mut out = Vec::new();
-    for (c, p) in pairs {
-        let (rc, rp) = (c.error_rate(), p.error_rate());
-        let outcome = match stats::two_proportions(rc, c.requests, rp, p.requests) {
-            Some(pv) if stats::discovered(cut, pv) && (rc - rp).abs() >= MIN_5XX_MOVE => {
-                if rc > rp {
-                    Outcome::Worse
-                } else {
-                    Outcome::Better
-                }
-            }
-            Some(_) => Outcome::Same,
-            None => Outcome::TooFew,
-        };
-        out.push(Check {
-            kind: "route",
-            key: format!("5xx:{}", c.name()),
-            label: format!("5xx of {}", label(c)),
-            previous: Some(rp),
-            current: rc,
-            outcome,
-            judged: true,
-            exemplar: None,
-            candidates: Vec::new(),
-            note: format!(
-                "5xx of {}: {:.1}% → {:.1}% ({} requests)",
-                label(c),
-                rp * 100.0,
-                rc * 100.0,
-                c.requests
-            ),
-        });
-        let (pc, pp) = (c.p95(), p.p95());
-        let outcome = if pc >= pp * P95_RATIO && pc - pp >= P95_MIN_MS {
-            Outcome::Worse
-        } else if pp >= pc * P95_RATIO && pp - pc >= P95_MIN_MS {
-            Outcome::Better
-        } else {
-            Outcome::Same
-        };
-        out.push(Check {
-            kind: "route",
-            key: format!("p95:{}", c.name()),
-            label: format!("p95 of {}", label(c)),
-            previous: Some(pp),
-            current: pc,
-            outcome,
-            judged: true,
-            note: format!("p95 of {}: {pp:.0} ms → {pc:.0} ms", label(c)),
-            candidates: Vec::new(),
-            // The request to open for a slower route (#607): shown, the
-            // outcome is the histogram's alone.
-            exemplar: if outcome == Outcome::Worse {
-                c.slowest.clone()
-            } else {
-                None
-            },
-        });
+    named.sort_by_key(|c| (c.key_of.is_none(), std::cmp::Reverse(c.requests)));
+    let mut out = Vec::with_capacity(named.len() * 2);
+    for c in named {
+        let p = previous
+            .iter()
+            .find(|p| p.requests > 0 && p.method == c.method && p.route == c.route);
+        if let Some(now) = Value::share(c.errors, c.requests) {
+            out.push(Check::of(
+                "route",
+                format!("5xx:{}", c.name()),
+                format!("5xx of {}", label(c)),
+                now,
+                p.and_then(|p| Value::share(p.errors, p.requests)),
+                &|v| format!("{:.1}%", v * 100.0),
+            ));
+        }
+        let mut p95 = Check::of(
+            "route",
+            format!("p95:{}", c.name()),
+            format!("p95 of {}", label(c)),
+            Value::number(c.p95(), Some(c.requests)),
+            p.map(|p| Value::number(p.p95(), Some(p.requests))),
+            &|v| format!("{v:.0} ms"),
+        );
+        // The request to open (#607).
+        p95.exemplar.clone_from(&c.slowest);
+        out.push(p95);
     }
     out
 }

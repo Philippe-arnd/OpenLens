@@ -29,7 +29,7 @@ mod board_people;
 mod board_range;
 mod board_sessions;
 mod board_success;
-/// The board's release verdict (#614, #615).
+/// The board's newest release, compared (#614, #615, #1145).
 pub mod board_verdict;
 /// *Since your visit* on the board (#1060, D-168).
 pub mod board_visit;
@@ -126,7 +126,7 @@ mod unavailable;
 pub mod unhappy;
 mod variants;
 pub mod verdict;
-/// The backend of a release verdict, ready to show (#623).
+/// The backend of a release's comparison, ready to show (#623).
 pub mod verdict_backend;
 mod verdict_read;
 /// The board's Visitors block (#709, D-111).
@@ -640,9 +640,10 @@ pub struct Board {
     /// started* (done, total) while it is not done, for the compact line.
     #[serde(skip)]
     pub get_started: Option<(usize, usize)>,
-    /// Set by the server with the board (#614): the verdict of the newest
-    /// release of the filtered environment; none when it was not asked
-    /// for (the engine's own [`board`] does not judge releases).
+    /// Set by the server with the board (#614, #1145): the newest release
+    /// of the filtered environment compared with the days before it, and
+    /// the finding on it; none when it was not asked for (the engine's own
+    /// [`board`] compares no release).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_release: Option<board_verdict::LatestRelease>,
     /// The server side of the window (#623): key actions and the share of

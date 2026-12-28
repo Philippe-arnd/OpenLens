@@ -179,7 +179,7 @@ async fn answers(q: &QueryEngine) -> (String, usize, usize) {
     };
     let (v1, v2) = (side("v1"), side("v2"));
     assert!(v1.hours > 0.0 && v2.restarts > v1.restarts);
-    let rt_check = runtime::check(&v2, &v1);
+    let rt_check = runtime::check(&v2, Some(&v1));
     let pair = routes::latest_releases(q, "p", "production", None)
         .await
         .unwrap()
@@ -187,12 +187,12 @@ async fn answers(q: &QueryEngine) -> (String, usize, usize) {
     let before = pair.previous.map(|(_, r)| r).unwrap_or_default();
     let checks: Vec<String> = routes::checks(&pair.current_routes, &before)
         .iter()
-        .map(|c| format!("{} {:?}", c.key, c.outcome))
+        .map(|c| format!("{} {}", c.key, c.note))
         .collect();
     let text = format!(
         "routes {routes:?}\nfailing {failing:?}\nhosts {hosts:?}\n\
-         v1 {} restarts in {:.3} h, v2 {} restarts in {:.3} h\nruntime {:?}\nchecks {checks:?}",
-        v1.restarts, v1.hours, v2.restarts, v2.hours, rt_check.outcome
+         v1 {} restarts in {:.3} h, v2 {} restarts in {:.3} h\nruntime {}\nchecks {checks:?}",
+        v1.restarts, v1.hours, v2.restarts, v2.hours, rt_check.note
     );
     (text, failing.len(), hosts.len())
 }

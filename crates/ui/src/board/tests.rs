@@ -636,17 +636,31 @@ pub(super) fn side(
     }
 }
 
-/// v2 judged against v1 by the engine: `bad` of its 400 sessions hit an
+/// v2 compared with v1 by the engine: `bad` of its 400 sessions hit an
 /// error (v1: 10 of 500).
-pub(super) fn judged(bad: i64) -> openlens_engine::board_verdict::LatestRelease {
+pub(super) fn compared(bad: i64) -> openlens_engine::board_verdict::LatestRelease {
     let r = openlens_engine::verdict::compare(
+        openlens_engine::audience::Audience::Normal,
         "production",
         &side("v2", 120, 400, bad),
         Some(&side("v1", 150, 500, 10)),
         30,
         &[],
     );
-    openlens_engine::board_verdict::LatestRelease::Judged(Box::new(r))
+    openlens_engine::board_verdict::LatestRelease::Compared(Box::new(r))
+}
+
+/// [`compared`], with a finding on v2.
+pub(super) fn found(bad: i64, conclusion: &str) -> openlens_engine::board_verdict::LatestRelease {
+    let mut l = compared(bad);
+    if let openlens_engine::board_verdict::LatestRelease::Compared(r) = &mut l {
+        r.set_finding(Some(crate::release_verdict::finding(
+            "v2",
+            conclusion,
+            "One session in five hits <an> error.",
+        )));
+    }
+    l
 }
 
 fn status(state: &'static str, open: &[&str]) -> openlens_engine::commands::alerts::Status {
@@ -719,7 +733,7 @@ fn the_setup_folds_into_a_header_chip_once_its_required_steps_are_done() {
 fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     let fine = Board {
         alerts: Some(status("up", &[])),
-        latest_release: Some(judged(8)),
+        latest_release: Some(found(8, "healthy")),
         setup: Some((3, 3)),
         map_version: Some(1),
         ..full()
@@ -745,7 +759,7 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
     // Trouble: each cell says it in words, not only in red.
     let bad = Board {
         alerts: Some(status("down", &["traffic", "job:backup:failed"])),
-        latest_release: Some(judged(80)),
+        latest_release: Some(found(80, "regressed")),
         setup: Some((1, 3)),
         ..fine.clone()
     };
@@ -759,8 +773,21 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
         );
     }
     assert!(
-        all[1].contains("Sessions with errors"),
-        "the worst reason: {}",
+        all[1].contains("hits &lt;an&gt; error") && all[1].contains("by claude"),
+        "the finding's reason and author, escaped: {}",
+        all[1]
+    );
+    // Nobody concluded: said, with the numbers and no colour (#1145).
+    let open = Board {
+        latest_release: Some(compared(80)),
+        ..fine.clone()
+    };
+    let all = cells(&page(&open));
+    assert!(all[1].starts_with("muted"), "{}", all[1]);
+    assert!(all[1].contains("Not analysed yet"), "{}", all[1]);
+    assert!(
+        all[1].contains("Sessions with errors") && all[1].contains("n 500 → 400"),
+        "{}",
         all[1]
     );
     // A share link keeps the state, not Setup nor the links.
@@ -781,27 +808,27 @@ fn the_status_strip_says_each_state_in_a_word_and_drops_setup_once_done() {
 }
 
 #[test]
-fn a_regressed_release_leads_as_its_verdict_and_its_card_is_not_repeated() {
+fn a_release_found_regressed_leads_and_its_card_is_not_repeated() {
     let b = Board {
-        latest_release: Some(judged(80)),
+        latest_release: Some(found(80, "regressed")),
         ..full()
     };
     let html = page(&b);
     assert_eq!(html.matches(r#"class="card lead""#).count(), 1);
     let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
-    // A headline in plain words, from the worst check.
+    // The finding's words, escaped, with its author.
     assert!(lead.contains("Release regressed"), "{lead}");
     assert!(
-        lead.contains("Since v2, one session in five hits an error"),
+        lead.contains("hits &lt;an&gt; error") && lead.contains("by claude"),
         "{lead}"
     );
-    // The checks by layer, the worse one said in words.
+    // The measures by layer, with their samples.
     assert!(
         lead.contains(r#"<div class="layers">"#) && lead.contains("Browser"),
         "{lead}"
     );
-    assert!(lead.contains(r#"aria-label="worse""#), "{lead}");
-    for action in ["Next step", "Errors on v2", "Full verdict"] {
+    assert!(lead.contains("n 500 → 400"), "{lead}");
+    for action in ["Next step", "Errors on v2", "Full comparison"] {
         assert!(lead.contains(action), "{action}: {lead}");
     }
     assert!(
@@ -820,22 +847,22 @@ fn a_regressed_release_leads_as_its_verdict_and_its_card_is_not_repeated() {
         r#"<span class="count">{}</span>"#,
         b.insights.len()
     )));
-    // A healthy release: the top insight leads, as before.
+    // The same numbers without a finding: the top insight leads (#1145).
     let healthy = Board {
-        latest_release: Some(judged(8)),
+        latest_release: Some(compared(80)),
         ..full()
     };
     let html = page(&healthy);
     let lead = between(&html, r#"class="card lead""#, r#"class="card ranked""#);
     assert!(
-        lead.contains(&healthy.insights[0].title) && !lead.contains("Full verdict"),
+        lead.contains(&healthy.insights[0].title) && !lead.contains("Full comparison"),
         "{lead}"
     );
-    // On a share link, the verdict stays and its actions go.
+    // On a share link, the finding stays and its actions go.
     let shared = shared_page(&b);
     let lead = between(&shared, r#"class="card lead""#, r#"class="card ranked""#);
     assert!(
-        lead.contains("Since v2") && !lead.contains("Create ticket"),
+        lead.contains("Release v2") && !lead.contains("Create ticket"),
         "{lead}"
     );
 }

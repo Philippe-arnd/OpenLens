@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Access, Caller, Command, Error, Host};
-use crate::dependencies::{self, DependencyChange, DependencyStat, MAX_DAYS};
+use crate::dependencies::{self, Compared, DependencyStat, MAX_DAYS};
 
 /// The input of `dependencies.list`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -32,9 +32,8 @@ pub struct Dependency {
     pub error_rate: f64,
     /// 95th percentile, ms (upper bound of its histogram bucket).
     pub p95_ms: f64,
-    /// How it moved from `previous_release` to `release`, when both had
-    /// enough calls to compare. Shown, never judged.
-    pub change: Option<DependencyChange>,
+    /// `release` next to `previous_release`, when both called it.
+    pub change: Option<Compared>,
 }
 
 /// The outgoing dependencies of one environment.
@@ -44,8 +43,7 @@ pub struct Dependencies {
     pub environment: String,
     /// Days read.
     pub days: i64,
-    /// The hosts that fail more first, then those that got slower, each
-    /// by the largest change, then the most called.
+    /// The most called first.
     pub hosts: Vec<Dependency>,
     /// Calls over the period, every host.
     pub calls: i64,
@@ -55,31 +53,8 @@ pub struct Dependencies {
     pub release: Option<String>,
     /// The release before it.
     pub previous_release: Option<String>,
-    /// Hosts that fail more or got slower than on the release before.
-    pub worse: usize,
     /// Why the list is empty, when it is.
     pub note: Option<String>,
-}
-
-/// How a host sorts: those that fail more than on the release before
-/// first (by points of failed calls gained), then those that got slower
-/// (by how many times their p95 grew), then the others.
-fn rank(d: &Dependency) -> (u8, f64) {
-    match &d.change {
-        Some(c) if c.fails_more => (0, c.error_rate - c.previous_error_rate),
-        Some(c) if c.slower => (1, c.p95_ms / c.previous_p95_ms.max(1.0)),
-        _ => (2, 0.0),
-    }
-}
-
-/// Failing first, then the largest change, then the most called.
-fn sort(hosts: &mut [Dependency]) {
-    hosts.sort_by(|a, b| {
-        let (ra, rb) = (rank(a), rank(b));
-        ra.0.cmp(&rb.0)
-            .then(rb.1.total_cmp(&ra.1))
-            .then(b.stat.calls.cmp(&a.stat.calls))
-    });
 }
 
 /// `dependencies.list`: the project's outgoing dependencies.
@@ -127,7 +102,7 @@ impl Command for List {
                 let changes = pair
                     .previous
                     .as_ref()
-                    .map(|(_, before)| dependencies::changes(&pair.current_hosts, before))
+                    .map(|(_, before)| dependencies::compared(&pair.current_hosts, before))
                     .unwrap_or_default();
                 (Some(pair.current), pair.previous.map(|(p, _)| p), changes)
             }
@@ -142,8 +117,7 @@ impl Command for List {
                 stat,
             })
             .collect();
-        let worse = |d: &Dependency| d.change.as_ref().is_some_and(DependencyChange::worse);
-        sort(&mut hosts);
+        hosts.sort_by_key(|d| std::cmp::Reverse(d.stat.calls));
         Ok(Dependencies {
             environment,
             days,
@@ -151,63 +125,8 @@ impl Command for List {
             errors: hosts.iter().map(|d| d.stat.errors).sum(),
             release,
             previous_release,
-            worse: hosts.iter().filter(|d| worse(d)).count(),
             hosts,
             note,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn host(name: &str, calls: i64, errors: (f64, f64), p95: (f64, f64)) -> Dependency {
-        let change = DependencyChange {
-            host: name.into(),
-            calls,
-            previous_calls: calls,
-            error_rate: errors.0,
-            previous_error_rate: errors.1,
-            p95_ms: p95.0,
-            previous_p95_ms: p95.1,
-            fails_more: errors.0 > errors.1,
-            slower: p95.0 > p95.1,
-        };
-        Dependency {
-            stat: DependencyStat {
-                host: name.into(),
-                calls,
-                ..DependencyStat::default()
-            },
-            error_rate: errors.0,
-            p95_ms: p95.0,
-            change: Some(change),
-        }
-    }
-
-    #[test]
-    fn failing_hosts_come_first_then_the_largest_change_then_the_most_called() {
-        let mut hosts = vec![
-            host("busy.example", 9_000, (0.01, 0.01), (100.0, 100.0)),
-            host("a-bit-slower.example", 500, (0.0, 0.0), (300.0, 200.0)),
-            host("much-slower.example", 400, (0.0, 0.0), (900.0, 100.0)),
-            host("fails-a-bit.example", 600, (0.08, 0.01), (100.0, 100.0)),
-            host("fails-a-lot.example", 300, (0.6, 0.01), (100.0, 100.0)),
-            host("quiet.example", 50, (0.0, 0.0), (100.0, 100.0)),
-        ];
-        sort(&mut hosts);
-        let order: Vec<&str> = hosts.iter().map(|d| d.stat.host.as_str()).collect();
-        assert_eq!(
-            order,
-            [
-                "fails-a-lot.example",
-                "fails-a-bit.example",
-                "much-slower.example",
-                "a-bit-slower.example",
-                "busy.example",
-                "quiet.example",
-            ]
-        );
     }
 }

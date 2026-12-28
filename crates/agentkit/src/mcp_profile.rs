@@ -1,7 +1,7 @@
 //! MCP profiles (#716, D-115): which tools `openlens-cli mcp` serves.
 //!
 //! The product profile (the default) holds the method's tools: wiring,
-//! the feature map, the KPIs, releases and their verdict. The operations
+//! the feature map, the KPIs, releases and their findings. The operations
 //! profile holds running the app: uptime, the status page,
 //! announcements, maintenance, job check-ins, availability, capacity and
 //! the API tokens (#807).
@@ -13,7 +13,7 @@
 /// The set of tools one MCP server serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Profile {
-    /// The product tools: wiring, map, KPIs, releases and their verdict.
+    /// The product tools: wiring, map, KPIs, releases and their findings.
     Product,
     /// The operations tools: uptime, status page, announcements,
     /// maintenance, jobs, availability, capacity, API tokens.
@@ -22,7 +22,7 @@ pub enum Profile {
     All,
 }
 
-/// The product profile's tools. The release verdict and its inputs
+/// The product profile's tools. The release comparison and its inputs
 /// (`release_report`, `releases`, `routes`, `runtime`, `delivery`,
 /// `record_release`, `rotate_deploy_hook`) are the method's Control step.
 pub(crate) const PRODUCT_TOOLS: &[&str] = &[

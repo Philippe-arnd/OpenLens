@@ -3,7 +3,7 @@
 //! under 1000 lines (#307).
 
 use super::features_tests::used;
-use super::tests::{full, judged, project};
+use super::tests::{compared, full, project};
 use super::*;
 
 /// Each block the board shed (#620): what marked it on the board.
@@ -57,7 +57,7 @@ fn with_everything() -> Board {
             p_value: None,
         }],
         features: vec![used("export", 10, 4)],
-        latest_release: Some(judged(8)),
+        latest_release: Some(compared(8)),
         setup: Some((2, 3)),
         ..full()
     }

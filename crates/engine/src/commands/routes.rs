@@ -39,8 +39,7 @@ pub struct Route {
     /// p95 on each of `trend_days`, ms (`None` without requests that day),
     /// each from that day's merged histograms.
     pub trend_p95_ms: Vec<Option<f64>>,
-    /// How it moved from `previous_release` to `release`, when both had
-    /// enough requests to judge.
+    /// `release` next to `previous_release`, when both answered it.
     pub change: Option<Change>,
     /// The browser's failed requests with a trace id whose path matches
     /// this route, by whether the server saw them (#959, D-157); absent
@@ -56,8 +55,7 @@ pub struct Routes {
     pub environment: String,
     /// Days read.
     pub days: i64,
-    /// Key actions first, then the routes worse than the release before,
-    /// then the largest change, then most requests. A key action declared
+    /// Key actions first, then most requests. A key action declared
     /// in the feature map without a request is listed with zeros.
     pub routes: Vec<Route>,
     /// Requests over the period, every route.
@@ -68,34 +66,15 @@ pub struct Routes {
     pub release: Option<String>,
     /// The release before it.
     pub previous_release: Option<String>,
-    /// Routes worse than the release before.
-    pub worse: usize,
-    /// Of those, key actions: a route several features share counts once
-    /// (#999).
-    pub key_actions_worse: usize,
     /// The days of `trend_p95_ms` (UTC, oldest first, today last).
     pub trend_days: Vec<String>,
     /// Why the list is empty, when it is.
     pub note: Option<String>,
 }
 
-/// The order of [`Routes::routes`]: key actions first, then the routes
-/// worse than the release before, then the largest change, then most
-/// requests.
+/// The order of [`Routes::routes`]: key actions first, then most requests.
 pub fn sort(list: &mut [Route]) {
-    list.sort_by(|a, b| {
-        let key = |r: &Route| {
-            (
-                r.stat.key_of.is_some(),
-                r.change.as_ref().is_some_and(|c| c.worse),
-            )
-        };
-        let size = |r: &Route| r.change.as_ref().map_or(0.0, |c| c.size);
-        key(b)
-            .cmp(&key(a))
-            .then(size(b).total_cmp(&size(a)))
-            .then(b.stat.requests.cmp(&a.stat.requests))
-    });
+    list.sort_by_key(|r| (r.stat.key_of.is_none(), std::cmp::Reverse(r.stat.requests)));
 }
 
 /// `routes.list`: the project's server routes.
@@ -210,7 +189,6 @@ impl Command for List {
                 e.mark_replay(host.data_dir(), &p.id);
             }
         }
-        let worse = |r: &&Route| r.change.as_ref().is_some_and(|c| c.worse);
         Ok(Routes {
             environment,
             days,
@@ -218,12 +196,6 @@ impl Command for List {
             errors: out.iter().map(|r| r.stat.errors).sum(),
             release,
             previous_release,
-            worse: out.iter().filter(worse).count(),
-            key_actions_worse: out
-                .iter()
-                .filter(worse)
-                .filter(|r| r.stat.key_of.is_some())
-                .count(),
             trend_days,
             routes: out,
             note,
@@ -235,8 +207,9 @@ impl Command for List {
 mod tests {
     use super::*;
 
-    fn route(name: &str, requests: i64, key: bool, change: Option<(bool, f64)>) -> Route {
-        Route {
+    #[test]
+    fn key_actions_come_first_then_the_most_requested() {
+        let route = |name: &str, requests: i64, key: bool| Route {
             stat: RouteStat {
                 method: "GET".into(),
                 route: name.into(),
@@ -250,33 +223,16 @@ mod tests {
             p95_ms: 0.0,
             trend_p95_ms: Vec::new(),
             browser_failed: None,
-            change: change.map(|(worse, size)| Change {
-                worse,
-                size,
-                ..Change::default()
-            }),
-        }
-    }
-
-    #[test]
-    fn key_actions_come_first_then_the_worse_then_the_largest_change() {
+            change: None,
+        };
         let mut list = vec![
-            route("/busy", 9_000, false, None),
-            route("/moved", 100, false, Some((false, 4.0))),
-            route("/broke", 100, false, Some((true, 2.0))),
-            route("/key-quiet", 0, true, None),
-            route("/key-broke", 50, true, Some((true, 1.5))),
-            route("/small-move", 100, false, Some((false, 0.5))),
+            route("/quiet", 100, false),
+            route("/busy", 9_000, false),
+            route("/key-quiet", 0, true),
+            route("/key-busy", 50, true),
         ];
         sort(&mut list);
         let order: Vec<&str> = list.iter().map(|r| r.stat.route.as_str()).collect();
-        let at = |n: &str| order.iter().position(|x| *x == n).unwrap_or(usize::MAX);
-        // Every key action before any other route, a worse one first.
-        assert!(at("/key-broke") < at("/key-quiet"));
-        assert!(at("/key-quiet") < at("/broke"));
-        // Then worse routes, then by size of change, then traffic.
-        assert!(at("/broke") < at("/moved"));
-        assert!(at("/moved") < at("/small-move"));
-        assert!(at("/small-move") < at("/busy"));
+        assert_eq!(order, ["/key-busy", "/key-quiet", "/busy", "/quiet"]);
     }
 }

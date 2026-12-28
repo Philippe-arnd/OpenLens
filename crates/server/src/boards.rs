@@ -415,6 +415,11 @@ pub(crate) async fn with_revenue(
     let e = cached(state, project, f, map).await?;
     let mut b = (*e.board).clone();
     crate::environments::offer(state, project, &mut b, &f.environment).await;
+    // The finding on the newest release (#1145), as it stands now: it may
+    // be newer than the kept board.
+    if let Some(l) = &mut b.latest_release {
+        openlens_engine::commands::releases::attach_finding(&state.meta, project, l);
+    }
     Ok((b, (*e.revenue).clone()))
 }
 
@@ -489,9 +494,8 @@ async fn compute(
         )
         .await
     };
-    // The newest release's verdict, for the status strip and the lead
-    // (#614, #615): judged with the board, so the page reads it from the
-    // cache too.
+    // The newest release compared, for the status strip and the lead (#614,
+    // #615): read with the board, so the page reads it from the cache too.
     let (board, revenue, latest, frictions, accounts) = tokio::join!(
         Box::pin(openlens_engine::board_reusing(
             &state.query,
@@ -554,7 +558,7 @@ async fn compute(
         tracing::warn!(project, %err, "board not computed; not cached");
     })?;
     if let openlens_engine::board_verdict::LatestRelease::Unavailable { reason } = &latest {
-        tracing::warn!(project, %reason, "latest release not judged");
+        tracing::warn!(project, %reason, "latest release not compared");
     }
     board.latest_release = Some(latest);
     if let Some(fr) = &frictions

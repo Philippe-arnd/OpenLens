@@ -8,13 +8,12 @@
 //!   histogram with the routes' bounds ([`crate::routes::BOUNDS_MS`]): p95
 //!   is the upper bound of the bucket that holds it. A call **fails** when
 //!   it got a 5xx or no response at all (status 0, with an `error.type`).
-//! - **Shown, not judged** ([`changes`]): a host with at least
-//!   [`MIN_CALLS`] calls on both releases that fails more (significantly,
-//!   by at least [`crate::routes::MIN_5XX_MOVE`]) or got slower (p95
-//!   [`crate::routes::P95_RATIO`] times and [`crate::routes::P95_MIN_MS`]
-//!   above the one before). It is listed in the verdict's
-//!   `dependencies`, never in its checks: a dependency's trouble is
-//!   usually not the release's fault, so it never changes the outcome.
+//! - **Against what ran before** ([`compared`]): each host called on both
+//!   sides, its share of failed calls with the interval of the difference,
+//!   and its p95: numbers, never a verdict (#1145, D-210). A dependency's
+//!   trouble is often not the release's.
+//! - **Slowing down over weeks** ([`crate::routes::drift`]): the hosts that
+//!   fail more or got slower, by [`changes`]' rule.
 //! - **Alert** ([`failing_hosts`]): a host whose share of failed calls in
 //!   the latest closed windows (those that started in the last
 //!   [`LATEST_MINUTES`]) is at least [`FAILING_SHARE`] and well above
@@ -32,7 +31,7 @@ use serde::Serialize;
 use crate::routes::{BUCKETS, MIN_5XX_MOVE, P95_MIN_MS, P95_RATIO, RouteStat};
 use crate::{EngineError, Result, int, stats, text};
 
-/// Calls a host needs on both releases to be compared.
+/// Calls a host needs on both sides for the slowing-down finding.
 pub const MIN_CALLS: i64 = 50;
 /// Hosts read at most (the SDK sends at most 50 per window and process).
 pub const MAX_HOSTS: usize = 200;
@@ -292,8 +291,53 @@ pub async fn latest_releases(
     Ok(Some(out))
 }
 
-/// How one host moved from the release before to this one. Shown, never
-/// judged: it never changes a verdict.
+/// One host on two sides: numbers, and no word on what they mean (#1145).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct Compared {
+    /// The host.
+    pub host: String,
+    /// Calls now.
+    pub calls: i64,
+    /// Calls before.
+    pub previous_calls: i64,
+    /// Share of failed calls now.
+    pub error_rate: f64,
+    /// The same, before.
+    pub previous_error_rate: f64,
+    /// The 95% interval of the difference between the two shares.
+    pub interval: Option<(f64, f64)>,
+    /// p95 now, ms.
+    pub p95_ms: f64,
+    /// p95 before, ms.
+    pub previous_p95_ms: f64,
+}
+
+/// Each host called on both sides, most calls first.
+#[must_use]
+pub fn compared(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<Compared> {
+    let mut out: Vec<Compared> = current
+        .iter()
+        .filter(|c| c.calls > 0)
+        .filter_map(|c| {
+            let p = previous.iter().find(|p| p.calls > 0 && p.host == c.host)?;
+            Some(Compared {
+                host: c.host.clone(),
+                calls: c.calls,
+                previous_calls: p.calls,
+                error_rate: c.error_rate(),
+                previous_error_rate: p.error_rate(),
+                interval: stats::difference(c.errors, c.calls, p.errors, p.calls),
+                p95_ms: c.p95(),
+                previous_p95_ms: p.p95(),
+            })
+        })
+        .collect();
+    out.sort_by_key(|c| std::cmp::Reverse(c.calls));
+    out
+}
+
+/// How one host moved between two periods, for the slowing-down finding
+/// ([`crate::routes::drift`]).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct DependencyChange {
     /// The host.
@@ -356,8 +400,8 @@ pub fn changes(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<D
     out
 }
 
-/// What the verdict shows: the hosts that fail more or got slower than on
-/// the release before. Never a check, so never part of the outcome.
+/// What the slowing-down finding shows: the hosts that fail more or got
+/// slower than before.
 #[must_use]
 pub fn shown(current: &[DependencyStat], previous: &[DependencyStat]) -> Vec<DependencyChange> {
     changes(current, previous)
@@ -469,6 +513,25 @@ mod tests {
         assert!(shown(&before, &before).is_empty());
         // Too few calls on one side: not compared.
         assert!(changes(&[stat("api.stripe.com", 10, 10, 10)], &before).is_empty());
+    }
+
+    #[test]
+    fn hosts_are_compared_in_numbers_whatever_their_calls() {
+        let before = [
+            stat("api.stripe.com", 400, 0, 5),
+            stat("gone.example", 9, 0, 5),
+        ];
+        let now = [
+            stat("api.stripe.com", 10, 1, 10),
+            stat("new.example", 900, 0, 5),
+        ];
+        let all = compared(&now, &before);
+        assert_eq!(all.len(), 1, "only the hosts of both sides: {all:?}");
+        let c = &all[0];
+        assert_eq!((c.calls, c.previous_calls), (10, 400));
+        assert!((c.error_rate - 0.1).abs() < 1e-9 && c.previous_error_rate == 0.0);
+        // Ten calls: a wide interval says how little they show.
+        assert!(c.interval.is_some_and(|(lo, hi)| hi - lo > 0.2), "{c:?}");
     }
 
     #[test]

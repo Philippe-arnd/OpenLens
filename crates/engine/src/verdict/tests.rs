@@ -1,4 +1,4 @@
-//! The verdict's tests, out of `verdict.rs` (file length, #307).
+//! The comparison's tests, out of `verdict.rs` (file length, #307).
 
 use super::*;
 
@@ -16,24 +16,69 @@ fn side(release: &str, users: i64, sessions: i64, bad: i64) -> Side {
     }
 }
 
-#[test]
-fn a_release_as_good_as_the_one_before_is_healthy() {
-    let r = compare(
-        "production",
-        &side("v2", 120, 400, 8),
-        Some(&side("v1", 150, 500, 10)),
-        30,
-        &[],
-    );
-    assert_eq!(r.verdict, Some(Verdict::Healthy), "{:?}", r.reasons);
-    assert!(r.checks.iter().all(|c| c.outcome != Outcome::Worse));
+fn against(new: &Side, before: Option<&Side>, goals: &[Goal]) -> Report {
+    compare(Audience::Normal, "production", new, before, 30, goals)
 }
 
-/// With success events, the value checked is task completion (D-165):
-/// fewer started tasks completed is worse even when as many sessions
-/// complete one.
+fn check<'a>(r: &'a Report, key: &str) -> &'a Check {
+    r.checks
+        .iter()
+        .find(|c| c.key == key)
+        .unwrap_or_else(|| panic!("{key} in {:?}", r.checks))
+}
+
+/// #1145: whatever the numbers, no word on what they mean without an
+/// author.
 #[test]
-fn with_success_events_fewer_completed_tasks_is_worse_whatever_the_sessions() {
+fn a_comparison_gives_numbers_their_samples_and_interval_and_no_verdict() {
+    let prev = side("v1", 150, 500, 10);
+    for bad in [8, 80] {
+        let r = against(&side("v2", 120, 400, bad), Some(&prev), &[]);
+        assert!(r.verdict.is_none() && r.finding.is_none());
+        assert_eq!(r.reasons, [NOT_ANALYSED]);
+        let c = check(&r, "error_rate");
+        assert_eq!((c.n, c.n_previous), (Some(400), Some(500)));
+        let d = c.difference.unwrap();
+        let (lo, hi) = c.interval.unwrap();
+        assert!(lo < d && d < hi, "{c:?}");
+        assert!(c.p_value.is_some());
+        assert_eq!(lo > 0.0, bad == 80, "only the spike excludes zero: {c:?}");
+        let json = serde_json::to_string(&r).unwrap();
+        for word in ["healthy", "regressed", "inconclusive", "worse"] {
+            assert!(!json.contains(word), "{word}: {json}");
+        }
+    }
+}
+
+#[test]
+fn a_finding_fills_the_deprecated_verdict_with_its_conclusion_and_author() {
+    let mut r = against(&side("v2", 120, 400, 8), None, &[]);
+    let f = crate::findings::tests::on_release("v2", "regressed", None);
+    r.set_finding(Some(f));
+    assert_eq!(r.verdict.as_deref(), Some("regressed"));
+    assert!(r.reasons[0].contains("by agent"), "{:?}", r.reasons);
+    r.set_finding(None);
+    assert!(r.verdict.is_none());
+}
+
+/// Three sessions get numbers at once, with an interval that says how
+/// little they tell; with nothing before, the numbers come alone.
+#[test]
+fn a_tiny_release_has_wide_intervals_and_one_without_a_before_has_none() {
+    let prev = side("v1", 150, 500, 10);
+    let tiny = side("v2", 2, 3, 1);
+    let r = against(&tiny, Some(&prev), &[]);
+    let (lo, hi) = check(&r, "error_rate").interval.unwrap();
+    assert!(hi - lo > 0.3, "wide: {lo} to {hi}");
+    let r = against(&tiny, None, &[]);
+    let c = check(&r, "error_rate");
+    assert!(c.previous.is_none() && c.difference.is_none() && c.interval.is_none());
+    assert!((c.current - 1.0 / 3.0).abs() < 1e-9);
+}
+
+/// With success events, the value compared is task completion (D-165).
+#[test]
+fn with_success_events_the_value_is_task_completion_else_sessions_with_a_task() {
     let with = |release: &str, succeeded: i64| Side {
         completion: true,
         features: vec![FeatureUse {
@@ -43,63 +88,46 @@ fn with_success_events_fewer_completed_tasks_is_worse_whatever_the_sessions() {
         }],
         ..side(release, 150, 500, 10)
     };
-    let r = compare(
-        "production",
-        &with("v2", 200),
-        Some(&with("v1", 320)),
-        30,
-        &[],
-    );
-    let value = r.checks.iter().find(|c| c.key == "task_completion");
-    assert!(
-        value.is_some_and(|c| c.judged && c.outcome == Outcome::Worse),
-        "{:?}",
-        r.checks
-    );
+    let r = against(&with("v2", 200), Some(&with("v1", 320)), &[]);
+    let (_, hi) = check(&r, "task_completion").interval.unwrap();
+    assert!(hi < 0.0);
     assert!(r.checks.iter().all(|c| c.key != "task_rate"));
-    assert_eq!(r.verdict, Some(Verdict::Regressed), "{:?}", r.reasons);
-    // Without success events, the share of sessions is checked.
-    let r = compare(
-        "production",
+    let r = against(
         &side("v2", 120, 400, 8),
         Some(&side("v1", 150, 500, 10)),
-        30,
         &[],
     );
     assert!(r.checks.iter().any(|c| c.key == "task_rate"));
 }
 
 #[test]
-fn an_error_spike_or_a_new_error_makes_it_regressed() {
-    let prev = side("v1", 150, 500, 10);
-    let spike = compare(
-        "production",
-        &side("v2", 120, 400, 80),
-        Some(&prev),
-        30,
-        &[],
-    );
-    assert_eq!(spike.verdict, Some(Verdict::Regressed));
-    assert!(spike.reasons.iter().any(|r| r.contains("errors")));
-    // The board's card says the same.
+fn a_new_error_group_is_listed_with_its_users() {
+    // The insight card's own rule still stands (#1149).
     assert!(errors_regressed(400, 80, 500, 10));
-    // A new error group hitting two users, the rates unchanged.
     let mut fresh = side("v2", 120, 400, 8);
-    fresh.new_errors.push(NewError {
-        fingerprint: "TypeError: x @ app.js".into(),
-        sample: "TypeError: x".into(),
-        users: 3,
-        count: 5,
-        server: false,
-        release: String::new(),
-    });
-    let r = compare("production", &fresh, Some(&prev), 30, &[]);
-    assert_eq!(r.verdict, Some(Verdict::Regressed));
+    fresh.new_errors = (0..NEW_ERRORS_LISTED + 2)
+        .map(|i| NewError {
+            fingerprint: format!("TypeError: x{i} @ app.js"),
+            sample: format!("TypeError: x{i}"),
+            users: 3,
+            count: 5,
+            server: false,
+        })
+        .collect();
+    let r = against(&fresh, Some(&side("v1", 150, 500, 10)), &[]);
+    let c = check(&r, "TypeError: x0 @ app.js");
+    assert!((c.current - 3.0).abs() < 1e-9 && c.note.contains("5 times"));
+    let listed = r.checks.iter().filter(|c| c.kind == "errors").count();
+    assert_eq!(listed, NEW_ERRORS_LISTED);
+    assert_eq!(
+        r.current.new_errors.len(),
+        NEW_ERRORS_LISTED + 2,
+        "all kept"
+    );
 }
 
 #[test]
-fn a_release_that_breaks_a_key_server_route_is_regressed_and_one_without_stats_is_not_judged_on_them()
- {
+fn a_key_server_route_is_named_and_a_release_without_stats_has_no_route() {
     let route = |errors: i64| crate::routes::RouteStat {
         method: "POST".into(),
         route: "/api/auth/sign-in".into(),
@@ -118,17 +146,17 @@ fn a_release_that_breaks_a_key_server_route_is_regressed_and_one_without_stats_i
     prev.routes = vec![route(0)];
     let mut broken = side("v2", 120, 400, 8);
     broken.routes = vec![route(300)];
-    let r = compare("production", &broken, Some(&prev), 30, &[]);
-    assert_eq!(r.verdict, Some(Verdict::Regressed));
-    assert!(r.reasons.iter().any(|x| x.contains("key action of login")));
+    let r = against(&broken, Some(&prev), &[]);
+    let c = check(&r, "5xx:POST /api/auth/sign-in");
+    assert!(c.label.contains("key action of login"), "{c:?}");
+    assert!(c.interval.is_some_and(|(lo, _)| lo > 0.9), "{c:?}");
     // The same release with no server stats: the backend says nothing.
-    let quiet = side("v2", 120, 400, 8);
-    let r = compare("production", &quiet, Some(&prev), 30, &[]);
+    let r = against(&side("v2", 120, 400, 8), Some(&prev), &[]);
     assert!(r.checks.iter().all(|c| c.kind != "route"));
 }
 
 #[test]
-fn a_crash_looping_release_is_regressed_and_memory_growth_is_only_shown() {
+fn restarts_are_compared_as_a_rate_and_memory_is_shown_beside_them() {
     let runtime = |restarts: i64, rss: i64| crate::runtime::RuntimeStat {
         starts: restarts + 2,
         restarts,
@@ -139,16 +167,11 @@ fn a_crash_looping_release_is_regressed_and_memory_growth_is_only_shown() {
     let mut prev = side("v1", 120, 400, 8);
     prev.runtime = Some(runtime(1, 200 << 20));
     let mut looping = side("v2", 120, 400, 8);
-    looping.runtime = Some(runtime(150, 200 << 20));
-    let r = compare("production", &looping, Some(&prev), 30, &[]);
-    assert_eq!(r.verdict, Some(Verdict::Regressed), "{:?}", r.reasons);
-    assert!(r.reasons.iter().any(|x| x.contains("restarts")));
-    // Three times the memory, restarts as before: still healthy, the
-    // growth shown.
-    let mut leaking = side("v2", 120, 400, 8);
-    leaking.runtime = Some(runtime(1, 600 << 20));
-    let r = compare("production", &leaking, Some(&prev), 30, &[]);
-    assert_eq!(r.verdict, Some(Verdict::Healthy), "{:?}", r.reasons);
+    looping.runtime = Some(runtime(150, 600 << 20));
+    let r = against(&looping, Some(&prev), &[]);
+    let c = check(&r, "restarts_per_day");
+    assert!(c.difference.is_some_and(|d| d > 0.0), "{c:?}");
+    assert!(c.p_value.is_some_and(|p| p < 0.001), "{c:?}");
     assert!(
         r.runtime
             .as_ref()
@@ -156,15 +179,14 @@ fn a_crash_looping_release_is_regressed_and_memory_growth_is_only_shown() {
             .is_some_and(|g| g > 0.0)
     );
     // No runtime stats: no runtime check and no runtime fields.
-    let quiet = side("v2", 120, 400, 8);
-    let r = compare("production", &quiet, Some(&prev), 30, &[]);
+    let r = against(&side("v2", 120, 400, 8), Some(&prev), &[]);
     assert!(r.runtime.is_none() && r.checks.iter().all(|c| c.kind != "runtime"));
     let json = serde_json::to_value(&r).unwrap_or_default();
     assert!(json.get("runtime").is_none() && json["current"].get("runtime").is_none());
 }
 
 #[test]
-fn a_dependency_that_fails_or_slows_down_is_shown_and_never_changes_the_outcome() {
+fn a_dependency_is_given_with_its_numbers_beside_the_checks() {
     let host = |errors: i64, bucket: usize| crate::dependencies::DependencyStat {
         host: "api.stripe.com".into(),
         calls: 500,
@@ -180,40 +202,19 @@ fn a_dependency_that_fails_or_slows_down_is_shown_and_never_changes_the_outcome(
     let mut prev = side("v1", 150, 500, 10);
     prev.dependencies = vec![host(0, 5)];
     let quiet = side("v2", 120, 400, 8);
-    let baseline = compare("production", &quiet, Some(&prev), 30, &[]);
-    let mut broken = quiet.clone();
-    broken.dependencies = vec![host(400, 12)];
-    let r = compare("production", &broken, Some(&prev), 30, &[]);
-    assert_eq!(r.verdict, baseline.verdict, "{:?}", r.reasons);
-    assert_eq!(r.checks.len(), baseline.checks.len(), "never a check");
-    let shown = r.dependencies.first().expect("the regression is shown");
-    assert!(shown.fails_more && shown.slower);
-    // A regressed release stays regressed for its own reasons, and a
-    // dependency does not add one.
-    let mut bad = side("v2", 120, 400, 80);
-    let regressed = compare("production", &bad, Some(&prev), 30, &[]);
-    bad.dependencies = vec![host(400, 12)];
-    let r = compare("production", &bad, Some(&prev), 30, &[]);
-    assert_eq!(r.verdict, regressed.verdict);
-    assert_eq!(r.reasons, regressed.reasons);
-    assert!(baseline.dependencies.is_empty());
+    let without = against(&quiet, Some(&prev), &[]);
+    assert!(without.dependencies.is_empty());
+    let mut failing = quiet;
+    failing.dependencies = vec![host(400, 12)];
+    let r = against(&failing, Some(&prev), &[]);
+    assert_eq!(r.checks.len(), without.checks.len(), "never a check");
+    let d = r.dependencies.first().unwrap();
+    assert!(d.error_rate > d.previous_error_rate && d.p95_ms > d.previous_p95_ms);
+    assert_eq!((d.calls, d.previous_calls), (500, 500));
 }
 
 #[test]
-fn too_few_users_after_a_day_is_low_confidence_and_before_a_day_waits() {
-    let prev = side("v1", 150, 500, 10);
-    let few = side("v2", 3, 6, 0);
-    let r = compare("production", &few, Some(&prev), 30, &[]);
-    assert_eq!(r.verdict, Some(Verdict::NoRegressionSeenLowConfidence));
-    let r = compare("production", &few, Some(&prev), 2, &[]);
-    assert_eq!(r.verdict, None, "not due yet");
-    // No earlier release: nothing to compare with.
-    let r = compare("production", &side("v1", 150, 500, 10), None, 30, &[]);
-    assert_eq!(r.verdict, Some(Verdict::Inconclusive));
-}
-
-#[test]
-fn a_guardrail_the_release_breaches_is_a_regression() {
+fn a_guardrail_crossed_and_a_goal_are_given_with_their_bar() {
     let goal = Goal {
         id: "g".into(),
         kpi: "avg_secs".into(),
@@ -223,17 +224,17 @@ fn a_guardrail_the_release_breaches_is_a_regression() {
         owner: String::new(),
         baseline: 60.0,
         created: "2026-11-01".into(),
-        guardrails: vec![Guardrail {
+        guardrails: vec![crate::goals::Guardrail {
             kpi: "bounce_rate".into(),
             limit: 0.30,
             up: false,
         }],
         releases: None,
     };
-    let prev = side("v1", 150, 500, 10);
     let mut cur = side("v2", 120, 400, 8);
     cur.bounced = 130;
-    let r = compare("production", &cur, Some(&prev), 30, &[goal]);
-    assert_eq!(r.verdict, Some(Verdict::Regressed));
-    assert!(r.checks.iter().any(|c| c.kind == "goal" && !c.judged));
+    let r = against(&cur, Some(&side("v1", 150, 500, 10)), &[goal]);
+    let of = |kind: &str| r.checks.iter().find(|c| c.kind == kind).unwrap();
+    assert!(of("guardrail").note.contains("breached"));
+    assert!(of("goal").note.contains("target 120"));
 }

@@ -134,9 +134,41 @@ pub fn wilson(k: i64, n: i64) -> Option<(f64, f64)> {
     ))
 }
 
+/// The 95% interval of the difference `k1/n1 - k2/n2` between two shares
+/// (Newcombe's hybrid of two [`wilson`] intervals, 1998): it stays within
+/// -1 and 1 and widens as the samples shrink, so 3 sessions say how little
+/// they show. None without a trial on either side (#1145, D-210).
+#[must_use]
+pub fn difference(k1: i64, n1: i64, k2: i64, n2: i64) -> Option<(f64, f64)> {
+    let (l1, u1) = wilson(k1, n1)?;
+    let (l2, u2) = wilson(k2, n2)?;
+    let p1 = k1.clamp(0, n1) as f64 / n1 as f64;
+    let p2 = k2.clamp(0, n2) as f64 / n2 as f64;
+    let d = p1 - p2;
+    Some((
+        (d - (p1 - l1).hypot(u2 - p2)).clamp(-1.0, 1.0),
+        (d + (u1 - p1).hypot(p2 - l2)).clamp(-1.0, 1.0),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_difference_of_shares_matches_newcombe_and_widens_on_a_few() {
+        // 56 of 70 against 48 of 80: 0.20 [0.0524, 0.3339] (Newcombe 1998,
+        // method 10, example a).
+        let (lo, hi) = difference(56, 70, 48, 80).unwrap();
+        assert!(
+            (lo - 0.0524).abs() < 1e-3 && (hi - 0.3339).abs() < 1e-3,
+            "{lo} {hi}"
+        );
+        // 1 of 3 against 10 of 500: the interval says how little it shows.
+        let (lo, hi) = difference(1, 3, 10, 500).unwrap();
+        assert!(hi - lo > 0.5, "{lo} {hi}");
+        assert!(difference(1, 0, 1, 2).is_none());
+    }
 
     #[test]
     fn normal_tail_matches_tables() {

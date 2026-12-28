@@ -3,7 +3,7 @@
 //! in its context: who uses the features concerned, how healthy they are,
 //! where people struggle, what was tried, what shipped, the flags active
 //! while they were used, the goals that name them, and what the release
-//! verdict will watch once the change ships.
+//! report will compare once the change ships.
 //!
 //! Files resolve to features through the map's `paths` (D-092). The
 //! output is bounded, to be read in full: at most [`MAX_FEATURES`]
@@ -262,21 +262,21 @@ fn unit(measure: &str, v: f64) -> String {
     }
 }
 
-/// What the release verdict and the goals will watch once a change to
+/// What the release report and the goals will watch once a change to
 /// `f` ships, in sentences (pure).
 #[must_use]
 pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String> {
     let mut out = Vec::new();
     match (&f.success, h.and_then(|h| h.completion)) {
         (Some(ok), Some((done, n))) if n > 0 => out.push(format!(
-            "Task completion: {} of {n} sessions reached `{ok}` over 30 days. The release verdict compares it first on the release that ships the change.",
+            "Task completion: {} of {n} sessions reached `{ok}` over 30 days. The release report compares it first on the release that ships the change.",
             pct(done as f64 / n as f64)
         )),
         (Some(ok), _) => out.push(format!(
-            "Task completion: no session started its task in 30 days, so the release verdict compares `{ok}` once sessions use it."
+            "Task completion: no session started its task in 30 days, so the release report compares `{ok}` once sessions use it."
         )),
         (None, _) => out.push(
-            "No success event: the release verdict cannot compare this feature's task completion. Add its `success:` to the map."
+            "No success event: the release report cannot compare this feature's task completion. Add its `success:` to the map."
                 .to_owned(),
         ),
     }
@@ -310,7 +310,7 @@ pub fn watch(f: &Feature, h: Option<&Health>, goals: &[GoalLine]) -> Vec<String>
             .map(|r| format!("`{}`", one_line(r, MAX_TEXT)))
             .collect();
         out.push(format!(
-            "Its server routes ({}): the release verdict checks their share of 5xx answers.",
+            "Its server routes ({}): the release report compares their share of 5xx answers.",
             routes.join(", ")
         ));
     }
@@ -362,7 +362,7 @@ pub struct FeatureBrief {
     pub flags: Vec<(String, i64)>,
     /// The goals that name it.
     pub goals: Vec<GoalLine>,
-    /// What the release verdict and the goals will watch.
+    /// What the release report and the goals will watch.
     pub watch: Vec<String>,
 }
 
@@ -492,7 +492,7 @@ pub fn notes(r: &Resolved, files: usize, unread: &[(String, String)]) -> Vec<Str
         out.push(format!("The health of `{key}` could not be read: {why}."));
     }
     out.push(
-        "Releases are named, not judged here: `release_report { release }` gives each verdict. Tickets are listed when their metric or subject names the feature, so a list may be partial."
+        "Releases are named here: `release_report { release }` compares each one. Tickets are listed when their metric or subject names the feature, so a list may be partial."
             .to_owned(),
     );
     out

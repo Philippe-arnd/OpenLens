@@ -203,19 +203,19 @@ impl<A: Api> OpenLensTools<A> {
             ToolSpec {
                 name: "releases",
                 effect: Effect::ReadOnly,
-                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day, first and last seen, users, events, deploys and release notes. Each release of production (or of env when given) also has its verdict against the days before it: healthy, regressed or inconclusive, with its reasons and confidence. `release_report` gives one release's whole comparison.",
+                description: "The app's releases per environment over 90 days: state (rolling out, live, superseded, rolled back), share of the latest day, first and last seen, users, events, deploys and release notes. The newest release of production (or of env when given) comes compared with the days before it, and each release with the finding recorded on it. `release_report` gives one release's whole comparison.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment's releases (default: every environment)","type":"string"}}))}),
             },
             ToolSpec {
                 name: "release_report",
                 effect: Effect::ReadOnly,
-                description: "One release compared with the days before it in its environment (production unless env): the verdict (healthy, regressed or inconclusive; null while it is too early), its reasons, every check with both sides' numbers (errors, completed tasks, Web Vitals, routes, features, goals, mood), the features its code touched, its release notes and what was written back to GitHub. Read it after each deploy and act on a regressed verdict.",
-                input_schema: json!({"type":"object","properties":with(json!({"release":{"description":"The release to judge, by the name the SDK sends","type":"string"},"env":{"type":"string"}})),"required":["release"]}),
+                description: "One release compared with the days before it in its environment (production unless env), or with another release: every measure before and after, the difference, its 95 % interval and both samples (errors, completed tasks, Web Vitals, routes, features, goals, mood), the new error groups, the features its code touched, its release notes and the finding on it. Numbers, no verdict: read it after each deploy, then say what it means with `record_finding`.",
+                input_schema: json!({"type":"object","properties":with(json!({"release":{"description":"The release to compare, by the name the SDK sends","type":"string"},"env":{"type":"string"},"before_days":{"description":"Compare with this many days before its first event (default: 7)","type":"integer","minimum":1,"maximum":28},"with":{"description":"Compare with this release instead of the days before","type":"string"}})),"required":["release"]}),
             },
             ToolSpec {
                 name: "delivery",
                 effect: Effect::ReadOnly,
-                description: "The app's delivery metrics per environment over the last `days` (1 to 90, default 90): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (median; 'unknown' with why until a commit range is recorded), change failure rate (failed deploys, rollbacks seen by the hook or in traffic, regressed verdicts) and time to restore (median from a failure to the rollback or the next good change, with failures not restored yet). Optional env for one environment.",
+                description: "The app's delivery metrics per environment over the last `days` (1 to 90, default 90): deploy frequency (succeeded deploys from the deploy hook, else releases reaching live), lead time from first commit to live (median; 'unknown' with why until a commit range is recorded), change failure rate (failed deploys, rollbacks seen by the hook or in traffic, releases a finding says regressed) and time to restore (median from a failure to the rollback or the next good change, with failures not restored yet). Optional env for one environment.",
                 input_schema: json!({"type":"object","properties":with(json!({"env":{"description":"One environment (default: every environment)","type":"string"},"days":{"description":"How many days back to measure, 1 to 90 (default: 90)","type":"integer","minimum":1,"maximum":90}}))}),
             },
             ToolSpec {
@@ -513,8 +513,16 @@ impl<A: Api> Tools for OpenLensTools<A> {
                     project(args),
                     enc(&release)
                 );
-                if let Some(e) = s(args, "env") {
-                    path.push_str(&format!("?env={}", enc(&e)));
+                let mut q: Vec<String> = ["env", "with"]
+                    .into_iter()
+                    .filter_map(|k| s(args, k).map(|v| format!("{k}={}", enc(&v))))
+                    .collect();
+                if let Some(d) = args.get("before_days").and_then(Value::as_i64) {
+                    q.push(format!("before_days={d}"));
+                }
+                if !q.is_empty() {
+                    path.push('?');
+                    path.push_str(&q.join("&"));
                 }
                 let (st, v) = c.call("GET", &path, None)?;
                 ok_or(st, v)

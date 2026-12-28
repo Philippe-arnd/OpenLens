@@ -92,8 +92,8 @@ fn wired() -> Fake {
                 200,
                 json!({
                     "releases": [
-                        { "release": "v2", "environment": "production", "verdict": "healthy" },
-                        { "release": "v1", "environment": "production", "verdict": null },
+                        { "release": "v2", "environment": "production", "finding": { "conclusion": "healthy" } },
+                        { "release": "v1", "environment": "production" },
                     ],
                     "deploys": [{ "status": "succeeded" }, { "status": "started" }],
                     "deploy_hook": "2026-11-20 10:00",
@@ -135,7 +135,7 @@ fn verify_lists_every_release_layer_as_active_on_a_wired_app() {
             { "layer": "build fingerprint seen", "active": true, "detail": 12 },
             { "layer": "deploy hook configured", "active": true, "detail": "2026-11-20 10:00" },
             { "layer": "releases recorded", "active": true, "detail": 2 },
-            { "layer": "verdicts present", "active": true, "detail": 1 },
+            { "layer": "releases analysed", "active": true, "detail": 1 },
         ])
     );
 }
@@ -188,7 +188,6 @@ fn verify_flags_a_monitoring_probe_that_drowns_the_routes_and_not_real_traffic()
 
 #[test]
 fn verify_says_what_is_missing_without_failing_the_wiring() {
-    // A server that predates verdicts: no `verdict` on its releases.
     let older = Fake::new(
         vec![
             (
@@ -227,7 +226,7 @@ fn verify_says_what_is_missing_without_failing_the_wiring() {
             { "layer": "build fingerprint seen", "active": false, "detail": 0 },
             { "layer": "deploy hook configured", "active": false, "detail": null },
             { "layer": "releases recorded", "active": false, "detail": 0 },
-            { "layer": "verdicts present", "active": false, "detail": "this server does not judge releases yet" },
+            { "layer": "releases analysed", "active": false, "detail": "no release analysed yet" },
         ])
     );
     for l in layers.as_array().unwrap() {

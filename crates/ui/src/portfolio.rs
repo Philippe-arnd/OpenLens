@@ -1,7 +1,7 @@
 //! The portfolio (#717, D-118): one row per project the reader may see,
 //! the ones that need attention first. Each row shows the board's
 //! Outcomes in compact form, the newest production release and its
-//! verdict, goals at risk or off track, open incidents and the top
+//! finding, goals at risk or off track, open incidents and the top
 //! insight card, read from the board as last computed, and how people
 //! feel when the app asks (#1120). A project whose
 //! board is not kept yet says *computing* (with the last compute time,
@@ -55,12 +55,11 @@ fn felt(m: Option<&MoodScore>) -> Markup {
     }
 }
 
-/// A verdict's tag classes and icon, as on the Releases page.
+/// A finding's tag classes and icon, as on the Releases page.
 fn verdict_look(verdict: &str) -> (&'static str, Option<&'static str>) {
     match verdict {
         "healthy" => ("tag tone-good", Some("task")),
         "regressed" => ("tag tone-bad", Some("down")),
-        "regressed_low_confidence" => ("tag tone-warn", Some("down")),
         _ => ("tag", None),
     }
 }

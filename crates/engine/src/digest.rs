@@ -57,10 +57,10 @@ pub struct Digest {
     /// Objectives at risk or off track (#272).
     pub objectives_at_risk: Vec<String>,
     /// The production releases first seen in the last 7 days, newest
-    /// first: (release, its verdict and first reason) (#522, D-067; set by
+    /// first: (release, the finding on it) (#522, D-067, D-210; set by
     /// the server from `releases.list`).
     pub releases: Vec<(String, String)>,
-    /// The week's releases counted by verdict, all of them (#1064; set by
+    /// The week's releases counted by finding, all of them (#1064; set by
     /// the server from `releases.list`): `releases` lists at most
     /// [`RELEASE_LINES`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -241,8 +241,8 @@ pub const RELEASE_LINES: usize = 5;
 
 /// The digest's release lines from `releases.list` (#522): the
 /// production releases with traffic first seen in the 7 days before
-/// `now`, newest first, at most [`RELEASE_LINES`], each with its verdict
-/// (or *waiting*) and its first reason.
+/// `now`, newest first, at most [`RELEASE_LINES`], each with the finding on
+/// it (#1144), or *Not analysed yet*.
 #[must_use]
 pub fn release_lines(
     r: &crate::releases::Releases,
@@ -252,17 +252,20 @@ pub fn release_lines(
         .into_iter()
         .take(RELEASE_LINES)
         .map(|x| {
-            let v = x.verdict.map_or("waiting", |v| v.shown());
-            let line = match x.reasons.first() {
-                Some(why) => format!("{v}: {why}"),
-                None => v.to_owned(),
-            };
+            // The finding's conclusion, or that nobody analysed it.
+            let line = x.finding.as_ref().map_or_else(
+                || crate::verdict::NOT_ANALYSED.to_owned(),
+                |f| {
+                    let why = crate::digest_week::clean(&f.latest.said.reason);
+                    format!("{}: {why} ({})", f.latest.said.conclusion, f.byline())
+                },
+            );
             (x.release.clone(), line)
         })
         .collect()
 }
 
-/// The week's releases counted by verdict (#1064), all of them and not
+/// The week's releases counted by finding (#1064, #1145), all of them and not
 /// only the listed ones: none when none shipped.
 #[must_use]
 pub fn release_week(
@@ -272,7 +275,7 @@ pub fn release_week(
     crate::digest_week::releases_week(
         week_releases(r, now)
             .into_iter()
-            .map(|x| (x.release.as_str(), x.verdict)),
+            .map(|x| (x.release.as_str(), x.verdict.as_deref())),
     )
 }
 
