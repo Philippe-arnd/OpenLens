@@ -145,7 +145,7 @@ Where people are on the way from a first visit to a customer who stays (#708, D-
 
 `lifecycle` (MCP and `openlens-cli lifecycle`, `GET /api/projects/{id}/lifecycle`) returns the same numbers as the board for the same filters, optionally per first-touch channel, role, plan or release (`by`).
 
-**Visitors** (the board's block, shown only when the window has anonymous traffic, #709): per entry page (the first page view of each anonymous session) and per channel (that page view's landing channel), the top 10 by visitors, with sessions, bounce rate and **signup rate** = visitors linked to an account created in the window ÷ visitors (a lower bound). A session is anonymous when it was sent before login: it still counts after its id was linked.
+**Visitors** (the board's block, shown only when the window has anonymous traffic, #709): per entry page (the first page view of each anonymous session) and per channel (that page view's landing channel), the top 10 by visitors, with sessions, bounce rate and **signup rate** = visitors linked to an account created in the window ÷ visitors (a lower bound). A session is anonymous when its first event was sent before login: it still counts after its id was linked, and when the visit ends in a signup (#1164).
 
 ## Features
 
